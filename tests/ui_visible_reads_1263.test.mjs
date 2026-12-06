@@ -86,7 +86,7 @@ test('526 cover sightings report only the visible revision of the linked decisio
   item.unread = true;
   item.revision = 2;
   const cover = {
-    dataset: { dossierAsk: item.id, askSeq: String(item.seq), askRevision: '1' },
+    dataset: { dossierAsk: item.id, askSeq: String(item.seq), askRevision: '1', waitMet: 'false' },
     isConnected: true,
     getBoundingClientRect: () => ({ top: 20, bottom: 120, height: 100 }),
   };
@@ -101,6 +101,16 @@ test('526 cover sightings report only the visible revision of the linked decisio
   f.actions.noteRead();
   await f.flush();
   assert.deepEqual(f.envelopes.map(e => [e.args.from_seq, e.args.seq]), [[2, 2]]);
+  cover.dataset.dossierAsk = 'older-decision';
+  cover.dataset.askSeq = '4';
+  cover.dataset.waitMet = 'true';
+  f.actions.noteRead();
+  await f.flush();
+  assert.equal(f.envelopes.length, 1, 'a met cover wait cannot read a delivery');
+  cover.dataset.waitMet = 'false';
+  f.actions.noteRead();
+  await f.flush();
+  assert.deepEqual(f.envelopes.map(e => [e.args.from_seq, e.args.seq]), [[2, 2], [4, 4]]);
 });
 
 for (const count of [1, 40, 300]) test(`1263 ${count} retained cards: observer/read processing visits only its current candidates`, async () => {

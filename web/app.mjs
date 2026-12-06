@@ -954,10 +954,18 @@ function noteRead() {
     }
   }
   if (topic.kind === 'topic') for (const [row, visibility] of coverReadEntries) {
-    const id = row.dataset.dossierAsk, item = views.messages.get(id);
-    if (!row.isConnected || !visibility.size || item?.unread !== true || item.topic_id !== topic.id ||
-        item.seq !== Number(row.dataset.askSeq) || revisionOf(item) !== Number(row.dataset.askRevision) || !onScreen(row)) continue;
-    shown.add(item.seq);
+    const { dossierAsk: id, waitMet, askSeq, askRevision } = row.dataset;
+    const item = views.messages.get(id), seq = Number(askSeq);
+    if (!id || waitMet !== 'false' || !row.isConnected || !visibility.size || !Number.isSafeInteger(seq)) continue;
+    if (item && (item.unread !== true || item.topic_id !== topic.id || item.seq !== seq ||
+        revisionOf(item) !== Number(askRevision))) continue;
+    if (!onScreen(row)) continue;
+    if (!item) {
+      // This cover can show an older decision beyond the loaded Record window.
+      views.sighted(seq, seq, reportVisibleReading(seq, seq, []));
+      continue;
+    }
+    shown.add(seq);
     arrivals.add(id);
   }
   if (!shown.size) return;

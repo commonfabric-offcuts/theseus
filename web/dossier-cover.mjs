@@ -255,6 +255,10 @@ function waitsLabel(doc, owner, wait, context) {
 }
 
 function refreshWaitState(row, next) {
+  for (const key of ['dossierAsk', 'askSeq', 'askRevision']) {
+    if (next.dataset[key] !== undefined) row.dataset[key] = next.dataset[key];
+    else delete row.dataset[key];
+  }
   if (next.dataset.waitMet === undefined || next.dataset.waitMet === row.dataset.waitMet) return;
   row.dataset.waitMet = next.dataset.waitMet;
   const label = row.children[0], current = next.children[0];
@@ -928,8 +932,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       ? new Intl.ListFormat('en', { type: 'conjunction' }).format(choiceLabels) : null;
     const row = line('cover-wait', [written, cover.owner, quote ? index : null, destination]);
     row.dataset.waitMet = String(met === true);
+    // The cover keeps the author's original question when the linked message is edited.
     if (!met && !ctx.readOnly && wait.actor_id === ctx.viewer && (wait.go_ahead || wait.options?.length) &&
-        wait.ask_id && Number.isSafeInteger(wait.ask_seq) && Number.isSafeInteger(wait.revision)) {
+        wait.ask_id && Number.isSafeInteger(wait.ask_seq) && wait.revision === 1 && !wait.go_ahead_changed) {
       row.dataset.dossierAsk = wait.ask_id;
       row.dataset.askSeq = String(wait.ask_seq);
       row.dataset.askRevision = String(wait.revision);

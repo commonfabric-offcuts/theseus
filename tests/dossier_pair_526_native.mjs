@@ -37,7 +37,6 @@ try {
     const root = await post('root', 'What time should the volunteers arrive?', { sender: 'person' });
     await control({ method: 'stack_act', operation_id: name + '-cover', sender: actor,
       kind: 'stack.cover', message_id: root.message_id, args: { nature: 'Tracking', stands: mode === 'chart' ? chartText : heading } }).then(committed);
-    await post('record', 'The volunteer list is ready.', { sender: 'person', post_args: { reply_to: root.message_id } });
     const answer = await post('answer', 'Ask the volunteers to arrive at 8:30 AM.', { sender: agent, join: true,
       post_args: { reply_to: root.message_id, addressees: [actor], intent: 'tell',
         reply_without_quote: 'The fixture answers the complete question.' } });
@@ -77,7 +76,7 @@ try {
       const dossier = page.locator(`#messages .reply-stack[data-stack="${root.message_id}"]`);
       const badge = dossier.locator('.stack-head .stack-new-action');
       const pair = dossier.locator('.stack-answer-pair');
-      const decision = dossier.locator('.dossier-cover [data-dossier-ask]');
+      const decision = dossier.locator('.dossier-cover .cover-wait[data-wait-met=false]').filter({ hasText: question });
       await pair.waitFor();
       await decision.waitFor();
       assert.equal(await badge.count(), 1);
@@ -88,7 +87,7 @@ try {
       assert.equal(await decision.count(), 1);
       assert.equal(await decision.getAttribute('data-dossier-ask'), ask.message_id);
       assert.equal(await decision.getByRole('button', { name: options[0] }).count(), 1);
-      assert.match(await dossier.locator('.stack-record-toggle').textContent(), /The volunteer list is ready/);
+      assert.doesNotMatch(await dossier.locator('.stack-record-toggle').textContent(), /Which entrance|8:30 AM/);
       assert.equal(await dossier.locator('.dev-release-charts').count(), Number(mode === 'chart'));
       const tab = dossier.locator('.stack-head').first();
       await tab.scrollIntoViewIfNeeded();
@@ -113,6 +112,21 @@ try {
       assert.match(await pair.textContent(), /Answered you/);
       assert.equal(await pair.getAttribute('data-unread'), 'false');
       assert.equal(await decision.getByRole('button', { name: options[0] }).count(), 1);
+      if (name === 'plain-1280-dark') {
+        const { body } = await control({ method: 'agent_view', actor: agent, name: 'source',
+          args: { source_ref: { kind: 'message', id: ask.message_id } } });
+        assert.ok(body.includes(question));
+        await control({ method: 'agent_edit', operation_id: name + '-edit', sender: agent,
+          message_id: ask.message_id, body: body.replace(question, 'Which entrance should the volunteers avoid?'),
+          revision: 1 }).then(committed);
+        await visit();
+        await decision.scrollIntoViewIfNeeded();
+        assert.equal(await decision.getAttribute('data-dossier-ask'), null, 'old cover words do not report an edited decision');
+        assert.equal((await badge.textContent()).trim(), '· 1 for you');
+        await badge.click();
+        await badge.waitFor({ state: 'detached' });
+        assert.equal(await decision.getByRole('button', { name: options[0] }).count(), 1);
+      }
       await decision.getByRole('button', { name: options[0] }).click();
       await decision.waitFor({ state: 'detached' });
       assert.deepEqual(pageErrors, []);
