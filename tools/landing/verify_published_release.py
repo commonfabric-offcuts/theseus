@@ -15,6 +15,7 @@ from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 from cleanup_released_work import releases  # noqa: E402
+from aim_next.ordinary_landing import VERDICT  # noqa: E402
 from github_commands import CommandFailed, read_command  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
 from released_evidence_archive import regular_file, sync_directory  # noqa: E402
@@ -130,7 +131,29 @@ def check_activation(live, base, merge):
             'schedule_registrations': registered}
 
 
-def check_approved_tree(live, folder, spec, rows, original):
+def check_reviewed_resolution(live, recorder, record, spec, rows, row, member):
+    reason = 'The conflict in item %s needs Audit approval of its exact carry' % member['number']
+    train = (record.get('measurements') or {}).get('train') or {}
+    audit = member.get('audit') or {}
+    review_id = audit.get('message_id')
+    revision = audit.get('revision')
+    carry = member['carry']
+    require(train.get('kind') == 'ordinary' and train.get('group_head') == spec['source'] and train.get('items') == rows
+            and isinstance(review_id, str) and bool(review_id) and review_id == row.get('review')
+            and type(revision) is int and revision > 0
+            and git(live, 'rev-parse', carry + '^@').decode().splitlines()
+            == [member['frozen_head'], spec['base']], reason)
+    message = recorder.view('source', {'source_ref': {'kind': 'message', 'id': review_id}})
+    require(message.get('revision') == revision and message.get('author_kind') == 'agent'
+            and not (message.get('withheld') or message.get('removal') or message.get('whisper')), reason)
+    first = next((line.strip() for line in (message.get('body') or '').splitlines()
+                  if line.strip() and not line.lstrip().startswith('>')), '')
+    verdict = VERDICT.fullmatch(first)
+    require(verdict is not None and (verdict['status'].lower(), verdict['items'], verdict['head'].lower())
+            == ('ship', str(member['number']), carry), reason)
+
+
+def check_approved_tree(live, folder, spec, rows, original, recorder, record):
     base, source, tree = spec['base'], spec['source'], spec['tree']
     objects = git(live, 'rev-parse', '--path-format=absolute', '--git-path', 'objects').decode().strip()
     # merge-tree writes only to this disposable object store.
@@ -151,9 +174,16 @@ def check_approved_tree(live, folder, spec, rows, original):
         require(all(isinstance(carry, str) and SHA.fullmatch(carry) for carry in carries)
                 and git(live, 'rev-parse', source + '^@').decode().splitlines() == carries,
                 'The group does not contain both recorded carries')
-        for member in sources:
-            require(ref(live, member['carry'] + '^{tree}') == clean_merge(base, member['frozen_head']),
-                    'The carry for item %s differs from its approved change' % member['number'])
+        for row, member in zip(rows, sources):
+            try:
+                expected = clean_merge(base, member['frozen_head'])
+            except subprocess.CalledProcessError as error:
+                if error.returncode != 1:
+                    raise
+                check_reviewed_resolution(live, recorder, record, spec, rows, row, member)
+            else:
+                require(ref(live, member['carry'] + '^{tree}') == expected,
+                        'The carry for item %s differs from its approved change' % member['number'])
         require(clean_merge(*carries) == tree, 'The group tree differs from the clean merge of its approved carries')
 
 
@@ -193,7 +223,7 @@ def verify(settings, folder, item, release):
     for head in dict.fromkeys(approved):
         require(isinstance(head, str) and SHA.fullmatch(head), 'The train has no exact approved head')
         git(live, 'merge-base', '--is-ancestor', head, merge)
-    check_approved_tree(live, folder, spec, rows, original)
+    check_approved_tree(live, folder, spec, rows, original, recorder, record)
 
     deployment = read_json(evidence / '10-verify.json')
     require((deployment.get('root_status'), deployment.get('cli_exit'), deployment.get('server_alive'),
