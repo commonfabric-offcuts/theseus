@@ -84,6 +84,14 @@ The view adds `deployed_ms` (the same time in epoch milliseconds),
  "native": {"pass": 208, "total": 208, "steps": {"journal": {"pass": 10, "total": 10}, "...": {}}}}
 ```
 
+When the deploy runs the paired speed check, `measurements.speed_gate`
+records the comparison rule and whether a second pair ran. A release with
+identical measured application, web and tools trees records that reason
+for passing the speed gate. Measurements keeps the samples from both
+pairs. The deploy evidence retains both fingerprints and the original
+reports.
+See [What got worse](targets.md#what-got-worse).
+
 Hosted Python jobs are partitions of one `python-units` step, not extra release
 checks. The combined summary adds their disjoint test counts once; a missing
 partition leaves that required step missing and the deploy refuses it

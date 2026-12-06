@@ -74,7 +74,12 @@ for the chosen group. It waits for any known runner boundary before asking
 Core to admit the exact group to merge. A missed cutoff at that decision
 leaves the release branch on the predecessor and the ready fix available.
 Once GitHub merges under that admission, the worker transfers both approvals
-and continues through Checks even if the cutoff passes.
+and continues through Checks even if the cutoff passes. The final merge
+trailer must list the approved items in group order. Both landing and deploy
+check the source claims before that trailer and keep the approved order in
+the release record. Update the landing kit and installed release guard
+together before the next group. Group preflight checks that the installed
+guard supports approved group ordering before it admits a merge.
 
 Restart the same detached command if the worker was interrupted. When
 GitHub already merged it, the worker checks that merge's parents and tree
@@ -85,6 +90,17 @@ still holds both source approvals. When the bound release already records
 the verified deploy, the worker checks the live and remote tips and resumes
 publication from the original attempt. A deploy that started with no matching
 verified record stops there for receipt inspection.
+
+If a merged group stopped before Combine and Build Master preserved the merge
+on a remote archive branch and restored the release branch to the verified
+Live predecessor, clear the reservation from the landing seat that admitted it.
+Run `/usr/bin/python3 -I tools/landing/release_group.py recover-restored FOLDER --archive-ref refs/heads/ARCHIVE`
+from the landing checkout. The command takes the landing lock, verifies the
+exact pull request, merge parents and tree, both remote refs, and both pieces
+still in Wait. It saves the evidence and clears the matching reservation.
+The original merge stays on the archive branch and both pieces stay in Wait.
+If the response is interrupted, rerun the same command to settle its saved
+operation.
 
 ## Released work copies
 
