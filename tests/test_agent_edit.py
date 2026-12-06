@@ -56,6 +56,28 @@ class AgentEditCase(test_message_edit.EditCase):
 class AcceptanceCase(AgentEditCase):
     """Tony's screenshot: the agent's correction is one message, struck through for the reader who had read it."""
 
+    def test_delayed_sighting_leaves_an_unseen_edit_pending(self):
+        message = self.posted()
+        self.read_through("owner", message)
+        self.committed(self.edit(message, FIXED, actor="agent-a"))
+        nearby = self.posted("A second visible message")
+        first, last = (self.item(identity)["seq"] for identity in (message, nearby))
+
+        def report(versions):
+            return self.committed(self.command("topic.read_through", {
+                "from_seq": first, "seq": last, "seen_revisions": versions,
+            }, target={"topic_id": "t1"}))
+
+        old = report({message: 1, nearby: 1})
+        self.assertEqual(old["seen_revisions"], {nearby: 1})
+        self.assertEqual(old["acknowledged"], 1)
+        self.assertEqual(self.state("owner", message), "pending")
+        self.assertEqual(self.state("owner", nearby), "acknowledged")
+        current = report({message: 2})
+        self.assertEqual(current["seen_revisions"], {message: 2})
+        self.assertEqual(current["acknowledged"], 1)
+        self.assertEqual(self.state("owner", message), "acknowledged")
+
     def test_an_agents_correction_is_one_message_struck_for_the_reader_who_read_it_and_whole_for_the_one_who_had_not(self):
         message = self.posted()
         self.read_through("owner", message)

@@ -358,12 +358,26 @@ class Conversation:
 
     def _command_topic_read_through(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"topic_id"} or "seq" not in args or set(args) - {"seq", "from_seq"}:
+        if set(target) != {"topic_id"} or "seq" not in args or set(args) - {"seq", "from_seq", "seen_revisions"}:
             raise Refusal("INVALID_ARGUMENT", "Name one topic and the sequence read through")
         through, start = args["seq"], args.get("from_seq", 0)
         if any(type(value) is not int or not 0 <= value <= 9223372036854775807 for value in (through, start)) or start > through:
             raise Refusal("INVALID_ARGUMENT", "The sequences read are nonnegative integers, from_seq at most seq")
         topic = self._topic(db, actor, target["topic_id"])
+        seen = None
+        if "seen_revisions" in args:
+            versions = args["seen_revisions"]
+            if not isinstance(versions, dict) or any(type(value) is not int or not 1 <= value <= 9223372036854775807
+                                                     for value in versions.values()):
+                raise Refusal("INVALID_ARGUMENT", "Give the message ids and positive revisions seen")
+            versions = {_identifier(identity, "message_id"): value for identity, value in versions.items()}
+            # Sightings apply only to the exact words still current in this
+            # transaction. An edit can reopen the delivery at the same seq.
+            seen = dict(db.execute("SELECT m.id,v.value FROM json_each(:versions) v CROSS JOIN messages m ON m.id=v.key "
+                                   "WHERE m.topic_id=:topic AND m.seq BETWEEN :start AND :through AND " + whispers.VISIBLE +
+                                   " AND " + revision() + "=v.value",
+                                   {"versions": _json(versions), "topic": topic["id"], "start": start,
+                                    "through": through, "actor": actor}))
         # Subscription groups are kept per topic and participation epoch. Every
         # join or leave advances the epoch and only the epoch left is cancelled,
         # so the current epoch's group is the live one and only its pending rows
@@ -375,11 +389,15 @@ class Conversation:
                           "AND g.pending_count>0 AND m.seq>=? AND m.seq<=?",
                           (topic["id"], actor, start, through)).fetchall()
         rows = sorted(rows + self._pending_addressed(db, actor, topic["id"], start, through), key=lambda row: row["seq"])
+        if seen is not None:
+            rows = [row for row in rows if row["message_id"] in seen]
         for row in rows:
             self._acknowledge(db, actor, row)
         result = {"topic_id": topic["id"], "seq": through, "acknowledged": len(rows)}
         if "from_seq" in args:
             result["from_seq"] = start
+        if seen is not None:
+            result["seen_revisions"] = seen
         return result, []
 
     def _pending_addressed(self, db, actor, topic_id, start, through):

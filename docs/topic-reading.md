@@ -317,7 +317,11 @@ inside one. What the page reports as read (`topic.read_through`) is only
 what was on screen. A range runs over messages in the topic's order and
 ends at a loaded message that was not seen (`seenRanges`). So a folded
 reply, or a message between a stack and its new place, is never reported
-read.
+read. A browser sighting includes the exact revisions in that range. Core
+settles each matching delivery in the same transaction and reports the
+matched revisions. If an edit arrives first, the older sighting leaves the
+edited delivery unread. The CLI's explicit read-through can still settle a
+range selected by its operator.
 
 ## Images in a card (474)
 

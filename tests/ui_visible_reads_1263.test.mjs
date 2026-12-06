@@ -34,8 +34,12 @@ function fixture(count = 3) {
     $: () => list, entries: () => { walks++; return { *[Symbol.iterator]() { for (const entry of nodes) { visits++; yield entry; } } }; },
     messageEntries: entries, views: { messages: records, runOf: id => records.get(id)?.run ?? 'run',
       opened: seq => opened.push(seq), sighted: (...args) => sighted.push(args), windowRoots: new Set(), windowHints: new Map() },
-    newAbove: new Set(), paintNewAbove() {}, openedHere: id => opened.push(id), seenRanges, ReadThrough,
-    crypto: { randomUUID: () => 'operation-' + ++operations }, api: { command: async envelope => { envelopes.push(envelope); return receipt; } },
+    newAbove: new Set(), paintNewAbove() {}, openedHere: id => opened.push(id), seenRanges, ReadThrough, revisionOf,
+    crypto: { randomUUID: () => 'operation-' + ++operations }, api: { command: async envelope => {
+      envelopes.push(envelope);
+      const answer = await receipt;
+      return !answer?.result ? answer : { ...answer, result: { seen_revisions: envelope.args.seen_revisions, ...answer.result } };
+    } },
     IntersectionObserver: class { constructor(callback, options) { this.callback = callback; this.options = options; this.targets = new Set(); observers.push(this); }
       observe(entry) { this.targets.add(entry); } unobserve(entry) { this.targets.delete(entry); } disconnect() { this.targets.clear(); } },
     window: { addEventListener: (name, fn) => { events[name] = fn; } }, anchorWatch: null, live: null, unheard() {}, stackFeed: null, stopDays() {},
@@ -79,6 +83,7 @@ test('526 a Reader still showing earlier words does not report the newer loaded 
   f.actions.noteRead();
   await f.flush();
   assert.equal(f.envelopes.length, 1);
+  assert.equal(f.envelopes[0].args.seen_revisions.m1, 2);
 });
 
 test('526 cover sightings report only the visible revision of the linked decision', async () => {
@@ -111,6 +116,8 @@ test('526 cover sightings report only the visible revision of the linked decisio
   f.actions.noteRead();
   await f.flush();
   assert.deepEqual(f.envelopes.map(e => [e.args.from_seq, e.args.seq]), [[2, 2], [4, 4]]);
+  assert.equal(f.envelopes[0].args.seen_revisions.m2, 2);
+  assert.equal(f.envelopes[1].args.seen_revisions['older-decision'], 2);
 });
 
 for (const count of [1, 40, 300]) test(`1263 ${count} retained cards: observer/read processing visits only its current candidates`, async () => {

@@ -519,6 +519,7 @@ export class TopicViews {
         !integer(result.from_seq) || !integer(result.seq) || result.from_seq > from || result.seq < through) return [];
     const changed = [];
     for (const [id, revision] of revisions) {
+      if (result.seen_revisions && result.seen_revisions[id] !== revision) continue;
       // A Record page in flight may admit the cover's message after this receipt.
       if (id === cover?.id && !this.messages.has(id)) this.dossierSeen.set(id, revision);
       else if (this.settleDossierMessage(id, revision)) changed.push(id);
