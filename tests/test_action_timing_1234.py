@@ -144,10 +144,10 @@ class ActionTimingCase(fixtures.StoreCase):
         speed = self.store.view("owner", "health", {})["speed"]
         self.assertTrue(speed["alert"])
         self.assertEqual(speed["measures"], [{"text": words, "alert": True} for words in (
-            "First card after reads · 346 ms · target 300 ms", "Ready after first card · 1,180 ms · target 1,000 ms",
-            "Star reads · 27 reads · target 24 reads", "Slowest wait (journal lock) · 1,200 ms · target 1,000 ms")])
+            "First card after reads · 346 ms · target 300 ms", "Ready after first card · 1,180 ms · target 1,000 ms",
+            "Star reads · 27 reads · target 24 reads", "Slowest wait (journal lock) · 1,200 ms · target 1,000 ms")])
         self.assertEqual(speed["text"], "Over target (median of your last 4 opens). "
-                         "Slowest wait (journal lock) took 1,200 ms (target 1,000 ms) · +3 more.")
+                         "Slowest wait (journal lock) took 1,200 ms (target 1,000 ms) · +3 more.")
         self.record([opening(1, first_card_ms=None)], actor="agent-a")
         their_speed = self.store.view("agent-a", "health", {})["speed"]
         self.assertFalse(their_speed["alert"])

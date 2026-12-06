@@ -57,7 +57,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
       } });
       const speed = await until(() => readSpeed(p), 'the Speed line appears');
       assert.equal(speed.summary, 'Speed: ' + stored.text);
-      assert.equal(speed.summary, 'Speed: Over target in your last open. First card after reads took 410 ms (target 300 ms) · +1 more.');
+      assert.equal(speed.summary, 'Speed: Over target in your last open. First card after reads took 410 ms (target 300 ms) · +1 more.');
       assert.deepEqual(speed.details, stored.measures.map(measure => measure.text));
       assert.equal(speed.bad, true);
       assert.equal(await p.evaluate(`(() => {
@@ -75,8 +75,10 @@ export async function healthChecks({ check, page, until, control, view, facts, s
       assert.deepEqual(await p.evaluate(`(() => {
         const row = document.querySelector('[data-key="speed"]');
         const alert = getComputedStyle(row.querySelector('summary')).color;
-        return [row.open, ...Array.from(row.querySelectorAll('p'), p => getComputedStyle(p).color === alert)];
-      })()`), [true, true, true, false, false]);
+        const measures = Array.from(row.querySelectorAll('p'), p => getComputedStyle(p));
+        return { open: row.open, alerts: measures.map(style => style.color === alert),
+          sizes: new Set(measures.map(style => style.fontSize)).size };
+      })()`), { open: true, alerts: [true, true, false, false], sizes: 1 });
       await shot(p, `speed-open-${width}`);
       assert.deepEqual(p.errors, []);
       await p.close();

@@ -526,7 +526,8 @@ The CLI prints those same measurements below its Speed line.
 
 `aim-next opens [--reader ACTOR]` lists the permitted observations with the
 opening time, browser, kind, message count, first card after reads, ready after
-the first card, four waits, number of recorded reads, and dropped reads. In JSON,
+the first card, four waits, and recorded and dropped foreground reads. The separate
+Speed star count can include background requests and requests after ready. In JSON,
 unavailable measurements are null and times and durations are in milliseconds.
 Timing reports never record a topic title or message content. These displays
 read saved observations without adding a request to topic opening.

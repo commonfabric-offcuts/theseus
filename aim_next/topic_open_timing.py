@@ -168,9 +168,9 @@ def speed(db, actor):
     measures = []
     missed = []
     for label, value, target, unit in metrics:
-        measured = f"{_measured(value, target)} {unit}" if value is not None else "unavailable"
+        measured = f"{_measured(value, target)} {unit}" if value is not None else "unavailable"
         alert = value is not None and value > target
-        measures.append({"text": f"{label} · {measured} · target {target:,} {unit}", "alert": alert})
+        measures.append({"text": f"{label} · {measured} · target {target:,} {unit}", "alert": alert})
         if alert:
             missed.append((label, value, target, unit))
     count = len(entries)
@@ -179,7 +179,7 @@ def speed(db, actor):
         label, value, target, unit = max(missed, key=lambda entry: entry[1] / entry[2])
         measured = _measured(value, target)
         worst = (f"{label} reached {measured} (target {target:,})" if unit == "reads"
-                 else f"{label} took {measured} ms (target {target:,} ms)")
+                 else f"{label} took {measured} ms (target {target:,} ms)")
         more = f" · +{len(missed) - 1} more" if len(missed) > 1 else ""
         text = f"Over target {window}. {worst}{more}."
     elif any(value is not None for _, value, _, _ in metrics):

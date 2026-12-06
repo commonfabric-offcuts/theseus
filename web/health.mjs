@@ -442,7 +442,7 @@ export class HealthPage {
       }
       for (const words of line.details) details.append(this.el('p', words, 'muted'));
       for (const measure of line.measures ?? []) {
-        details.append(this.el('p', measure.text, measure.alert ? 'health-metric-alert' : 'muted'));
+        details.append(this.el('p', measure.text, measure.alert ? 'health-metric-alert' : undefined));
       }
       lines.append(details);
     }
