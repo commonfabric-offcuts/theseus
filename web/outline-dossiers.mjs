@@ -392,6 +392,8 @@ export class OutlineDossiers {
       }
       return accepted;
     });
+    // A load can wait in the batcher or rail queue before Api sees it.
+    handles.api?.openingTiming?.trackStarWork(reading);
     return state.busy;
   }
   paint(state) {

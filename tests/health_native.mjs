@@ -28,6 +28,63 @@ export async function healthChecks({ check, page, until, control, view, facts, s
   };
   const failingWhy = "the helper that puts a wake in the Codex app's queue failed (it exited with an error)";
 
+  await check('health Speed shows the reader’s recent median and the alert colour', async () => {
+    const desktop = await healthPage('health-speed-empty', { beforeNavigate: async q => {
+      await q.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 880, deviceScaleFactor: 1, mobile: false });
+    } });
+    const readSpeed = async p => line(await readPage(p), 'speed');
+    const empty = await until(() => readSpeed(desktop), 'the Speed line appears');
+    assert.equal(empty.summary, 'Speed: No openings recorded yet');
+    assert.equal(empty.bad, false);
+    await desktop.evaluate(`document.querySelector('[data-key="speed"]').scrollIntoView({block:'center'})`);
+    await shot(desktop, 'speed-empty');
+    await desktop.close();
+
+    await control({ method: 'health_record_opening', record: {
+      v: 1, kind: 'topic_open', id: 'health-record-opening', opening: 'cold', topic_id: facts.topic_id,
+      messages: 80, build: 'dev-426', browser: 'chromium', device: 'desktop', started_ms: 1700000000000,
+      elapsed_ms: 1800, document_ms: 70, script_loaded_ms: 100, script_ran_ms: 150,
+      burst_ms: 200, first_card_ms: 610, ready_ms: 1800,
+      reads: Array.from({ length: 20 }, () => ({ view: 'stars', start_ms: 155, end_ms: 180 })),
+      dropped_reads: 0, star_reads: 20, waits_ms: { journal_lock: 770, journal_database: 125, initial_editor: 40 },
+      tasks: { source: null, busy_ms: null, script_ms: null, layout_ms: null }
+    } });
+    const stored = (await view('health', {})).speed;
+    assert.equal(stored.alert, true);
+    for (const width of [1280, 390]) {
+      const p = await healthPage(`health-speed-${width}`, { beforeNavigate: async q => {
+        await q.send('Emulation.setDeviceMetricsOverride', { width, height: 880, deviceScaleFactor: 1, mobile: width === 390 });
+      } });
+      const speed = await until(() => readSpeed(p), 'the Speed line appears');
+      assert.equal(speed.summary, 'Speed: ' + stored.text);
+      assert.equal(speed.summary, 'Speed: Over target in your last open. First card after reads took 410 ms (target 300 ms) · +1 more.');
+      assert.deepEqual(speed.details, stored.measures.map(measure => measure.text));
+      assert.equal(speed.bad, true);
+      assert.equal(await p.evaluate(`(() => {
+        const row = document.querySelector('[data-key="speed"] summary');
+        row.scrollIntoView({block:'center'});
+        const swatch = document.createElement('span');
+        swatch.style.color = 'var(--alert)';
+        document.body.append(swatch);
+        const same = getComputedStyle(row).color === getComputedStyle(swatch).color;
+        swatch.remove();
+        return same && document.documentElement.scrollWidth <= document.documentElement.clientWidth;
+      })()`), true);
+      await shot(p, `speed-closed-${width}`);
+      await p.point('[data-key="speed"] summary');
+      assert.deepEqual(await p.evaluate(`(() => {
+        const row = document.querySelector('[data-key="speed"]');
+        const alert = getComputedStyle(row.querySelector('summary')).color;
+        const measures = Array.from(row.querySelectorAll('p'), p => getComputedStyle(p));
+        return { open: row.open, alerts: measures.map(style => style.color === alert),
+          sizes: new Set(measures.map(style => style.fontSize)).size };
+      })()`), { open: true, alerts: [true, true, false, false], sizes: 1 });
+      await shot(p, `speed-open-${width}`);
+      assert.deepEqual(p.errors, []);
+      await p.close();
+    }
+  });
+
   await check('health Signal receipts and retries fit on phone and laptop in both themes', async () => {
     await control({ method: 'owner_signal_preview', enabled: true });
     try {

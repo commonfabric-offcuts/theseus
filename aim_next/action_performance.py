@@ -107,7 +107,7 @@ def health(db, actor, now):
 class ActionPerformance:
     def _view_topic_open_timings(self, db, actor, args):
         from . import topic_open_timing
-        return topic_open_timing.openings_for(self, db, actor, args.get("workspace_id"))
+        return topic_open_timing.openings_for(self, db, actor, args.get("workspace_id"), args.get("reader"))
 
     def _command_performance_record(self, db, actor, envelope):
         from .delivery import _now_ms

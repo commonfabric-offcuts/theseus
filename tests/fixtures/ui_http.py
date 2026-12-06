@@ -1303,6 +1303,9 @@ def main():
                             answer = current._effect(guard, preview)
                         if not request["enabled"]:
                             signal_config.unlink(missing_ok=True)
+                    elif freshness and request["method"] == "health_record_opening":
+                        answer = command("performance.record", "health-record-opening",
+                                         {"records": [request["record"]]})
                     elif freshness and request["method"] == "health":
                         # The fixture agent's wakes through Core's own runner acts, for
                         # the Health page (docs/health.md). "start" gives it a queue

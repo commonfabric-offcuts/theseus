@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OutlineRail, Opened } from '../web/outline-rail.mjs';
+import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { Element, matches } from './fixtures/mini_dom.mjs';
 import { book, scopeOf } from '../web/outline-order.mjs';
 import { KEY_WORDS } from '../web/pane-keys.mjs';
@@ -78,7 +79,7 @@ const memory = () => {
 const item = (id, extra = {}) => ({ id, title: 'Outcome ' + id, title_truncated: false, owner_id: 'reader', version: 1, unread: 2, addressed: 0, light: null, ...extra });
 const contexts = new WeakSet();
 
-async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fixture-902', phone = false, here = 'w1', outcomes = null, topicRows = null, beforeTopics = null, navigationCurrent = null } = {}) {
+async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fixture-902', phone = false, here = 'w1', outcomes = null, topicRows = null, beforeTopics = null, navigationCurrent = null, openingTiming = null } = {}) {
   if (!contexts.has(t)) {
     contexts.add(t);
     const previous = globalThis.document, listeners = new Set(book.listeners), scopes = new Map(book.scopes);
@@ -118,7 +119,10 @@ async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fi
         next_cursor: start + items.length < all.length ? topicPosition(items.at(-1)) : null };
     }
     if (name === 'conversation') return { instance_id: instance, conversation: null };
-    if (name === 'stars' || name === 'memory_stars') return { ...base, items: [] };
+    if (name === 'stars' || name === 'memory_stars') {
+      openingTiming?.starAttempt(name);
+      return { ...base, items: [] };
+    }
     assert.fail('Unexpected read: ' + name);
   };
   const outline = new OutlineRail({ host, doc, storage, read, open: (target, title) => { moves.push([target, title]); return true; } });
@@ -133,13 +137,50 @@ async function fixture(t, { storage = memory(), actor = 'reader', instance = 'fi
     outline.begin(true);
     const next = handles(id); next.route = { kind, id: kind === 'topic' ? 't-' + id : id };
     if (kind === 'topic') next.topic = { id: 't-' + id, workspace_id: id, title: 'Topic ' + id, list_position: 1, state: 'active' };
-    outline.ready(next); await flush();
+    if (openingTiming) Object.assign(next, { deferOutlineStars: true, api: { ...next.api, openingTiming } });
+    outline.ready(next);
+    if (openingTiming) outline.startStars(next);
+    await flush();
   };
-  await arrive(here);
+  if (!openingTiming) await arrive(here);
   return { outline, doc, storage, reads, moves, rows, arrive, flush,
     outcome: id => outline.outcomes.get(id), click: (node, options) => emit(node, 'click', options),
     key: (node, key, options) => emit(node, 'keydown', { key, ...options }), refuseTopics: () => { refuseTopics = true; } };
 }
+
+test('456 the opening star count waits for the first outline topic rows', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const opening = new TopicOpeningTiming('switch', {
+    clock: () => 0, perf: null, Observer: null, later: callback => callback(),
+  });
+  const entered = Promise.withResolvers(), topicRows = Promise.withResolvers();
+  const storage = memory();
+  storage.setItem('aim-next.outline-open.' + JSON.stringify(['fixture-902', 'reader']),
+    JSON.stringify({ every: true, marks: {} }));
+  const f = await fixture(t, {
+    openingTiming: opening, storage, outcomes: [item('w1')],
+    beforeTopics: () => { entered.resolve(); return topicRows.promise; },
+  });
+  const loads = f.arrive('w1', 'topic');
+  await entered.promise;
+  const reports = [];
+  opening.finish({ topicId: 't-w1', messageCount: 1, build: 'fixture', current: () => true,
+    starsStarted: Promise.resolve(true), send: report => reports.push(report.star_reads) });
+  await Promise.resolve();
+  t.mock.timers.tick(400);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(f.reads.map(([name]) => name).filter(name => name.endsWith('stars')), []);
+  assert.deepEqual(reports, [], 'an opening with no outline rows yet does not report zero');
+  topicRows.resolve();
+  await loads;
+  t.mock.timers.tick(350);
+  await Promise.resolve();
+  await Promise.resolve();
+  const stars = f.reads.filter(([name]) => name === 'stars' || name === 'memory_stars');
+  assert.ok(stars.length > 0);
+  assert.deepEqual(reports, [stars.length]);
+});
 
 test('957 unconfirmed decoration never refuses the outline or another outcome', async t => {
   const f = await fixture(t, { instance: '957-unconfirmed', outcomes: [

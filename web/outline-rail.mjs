@@ -398,7 +398,11 @@ export class OutlineRail {
     for (const outcome of this.outcomes.values()) outcome.rail?.updateCurrent(this.currentTopicIn(outcome.id));
     this.doc.getElementById('rail')?.setAttribute('aria-label', 'Outcomes');
     this.paint();
-    if (!handles.outcomeChanges) { if (this.sidebarChanges.enabled) changed(); else this.reload(); }
+    if (!handles.outcomeChanges) {
+      const projection = this.sidebarChanges.enabled ? changed() : this.reload();
+      // The first lists can reveal the topic rows that supply the star loads.
+      if (handles.deferOutlineStars) handles.api?.openingTiming?.trackStarWork(projection);
+    }
   }
   startStars(handles) {
     if (this.handles !== handles || !this.starsPaused) return;

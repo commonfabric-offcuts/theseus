@@ -931,7 +931,7 @@ class Health:
         """The runner, each agent's waiting work and wakes, the Mac's load and the latest release, read together."""
         from .delivery import _now_ms
         from . import wake_diagnostics
-        from . import action_performance
+        from . import action_performance, topic_open_timing
         now = _now_ms()
         state = self._runner_state(db)
         routes = self._health_routes(db)
@@ -1010,7 +1010,7 @@ class Health:
         machine = {**(self._machine or machine_load)(), **machine_health.view(db, now)}
         answer = {"instance_id": self.instance_id, "read_ms": now, "commit_seq": self._commit_seq(db), "red": sorted(reds), "runner": runner, "agents": agents,
                 "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": machine, "schema_version": schema,
-                "tab_performance": action_performance.health(db, actor, now),
+                "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
                 "longest_database_write": longest_write(self.path)}
         if release_gap is not None:
             answer['release_gap'] = release_gap
@@ -1170,6 +1170,10 @@ def report_lines(answer, at):
             ", ".join(str(item) for item in release["items"]) or "no pipeline item"))
     else:
         lines.append("Latest release: none recorded")
+    speed = answer.get("speed")
+    if speed:
+        lines.append("Speed: " + speed["text"])
+        lines.extend("  " + measure["text"] for measure in speed["measures"])
     helper = answer.get("passkey_helper")
     if helper:
         state = "ready (webauthn %s)" % helper["version"] if helper["status"] == "ready" else helper["status"].replace("-", " ")

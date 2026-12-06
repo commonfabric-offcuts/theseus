@@ -310,6 +310,11 @@ export function healthLines(answer, { now, feed } = {}) {
   } else {
     lines.push({ group: 'This Mac and releases', key: 'release', label: 'Latest release', summary: 'No release is recorded yet', details: [], bad: false });
   }
+  if (answer.speed) {
+    const speed = answer.speed;
+    lines.push({ group: 'Theseus', key: 'speed', label: 'Speed', summary: speed.text,
+      details: [], measures: speed.measures, bad: speed.alert });
+  }
   const timing = answer.tab_performance;
   const ms = value => Number.isFinite(value) ? `${Math.round(value)} ms` : 'unavailable';
   const details = timing ? [
@@ -436,6 +441,9 @@ export class HealthPage {
         const row=this.el('p');row.append(link);details.append(row);
       }
       for (const words of line.details) details.append(this.el('p', words, 'muted'));
+      for (const measure of line.measures ?? []) {
+        details.append(this.el('p', measure.text, measure.alert ? 'health-metric-alert' : undefined));
+      }
       lines.append(details);
     }
     parts.push(lines);
