@@ -935,16 +935,31 @@ async function present(presentation, timing = null) {
   } else {
     // A newly opened cold source consumes a canonical slot immediately,
     // without waiting for another arrival to retire passive feed records.
-    if (views?.windowOptions && views.messages.size) { views.trimWindow(); paintViews('messages'); }
+    if (views?.windowOptions && views.messages.size) {
+      const pressured = Boolean(views.windowPressure);
+      if (views.trimWindow().length) paintViews('messages');
+      else if (pressured !== Boolean(views.windowPressure)) paintWindowGaps();
+    }
     retainRevisionTargets(presentation);
     offerAuthor(presentation);
     let dossierError = null;
-    try { await readReaderDossier(presentation, (name, args) => api.view(name, args, { readClass: 'foreground', timing: presentation.timing })); }
-    catch (error) { dossierError = error; }
+    const dossier = presentation.source.dossier;
+    const hasDossier = dossier?.root_id && typeof dossier.alone === 'boolean' && dossier.first;
+    const readDossier = () => readReaderDossier(presentation, (name, args) =>
+      api.view(name, args, { readClass: 'foreground', timing: presentation.timing }));
+    if (!hasDossier) {
+      try { await readDossier(); }
+      catch (error) { dossierError = error; }
+    }
     if (!registry.isCurrent(presentation)) return;
     revokeMedia(); reader.presentation = presentation;
     delete $('reader').dataset.discovered;
     reader.show(presentation.source, presentation.editors, { opener: presentation.opener, topics: [topic], presentation, mode: presentation.mode });
+    // The admitted source supplies the initial title. Refresh its placement
+    // without holding the text or composing controls for that lookup.
+    if (hasDossier) readDossier().then(loaded => {
+      if (loaded && registry.isSourceCurrent(presentation)) paintReaderTitle();
+    }).catch(() => { /* The admitted title remains readable. */ });
     $('source-body').classList.toggle('notebook-reading-source', presentation.source.source_ref.kind === 'memory');
     receiveNotebookQuote(presentation);
     cardReplies?.paint();
@@ -1351,18 +1366,26 @@ function rememberEditBodyClick(id, card, event, opened) {
 // or Read it; every other open passes none and clears nothing.
 async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null } = {}) {
   if (holdCardReplyRestores) { status('Reply recovery is not ready.'); return null; }
+  if (reader.pendingSource) reader.finishClose();
   if (ref.kind === 'message') clearVisitNew(ref.id);
   const request = ++opening;
   const from = registry.interactive, currentTopic = topic, currentViews = views, accessEpoch = listAccessEpoch;
+  const samePage = source => request === opening && !retired && !shell.peopleFenced && !api.signedOut &&
+    topic?.id === currentTopic.id && views === currentViews && accessEpoch === listAccessEpoch &&
+    !(source && ref.kind === 'message' && views.removals?.get(ref.id)?.kind === 'unsent');
   views.retain(views.currentItem, ref.kind === 'memory' ? ref.id : null);
   status('');
   try {
-    const presentation = await marks.open(registry, ref, { topicId: topic.id, opener, mode, replyCard, fromCardReply, timing }, act);
+    const preview = reader.showAdmittedSource ? {
+      currentSource: samePage,
+      previewSource: (source, token) => topicUnavailable || authorityReviewPending()
+        ? null : reader.showAdmittedSource(source, { opener, topics: [currentTopic], token }),
+    } : {};
+    const presentation = await marks.open(registry, ref, { topicId: topic.id, opener, mode, replyCard, fromCardReply, timing, ...preview }, act);
     // A cancelled open can resolve null. Even a returned presentation must
     // still be the current, available source actually shown by the Reader.
     const source = presentation?.source;
-    if (ref.kind === 'message' && presentation && request === opening && !retired &&
-        topic === currentTopic && views === currentViews && accessEpoch === listAccessEpoch &&
+    if (ref.kind === 'message' && presentation && samePage(source) &&
         presentation.token === registry.generation && registry.isCurrent(presentation) &&
         !presentation.sourceUnavailable && !presentation.availabilityUnconfirmed &&
         reader.dialog.open && reader.presentation === presentation && reader.source === source &&
@@ -3978,6 +4001,9 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
   }
 }
 function learnMessageRemoval({ message_id, removal }) {
+  if (removal.kind === 'unsent' && reader.pendingSource?.source.source_ref.id === message_id) {
+    registry.cancelOpen(); reader.finishClose();
+  }
   questionStates?.remove(message_id);
   if (typeof removeChoiceReply === 'function') removeChoiceReply(message_id);
   // Bind the shared terminal map before learnRemoval paints. A separate head
@@ -4772,7 +4798,10 @@ function placeUpdateStatus(dialog) {
   repaintChoiceNotices(document);
 }
 function updateStatus(state) {
-  if (state.kind === 'authority') { ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear(); }
+  if (state.kind === 'authority') {
+    if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
+    ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear();
+  }
   updateState = state;
   const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && state.message === '';
   $('updates-status').hidden = quiet;
@@ -4789,6 +4818,7 @@ function updateStatus(state) {
   if (state.kind === 'reconnect') run(reconnect);
 }
 async function checkAvailability(read, current, topicDenied = true) {
+  if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
   dossierHeads?.invalidate();
   views.resetStars();
   if (topicDenied) {
@@ -5167,6 +5197,7 @@ async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
   const first = !api.signedOut;
   api.signedOut = true;
+  if (reader?.pendingSource) reader.finishClose();
   stopPeopleAdminSessionCheck?.();
   peopleAdminPage?.leave();
   // A signed-out answer during an identity check cannot confirm the prior writer.
@@ -5690,6 +5721,7 @@ async function initialize() {
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
     images: topicImages, imageBytes, pageImage, displayRules,
+    cancelOpen: () => registry.cancelOpen(),
     noticeSurface: placeUpdateStatus,
     messageChanges: () => messageChanges, toggleMessageChanges,
     sourceRedrawn: paintReaderThumb$,
