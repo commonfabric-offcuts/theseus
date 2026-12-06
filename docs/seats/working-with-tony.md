@@ -17,10 +17,23 @@ Use [the supplied runtime and task paths](../runtime-roots.md) for the selected 
 
 Answer the person who asked in their existing reply stack. Quote the passage
 you are answering. Address the reply to the author of the request.
-Use an Ask to that person when you need their decision. For a choice, give
-each choice an `--option` and supply a `--default`. For permission, use
-`--go-ahead` with its built-in buttons. Keep a private request in its existing private
-channel. Report what changed and what the requester can verify there.
+Keep a private request in its existing private channel. Report what changed
+and what the requester can verify there.
+
+## Observe, Orient, Decide, Act
+
+- **Observe** with a Tell. `--tells tony "Both fixes passed review."`
+- **Orient** with an open Ask when you need to understand something.
+  `--asks tony --no-go-ahead "What did the cover show before you opened it?"`
+- **Decide** with `--decide tony`. Put the question first and give each option
+  the name of an outcome in the person's words. When the actions can all go
+  together, offer all of them as the first option. `--decide tony --option
+  "Do both fixes" --option "Fix the cover first" --default "Keep the current
+  queue order" "Which fixes should go first?"` Give a permission decision
+  with `--decide tony --go-ahead --default "Keep the release on hold" "May I
+  resume the release?"`. The default describes what happens while it is open.
+- **Act** on the exact recorded answer, then close the loop in a Tell.
+  `--tells tony "Both fixes went through review and are live."`
 
 Put the question first in an Ask and keep any hands-on instruction to one
 step per message. Answer in the dossier Tony is reading. Keep status on its
