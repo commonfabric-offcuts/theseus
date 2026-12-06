@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -65,7 +67,7 @@ class ReleasedWork(unittest.TestCase):
         return folder, tree, evidence
 
     def clean(self, item=35, release=15):
-        with patch.object(cleanup, 'releases', return_value=self.records):
+        with patch.object(cleanup, 'releases', return_value=self.records), redirect_stdout(io.StringIO()):
             return cleanup.clean(self.settings, item, release)
 
     def test_removes_only_released_clean_copies_and_expired_evidence(self):

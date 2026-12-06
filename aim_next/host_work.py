@@ -15,7 +15,9 @@ import time
 
 
 DEFAULT_LOCK_DIR = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local" / "share" / "theseus" / "locks"
-TEST_TEMP = Path("/tmp") / f"theseus-tests-{os.getuid()}"
+# Wake replay starts an executable from this directory. The runner needs its
+# parent chain to be trusted, so the shared, writable /tmp cannot be its root.
+TEST_TEMP = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".theseus-test-tmp"
 TEMP_MAX_AGE = 24 * 60 * 60
 OWNER_FILE = ".theseus-test-temp-v1"
 

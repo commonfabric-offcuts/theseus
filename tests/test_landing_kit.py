@@ -42,9 +42,7 @@ class Seat(unittest.TestCase):
         (package / '__init__.py').touch()
         host_work = (ROOT / 'aim_next' / 'host_work.py').read_text()
         test_temp = self.root / 'owned-test-temp'
-        (package / 'host_work.py').write_text(host_work.replace(
-            'TEST_TEMP = Path("/tmp") / f"theseus-tests-{os.getuid()}"',
-            f'TEST_TEMP = Path({str(test_temp)!r})'))
+        (package / 'host_work.py').write_text(host_work + f'\nTEST_TEMP = Path({str(test_temp)!r})\n')
         self.settings = {key: str(self.root / key) for key in config.KEYS}
         self.settings.update({'guard': 'guard.json', 'seat': 'tester', 'workspace': 'w', 'dossier_tells': 'tony',
                               'cards_note': 'n-1', 'releases_topic': 't-1', 'remote': 'r', 'repo': 'o/r', 'release_branch': 'b'})
