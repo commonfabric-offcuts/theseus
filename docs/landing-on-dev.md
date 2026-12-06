@@ -88,6 +88,21 @@ verified record stops there for receipt inspection.
 
 ## Released work copies
 
+Ordinary publication runs a read-only verification after the release dossier
+and Cards entries read back. For a judged release, use
+`bash tools/landing/publish.sh ITEM LANDING_FOLDER --judged` after the deploy
+has verified Live and the dossier and card drafts are ready. Retrying either
+publication uses the saved board operations.
+
+The publication attempt saves `RELEASE-VERIFICATION.json` with the bound release,
+the actual Git tree, and the approved ancestors. It reconstructs an ordinary
+group's tree from both approved sources. On current Live it checks the release
+ref, clean checkout, runner Health, the served page's build stamp, and every
+versioned asset including startup modules. It records the static schedule
+activation findings from the released source. A later retry of an older
+publication uses the original deployment health receipt and identifies it as
+historical evidence.
+
 Set `cleanup_root` to the build-master seat’s work directory. In each
 `SPEC.json`, declare the seat’s own source and control checkout paths with
 their registered heads in `cleanup.worktrees`. Entries have `path` and
@@ -103,10 +118,22 @@ after that release’s own dossier and card publication is recorded. The
 currently publishing release’s receipts and attempt stay available through
 that run. Publication records, backups and landing specifications are retained.
 
+Set `archive_root` to a directory on the optional archive drive. Under
+`/Volumes` the kit checks the mount before creating the destination.
+When configured, the kit moves expired declared evidence and recognized landing
+attempt and real-data evidence only after the archived copy and SHA-256 manifest
+read back. It also checks immediate evidence siblings of the landing directory
+inside `cleanup_root`. These qualify when every item named in the folder has a
+verified release, all those releases are older than the newest two, and the
+folder has been quiet for an hour. Scratch, carry, unrelated folders and
+registered worktrees stay in place. An unavailable drive leaves the evidence
+in place. The old verify and evidence-move scripts can be retired once the
+landing kit’s verification and archive receipts have been checked in use.
+
 After verifying publication, Build Master saves the completed landing and
 publication receipts under `landing-receipts/<release>/<item>/` in the seat’s
 work directory, before starting the next landing. For both landing kinds,
-keep `DEPLOY-END.json` and the bound release record.
+keep `DEPLOY-END.json`, `RELEASE-VERIFICATION.json` and the bound release record.
 
 - For an ordinary landing, copy `binding.txt`, `phases.txt` and each top-level
   `*.cmd`, `*.out` and `*.exit` file from the completed attempt. From the

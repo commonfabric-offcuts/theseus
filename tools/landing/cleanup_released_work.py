@@ -1,4 +1,5 @@
-"""Remove a landing seat's declared copies after verified publication."""
+"""Retire a landing seat's copies and archive expired evidence after publication."""
+from __future__ import annotations
 
 import fcntl
 import json
@@ -10,29 +11,28 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
+import released_evidence_archive as archive  # noqa: E402
+from landing_path_reading import Recorder, Refused  # noqa: E402
+
+EVIDENCE_ITEM = re.compile(r'(?<![0-9a-z])([1-9][0-9]{2,})(?![0-9a-z])', re.IGNORECASE)
+QUIET_SECONDS = 3600
 
 
 def command(argv, body=None):
     return subprocess.run(argv, input=body, capture_output=True, text=True, check=True).stdout
 
 
-def releases(settings, needed):
-    cli = config.cli(settings)
-    wrapper = json.loads(command([*cli, 'binding']))
-    binding = wrapper['binding']
-    if wrapper['v'] != 1 or binding['actor_id'] != settings['seat']:
-        raise ValueError('The release read must use the landing seat binding')
-
+def releases(settings, needed, *, recorder=None):
+    if recorder is None:
+        recorder = Recorder(settings)
     ordered = []
     args = {'limit': 50, 'order': 'deployment'}
     while True:
-        query = json.dumps({'v': 1, 'binding': binding, 'view': {'name': 'releases', 'args': args}})
-        page = json.loads(command([*cli, 'view', '-'], query))
-        if page['instance_id'] != binding['instance_id']:
-            raise ValueError('The release read was returned for a different instance')
+        page = recorder.view('releases', args)
         ordered.extend(page['items'])
         cursor = page['next_cursor']
         if cursor is None or (len(ordered) >= 2 and needed <= {row['release'] for row in ordered}):
@@ -57,7 +57,7 @@ def owned_path(root, relative, protected):
     return target
 
 
-def read_specs(work):
+def read_specs(work, *, include_undeclared=False):
     specs = []
     for source in sorted(work.glob('*-land/SPEC.json')):
         if not re.fullmatch(r'[1-9][0-9]*(?:-[1-9][0-9]*)?-land', source.parent.name):
@@ -71,7 +71,7 @@ def read_specs(work):
                 continue
         elif source.parent.name.count('-') != 1:
             continue
-        if spec.get('cleanup') is not None:
+        if include_undeclared or spec.get('cleanup') is not None:
             specs.append((source.parent, spec))
     return specs
 
@@ -109,6 +109,47 @@ def publication_confirmed(folder, release):
     return False
 
 
+def loose_evidence(root, work, protected):
+    # The landing evidence and its scratch areas share a dedicated parent in
+    # the seat's cleanup root. Search its immediate siblings only.
+    if work.parent == root or not contains(root, work.parent):
+        return {}
+    excluded = [work, work.parent / 'carry', work.parent / 'scratch', *protected]
+    return {path: {int(number) for number in EVIDENCE_ITEM.findall(path.name)}
+            for path in sorted(work.parent.iterdir())
+            if path.is_dir() and not path.is_symlink()
+            and not any(contains(directory, path) or contains(path, directory) for directory in excluded)
+            and EVIDENCE_ITEM.search(path.name)}
+
+
+def evidence_releases(recorder, candidates, ordered):
+    shipped = {item: row['release'] for row in reversed(ordered) if row['source'] == 'deploy'
+               for item in row['items']}
+    for number in sorted(set().union(*candidates.values()) - shipped.keys()):
+        try:
+            item = recorder.view('pipeline_item', {'workspace_id': recorder.settings['workspace'],
+                                                   'number': number})['item']
+        except Refused as error:
+            if not str(error).startswith('NOT_FOUND:'):
+                raise
+            continue
+        if item['shipped'] is not None:
+            shipped[number] = item['shipped']['release']
+    return shipped
+
+
+def quiet(path, cutoff):
+    if path.lstat().st_mtime > cutoff:
+        return False
+    for child in path.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            if not quiet(child, cutoff):
+                return False
+        elif child.lstat().st_mtime > cutoff:
+            return False
+    return True
+
+
 def retired_paths(folder):
     receipt = folder / 'RETIRED-WORK.json'
     if receipt.is_symlink():
@@ -132,12 +173,26 @@ def retire(folder, retired, kind, name):
 
 
 def clean(settings, item, release):
-    root = Path(settings['cleanup_root']).resolve(strict=True)
     live = Path(settings['live']).resolve(strict=True)
     work = Path(settings['work']).resolve(strict=True)
+    cleanup_enabled = bool(settings.get('cleanup_root'))
+    root = Path(settings.get('cleanup_root') or work).resolve(strict=True)
     protected = [Path(settings[key]).resolve() for key in ('live', 'clone', 'instance', 'posts', 'coordinator')]
-    specs = read_specs(work)
-    ordered = releases(settings, {spec['release'] for _, spec in specs if type(spec.get('release')) is int} | {release})
+    archive_setting = settings.get('archive_root')
+    archive_root = archive.available_root(archive_setting) if archive_setting else None
+    if archive_root is not None and any(contains(directory, archive_root) or contains(archive_root, directory)
+                                        for directory in [root, work, *protected]):
+        raise ValueError('The archive drive overlaps a landing, source or instance directory')
+    specs = read_specs(work, include_undeclared=bool(archive_setting))
+    needed = {spec['release'] for _, spec in specs if type(spec.get('release')) is int} | {release}
+    ordered = releases(settings, needed)
+    loose = loose_evidence(root, work, [*protected, Path(settings.get('scratch') or work).resolve()]) if archive_root else {}
+    if loose:
+        recorder = Recorder(settings)
+        shipped = evidence_releases(recorder, loose, ordered)
+        missing = set(shipped.values()) - {row['release'] for row in ordered}
+        if missing:
+            ordered = releases(settings, needed | missing, recorder=recorder)
     by_release = {row['release']: row for row in ordered if row['source'] == 'deploy'}
     if release not in by_release or item not in by_release[release]['items']:
         raise ValueError('The item has no verified release record')
@@ -146,7 +201,7 @@ def clean(settings, item, release):
     keep = {row['release'] for row in ordered[:2]}
     declared = []
     for folder, spec in specs:
-        cleanup = spec['cleanup']
+        cleanup = (spec.get('cleanup') or {}) if cleanup_enabled else {}
         retired = retired_paths(folder)
         copies = [(copy, owned_path(root, copy['path'], [*protected, work]))
                   for copy in cleanup.get('worktrees', []) if copy['path'] not in retired['worktrees']]
@@ -162,6 +217,7 @@ def clean(settings, item, release):
         if any(contains(path, tree) or contains(tree, path) for _, path in evidence for tree in registered):
             raise ValueError('Declared evidence overlaps a registered worktree')
     retained = []
+    archived = []
     for folder, spec, copies, evidence, retired in declared:
         number = spec.get('release')
         if number not in by_release or not set(spec['items']) <= set(by_release[number]['items']):
@@ -178,26 +234,47 @@ def clean(settings, item, release):
                     continue
                 print('removed worktree', path)
             retire(folder, retired, 'worktrees', copy['path'])
-        if number != release and number not in keep and publication_confirmed(folder, number):
+        if (number != release and number not in keep and publication_confirmed(folder, number)
+                and (archive_root is not None or not archive_setting)):
+            archive_base = Path(str(number)) / folder.name
             for name, path in evidence:
+                if archive_root is not None and path.is_dir():
+                    archived.append(str(archive.archive(path, archive_root, archive_base / 'declared' / name)))
                 remove_evidence(path)
                 retire(folder, retired, 'evidence', name)
             for name in ('attempts', 'realdata'):
-                remove_evidence(folder / name)
+                path = folder / name
+                if archive_root is not None and path.is_dir():
+                    if any(contains(path, tree) or contains(tree, path) for tree in registered):
+                        raise ValueError('Landing evidence overlaps a registered worktree')
+                    archived.append(str(archive.archive(path, archive_root, archive_base / 'landing' / name)))
+                remove_evidence(path)
+
+    cutoff = time.time() - QUIET_SECONDS
+    for path, numbers in loose.items():
+        eligible = all(number in shipped and shipped[number] not in keep | {release}
+                       and shipped[number] in by_release and number in by_release[shipped[number]]['items']
+                       for number in numbers)
+        if (eligible and not any(contains(path, other) or contains(other, path) for other in [*targets, *registered])
+                and quiet(path, cutoff)):
+            number = max(shipped[item] for item in numbers)
+            archived.append(str(archive.archive(path, archive_root, Path(str(number)) / 'loose' / path.name)))
+            remove_evidence(path)
 
     command(['git', '-C', str(live), 'worktree', 'prune'])
     for path in retained:
         print('retained worktree for the seat to inspect', path)
     return {'release': release, 'free_bytes': shutil.disk_usage(root).free,
-            'registered_worktrees': len(registered_worktrees(live)), 'retained': retained}
+            'registered_worktrees': len(registered_worktrees(live)), 'retained': retained,
+            'archived': archived, 'archive_unavailable': bool(archive_setting and archive_root is None)}
 
 
 def main():
     settings = config.load()
-    if not settings.get('cleanup_root'):
+    if not settings.get('cleanup_root') and not settings.get('archive_root'):
         return
     item, release = map(int, sys.argv[1:])
-    root = Path(settings['cleanup_root']).resolve(strict=True)
+    root = Path(settings.get('cleanup_root') or settings['work']).resolve(strict=True)
     ledger = root / '.released-work.jsonl'
     descriptor = os.open(ledger, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, 'a', encoding='utf-8') as handle:
