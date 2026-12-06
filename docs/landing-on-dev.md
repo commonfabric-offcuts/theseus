@@ -123,10 +123,20 @@ historical evidence.
 
 Set `cleanup_root` to the build-master seat’s work directory. In each
 `SPEC.json`, declare the seat’s own source and control checkout paths with
-their registered heads in `cleanup.worktrees`. Entries have `path` and
-`head` fields. List any separate evidence directories in `cleanup.evidence`.
-Paths are relative to that seat’s work directory. The landing kit already
-removes its carry checkout after publication.
+their checkout evidence in `cleanup.worktrees`. While setting up the landing,
+run `/usr/bin/python3 -I tools/landing/cleanup_released_work.py --describe-copy PATH`
+for each copy and put the resulting JSON object in the list. Use a path
+relative to the seat’s work directory. The entry binds the path, head, Git
+ref and directory identity; a detached checkout has a null ref. Keep this
+initial record when retrying a landing. Entries from older specifications
+with only a path and head stay in the retained-work list when the copy is
+still present. List separate evidence directories in `cleanup.evidence`.
+The ordinary landing attempt records the carry checkout’s path, head, ref
+and directory identity before running its checks. Publication removes that
+copy after verification, including on a publication retry, while the
+recorded checkout still matches. Both removal paths retain a checkout when
+another unshipped landing has a legacy declaration at its path or a carry
+receipt that identifies the same checkout.
 
 The final publication step verifies the item’s release record through the
 bound CLI. It removes the declared clean checkouts, records their removal and
@@ -135,6 +145,16 @@ evidence. Older evidence and disposable landing attempts are removed only
 after that release’s own dossier and card publication is recorded. The
 currently publishing release’s receipts and attempt stay available through
 that run. Publication records, backups and landing specifications are retained.
+
+After a source freeze is accepted, the CLI records the hosted checkout and
+Git ref for that piece. Pass `--work-copy PATH` to register
+a separate control checkout and `--keep-evidence PATH` to mark a separate
+evidence directory for archiving. These paths must be in the same seat's work
+folder. The kit reads these records after a verified release and confirms the
+piece, bound lane, freeze, and deployment before removing a clean registered
+worktree. It lists retained paths by seat. Marked evidence from older
+deployments follows the archive and retention window above. Evidence
+directories containing a Git checkout stay with the seat.
 
 Set `archive_root` to this instance's directory on the optional archive drive. Under
 `/Volumes` the kit checks the mount before creating the destination.
@@ -151,6 +171,16 @@ registered worktrees stay in place. An unavailable drive leaves the evidence
 in place. The cleanup receipt lists any folder whose archive failed to verify,
 and cleanup continues with the other folders. Retire the old verify and
 evidence-move scripts after checking the landing kit’s receipts in use.
+
+Local lane runs, whole Node comparisons and direct release Checks use an owned
+temporary directory under the account’s home, where wake replay can launch its
+stand-in through the normal executable checks. Landing comparisons use the
+instance selected in the landing config even when the caller leaves
+`THESEUS_INSTANCE` unset.
+The landing kit sweeps only this instance’s marked directory after publication,
+leaving recent or open paths in place. The receipt names removed paths and
+records available bytes before and after the sweep. Other applications’ temp
+files and unmarked bare fetches stay outside the sweep.
 
 After verifying publication, Build Master saves the completed landing and
 publication receipts under `landing-receipts/<release>/<item>/` in the seat’s
@@ -171,9 +201,11 @@ Keep the most recent ten verified releases in this archive. Leave it outside
 cleanup declarations and the disposable attempt folders.
 
 The seat’s `.released-work.jsonl` records free bytes and registered worktree
-counts after each cleanup. Use the most recent sample for each of ten
-consecutive releases to check disk use. Inspect the retained paths when a
-declared checkout has changed.
+counts after each cleanup. The kit measures available bytes on the landing
+volume with `df` before and after cleanup. Measurements shows the signed
+difference as `disk-freed` for that release. Resuming publication reuses the
+recorded pair of readings. Inspect the retained paths when a checkout has
+changed or its piece could not be verified.
 
 ## Start a detached landing
 

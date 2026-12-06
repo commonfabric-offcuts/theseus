@@ -121,8 +121,11 @@ lights the link or posts.
 The runner samples free space on the instance database volume and reads the
 Mac's power source and internal battery percentage once a minute. Health
 shows the space available to the runner, the disk floor and the recent drop
-in decimal GB/min between valid samples. Health marks both readings stale after
-three minutes without a new sample. An instance can set its floor in
+in decimal GB/min between valid samples. A whole local comparison holds a shared
+host lock. While it runs, Health keeps the most recent disk reading from outside
+the comparison and defers the disk-floor alert. Power readings continue. A
+deferred disk reading becomes stale after three minutes without an idle sample.
+An instance can set its floor in
 `machine-health.json` beside the database, for example
 `{"disk_floor_gb": 50}`. An absent or invalid setting uses 50 GB (50,000,000,000 bytes).
 
@@ -384,6 +387,10 @@ returns:
 | `release` | the latest release record: `release`, `commit`, `deployed_ms`, `items`, `source`, `check` (the release check's `finished_ms`, `commit`, `python`, `node` and `native` counts; `null` when the record keeps no release check's counts, as a release from a merged train does), `train` (for a release deployed from a merged train, docs/tools.md "A merged train": its `kind`, `ordinary` or `judged-first`, and `judgment`, `pending` until its hosted judgment is attached or `judged`, with `succeeded` and `total` counting its runs and checks whose conclusion is success; `null` for any other release), and `scoped` (for a release deployed on a scoped run, docs/tools.md "A small fix": `ran`, the browser steps it ran, `steps`, how many there are, and `judgment`, `pending` until its full run is attached or `judged`, with `succeeded` and `total` as for a train; `null` for any other release), or `null` |
 | `machine` | Current `load` (1, 5 and 15 minute averages) and `cpus`, each `null` when unavailable. The runner sample adds `sample_ms`, `sample_stale`, `disk_free_bytes`, `disk_drop_gb_per_min`, `power_source` (`ac`, `battery` or `null`) `battery_percent`, and `charging`. Unavailable values are `null`. `disk_floor_bytes` and `battery_floor_percent` give the thresholds. `refresh_in_ms` gives the quiet Health page a refresh interval |
 | `schema_version`, `read_ms`, `commit_seq` | the database version, when the view was read, and the commit it was read at |
+
+The disk row's `machine.disk_history` holds up to 120 successful samples from
+the last two hours, each `[sample_ms, free_bytes]`. The Health trend leaves a
+gap when the runner misses more than three minutes of samples.
 
 Over HTTP the server adds `server: {started_ms, pid, live_feed}`, the one line
 Core cannot know.
