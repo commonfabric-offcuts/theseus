@@ -698,9 +698,15 @@ messages. The fixture adds 890 dossier stars and 2,752 Notebook stars through
 Core. Every view has 25 ms of added delay. A second Reader open adds 80 ms to its
 editor-state read with the ordinary open as its control.
 
-Each measure has three samples per tree. The outcome shows medians. The existing
-comparison holds a candidate when every sample is slower than every matched
-live sample. Targets describe what the outcome wants to keep. The Reader and
+Each measure has three samples per tree. Measurements shows the median and
+keeps the first and replay samples from both sides. When the application,
+web and tools Git trees and their archived contents match Live, the deploy
+records that match and lets the speed check pass. For changed trees, a
+timing can hold a candidate only if it exceeds the timing floor in both
+pairs. Each side's replay uses the same tools and archived contents as the
+first comparison. Read counts use their initial comparison. The timing
+floor and owner acceptance are described in [What got worse](targets.md#what-got-worse).
+Targets describe what the outcome wants to keep. The Reader and
 authored-link ceilings subtract the requested improvement from the upper end
 of Triage's Release 389 readings. The existing owner acceptance applies to one
 check and candidate commit. Retrying the same commit beside the same live
@@ -709,6 +715,10 @@ retry uses its own recording times. The duration check uses the times in the
 original local release-check summary. The browser trace and tools are in deploy evidence
 under `release-speed/`, referenced by `02-speed.json`. A refused or incomplete
 browser run stops deployment before the live processes are stopped.
+
+Land the speed rule through the installed predecessor guard. Install the
+reviewed guard after the matching Core is live so the release check and
+Measurements agree on the recorded decision.
 
 Land this deploy change through the judged train path and install and verify the
 updated deploy guard and its speed harness. After the live Core recognizes these
@@ -731,7 +741,58 @@ the Record of each speed fix. To rehearse the measurement without a deploy, run
 `tools/release_speed.py --repo REPO --base LIVE --candidate SHA --out DIR`.
 
 
+## Dev Mac login setup
+
+After [preparing the instance](first-use.md#prepare-one-instance), use its
+existing deploy configuration to install the login launchers and the owner
+Signal sender. The server and runner profiles must bind the same instance.
+Run the tool from the checkout that Dev deploys from.
+
+```sh
+/usr/bin/python3 -I /absolute/live/tools/setup_instance.py \
+  --config /absolute/instance/deploy.json install \
+  --signal-private /absolute/private/signal-settings.json \
+  --seat /absolute/instance/coder.profile.json
+```
+
+The two LaunchAgents run once per login from the user's
+`~/Library/LaunchAgents`. The installer writes the files for the next login.
+The jobs read the current deploy configuration and pin the selected instance
+and service actors. Reinstall after an authority change. The server uses the
+deploy tool's listener settings. The runner uses its recorded source when
+there is a source pin. Both services use the deploy tool's run records. The
+login jobs use the current port after the previous bound server has stopped
+and refuse startup while a conflicting bound server is running. The jobs
+share the landing lock so startup waits for a deployment already in
+progress. Launchd has no KeepAlive policy for either job, so it leaves an
+intentional stop alone. Within its own run the runner supervisor retains
+its usual recovery behavior. A saved pause still needs deliberate operator
+resume.
+
+After server readiness and runner acquisition, the runner job uses the
+configured server profile for the bound Health read. Its latest successful
+report is `INSTANCE/login/health.json`. The startup logs are
+`INSTANCE/login/server.log` and `INSTANCE/login/runner.log`. A successful
+login check does not create a release record.
+
+Omit `--seat` to install no CLI wrappers. Repeat it for each explicit seat
+profile. Wrappers are named `aim-next-ACTOR` in `~/.local/bin` unless
+`--wrappers` names another directory. They use the fixed profile selected at
+setup. An existing wrapper for a different instance stays in place.
+Use `--launch-agents` to write a set of property lists to a staging directory.
+
 ## Signal sender settings on the Mac
+
+The login installer copies its repository sender template into the private
+instance login directory and writes `owner-signal.json`. Supply a private,
+operator-owned JSON file with mode `0600` containing `signal_cli` (the
+absolute executable path), `account` and `recipient` (international phone
+numbers), and optionally `data_dir` (the absolute path of the already
+configured Signal account state). Keep the phone numbers in that file. The
+installer writes a private copy beside each version of the sender and leaves
+the source file alone. A settings change installs a new sender path so an
+invocation already authorized cannot switch recipients. The board origin comes from the deploy configuration's
+`tailnet_origin`, or from an explicit `--signal-origin`.
 
 The optional `owner-signal.json` sits beside the instance database. Keep the instance's `instance_id`,
 the board's HTTPS `origin` and the existing Tony sender in `script`. To configure another person, add
@@ -751,8 +812,8 @@ their actor ID to `recipients`.
 }
 ```
 
-Put each person's number in their own sender script on the Mac. The configuration stores the absolute
-path to that script. The runner must own the file. It must be executable and unavailable for group or
+For a separately configured recipient, the configuration stores the absolute
+path to their sender script. The runner must own the file. It must be executable and unavailable for group or
 other users to write. With `ask_text` off, the notice gives the author's name and reply link.
 An explicit `tony` entry supplies Tony's settings. Otherwise, the runner uses the top-level script
 with ask text enabled.

@@ -51,6 +51,10 @@ only the named agent; it is not evidence that every AIM agent is reachable.
 
 ## Start and retain process ownership
 
+On the Dev Mac, [install the login launchers](tools.md#dev-mac-login-setup)
+once the instance and deploy configuration exist. Use the foreground
+entries below for a manual start or an isolated trial.
+
 The supported process entries remain foreground programs:
 
 ```sh
@@ -70,7 +74,7 @@ For the retained instance, launch each entry in its own detached session with
 closed input and private retained stdout/stderr logs. A foreground process
 inside an agent tool session, or a successful launch call alone, does not prove
 it survives the chat turn. Record and check the actual process after launcher
-exit. No service or login startup is included. For the runner,
+exit. For the runner,
 `bin/aim-next-runner supervise` with the same arguments starts it under a
 supervisor that brings it back after a lost lease or a crash where that is safe
 (see [effects-runner.md](effects-runner.md)); record the supervisor's PID as the

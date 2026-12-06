@@ -50,6 +50,7 @@ class ReleaseCardsCase(reader_fixture.ReaderCase):
         self.committed(self.update(mid, changed))
         now = self.read(mid)
         self.assertEqual((now["message_id"], now["revision"], now["format"]), (mid, 2, "release-card-v1"))
+        self.assertIn("Current live forecast: 2026-11-25T17:30:00-08:00", self.source({"kind": "message", "id": mid})["body"])
         self.assertEqual(now["payload"]["forecasts"], changed["forecasts"])
         self.assertEqual(now["original_forecasts"], payload()["forecasts"])
         self.assertEqual(self.store.view("owner", "operation", {"operation_id": "card-create"})["result"]["release_card"]["payload"], first["release_card"]["payload"])

@@ -305,6 +305,7 @@ class Landing(Seat):
             "import json, sys\nprint(json.dumps(sys.argv[1:]))\nprint('Evidence: fixture')\n")
         (self.kit / 'post_dossier.sh').write_text("printf 'posted fixture\\n'\n")
         (self.kit / 'cards_add.py').write_text("print('on the page: fixture')\n")
+        (self.kit / 'verify_published_release.py').write_text("print('verified published release fixture')\n")
         posts = Path(self.settings['posts'])
         dossier = posts / 'dossier-1300.txt'
         for draft in (dossier, posts / 'card-1300.md', posts / 'card-1301.md'):

@@ -930,7 +930,8 @@ def outcome_summary(config, sha, head, evidence, summary, view):
         require(not needs_summary, "the merged train has no release check summary for %s; nothing was stopped"
                 % ", ".join(needs_summary))
     written = json.loads(Path(summary).read_text()) if summary is not None else None
-    if not any(check["source"] in speed_checks.SOURCES for check in active):
+    paired = [check for check in active if check["source"] in speed_checks.SOURCES]
+    if not paired:
         return written, (Path(summary).resolve() if summary is not None else None), None
     held = view.get("speed_holds", [])
     if held:
@@ -940,7 +941,7 @@ def outcome_summary(config, sha, head, evidence, summary, view):
     directory.mkdir(exist_ok=True)
     place = Path(mkdtemp(prefix="run-", dir=directory))
     try:
-        speed = release_speed.measure(config.live, head, sha, place)
+        speed = release_speed.confirm(config.live, head, sha, place, paired)
         written = speed if written is None else release_speed.append(written, speed)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, release_check.Refused) as error:
         record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place), "refused": str(error)})
@@ -948,7 +949,8 @@ def outcome_summary(config, sha, head, evidence, summary, view):
     current = run(["git", "-C", str(config.live), "rev-parse", "HEAD"])
     require(current.returncode == 0 and current.stdout.strip() == head,
             "the live checkout changed during the release speed check; nothing was stopped")
-    record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place), "tools": speed["tools"]})
+    record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place),
+                                  "tools": speed["tools"], "gate": speed["speed_gate"]})
     return written, (place / "speed.json").resolve(), (speed["started_at"], speed["finished_at"])
 
 
@@ -1054,7 +1056,7 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
                 trained['admission'] = admission
     # 02-checks (12, 104): the candidate's readings beside the live release's, read as the reporter.
     view = live_checks(config, sha) if config.outcome else None
-    written, found = None, []
+    written, record_times, found = None, None, []
     if view is None and summary is not None:
         if config.outcome:
             # The live code keeps no checks yet. The import can recover this run from its release record.
@@ -1103,6 +1105,8 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
                 else releases.measurements(json.loads(Path(summary).read_text()), accepted, judged))
     if trained is not None and 'admission' in trained:
         measured['train']['admission'] = trained['admission']
+    if record_times is not None:
+        measured["speed_gate"] = {key: written["speed_gate"][key] for key in ("rule", "replayed")}
     measured = dict(measured, **steps_beyond_policy(config, head))
     group = ((trained["group_head"], trained["group_carries"], [item["item"] for item in trained["items"]])
              if trained and "group_head" in trained else None)

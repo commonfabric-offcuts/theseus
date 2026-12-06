@@ -250,6 +250,10 @@ def _step_rows(text):
                 yield rows[-1][0], len(header), matched
 
 
+def has_cover_steps(text):
+    return next(_step_rows(text), None) is not None
+
+
 def write_cover_steps(text, now, next_step):
     """Update a Now/Next strip while retaining the surrounding Markdown."""
     supplied = {slot: value.strip() for slot, value in zip(_STEP_SLOTS, (now, next_step))

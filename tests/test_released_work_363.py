@@ -1,10 +1,16 @@
+from __future__ import annotations
+
+import hashlib
 import json
+import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'landing'))
 import cleanup_released_work as cleanup  # noqa: E402
@@ -109,6 +115,134 @@ class ReleasedWork(unittest.TestCase):
         retired = json.loads((old / 'RETIRED-WORK.json').read_text())
         self.assertEqual(retired['worktrees'], [tree.name])
 
+    def test_archives_declared_and_automatic_evidence_with_checksums(self):
+        folder, _, declared = self.item(32, 12)
+        payload = b'old landing proof\n'
+        (declared / 'proof').write_bytes(payload)
+        (declared / 'proof-link').symlink_to('proof')
+        scratch = folder / 'realdata' / 'empty'
+        scratch.mkdir(parents=True)
+        self.item(34, 14)
+        destination = self.parent / 'archive'
+        destination.mkdir()
+        self.settings['archive_root'] = str(destination)
+
+        result = self.clean()
+        expected = destination / '12' / '32-land'
+        archived = expected / 'declared' / declared.name
+        self.assertEqual((archived / 'evidence' / 'proof').read_bytes(), payload)
+        manifest = json.loads((archived / 'SHA256.json').read_text())
+        self.assertEqual(manifest, {'proof': hashlib.sha256(payload).hexdigest(),
+                                    'proof-link': {'link': 'proof'}})
+        self.assertEqual(os.readlink(archived / 'evidence' / 'proof-link'), 'proof')
+        self.assertTrue((expected / 'landing' / 'realdata' / 'evidence' / 'empty').is_dir())
+        self.assertTrue((expected / 'landing' / 'attempts' / 'evidence' / 'first' / 'node.out').is_file())
+        self.assertFalse(declared.exists())
+        self.assertFalse((folder / 'attempts').exists())
+        self.assertTrue((self.work / '34-land' / 'attempts').is_dir())
+        self.assertEqual(len(result['archived']), 3)
+        self.assertEqual(self.clean()['archived'], [])
+
+    def test_missing_drive_keeps_evidence_and_a_mismatched_archive_keeps_the_source(self):
+        folder, _, declared = self.item(32, 12)
+        (declared / 'proof').write_text('before')
+        drive = self.parent / 'archive'
+        self.settings['archive_root'] = str(drive)
+        self.assertTrue(self.clean()['archive_unavailable'])
+        self.assertTrue(declared.is_dir())
+        self.assertTrue((folder / 'attempts').is_dir())
+        drive.mkdir()
+        archived = cleanup.archive.archive(declared, drive, Path('12/32-land/declared') / declared.name)
+        (archived / 'evidence' / 'proof').write_text('bad copy')
+        result = self.clean()
+        self.assertTrue(declared.is_dir(), 'the original should be retained when its archive is damaged')
+        self.assertIn('archive contents do not match', result['archive_skips'][0]['reason'])
+        self.assertEqual((declared / 'proof').read_text(), 'before')
+        self.assertFalse((folder / 'attempts').exists(), 'unrelated archival still runs')
+
+    def test_archive_retry_finishes_a_partially_retired_source(self):
+        _, _, declared = self.item(32, 12)
+        (declared / 'first').write_text('one')
+        (declared / 'second').write_text('two')
+        drive = self.parent / 'archive'
+        drive.mkdir()
+        self.settings['archive_root'] = str(drive)
+        original_remove = cleanup.remove_evidence
+
+        def interrupt(path):
+            if path == declared:
+                (declared / 'first').unlink()
+                raise OSError('interrupted removal')
+            original_remove(path)
+
+        with patch.object(cleanup, 'remove_evidence', side_effect=interrupt):
+            result = self.clean()
+        self.assertEqual(result['archive_skips'], [{'path': str(declared), 'reason': 'interrupted removal'}])
+        self.clean()
+        self.assertFalse(declared.exists())
+        archived = drive / '12' / '32-land' / 'declared' / declared.name / 'evidence'
+        self.assertEqual((archived / 'first').read_text(), 'one')
+        self.assertEqual((archived / 'second').read_text(), 'two')
+
+    def test_an_interrupted_copy_reuses_its_own_staging_path(self):
+        _, _, declared = self.item(32, 12)
+        (declared / 'proof').write_text('complete evidence')
+        drive = self.parent / 'archive'
+        destination = drive / '12' / '32-land' / 'declared'
+        staged = destination / ('.archive-incomplete-' + declared.name)
+        (staged / 'evidence').mkdir(parents=True)
+        (staged / 'SOURCE').write_text(str(declared))
+        (staged / 'evidence' / 'proof').write_text('half')
+        self.settings['archive_root'] = str(drive)
+        self.clean()
+        self.assertFalse(staged.exists())
+        self.assertFalse(declared.exists())
+        self.assertEqual((destination / declared.name / 'evidence' / 'proof').read_text(), 'complete evidence')
+
+    def test_undeclared_sibling_requires_every_item_to_be_released_old_and_quiet(self):
+        evidence_root = self.root / 'landing-evidence'
+        self.work = evidence_root / 'landing'
+        self.work.mkdir(parents=True)
+        self.settings['work'] = str(self.work)
+        self.records[2]['items'] = [320, 321, 322, 323, 324, 484]
+        destination = self.parent / 'archive'
+        destination.mkdir()
+        self.settings['archive_root'] = str(destination)
+        old = time.time() - cleanup.QUIET_SECONDS - 10
+        names = ('compare-320-321', 'compare-484', 'compare-322-399', 'carry', 'scratch',
+                 'recent-323', 'unknown', 'open-324', 'operator-reference-484', 'compare-unrelated-484')
+        registered = evidence_root / 'open-324'
+        self.git('worktree', 'add', '--quiet', '--detach', str(registered), self.head)
+        os.utime(registered / '.git', (old, old))
+        for name in names:
+            path = evidence_root / name
+            path.mkdir(exist_ok=True)
+            (path / 'receipt').write_text(name)
+            if name not in ('operator-reference-484', 'compare-unrelated-484'):
+                receipts = path if name == 'compare-484' else path / 'receipts'
+                receipts.mkdir(exist_ok=True)
+                sha = 'a' * 40
+                (receipts / 'binding.txt').write_text(
+                    f'carry fixture head {sha} tree {sha}\nlive fixture head {sha} tree {sha}\n')
+                for member in ('carry.exit', 'live.exit', 'carry.tap', 'live.tap'):
+                    (receipts / member).write_text('fixture')
+            if name != 'recent-323':
+                for member in [*path.rglob('*'), path]:
+                    os.utime(member, (old, old))
+        recorder = Mock()
+        recorder.settings = {'workspace': 'fixture'}
+        recorder.view.return_value = {'item': {'shipped': None}}
+        with patch.object(cleanup, 'Recorder', return_value=recorder):
+            self.clean()
+        for name in names[:2]:
+            self.assertFalse((evidence_root / name).exists())
+            self.assertTrue((destination / '12' / 'loose' / name / 'evidence' / 'receipt').is_file())
+        unrelated = evidence_root / 'operator-reference-484'
+        self.assertTrue(unrelated.is_dir(), 'an unrelated directory with a shipped number must stay')
+        self.assertEqual((unrelated / 'receipt').read_text(), 'operator-reference-484')
+        for name in names[2:]:
+            self.assertTrue((evidence_root / name).is_dir(), name)
+
 
 class PublishedWork(kit_fixture.Seat):
     def published_fixture(self, releases_ahead=()):
@@ -141,6 +275,9 @@ class PublishedWork(kit_fixture.Seat):
         (Path(self.settings['posts']) / 'release-9.post.txt').write_text('Evidence: synthetic\n')
         (self.kit / 'post_dossier.sh').write_text("printf 'posted fixture\\n'\n")
         (self.kit / 'cards_add.py').write_text("print('on the page: fixture')\n")
+        (self.kit / 'verify_published_release.py').write_text(
+            'import sys\nfrom pathlib import Path\nPath(sys.argv[4]).write_text("{}\\n")\n'
+            'print("verified published release fixture")\n')
         binding = {'instance_id': 'landing-fixture', 'actor_id': 'tester'}
         releases = [
             {'release': number, 'items': [item], 'source': 'deploy', 'commit': head}
@@ -166,13 +303,52 @@ class PublishedWork(kit_fixture.Seat):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         phases, = folder.glob('publish-*/phases.txt')
         self.assertEqual(phases.read_text().splitlines(),
-                         ['evidence exit 0', 'dossier exit 0', 'card exit 0', 'on-live not reached', 'cleanup exit 0'])
+                         ['evidence exit 0', 'dossier exit 0', 'card exit 0', 'on-live not reached',
+                          'verify exit 0', 'cleanup exit 0'])
         self.assertEqual((phases.parent / 'published-release').read_text(), '9\n')
+        self.assertTrue((phases.parent / 'RELEASE-VERIFICATION.json').is_file())
         self.assertFalse(checkout.exists())
         self.assertTrue(evidence.exists())
         receipt = json.loads((seat_work / '.released-work.jsonl').read_text())
         self.assertEqual(receipt['release'], 9)
         self.assertGreater(receipt['free_bytes'], 0)
+
+    def test_verification_failure_retains_the_work_and_publication_can_retry(self):
+        folder, attempt, checkout, _, _ = self.published_fixture()
+        verifier = self.kit / 'verify_published_release.py'
+        calls = self.root / 'on-live-calls'
+        hook = self.root / 'on-live.sh'
+        hook.write_text("printf 'call\\n' >> " + shlex.quote(str(calls)) + "\nprintf 'ran hook\\n'\n")
+        self.settings['on_live'] = '/bin/bash ' + shlex.quote(str(hook))
+        self.write_config()
+        passing = verifier.read_text()
+        verifier.write_text('import sys\nsys.exit("mismatched artifact")\n')
+        result = self.run_kit('publish.sh', '1300', attempt)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(checkout.exists())
+        publications = list(folder.glob('publish-*/published-release'))
+        self.assertEqual(len(publications), 1, 'record publication even when verification fails')
+        self.assertEqual(publications[0].read_text(), '9\n')
+        self.assertEqual(list(folder.glob('publish-*/postpublication-complete')), [])
+        verifier.write_text(passing)
+        result = self.run_kit('publish.sh', '1300', attempt)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(checkout.exists())
+        self.assertEqual(calls.read_text().splitlines(), ['call'])
+        completed, = folder.glob('publish-*/postpublication-complete')
+        self.assertIn('verify exit 0', (completed.parent / 'phases.txt').read_text())
+        self.assertIn('on-live not reached', (completed.parent / 'phases.txt').read_text())
+
+    def test_judged_publication_uses_the_same_verification_and_cleanup(self):
+        folder, attempt, checkout, _, _ = self.published_fixture()
+        specification = folder / 'SPEC.json'
+        specification.write_text(json.dumps(dict(json.loads(specification.read_text()), kind='judged-first')))
+        (attempt / 'land.exit').unlink()
+        result = self.run_kit('publish.sh', '1300', folder, '--judged')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        publication, = folder.glob('publish-*/RELEASE-VERIFICATION.json')
+        self.assertEqual((publication.parent / 'published-release').read_text(), '9\n')
+        self.assertFalse(checkout.exists())
 
     def test_publication_recovery_after_two_intervening_releases(self):
         folder, attempt, _, evidence, _ = self.published_fixture(releases_ahead=((11, 1302), (10, 1301)))

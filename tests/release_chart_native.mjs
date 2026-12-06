@@ -146,7 +146,9 @@ try {
           assert.ok(await cover.getByRole('heading', { name: title, exact: true }).isVisible(),
             `${title} has a visible heading`);
         }
-        assert.equal(await cover.getByRole('list', { name: 'Waiting now' }).locator('.release-day-number').textContent(), '#1');
+        const waiting = cover.getByRole('list', { name: 'Waiting now' });
+        assert.equal(await waiting.locator('.release-day-number').textContent(), '#1');
+        assert.match(await waiting.locator('.release-day-overdue').textContent(), /^7 min past its .* time$/);
         assert.deepEqual(await cover.getByRole('list', { name: 'Up next' }).locator('.release-day-number').allTextContents(), ['#2', '#3']);
         assert.equal(await cover.locator('.release-day-heading').textContent(), 'Next · 2 items');
         const rows = cover.locator('.release-day-next .release-day-row');
@@ -156,6 +158,8 @@ try {
         const [first, , shared] = facts.waiting_asks;
         const target = ask => '?' + new URLSearchParams({ topic: ask.topic, message: ask.message });
         assert.equal(await labels.first().getAttribute('href'), target(first));
+        assert.equal(await labels.first().evaluate(chip => chip.getClientRects().length), 1,
+          'the overdue row keeps the recipient link in one box');
         assert.equal(await labels.last().getAttribute('href'), target(shared));
         assert.ok(!requests.includes('releases') && requests.filter(name => name === 'pipeline').length <= 1,
           JSON.stringify(requests));
@@ -198,6 +202,8 @@ try {
         await gap.locator('.chart-readout').filter({ hasText: 'Release 11' }).waitFor();
         const passage = await gap.locator('.chart-readout').textContent();
         assert.match(passage, /Since previous release 5 min/);
+        assert.doesNotMatch(passage, /forecast|\bmin late\b/i);
+        assert.equal(await cover.locator('.release-chart-prediction-tick, .release-chart-prediction-key').count(), 0);
         const median = gap.locator('.release-chart-median');
         assert.match(await median.getAttribute('d'), /^M22 111\.33/);
         await cover.screenshot({ path: join(output, `${width}-${colorScheme}-calendar-day.png`) });

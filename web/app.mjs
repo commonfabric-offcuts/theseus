@@ -6098,7 +6098,7 @@ async function initialize() {
         !registry.current.sourceUnavailable && (!source || source.id === reader.coverDossier)
         : !registry.current && (!source || messageEntries.has(source.id))),
     copy: words => copyText(words).then(done => { if (!done) status(COPY_REFUSED); }),
-    quote: (quote, { fromReader, fromReturn }) => run(async () => {
+    quote: (quote, { fromReader, fromReturn, chartWords }) => run(async () => {
       const id = quote.source.id, shownTopic = topic, access = listAccessEpoch, request = opening;
       const current = () => topic === shownTopic && coverActionAvailable(shownTopic.id) &&
         listAccessEpoch === access && opening === request;
@@ -6113,7 +6113,7 @@ async function initialize() {
       const p = await replyInCard(id, entry && cardIn(entry));
       if (!p || !current() || !registry.isCurrent(p) || p.sourceUnavailable ||
           p.source?.source_ref?.id !== id || p.source.topic_id !== shownTopic.id) return;
-      cardReplies.surface(p)?.appendQuote(quote, p);
+      cardReplies.surface(p)?.appendQuote(quote, p, chartWords);
     }) });
   new DossierSelectionQuote({ host: $('messages'), template: $('quote-selection'),
     entryOf: target => menu?.entryOf(target), selected: entry => menu?.passages.selected(entry),
