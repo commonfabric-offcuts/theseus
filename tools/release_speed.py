@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
 
 if __package__ in (None, ""):
@@ -21,6 +22,7 @@ from tools import checks as outcome_checks, release_check
 
 HARNESS = Path(__file__).resolve().parents[1]
 NATIVE = HARNESS / "tools/release_speed_native.mjs"
+RUNTIME_TREES = ("aim_next", "web", "tools")
 HARNESS_FILES = (NATIVE, HARNESS / "tools/release_speed_fixture.py",
                  HARNESS / "tests/fixtures/scale_history.py", HARNESS / "tests/fixtures/scale_1250.py")
 
@@ -66,8 +68,20 @@ def archive(repo, commit, destination, tarball):
         raise ValueError("Speed compares two full commit ids")
     destination.mkdir()
     with tarball.open("wb") as out:
-        subprocess.run(["git", "-C", str(repo), "archive", commit, "aim_next", "web", "tools"], stdout=out, check=True)
+        subprocess.run(["git", "-C", str(repo), "archive", commit, *RUNTIME_TREES], stdout=out, check=True)
+    fingerprint = sha256()
+    # Git's tar headers carry commit-specific times and the commit ID. The
+    # comparison uses the paths, modes, link targets and bytes the fixture reads.
+    with tarfile.open(tarball, "r") as snapshot:
+        for member in snapshot:
+            fingerprint.update(json.dumps([member.name, member.type.decode("ascii"), member.mode,
+                                           member.linkname, member.size]).encode("ascii") + b"\0")
+            if member.isfile():
+                with snapshot.extractfile(member) as source:
+                    for block in iter(lambda: source.read(64 * 1024), b""):
+                        fingerprint.update(block)
     subprocess.run(["/usr/bin/tar", "-xf", str(tarball), "-C", str(destination)], check=True)
+    return fingerprint.hexdigest()
 
 
 def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, node=None):
@@ -82,8 +96,8 @@ def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, no
     with TemporaryDirectory(prefix="release-speed-", dir=evidence) as directory:
         scratch = Path(directory)
         live, next_ = scratch / "live", scratch / "candidate"
-        archive(repo, base, live, scratch / "live.tar")
-        archive(repo, candidate, next_, scratch / "candidate.tar")
+        archives = {"live": archive(repo, base, live, scratch / "live.tar"),
+                    "candidate": archive(repo, candidate, next_, scratch / "candidate.tar")}
         harness = sha256(b"".join(path.read_bytes() for path in HARNESS_FILES)).hexdigest()
         with (evidence / "browser.log").open("w") as log:
             run = subprocess.run([node, str(NATIVE), chrome, playwright, str(scratch / "browser"), str(live), str(next_)],
@@ -99,8 +113,81 @@ def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, no
              "speed-node": subprocess.check_output([node, "--version"], text=True).strip(),
              "speed-playwright": json.loads((Path(playwright) / "package.json").read_text())["version"]}
     return {"commit": candidate, "started_at": started, "finished_at": release_check.now(),
-            "tools": tools, "steps": [measured["candidate"]],
+            "tools": tools, "archives": archives, "steps": [measured["candidate"]],
             "base": {"commit": base, "tools": tools, "steps": [measured["base"]]}}
+
+
+def runtime_trees(repo, commit):
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Speed compares two full commit ids")
+    output = subprocess.check_output(["git", "-C", str(repo), "ls-tree", "-z", commit, "--", *RUNTIME_TREES])
+    trees = {}
+    for row in output.decode("ascii").split("\0"):
+        if row:
+            value, name = row.split("\t")
+            mode, kind, oid = value.split(" ")
+            if mode != "040000" or kind != "tree" or not re.fullmatch(r"[0-9a-f]{40}", oid):
+                raise ValueError("The speed comparison needs the application, web and tools trees")
+            trees[name] = oid
+    if set(trees) != set(RUNTIME_TREES):
+        raise ValueError("The speed comparison needs the application, web and tools trees")
+    return trees
+
+
+def _paired_series(pair, base, candidate, checks):
+    live = pair["base"]
+    if (pair["commit"] != candidate or live["commit"] != base or not pair["tools"]
+            or live["tools"] != pair["tools"]):
+        raise ValueError("The speed pair does not name the exact commits and tools")
+    archives = pair["archives"]
+    if set(archives) != {"live", "candidate"} or not all(
+            isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) for digest in archives.values()):
+        raise ValueError("The speed pair does not identify the two measured archives")
+    current, = pair["steps"]
+    baseline, = live["steps"]
+    if any(step["name"] != speed_checks.STEP or not step.get("passed") for step in (current, baseline)):
+        raise ValueError("The speed pair did not finish both comparisons")
+    current, baseline = current["series"], baseline["series"]
+    for check in checks:
+        source, repeats = check["source"], check.get("repeats") or 1
+        if not all(speed_checks.complete_runs(side.get(source), repeats) for side in (baseline, current)):
+            raise ValueError("The speed pair did not finish %s" % check["name"])
+    return baseline, current
+
+
+def _gate_step(summary, gate, replay=None):
+    step, = summary["steps"]
+    decision = {"speed_gate": gate}
+    if replay is not None:
+        step_replayed, = replay["steps"]
+        decision["replay"] = step_replayed["series"]
+    return dict(summary, steps=[dict(step, **decision)])
+
+
+def confirm(repo, base, candidate, evidence, checks):
+    """Compare once, and replay the exact pair at most once for timing confirmation."""
+    trees = {"live": runtime_trees(repo, base), "candidate": runtime_trees(repo, candidate)}
+    first = measure(repo, base, candidate, evidence)
+    baseline, current = _paired_series(first, base, candidate, checks)
+    archives = first["archives"]
+    matching = trees["live"] == trees["candidate"] and archives["live"] == archives["candidate"]
+    replay = None
+    tripped = [check["source"] for check in checks if check["source"] in speed_checks.TIMINGS
+               and speed_checks.timing_trips(check, baseline[check["source"]], current[check["source"]])]
+    if tripped and not matching:
+        replay = measure(repo, base, candidate, evidence / "confirmation")
+        _paired_series(replay, base, candidate, checks)
+        if replay["tools"] != first["tools"]:
+            raise ValueError("The speed confirmation used different tools from the first pair")
+        if replay["archives"] != archives:
+            raise ValueError("The speed confirmation used different archived content from the first pair")
+    gate = speed_checks.MATCHING_TREES if matching else speed_checks.CONFIRM_TIMINGS
+    result = _gate_step(first, gate, replay)
+    result["base"] = _gate_step(first["base"], gate, replay["base"] if replay is not None else None)
+    if replay is not None:
+        result["finished_at"] = replay["finished_at"]
+    result["speed_gate"] = {"rule": gate, "trees": trees, "archives": archives, "replayed": replay is not None}
+    return result
 
 
 def append(summary, speed):
@@ -111,7 +198,8 @@ def append(summary, speed):
     tools = outcome_checks.tools_of(summary)
     return dict(summary, tools={**tools, **speed["tools"]}, steps=summary["steps"] + speed["steps"],
                 base=dict(speed["base"], tools={**base.get("tools", tools), **speed["base"]["tools"]},
-                          steps=base.get("steps", []) + speed["base"]["steps"]))
+                          steps=base.get("steps", []) + speed["base"]["steps"]),
+                **({"speed_gate": speed["speed_gate"]} if "speed_gate" in speed else {}))
 
 
 def main():

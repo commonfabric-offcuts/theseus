@@ -13,6 +13,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from aim_next import admin, cli
 from aim_next.profile import write_profile
 import test_store as fixtures
+from test_pipeline_steering import PipelineCase as PipelineFixture
 
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
@@ -181,6 +182,43 @@ def judgment(head=A, conclusion="success", audit="m-audit"):
     found = lambda kind, number: {"id": number, "name": "Checks", "head_sha": head, "status": "completed",
                                   "conclusion": conclusion, "kind": kind}
     return {"head": head, "producer_runs": [found("run", 301)], "verdict_checks": [found("check", 401)], "audit": audit}
+
+
+class ReleaseDisk(PipelineFixture):
+    def test_disk_readings_attach_once_and_measurements_page_by_release(self):
+        self.committed(self.on(ships_in_releases=True))
+        first = self.store.record_release(record(release=19))
+        self.store.record_release(record(release=20, commit=C, previous=A, items=[88]))
+        profile = Path(self.temp.name).resolve() / "disk-profile.json"
+        write_profile(profile, str(self.path.resolve()), "test-instance", "owner", binding=self.binding)
+        path = profile.parent / "disk.json"
+
+        def attach(reading):
+            path.write_text(json.dumps(reading))
+            out, err = io.StringIO(), io.StringIO()
+            status = admin.main(["record-release-disk", "--profile", str(profile), "--record", str(path)],
+                                stdout=out, stderr=err)
+            return status, json.loads(out.getvalue())
+
+        reading = {"workspace_id": "w1", "release": 19, "commit": A, "before_bytes": 300, "after_bytes": 500}
+        status, saved = attach(reading)
+        self.assertEqual(status, 0, saved)
+        self.assertTrue(saved["recorded"])
+        self.assertEqual(saved["disk-freed"]["bytes"], 200)
+        status, retry = attach(reading)
+        self.assertEqual(status, 0, retry)
+        self.assertFalse(retry["recorded"])
+        self.assertEqual(retry["disk-freed"], saved["disk-freed"])
+        self.assertEqual(attach(dict(reading, after_bytes=900))[1]["error"]["code"], "RELEASE_DISK_EXISTS")
+        self.assertEqual(attach(dict(reading, release=20))[1]["error"]["code"], "RELEASE_UNKNOWN")
+        self.assertEqual(attach(dict(reading, release=20, commit=C, after_bytes=100))[0], 0)
+        args = {"workspace_id": "w1", "limit": 1}
+        newest = self.store.view("owner", "check_readings", args)["disk-freed"]
+        self.assertEqual((newest["next_cursor"], newest["readings"][0]["bytes"]), (20, -200))
+        older = self.store.view("owner", "check_readings", dict(args, cursor=20))["disk-freed"]
+        self.assertEqual(older, {"readings": [saved["disk-freed"]], "next_cursor": None})
+        release = next(row for row in self.store.view("owner", "releases", {})["items"] if row["release"] == 19)
+        self.assertEqual(release, first["release"])
 
 
 class HostedJudgment(ReleaseCase):

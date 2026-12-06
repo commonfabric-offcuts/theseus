@@ -13,6 +13,8 @@ DEFAULT_DISK_FLOOR_BYTES = 50 * GB
 LOW_BATTERY_PERCENT = 30
 SAMPLE_SECONDS = 60
 STALE_MS = 3 * SAMPLE_SECONDS * 1000
+DISK_HISTORY_SAMPLES = 120
+DISK_HISTORY_MS = DISK_HISTORY_SAMPLES * SAMPLE_SECONDS * 1000
 STATE_KEY = "health.machine"
 
 
@@ -95,6 +97,9 @@ def record(db, now, sample):
             if old_free >= floor > disk:
                 alerts["disk"] = f"The Mac has {free_gb(disk)} GB free, under its {floor_gb(floor)} GB floor."
         state["last_disk"] = [disk, now]
+        history = state.get("disk_history", [[previous_disk[1], previous_disk[0]]] if previous_disk else [])
+        state["disk_history"] = ([point for point in history if point[0] >= now - DISK_HISTORY_MS]
+                                 + [[now, disk]])[-DISK_HISTORY_SAMPLES:]
     if source is not None:
         if state.get("last_source") == "ac" and source == "battery":
             charge = f" at {percent}%" if percent is not None else ""
@@ -114,6 +119,7 @@ def view(db, now):
     state = read(db)
     visible = {key: value for key, value in state.items() if not key.startswith("last_")}
     visible.setdefault("disk_floor_bytes", DEFAULT_DISK_FLOOR_BYTES)
+    visible["disk_history"] = [point for point in state.get("disk_history", ()) if point[0] >= now - DISK_HISTORY_MS]
     visible["battery_floor_percent"] = LOW_BATTERY_PERCENT
     if "sample_ms" in state:
         visible["sample_stale"] = now - state["sample_ms"] > STALE_MS

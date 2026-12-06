@@ -2,6 +2,9 @@ from __future__ import annotations
 
 """Release 455 measure definitions shared by the release recorder and deploy gate."""
 
+import math
+from statistics import median
+
 PREFIX = "release-check:speed-"
 STEP = "release-speed"
 REPEATS = 3
@@ -23,6 +26,26 @@ METRICS = (
     ("topic-confirmation", "Serial topic confirmations on an authored link", "reads", 0),
 )
 SOURCES = tuple(PREFIX + name for name, _, _, _ in METRICS)
+TIMINGS = frozenset(PREFIX + name for name, _, unit, _ in METRICS if unit == "ms")
+MATCHING_TREES = "matching-trees"
+CONFIRM_TIMINGS = "confirm-timings"
+
+
+def complete_runs(values, repeats):
+    return (isinstance(values, list) and len(values) >= repeats
+            and all(type(value) in (int, float) and 0 <= value < math.inf for value in values))
+
+
+def timing_trips(check, live, candidate):
+    repeats = check.get("repeats") or 1
+    if not complete_runs(live, repeats) or not complete_runs(candidate, repeats):
+        return False
+    floor = max(5, median(live) * 0.15)
+    if check.get("better") == "higher":
+        boundary, gap = min(live), min(live) - max(candidate)
+    else:
+        boundary, gap = max(live), min(candidate) - max(live)
+    return gap > max(floor, boundary * (check.get("tolerance") or 0))
 
 
 def definitions():

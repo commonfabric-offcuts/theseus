@@ -84,6 +84,14 @@ The view adds `deployed_ms` (the same time in epoch milliseconds),
  "native": {"pass": 208, "total": 208, "steps": {"journal": {"pass": 10, "total": 10}, "...": {}}}}
 ```
 
+When the deploy runs the paired speed check, `measurements.speed_gate`
+records the comparison rule and whether a second pair ran. A release with
+identical measured application, web and tools trees records that reason
+for passing the speed gate. Measurements keeps the samples from both
+pairs. The deploy evidence retains both fingerprints and the original
+reports.
+See [What got worse](targets.md#what-got-worse).
+
 Hosted Python jobs are partitions of one `python-units` step, not extra release
 checks. The combined summary adds their disjoint test counts once; a missing
 partition leaves that required step missing and the deploy refuses it
@@ -196,6 +204,10 @@ record without a number on an instance with none is refused with
   fact of every outcome's pipeline, and what each piece holding them has become,
   and its topic, is the state derived from those facts
   ([pipeline.md](pipeline.md#the-release)).
+- `bin/aim-next-admin record-release-disk --profile /abs/profile.json --record /abs/disk-freed.json`
+  attaches the landing cleanup's `disk-freed` measurement beside a verified
+  deployment. The receipt names `workspace_id`, `release`, `commit`,
+  `before_bytes`, and `after_bytes`. Identical retries reuse the first record.
 - `bin/aim-next-admin attach-judgment --profile /abs/profile.json --release N --judgment /abs/judgment.json`
   attaches a release's hosted judgment, or a scoped release's full run (above), from a JSON file. Like
   `record-release` it is an operator act on the local instance, never an HTTP

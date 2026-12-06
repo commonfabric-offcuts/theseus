@@ -353,6 +353,7 @@ class OwnerSignalCase(ReaderCase):
                 self.assertTrue(record(guard, token, 49 * GB, "battery", 29)["alert"])
                 after = self.store.view("tony", "health", {})
                 self.assertEqual(after["machine"]["disk_drop_gb_per_min"], 3)
+                self.assertEqual(after["machine"]["disk_history"], [[start, 52 * GB], [start + 60_000, 49 * GB]])
                 self.assertEqual(after["owner_signal"]["queued"], 3)
                 self.assertIn("Disk: 49.0 GB free, 50 GB floor, dropping 3 GB/min.", report_lines(after, str))
                 self.assertEqual(self.store.stop_runner(guard, token)["status"], "stopped")
@@ -364,6 +365,8 @@ class OwnerSignalCase(ReaderCase):
                 self.assertFalse(record(guard, token, None, None, None)["alert"])
                 clock.return_value += 59_999
                 self.assertFalse(record(guard, token, 45 * GB, "battery", 26)["alert"])
+                self.assertEqual(self.store.view("tony", "health", {})["machine"]["disk_history"],
+                                 [[start, 52 * GB], [start + 60_000, 49 * GB], [start + 120_000, 45 * GB]])
                 batch = self.claim(guard, token)["batch"]
                 self.assertEqual(batch["recipient"], "tony")
                 self.assertEqual(len(batch["notice_ids"]), 3)
