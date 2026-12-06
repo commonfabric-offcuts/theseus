@@ -7,6 +7,21 @@ on the cover.
 Read the incoming report and its linked work. Record reproduction and next steps
 on the cover. Ask for details only when they change the decision.
 
+File changes to guarded release tools or the guarded speed test board as their
+own items. When a product item needs one of those changes to work or pass its
+checks, add the guarded item to the product item's prerequisites. Pass the
+full list, including existing prerequisites, to
+`item-edit OUTCOME ITEM --needs N[,M...]`. The guarded diff takes the judged route.
+Classify the product diff by its own paths.
+
+For this rollout, compare the five verified releases immediately before the
+rule ships with the next five verified releases after it ships. Record each
+item's time from Audit approval of the exact source to verified Live, including
+each item in a grouped release. Count actual runner restarts once per release
+and flag any restart caused by a retry. Ask Build Master for the approval
+reference or restart count when the record is unavailable to you, and mark
+any missing value in the comparison.
+
 When Next is empty, work with Build Master to find slow paths and rank them
 by milliseconds lost. Start with reads on the opening path and measure their
 cost. The authoritative opening response supplies all data required by the
