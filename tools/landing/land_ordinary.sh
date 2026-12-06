@@ -33,7 +33,6 @@ if [ -z "${LANDING_LOCK_HELD:-}" ]; then
   export LANDING_LOCK_HELD=1
   exec /usr/bin/python3 -I "$K/../lane_lock.py" landing --label "$(spec "$F" release) $ITEM" -- bash "$K/land_ordinary.sh" "$@"
 fi
-GROUP_ARGS=()
 if [ "$#" -eq 3 ]; then
   /usr/bin/python3 -I "$K/release_group.py" publish-recorded "$F"; RC=$?
   [ "$RC" = 3 ] || exit "$RC"
@@ -41,11 +40,13 @@ if [ "$#" -eq 3 ]; then
 fi
 PHASES="preflight-early node-suite preflight land"
 A=$(attempt "$F" "$W" "$LIVE") || { echo "STOP: cannot open a receipts folder under $F/attempts"; exit 2; }
-[ "$#" -ne 3 ] || GROUP_ARGS=(--attempt "$A")
+# Keep the required folder in the array: Bash 3.2 treats empty arrays as unset under set -u.
+LAND_ARGS=("$F")
+[ "$#" -ne 3 ] || LAND_ARGS+=(--attempt "$A")
 echo "receipts: $A"
 if [ "$#" -eq 3 ]; then
   PHASES="reconcile-group $PHASES"
-  step "$A" reconcile-group "GROUP MERGE RECONCILED" /usr/bin/python3 -I "$K/land.py" "$F" --reconcile-group "${GROUP_ARGS[@]}"; RC=$?
+  step "$A" reconcile-group "GROUP MERGE RECONCILED" /usr/bin/python3 -I "$K/land.py" "${LAND_ARGS[@]}" --reconcile-group; RC=$?
   tail -3 "$A/reconcile-group.out" 2>/dev/null
   [ "$RC" = 0 ] || { phases "$A" $PHASES; seal "$A"; exit 4; }
 fi
@@ -61,7 +62,7 @@ tail -4 "$A/node-suite.out" 2>/dev/null
 step "$A" preflight "PREFLIGHT OK" /usr/bin/python3 -I "$K/land.py" "$F" --preflight --require-offer; RC=$?
 tail -3 "$A/preflight.out" 2>/dev/null
 [ "$RC" = 0 ] || { phases "$A" $PHASES; seal "$A"; exit 4; }
-step "$A" land "DEPLOY EXIT0" /usr/bin/python3 -I "$K/land.py" "$F" "${GROUP_ARGS[@]}"; RC=$?
+step "$A" land "DEPLOY EXIT0" /usr/bin/python3 -I "$K/land.py" "${LAND_ARGS[@]}"; RC=$?
 /usr/bin/grep -E "^(STOP|DEPLOY EXIT|LANDING PATH|RUNNER POLICY|STAGE REFUSED|11-release|06-migrate|Traceback|[A-Za-z.]+Error)" "$A/land.out" 2>/dev/null | cut -c1-160 | tail -8
 /usr/bin/grep -q "^STAGE REFUSED" "$A/land.out" 2>/dev/null && echo "WARNING: a record stage was refused after the deploy decision; read $A/land.out and reconcile the record"
 phases "$A" $PHASES; seal "$A"
