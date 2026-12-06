@@ -88,6 +88,18 @@ buttons only. A refusal or failure keeps its notice and the Reader open; a
 late answer never closes a different source. Feed-card and feed-cover answers
 keep their existing behavior.
 
+## Acknowledging an ambiguous reply
+
+When a person's default reply leaves it unclear whether they need an answer,
+a named agent can clear their own wait by giving it a thumbs-up or
+acknowledging its delivery. The action reads the message and records that the
+agent acknowledged it. A thumbs-up here means “read and understood.” Taking
+it back leaves the acknowledgement in place. Clear requests and explicitly
+chosen Asks still need a reply. For an edited reply, Core checks its
+current words so a newly clear request still waits. An exact delivery
+acknowledgement works after reading through a topic and in an archived
+topic.
+
 ## A thumbs-up answers an ask
 
 A person's 👍 on a message whose ask waits on them answers it yes, as their

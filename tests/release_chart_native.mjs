@@ -8,7 +8,8 @@ import { once } from 'node:events';
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
   ['legacy', 'schema', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short',
-    'forecast-waits', 'forecast-person', 'calendar-day', 'day-waiting'].includes(chartMode));
+    'forecast-waits', 'forecast-person', 'forecast-terminal', 'calendar-day', 'day-waiting'].includes(chartMode));
+const terminal = chartMode === 'forecast-terminal' || process.env.AIM_RELEASE_CHART_TYPE === 'terminal';
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale, chartMode]);
@@ -106,6 +107,9 @@ try {
         if (path === '/api/view') requests.push(request.postDataJSON().name);
         if (path === '/interactive-html') requests.push(path);
       });
+      if (terminal && chartMode === 'day-waiting') {
+        await page.addInitScript(() => localStorage.setItem('theseus-type', 'terminal'));
+      }
       await page.addInitScript(({ root, releaseCount }) => {
         const observer = new MutationObserver(() => {
           const card = document.querySelector(`#messages .message-card[data-id="${root}"]`);
@@ -124,7 +128,20 @@ try {
       const cards = cover.locator('figure');
       assert.equal(await cards.count(), 2);
       const gap = cards.first(), lead = cards.nth(1);
+      if (terminal && chartMode !== 'day-waiting') {
+        if (phone) await page.locator('#rail-open').tap();
+        await page.getByRole('group', { name: 'Type', exact: true }).getByRole('button', { name: 'Terminal' }).click();
+        if (phone) await page.locator('#rail-backdrop').tap({ position: { x: width - 10, y: 490 } });
+        assert.equal(await page.locator('html').getAttribute('data-type'), 'terminal');
+      }
       if (chartMode === 'day-waiting') {
+        if (terminal) {
+          const timeline = cover.locator('.release-day-timeline');
+          await timeline.locator('svg text').first().waitFor();
+          assert.deepEqual(await timeline.locator('svg text').evaluateAll(labels =>
+            [...new Set(labels.map(label => getComputedStyle(label).fontSize))]), ['10px']);
+          assert.equal(await timeline.locator('.release-day-readout').evaluate(label => getComputedStyle(label).fontSize), '13px');
+        }
         for (const title of ['Waiting now', 'Up next']) {
           assert.ok(await cover.getByRole('heading', { name: title, exact: true }).isVisible(),
             `${title} has a visible heading`);
@@ -263,13 +280,20 @@ try {
             assert.match(value, /^~?(?:[1-9]|1[0-2]):[0-5][0-9]$/, 'en-US axis uses the local hour without a day period');
             assert.ok(fits, value + ' fits in its column');
           }
+          if (chartMode === 'forecast-terminal') {
+            assert.deepEqual(times.slice(-count).slice(0, 2).map(time => time.value), ['~11:12', '~11:24']);
+            const size = element => getComputedStyle(element).fontSize;
+            assert.equal(await card.locator('.release-chart-forecast-label').first().evaluate(size), '9px');
+            assert.equal(await card.locator('.chart-readout').evaluate(size), '13px');
+          }
         }
         const first = gap.locator('[data-projected="0"]');
         const waits = chartMode === 'forecast-waits' || person;
         if (waits) {
           assert.match(await first.getAttribute('aria-label'), /about .* · waiting for the auditor's approval · projected gap 12 min/);
         } else {
-          assert.deepEqual(await first.locator('text').allTextContents(), ['#192', '~' + stamp.replace(/\s[AP]M$/, '')]);
+          const time = chartMode === 'forecast-terminal' ? '~11:12' : '~' + stamp.replace(/\s[AP]M$/, '');
+          assert.deepEqual(await first.locator('text').allTextContents(), ['#192', time]);
           assert.match(await first.getAttribute('aria-label'), /Projected · #192 Review the field notes · medium · #203 File the summary · unsized · about .* · projected gap 12 min/);
         }
         if (person) {
@@ -321,7 +345,8 @@ try {
           assert.match(await composer.inputValue(),
             /^> Projected · #192 Review the field notes · #203 File the summary · waiting for the auditor's approval · projected gap 12 min\s*$/);
         } else {
-          assert.ok(readout.includes('about ' + stamp), 'the readout shows the full local clock');
+          const time = chartMode === 'forecast-terminal' ? '11:12 AM' : stamp;
+          assert.ok(readout.includes('about ' + time), 'the readout shows the full local clock');
         }
         assert.ok(await gapReadout.evaluate(node => node.getBoundingClientRect().height) === initialHeight);
         const leadFirst = lead.locator('[data-projected="0"]');

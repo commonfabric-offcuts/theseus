@@ -23,6 +23,40 @@ const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
 const alive=pid=>{try{process.kill(pid,0);return true;}catch{return false;}};
 const portOpen=origin=>new Promise(resolve=>{const s=net.connect(new URL(origin).port,'127.0.0.1');s.once('connect',()=>{s.destroy();resolve(true);});s.once('error',()=>resolve(false));});
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const trackNames = [
+  'Draft the proposed release notes and include links to all seven changes',
+  'Confirm the scope and verify the assumptions in the original request',
+  'Review the final wording carefully with everyone named on the cover',
+  'Build the release candidate and record the commit for the reviewer',
+  'Run the focused verification on both desktop and mobile viewports',
+  'Share the checked result and screenshots in the original conversation',
+  'Save the final approval with the release notes and the test evidence',
+];
+const trackMarkdown = ['| Step | State |', '| --- | --- |', ...trackNames.map(
+  (name, index) => `| ${name} | ${index < 2 ? 'done' : index === 2 ? 'now' : 'next'} |`,
+)].join('\n');
+
+async function trackLayout(locator) {
+  return locator.locator('.cover-track-step').evaluateAll(steps => steps.map(step => {
+    const label = step.querySelector('.cover-track-name');
+    const stepBox = step.getBoundingClientRect();
+    const style = getComputedStyle(step);
+    const left = stepBox.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+    const right = stepBox.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const fragments = [...range.getClientRects()].filter(rect => rect.width > 0);
+    const outside = fragments.filter(rect => rect.left < left - 1 || rect.right > right + 1);
+    return {
+      label: label.textContent,
+      columnLeft: left,
+      columnRight: right,
+      lines: new Set(fragments.map(rect => rect.top)).size,
+      outside: outside.map(({ left, right }) => ({ left, right })),
+    };
+  }));
+}
+
 const result={engine,mode,cells:[],errors:[],cleanup:{},failure:null};let browser,facts,owned=[],profile,webkitProfiles=[];
 const profiles=async()=>new Set((await readdir(os.tmpdir())).filter(x=>x.startsWith('playwright_webkitdev_profile-')));
 try{
@@ -46,7 +80,9 @@ try{
   }
   result.ownedPids=owned;
   const rich='Preface\n\n# Today\n\n- **Built** one\n- [Result](https://example.test/result)\n\n### Detail\n\nKeep `bytes`\n\n## Next\n\nNext words\n\n# Parked\n\nParked words';
-  for(const width of mode==='green'?[1280,390,375,320]:[1280])for(const colorScheme of mode==='green'?['light','dark']:['light'])for(const look of mode==='green'?['bookends','paper']:['bookends']){
+  const widths = mode === 'track' ? [1280, 390] : mode === 'green' ? [1280, 390, 375, 320] : [1280];
+  const schemes = ['green', 'track'].includes(mode) ? ['light', 'dark'] : ['light'];
+  for(const width of widths)for(const colorScheme of schemes)for(const look of mode==='green'?['bookends','paper']:['bookends']){
     const context=await browser.newContext({viewport:{width,height:900},colorScheme,hasTouch:width<500,isMobile:width<500});
     context.setDefaultTimeout(10000);context.setDefaultNavigationTimeout(10000);
     const page=await context.newPage();page.on('pageerror',e=>result.errors.push(String(e)));
@@ -58,6 +94,33 @@ try{
     const expectFolds=async value=>{await page.waitForFunction(v=>['#messages .dossier-cover','#reader-cover .dossier-cover'].every(s=>JSON.stringify([...document.querySelectorAll(s+' .cover-section')].map(n=>n.open))===JSON.stringify(v)),value);};
     try{
       const cell={width,colorScheme,look};result.cells.push(cell);
+      if (mode === 'track') {
+        await visit(facts.candidate);
+        assert.deepEqual(
+          await page.evaluate(() => [innerWidth, matchMedia('(prefers-color-scheme: dark)').matches]),
+          [width, colorScheme === 'dark'],
+        );
+        await page.evaluate(text => window.paint1006('', { sections: [{ key: 'when', text }] }), trackMarkdown);
+        await press(page.locator('#reader-cover > summary'));
+        cell.track = {};
+        for (const [name, selector] of Object.entries({ feed, reader })) {
+          const cover = page.locator(selector);
+          const when = cover.locator('.cover-structured-section');
+          if (!await when.evaluate(section => section.open)) await press(when.locator('summary'));
+          await when.locator('.cover-track').waitFor({ state: 'visible' });
+          cell.track[name] = await trackLayout(cover);
+          await cover.screenshot({ path: `${out}/${width}-${colorScheme}-${name}.png`, animations: 'disabled' });
+        }
+        for (const [name, steps] of Object.entries(cell.track)) {
+          const where = `${name} at ${width}px in ${colorScheme}`;
+          assert.deepEqual(steps.map(step => step.label), trackNames, `${where} shows the seven authored labels`);
+          assert.ok(steps.every(step => step.label.length >= 60), 'use labels of at least 60 characters');
+          assert.ok(steps.every(step => step.lines > 0), `${where} renders every label`);
+          assert.deepEqual(steps.flatMap(step => step.outside), [], `${where} keeps text within its step`);
+          if (width === 1280) assert.ok(steps.every(step => step.lines >= 2), `${where} wraps each label`);
+        }
+        continue;
+      }
       const images=[];
       for(const origin of [facts.baseline,facts.candidate]){
         await visit(origin);await page.evaluate(()=>window.paint1006('Plain standing words\nSecond line\n\nFourth line <literal>'));
