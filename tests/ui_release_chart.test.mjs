@@ -48,6 +48,38 @@ test('release chart validation bounds the schema and rejects hostile or invalid 
   assert.equal(parseReleaseChart('{"version":1'), null);
 });
 
+test('the day snapshot draws both past plots and keeps the saved release quote', () => {
+  const at = deployed + 60000;
+  const passage = 'Release 1 · Since previous release 25 min · #9 Open sooner';
+  const data = { ...snapshot(), version: 6, first_predictions: [],
+    day: { at_ms: at, items_left: 1, shipped_items: 0, pace_per_hour: 0,
+      recent_releases: [[1, at, []]], expected_ms: null, slow_ms: null,
+      up_next: [{ number: 10, title: 'Check a phone', wait: 'Tony', hold: 'Tony',
+        first_ms: null, late_minutes: null }] } };
+  const stands = 'Next: 1 item left · No finish estimate yet\n\n```theseus-chart\n' +
+    JSON.stringify(data) + '\nRelease passages\n' + passage + '\n```';
+  assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
+  for (const broken of [
+    { ...data, projected: [] },
+    { ...data, day: { ...data.day, slow_ms: at, expected_ms: at } },
+    { ...data, day: { ...data.day, items_left: 2 } },
+    { ...data, releases: Array.from({ length: 13 }, (_, n) => row(n + 1)) },
+  ]) assert.equal(parseReleaseChart(JSON.stringify(broken)), null);
+  const doc = chartDocument();
+  const options = { nameOf: id => id };
+  const cover = coverSheet(doc, { stands, revision: 4, root_id: 'root', waiting: [] }, options);
+  assert.equal(plots(cover).length, 2);
+  for (const point of cover.querySelectorAll('.release-chart-stop')) {
+    const { start, end } = releaseChartQuoteSpan(point).span;
+    assert.equal(stands.slice(start, end), passage);
+  }
+  assert.equal(cover.querySelector('[data-projected]'), null);
+  const older = { ...snapshot(Array.from({ length: 40 }, (_, n) => row(n + 1))), version: 5,
+    projected_at_ms: at, projected: [], first_predictions: [], release_predictions: {} };
+  const oldCover = coverSheet(doc, { stands: fence(older), waiting: [] }, options);
+  assert.equal(oldCover.querySelectorAll('.release-chart-stop').length, 80);
+});
+
 test('the gap chart distinguishes schema changes and neutral evidence and accepts older snapshots', () => {
   const data = snapshot([row(1, { schema_step: true }), row(2, { schema_step: false }), row(3)]);
   assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);

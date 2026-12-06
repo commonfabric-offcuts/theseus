@@ -5,6 +5,7 @@ import os
 import re
 import stat
 from bisect import bisect_left, bisect_right
+from datetime import datetime
 from itertools import islice
 from math import floor
 from pathlib import Path
@@ -14,14 +15,18 @@ from .cover_values import STANDS_CHARS
 from .delivery import _now_ms
 
 VISIBLE_RELEASES = 40
+DAY_RELEASES = 12
 MEDIAN_WINDOW = 10
 MAX_PROJECTED = 10
+UP_NEXT_COUNT = 4
+PACE_HOURS = 6
 PROJECTED_CHARS = 6 * 1024
 MIN_SIZE_SAMPLES = 5
 SIZE_ORDER = {None: 0, 'small': 1, 'medium': 2, 'large': 3}
 GAP_CAP_MINUTES = 60
 LEAD_CAP_MINUTES = 120
 MINUTE_MS = 60_000
+PACE_WINDOW_MS = PACE_HOURS * 60 * MINUTE_MS
 MAX_DATE_MS = 8_640_000_000_000_000
 MAX_SAFE_ID = (1 << 53) - 1
 MAX_DEPLOY_RECEIPT_BYTES = 1024 * 1024
@@ -44,18 +49,18 @@ WAIT_WORDS = {
 }
 
 
-def _recent_releases(view):
-    remaining = VISIBLE_RELEASES + MEDIAN_WINDOW
+def _recent_releases(view, *, visible, since=None):
+    remaining = visible + MEDIAN_WINDOW
     records, cursor = [], None
-    while remaining:
-        args = {'limit': remaining, 'order': 'deployment'}
+    while True:
+        args = {'limit': remaining or VISIBLE_RELEASES, 'order': 'deployment'}
         if cursor is not None:
             args['cursor'] = cursor
         page = view('releases', args)
         records.extend(page['items'])
-        remaining -= len(page['items'])
+        remaining = max(0, remaining - len(page['items']))
         cursor = page.get('next_cursor')
-        if cursor is None:
+        if cursor is None or (not remaining and (since is None or records[-1]['deployed_ms'] < since)):
             break
     return list(reversed(records))
 
@@ -273,8 +278,8 @@ def _projected_passage(row):
 
 def _chart_fence(data):
     words = _chart_json(data)
-    if data['version'] in (4, 5):
-        predictions = data['release_predictions']
+    if data['version'] in (4, 5, 6) and data['releases']:
+        predictions = data.get('release_predictions', {})
         words += PASSAGES + '\n'.join(_release_passage(row, predictions.get(str(row['release']))) for row in data['releases'])
     if data['version'] == 5 and data['projected']:
         words += PROJECTED_PASSAGES + '\n'.join(map(_projected_passage, data['projected']))
@@ -364,18 +369,27 @@ def _projected_rows(groups, build_estimates, fallback, samples, version):
     return projected
 
 
-def snapshot(view, workspace, *, version=4):
+def snapshot(view, workspace, *, version=4, previous_stands=''):
     projected_at = _now_ms()
-    records = _recent_releases(view)
-    if not records:
+    visible = DAY_RELEASES if version == 6 else VISIBLE_RELEASES
+    since = projected_at - PACE_WINDOW_MS if version == 6 else None
+    records = _recent_releases(view, visible=visible, since=since)
+    if not records and version != 6:
         raise ValueError('No releases have been recorded to chart.')
+    recent = [[row['release'], row['deployed_ms'], row['items']] for row in records
+              if since is not None and since <= row['deployed_ms'] <= projected_at]
+    pending, recorded_shipments = (), set()
+    if version == 6:
+        pending = _pending_predictions(_previous_chart(_parts(previous_stands)[1]))
+        recorded_shipments.update(number for row in records for number in row['items'])
+    records = records[-(visible + MEDIAN_WINDOW):]
     gaps = [None] + [(right['deployed_ms'] - left['deployed_ms']) / MINUTE_MS
                      for left, right in zip(records, records[1:])]
     items = {}
     releases = []
     by_size = {'small': [], 'medium': []}
     samples = {'ordinary': [], 'judged': []}
-    for index in range(max(0, len(records) - VISIBLE_RELEASES), len(records)):
+    for index in range(max(0, len(records) - visible), len(records)):
         record = records[index]
         deployed = record['deployed_ms']
         shipped = []
@@ -402,11 +416,13 @@ def snapshot(view, workspace, *, version=4):
         schema_step = _schema_step(record)
         if schema_step is not None:
             releases[-1]['schema_step'] = schema_step
-        size = _largest_size(sizes)
+        size = _largest_size(sizes) if version < 6 else None
         if size in by_size and gaps[index] is not None:
             by_size[size].append(gaps[index])
         if version == 5:
             _sample_steps(record, reviews, samples)
+    if version == 6:
+        return _day_snapshot(view, workspace, projected_at, releases, recent, pending, recorded_shipments)
     estimates = {size: median(values) for size, values in by_size.items() if len(values) >= MIN_SIZE_SAMPLES}
     fallback = releases[-1]['median_10_minutes'] or 0
     groups, more_waiting = _forecast_groups(view, workspace, person_waits=version == 5)
@@ -417,6 +433,47 @@ def snapshot(view, workspace, *, version=4):
     if more_waiting:
         chart['more_waiting'] = True
     return chart
+
+
+def _day_snapshot(view, workspace, now, releases, recent, pending, shipped):
+    args = {'workspace_id': workspace, 'section': 'next'}
+    # Resolve any saved numbers the releases already in hand could not settle.
+    missing = [[start, end] for start, end, _ in _without_shipped(pending, sorted(shipped))]
+    page = view('pipeline', dict(args, shipment_ranges=missing) if missing else args)
+    if missing:
+        if 'matched_shipments' not in page:
+            raise ValueError('The pipeline did not return the recorded shipments for the saved times.')
+        shipped.update(page['matched_shipments'])
+    upcoming = []
+    count = 0
+    for item in _pipeline_items(view, args, page):
+        count += 1
+        if len(upcoming) == UP_NEXT_COUNT:
+            continue
+        people = item.get('waiting_for')
+        checked_wait = (item.get('forecast') or {}).get('waiting_on')
+        wait = None
+        if people:
+            wait = ', '.join(people)
+        elif item.get('hands_on'):
+            wait = 'hands-on'
+        elif checked_wait == 'hosted_evidence':
+            wait = WAIT_WORDS[checked_wait]
+        stage = item.get('stage') or {}
+        hold = wait
+        if hold is None:
+            if stage.get('stage_id') == 'review' and stage.get('round'):
+                hold = f"audit round {stage['round']}"
+            elif checked_wait in ('auditor', 'holding_ask'):
+                hold = WAIT_WORDS[checked_wait]
+        upcoming.append({'number': item['number'], 'title': item['title'], 'wait': wait, 'hold': hold})
+    shipped_count = len({number for _, _, numbers in recent for number in numbers})
+    return {'version': 6, 'kind': 'dev_releases', 'gap_cap_minutes': GAP_CAP_MINUTES,
+            'lead_cap_minutes': LEAD_CAP_MINUTES, 'releases': releases,
+            'recorded_shipments': sorted(shipped),
+            'day': {'at_ms': now, 'items_left': count, 'shipped_items': shipped_count,
+                    'pace_per_hour': shipped_count / PACE_HOURS, 'recent_releases': recent,
+                    'up_next': upcoming}}
 
 
 def _parts(stands):
@@ -449,7 +506,7 @@ def _previous_chart(fence):
         chart = json.loads(payload.partition(PASSAGES)[0])
     except (ValueError, RecursionError):
         return {}
-    return chart if isinstance(chart, dict) and chart.get('version') in (3, 4, 5) else {}
+    return chart if isinstance(chart, dict) and chart.get('version') in (3, 4, 5, 6) else {}
 
 
 def _timestamp(value):
@@ -497,6 +554,19 @@ def _without_shipped(spans, shipped):
             start = number + 1
         if start <= end:
             yield start, end, stamp
+
+
+def _prediction_groups(spans):
+    merged = []
+    for start, end, stamp in sorted(spans):
+        if merged and merged[-1][1] + 1 == start and merged[-1][2] == stamp:
+            merged[-1][1] = end
+        else:
+            merged.append([start, end, stamp])
+    by_time = {}
+    for start, end, stamp in merged:
+        by_time.setdefault(stamp, []).append(start if start == end else [start, end])
+    return sorted(by_time.items())
 
 
 def _forecast_anchor(chart):
@@ -550,16 +620,64 @@ def _keep_predictions(chart, previous):
                     pending.append((number, number, stamp))
                     covered.add(number)
 
-    merged = []
-    for start, end, stamp in sorted(pending):
-        if merged and merged[-1][1] + 1 == start and merged[-1][2] == stamp:
-            merged[-1][1] = end
+    return dict(chart, first_predictions=_prediction_groups(pending), release_predictions=released)
+
+
+def _day_at(chart, previous, at):
+    day = chart['day']
+    count, shipped_count = day['items_left'], day['shipped_items']
+    expected = at + round(count * PACE_WINDOW_MS / shipped_count) if shipped_count else None
+    gap = chart['releases'][-1]['median_10_minutes'] if chart['releases'] else None
+    slow = at + round(count * gap * MINUTE_MS) if expected is not None and gap is not None else None
+    if slow is not None and slow <= expected:
+        slow = None
+
+    shipped = chart.get('recorded_shipments')
+    if shipped is None:
+        shipped = {item['number'] for row in chart['releases'] for item in row['items']}
+        shipped.update(number for _, _, numbers in day['recent_releases'] for number in numbers)
+    pending = list(_without_shipped(_pending_predictions(previous), sorted(shipped)))
+    starts = [span[0] for span in pending]
+    added, rows = [], []
+    for position, item in enumerate(day['up_next'], 1):
+        number = item['number']
+        due = at + round(position * PACE_WINDOW_MS / shipped_count) if shipped_count and not item['wait'] else None
+        index = bisect_right(starts, number) - 1
+        if index >= 0 and number <= pending[index][1]:
+            first = pending[index][2]
         else:
-            merged.append([start, end, stamp])
-    by_time = {}
-    for start, end, stamp in merged:
-        by_time.setdefault(stamp, []).append(start if start == end else [start, end])
-    return dict(chart, first_predictions=sorted(by_time.items()), release_predictions=released)
+            first = due
+            if first is not None:
+                added.append((number, number, first))
+        late = ((day['at_ms'] - first) // MINUTE_MS
+                if first is not None and day['at_ms'] > first else None)
+        rows.append(dict(item, first_ms=first, late_minutes=late))
+    data = dict(chart, first_predictions=_prediction_groups(pending + added),
+                day=dict(day, at_ms=at, expected_ms=expected, slow_ms=slow, up_next=rows))
+    data.pop('recorded_shipments', None)
+    return data
+
+
+def _finish_time(stamp):
+    local = datetime.fromtimestamp(stamp / 1000)
+    return f"{local.hour % 12 or 12}:{local:%M %p %A}"
+
+
+def _day_stands(before, day):
+    count = day['items_left']
+    line = f"Next: {count} {'item' if count == 1 else 'items'} left"
+    expected, slow = day['expected_ms'], day['slow_ms']
+    if expected is None:
+        line += ' · No finish estimate yet'
+    else:
+        line += f", done about {_finish_time(expected)} at {day['pace_per_hour']:.1f} items an hour"
+        if slow is not None:
+            line += f", likely by {_finish_time(slow)}"
+        line += '.'
+    if before.startswith('Next: '):
+        _, newline, rest = before.partition('\n')
+        return line + newline + rest
+    return line + '\n\n' + before
 
 
 def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True):
@@ -568,10 +686,23 @@ def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True):
     previous_time = previous.get('projected_at_ms')
     if chart['version'] in (4, 5):
         chart = _keep_predictions(chart, previous if previous.get('version') in (4, 5) else {})
-    for drop in range(len(chart['releases'])):
+    old_day = None
+    if chart['version'] == 6:
+        previous_day = previous.get('day')
+        previous_at = previous_day.get('at_ms') if isinstance(previous_day, dict) else None
+        if not advance_anchor and _timestamp(previous_at):
+            old_day = _day_at(chart, previous, previous_at)
+        chart = _day_at(chart, previous, chart['day']['at_ms'])
+        before = _day_stands(before, chart['day'])
+    for drop in range(max(1, len(chart['releases']))):
         data = dict(chart, releases=chart['releases'][drop:])
         words = before + _chart_fence(data) + after
         if len(words) <= limit:
+            if old_day and len(stands) <= limit:
+                old_words = (_day_stands(before, old_day['day'])
+                             + _chart_fence(dict(old_day, releases=data['releases'])) + after)
+                if old_words == stands:
+                    return stands
             if _timestamp(previous_time) and len(stands) <= limit:
                 earlier = dict(data, projected_at_ms=previous_time)
                 anchor_moved = (advance_anchor and data['version'] == 5 and data['projected']

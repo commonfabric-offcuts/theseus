@@ -24,6 +24,7 @@ import json
 import re
 import sqlite3
 import uuid
+from bisect import bisect_left, bisect_right
 
 from . import delegation
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _prefix
@@ -314,6 +315,20 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         shipped = {}
         for row in db.execute("SELECT r.number,r.deployed_ms,j.value FROM releases r, json_each(r.items) j"):
             shipped[row[2]] = {"release": row[0], "deployed_ms": row[1]}
+        return shipped
+
+    def _shipped_in_ranges(self, releases, ranges):
+        """Read only the recorded shipments that intersect the requested item numbers."""
+        if not isinstance(ranges, list):
+            raise Refusal("INVALID_ARGUMENT", "Shipment ranges are an ordered list of item number pairs")
+        numbers = sorted(releases)
+        shipped, end = [], 0
+        for pair in ranges:
+            if (not isinstance(pair, list) or len(pair) != 2 or any(type(number) is not int for number in pair)
+                    or not end < pair[0] <= pair[1] <= (1 << 53) - 1):
+                raise Refusal("INVALID_ARGUMENT", "Shipment ranges must be ordered, positive and disjoint")
+            start, end = pair
+            shipped.extend(numbers[bisect_left(numbers, start):bisect_right(numbers, end)])
         return shipped
 
     def _shipped(self, db, workspace, item, releases):
@@ -1859,6 +1874,13 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         pipeline, stages, releases, asks, pieces, by_item, cache = self._pipeline_context(db, actor, workspace)
         answer = {"instance_id": self.instance_id, "workspace_id": workspace["id"], "workspace_title": workspace["title"]}
         answer["relevant_versions"] = dict(self._pipeline_snapshot_versions(db, pipeline), workspace=workspace["version"])
+        size = 1024
+        if "shipment_ranges" in args:
+            matched = self._shipped_in_ranges(releases, args["shipment_ranges"])
+            answer["matched_shipments"] = matched
+            size += len(_json(matched).encode("utf-8"))
+            if size >= LIMITS["summary_utf8_bytes"]:
+                raise Refusal("INVALID_ARGUMENT", "The matching shipments exceed one pipeline page")
         if pipeline is None:
             return dict(answer, pipeline=None, you_own=actor == workspace["owner_id"], you_steer=self._steers(workspace, actor), items=[], next_cursor=None)
         answer["pipeline"] = self._pipeline_shape(workspace, pipeline, stages, actor)
@@ -1874,7 +1896,7 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         if section == "shipped":
             return dict(answer, **self._shipped_groups(db, actor, workspace, pipeline, releases, offset, limit))
         rows = list(self._unshipped_section_items(db, pipeline, section, releases))
-        items, size = [], 1024
+        items = []
         for row in rows[offset:offset + limit]:
             item = self._item_view(db, actor, workspace, pipeline, row, releases, asks, by_item, cache)
             encoded = len(_json(item).encode("utf-8")) + 1

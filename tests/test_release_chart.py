@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from aim_next import cli, release_chart
 from aim_next.profile import write_profile
-from aim_next.release_chart import MAX_PROJECTED, MINUTE_MS, PROJECTED_CHARS, _projected_rows, snapshot, update_stands
+from aim_next.release_chart import MAX_PROJECTED, MINUTE_MS, PACE_WINDOW_MS, PROJECTED_CHARS, _projected_rows, snapshot, update_stands
 from aim_next.releases import write_release
 from reader_fixture import ReaderCase
 from test_pipeline_steering import PipelineCase
@@ -21,6 +21,98 @@ from tools.landing.landing_path_reading import Recorder
 
 
 class ReleaseChartTest(unittest.TestCase):
+    def test_day_cover_can_show_a_queue_before_its_first_release(self):
+        def view(name, args):
+            if name == 'releases':
+                return {'items': [], 'next_cursor': None}
+            return {'items': [{'number': 1, 'title': 'First item'}], 'next_cursor': None}
+
+        words = update_stands('', snapshot(view, 'w1', version=6))
+        self.assertEqual(words.splitlines()[0], 'Next: 1 item left · No finish estimate yet')
+        self.assertNotIn('Release passages', words)
+        stored = json.loads(words.splitlines()[3])
+        self.assertIsNone(stored['day']['expected_ms'])
+        self.assertIsNone(stored['day']['up_next'][0]['first_ms'])
+
+    def test_day_snapshot_uses_the_full_six_hours_and_keeps_twelve_quotable_releases(self):
+        now = 1_800_000_000_000
+        start = now - PACE_WINDOW_MS
+        recent = [{'release': n, 'deployed_ms': start + (n - 2) * 6 * MINUTE_MS, 'items': [n, 100 + n]}
+                  for n in range(1, 60)]
+        queue = [
+            {'number': 202, 'title': 'Run a phone check', 'waiting_for': ['Tony'], 'hands_on': True},
+            {'number': 201, 'title': 'Send a photograph', 'hands_on': True},
+            {'number': 204, 'title': 'Confirm the pilot', 'forecast': {'waiting_on': 'hosted_evidence'}},
+            {'number': 203, 'title': 'Show a finish', 'forecast': {'waiting_on': 'landing_path'}},
+            {'number': 205, 'title': 'Fifth in Next'},
+        ]
+
+        def view(name, args):
+            if name == 'releases':
+                offset = len(recent) - args.get('cursor', len(recent) + 1) + 1
+                rows = list(reversed(recent))[offset:offset + args['limit']]
+                return {'items': rows, 'next_cursor': rows[-1]['release'] if offset + len(rows) < len(recent) else None}
+            if name == 'pipeline':
+                self.assertEqual(args['section'], 'next')
+                offset = args.get('cursor', 0)
+                return {'items': queue[offset:offset + 2], 'next_cursor': offset + 2 if offset + 2 < len(queue) else None}
+            self.assertEqual(name, 'pipeline_item')
+            return {'item': {'title': f"Shipped item {args['number']}", 'pieces': []}}
+
+        with patch('aim_next.release_chart._now_ms', return_value=now):
+            words = update_stands('Next: an older hand-written estimate\n\nKeep these words.',
+                                  snapshot(view, 'w1', version=6))
+        stored = json.loads(words.split('```theseus-chart\n', 1)[1].splitlines()[0])
+        day = stored['day']
+        self.assertEqual([r['release'] for r in stored['releases']], list(range(48, 60)))
+        self.assertTrue(all(r['median_10_minutes'] == 6 for r in stored['releases']))
+        self.assertEqual([r[0] for r in day['recent_releases']], list(range(2, 60)))
+        self.assertEqual((day['items_left'], day['shipped_items'], day['pace_per_hour']), (5, 116, 116 / 6))
+        self.assertEqual(day['expected_ms'], now + round(5 * PACE_WINDOW_MS / 116))
+        self.assertEqual(day['slow_ms'], now + 30 * MINUTE_MS)
+        self.assertEqual([r['number'] for r in day['up_next']], [202, 201, 204, 203])
+        self.assertEqual([r['wait'] for r in day['up_next']], ['Tony', 'hands-on', 'waiting for its judged evidence', None])
+        self.assertEqual([r['first_ms'] for r in day['up_next']], [None, None, None, now + round(4 * PACE_WINDOW_MS / 116)])
+        self.assertNotIn('projected', stored)
+        self.assertIn('likely by', words.splitlines()[0])
+        self.assertIn('Keep these words.', words)
+        self.assertIn('Release 48 ·', words)
+
+    def test_day_first_time_survives_a_hold_and_leaves_when_shipped(self):
+        now = 1_800_000_000_000
+
+        def day(now, queue, records):
+            return {'version': 6, 'releases': records, 'day': {'at_ms': now, 'items_left': len(queue),
+                    'shipped_items': 12, 'pace_per_hour': 2.0, 'recent_releases': [], 'up_next': queue}}
+
+        def history(number, item, at):
+            return {'release': number, 'deployed_ms': at, 'median_10_minutes': 20,
+                    'items': [{'number': item, 'title': f'Item {item}'}]}
+
+        def refresh(words, stamp, queue, records, **options):
+            result = update_stands(words, day(stamp, queue, records), **options)
+            return result, json.loads(result.splitlines()[3])
+
+        row = {'number': 2, 'title': 'Open sooner', 'wait': None, 'hold': None}
+        records = [history(1, 1, now - MINUTE_MS)]
+        legacy = release_chart._chart_fence({'version': 5, 'releases': records, 'projected': [],
+                                            'first_predictions': [[now + 30 * MINUTE_MS, [2]]],
+                                            'release_predictions': {}})
+        first, data = refresh(legacy, now, [row], records)
+        self.assertIsNone(data['day']['slow_ms'])
+        self.assertNotIn('likely by', first)
+        self.assertEqual(data['day']['up_next'][0]['first_ms'], now + 30 * MINUTE_MS)
+        same, _ = refresh(first, now + 4 * MINUTE_MS, [row], records, advance_anchor=False)
+        self.assertEqual(same, first)
+        waiting = dict(row, hold='audit round 2')
+        late, data = refresh(first, now + 72 * MINUTE_MS, [waiting], records)
+        self.assertEqual(data['day']['up_next'][0], dict(waiting, first_ms=now + 30 * MINUTE_MS, late_minutes=42))
+        later, data = refresh(late, now + 73 * MINUTE_MS, [waiting], records, advance_anchor=False)
+        self.assertEqual(data['day']['up_next'][0]['first_ms'], now + 30 * MINUTE_MS)
+        self.assertEqual(data['day']['up_next'][0]['late_minutes'], 43)
+        _, data = refresh(later, now + 74 * MINUTE_MS, [], records + [history(2, 2, now + 74 * MINUTE_MS)])
+        self.assertEqual(data['first_predictions'], [])
+
     def test_chart_classifies_only_the_migration_receipt_for_each_release(self):
         with TemporaryDirectory() as output:
             path = Path(output).resolve()
@@ -499,6 +591,49 @@ class PipelineForecastCase(PipelineCase):
 
 
 class ReleaseChartCLITest(ReaderCase):
+    def test_refresh_clears_a_saved_time_after_the_shipment_leaves_both_windows(self):
+        root = self.opening['id']
+        self.committed(self.command('pipeline.configure', {'enabled': True, 'ships_in_releases': True},
+                                    {'workspace_id': 'w1'}, {'pipeline_revision': 0}))
+        numbers = []
+        for title in ('Past work', 'Ships during the gap', 'Still in Next'):
+            receipt = self.command('pipeline.item_add', {'title': title, 'section': 'next',
+                                   'sources': [{'note': 'fixture'}]}, {'workspace_id': 'w1'})
+            numbers.append(self.committed(receipt)['number'])
+        past, ships, stays = numbers
+        start = datetime(2026, 12, 5, 16, tzinfo=timezone.utc)
+
+        def releases(first, last):
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.row_factory = sqlite3.Row
+                for n in range(first, last + 1):
+                    items = [past] if n == 1 else [ships] if n == 2 else []
+                    write_release(db, {'release': n, 'commit': f'{n:040x}', 'items': items, 'source': 'backfill',
+                                       'deployed_at': (start + timedelta(minutes=30 * (n - 1))).isoformat()}, 100)
+
+        profile = Path(self.temp.name) / 'chart-profile.json'
+        write_profile(profile, str(self.path.resolve()), 'test-instance', 'owner', binding=self.binding)
+
+        def refresh(minutes):
+            out, err = io.StringIO(), io.StringIO()
+            stamp = int((start + timedelta(minutes=minutes)).timestamp() * 1000)
+            with patch('aim_next.release_chart._now_ms', return_value=stamp):
+                code = cli.main(['--profile', str(profile), 'cover', root, '--release-chart', 'w1'],
+                                stdout=out, stderr=err)
+            self.assertEqual(code, 0, out.getvalue() + err.getvalue())
+            cover = self.store.view('owner', 'dossier_cover', {'message_id': root})['cover']
+            return json.loads(cover['stands'].split('```theseus-chart\n', 1)[1].splitlines()[0])
+
+        releases(1, 1)
+        first = refresh(1)
+        self.assertEqual([group[1] for group in first['first_predictions']], [[ships], [stays]])
+        releases(2, 25)
+        latest = refresh(721)
+        self.assertEqual([row['release'] for row in latest['releases']], list(range(14, 26)))
+        self.assertNotIn(2, [row[0] for row in latest['day']['recent_releases']])
+        self.assertEqual(latest['first_predictions'], [first['first_predictions'][1]])
+        self.assertEqual(latest['day']['up_next'][0]['number'], stays)
+
     def test_landing_recorder_refreshes_a_real_cover_once_per_trigger(self):
         root = self.opening['id']
         folder = Path(self.temp.name).resolve()
@@ -524,7 +659,9 @@ class ReleaseChartCLITest(ReaderCase):
 
         def cover():
             result = self.store.view('owner', 'dossier_cover', {'message_id': root})
-            return result['cover_revision'], json.loads(result['cover']['stands'].splitlines()[1])
+            stands = result['cover']['stands']
+            self.assertTrue(stands.startswith('Next: 2 items left · No finish estimate yet\n'))
+            return result['cover_revision'], json.loads(stands.splitlines()[3])
 
         for number in (1, 2):
             self.committed(self.command('pipeline.item_add', {'title': f'Item {number}', 'section': 'next',
@@ -532,8 +669,10 @@ class ReleaseChartCLITest(ReaderCase):
             settle(number)
             self.assertTrue(recorder.refresh_chart())
         revision, projection = cover()
-        self.assertEqual(projection['version'], 5)
-        self.assertEqual([row['items'][0]['number'] for row in projection['projected']], [1, 2])
+        self.assertEqual(projection['version'], 6)
+        self.assertEqual([row['number'] for row in projection['day']['up_next']], [1, 2])
+        self.assertIsNone(projection['day']['expected_ms'])
+        self.assertEqual(projection['first_predictions'], [])
         settle(1)
         settle(2)
         self.assertTrue(recorder.refresh_chart())
@@ -597,21 +736,25 @@ class ReleaseChartCLITest(ReaderCase):
                                  '--release-chart', 'w1', *options], stdout=out, stderr=err)
             return code, out.getvalue() + err.getvalue()
 
-        first_snapshot = 1_800_000_000_000
+        deployed = datetime.fromisoformat('2026-11-06T05:28:35-08:00')
+        first_snapshot = int(deployed.timestamp() * 1000) + MINUTE_MS
         next_snapshot = first_snapshot + MINUTE_MS
         code, output = call(1, first_snapshot)
         self.assertEqual(code, 0, output)
         found = self.store.view('owner', 'dossier_cover', {'message_id': root})
         self.assertEqual(found['cover_revision'], 2)
         stands = found['cover']['stands']
-        self.assertTrue(stands.startswith('Original words.\n\n```theseus-chart\n'))
-        stored = json.loads(stands.splitlines()[3])
-        self.assertEqual(stored['version'], 5)
-        self.assertEqual(stored['projected_at_ms'], first_snapshot)
-        self.assertEqual(stored['first_predictions'], [[first_snapshot, [upcoming]]])
-        self.assertEqual(stored['projected'], [{'items': [{'number': upcoming, 'title': 'Write  the follow-up', 'size': None}],
-                                               'gap_minutes': 0, 'waiting_on': 'landing_path'}])
-        self.assertIn(f'Projected · #{upcoming} Write the follow-up · landing path not checked yet, so estimated as judged', stands)
+        self.assertTrue(stands.startswith('Next: 1 item left, done about '))
+        self.assertIn('\n\nOriginal words.\n\n```theseus-chart\n', stands)
+        stored = json.loads(stands.splitlines()[5])
+        self.assertEqual(stored['version'], 6)
+        self.assertEqual(stored['day']['at_ms'], first_snapshot)
+        self.assertEqual(stored['day']['expected_ms'], first_snapshot + PACE_WINDOW_MS)
+        self.assertEqual(stored['first_predictions'], [[first_snapshot + PACE_WINDOW_MS, [upcoming]]])
+        self.assertEqual(stored['day']['up_next'], [
+            {'number': upcoming, 'title': 'Write  the follow-up', 'wait': None, 'hold': None,
+             'first_ms': first_snapshot + PACE_WINDOW_MS, 'late_minutes': None}])
+        self.assertNotIn('Projected passages', stands)
         stored_title = stored['releases'][0]['items'][0]['title']
         seq = self.sql("SELECT value FROM metadata WHERE key='commit_seq'")
         operations = self.sql('SELECT count(*) FROM operations')
@@ -631,10 +774,11 @@ class ReleaseChartCLITest(ReaderCase):
         code, output = call(2, next_snapshot)
         self.assertEqual(code, 0, output)
         refreshed = self.store.view('owner', 'dossier_cover', {'message_id': root})['cover']
-        stored = json.loads(refreshed['stands'].splitlines()[3])
-        self.assertEqual(stored['projected_at_ms'], next_snapshot)
-        self.assertEqual([row['items'][0]['number'] for row in stored['projected']], [upcoming, later])
-        self.assertEqual(stored['first_predictions'], [[first_snapshot, [upcoming]], [next_snapshot, [later]]])
+        stored = json.loads(refreshed['stands'].splitlines()[5])
+        self.assertEqual(stored['day']['at_ms'], next_snapshot)
+        self.assertEqual([row['number'] for row in stored['day']['up_next']], [upcoming, later])
+        self.assertEqual(stored['first_predictions'],
+                         [[first_snapshot + PACE_WINDOW_MS, [upcoming]], [next_snapshot + 2 * PACE_WINDOW_MS, [later]]])
 
         for options in ((), ('--nature', 'Tracking')):
             day = self.committed(self.command('message.post', {'body': 'New daily release chart'},

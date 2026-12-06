@@ -656,6 +656,11 @@ Views:
   line goes in the same commit, and while the ask's topic is archived it is
   not shown either. A piece no ask holds carries `held: []` and its row is as
   before.
+  An optional `shipment_ranges` list of ordered, disjoint inclusive item-number
+  pairs returns `matched_shipments`. These are the requested numbers that
+  appear in release records, independent of which section or page is shown.
+  The chart writer uses the same Next read to check saved times for items
+  whose shipment is older than the chart history.
 - `pipeline_item {workspace_id, number}`: one item with every source, piece and
   event.
 - `pipeline_row {workspace_id}`: the rail's row (title, how many asks wait on
