@@ -54,6 +54,24 @@
    If deployment succeeded and publication failed, resume with
    `tools/landing/publish.sh ITEM ATTEMPT`.
 
+### Ordinary carries with an archive conflict
+
+When `web/startup-modules.json.gz` is the sole conflict, the carry tool
+regenerates it from the merged Git blobs with the live predecessor's pinned
+bundler and runs `bundle.mjs --check`. It compares every other path with
+Git's merge of the approved source and Live. The `startup_archive` receipt
+in `SPEC.json` records the approved head, live base, carry, pinned bundler
+tree, module digest and archive SHA-256. The landing and publication verifier
+recheck that receipt against the exact commits and rerun the bundle check.
+The carry saves a staged receipt before pushing so an interrupted push can
+resume the same commit. An ordinary group comparison retains the receipts
+of its individual generated archive carries for publication verification.
+
+The original Audit verdict and the usual Node comparison authorize this
+carry. A source conflict or a failed bundle check stops automatic carry
+preparation and follows the existing review path. An explicit `RESOLVER`
+continues to select manual resolution.
+
 ### Ordinary groups
 
 When two independent ordinary items are both approved, use the existing
