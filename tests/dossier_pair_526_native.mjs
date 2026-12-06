@@ -87,7 +87,12 @@ try {
       assert.equal(await decision.count(), 1);
       assert.equal(await decision.getAttribute('data-dossier-ask'), ask.message_id);
       assert.equal(await decision.getByRole('button', { name: options[0] }).count(), 1);
-      assert.doesNotMatch(await dossier.locator('.stack-record-toggle').textContent(), /Which entrance|8:30 AM/);
+      assert.doesNotMatch(await dossier.locator('.stack-record-toggle').textContent(), /Which entrance|8:30 AM|What time should the volunteers arrive/);
+      if (width === 390) {
+        const label = await pair.locator('.stack-answer-label').boundingBox();
+        const words = await pair.locator('.stack-answer-words').boundingBox();
+        assert.ok(words.y >= label.y + label.height, 'the whole answer gets its own space on a phone');
+      }
       assert.equal(await dossier.locator('.dev-release-charts').count(), Number(mode === 'chart'));
       const tab = dossier.locator('.stack-head').first();
       await tab.scrollIntoViewIfNeeded();

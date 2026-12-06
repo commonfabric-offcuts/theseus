@@ -1442,7 +1442,7 @@ function paintStack(section, stack, byId, context) {
     .filter(wait => !wait.met && (wait.go_ahead || wait.options?.length)).map(wait => wait.ask_id));
   const newestRecord = record === false && !state.only
     ? [stack.head, ...stack.replies].reduce((latest, item) => {
-      if (openDecisions.has(item.id) || answerPair && item.id === answer.id) return latest;
+      if (openDecisions.has(item.id) || answerPair && (item.id === answer.id || item.id === answer.reply_to)) return latest;
       return latest && latest.seq >= item.seq ? latest : item;
     }, null) : null;
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: open && !separate, state, unread, nameOf, doc, separate,

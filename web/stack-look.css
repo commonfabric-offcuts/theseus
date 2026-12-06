@@ -489,6 +489,15 @@
 .stack-answer-reply:hover{background:transparent;text-decoration:underline}
 .stack-answer-label{flex:none;color:var(--answer-rule);font-size:.72rem}
 .stack-answer-author{max-width:28%;overflow:hidden;text-overflow:ellipsis;font-weight:650}
+@media(max-width:560px){
+  .stack-answer-reply{display:grid;grid-template-columns:max-content minmax(0,1fr);align-content:start;row-gap:.15rem}
+  .stack-answer-author{max-width:none;white-space:nowrap}
+  .stack-answer-author::before{content:"· "}
+  .stack-answer-words{
+    grid-column:1/-1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+    white-space:normal;overflow-wrap:anywhere
+  }
+}
 .stack-record-preview:not([hidden]){
   display:flex;align-items:baseline;gap:.45rem;min-width:0;font-weight:400;white-space:nowrap
 }
