@@ -39,14 +39,12 @@ restore_carry() {
   cd "$W" && [ -z "$(git status --porcelain)" ] && git checkout -q --detach "$1" ||
     { echo "STOP: cannot restore the verified carry $1 in $W"; exit 2; }
 }
-if [ -f "$PENDING" ] && [ -z "${RESOLVER:-}" ] && [ "$(spec "$F" kind)" = ordinary ]; then
+resume_archive() {
+  [ -f "$PENDING" ] && [ -z "${RESOLVER:-}" ] && [ "$(spec "$F" kind)" = ordinary ] || return 1
   STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" resume "$HEAD" "$LIVE" "$PENDING" "$BR") || exit 3
-fi
-if [ -n "$STARTUP_RECEIPT" ]; then
-  PENDING_CARRY=$(/usr/bin/python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["carry"])' "$STARTUP_RECEIPT") || exit 3
-  restore_carry "$PENDING_CARRY"
-  echo "Reusing staged archive carry $PENDING_CARRY on the same approved head and live base"
-elif [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$(spec "$F" base 2>/dev/null)" = "$LIVE" ] &&
+  [ -n "$STARTUP_RECEIPT" ]
+}
+if [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$(spec "$F" base 2>/dev/null)" = "$LIVE" ] &&
    [ "$(spec "$F" source 2>/dev/null)" = "$SAVED" ] &&
    [ -n "$SAVED_TREE" ] && [ "$(git rev-parse --verify "${SAVED}^{tree}" 2>/dev/null)" = "$SAVED_TREE" ] &&
    { { [ "$SAVED" = "$HEAD" ] && git merge-base --is-ancestor "$LIVE" "$SAVED"; } ||
@@ -54,6 +52,10 @@ elif [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$(spec "$F" base 2>/dev/null)" = "$L
   restore_carry "$SAVED"
   REUSED=yes
   echo "Reusing carry $SAVED on the same approved head and live base"
+elif resume_archive; then
+  PENDING_CARRY=$(/usr/bin/python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["carry"])' "$STARTUP_RECEIPT") || exit 3
+  restore_carry "$PENDING_CARRY"
+  echo "Reusing staged archive carry $PENDING_CARRY on the same approved head and live base"
 else
   [ -d "$W" ] || git worktree add -q --detach "$W" "$HEAD"
   cd "$W" && git checkout -q --detach "$HEAD" && git reset -q --hard "$HEAD" || { echo "STOP: cannot check out $HEAD in $W"; exit 2; }

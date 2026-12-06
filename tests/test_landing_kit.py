@@ -732,7 +732,8 @@ class Carry(Seat):
             "from startup_archive_carry import verify\n"
             "spec = json.loads((Path(sys.argv[1]) / 'SPEC.json').read_text())\n"
             "assert spec['review_head'] == spec['approved_head'] and spec['source'] != spec['review_head']\n"
-            "verify(Path(spec['wt']), spec['approved_head'], spec['base'], spec['source'], spec['startup_archive'])\n"
+            "if 'startup_archive' in spec:\n"
+            "    verify(Path(spec['wt']), spec['approved_head'], spec['base'], spec['source'], spec['startup_archive'])\n"
             "print('PREFLIGHT OK')\n")
         (self.kit / 'compare_ordinary.py').write_text("print('no new Node failure')\n")
         return path
@@ -815,6 +816,33 @@ class Carry(Seat):
         self.assertIn('Reusing staged archive carry ' + receipt['carry'], retried.stdout)
         self.assertEqual(json.loads(path.read_text())['startup_archive'], receipt)
         self.assertFalse(pending.exists())
+
+    def test_completed_reviewed_carry_takes_precedence_over_a_refused_pending_push(self):
+        path = self.archive_conflict()
+        hook = self.root / 'remote.git' / 'hooks' / 'pre-receive'
+        hook.write_text('#!/bin/sh\nexit 1\n')
+        hook.chmod(0o700)
+        self.env['GIT_COMMITTER_DATE'] = '2026-12-01T00:00:00Z'
+        argv = ('carry_ordinary.sh', '1300', self.head, self.live, 'archive-carry')
+        failed = self.run_kit(*argv)
+        self.assertEqual(failed.returncode, 4, failed.stdout + failed.stderr)
+        pending = json.loads((self.landing / 'STARTUP-ARCHIVE-PENDING.json').read_text())['receipt']
+        hook.unlink()
+
+        resolver = self.root / 'resolver.py'
+        resolver.write_text("import subprocess\nsubprocess.run(['node', 'bundle.mjs'], cwd='tools/web-bundle', check=True)\n")
+        self.env.update(RESOLVER=str(resolver), GIT_COMMITTER_DATE='2026-12-02T00:00:00Z')
+        manual = self.run_kit(*argv)
+        self.assertEqual(manual.returncode, 0, manual.stdout + manual.stderr)
+        saved = json.loads(path.read_text())
+        self.assertNotEqual(saved['source'], pending['carry'])
+        self.assertNotIn('startup_archive', saved)
+
+        del self.env['RESOLVER']
+        retried = self.run_kit(*argv)
+        self.assertEqual(retried.returncode, 0, retried.stdout + retried.stderr)
+        self.assertIn('Reusing carry ' + saved['source'], retried.stdout)
+        self.assertEqual(git(self.root / 'remote.git', 'rev-parse', 'refs/heads/archive-carry'), saved['source'])
 
     def test_a_failed_bundle_check_refuses_without_publishing_a_carry(self):
         path = self.archive_conflict(good_bundle=False)
