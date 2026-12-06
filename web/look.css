@@ -232,12 +232,17 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 :root[data-type=terminal] body,
 :root[data-type=terminal] body :where(*) {
   font-family: var(--terminal-type) !important;
-  font-size: 13px !important;
   font-weight: var(--terminal-weight, 400) !important;
   line-height: 1.5 !important;
   text-transform: none !important;
   font-variant-caps: normal !important;
   letter-spacing: normal !important;
+}
+
+/* SVG chart labels stay at the sizes used to lay out their columns and axes. */
+:root[data-type=terminal] body,
+:root[data-type=terminal] body :where(:not(.dev-release-charts svg text, .dev-release-charts svg text *)) {
+  font-size: 13px !important;
 }
 
 :root[data-type=terminal] :is(h1, h2, h3, h4, h5, h6, b, strong, .md-heading, .stack-name,
