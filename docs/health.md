@@ -512,11 +512,15 @@ Health and `aim-next health` show the same Speed line from the signed-in reader'
 own last 20 opens. It shows median time from the reads to the first card, median
 time from the first card to writing ready, median star reads, and the slowest of
 the four wait medians. The release targets apply to cold opens and switches.
-The slowest wait is shown against the writing-ready budget. Star reads count
-`stars`, `memory_stars` and `outline_star_pages` from the recorded opening reads.
+The slowest wait is shown against the writing-ready budget. Newer reports
+separately count requests for `stars`, `memory_stars` and `outline_star_pages`,
+including background requests. The recorder finishes the count after 350 ms of
+quiet once deferred stars start. If that does not settle within 1,500 ms of
+writing ready, the count is unavailable. Waiting for the count does not delay
+writing ready.
 Medians use available readings. An open without a first card contributes neither
-card nor ready time. Missing waits and star counts from a truncated read list
-are unavailable. The row names the biggest proportional miss and shows how many
+card nor ready time. Missing waits and old reports without the separate star
+count are unavailable. The row names the biggest proportional miss and shows how many
 other measures missed. Open it for all four measurements and their targets.
 The CLI prints those same measurements below its Speed line.
 

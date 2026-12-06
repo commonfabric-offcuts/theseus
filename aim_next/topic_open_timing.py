@@ -18,7 +18,6 @@ WAIT_LABELS = {
     "initial_editor": "initial editor",
     "recovery_discovery": "recovery discovery",
 }
-STAR_VIEWS = {"stars", "memory_stars", "outline_star_pages"}
 SPEED_TARGETS = {slug: target for slug, _, _, target in METRICS}
 
 
@@ -28,7 +27,7 @@ def validate(row):
 
     fields = {"v", "kind", "opening", "id", "topic_id", "messages", "build", "browser", "device",
               "started_ms", "elapsed_ms", "reads", "dropped_reads", "tasks"} | MILESTONES
-    require(type(row) is dict and fields <= row.keys() <= fields | {"waits_ms"})
+    require(type(row) is dict and fields <= row.keys() <= fields | {"waits_ms", "star_reads"})
     require(type(row["v"]) is int and row["v"] == 1 and row["kind"] == "topic_open")
     require(row["opening"] in ("cold", "switch") and identity(row["id"]))
     require(identity(row["topic_id"]))
@@ -47,6 +46,8 @@ def validate(row):
     require(row["opening"] != "switch" or row["document_ms"] is None)
     reads = row["reads"]
     require(type(row["dropped_reads"]) is int and 0 <= row["dropped_reads"] <= 10000000)
+    stars = row.get("star_reads")
+    require(stars is None or type(stars) is int and 0 <= stars <= 10000000)
     require(type(reads) is list and len(reads) <= READ_LIMIT)
     for read in reads:
         require(type(read) is dict and set(read) == {"view", "start_ms", "end_ms"})
@@ -139,12 +140,6 @@ def _median(values):
     return median(available) if available else None
 
 
-def _star_reads(entry):
-    if entry["dropped_reads"]:
-        return None
-    return sum(read["view"] in STAR_VIEWS for read in entry["reads"])
-
-
 def _measured(value, target):
     measured = f"{value:,.2f}".rstrip("0").rstrip(".")
     if measured == f"{target:,}" and value > target:
@@ -167,7 +162,7 @@ def speed(db, actor):
     metrics = (
         ("First card after reads", _median(card for card, _ in times), SPEED_TARGETS["cold-card"], "ms"),
         ("Ready after first card", _median(ready for _, ready in times), SPEED_TARGETS["cold-ready"], "ms"),
-        ("Star reads", _median(_star_reads(entry) for entry in entries), SPEED_TARGETS["cold-stars"], "reads"),
+        ("Star reads", _median(entry.get("star_reads") for entry in entries), SPEED_TARGETS["cold-stars"], "reads"),
         (wait_words, waits.get(slowest), SPEED_TARGETS["cold-ready"], "ms"),
     )
     measures = []

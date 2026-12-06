@@ -95,6 +95,9 @@ class ActionTimingCase(fixtures.StoreCase):
         for bad_waits in ({"unknown": 1}, {"journal_lock": 21}, {"journal_database": True}):
             result = self.command("performance.record", {"records": [dict(opening(23), waits_ms=bad_waits)]})
             self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
+        for bad_count in (True, -1, 3.4, {"count": 12}):
+            result = self.command("performance.record", {"records": [opening(23, star_reads=bad_count)]})
+            self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
         self.assertEqual(self.performance()["retained"], 0)
 
     def test_reader_selection_excludes_opens_from_another_outcome(self):
@@ -124,7 +127,7 @@ class ActionTimingCase(fixtures.StoreCase):
         self.create_topic()
         self.assertEqual(self.store.view("owner", "health", {})["speed"],
                          {"text": "No openings recorded yet", "alert": False, "measures": []})
-        self.record([opening(1, first_card_ms=None, dropped_reads=8)])
+        self.record([opening(1, first_card_ms=None)])
         missing = self.store.view("owner", "health", {})["speed"]
         self.assertFalse(missing["alert"])
         self.assertEqual(missing["text"], "No timings available in your last open")
@@ -132,11 +135,12 @@ class ActionTimingCase(fixtures.StoreCase):
         stars = [dict(view=view, start_ms=1, end_ms=2)
                  for view in ("stars", "memory_stars", "outline_star_pages") for _ in range(9)]
         self.record([opening(2, elapsed_ms=1800, first_card_ms=320, ready_ms=1500, reads=stars,
-                             waits_ms={"journal_lock": 1100, "journal_database": 3}),
+                             star_reads=27, waits_ms={"journal_lock": 1100, "journal_database": 3}),
                      opening(3, opening="switch", document_ms=None, elapsed_ms=1800, first_card_ms=360,
-                             ready_ms=1500, reads=stars, waits_ms={"journal_lock": 1200, "initial_editor": 5}),
+                             ready_ms=1500, reads=stars, star_reads=27, dropped_reads=5,
+                             waits_ms={"journal_lock": 1200, "initial_editor": 5}),
                      opening(4, elapsed_ms=4000, first_card_ms=1900, ready_ms=4000, reads=stars,
-                             waits_ms={"journal_lock": 3000})])
+                             star_reads=27, waits_ms={"journal_lock": 3000})])
         speed = self.store.view("owner", "health", {})["speed"]
         self.assertTrue(speed["alert"])
         self.assertEqual(speed["measures"], [{"text": words, "alert": True} for words in (

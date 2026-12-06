@@ -6236,20 +6236,23 @@ async function initialize() {
   await recoverTopicWriting(opening?.editor, journalRead);
   if (retired) return;
   document.body.dataset.ready = 'true';
+  // Keep optional stars behind the first version check, without holding
+  // readiness or the unread destination on that check.
+  const starsStarted = run(async () => {
+    await inlineDiscovery;
+    if (retired) return false;
+    panes.outline?.startStars(shell.handles);
+    return true;
+  });
   if (openTiming) {
     const openApi = api;
     const build = actionTimings?.build ?? 'unversioned';
     openTiming.finish({ topicId, messageCount: result.summary.message_count, build,
       current: () => !shell.peopleFenced && !openApi.signedOut,
+      starsStarted, starsCurrent: () => !retired && !shell.owed && !shell.leaving && !shell.peopleFenced,
       send: row => actionReporter({ instanceId: bootstrap.instance_id, send: envelope => openApi.command(envelope),
         authority: () => registry.runtime.current })([row], row.id) });
   }
-  // Keep optional stars behind the first version check, without holding
-  // readiness or the unread destination on that check.
-  run(async () => {
-    await inlineDiscovery;
-    if (!retired) panes.outline?.startStars(shell.handles);
-  });
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   shell.finishReady?.(thisRun);
   // A message's link opens its topic, or its outcome's conversation, with that

@@ -46,7 +46,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
       elapsed_ms: 1800, document_ms: 70, script_loaded_ms: 100, script_ran_ms: 150,
       burst_ms: 200, first_card_ms: 610, ready_ms: 1800,
       reads: Array.from({ length: 20 }, () => ({ view: 'stars', start_ms: 155, end_ms: 180 })),
-      dropped_reads: 0, waits_ms: { journal_lock: 770, journal_database: 125, initial_editor: 40 },
+      dropped_reads: 0, star_reads: 20, waits_ms: { journal_lock: 770, journal_database: 125, initial_editor: 40 },
       tasks: { source: null, busy_ms: null, script_ms: null, layout_ms: null }
     } });
     const stored = (await view('health', {})).speed;
