@@ -100,7 +100,7 @@ class ReleasedWork(unittest.TestCase):
 
         actor = SimpleNamespace(
             options=SimpleNamespace(repo=str(self.live), base=self.head, head=self.head, piece='p-old',
-                                    profile='/fixture/profile.json', work_copy=[], keep_evidence=[]),
+                                    broker=None, profile='/fixture/profile.json', work_copy=[], keep_evidence=[]),
             profile=SimpleNamespace(db_path=self.parent / 'instance' / 'data.sqlite3'),
             binding={'instance_id': 'fixture', 'actor_id': 'blue'},
             view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6}),
@@ -113,6 +113,28 @@ class ReleasedWork(unittest.TestCase):
             with self.assertRaisesRegex(cleanup.Refused, 'closed piece'):
                 PipelineVerbs.do_freeze(actor)
             saved.assert_not_called()
+
+    def test_broker_freeze_uses_the_bound_outbox_parent_as_the_hosted_seat(self):
+        from aim_next import cli_outcome
+
+        seat = self.parent / 'seat-bound'
+        options = SimpleNamespace(repo=str(self.live), base=self.head, head=self.head, piece='p-old',
+                                  broker='/fixture/socket', profile=None, work_copy=[], keep_evidence=[])
+        actor = SimpleNamespace(
+            options=options, profile=SimpleNamespace(db_path=self.parent / 'instance' / 'data.sqlite3',
+                                                     outbox_path=seat / 'outbox'),
+            binding={'instance_id': 'fixture', 'actor_id': 'blue'},
+            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6}),
+            command=Mock(return_value={'freeze': {'judged': False, 'piece_revision': 7}}),
+            out=Mock(),
+        )
+        with patch.object(cli_outcome, 'source_diff', return_value=[]), patch.object(
+                cli_outcome, 'source_test_bodies', return_value={}), patch.object(
+                cli_outcome.work_copies, 'prepare_source', return_value='copy') as prepared, patch.object(
+                cli_outcome.work_copies, 'save_source') as saved:
+            PipelineVerbs.do_freeze(actor)
+        self.assertEqual(prepared.call_args.kwargs['seat_dir'], seat.resolve())
+        saved.assert_called_once_with('copy', 7)
 
     def test_removes_only_released_clean_copies_and_expired_evidence(self):
         old, old_tree, old_evidence = self.item(32, 12)
@@ -162,7 +184,7 @@ class ReleasedWork(unittest.TestCase):
 
         def register(source, actor, piece, copies=(), keep=()):
             prepared = prepare_source(instance, {'instance_id': 'fixture', 'actor_id': actor}, 'w', piece,
-                                      source, self.head, copies, keep, profile=source.parent.parent / f'{actor}.profile.json')
+                                      source, self.head, copies, keep, seat_dir=source.parent.parent)
             save_source(prepared, 6)
 
         register(clean, 'blue', 'p-shipped', [dirty, reused, switched], [evidence, mixed])
@@ -472,6 +494,18 @@ class PublishedWork(kit_fixture.Seat):
         record = json.loads((Path(self.settings['work']) / '.released-work.jsonl').read_text())
         self.assertEqual(record['disk-freed']['release'], 9)
         self.assertTrue(checkout.exists())
+
+    def test_measurement_only_does_not_retire_a_legacy_landing_after_opt_out(self):
+        folder, attempt, checkout, evidence, _ = self.published_fixture(releases_ahead=((11, 1302), (10, 1301)))
+        (folder / 'publish-before').mkdir()
+        (folder / 'publish-before' / 'published-release').write_text('9\n')
+        del self.settings['cleanup_root']
+        self.write_config()
+        result = self.run_kit('cleanup_released_work.py', '1302', '11')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(attempt.exists())
+        self.assertTrue(checkout.exists())
+        self.assertTrue(evidence.exists())
 
     def test_verification_failure_retains_the_work_and_publication_can_retry(self):
         folder, attempt, checkout, _, _ = self.published_fixture()

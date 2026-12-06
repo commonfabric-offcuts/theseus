@@ -42,9 +42,9 @@ def local_copy(work, value):
     return path, {"path": str(path.relative_to(work)), "identity": [info.st_dev, info.st_ino]}
 
 
-def prepare_source(instance, binding, workspace, piece, repo, head, extra, evidence, *, profile):
+def prepare_source(instance, binding, workspace, piece, repo, head, extra, evidence, *, seat_dir):
     work = seat_work(instance, repo)
-    if work is None or profile is None or Path(profile).resolve().parent != work.parent:
+    if work is None or seat_dir != work.parent:
         if extra or evidence:
             raise ValueError("Declare work copies from the source checkout in your hosted seat")
         return

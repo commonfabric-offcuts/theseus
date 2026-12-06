@@ -1,4 +1,5 @@
 import { keepOnEscape } from './keep-on-escape.mjs';
+import { freeGB } from './health.mjs';
 // An outcome's target and its checks, the improvement loop, the problems found
 // before a check, and the Measurements page (items 14, 12, 104; docs/targets.md).
 // Every fact comes from the `outcome_checks` and `check_readings` views; every
@@ -509,6 +510,10 @@ export class MeasurementsPage {
       this.header.eyebrow.textContent = view.workspace_id;
       this.header.title.textContent = `Measurements: ${view.workspace_title}`;
       this.header.description.textContent = 'Every check of this outcome, with each reading by release and what produced it.';
+      const incoming = readings['disk-freed']?.readings ?? [];
+      const previous = this.olderDisk?.readings ?? [];
+      const firstNew = incoming.at(-1)?.release;
+      if (previous.length && firstNew > previous[0].release + 1) this.olderDisk.next_cursor = firstNew;
       this.latest = { view, readings };
       this.paint(view, readings);
       return true;
@@ -527,11 +532,10 @@ export class MeasurementsPage {
     const parts = [el('p', null, el('a', { href: '?' + new URLSearchParams({ workspace: view.workspace_id }), text: `← ${view.workspace_title}` })),
       el('p', null, chip(WORD[view.word] ?? 'No target yet', 'word-' + view.word), ' ', view.target?.text ?? '')];
     const top = readings['disk-freed'];
-    const disk = top && this.olderDisk ? {
-      readings: [...top.readings, ...this.olderDisk.readings.filter(row => !top.readings.some(current => current.release === row.release))]
-        .sort((a, b) => b.release - a.release),
-      next_cursor: this.olderDisk.next_cursor,
-    } : top;
+    if (top && this.olderDisk) {
+      this.keepDiskReadings(top.readings);
+    }
+    const disk = this.olderDisk ?? top;
     if (disk?.readings.length) parts.push(this.diskMeasurements(disk));
     for (const [name, checks] of byGroup) {
       parts.push(el('h2', { class: 'tg-section', text: name }));
@@ -551,27 +555,36 @@ export class MeasurementsPage {
     repaint(this.host, ...parts);
   }
 
+  keepDiskReadings(rows) {
+    const byRelease = new Map([...this.olderDisk.readings, ...rows].map(row => [row.release, row]));
+    this.olderDisk.readings = [...byRelease.values()].sort((a, b) => b.release - a.release);
+  }
+
   diskMeasurements(disk) {
-    const gib = bytes => `${(bytes / 2 ** 30).toFixed(2)} GiB`;
+    const gb = bytes => `${freeGB(bytes)} GB`;
+    const change = bytes => `${bytes > 0 ? '+' : bytes < 0 ? '-' : ''}${gb(Math.abs(bytes))}`;
     const rows = disk.readings.map(reading => el('tr', null, el('th', { scope: 'row' }, `Release ${reading.release}`),
-      el('td', { text: gib(reading.before_bytes) }), el('td', { text: gib(reading.after_bytes) }),
-      el('td', { text: `${reading.bytes > 0 ? '+' : ''}${gib(reading.bytes)}` })));
+      el('td', { text: gb(reading.before_bytes) }), el('td', { text: gb(reading.after_bytes) }),
+      el('td', { text: change(reading.bytes) })));
     const headings = ['Release', 'Free before cleanup', 'Free after cleanup', 'Net change'];
     const section = el('section', { class: 'tg-card tg-measure' }, el('h2', { text: 'Disk freed by release' }),
-      el('div', { class: 'table-scroll' }, el('table', null,
+      el('div', { class: 'table-scroll' }, el('table', { class: 'tg-disk-readings' },
         el('thead', null, el('tr', null, headings.map(text => el('th', { scope: 'col', text })))), el('tbody', null, rows))));
     if (disk.next_cursor !== null) {
       const older = el('button', { type: 'button', text: 'Older disk readings' });
       older.disabled = this.loadingDisk;
       older.onclick = async () => {
         if (this.loadingDisk) return;
+        this.olderDisk ??= { readings: disk.readings, next_cursor: disk.next_cursor };
+        const cursor = this.olderDisk.next_cursor;
         this.diskError = null;
         this.loadingDisk = true;
         older.disabled = true;
         try {
-          const page = await this.read('check_readings', { workspace_id: this.workspace, cursor: disk.next_cursor });
+          const page = await this.read('check_readings', { workspace_id: this.workspace, cursor });
           const next = page['disk-freed'];
-          this.olderDisk = { readings: [...disk.readings, ...(next?.readings ?? [])], next_cursor: next?.next_cursor ?? null };
+          this.keepDiskReadings(next?.readings ?? []);
+          if (this.olderDisk.next_cursor === cursor) this.olderDisk.next_cursor = next?.next_cursor ?? null;
           this.loadingDisk = false;
           this.paint(this.latest.view, this.latest.readings);
         } catch (error) {

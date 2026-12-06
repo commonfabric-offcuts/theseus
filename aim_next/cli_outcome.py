@@ -392,9 +392,11 @@ class PipelineVerbs:
             self.refuse('INVALID_ARGUMENT', str(error))
         prepared = None
         try:
+            seat_dir = (self.profile.outbox_path.resolve().parent if options.broker else
+                        Path(options.profile).resolve().parent if options.profile else None)
             prepared = work_copies.prepare_source(self.profile.db_path.parent, self.binding, observed["workspace_id"],
                                                  options.piece, options.repo, options.head, options.work_copy,
-                                                 options.keep_evidence, profile=options.profile)
+                                                 options.keep_evidence, seat_dir=seat_dir)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             if options.work_copy or options.keep_evidence:
                 self.refuse('INVALID_ARGUMENT', str(error))

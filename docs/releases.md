@@ -187,10 +187,6 @@ record without a number on an instance with none is refused with
 ## Writing and reading
 
 - `bin/aim-next-admin record-release --profile /abs/profile.json --record /abs/release.json`
-- `bin/aim-next-admin record-release-disk --profile /abs/profile.json --record /abs/disk-freed.json`
-  attaches the landing cleanup's `disk-freed` measurement beside a verified
-  deployment. The receipt names `workspace_id`, `release`, `commit`,
-  `before_bytes`, and `after_bytes`. Identical retries reuse the first record.
   writes one record from a JSON file holding the fields above (`release`,
   `previous`, `measurements` and `evidence` may be left out). It is an
   operator act on the local instance, never an HTTP route; it prints the
@@ -200,6 +196,10 @@ record without a number on an instance with none is refused with
   fact of every outcome's pipeline, and what each piece holding them has become,
   and its topic, is the state derived from those facts
   ([pipeline.md](pipeline.md#the-release)).
+- `bin/aim-next-admin record-release-disk --profile /abs/profile.json --record /abs/disk-freed.json`
+  attaches the landing cleanup's `disk-freed` measurement beside a verified
+  deployment. The receipt names `workspace_id`, `release`, `commit`,
+  `before_bytes`, and `after_bytes`. Identical retries reuse the first record.
 - `bin/aim-next-admin attach-judgment --profile /abs/profile.json --release N --judgment /abs/judgment.json`
   attaches a release's hosted judgment, or a scoped release's full run (above), from a JSON file. Like
   `record-release` it is an operator act on the local instance, never an HTTP

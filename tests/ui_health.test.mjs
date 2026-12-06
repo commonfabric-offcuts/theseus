@@ -379,8 +379,8 @@ const texts = node => [node.textContent, ...node.children.flatMap(texts)].filter
 test('Health draws retained disk samples with a gap for missed samples', async () => {
   const host = new Node('section');
   const strokes = [];
-  const context = { beginPath() {}, moveTo() { strokes.push('start'); }, lineTo() { strokes.push('line'); },
-    fillRect() {}, stroke() {} };
+  const context = { beginPath() {}, moveTo(x, y) { strokes.push(['start', y]); }, lineTo(x, y) { strokes.push(['line', y]); },
+    fillRect() {}, stroke() {}, save() {}, restore() {}, setLineDash(pattern) { strokes.push(['dash', pattern]); } };
   const doc = {
     createElement(tag) {
       const node = new Node(tag);
@@ -390,12 +390,14 @@ test('Health draws retained disk samples with a gap for missed samples', async (
     defaultView: { getComputedStyle: () => ({ getPropertyValue: () => '#2f6db0' }) },
   };
   const samples = [[NOW - 8 * MIN, 50e9], [NOW - 7 * MIN, 49e9], [NOW - MIN, 48e9], [NOW, 52e9]];
-  const page = new HealthPage({ host, doc, read: async () => answer({ machine: { disk_history: samples } }) });
+  const page = new HealthPage({ host, doc, read: async () => answer({ machine: { disk_history: samples, disk_floor_bytes: 40e9 } }) });
   await page.load();
   const descend = node => typeof node === 'string' ? [] : [node, ...node.children.flatMap(descend)];
   const trend = descend(host).find(node => node.className === 'health-disk-trend');
-  assert.equal(trend.attributes['aria-label'], 'Free disk space over 8 minutes: 50.0 to 52.0 GB');
-  assert.deepEqual(strokes, ['start', 'line', 'start', 'line']);
+  assert.equal(trend.attributes['aria-label'], 'Free disk space over 8 minutes: 50.0 to 52.0 GB, 40 GB floor');
+  assert.deepEqual(strokes.slice(0, 3), [['dash', [5, 5]], ['start', 46], ['line', 46]]);
+  assert.deepEqual(strokes.slice(3).map(([kind]) => kind), ['start', 'line', 'start', 'line']);
+  assert.ok(strokes.slice(3).every(([, y]) => y < 46));
 });
 
 test('Health puts role chips on the matching agent and refreshes them in place', async () => {

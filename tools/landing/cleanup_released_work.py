@@ -419,7 +419,7 @@ def clean(settings, item, release, *, before_effects=None):
     if archive_root is not None and any(contains(directory, archive_root) or contains(archive_root, directory)
                                         for directory in [root, work, *protected]):
         raise ValueError('The archive drive overlaps a landing, source or instance directory')
-    specs = read_specs(work, include_undeclared=bool(archive_setting))
+    specs = read_specs(work, include_undeclared=bool(archive_setting)) if cleanup_enabled or archive_setting else []
     needed = {spec['release'] for _, spec in specs if type(spec.get('release')) is int} | {release}
     areas = hosted_work(settings)
     recorder = Recorder(settings) if areas else None
@@ -509,7 +509,8 @@ def clean(settings, item, release, *, before_effects=None):
             number = max(shipped[item] for item in numbers)
             retire_evidence(path, Path(str(number)) / 'loose' / path.name, archive_root, archived, archive_skips)
 
-    command(['git', '-C', str(live), 'worktree', 'prune'])
+    if cleanup_enabled or archive_setting:
+        command(['git', '-C', str(live), 'worktree', 'prune'])
     for row in seat_retained:
         print('retained worktree for %(seat)s %(path)s: %(reason)s' % row)
     return {'release': release, 'commit': by_release[release]['commit'], 'free_bytes': shutil.disk_usage(root).free,
