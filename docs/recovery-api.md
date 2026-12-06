@@ -45,9 +45,11 @@ ready media, including private attachments. The manifest is capped at 16 MiB;
 oversize fails rather than truncating. Inspection checks hashes and actual DB
 metadata/media rows. Its SHA256 is a caller-pinned content identity, not a
 signature against a malicious operator. Pending media bytes are not ready bytes.
-Snapshot uses SQLite backup in 64-page steps. The SQLite copy has a 20-second
-deadline even when writes restart it. A busy attempt or an expired copy
-returns retryable `DATABASE_BUSY` and removes its partial bundle. A completed
+Snapshot uses SQLite backup in 64-page steps. Deploy passes `bounded_copy=True`
+while serving, giving the SQLite copy a 20-second deadline even when writes
+restart it. The stopped backup can finish a copy that keeps making progress.
+A busy attempt or an expired copy returns retryable `DATABASE_BUSY`.
+An unsuccessful bounded attempt removes its partial bundle. A completed
 backup reports its bundle directory identity and `snapshot_at_ms`, the time
 the SQLite copy completed, separately from the manifest.
 Ready backup media first try a Darwin copy-on-write clone from the verified

@@ -96,14 +96,14 @@ def inspect(bundle_path, *, expected_digest=None):
         raise RecoveryError('BUNDLE_INVALID') from error
 
 
-def backup(db_path, instance_id, *, expected_binding, bundle_path):
+def backup(db_path, instance_id, *, expected_binding, bundle_path, bounded_copy=False):
     """Online SQLite snapshot plus all ready immutable media; complete marker last."""
     timings = io.Timings()
     with timings.scope():
-        return _backup(db_path, instance_id, expected_binding, bundle_path, timings)
+        return _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounded_copy)
 
 
-def _backup(db_path, instance_id, expected_binding, bundle_path, timings):
+def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounded_copy):
     root = io.canonical(bundle_path)
     path = io.canonical(str(db_path))
     authority = Authority(path, instance_id, expected_binding)
@@ -111,6 +111,8 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings):
     io.checked(root.parent, True, 'INVALID_REQUEST')
     require(not authority.path.is_relative_to(root) and not path.is_relative_to(root), 'INVALID_REQUEST')
     bundle_identity = None
+    complete = False
+    discard_partial = bounded_copy
     try:
         root.mkdir(mode=0o700)
         bundle_identity = io.identity(io.checked(root, True, 'BUNDLE_INVALID'))
@@ -128,7 +130,8 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings):
                         # SQLITE_BUSY/LOCKED constants introduced later.
                         # A writer can restart the copy without a busy status.
                         elapsed = time.perf_counter() - started
-                        if elapsed >= SQLITE_COPY_TIMEOUT_SECONDS or (status in (5, 6) and elapsed >= .25):
+                        if ((bounded_copy and elapsed >= SQLITE_COPY_TIMEOUT_SECONDS)
+                                or (status in (5, 6) and elapsed >= .25)):
                             raise RecoveryError('DATABASE_BUSY', retryable=True)
                     with timings.phase('copy'):
                         source.backup(snapshot, pages=64, progress=progress, sleep=.01)
@@ -162,23 +165,21 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings):
             io.write_record(temporary, manifest, MANIFEST_LIMIT)
             os.replace(temporary, root/'manifest.json')
             io.flush_path(root, True)
-        return dict(bundle_path=str(root), bundle_digest=io.digest_record(manifest), bundle_identity=bundle_identity,
-                    snapshot_at_ms=snapshot_at_ms, timings_seconds=timings.seconds)
+        result = dict(bundle_path=str(root), bundle_digest=io.digest_record(manifest), bundle_identity=bundle_identity,
+                      snapshot_at_ms=snapshot_at_ms, timings_seconds=timings.seconds)
+        complete = True
+        return result
     except RecoveryError as error:
-        if error.code == 'DATABASE_BUSY':
-            _discard_busy_copy(root, bundle_identity)
+        discard_partial = discard_partial or error.code == 'DATABASE_BUSY'
         raise
     except (OSError, sqlite3.Error, KeyboardInterrupt, ValueError, UnicodeError) as error:
         code = 'DATABASE_BUSY' if io.busy(error) else 'BACKUP_UNCONFIRMED'
-        if code == 'DATABASE_BUSY':
-            _discard_busy_copy(root, bundle_identity)
+        discard_partial = discard_partial or code == 'DATABASE_BUSY'
         raise RecoveryError(code, retryable=code == 'DATABASE_BUSY', evidence={'bundle_path': str(root)}) from error
-
-
-def _discard_busy_copy(root, identity):
-    if identity is not None:
-        try:
-            discard(root, identity)
-        except (OSError, RecoveryError) as error:
-            raise RecoveryError('BACKUP_UNCONFIRMED', 'Could not discard the partial backup',
-                                evidence={'bundle_path': str(root)}) from error
+    finally:
+        if discard_partial and not complete and bundle_identity is not None:
+            try:
+                discard(root, bundle_identity)
+            except (OSError, RecoveryError) as error:
+                raise RecoveryError('BACKUP_UNCONFIRMED', 'Could not discard the partial backup',
+                                    evidence={'bundle_path': str(root)}) from error

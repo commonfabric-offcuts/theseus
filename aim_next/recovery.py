@@ -10,7 +10,7 @@ import time
 import uuid
 
 from . import recovery_io as io
-from .backup import backup, inspect, reading_bundle
+from .backup import SQLITE_COPY_TIMEOUT_SECONDS, backup, inspect, reading_bundle
 from .authority import ANCHOR_FIELDS
 from .passkey_recovery import fence_people_access, require_people_fenced
 from .recovery_io import RecoveryError, require
