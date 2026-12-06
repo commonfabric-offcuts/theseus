@@ -52,8 +52,10 @@ export function laterActs(known, answer) {
     acts.cover = known.cover; acts.cover_read_seq = known.cover_read_seq;
   }
   const coverFields = olderCoverRead || (answer.cover_revision ?? -1) < (known?.cover_revision ?? 0) ? known : answer;
-  if (coverFields?.answered_choices_at_ms === undefined) delete acts.answered_choices_at_ms;
-  else acts.answered_choices_at_ms = coverFields.answered_choices_at_ms;
+  for (const field of ['answered_choices', 'answered_choices_at_ms']) {
+    if (coverFields?.[field] === undefined) delete acts[field];
+    else acts[field] = coverFields[field];
+  }
   if (answer.cover_read_seq === undefined) delete acts.cover_read_seq;
   if (acts.cover) acts.cover = { ...acts.cover, refresh: acts.cover_refresh ?? acts.cover.refresh,
     refresh_revision: acts.cover_refresh_revision ?? acts.cover.refresh_revision };

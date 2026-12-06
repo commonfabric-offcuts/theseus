@@ -174,6 +174,22 @@ test('an act read late never puts back a cover Core has moved past, and a newer 
   assert.equal(laterActs(known, newer).cover_revision, 4);
 });
 
+test('a cover read keeps its answers, write time and revision together', () => {
+  const answered_choices = [{ ask_id: 'm-ask', answer: { reply_id: 'm-answer' } }];
+  const history = { cover: null, cover_revision: 4, cover_read_seq: 12, answered_choices_at_ms: 600_000, answered_choices };
+  const expected = { waiting: [], at_ms: 600_000, revision: 4, answered_choices };
+  const head = { id: 'm-root', acts: history };
+  assert.deepEqual(coverOf(head), expected);
+  assert.deepEqual(stackCover({ head, replies: [] }, { alone: true, provenance: true }), expected);
+  const reply = { id: 'm-reply', reply_to: head.id,
+    stack_position: { ...history, root_id: head.id, at: { acts: 12, messages: 2 } } };
+  assert.deepEqual(stackCover({ head: reply, replies: [] }, { provenance: true }), expected);
+  const stale = { ...history, cover_revision: 3, cover_read_seq: 11, answered_choices_at_ms: 200, answered_choices: [] };
+  assert.deepEqual(coverOf({ acts: laterActs(history, stale) }), expected);
+  const cleared = { cover: null, cover_revision: 5, cover_read_seq: 13 };
+  assert.equal(coverOf({ acts: laterActs(history, cleared) }), null);
+});
+
 // Item 624: the cover rides with the dossier's place (stack_position), as its name does, so a page whose first
 // message is above what is loaded shows it on the reply heading the dossier; where the first message is loaded, its
 // own acts say it; a message on its own takes pills, never a sheet.

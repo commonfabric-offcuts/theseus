@@ -33,9 +33,9 @@ export const configureQuestionStates = value => { states = value; };
 export const questionOf = item => states ? states.of(item) : item?.removal ? null : item?.question;
 export const currentQuestionCover = (cover, topicId) => states?.cover(cover, topicId) ?? cover;
 
-export function coverWithChoices({ cover, answered_choices, answered_choices_at_ms } = {}) {
+export function coverWithChoices({ cover, cover_revision, answered_choices, answered_choices_at_ms } = {}) {
   if (!answered_choices?.length) return cover ?? null;
-  return { ...cover, waiting: cover?.waiting ?? [],
+  return { ...(cover ?? { revision: cover_revision }), waiting: cover?.waiting ?? [],
     at_ms: cover?.at_ms ?? answered_choices_at_ms, answered_choices };
 }
 

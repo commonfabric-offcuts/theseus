@@ -135,6 +135,8 @@ Waiting keeps its existing question fields and adds `can_choose` when it can
 show the linked choice. The dossier cover and message stack position provide
 `answered_choices` alongside the cover itself, with up to eight rows, newest
 answer first. A cover can have these rows after its last wait clears.
+When it has no authored content to show, the same reads carry
+`answered_choices_at_ms`, the recorded cover revision's write time.
 
 The reader must be able to read the public Ask and reply. A held or removed
 source contributes no choice provenance. The cover summary reads the

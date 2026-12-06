@@ -60,7 +60,8 @@ try {
       const cover = await view('dossier_cover', { message_id: askRoot });
       return (await commit({
         method: 'agent_message', operation_id: askTopic + '-ask-' + key, sender: agent, topic_id: askTopic,
-        whole_topic: true, body: text, post_args: { reply_to: askRoot, intent: 'ask', addressees: [actor],
+        join: key === 'answer-only-first', whole_topic: true, body: text,
+        post_args: { reply_to: askRoot, intent: 'ask', addressees: [actor],
           reply_without_quote: 'The choice concerns the whole build path.',
           ask_wait: { root_id: askRoot, cover_revision: cover.cover_revision, questions: [{
             actor_id: actor, text, options: ['Leave it as is', choice], default: 'Leave it as is', reason: null,
@@ -232,9 +233,8 @@ try {
       const answerOnlyTopic = topic + '-answers';
       await control({ method: 'navigation_topics', topics: [{ id: answerOnlyTopic, title: 'Choice-only cover' }] });
       const { message_id: answerOnlyRoot } = await commit({
-        method: 'agent_message', operation_id: topic + '-answer-only-root', sender: agent, topic_id: answerOnlyTopic,
-        join: true, source: 'topic', addressees: [actor], intent: 'tell', body: 'A cover with choices only.',
-        divergence_reason: 'Open a fixture for a cover with linked waits only.',
+        method: 'agent_message', operation_id: topic + '-answer-only-root', sender: 'person', topic_id: answerOnlyTopic,
+        whole_topic: true, body: 'A cover with choices only.',
       });
       const answerOnly = page.locator(`#messages .reply-stack[data-stack="${answerOnlyRoot}"] > .dossier-cover`);
       const visitAnswerOnly = async () => {
@@ -252,11 +252,15 @@ try {
       await writeFile(clockFile, String(answerOnlyEnd));
       await page.clock.setFixedTime(new Date(answerOnlyEnd));
       await pick(finalId, 'After the build', answerOnly, answerOnlyRoot);
+      const afterFinalWait = await view('dossier_cover', { message_id: answerOnlyRoot });
+      assert.equal(afterFinalWait.cover, null, 'only the recorded choices remain');
+      assert.equal(afterFinalWait.answered_choices_at_ms, answerOnlyEnd);
       await visitAnswerOnly();
       const folded = answerOnly.locator('.cover-decided summary');
       await folded.waitFor();
       assert.equal(await folded.locator('.cover-decision-count').textContent(), '1');
       assert.equal(await folded.locator('.cover-decision-clip').textContent(), 'In the Notebook');
+      assert.equal(await answerOnly.getAttribute('data-cover-quote-revision'), String(afterFinalWait.cover_revision));
       const inline = answerOnly.locator('.cover-wait .ask-choice-chip[data-result=chosen]');
       assert.equal(await inline.count(), 1);
       assert.match(await inline.textContent(), /After the build/);
