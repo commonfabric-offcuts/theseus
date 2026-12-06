@@ -44,6 +44,26 @@ def queue_notice(number, announced_seq):
             "additionalContext": None, "announced_seq": announced_seq}
 
 
+
+def builder_notice(wake, announced_seq, deliveries=None):
+    if wake["kind"] == "restart":
+        why = "The Theseus runner restarted and the previous turn was interrupted."
+        if wake["release"] is not None:
+            why += f" Live is Release {wake['release']}."
+    else:
+        why = "Theseus woke this builder after its previous turn ended and the lane had work to continue."
+    task = "Continue the interrupted work using your bound inbox."
+    if wake["item"] is not None:
+        topic = wake["topic"]
+        task = f"Continue your bound item {wake['item']}."
+        if isinstance(topic, str) and SAFE_ID.fullmatch(topic):
+            task += f" Read its topic with aim-next read {topic}."
+    lead = {"type": "text", "text": why + " " + task, "text_elements": []}
+    if deliveries is None:
+        return {"input": [lead], "additionalContext": None, "announced_seq": announced_seq}
+    return dict(deliveries, input=[dict(lead, text=lead["text"] + "\n\n" + deliveries["input"][0]["text"])])
+
+
 def cli_command(cli, profile_path, broker=None):
     return "/usr/bin/python3 -I %s --%s %s" % (shlex.quote(str(cli)), 'broker' if broker else 'profile',
                                              shlex.quote(str(broker or profile_path)))

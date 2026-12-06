@@ -55,8 +55,10 @@ def _active_hosted_routes(store, db, now):
     return set(snapshot["actors"])
 
 
-def record_hosted_routes(db, runner_token, actors):
+def record_hosted_routes(db, runner_token, actors, live_revision=None):
     snapshot = dict(runner_token=runner_token, actors=actors)
+    if live_revision is not None:
+        snapshot["live_revision"] = live_revision
     if _record(db, ROUTES_KEY) == snapshot:
         return False
     _save(db, ROUTES_KEY, snapshot)
@@ -127,11 +129,14 @@ def _candidate(store, db, actor, legacy):
     return item["number"], placement["seq"], placement["ms"]
 
 
-def _available(store, db, actor):
+def _available(store, db, actor, *, allow_pending=False):
     schedule = db.execute(
-        "SELECT s.claim_token,s.claim_until_ms FROM actors a LEFT JOIN recipient_schedule s ON s.recipient_id=a.id "
-        "WHERE a.id=? AND a.kind='agent' AND a.enabled=1 AND coalesce(s.enabled,1)=1 AND coalesce(s.pending_count,0)=0",
-        (actor,),
+        "SELECT s.claim_token,s.claim_until_ms,coalesce(s.pending_count,0) AS pending_count "
+        "FROM actors a LEFT JOIN recipient_schedule s ON s.recipient_id=a.id "
+        "WHERE a.id=? AND a.kind='agent' AND a.enabled=1 AND coalesce(s.enabled,1)=1 "
+        "AND (? OR coalesce(s.pending_count,0)=0) "
+        "AND NOT EXISTS (SELECT 1 FROM hosted_seats h WHERE h.agent_id=a.id AND h.end_state IS NOT NULL)",
+        (actor, allow_pending),
     ).fetchone()
     control = store._hosted_control_read(db, actor) or {"desired": "running"}
     if schedule is None or control["desired"] != "running" or control.get("ending"):

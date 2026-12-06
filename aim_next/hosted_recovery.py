@@ -6,7 +6,7 @@ import json
 import sqlite3
 import uuid
 
-from . import delivery, queue_wake, route_pins
+from . import builder_wake, delivery, queue_wake, route_pins
 from .contract import Refusal, _identifier, _json, _revision
 
 
@@ -279,6 +279,11 @@ class HostedRecovery:
                 return {'status':'stale'}, False
             if not queue_wake.still_current(self, db, actor, claim_token, now):
                 return {'status':'stale'}, False
+            start = builder_wake.start_status(self, db, actor, claim_token, now)
+            if start == 'restart_pending':
+                return {'status':start}, builder_wake.record_superseded(db, actor, claim_token)
+            if start != 'current':
+                return {'status':start}, False
             context = self._recovery_context(db, actor, destination)
             if context is not None:
                 context['config_sha256'] = fingerprint
