@@ -411,9 +411,27 @@ its item numbers and inclusive ranges. Late minutes measure time past
 that first time at refresh, even if the item has since acquired a wait.
 The writer clears shipments found while reading the history and asks the
 Next read to check the remaining item numbers against recorded shipments.
-The first refresh of a fence that lacks `day_predictions` stamps times
-from the current day pace. Saved revisions keep their original forecasts.
+A new queue time adds a Build-to-Live allowance to the expected start
+from the day pace. At first Build, Core saves the builder’s live estimate
+supplied with that entry, or the measured median elapsed time from Build to
+Live for the item’s effective size. Both calculations use up to 64 comparable
+Builds from the 40 newest release records available at the time. Items that
+shared one Build and deployment count once. With no sample for that size,
+Core uses the recent overall median or a 45-minute allowance when there are
+no measured Builds. Later estimates and returns to Build keep that first time.
+The chart writer obtains the allowance and any recorded Build-entry time in
+its existing Next reads. The Build-entry time supersedes a saved queue time.
+
+New v6 fences store `build_allowance: true`. The first refresh replaces
+older pending times that were based on pace alone. Saved revisions retain
+their source text. The past charts show elapsed and lead times, and the chart
+opens from its saved fence. On a verified release card, the **Build-entry
+forecast** grade uses the latest first forecast across all shipped items
+when every item has one. The **Current live forecast** grade compares the
+latest recorded deadline with the same actual Live time. Both grades use
+whole minutes. A pre-change item can use a forecast supplied at its first Build.
 When the finish moves earlier, a kept time can still follow it.
+
 The writer saves its named time zone as `day.time_zone`, using UTC when a
 named zone is unavailable. The cover line and the finish card use that
 same zone. Saved revisions without a display zone retain their original
@@ -458,6 +476,9 @@ revision.
 
 The day chart names the recipients of a pending pipeline Ask. A held item in
 Now appears above Up next without changing the Next count or forecast pace.
+Its saved Build-entry deadline comes from the same bounded pipeline read
+as the recipient. Once the deadline passes, Waiting now shows the whole
+minutes past it alongside the Ask link.
 The cover keeps the Ask reference alongside that chart revision. Only the
 named recipient with current read access gets a link to the Ask. The forecast
 uses the same open Ask records as Waiting on you, so a topic already counted

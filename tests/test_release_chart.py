@@ -74,7 +74,8 @@ class ReleaseChartTest(unittest.TestCase):
             {'number': 202, 'title': 'Run a phone check', 'waiting_for': ['Tony'], 'hands_on': True},
             {'number': 201, 'title': 'Send a photograph', 'hands_on': True},
             {'number': 204, 'title': 'Confirm the pilot', 'forecast': {'waiting_on': 'hosted_evidence'}},
-            {'number': 203, 'title': 'Show a finish', 'forecast': {'waiting_on': 'landing_path'}},
+            {'number': 203, 'title': 'Show a finish', 'forecast': {'waiting_on': 'landing_path'},
+             'chart_build_allowance_ms': 45 * MINUTE_MS},
             {'number': 205, 'title': 'Fifth in Next'},
         ]
 
@@ -103,7 +104,7 @@ class ReleaseChartTest(unittest.TestCase):
         self.assertEqual(day['slow_ms'], now + 30 * MINUTE_MS)
         self.assertEqual([r['number'] for r in day['up_next']], [202, 201, 204, 203])
         self.assertEqual([r['wait'] for r in day['up_next']], ['Tony', 'hands-on', 'waiting for its judged evidence', None])
-        self.assertEqual([r['first_ms'] for r in day['up_next']], [None, None, None, now + round(4 * PACE_WINDOW_MS / 116)])
+        self.assertEqual([r['first_ms'] for r in day['up_next']], [None, None, None, now + 45 * MINUTE_MS + round(3 * PACE_WINDOW_MS / 116)])
         self.assertNotIn('projected', stored)
         self.assertIn('likely by', words.splitlines()[0])
         self.assertIn('Keep these words.', words)
@@ -650,19 +651,29 @@ class PipelineForecastCase(PipelineCase):
         held = self.add('Ship the phone check', section='now', size='small')
         queued = self.add('Build the next change', size='small')
         self.build_topic('held-piece')
-        piece = self.committed(self.command('pipeline.piece_start',
-                               {'numbers': [held], 'topic_id': 'held-piece', 'stage_id': 'build'},
-                               {'workspace_id': 'w1'}))['piece_id']
+        started = 1_800_000_000_000
+        deadline = started + 45 * MINUTE_MS
+        with patch('aim_next.pipeline._now_ms', return_value=started):
+            piece = self.committed(self.command('pipeline.piece_start',
+                                   {'numbers': [held], 'topic_id': 'held-piece', 'stage_id': 'build'},
+                                   {'workspace_id': 'w1'}))['piece_id']
         ask = self.post('Is the phone check done?', topic='held-piece', intent='ask', addressees=['owner'],
                         blocks={'kind': 'piece', 'ref': piece},
                         ask_wait={'root_id': None, 'cover_revision': 0, 'questions': [
                             {'actor_id': 'owner', 'text': 'Is the phone check done?', 'options': ['Yes', 'Later'],
                              'default': 'Later', 'reason': None}]})
-        chart = snapshot(lambda name, args: self.store.view('agent-a', name, args), 'w1', version=6)
-        self.assertEqual(chart['day']['items_left'], 1)
-        self.assertEqual([row['number'] for row in chart['day']['up_next']], [queued])
-        self.assertEqual([row['number'] for row in chart['day']['held_now']], [held])
-        self.assertEqual(chart['chart_asks'], [{'number': held, 'actor_id': 'owner', 'message_id': ask}])
+        def view(name, args):
+            return self.store.view('agent-a', name, args)
+
+        for minutes, late in ((-1, None), (7, 7), (7, 7)):
+            with patch('aim_next.release_chart._now_ms', return_value=deadline + minutes * MINUTE_MS):
+                chart = snapshot(view, 'w1', version=6)
+                saved = json.loads(update_stands('', chart).splitlines()[3])
+            self.assertEqual(saved['day']['items_left'], 1)
+            self.assertEqual([row['number'] for row in saved['day']['up_next']], [queued])
+            waiting, = saved['day']['held_now']
+            self.assertEqual((waiting['number'], waiting['first_ms'], waiting['late_minutes']), (held, deadline, late))
+            self.assertEqual(chart['chart_asks'], [{'number': held, 'actor_id': 'owner', 'message_id': ask}])
 
     def test_saved_chart_keeps_the_open_ask_link_only_on_items_still_in_the_piece(self):
         self.stages({'stage_id': 'build', 'name': 'Build'})
@@ -991,10 +1002,10 @@ class ReleaseChartCLITest(ReaderCase):
         self.assertEqual(stored['version'], 6)
         self.assertEqual(stored['day']['at_ms'], first_snapshot)
         self.assertEqual(stored['day']['expected_ms'], first_snapshot + PACE_WINDOW_MS)
-        self.assertEqual(stored['day_predictions'], [[first_snapshot + PACE_WINDOW_MS, [upcoming]]])
+        self.assertEqual(stored['day_predictions'], [[first_snapshot + 45 * MINUTE_MS, [upcoming]]])
         self.assertEqual(stored['day']['up_next'], [
             {'number': upcoming, 'title': 'Write  the follow-up', 'wait': None, 'hold': None,
-             'first_ms': first_snapshot + PACE_WINDOW_MS, 'late_minutes': None}])
+             'first_ms': first_snapshot + 45 * MINUTE_MS, 'late_minutes': None}])
         self.assertNotIn('Projected passages', stands)
         stored_title = stored['releases'][0]['items'][0]['title']
         seq = self.sql("SELECT value FROM metadata WHERE key='commit_seq'")
@@ -1019,7 +1030,7 @@ class ReleaseChartCLITest(ReaderCase):
         self.assertEqual(stored['day']['at_ms'], next_snapshot)
         self.assertEqual([row['number'] for row in stored['day']['up_next']], [upcoming, later])
         self.assertEqual(stored['day_predictions'],
-                         [[first_snapshot + PACE_WINDOW_MS, [upcoming]], [next_snapshot + 2 * PACE_WINDOW_MS, [later]]])
+                         [[first_snapshot + 45 * MINUTE_MS, [upcoming]], [next_snapshot + PACE_WINDOW_MS + 45 * MINUTE_MS, [later]]])
 
         for options in ((), ('--nature', 'Tracking')):
             day = self.committed(self.command('message.post', {'body': 'New daily release chart'},
