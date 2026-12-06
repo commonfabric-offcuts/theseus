@@ -1132,7 +1132,7 @@ button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent
   font-size:13px; color:var(--muted); text-decoration:underline; cursor:pointer;
 }
 .cover-ask :is(.cover-answer-status,.cover-ask-recovery) { grid-column:1 / -1; }
-.cover-ask-recovery { min-inline-size:0; color:inherit; background:var(--panel); font:inherit; }
+.cover-ask-recovery { justify-self:start; }
 .cover-wait-link { display:inline-flex; align-items:center; text-decoration:none; }
 .cover-ask .cover-answer, .cover-accept, .cover-wait-link {
   box-sizing:border-box; min-height:var(--cover-ask-height, 28px); padding-block:.16rem; font-size:13px;

@@ -288,6 +288,56 @@ function version(label, writing, detail = '') {
   if (detail) section.append(node('p', detail, 'muted'));
   section.append(node('pre', writing ?? 'No saved version here')); return section;
 }
+function savedWritingVersion(candidate, destination) {
+  return version(candidate.availability === 'open-in-another-tab' ? 'Open in another tab' : 'Writing kept on this device',
+    candidate.snapshot?.draft.body ?? 'Close the other tab, then Retry to review its writing.',
+    candidate.snapshot ? `Writer ${candidate.writerId} · ${destination}` : 'Ownership is still held by another document.');
+}
+
+async function showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, copies, canRecover, recover }) {
+  if (!coverCurrent()) return;
+  const serial = beginReview('Saved writing and recovery', opener);
+  const current = () => serial === reviewSerial && review.open && coverCurrent();
+  const host = $('review-content');
+  host.append(version('Your current writing', currentWords(), 'Ask from the cover'));
+  const retry = $('review-retry');
+  retry.hidden = false;
+  retry.onclick = () => run(() => showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, copies, canRecover, recover }));
+  async function draw(cursor, previous) {
+    try {
+      const page = await copies(cursor);
+      if (!current()) return;
+      previous?.remove();
+      for (const candidate of page.items) {
+        const section = savedWritingVersion(candidate, 'Ask from the cover');
+        if (candidate.availability === 'available') {
+          const adopt = button('Recover this version', async () => {
+            if (!current() || !canRecover()) return;
+            adopt.disabled = true;
+            try {
+              await recover(candidate, current);
+              if (current()) { closeReview(); field.focus({ preventScroll: true }); }
+            } catch (error) { if (current()) reviewStatus(error.message); }
+            finally { adopt.disabled = !canRecover(); }
+          });
+          adopt.disabled = !canRecover();
+          section.append(adopt);
+        }
+        host.append(section);
+      }
+      if (page.nextCursor) {
+        const more = button('More versions', async () => {
+          more.disabled = true;
+          await draw(page.nextCursor, more);
+          more.disabled = false;
+        });
+        host.append(more);
+      } else if (!cursor && !page.items.length) reviewStatus('No saved versions are available.');
+    } catch (error) { if (current()) reviewStatus(error.message); }
+  }
+  await draw(null);
+}
+
 async function showReplyDraftHistory(item, presentation, opener) {
   const source_ref = presentation?.surface === 'inline' ? presentation.editors.reply.context.sourceRef : { kind: 'message', id: item.id };
   const dossier = source_ref.kind === 'topic';
@@ -423,9 +473,7 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
     if (!current()) return;
     more?.remove();
     for (const candidate of page.items) {
-      const section = version(candidate.availability === 'open-in-another-tab' ? 'Open in another tab' : 'Writing kept on this device',
-        candidate.snapshot?.draft.body ?? 'Close the other tab, then Retry to review its writing.',
-        candidate.snapshot ? `Writer ${candidate.writerId} · ${destination}` : 'Ownership is still held by another document.');
+      const section = savedWritingVersion(candidate, destination);
       if (candidate.snapshot && (candidate.snapshot.format === 1 || readableUploads(candidate.snapshot))) {
         if (candidate.snapshot.format === 2) section.append(node('p', 'This version includes saved image selections. Recover it to check or remove them before sending.', 'muted'));
         const adopt = make('Recover this version', async () => {
@@ -5418,7 +5466,7 @@ async function initialize() {
   const asked = parseRoute(new URL(location.href));
   if (asked.kind === 'phone-check') { await phoneCheck({ api, bootstrap, topicId: asked.id }); document.body.dataset.ready = 'true'; return; }
   configureCoverAnswers(() => ({ reactions, changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
-  coverAsks = new CoverAsks({ instanceId: bootstrap.instance_id, actor: bootstrap.actor, nameOf: displayActor, available: coverWritingAvailable, transfer: transferCoverAsk });
+  coverAsks = new CoverAsks({ instanceId: bootstrap.instance_id, actor: bootstrap.actor, nameOf: displayActor, available: coverWritingAvailable, transfer: transferCoverAsk, review: showCoverAskRecovery });
   configureCoverActions({ accept: acceptCoverPayload, privateReply: (id, topicId, ...args) => run(() => {
       if (coverWritingAvailable(topicId)) return askFromCover(id, topicId, ...args);
     }),

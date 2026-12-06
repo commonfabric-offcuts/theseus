@@ -235,6 +235,50 @@ try {
       await restoredComposer.waitFor();
       assert.equal(await restoredComposer.inputValue(), `> ${passage}\n\nA separate cover Ask`);
       assert.equal(await recovered.inputValue(), otherWords);
+      if (label === '390-light') {
+        const alternate = await context.newPage();
+        await alternate.goto(baseURL);
+        await alternate.locator('.cover-ask-field').first().waitFor();
+        await alternate.evaluate(() => releaseCoverHold());
+        const alternateField = alternate.locator(`.reply-stack[data-stack="${second.id}"] .cover-ask-field`);
+        const alternateWords = 'Another saved Ask from this device';
+        await alternateField.fill(alternateWords);
+        await savedAsk(alternate, second.id, alternateWords);
+        await reopened.close();
+        await alternate.close();
+
+        const chooser = activePage = await context.newPage();
+        chooser.on('pageerror', error => pageErrors.push(error.message));
+        await chooser.goto(baseURL);
+        const secondCover = chooser.locator(`.reply-stack[data-stack="${second.id}"] > .dossier-cover`);
+        await secondCover.waitFor();
+        await chooser.evaluate(() => releaseCoverHold());
+        const check = secondCover.getByRole('button', { name: 'Check recovery', exact: true });
+        await check.waitFor();
+        const chooserField = secondCover.locator('.cover-ask-field');
+        assert.equal(await chooserField.inputValue(), '');
+        await secondCover.screenshot({ path: `${out}/${label}-check-recovery.png` });
+        await check.click();
+        const dialog = chooser.getByRole('dialog', { name: 'Saved writing and recovery' });
+        await dialog.getByText(otherWords, { exact: true }).waitFor();
+        await dialog.getByText(alternateWords, { exact: true }).waitFor();
+        await dialog.screenshot({ path: `${out}/${label}-recovery-review.png` });
+        const choice = dialog.locator('section').filter({ hasText: alternateWords });
+        await choice.getByRole('button', { name: 'Recover this version', exact: true }).click();
+        await dialog.waitFor({ state: 'hidden' });
+        assert.equal(await chooserField.inputValue(), alternateWords);
+        await check.waitFor();
+        await check.click();
+        await dialog.getByText(otherWords, { exact: true }).waitFor();
+        assert.equal(await dialog.getByRole('button', { name: 'Recover this version' }).isDisabled(), true);
+        await chooser.locator('#review-close').click();
+        await chooserField.fill('');
+        await savedAsk(chooser, second.id, '');
+        await check.click();
+        await dialog.getByRole('button', { name: 'Recover this version' }).click();
+        await dialog.waitFor({ state: 'hidden' });
+        assert.equal(await chooserField.inputValue(), otherWords);
+      }
       assert.deepEqual(pageErrors, []);
       results.at(-1).verified = true;
     } catch (error) {

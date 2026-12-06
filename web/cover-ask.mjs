@@ -16,19 +16,24 @@ export function drawCoverAsk(doc, row) {
   const composer = doc.createElement('button');
   composer.type = 'button'; composer.className = 'cover-ask-composer'; composer.hidden = true;
   composer.textContent = 'Open in composer ↗';
+  const recoveryBox = doc.createElement('div');
+  recoveryBox.className = 'review-chips cover-ask-recovery'; recoveryBox.hidden = true;
+  const recovery = doc.createElement('button');
+  recovery.type = 'button'; recovery.className = 'recovery-link'; recovery.textContent = 'Check recovery';
+  recoveryBox.append(recovery);
   const status = doc.createElement('span');
   status.className = 'cover-answer-status'; status.setAttribute('role', 'status');
-  row.append(fieldBox, ask, composer, status);
+  row.append(fieldBox, ask, composer, recoveryBox, status);
   row.onclick = event => event.stopPropagation();
   row.onkeydown = event => event.stopPropagation();
-  return { row, field, mirror, ask, composer, status };
+  return { row, field, mirror, ask, composer, recoveryBox, recovery, status };
 }
 
 // The field owns only this cover's unsent words. The journal protects them
 // until the normal reply editor has durably taken the exact writing.
 export class CoverAsks {
-  constructor({ instanceId, actor, nameOf, available, transfer }) {
-    Object.assign(this, { instanceId, actor, nameOf, available, transfer });
+  constructor({ instanceId, actor, nameOf, available, transfer, review }) {
+    Object.assign(this, { instanceId, actor, nameOf, available, transfer, review });
     this.drafts = new Map();
   }
 
@@ -61,6 +66,14 @@ export class CoverAsks {
     };
     controls.ask.onclick = event => submit(event, true);
     controls.composer.onclick = event => submit(event, false);
+    controls.recovery.onclick = () => this.review({
+      opener: controls.recovery, field: controls.field,
+      current: () => controls.row.isConnected && this.available(entry.topicId),
+      currentWords: () => entry.writing?.body ?? '',
+      copies: cursor => this.copies(entry, cursor),
+      canRecover: () => this.canRecover(entry),
+      recover: (candidate, current) => this.adopt(entry, candidate, current),
+    });
     this.paint(entry);
     this.recover(entry);
   }
@@ -71,7 +84,7 @@ export class CoverAsks {
   }
 
   canWrite(entry) {
-    return entry.ready && !entry.busy && this.available(entry.topicId);
+    return entry.ready && !entry.busy && !entry.adopting && this.available(entry.topicId);
   }
 
   get unprotected() {
@@ -92,83 +105,92 @@ export class CoverAsks {
       if (field.value !== text) field.value = text;
       mirror.textContent = text + '\u200b';
       field.disabled = !available;
-      field.readOnly = entry.busy === true;
-      ask.disabled = !available || entry.busy || !typed;
-      composer.disabled = !available || entry.busy;
+      const busy = Boolean(entry.busy || entry.adopting);
+      field.readOnly = busy;
+      ask.disabled = !available || busy || !typed;
+      composer.disabled = !available || busy;
       composer.hidden = !typed;
       status.textContent = entry.notice ?? '';
-      if (controls.recovery && controls.recoveryCopies !== entry.copies) {
-        controls.recovery.remove();
-        controls.recovery = null;
-      }
-      if (entry.copies && !controls.recovery) {
-        const doc = field.ownerDocument;
-        const recovery = doc.createElement('select');
-        recovery.className = 'cover-ask-recovery';
-        recovery.setAttribute('aria-label', 'Recover a saved Ask');
-        recovery.add(new doc.defaultView.Option('Recover a saved Ask…', ''));
-        for (const [index, copy] of entry.copies.entries()) {
-          const excerpt = copy.snapshot.draft.body.trim().split('\n', 1)[0];
-          const saved = new Date(copy.saved_ms).toLocaleString();
-          recovery.add(new doc.defaultView.Option(`${excerpt.slice(0, 70)} · ${saved}`, String(index)));
-        }
-        recovery.onchange = () => {
-          if (recovery.value !== '') this.recover(entry, entry.copies[Number(recovery.value)]);
-          recovery.value = '';
-        };
-        controls.recovery = recovery;
-        controls.recoveryCopies = entry.copies;
-        controls.row.insertBefore(recovery, status);
-      }
-      if (controls.recovery) {
-        controls.recovery.disabled = Boolean(entry.loading) || !this.available(entry.topicId);
-      }
+      controls.recoveryBox.hidden = !entry.hasCopies;
+      controls.recovery.disabled = !this.available(entry.topicId) || Boolean(entry.loading || busy);
     }
   }
 
-  recover(entry, selected = null, choosing = false) {
-    if (!this.journal || entry.loading || entry.ready || entry.copies && !selected) return;
+  async copies(entry, cursor = null) {
+    const page = await this.journal.candidates(entry.key, { cursor, limit: 10 });
+    return { ...page, items: page.items.filter(copy => copy.availability !== 'available' || copy.snapshot?.draft?.body) };
+  }
+
+  mayReplace(entry) {
+    return !entry.writing && !entry.saving && !entry.busy && this.available(entry.topicId);
+  }
+
+  canRecover(entry) {
+    return !entry.adopting && this.mayReplace(entry);
+  }
+
+  take(entry, row) {
+    const draft = row?.snapshot.draft;
+    entry.writing = draft?.body ? { body: draft.body, quote: draft.quotes[0], keeper: draft.addressees[0] } : null;
+    entry.stamp = row?.stamp;
+    entry.notice = '';
+    entry.ready = true;
+  }
+
+  async adopt(entry, candidate, current) {
+    if (!current() || !this.canRecover(entry)) throw Error('The current writing changed. Review it before recovering.');
+    entry.adopting = true;
+    this.paint(entry);
+    const owns = () => current() && this.mayReplace(entry);
+    try {
+      // An empty saved draft records a deliberate clear. Replace it only
+      // when the reader selects an earlier copy and this exact clear still holds.
+      const stamp = entry.stamp;
+      if (stamp) {
+        if (!await this.journal.removeExact(entry.key, stamp, () => owns() && entry.stamp === stamp))
+          throw Error('The current writing changed. Review it before recovering.');
+        entry.stamp = null;
+      }
+      const row = await this.journal.adopt(entry.key, candidate, owns);
+      this.take(entry, row);
+    } finally {
+      entry.adopting = false;
+      this.paint(entry);
+    }
+  }
+
+  recover(entry) {
+    if (!this.journal || entry.loading || entry.ready) return;
     const journal = this.journal;
+    let own, inspected = false;
     entry.loading = (async () => {
-      let row = await journal.own(entry.key);
+      own = await journal.own(entry.key);
+      inspected = true;
+      let row = own;
+      const page = await this.copies(entry);
+      let candidate;
       if (!row) {
         const previousId = journal.previousWriter && journal.previousWriter !== journal.writerId
           ? JSON.stringify([entry.key, journal.previousWriter]) : null;
         const [previous] = previousId ? await journal.current(entry.key, [previousId]) : [];
-        if (previous && previous.availability !== 'available')
-          throw Error('The previous Ask draft is unavailable. Close any other tab holding it and reload.');
-        let candidate = selected ?? previous;
-        if (!candidate) {
-          const available = [];
-          let cursor = null;
-          do {
-            const copies = await journal.candidates(entry.key, { cursor });
-            for (const copy of copies.items) if (copy.availability === 'available' && copy.snapshot.draft.body) available.push(copy);
-            cursor = copies.nextCursor;
-          } while (cursor);
-          if (available.length > 1 || (choosing && available.length)) {
-            entry.copies = available.sort((a, b) => b.saved_ms - a.saved_ms);
-            return;
-          }
-          [candidate] = available;
+        const available = page.items.filter(copy => copy.availability === 'available');
+        if (previous?.availability === 'available') candidate = previous;
+        else if (!previous && !page.nextCursor && available.length === 1) [candidate] = available;
+        entry.hasCopies = Boolean(page.nextCursor || page.items.some(copy => copy.id !== candidate?.id) || previous && !candidate);
+        if (candidate) {
+          entry.hasCopies = true;
+          row = await journal.adopt(entry.key, candidate, () => this.canRecover(entry));
+          entry.hasCopies = Boolean(page.nextCursor || page.items.some(copy => copy.id !== candidate.id));
         }
-        if (candidate) row = await journal.adopt(entry.key, candidate, () => this.available(entry.topicId));
-      }
-      const draft = row?.snapshot.draft;
-      entry.writing = draft?.body ? { body: draft.body, quote: draft.quotes[0], keeper: draft.addressees[0] } : null;
-      entry.stamp = row?.stamp;
-      entry.notice = '';
-      entry.copies = null;
-      entry.ready = true;
+      } else entry.hasCopies = Boolean(page.nextCursor || page.items.length);
+      this.take(entry, row);
     })().catch(error => {
+      if (inspected) this.take(entry, own);
       entry.notice = error.message;
-      if (selected) entry.copies = null;
     }).finally(() => {
       entry.loading = null;
-      if (selected && !entry.ready) this.recover(entry, null, true);
       this.paint(entry);
     });
-    if (selected) this.paint(entry);
   }
 
   save(entry) {
