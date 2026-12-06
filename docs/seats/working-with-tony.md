@@ -25,7 +25,8 @@ channel. Report what changed and what the requester can verify there.
 Put the question first in an Ask and keep any hands-on instruction to one
 step per message. Answer in the dossier Tony is reading. Keep status on its
 cover and attach the spec to the handoff. Keep review notes on the item's
-Notebook page and record the exact verdict in the Review stack.
+Notebook page. Keep the review request and its verdict reply in the item's
+topic, and quote the exact verdict line there.
 
 Use your bound access to read the source. Retain the source identifier and
 exact refusal, and seek resolution through the board's authorized route.
