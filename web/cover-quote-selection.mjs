@@ -6,7 +6,7 @@ import { drawnText, sourcePosition, tableSourceSpan } from './message-format.mjs
 import { LightTableRows } from './light-table-rows.mjs';
 import { clearLitField, paintLitField } from './lit-field.mjs';
 import { observePointerLight, pointerLight } from './pointer-light.mjs';
-import { releaseChartQuoteSpan } from './release-chart.mjs';
+import { chartQuoteMark, releaseChartQuoteSpan } from './release-chart.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 
 const FIELD = '[data-cover-quote-part]';
@@ -245,13 +245,14 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     const selection = doc.getSelection();
     const control = target?.closest(RETURN_CONTROL);
     if (returning && selection?.isCollapsed !== false) {
-      const pointed = pointerLight(doc) ? surface.querySelector('.release-chart-stop:hover') : null;
+      const pointed = pointerLight(doc) ? surface.querySelector(`:is(${chartQuoteMark}):hover`) : null;
       // A cover control can keep focus when the reader points at a bar in
       // that cover. A writing control or a control elsewhere keeps Return.
       const cover = pointed?.closest('.dossier-cover');
       const keepsReturn = control && (!cover?.contains(control) ||
-        control.matches('input,textarea,select,[contenteditable]'));
-      const focused = target?.closest('.release-chart-stop');
+        control.matches('input,textarea,select,[contenteditable]') ||
+        (pointed.contains(control) && control.matches('a[href]')));
+      const focused = target?.matches(chartQuoteMark) ? target : null;
       if ((!keepsReturn && quoteChart(pointed, true)) || quoteChart(focused, true)) {
         event.preventDefault(); event.stopImmediatePropagation(); return;
       }

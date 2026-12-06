@@ -20,8 +20,11 @@ const waitWords = new Map([
   ['landing_offer', 'waiting for its landing offer to go out'],
   ['landing_slot', 'waiting for the landing slot'],
 ]);
+const DAY_FORECAST_PASSAGES = /\r?\nDay forecast passages\r?\n/;
 const quoteSpans = new WeakMap();
-export const releaseChartQuoteSpan = target => quoteSpans.get(target?.closest?.('.release-chart-stop,.chart-readout,.release-chart-quote'));
+export const chartQuoteMark = '.release-chart-stop,[data-day-forecast-quote]';
+export const releaseChartQuoteSpan = target =>
+  quoteSpans.get(target?.closest?.(chartQuoteMark + ',.chart-readout,.release-chart-quote'));
 const HEIGHT = 166, TOP = 18, BOTTOM = 130, SLOT = 44, SCALE_WIDTH = 28;
 const BAR_WIDTH = 22, PREDICTION_WIDTH = BAR_WIDTH + 8;
 let hatchNumber = 0;
@@ -150,7 +153,8 @@ function validDay(day) {
 export function parseReleaseChart(source) {
   if (source.length > MAX_SOURCE && [...source].length > MAX_SOURCE) return null;
   let data;
-  try { data = JSON.parse(source.split(PASSAGES, 1)[0]); } catch { return null; }
+  const end = PASSAGES.exec(source)?.index ?? DAY_FORECAST_PASSAGES.exec(source)?.index;
+  try { data = JSON.parse(source.slice(0, end)); } catch { return null; }
   const fields = ['version', 'kind', 'gap_cap_minutes', 'lead_cap_minutes', 'releases'];
   const predictionField = data?.version === 6 && Object.hasOwn(data, 'day_predictions') ?
     'day_predictions' : 'first_predictions';
@@ -597,7 +601,14 @@ function dayLabels(timeZone) {
   };
 }
 
-function dayTimeline(doc, day, labels, start, historyWindow) {
+function markDayForecast(target, span, context) {
+  if (!span) return;
+  target.dataset.dayForecastQuote = '';
+  target.setAttribute('tabindex', '0');
+  quoteSpans.set(target, { span, readout: target, context });
+}
+
+function dayTimeline(doc, day, labels, start, historyWindow, finishSpan, quoteContext) {
   const frame = doc.createElement('div');
   frame.className = 'release-day-timeline';
   const chart = svg(doc, 'svg', { height: 130, role: 'group', 'aria-label': 'Day pace timeline' });
@@ -667,7 +678,10 @@ function dayTimeline(doc, day, labels, start, historyWindow) {
 
     if (day.expected_ms !== null) {
       const finish = x(day.expected_ms);
-      add('rect', { x: now, y: 50, width: Math.max(0, finish - now), height: 12, class: 'release-day-run' });
+      const run = svg(doc, 'rect', { x: now, y: 50, width: Math.max(0, finish - now), height: 12,
+        class: 'release-day-run', role: 'img', 'aria-label': 'Forecast to finish Next' });
+      markDayForecast(run, finishSpan, quoteContext);
+      chart.append(run);
       const itemWidth = (finish - now) / day.items_left;
       if (itemWidth >= 3) {
         for (let count = 1; count < day.items_left; count++) {
@@ -723,8 +737,11 @@ function dayTimeline(doc, day, labels, start, historyWindow) {
   return frame;
 }
 
-function dayCard(doc, day, range) {
+function dayCard(doc, day, range, passages) {
   const labels = dayLabels(day.time_zone);
+  const zone = labels.zoneSuffix(day.at_ms).trim();
+  const quoteContext = zone ? `Times shown in ${zone}.` : '';
+  const finishSpan = passages.get('Next');
   const text = (tag, className, words) => {
     const node = doc.createElement(tag);
     node.className = className;
@@ -755,7 +772,9 @@ function dayCard(doc, day, range) {
   const pace = text('p', 'release-day-pace', day.shipped_items ?
     `At ${day.pace_per_hour.toFixed(1)} items an hour: ${day.shipped_items} ${day.shipped_items === 1 ? 'item' : 'items'} shipped in ${released} ${released === 1 ? 'release' : 'releases'} ${history}.` :
     (sinceMidnight ? 'No items shipped since midnight.' : 'No items shipped in the last 6 hours.'));
-  card.append(head, finish, pace, dayTimeline(doc, day, labels, start, sinceMidnight ? 'since midnight' : '6 h'));
+  markDayForecast(finish, finishSpan, quoteContext);
+  card.append(head, finish, pace, dayTimeline(doc, day, labels, start,
+    sinceMidnight ? 'since midnight' : '6 h', finishSpan, quoteContext));
   if (!day.up_next.length) return card;
   const list = doc.createElement('ul');
   list.className = 'release-day-next';
@@ -779,6 +798,7 @@ function dayCard(doc, day, range) {
     } else if (item.first_ms !== null) {
       row.append(text('span', 'release-day-status', `~${labels.time(item.first_ms, day.at_ms)}`));
     }
+    markDayForecast(row, passages.get(String(item.number)), quoteContext);
     list.append(row);
   }
   card.append(list);
@@ -809,16 +829,20 @@ export function releaseChart(source, doc, offset = null) {
     summary.textContent = `${date} · ${count} ${count === 1 ? 'release' : 'releases'}`;
     wrapper.append(summary);
   }
+  const dayMarker = data.version === 6 ? DAY_FORECAST_PASSAGES.exec(source) : null;
   if (data.version === 6 && data.day.time_zone &&
       (!range || (data.day.at_ms >= range.start_ms && data.day.at_ms < range.end_ms))) {
-    wrapper.append(dayCard(doc, data.day, range));
+    const keys = ['Next', ...data.day.up_next.map(item => String(item.number))];
+    const forecasts = offset === null ? new Map() : savedPassages(source, offset, dayMarker, keys,
+      key => key === 'Next' ? 'Next: ' : `#${key} · `);
+    wrapper.append(dayCard(doc, data.day, range, forecasts));
   }
   if (range && !data.releases.length) return wrapper;
   const rows = data.releases.map(row => ({ ...row, prediction_ms: data.release_predictions?.[row.release] }));
   const rounds = data.version >= 2 ? rows.map(releaseRounds) : null;
   const projectionMarker = data.version === 5 ? PROJECTED_PASSAGES.exec(source) : null;
   const passages = savedPassages(source, offset, PASSAGES.exec(source), rows.map(row => String(row.release)),
-    key => `Release ${key} · `, projectionMarker?.index ?? source.length);
+    key => `Release ${key} · `, (projectionMarker ?? dayMarker)?.index ?? source.length);
   if (projectionMarker) {
     const keys = data.projected.map((_, index) => `projected:${index}`);
     for (const [key, span] of savedPassages(source, offset, projectionMarker, keys, () => 'Projected · ')) {

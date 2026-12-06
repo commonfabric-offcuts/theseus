@@ -11,7 +11,7 @@ const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--agent-colors']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { engine, head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), cases: [] };
-const makeStands = (prefix, title = 'Show tags 🧭') => execFileSync('/usr/bin/python3', ['-B', '-c', `
+const makeStands = (prefix, title = 'Show tags 🧭', kind = 'history') => execFileSync('/usr/bin/python3', ['-B', '-c', `
 from aim_next.release_chart import update_stands
 from sys import argv
 row = {'release': 191, 'deployed_ms': 1800000000000, 'gap_minutes': 14.25,
@@ -21,8 +21,18 @@ previous = dict(row, release=190, deployed_ms=1799999145000, gap_minutes=12, lea
     {'number': 199, 'title': 'Fold the rail', 'first_build_ms': None, 'review_rounds': 1}])
 chart = dict(version=4, kind='dev_releases', gap_cap_minutes=60, lead_cap_minutes=120,
              releases=[previous, row], projected_at_ms=1800000000000, projected=[])
-print(update_stands(argv[1], chart) + '\\n\\nKeep the **closing prose**.')
-`, prefix, title], { encoding: 'utf8' }).trimEnd();
+if argv[3] == 'day':
+    from zoneinfo import ZoneInfo
+    from unittest.mock import patch
+    chart.update(version=6, day=dict(at_ms=1800000000000, items_left=1, shipped_items=2,
+        pace_per_hour=4, recent_releases=[[190, 1799999145000, [199]], [191, 1800000000000, [200]]],
+        up_next=[dict(number=201, title='Review the saved forecast', wait=None, hold=None)]))
+    del chart['projected_at_ms'], chart['projected']
+    with patch('aim_next.release_chart._day_zone', return_value=ZoneInfo('America/Chicago')):
+        print(update_stands(argv[1], chart))
+else:
+    print(update_stands(argv[1], chart) + '\\n\\nKeep the **closing prose**.')
+`, prefix, title, kind], { encoding: 'utf8' }).trimEnd();
 
 let browser;
 try {
@@ -198,14 +208,14 @@ try {
         if (phone) assert.ok(bounds.bottom <= bounds.quoteTop);
       };
 
-      const sendQuote = async (excerpt, label) => {
+      const sendQuote = async (excerpt, label, { coverWords = stands, coverRevision = revision, context } = {}) => {
         const stamp = excerpt === passage ? 1800000000000 : excerpt === previousPassage ? 1799999145000 : null;
         const live = stamp === null ? '' : await page.evaluate(stamp => {
           const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(stamp);
           const day = new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(stamp);
           return `Live ${time} ${day}\n\n`;
         }, stamp);
-        const opening = '> ' + excerpt + '\n\n' + live;
+        const opening = '> ' + excerpt + '\n\n' + (context ?? live);
         await field.waitFor();
         assert.equal(await field.inputValue(), opening);
         assert.equal(await general.count(), 0);
@@ -223,10 +233,10 @@ try {
         }
         assert.ok(id, 'the inline reply is committed');
         const saved = await view('source', { source_ref: { kind: 'message', id } });
-        const offset = Array.from(stands.slice(0, stands.indexOf(excerpt))).length;
+        const offset = Array.from(coverWords.slice(0, coverWords.indexOf(excerpt))).length;
         assert.equal(saved.reply_to, root);
         assert.equal(saved.body, opening + label);
-        assert.deepEqual(saved.quotes, [{ source: { kind: 'cover', id: root, revision, part: 'stands' },
+        assert.deepEqual(saved.quotes, [{ source: { kind: 'cover', id: root, revision: coverRevision, part: 'stands' },
           excerpt, start: offset, end: offset + Array.from(excerpt).length, section: 'Where it stands' }]);
         quoteReplies.push({ id, words: saved.quotes });
       };
@@ -328,6 +338,20 @@ try {
         const historical = await view('source', { source_ref: { kind: 'message', id: reply.id } });
         assert.deepEqual(historical.quotes, reply.words);
       }
+      const day = makeStands('The saved day forecast.', 'Updated item wording', 'day');
+      const dayRevision = await writeCover(day, topic + '-day-forecast');
+      const forecast = words.locator('.release-day-row').first();
+      await forecast.waitFor();
+      await forecast.focus();
+      await page.keyboard.press('Enter');
+      await field.waitFor();
+      const forecastPassage = day.split('\nDay forecast passages\n')[1].split('\n')[1];
+      const timeZoneText = await page.evaluate(() => new Intl.DateTimeFormat('en-US',
+        { timeZone: 'America/Chicago', timeZoneName: 'short' }).formatToParts(1800000000000)
+        .find(part => part.type === 'timeZoneName').value);
+      await sendQuote(forecastPassage, 'The saved day forecast stays quotable.', {
+        coverWords: day, coverRevision: dayRevision, context: `Times shown in ${timeZoneText}.\n\n`,
+      });
       const oldFormat = stands.replace(/\nRelease passages(?:\nRelease [^\n]*)+/, '');
       await writeCover(oldFormat, topic + '-legacy');
       await words.filter({ hasText: 'Check the opening prose.' }).waitFor();
