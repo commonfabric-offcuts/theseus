@@ -575,13 +575,14 @@ def _authored_lines(body):
 _DECISION_WORDS = re.compile(
     r"\b(?:is yours|your call|you decide|up to you|which (?:one )?do you want)\b", re.IGNORECASE
 )
+_INLINE_CODE = re.compile(r"(?<!`)`+[^`]+`+")
 _OPTION_HEADER = re.compile(r"(?:options?|choices?|alternatives?)(?:\s+for\s+.+)?", re.IGNORECASE)
 _TABLE_RULE = re.compile(r":?-{3,}:?")
 
 
 def decision_in_tell(body):
     """Recognize authored choices without treating code, quotes or status tables as decisions."""
-    lines = [re.sub(r"`+[^`]+`+", "", line).replace("**", "").replace("__", "")
+    lines = [_INLINE_CODE.sub("", line).replace("**", "").replace("__", "")
              for line in _authored_lines(body)]
     paragraphs = "\n".join(lines).split("\n\n")
     if any(_DECISION_WORDS.search(" ".join(paragraph.split())) for paragraph in paragraphs):
@@ -1818,6 +1819,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         args = {"body": self.text(), "addressees": addressees}
         if options.no_decision is not None and (options.tells is None or not options.no_decision.strip()):
             self.refuse("INVALID_ARGUMENT", "--no-decision needs a nonempty reason and --tells. Nothing was sent.")
+        # Saved requests keep their original payload and are checked by command().
         if (options.tells is not None and options.no_decision is None and decision_in_tell(args["body"])
                 and not (operation and (self.outbox() / (operation + ".request.json")).exists())
                 and self.human_addressees(addressees)):
