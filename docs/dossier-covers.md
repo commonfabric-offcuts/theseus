@@ -53,7 +53,11 @@ page of `items` with `revision`, `at_ms`, `by`, optional `note` and
 loads revisions strictly before it and `limit` sets the page size up to
 40. Readers can choose to load the earlier revisions via `next_cursor`.
 Only readers of the dossier can read its revisions. The Record shows them
-as ◆ lines in time order alongside the reply rows.
+under a single folded **Cover changes** heading at the top of the Record.
+Opening the heading shows the dated changes grouped by writer. The reader’s
+choice stays with the dossier for the visit. The heading uses the revision
+list already fetched by the Record. Earlier pages and individual change
+details still load when the reader requests them.
 
 ### Ordered sections
 
