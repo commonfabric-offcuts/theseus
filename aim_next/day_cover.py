@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 
 from .contract import Refusal, _json
-from .cover_echo import write_cover_steps
+from .cover_echo import has_cover_steps, write_cover_steps
 from .cover_values import STANDS_CHARS, has_cover_words, stored_value
 from .health import HEALTH_ACTOR, MINUTE_MS, RELEASE_GAP_MS
-from .release_chart import WAIT_WORDS
+from .release_chart import WAIT_WORDS, _schema_step, snapshot, update_stands
 from .releases import COMMIT, DEPLOYMENT_ORDER
 from .stacks import StackRoots
 
@@ -141,8 +141,8 @@ class DayCover:
         item, _ = self._next_startable(db, pipeline, releases)
         next_step = _item(item["number"], item["title"]) if item else None
         for piece in pieces:
-            if piece["stage"] and piece["items"]:
-                number = piece["items"][0]
+            number = next((number for number in piece["items"] if number not in releases), None)
+            if piece["stage"] and number is not None:
                 stage = " ".join(piece["stage"]["name"].split())
                 words = [_item(number, piece["titles"].get(str(number))), stage]
                 wait = piece.get("forecast", {}).get("waiting_on")
@@ -154,16 +154,31 @@ class DayCover:
             return _item(unstarted["number"], unstarted["title"]) + " · Waiting to start", next_step
         return None, next_step
 
-    def _write_day_cover(self, db, message, status, steps=None):
+    def _write_day_cover(self, db, message, status, steps=None, *, chart=None, chart_actor=None):
         root = message["id"]
         before = stored_value(self._act_value(db, root, "cover", ""))
         value = dict(before)
+        if chart is not None:
+            stands, asks = chart
+            value["stands"] = stands
+            release_by_workspace = {}
+            refs = [ref for ref in asks if self._chart_ask_ref(db, chart_actor, ref, release_by_workspace)]
+            if refs:
+                value["chart_asks"] = refs
+            else:
+                value.pop("chart_asks", None)
         if status is not None:
-            value["stands"] = _status_line(before["stands"] or "", status)
+            value["stands"] = _status_line(value["stands"] or "", status)
         if steps is not None:
             sections = dict(before.get("sections", {}))
+            stands = value["stands"] or ""
+            inline = has_cover_steps(stands)
+            fields = [key for key, words in sections.items() if has_cover_steps(words)]
             try:
-                sections["how"] = write_cover_steps(sections.get("how", ""), *steps)
+                if inline:
+                    value["stands"] = write_cover_steps(stands, *steps)
+                for key in fields or ([] if inline else ["how"]):
+                    sections[key] = write_cover_steps(sections.get(key, ""), *steps)
             except ValueError as error:
                 raise Refusal("DAY_COVER_BLOCKED", str(error)) from error
             if sum(map(len, sections.values())) > STANDS_CHARS:
@@ -179,9 +194,10 @@ class DayCover:
             revision = self._act_revision(db, root, "cover", "") + 1
             self._record_cover(db, HEALTH_ACTOR, message, before, value, revision)
 
-    def _command_pipeline_day_cover_refresh(self, db, actor, envelope):
+    def _day_cover_refresh_target(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if (set(target) != {"workspace_id"} or set(args) != {"release", "commit"}
+        if (set(target) != {"workspace_id"} or not {"release", "commit"} <= args.keys()
+                or args.keys() - {"release", "commit", "chart"} or type(args.get("chart", False)) is not bool
                 or type(args["release"]) is not int or not isinstance(args["commit"], str)
                 or not COMMIT.fullmatch(args["commit"])):
             raise Refusal("INVALID_ARGUMENT", "Name the latest deployment's release and full commit")
@@ -190,15 +206,89 @@ class DayCover:
         release = self._day_cover_latest_release(db)
         if (release is None or release["source"] != "deploy"
                 or (release["number"], release["commit_sha"]) != (args["release"], args["commit"])):
-            return {"status": "superseded"}, []
+            return "superseded"
         selection = _selection(db, workspace_id)
         if envelope["expected"]["day_cover_revision"] != selection["revision"]:
             raise Refusal("REVISION_CONFLICT", "The day selection changed. Read its current revision.")
         message = self._bound_day_cover(db, workspace, selection)
         if message is None:
-            return {"status": "unavailable"}, []
+            return "unavailable"
         if selection.get("last_refresh") == release["number"]:
-            return {"status": "already refreshed"}, []
+            return "already refreshed"
+        return workspace, release, selection, message
+
+    def _read_day_cover_chart(self, db, actor, envelope):
+        target = self._day_cover_refresh_target(db, actor, envelope)
+        if isinstance(target, str):
+            return ()
+        workspace, _, selection, message = target
+        root = message["id"]
+        revision = self._act_revision(db, root, "cover", "")
+        stands = stored_value(self._act_value(db, root, "cover", ""))["stands"] or ""
+        registrant = selection["registered_by"]
+        evidence = {}
+
+        def view(name, args):
+            return getattr(self, "_view_" + name)(db, registrant, args)
+
+        def historical_item(args):
+            try:
+                return view("pipeline_item", args)
+            except Refusal as error:
+                if error.code != "NOT_FOUND":
+                    raise
+                return {"error": {"code": "NOT_FOUND"}}
+
+        def collect_evidence(record):
+            evidence[record["release"]] = record
+
+        try:
+            chart = snapshot(view, workspace["id"], version=6, previous_stands=stands,
+                             historical_item=historical_item, schema_step=collect_evidence)
+        except ValueError as error:
+            return root, revision, stands, None, evidence, str(error)
+        return root, revision, stands, chart, evidence, None
+
+    def _refresh_day_cover_with_chart(self, actor, envelope):
+        prepared = self._execute_command(actor, envelope, preflight=self._read_day_cover_chart)
+        if isinstance(prepared, dict):
+            return prepared  # An existing receipt or a refusal from the common command path.
+        chart_effect = None
+        if prepared:
+            root, revision, stands, chart, evidence, error = prepared
+            words, asks = None, []
+            if error is None:
+                # Read the deploy receipt files after releasing the database snapshot.
+                for row in chart["releases"]:
+                    step = _schema_step(evidence[row["release"]])
+                    if step is not None:
+                        row["schema_step"] = step
+                try:
+                    words = update_stands(stands, chart, advance_anchor=False)
+                    asks = chart.get("chart_asks", [])
+                except ValueError as failed:
+                    error = str(failed)
+            chart_effect = (root, revision, words, asks, error)
+
+        def commit(db, actor, envelope):
+            return self._command_pipeline_day_cover_refresh(db, actor, envelope, chart_effect=chart_effect)
+
+        return self._execute_command(actor, envelope, effect=commit)
+
+    def _command_pipeline_day_cover_refresh(self, db, actor, envelope, *, chart_effect=None):
+        target = self._day_cover_refresh_target(db, actor, envelope)
+        if isinstance(target, str):
+            return {"status": target}, []
+        workspace, release, selection, message = target
+        chart = None
+        if envelope["args"].get("chart"):
+            observed = message["id"], self._act_revision(db, message["id"], "cover", "")
+            if chart_effect is None or chart_effect[:2] != observed:
+                raise Refusal("REVISION_CONFLICT", "The day cover changed while preparing its chart")
+            _, _, stands, asks, error = chart_effect
+            if error is not None:
+                raise Refusal("DAY_COVER_BLOCKED", error)
+            chart = stands, asks
         now_step, next_step = self._day_cover_forecast(db, workspace, selection)
         last_gap = selection.get("last_gap")
         # A delayed landing refresh still writes the forecast, while the runner's
@@ -206,8 +296,9 @@ class DayCover:
         newer_status = last_gap and last_gap[0] == release["number"] and last_gap[2]
         status = None if newer_status else f"Release {release['number']} is Live."
         self._write_day_cover(db, message, status,
-                              (now_step or "No work is active", next_step or "No startable item in Next"))
-        _save(db, workspace_id, dict(selection, last_refresh=release["number"]))
+                              (now_step or "No work is active", next_step or "No startable item in Next"),
+                              chart=chart, chart_actor=selection["registered_by"])
+        _save(db, workspace["id"], dict(selection, last_refresh=release["number"]))
         return {"status": "refreshed"}, []
 
     def _tick_day_cover(self, db, now):

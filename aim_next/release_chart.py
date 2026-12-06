@@ -395,7 +395,8 @@ def _projected_rows(groups, build_estimates, fallback, samples, version):
     return projected
 
 
-def snapshot(view, workspace, *, version=4, previous_stands='', release_day=None, historical_item=None):
+def snapshot(view, workspace, *, version=4, previous_stands='', release_day=None, historical_item=None,
+             schema_step=_schema_step):
     projected_at = _now_ms()
     visible = DAY_RELEASES if version == 6 else VISIBLE_RELEASES
     since = projected_at - PACE_WINDOW_MS if version == 6 else None
@@ -454,9 +455,9 @@ def snapshot(view, workspace, *, version=4, previous_stands='', release_day=None
         releases.append({'release': record['release'], 'deployed_ms': deployed, 'gap_minutes': gaps[index],
                          'median_10_minutes': median(recent_gaps) if recent_gaps else None,
                          'lead_minutes': max(known_leads, default=None), 'items': shipped})
-        schema_step = _schema_step(record)
-        if schema_step is not None:
-            releases[-1]['schema_step'] = schema_step
+        step = schema_step(record)
+        if step is not None:
+            releases[-1]['schema_step'] = step
         size = _largest_size(sizes) if version < 6 else None
         if size in by_size and gaps[index] is not None:
             by_size[size].append(gaps[index])
@@ -871,7 +872,7 @@ def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True):
                 earlier = dict(data, projected_at_ms=previous_time)
                 anchor_moved = (advance_anchor and data['version'] == 5 and data['projected']
                                 and _forecast_anchor(earlier) != _forecast_anchor(data))
-                if not anchor_moved and _chart_fence(earlier) == fence:
+                if not anchor_moved and before + _chart_fence(earlier) + after == stands:
                     return stands
             return words
     raise ValueError('The newest release alone will not fit beside the cover prose.')
