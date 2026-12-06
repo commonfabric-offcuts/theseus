@@ -43,6 +43,12 @@ class AgentCardsSpeedCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "complete the traffic"):
             self.measure(report)
 
+    def test_rejects_a_commit_finishing_after_its_minute(self):
+        report = self.report()
+        report["commits"][-1]["finished_ms"] = 180001
+        with self.assertRaisesRegex(ValueError, "outside its scheduled phase"):
+            self.measure(report)
+
     def test_rejects_topic_samples_taken_between_traffic_commits(self):
         report = self.report()
         report["samples"][1].update(started_ms=60025, finished_ms=60035)

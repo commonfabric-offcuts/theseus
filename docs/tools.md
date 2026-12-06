@@ -773,6 +773,8 @@ harness and eight-agent fixture recipe against both exact Git trees.
 
 Each side uses its own bound disposable fixture. The run applies 24 Core
 commits in each of two one-minute windows and 55 in the next minute.
+Writes are offered at regular intervals. Each write must start within one
+interval of its scheduled offer and commit before that minute ends.
 The three windows each include the same eleven topic measures, with a
 commit during the probes. The concurrent run activates the starred jump
 with Return and checks that the same resident dossier receives focus.

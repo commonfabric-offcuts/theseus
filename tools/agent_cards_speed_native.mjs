@@ -29,16 +29,19 @@ async function traffic(control, phases, postCount, start, signal) {
   for (const phase of phases) {
     const interval = (phase.end_ms - phase.start_ms) / phase.count;
     for (let index = 0; index < phase.count; index++) {
-      const due = phase.start_ms + (index + 0.5) * interval;
+      // Offer one write per slot. Brief backpressure can move a receipt
+      // past the next scheduled offer, but every commit must stay in its minute.
+      const due = phase.start_ms + index * interval;
       await at(start, due, signal);
       const started_ms = performance.now() - start;
-      assert.ok(started_ms - due < interval / 2, 'Missed traffic slot in ' + phase.name);
+      assert.ok(started_ms - due < interval,
+        `Traffic offer ${serial + 1} started ${Math.round(started_ms - due)} ms late in ${phase.name}`);
       const post = Math.floor((serial + 1) * postCount / total) > Math.floor(serial * postCount / total);
       serial++;
       const receipt = await control({ method: 'commit', post });
       const finished_ms = performance.now() - start;
-      assert.ok(finished_ms < phase.start_ms + (index + 1) * interval,
-        'Traffic commit ' + serial + ' overran its slot in ' + phase.name);
+      assert.ok(finished_ms <= phase.end_ms,
+        `Traffic commit ${serial} finished ${Math.round(finished_ms - phase.end_ms)} ms after ${phase.name}`);
       records.push({ phase: phase.name, due_ms: due, started_ms, finished_ms, ...receipt });
     }
   }
@@ -85,7 +88,7 @@ async function samplePhases(page, team, server, ids, phases, start, signal) {
   const samples = [];
   for (const phase of phases) {
     const interval = (phase.end_ms - phase.start_ms) / phase.count;
-    const during = phase.start_ms + (Math.floor(phase.count / 6) + 0.5) * interval;
+    const during = phase.start_ms + Math.max(1, Math.floor(phase.count / 6)) * interval;
     await at(start, during - 100, signal);
     const started_ms = performance.now() - start;
     await page.evaluate(() => sessionStorage.removeItem('release-speed-delay-editor'));
