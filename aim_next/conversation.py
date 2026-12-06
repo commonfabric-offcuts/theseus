@@ -22,6 +22,70 @@ from .message_edit import (current_words, edit_echo_for_source, edit_echo_summar
                            struck, words, withheld)
 
 
+def _json_bytes(value):
+    return len(_json(value).encode("utf-8"))
+
+
+def _trim_topic_messages(answer, byte_limit, *, named, backwards, dossier, preview_ids):
+    items = answer["items"]
+    measured = plain(answer)
+    item_bytes = [_json_bytes(item) for item in measured["items"]]
+    envelope = dict(measured, items=[])
+    envelope_bytes = _json_bytes(envelope)
+    # The compact JSON envelope includes the empty list's brackets. Every
+    # additional item beyond the first contributes one comma.
+    list_bytes = sum(item_bytes) + max(0, len(items) - 1)
+
+    if envelope_bytes + list_bytes > byte_limit:
+        from .file_tags import FILE_MARK_PREVIEW
+
+        optional_bytes = {}
+        for index, item in enumerate(items):
+            marks = item.get("file_tags")
+            if not marks:
+                continue
+            full_marks = measured["items"][index]["file_tags"]
+            item["file_tag_counts"] = {media: len(tags) for media, tags in marks.items()}
+            item["file_tags"] = {media: tags[:FILE_MARK_PREVIEW] for media, tags in marks.items()}
+            # Each property in a nonempty row contributes its encoded key and
+            # value plus a comma. The one-property object has two braces.
+            fields = {key: _json_bytes(plain({key: item[key]})) - 1
+                      for key in ("file_tags", "file_tag_counts")}
+            optional_bytes[index] = fields
+            delta = sum(fields.values()) - (_json_bytes({"file_tags": full_marks}) - 1)
+            item_bytes[index] += delta
+            list_bytes += delta
+        for key in ("file_tags", "file_tag_counts"):
+            if envelope_bytes + list_bytes <= byte_limit:
+                break
+            for index, fields in optional_bytes.items():
+                del items[index][key]
+                item_bytes[index] -= fields[key]
+                list_bytes -= fields[key]
+
+    while envelope_bytes + list_bytes > byte_limit:
+        if named:
+            raise Refusal("VIEW_TOO_LARGE", "The named messages cannot fit in one bounded response")
+        if len(items) <= 1:
+            raise Refusal("VIEW_TOO_LARGE", "A preview cannot fit in the bounded response")
+        if preview_ids is not None:
+            farthest = next(mid for mid in reversed(preview_ids) if any(item["id"] == mid for item in items))
+            drop = next(index for index, item in enumerate(items) if item["id"] == farthest)
+        elif dossier is not None:
+            drop = next(index for index, item in enumerate(items) if item["id"] != dossier)
+        else:
+            drop = 0 if backwards else -1
+        items.pop(drop)
+        list_bytes -= item_bytes.pop(drop) + 1
+        if preview_ids is None:
+            if dossier is not None:
+                cursor = next((item["seq"] for item in items if item["id"] != dossier), items[0]["seq"])
+            else:
+                cursor = items[0 if backwards else -1]["seq"]
+            answer["next_cursor"] = envelope["next_cursor"] = cursor
+            envelope_bytes = _json_bytes(envelope)
+
+
 CONVERSATION_SCHEMA = [
     "CREATE TABLE topic_participants (topic_id TEXT NOT NULL REFERENCES topics(id), actor_id TEXT NOT NULL REFERENCES actors(id), active INTEGER NOT NULL, epoch INTEGER NOT NULL, responsibility TEXT NOT NULL DEFAULT '', PRIMARY KEY(topic_id,actor_id))",
     "CREATE INDEX participant_topics ON topic_participants(actor_id,active,topic_id)",
@@ -1018,34 +1082,8 @@ class Conversation:
         # envelope too, dropping only the far end of this traversal. Markers
         # from dropped rows never reach the shared exposure boundary.
         byte_limit = LIMITS["summary_utf8_bytes"] - (4096 if dossier_preview_ids is not None else 0)
-        marked_files = [item for item in items if item.get("file_tags")]
-        if marked_files and len(_json(plain(answer)).encode("utf-8")) > byte_limit:
-            from .file_tags import FILE_MARK_PREVIEW
-
-            for item in marked_files:
-                marks = item["file_tags"]
-                item["file_tag_counts"] = {media: len(tags) for media, tags in marks.items()}
-                item["file_tags"] = {media: tags[:FILE_MARK_PREVIEW] for media, tags in marks.items()}
-            for optional_field in ("file_tags", "file_tag_counts"):
-                if len(_json(plain(answer)).encode("utf-8")) <= byte_limit:
-                    break
-                for item in marked_files:
-                    del item[optional_field]
-        while len(_json(plain(answer)).encode("utf-8")) > byte_limit:
-            if args.get("message_ids") is not None:
-                raise Refusal("VIEW_TOO_LARGE", "The named messages cannot fit in one bounded response")
-            if len(items) <= 1:
-                raise Refusal("VIEW_TOO_LARGE", "A preview cannot fit in the bounded response")
-            if dossier_preview_ids is not None:
-                farthest = next(mid for mid in reversed(dossier_preview_ids) if any(row["id"] == mid for row in items))
-                items[:] = [row for row in items if row["id"] != farthest]
-            elif dossier is not None:
-                oldest = next(index for index, item in enumerate(items) if item["id"] != dossier)
-                items.pop(oldest)
-                answer["next_cursor"] = next((item["seq"] for item in items if item["id"] != dossier), items[0]["seq"])
-            else:
-                items.pop(0 if backwards else -1)
-                answer["next_cursor"] = items[0 if backwards else -1]["seq"]
+        _trim_topic_messages(answer, byte_limit, named=args.get("message_ids") is not None,
+                             backwards=backwards, dossier=dossier, preview_ids=dossier_preview_ids)
         from .dossier_positions import pack_positions
         return pack_positions(answer, args, byte_limit=LIMITS["summary_utf8_bytes"])
 
