@@ -124,7 +124,7 @@ shows the space available to the runner, the disk floor and the recent drop
 in decimal GB/min between valid samples. Health marks both readings stale after
 three minutes without a new sample. An instance can set its floor in
 `machine-health.json` beside the database, for example
-`{"disk_floor_gib": 47}`. An absent or invalid setting uses 47 GiB, shown as 50.5 GB on Health.
+`{"disk_floor_gb": 50}`. An absent or invalid setting uses 50 GB (50,000,000,000 bytes).
 
 When the source changes from AC to battery, the battery crosses below 30%,
 or free space crosses below the floor, the runner queues a Health notice

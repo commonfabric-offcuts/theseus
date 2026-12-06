@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from aim_next import Store
 from aim_next.health import report_lines
-from aim_next.machine_health import GIB
+from aim_next.machine_health import GB
 from aim_next.owner_signal import ACTIVE, NOTICE, PENDING, MAX_NOTICE_AGE_MS, SIGNAL_LIMIT, active_sender, format_batch
 from aim_next.owner_signal_transport import SenderSettings, SignalTransport, deliver, sender_settings
 from reader_fixture import ReaderCase
@@ -342,19 +342,19 @@ class OwnerSignalCase(ReaderCase):
             clock.return_value = start
 
             def record(guard, token, free, source, percent):
-                sample = dict(disk_free_bytes=free, disk_floor_bytes=47 * GIB,
+                sample = dict(disk_free_bytes=free, disk_floor_bytes=50 * GB,
                               power_source=source, battery_percent=percent)
                 return self.store.record_machine_health(guard, token, sample, revision)
 
             with self.store.runner_guard("machine-fixture") as guard:
                 token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
-                self.assertFalse(record(guard, token, 49 * GIB, "ac", 50)["alert"])
+                self.assertFalse(record(guard, token, 52 * GB, "ac", 50)["alert"])
                 clock.return_value += 60_000
-                self.assertTrue(record(guard, token, 46 * GIB, "battery", 29)["alert"])
+                self.assertTrue(record(guard, token, 49 * GB, "battery", 29)["alert"])
                 after = self.store.view("tony", "health", {})
-                self.assertEqual(after["machine"]["disk_drop_gb_per_min"], 3.22)
+                self.assertEqual(after["machine"]["disk_drop_gb_per_min"], 3)
                 self.assertEqual(after["owner_signal"]["queued"], 3)
-                self.assertIn("Disk: 49.3 GB free, 50.5 GB floor, dropping 3.22 GB/min.", report_lines(after, str))
+                self.assertIn("Disk: 49.0 GB free, 50 GB floor, dropping 3 GB/min.", report_lines(after, str))
                 self.assertEqual(self.store.stop_runner(guard, token)["status"], "stopped")
 
             self.store = Store(self.path, "test-instance", expected_binding=self.binding)
@@ -363,11 +363,11 @@ class OwnerSignalCase(ReaderCase):
                 token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
                 self.assertFalse(record(guard, token, None, None, None)["alert"])
                 clock.return_value += 59_999
-                self.assertFalse(record(guard, token, 45 * GIB, "battery", 26)["alert"])
+                self.assertFalse(record(guard, token, 45 * GB, "battery", 26)["alert"])
                 batch = self.claim(guard, token)["batch"]
                 self.assertEqual(batch["recipient"], "tony")
                 self.assertEqual(len(batch["notice_ids"]), 3)
-                self.assertIn("49.3 GB free, under its 50.5 GB floor", batch["body"])
+                self.assertIn("49.0 GB free, under its 50 GB floor", batch["body"])
                 self.assertIn("now 29%", batch["body"])
                 self.assertIn("switched to battery power", batch["body"])
                 self.assertEqual(batch["body"].count("https://example.ts.net/?health="), 3)
@@ -384,9 +384,9 @@ class OwnerSignalCase(ReaderCase):
                 self.assertEqual(self.claim(guard, token)["status"], "idle")
 
                 clock.return_value += 1_000
-                self.assertFalse(record(guard, token, 47 * GIB, "ac", 30)["alert"])
+                self.assertFalse(record(guard, token, 50 * GB, "ac", 30)["alert"])
                 clock.return_value += 1_000
-                self.assertTrue(record(guard, token, 46 * GIB, "battery", 29)["alert"])
+                self.assertTrue(record(guard, token, 49 * GB, "battery", 29)["alert"])
                 self.assertEqual(self.store.view("tony", "health", {})["owner_signal"]["queued"], 3)
 
     def test_claim_reuses_the_durable_batch_and_retries_a_confirmed_failure(self):

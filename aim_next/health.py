@@ -1134,7 +1134,7 @@ def report_lines(answer, at):
         lines.append("This Mac: load %s on %s (1, 5 and 15 minutes: %s)" % (
             machine["load"][0], cores, ", ".join(str(value) for value in machine["load"])) if machine.get("load")
             else "This Mac: its load could not be read (%s)" % cores)
-        floor = machine.get("disk_floor_bytes", machine_health.DEFAULT_DISK_FLOOR_GIB * machine_health.GIB)
+        floor = machine.get("disk_floor_bytes", machine_health.DEFAULT_DISK_FLOOR_BYTES)
         free = machine.get("disk_free_bytes")
         disk = f"{machine_health.free_gb(free)} GB free" if free is not None else "free space unavailable"
         rate = machine.get("disk_drop_gb_per_min")

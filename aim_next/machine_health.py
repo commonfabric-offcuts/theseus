@@ -8,9 +8,8 @@ import re
 import subprocess
 import sys
 
-GIB = 1024 ** 3
 GB = 10 ** 9
-DEFAULT_DISK_FLOOR_GIB = 47
+DEFAULT_DISK_FLOOR_BYTES = 50 * GB
 LOW_BATTERY_PERCENT = 30
 SAMPLE_SECONDS = 60
 STALE_MS = 3 * SAMPLE_SECONDS * 1000
@@ -21,12 +20,12 @@ def disk_floor(directory):
     """Return the instance's configured floor in bytes."""
     try:
         config = json.loads((directory / "machine-health.json").read_text(encoding="utf-8"))
-        gib = config["disk_floor_gib"]
-        if type(gib) in (int, float) and 0 < gib <= 1_000_000 and int(gib * GIB):
-            return int(gib * GIB)
+        gb = config["disk_floor_gb"]
+        if type(gb) in (int, float) and 0 < gb <= 1_000_000 and int(gb * GB):
+            return int(gb * GB)
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         pass
-    return DEFAULT_DISK_FLOOR_GIB * GIB
+    return DEFAULT_DISK_FLOOR_BYTES
 
 
 def mac_power():
@@ -114,7 +113,7 @@ def record(db, now, sample):
 def view(db, now):
     state = read(db)
     visible = {key: value for key, value in state.items() if not key.startswith("last_")}
-    visible.setdefault("disk_floor_bytes", DEFAULT_DISK_FLOOR_GIB * GIB)
+    visible.setdefault("disk_floor_bytes", DEFAULT_DISK_FLOOR_BYTES)
     visible["battery_floor_percent"] = LOW_BATTERY_PERCENT
     if "sample_ms" in state:
         visible["sample_stale"] = now - state["sample_ms"] > STALE_MS

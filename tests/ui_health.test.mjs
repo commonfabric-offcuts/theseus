@@ -20,15 +20,15 @@ test('Health shows the Build-role warning when Core keeps the previous queue tar
 });
 
 test('Health shows decimal disk space, the power source, and low readings', () => {
-  const sample = { ...answer().machine, disk_free_bytes: 50_440_000_000,
-    disk_floor_bytes: 47 * 1024 ** 3, disk_drop_gb_per_min: 3.4, power_source: 'battery',
+  const sample = { ...answer().machine, disk_free_bytes: 49_990_000_000,
+    disk_floor_bytes: 50_000_000_000, disk_drop_gb_per_min: 3.4, power_source: 'battery',
     battery_percent: 29, battery_floor_percent: 30, sample_ms: NOW };
   const current = answer({ machine: sample });
   assert.deepEqual(healthProblems(current, { now: NOW }), [
-    'The Mac has 50.4 GB free, under its 50.5 GB floor.', 'The Mac is on battery at 29%.',
+    'The Mac has 49.9 GB free, under its 50 GB floor.', 'The Mac is on battery at 29%.',
   ]);
   const rows = healthLines(current, { now: NOW });
-  assert.equal(rows.find(line => line.key === 'disk').summary, '50.4 GB free · 50.5 GB floor · dropping 3.4 GB/min');
+  assert.equal(rows.find(line => line.key === 'disk').summary, '49.9 GB free · 50 GB floor · dropping 3.4 GB/min');
   assert.equal(rows.find(line => line.key === 'power').summary, 'On battery · 29%');
   const plugged = answer({machine: {...sample, power_source: 'ac', battery_percent: 64, charging: true}});
   assert.equal(healthLines(plugged).find(line => line.key === 'power').summary, 'Charging · 64%');
