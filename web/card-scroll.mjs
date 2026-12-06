@@ -58,16 +58,19 @@ export class CardScroll {
     for (const [card, item] of cards) {
       card.dataset.dossierEnd = 'true';
       if (!item.preview || card.dataset.whole === 'shown' || previous.get(card)?.revision === revisionOf(item)) continue;
-      // Background reads start after paint and only for cards in view. In
-      // particular, a feed of long singleton dossiers does not queue them all.
-      const Observer = card.ownerDocument.defaultView?.IntersectionObserver;
-      if (!Observer) { queueMicrotask(() => this.readDossierEnd(card)); continue; }
-      this.endObserver ??= new Observer(entries => {
-        for (const entry of entries) if (entry.isIntersecting) this.readDossierEnd(entry.target);
-      });
-      this.endObserver.unobserve(card);
-      this.endObserver.observe(card);
+      this.observeDossierEnd(card);
     }
+  }
+
+  observeDossierEnd(card) {
+    // The observer checks visibility again after paint, including after an edit.
+    const Observer = card.ownerDocument.defaultView?.IntersectionObserver;
+    if (!Observer) { queueMicrotask(() => this.readDossierEnd(card)); return; }
+    this.endObserver ??= new Observer(entries => {
+      for (const entry of entries) if (entry.isIntersecting) this.readDossierEnd(entry.target);
+    });
+    this.endObserver.unobserve(card);
+    this.endObserver.observe(card);
   }
 
   readDossierEnd(card) {
@@ -177,6 +180,15 @@ export class CardScroll {
       else paint();
       return true;
     } catch { return false; }
-    finally { this.loading.delete(card); }
+    finally {
+      this.loading.delete(card);
+      const end = this.ends.get(card);
+      // An intersection reported during the obsolete read could not take the slot.
+      // Re-observe only the current endpoint, so a fold or scroll still wins.
+      if (end?.item.preview && card.isConnected && card.dataset.whole !== 'shown' &&
+          (end.item.id !== item.id || end.revision !== revisionOf(item) || this.epochs.get(item.id) !== epoch)) {
+        this.observeDossierEnd(card);
+      }
+    }
   }
 }
