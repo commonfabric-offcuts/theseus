@@ -46,7 +46,17 @@ def queue_notice(number, announced_seq):
 
 
 def builder_notice(wake, announced_seq, deliveries=None, *, lane=None):
-    if wake["kind"] == "restart":
+    if wake["kind"] == "ship":
+        workspace = wake["workspace"]
+        name = workspace if SAFE_ID.fullmatch(workspace) else "your outcome"
+        command = (f"aim-next piece {workspace} ITEM --topic TOPIC --stage build --take-next --clock FILE"
+                   if SAFE_ID.fullmatch(workspace) else "aim-next piece with --take-next and --clock FILE")
+        seat = f"Lane {lane} is free." if lane is not None and SAFE_ID.fullmatch(lane) else "Your lane is free."
+        why = f"Theseus verified Release {wake['release']}. {seat}"
+        task = (f"Read the current Next order in {name}. Take the first eligible item with {command}, "
+                "using your own lane in the clock file. If a sized pipeline's item has no size, set it with --size. "
+                "If Next changed, read the queue again.")
+    elif wake["kind"] == "restart":
         why = "The Theseus runner restarted and the previous turn was interrupted."
         if wake["release"] is not None:
             why += f" Live is Release {wake['release']}."
@@ -54,7 +64,8 @@ def builder_notice(wake, announced_seq, deliveries=None, *, lane=None):
             why += f" Your seat is in lane {lane}."
     else:
         why = "Theseus woke this builder after its previous turn ended and the lane had work to continue."
-    task = "Continue the interrupted work using your bound inbox."
+    if wake["kind"] != "ship":
+        task = "Continue the interrupted work using your bound inbox."
     if wake["item"] is not None:
         topic = wake["topic"]
         task = (f"You have bound item {wake['item']}." if wake["kind"] == "restart"

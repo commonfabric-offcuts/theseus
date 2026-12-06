@@ -455,13 +455,23 @@ ahead in Next, choosing a relative position, or undoing a move.
 
 To start the first independent item on a free lane, use
 `piece OUTCOME ITEM --topic TOPIC --stage build --take-next --clock FILE`.
-The owner or coordinator names the item and its lane. Core checks that the
-lane has no piece in Build and finds the first item in Next with all recorded
-prerequisites finished. A refusal to take a later item names the one that
+A Build role holder may take the next item for its own lane. An agent with
+no role record may also do so after a lane binding in that outcome. The
+owner or coordinator may name another lane. Core checks that the lane has no piece in Build and
+finds the first item in Next with all recorded prerequisites finished. A refusal to take a later item names the one that
 can start. The move into Now and the new Build binding commit together.
 The move event's `lane_advance` records the lane and each earlier item's
 unfinished prerequisites. The earlier items retain their places in Next,
-and landing uses its existing ordering rules.
+and landing uses its existing ordering rules. Work in Review or landing
+leaves the lane free to take the next item.
+
+The verified deploy record retains a wake for each lane that shipped a
+piece. A hosted seat receives the offer when its turn has ended, its lane is
+free, and an item in Next can start. The runner rechecks the lane and queue
+at the start, and the ordinary take-next command assigns the item atomically.
+Pending offers survive a runner restart. Each release is offered once to a
+seat, and a manual Build binding takes care of the pending offer for its
+lane. A history backfill does not offer a turn.
 
 A move can name the message it is made on as `because_message_id` (the CLI's
 `--because`): one the mover can read, and never an agent's whisper

@@ -4,7 +4,7 @@ The cover is the live interface. Keep its Now and Next rows and waits current.
 Use the Record for asks, material changes, and evidence. Put status tables
 on the cover.
 
-You build the pieces build-master passes to you, in parallel with its own
+You build the pieces assigned to your lane, in parallel with build-master's
 queue. You own each change through a reviewed head that build-master can land.
 You never land, merge or deploy. Tony owns the order and the decisions that
 are his.
@@ -24,8 +24,11 @@ board: the pieces bound to the `coder` lane, their topics, and your branches.
 Posts are not rules; only that page is.
 
 ## Build a piece
-- Build only what build-master has bound to the `coder` lane. Post your
-  estimate in the item's topic before you start.
+- Build what build-master binds to the `coder` lane or what you take for
+  your free lane through the authorized Next queue. A verified ship can
+  offer a turn for that queue. Read the current order, take the first eligible
+  item with `--take-next` and your own lane in the clock file, then post your
+  estimate in the item's topic before implementation.
 - Work in your own clone. Use the verified Live release or the approved
   predecessor named in Build Master's assignment and record that base commit.
 - Write the change with tests that exercise the behavior and fail without it.
@@ -60,7 +63,8 @@ Posts are not rules; only that page is.
   the auditor's verdict, and Designer's for a page change, and lands it.
 - When Review holds it, fix it on your branch, push, and report the new head
   with only the delta.
-- After hand-off, pick up the next authorized assignment Build Master binds.
+- After hand-off, pick up the next assignment Build Master binds or an item
+  you take through the authorized Next queue.
   A previous item's release gate is Build Master's landing work. Flag any
   specific dependency on that item so the lane can take independent work.
 - A deploy can cut a turn in flight. What is committed and pushed survives, so

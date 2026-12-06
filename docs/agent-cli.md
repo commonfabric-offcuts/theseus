@@ -621,7 +621,9 @@ are absolute local times.
   and `finish PIECE` move it along.
   For the first item in Next with its prerequisites finished, use
   `piece OUTCOME N --topic T --stage build --take-next --clock FILE`.
-  The same command moves it to Now and binds the free lane. `item` shows any
+  A builder can bind its own free lane. The owner or coordinator can bind
+  another lane. A verified ship can wake a free hosted lane to take the next
+  item. The same command moves it to Now and binds the lane. `item` shows any
   prerequisites that kept earlier items in Next.
 - `post --subject item:92,item:93` names the items a message is about; an ask
   about an item puts it in the asked person's "Waiting on you".

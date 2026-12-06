@@ -29,7 +29,7 @@ from bisect import bisect_left, bisect_right
 from . import delegation
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _prefix
 from .delivery import _now_ms
-from . import outcome_rules, owner_signal, pipeline_state
+from . import builder_wake, outcome_rules, owner_signal, pipeline_state
 from .work import work_by_topic
 from .standing_conversation import partial
 from .whispers import actor_kind, private_source_refused
@@ -392,12 +392,15 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         derived again. Which release piece it ships, and what it ships from where, is derive()'s (pipeline_state)."""
         for workspace_id, ships in db.execute("SELECT workspace_id,ships_in_releases FROM pipelines ORDER BY workspace_id").fetchall():
             self._fact(db, workspace_id, "record", release["recorded_ms"], None, {"release": release["release"]})
-            self._settle(db, workspace_id)
+            live_ship = release["release"] if ships and release["source"] == "deploy" else None
+            ship_builds = self._settle(db, workspace_id, ship_release=live_ship)
+            if live_ship is not None:
+                builder_wake.record_ship(db, workspace_id, release, ship_builds)
             from .source_item_covers import notify
             for number in release["items"] if ships else ():
                 notify(self, db, workspace_id, number)
 
-    def _settle(self, db, workspace_id):
+    def _settle(self, db, workspace_id, *, ship_release=None):
         """THE DERIVED STATE, written (docs/pipeline.md, "The derived state"). Every write that appends a fact then calls
         this, in its own transaction: it derives the outcome's whole pipeline state from its facts alone
         (pipeline_state.derive) and writes only what differs from what is stored: the pieces' member rows, the end of each
@@ -412,7 +415,7 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         The database keeps the owner's word
         on leaving a stage (D24): an end written by someone's act that cannot leave it refuses the write, and an end a
         record wrote (nobody's) leaves any stage."""
-        state = pipeline_state.derive(pipeline_state.read_facts(db, workspace_id))
+        state = pipeline_state.derive(pipeline_state.read_facts(db, workspace_id), ship_release=ship_release)
         stored = {(row[0], row[1]): (row[2], row[3]) for row in db.execute(
             "SELECT piece_id,number,left_ms,left_reason FROM pipeline_piece_members WHERE workspace_id=?", (workspace_id,))}
         wanted = {(piece, number): (left_ms, reason) for piece, number, left_ms, reason in state.members}
@@ -477,6 +480,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             else:
                 db.execute("INSERT INTO pipeline_done_topics VALUES (?,?,?) ON CONFLICT(topic_id) DO UPDATE SET release=excluded.release",
                            (topic_id, workspace_id, new))
+
+        return state.ship_builds
 
     def _archive_parked_build_topics(self, db, workspace_id, numbers, shipped):
         """A real historical binding, wholly parked and with no open entry, leaves the rail.
@@ -920,7 +925,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         if set(target) != {"workspace_id", "number"} or set(args) - {"section", "above", "below", "underway_confirmed", "undo_of",
                                                                     "because_message_id", "candidate_group", "note"}:
             raise Refusal("INVALID_ARGUMENT", "Move an item to a section, above or below another, or undo a move")
-        workspace = self._steerer(db, actor, target["workspace_id"])
+        workspace = (self._workspace(db, actor, target["workspace_id"]) if lane_advance is not None
+                     else self._steerer(db, actor, target["workspace_id"]))
         pipeline = self._pipeline_on(db, workspace["id"])
         item = self._item_row(db, workspace["id"], target["number"])
         self._check_revision(envelope, "item_revision", item["version"])

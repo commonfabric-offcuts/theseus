@@ -642,15 +642,18 @@ def _claim(value):
         fields = {"kind", "item", "topic", "release", "with_deliveries"}
         if type(wake) is dict and wake.get("kind") == "restart":
             fields.add("source")
+        if type(wake) is dict and wake.get("kind") == "ship":
+            fields.add("workspace")
         if ("queue_item" in value or type(wake) is not dict
                 or set(wake) != fields
-                or wake["kind"] not in ("idle", "restart") or type(wake["with_deliveries"]) is not bool
+                or wake["kind"] not in ("idle", "restart", "ship") or type(wake["with_deliveries"]) is not bool
                 or "source" in wake and not _identity(wake["source"])
+                or "workspace" in wake and (not _identity(wake["workspace"]) or wake["item"] is not None or wake["release"] is None)
                 or wake["item"] is None and (wake["kind"] == "idle" or wake["topic"] is not None)
                 or wake["item"] is not None and
                    (type(wake["item"]) is not int or wake["item"] < 1 or not _identity(wake["topic"]))
                 or wake["release"] is not None and
-                   (wake["kind"] != "restart" or type(wake["release"]) is not int or wake["release"] < 1)):
+                   (wake["kind"] not in ("restart", "ship") or type(wake["release"]) is not int or wake["release"] < 1)):
             raise RouteUnavailable("invalid_claim")
     handed = value.get("handed_seq")
     if handed is not None and (type(handed) is not int or not 0 <= handed <= 9223372036854775807):
