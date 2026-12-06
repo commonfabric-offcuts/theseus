@@ -588,6 +588,13 @@ _INLINE_EMPHASIS = (
     re.compile(r"(?<![\\*])(\*{1,3})(?![\s*])([^*]*?[^\s\\*])\1(?!\*)"),
     re.compile(r"(?<![\w\\_])(_{1,3})(?![\s_])([^_]*?[^\s\\_])\1(?![\w_])"),
 )
+_DECISION_ABBREVIATION = re.compile(
+    r"\b(?:(?:nos?|figs?|refs?|secs?|vols?|ch|pp?)\.(?=\s+#?\d)"
+    r"|(?:mrs?|ms|mx|dr|prof|rev|fr|st|mt|capt|lt|gen|sgt)\.(?=\s+[^\W\d_])"
+    r"|(?:inc|ltd|corp|co|jr|sr|etc)\.(?=\s+(?-i:[a-z]))"
+    r"|(?:vs|approx|et al)\.(?=\s+\w))",
+    re.IGNORECASE,
+)
 _DECISION_STATEMENT_END = re.compile(r"(?:!|(?<!\b[A-Za-z])\.)[*_)\]}]*(?=\s|$)")
 _OPTION_HEADER = re.compile(r"(?:options?|choices?|alternatives?)(?:\s+for\s+.+)?", re.IGNORECASE)
 _TABLE_RULE = re.compile(r":?-{3,}:?")
@@ -655,6 +662,8 @@ def _first_decision_question(body):
             break
     question = " ".join(lines)
     prose = _LABEL_QUOTES.sub(lambda label: "\0" * len(label[0]), _mask_code_spans(question))
+    # Mask abbreviations only in their continuing context and retain the original offsets.
+    prose = _DECISION_ABBREVIATION.sub(lambda abbreviation: abbreviation[0][:-1] + "\0", prose)
     match = _ASK_QUESTION_END.search(prose)
     if (match and match.end() <= LINKED_WAIT_TEXT_CHARS
             and not _DECISION_STATEMENT_END.search(prose, 0, match.start())):

@@ -98,7 +98,10 @@ class PostAndOutboxCase(AgentVerbCase):
 
     def test_decide_keeps_the_whole_question_with_literal_question_marks(self):
         root = self.opening["id"]
-        for question in ("Should the button say ‘Ready?’ or ‘Continue’?",
+        for question in ("Should we file item No. 518 as a Fix or a Build?",
+                         "Should Dr. Lee review the memo today?",
+                         "Should Prof. Ng ask Acme Inc. to review the U.S. release at 3 p.m. today?",
+                         "Should the button say ‘Ready?’ or ‘Continue’?",
                          'Should the banner say "Ready?" or "Continue"?',
                          "Should the label be ``Use `ready?` now?`` or `Continue`?"):
             with self.subTest(question=question):
@@ -127,6 +130,9 @@ class PostAndOutboxCase(AgentVerbCase):
             (("--decide", "owner", "--option", "Ship"), "When should we ship?", "DECISION_DETAILS_REQUIRED"),
             (("--decide", "owner", "--default", "Wait"), "When should we ship?", "DECISION_DETAILS_REQUIRED"),
             (("--decide", "owner", "--option", "Ship", "--default", "Wait"), "Ship.\n\nIs that clear?", "DECISION_QUESTION_REQUIRED"),
+            (("--decide", "owner", "--option", "Ship", "--default", "Wait"),
+             "Dr. Lee reviewed the memo. Should we ship?", "DECISION_QUESTION_REQUIRED"),
+            (("--decide", "owner", "--option", "Ship", "--default", "Wait"), "No. Should we ship?", "DECISION_QUESTION_REQUIRED"),
             (("--decide", "owner", "--option", "Ship", "--default", "Wait"),
              "The incident banner reads ‘Retry now?’ while the relay is offline.", "DECISION_QUESTION_REQUIRED"),
             (("--decide", "owner", "--option", "Ship", "--default", "Wait"),
