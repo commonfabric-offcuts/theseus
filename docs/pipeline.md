@@ -639,6 +639,55 @@ When Combine transfers a current ordinary offer for one exact carry, the
 combine record keeps the link to its source. A resumed landing rechecks
 that source’s evidence and latest Audit verdict before merge.
 
+The Now response's `facts.release_options` compares the earliest ready
+ordinary fix with the next ordinary companion when the release slot is free.
+It uses the open pieces already read for the board and the typical durations
+of the release stages. Each option shows the items, an estimated live time
+when enough observations exist, and what still needs to be checked. A
+forecast of a group is descriptive until it has evidence for the combined
+candidate. Showing it does not hold the ready fix.
+
+An ordinary release plan keeps one checked group and the most recent choice
+for the outcome. `pipeline.release_group_record` takes `{workspace_id}`,
+the two ordered `piece_ids` and exact `sources`, the full `base_commit` and `candidate_commit`,
+the `comparison_sha256` of the combined passing comparison, and
+`fallback_at_ms`. The landing machine records this after checking the
+exact combined candidate. The coordinator (or owner) supplies the last
+`release_plan_revision` and Core captures both current ordinary offers,
+their freezes, Audit message revisions, and approved stage entries. The two
+sources supplied by the machine must match these snapshots exactly.
+The fallback time must be in the future and within both source comparisons'
+validity windows.
+
+`pipeline.release_plan_choose` takes the same target and revision, with
+`option` (`single` or `group`) and the option's `token` from
+`facts.release_options`. Core refuses a changed option and keeps the
+choosing actor, operation, live predecessor, exact sources, and estimated
+live time. The Now response returns the recorded choice with its current
+status. A changed predecessor, approval or missed fallback before merge
+admission makes the saved group unavailable while leaving any current single
+option available.
+Both commands use the existing pipeline read model and operation retry.
+
+The Build recipient can record the detached group command with
+`pipeline.release_group_offer` on the chosen plan revision. Its folder names
+both items in order. Immediately before requesting the merge, the Build
+recipient records `pipeline.release_group_merge_gate` with action `admit`
+and the exact offer message. Core checks the cutoff and the source evidence
+in that write. The admission prevents a competing release choice until the
+worker confirms the GitHub outcome. When the PR is still unmerged and the
+branch remains at the predecessor, the worker can clear the admission using
+the original offer message and admission time.
+
+Combine transfers the admitted offer and both approved pieces when
+`ordinary_group` gives the plan revision, offer message, and verified
+merge with the chosen base and candidate as parents. An admitted merge
+keeps its cutoff decision through Checks and restart. Core still revalidates
+the source entries, freezes, Audit verdicts, predecessor, and exact comparison
+evidence. It checks an admitted comparison's expiry against the admission
+time. A fresh merge attempt still requires comparisons current at that
+attempt.
+
 A source is `{message_id}`, `{message_seq}` (a message by its number,
 as people say it), `{memory_item_id}` or `{note}`; never an agent's whisper
 (`WHISPER_STAYS_PRIVATE`). A person's whisper may be one, named by either of

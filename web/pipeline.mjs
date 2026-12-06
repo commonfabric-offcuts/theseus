@@ -14,7 +14,7 @@ import { workNote } from './topic-state.mjs';
 import { glyph as menuGlyph } from './glyphs.mjs';
 import {
   BUSY_WORDS, EMPTY_WORDS, SIZE_WORDS, checkPipeline, duration, eventRuns, factBoxes, gatheringWords, glyphWords, heldWords, historyLine, landingPathWords, listWords, missedWords,
-  pieceTopicWords, placedWords, raisedWords, sentenceName, sourceRuns, stageLine, typicalCell, typicalWords, waitingWords, waitsWords,
+  pieceTopicWords, placedWords, raisedWords, releaseChoiceWords, releaseOptionWords, sentenceName, sourceRuns, stageLine, typicalCell, typicalWords, waitingWords, waitsWords,
 } from './pipeline-words.mjs';
 
 export const pipelineHref = (workspace, item) => '?' + new URLSearchParams(item === undefined ? { pipeline: workspace } : { pipeline: workspace, item: String(item) });
@@ -78,6 +78,7 @@ export class PipelinePage {
     // Words saved from a field that no read has shown yet ("<stage>:<field>", "words:<number>",
     // "title"): the field shows them, never the words they replaced, until a read does.
     this.sent = new Map();
+    this.pendingReleaseChoice = null;
     // The titles sent from a one-line add that Theseus does not have yet, per line (lineAct).
     this.held = new Map(); this.heldSerial = 0;
     // The one-line add's text per section, the words being written per item, the
@@ -138,6 +139,9 @@ export class PipelinePage {
     this.missed = null; this.shownAt = serial;
     if (!this.unshown()) this.sent.clear();
     if (this.itemNumber !== null) this.record = answer; else this.answer = answer;
+    if (this.pendingReleaseChoice?.operation_id === answer.facts?.release_options?.selected?.operation_id) {
+      this.pendingReleaseChoice = null;
+    }
     this.paint();
     return true;
   }
@@ -234,6 +238,41 @@ export class PipelinePage {
           el('a', { href: pipelineHref(this.workspace, number), text: piece.titles?.[String(number)] ?? byNumber.get(number)?.title ?? '' }),
           ...(byNumber.get(number) ? this.origin(byNumber.get(number)) : [])))),
         this.stageBox(piece, pipeline, now, false))));
+    }
+    const releaseOptions = answer.facts?.release_options;
+    const options = releaseOptionWords(releaseOptions, now);
+    const savedChoice = releaseOptions?.selected;
+    const choice = releaseChoiceWords(savedChoice, this.reader);
+    const offer = releaseOptions?.selected_offer;
+    if (options.length || choice) {
+      page.push(section(answer.release_piece ? 'Release plan' : 'Next release', null,
+        choice ? el('p', { class: 'pl-meta', role: 'status', text: choice }) : null,
+        offer?.message_id && offer.topic_id && (pipeline.you_steer || offer.recipient === this.reader)
+          ? el('p', { class: 'pl-meta' }, el('a', { href: messageHref(offer.topic_id, offer.message_id), text: 'Open the landing offer' }))
+          : null,
+        el('div', { class: 'pl-release-options' }, ...options.map(option => {
+          const key = `release-option:${option.kind}`;
+          const selected = savedChoice?.status === 'ready' && savedChoice.option === option.kind &&
+            savedChoice.items.length === option.items.length &&
+            option.items.every((item, index) => item.number === savedChoice.items[index]);
+          const pending = this.pendingReleaseChoice?.args.option === option.kind;
+          return el('article', { class: selected ? 'pl-item pl-release-chosen' : 'pl-item', 'data-key': key },
+            el('h3', { class: 'pl-title', text: option.heading }),
+            el('ul', { class: 'pl-meta pl-release-items' }, ...option.items.map(item => el('li', {},
+              el('a', { href: pipelineHref(this.workspace, item.number), text: `${item.number} · ${item.title ?? 'Open item'}` })))),
+            el('p', { class: 'pl-meta', text: option.estimate }),
+            option.savings ? el('p', { class: 'pl-meta', text: option.savings }) : null,
+            option.fallback ? el('p', { class: 'pl-meta', text: option.fallback }) : null,
+            option.blocker ? el('p', { class: 'pl-meta', text: option.blocker }) : null,
+            selected ? el('strong', { class: 'pl-meta' }, '✓ Chosen') : pipeline.you_steer && (option.token || pending) ? el('button', {
+              type: 'button', 'data-role': 'choose-release-plan',
+              disabled: this.pendingReleaseChoice !== null && !pending,
+              'aria-label': pending ? 'Check the saved release choice' : `Choose ${option.heading.toLowerCase()}`,
+              text: pending ? 'Check choice' : 'Choose this plan',
+              onclick: () => this.chooseRelease(key, option, releaseOptions.revision),
+            }) : null,
+            ...this.said(key));
+        }))));
     }
     // Now: the pieces being built, then what is planned and not started.
     const pieces = answer.pieces ?? [];
@@ -533,6 +572,15 @@ export class PipelinePage {
     if (receipt?.status !== 'committed') throw Object.assign(Error(receipt?.error?.message ?? 'Theseus did not confirm this change.'), { details: receipt });
     this.savedAt = this.serial;
     return receipt.result;
+  }
+
+  chooseRelease(key, option, revision) {
+    return this.act(key, async () => {
+      const change = this.pendingReleaseChoice ?? this.change('pipeline.release_plan_choose', { workspace_id: this.workspace },
+        { option: option.kind, token: option.token }, { release_plan_revision: revision });
+      try { await this.sendChange(change); }
+      finally { this.pendingReleaseChoice = change.unconfirmed ? change : null; }
+    }, 'choose-release-plan');
   }
 
   // An act from the page: its refusal shows in plain words under the row and keeps focus there.

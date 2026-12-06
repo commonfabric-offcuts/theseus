@@ -19,8 +19,10 @@ fenced on.
 import json
 import re
 
+from .ask_choice_views import cover_decision_words
 from .contract import Refusal, _bounded_page, _page_size
 from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, done_of, has_cover_words, owners_word, shown, stored_value, written
+from .delivery import _now_ms
 from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, first_public_agent_reply
 from .whispers import STAYS, VISIBLE
 
@@ -62,7 +64,7 @@ class Covers:
         message, _ = self._acted_message(db, actor, {"message_id": reply_to})
         if message["topic_id"] != topic_id or StackRoots(db, actor).root(reply_to) != reply_to:
             raise Refusal("INVALID_QUOTE", "The cover must belong to this reply's dossier")
-        row = db.execute("SELECT value FROM message_acts "
+        row = db.execute("SELECT value,at_ms FROM message_acts "
                          "WHERE message_id=? AND kind='cover' AND owner='' AND revision=?",
                          (reply_to, revision)).fetchone()
         if row is None:
@@ -76,6 +78,9 @@ class Covers:
             body = (value.get("birth") or {}).get("done_when")
         elif part.startswith("section.") and part[8:] in COVER_SECTIONS:
             body = value.get("sections", {}).get(part[8:])
+        elif part.startswith("decision.") and 9 < len(part) <= 209:
+            now = _now_ms() if self._actor_kind(db, actor) == "agent" else None
+            body = cover_decision_words(db, actor, reply_to, part[9:], row["at_ms"], agent_now=now)
         else:
             wait = re.fullmatch(r"(wait|default)\.(0|[1-9][0-9]{0,5})", part)
             if not wait:
@@ -409,7 +414,7 @@ class Covers:
         root = StackRoots(db, actor).root(message["id"])
         acts = current_acts(db, actor, [root]).get(root, EMPTY)
         return {"instance_id": self.instance_id, "message_id": message["id"], "topic_id": message["topic_id"], "root_id": root,
-                **({"answered_choices": acts["answered_choices"]} if "answered_choices" in acts else {}),
+                **{field: acts[field] for field in ("answered_choices", "answered_choices_at_ms") if field in acts},
                 **({"nature": acts["cover_nature"]} if "cover_nature" in acts else {}),
                 "cover": acts["cover"], "cover_revision": acts["cover_revision"], "owner": self._cover_owner(db, message["topic_id"]),
                 "refresh": acts.get("cover_refresh"), "refresh_revision": acts.get("cover_refresh_revision", 0)}

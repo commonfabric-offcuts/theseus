@@ -134,15 +134,15 @@ answers for its linked people. Each row has the recorded question metadata,
 Waiting keeps its existing question fields and adds `can_choose` when it can
 show the linked choice. The dossier cover and message stack position provide
 `answered_choices` alongside the cover itself, with up to eight rows, newest
-Ask first. A cover can have these rows after its last wait clears.
+answer first. A cover can have these rows after its last wait clears.
+When it has no authored content to show, the same reads carry
+`answered_choices_at_ms`, the recorded cover revision's write time.
 
 The reader must be able to read the public Ask and reply. A held or removed
 source contributes no choice provenance. The cover summary reads the
 existing link records, including choices written before the projection.
-It filters to the requested root and takes eight rows at most. The query
-scans the link table on schema 72. At release 75's size of 52 linked rows,
-an eight-row result took 0.031 ms at p95 and 100 cover lookups took 1.73 ms
-at p95 on a verified copy.
+It filters to the requested root, orders the linked reply records by their
+answer time, and takes eight rows at most in the same cover read.
 
 The existing cover sheet and singleton pills, Reader and CLI readout show the
 actual person, question, literal options and default, or plainly "No choices"
