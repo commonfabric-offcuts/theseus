@@ -479,6 +479,10 @@ def measure_cleanup(settings, item, release, root):
     start = measurements / f'{release}.start.json'
     finished = measurements / f'{release}.finished.json'
     attachment = measurements / f'{release}.json'
+    attached = measurements / f'{release}.attached'
+    if attached.is_symlink():
+        raise ValueError('The disk attachment receipt must be a regular file')
+    sweep_again = attached.is_file()
     first = {}
     context = {'instance': str(Path(settings['instance']).resolve()), 'item': item}
 
@@ -514,7 +518,15 @@ def measure_cleanup(settings, item, release, root):
     config.cli(settings)
     command(['/usr/bin/python3', '-I', '-B', str(Path(settings['live']) / 'bin/aim-next-admin'),
              'record-release-disk', '--profile', settings['profile'], '--record', str(attachment)])
-    return completed['result']
+    if not sweep_again:
+        _atomic_write(attached, b'confirmed\n')
+        return completed['result']
+    # A later housekeeping pass can retire evidence that became eligible
+    # after publication. It leaves the first observed disk reading in place.
+    result = clean(settings, item, release)
+    result['free_bytes_before'] = reading['before_bytes']
+    result['disk-freed'] = completed['result']['disk-freed']
+    return result
 
 
 def main():

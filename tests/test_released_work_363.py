@@ -70,6 +70,28 @@ class ReleasedWork(unittest.TestCase):
         with patch.object(cleanup, 'releases', return_value=self.records):
             return cleanup.clean(self.settings, item, release)
 
+    def test_lost_disk_attachment_reply_reuses_the_receipt_before_another_sweep(self):
+        self.settings.update(workspace='w', profile='/fixture/profile.json')
+
+        def completed(settings, item, release, *, before_effects=None):
+            if before_effects:
+                before_effects(self.head)
+            return {'release': release}
+
+        with patch.object(cleanup, 'clean', side_effect=completed) as sweep, patch.object(
+                cleanup, 'disk_available', side_effect=[('disk', 100), ('disk', 120)]) as df, patch.object(
+                cleanup.config, 'cli'), patch.object(
+                cleanup, 'command', side_effect=[subprocess.CalledProcessError(1, 'lost reply'), '{}', '{}']):
+            with self.assertRaises(subprocess.CalledProcessError):
+                cleanup.measure_cleanup(self.settings, 35, 15, self.root)
+            replayed = cleanup.measure_cleanup(self.settings, 35, 15, self.root)
+            self.assertEqual(sweep.call_count, 1)
+            later = cleanup.measure_cleanup(self.settings, 35, 15, self.root)
+            self.assertEqual(sweep.call_count, 2)
+            self.assertEqual(df.call_count, 2)
+        self.assertEqual(replayed['disk-freed'], later['disk-freed'])
+        self.assertEqual(replayed['disk-freed']['bytes'], 20)
+
     def test_removes_only_released_clean_copies_and_expired_evidence(self):
         old, old_tree, old_evidence = self.item(32, 12)
         _, prior_tree, prior_evidence = self.item(34, 14, dirty=True)
