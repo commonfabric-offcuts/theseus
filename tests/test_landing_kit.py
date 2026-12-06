@@ -767,9 +767,14 @@ class Carry(Seat):
                 check_approved_tree(repo, self.landing, wrong_receipt, [], self.head)
 
             (repo / 'web/app.mjs').write_text('unapproved source\n')
-            git(repo, 'add', 'web/app.mjs')
+            subprocess.run(['node', 'bundle.mjs'], cwd=repo / 'tools/web-bundle', check=True)
+            git(repo, 'add', 'web/app.mjs', 'web/startup-modules.json.gz')
             git(repo, 'commit', '-q', '--amend', '--no-edit')
-            tampered = dict(carried, source=git(repo, 'rev-parse', 'HEAD'))
+            source = git(repo, 'rev-parse', 'HEAD')
+            archive = (repo / 'web/startup-modules.json.gz').read_bytes()
+            forged = dict(receipt, carry=source, archive_sha256=hashlib.sha256(archive).hexdigest(),
+                          modules_sha256=json.loads(gzip.decompress(archive))['source'])
+            tampered = dict(carried, source=source, startup_archive=forged)
             with self.assertRaisesRegex(ValueError, 'changes source outside'):
                 check_approved_tree(repo, self.landing, tampered, [], self.head)
 
