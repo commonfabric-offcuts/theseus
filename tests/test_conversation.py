@@ -84,6 +84,17 @@ class WhoIsInItCase(ConversationCase):
         self.assertTrue(any(item["message_id"] == reply and item["state"] == "pending" for item in inbox))
         self.assertEqual(self.waiting(), [])
 
+    def test_ambiguous_conversation_reply_has_only_its_ask_wait(self):
+        parent = self.posted("There is an update", actor="agent-a", addressees=["owner"], intent="tell")
+        reply = self.posted("The separate notes", reply_to=parent, addressees=["agent-a"], intent="reply_default")
+        self.assertEqual(self.waiting(), [("agent-a", reply)])
+        self.assertEqual(self.sql("SELECT message_id FROM conversation_items WHERE message_id=?", (reply,)), [])
+        delivery = next(item for item in self.store.view("agent-a", "deliveries", {"limit": 100})["items"]
+                        if item["message_id"] == reply)
+        self.committed(self.command("delivery.ack", {}, target={"delivery_id": delivery["id"]}, actor="agent-a"))
+        self.assertEqual(self.waiting(), [])
+        self.assertEqual(self.page()[reply]["question"]["state"], "resolved")
+
     def test_a_new_outcome_starts_its_conversation_with_its_people_and_coordinator_and_lists_it_apart(self):
         self.assertEqual(self.sql("SELECT kind,title,state,archived FROM topics WHERE id=?", (self.conversation,)),
                          [("conversation", standing.TITLE, "active", 0)])

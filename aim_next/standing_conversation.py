@@ -360,7 +360,8 @@ class StandingConversation:
         if taken:
             self._touch_topic(db, conversation)
 
-    def _conversation_record(self, db, actor, topic, message_id, snapshot, intent, private=None, *, settles_ask=False):
+    def _conversation_record(self, db, actor, topic, message_id, snapshot, intent, private=None, *,
+                             settles_ask=False, ambiguous_reply=False):
         """After a message on the record, or a person's whisper (private: the agent it goes to), lands in a conversation:
         its item, its answer take, and its waits.
 
@@ -377,8 +378,10 @@ class StandingConversation:
         open_ask = parent_id is not None and reaches and db.execute(
             "SELECT 1 FROM conversation_waits WHERE ask_id=? AND actor_id=?", (parent_id, actor)).fetchone() is not None
         # Theseus's own notices (health.py) are nobody's request, as the coordinator's posts are not.
-        acknowledgement = snapshot.get("intent") == DEFAULT_REPLY and intent == "tell"
-        if private is None and actor not in (coordinator, HEALTH_ACTOR) and not answering and not open_ask and not acknowledgement:
+        # An ambiguous default reply has its own Ask wait. An acknowledgement
+        # settles it without leaving a second obligation in the New list.
+        reply_only = ambiguous_reply or (snapshot.get("intent") == DEFAULT_REPLY and intent == "tell")
+        if private is None and actor not in (coordinator, HEALTH_ACTOR) and not answering and not open_ask and not reply_only:
             db.execute("INSERT INTO conversation_items(message_id) VALUES (?)", (message_id,))
         if answering:
             # An answer even when it asks the item's author back: its ask waits on them apart (below).

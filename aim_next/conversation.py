@@ -614,7 +614,8 @@ class Conversation:
             waited = []
         elif topic["kind"] == "conversation":
             # A conversation keeps its items, what became of each, and its waits ask by ask.
-            waited = self._conversation_record(db, actor, topic, message_id, snapshot, intent, private, settles_ask=settles)
+            waited = self._conversation_record(db, actor, topic, message_id, snapshot, intent, private,
+                                               settles_ask=settles, ambiguous_reply=ambiguous)
         else:
             waited = []
             if settles:
