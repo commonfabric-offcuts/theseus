@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { seenRanges } from '../web/card-reading.mjs';
 import { ReadThrough } from '../web/read-through.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
+import { revisionOf } from '../web/message-edit-writing.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const cut = (start, end) => { const a = app.indexOf(start), b = app.indexOf(end, a); assert.ok(a >= 0 && b > a); return app.slice(a, b); };
@@ -61,6 +62,23 @@ function fixture(count = 3) {
     counts: () => ({ walks, visits, geometry }), async flush() { await new Promise(setImmediate); await new Promise(setImmediate); },
   };
 }
+
+test('526 a Reader still showing earlier words does not report the newer loaded revision', async () => {
+  const f = fixture(1), item = f.records.get('m1');
+  item.revision = 2;
+  f.context.topic.kind = 'topic';
+  f.context.revisionOf = revisionOf;
+  f.context.views.dossierReading = () => ({ reopened: [], revisions: new Map() });
+  f.context.registry.current = { source: { source_ref: { kind: 'message', id: item.id },
+    author: item.author_id, topic_id: item.topic_id, seq: item.seq, revision: 1 } };
+  f.actions.noteRead();
+  await f.flush();
+  assert.equal(f.envelopes.length, 0);
+  f.context.registry.current.source.revision = 2;
+  f.actions.noteRead();
+  await f.flush();
+  assert.equal(f.envelopes.length, 1);
+});
 
 for (const count of [1, 40, 300]) test(`1263 ${count} retained cards: observer/read processing visits only its current candidates`, async () => {
   const f = fixture(count); f.half([f.nodes[0]]); await f.flush();

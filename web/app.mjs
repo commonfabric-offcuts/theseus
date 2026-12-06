@@ -932,6 +932,8 @@ function noteRead() {
     if (registry.current.sourceUnavailable || source.source_ref.kind !== 'message' || source.topic_id !== topic.id) return;
     views.opened(source.seq);
     if (source.author !== bootstrap.actor) {
+      const item = views.messages.get(source.source_ref.id);
+      if (topic.kind === 'topic' && item && revisionOf(item) !== revisionOf(source)) return;
       reportVisibleReading(source.seq, source.seq, [source.source_ref.id]); openedHere(source.source_ref.id);
     }
     return;
@@ -2113,6 +2115,7 @@ function paintViews(kind, reactionId = null) {
       if (entry) paintCardAuthor(cardIn(entry).querySelector('.message-author'), asked);
     }
     learnReply(views.messages, item, bootstrap.actor);
+    if (topic?.kind === 'topic' && bootstrap.actor_kind === 'human') views.learnDossierReply(item);
   }
   // The stacks are drawn with the new messages in before any of them is dealt with (stack-feed.mjs, arrived).
   if (kind === 'messages') { syncDossierHeads(); feedOf().arrived([...views.messages.values()], reading); paintCardReading(); }
@@ -3327,13 +3330,16 @@ function readerItem() {
 // A thumbs-up that read its message places New at the oldest unread again.
 async function thumbMessage(item, on, said = null) {
   const timing = beginTiming('thumb');
-  const feed = stackFeed;
+  const feed = stackFeed, sourceViews = views, epoch = listAccessEpoch, revision = revisionOf(item);
   clearVisitNew(item.id);
   const receipt = await reactions.thumb(item, on, said, timing);
   if (receipt?.status === 'committed' && stackFeed === feed) {
     feed?.say(receipt.result.thumbed ? 'Thumbs-up added.' : 'Thumbs-up removed.');
   }
   if (receipt?.result?.settled === true && receipt.result.topic_id === views?.topicId) {
+    if (on && receipt.recorded && receipt.status === 'committed' && receipt.result.message_id === item.id &&
+        topic.kind === 'topic' && views === sourceViews && epoch === listAccessEpoch &&
+        sourceViews.settleDossierMessage(item.id, revision)) feed?.updateReading([item.id]);
     views.placeAfresh();
     if (commitReload) run(commitReload);
   }

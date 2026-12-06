@@ -9,6 +9,7 @@ import { readNow } from '../web/card-reading.mjs';
 import { Marks } from '../web/marks.mjs';
 import { VisitNew } from '../web/visit-new.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
+import { revisionOf } from '../web/message-edit-writing.mjs';
 
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const file = new URL('../web/reply-stacks.mjs', import.meta.url);
@@ -94,6 +95,50 @@ test('526 one dossier count follows confirmed sighting while the card keeps its 
   assert.deepEqual(views.confirmDossierReading(revisedReading, receipt), [middle.id]);
   paint();
   assert.equal(card.querySelector('.stack-new-action'), null);
+});
+
+test('526 only a recorded thumbs-up settlement clears the matching header revision', async () => {
+  const viewer = 'fixture-reader';
+  const views = new TopicViews({ instanceId: 'fixture', topicId: root.topic_id, reader: viewer });
+  const painted = [], item = { ...middle, revision: 2 };
+  views.messages.set(item.id, item);
+  let receipt = { status: 'committed', recorded: true, result: {
+    message_id: item.id, topic_id: root.topic_id, thumbed: true, settled: true,
+  } };
+  let duringThumb = () => {};
+  const bindings = { views, stackFeed: { say() {}, updateReading: ids => painted.push(...ids) },
+    topic: { kind: 'topic' }, listAccessEpoch: 1, revisionOf, clearVisitNew() {},
+    beginTiming() {}, commitReload: null, reactions: { thumb: async () => { duringThumb(); return receipt; } },
+  };
+  const source = app.slice(app.indexOf('async function thumbMessage('), app.indexOf('function paintReaderThumb$()'));
+  const thumb = new Function(...Object.keys(bindings), source + '\nreturn thumbMessage;')(...Object.values(bindings));
+  receipt.recorded = false;
+  await thumb(item, true);
+  assert.equal(views.unreadForDossier(item, false), true);
+  receipt.recorded = true;
+  duringThumb = () => views.messages.set(item.id, { ...item, revision: 3 });
+  await thumb(item, true);
+  const revised = views.messages.get(item.id);
+  assert.equal(views.unreadForDossier(revised, false), true);
+  duringThumb = () => {};
+  await thumb(revised, true);
+  assert.equal(views.unreadForDossier(revised, false), false);
+  assert.deepEqual(painted, [item.id]);
+});
+
+test('526 a reply settles the matching delivery and an older reply cannot clear an edit', () => {
+  const viewer = 'fixture-reader';
+  const views = new TopicViews({ instanceId: 'fixture', topicId: root.topic_id, reader: viewer });
+  const reply = { author_id: viewer, reply_to: middle.id, sent_ms: 10 };
+  views.messages.set(middle.id, middle);
+  views.learnDossierReply(reply);
+  assert.equal(views.unreadForDossier(middle, false), false);
+  const revised = { ...middle, revision: 2, edited_ms: 20 };
+  views.messages.set(middle.id, revised);
+  views.learnDossierReply(reply);
+  assert.equal(views.unreadForDossier(revised, false), true);
+  views.learnDossierReply({ ...reply, sent_ms: 21 });
+  assert.equal(views.unreadForDossier(revised, false), false);
 });
 
 function appFixture({ headNew = false, failure = false, marked = false, short = false, waiting = false } = {}) {

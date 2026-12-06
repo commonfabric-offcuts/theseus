@@ -518,12 +518,23 @@ export class TopicViews {
         !integer(result.from_seq) || !integer(result.seq) || result.from_seq > from || result.seq < through) return [];
     const changed = [];
     for (const [id, revision] of revisions) {
-      const item = this.messages.get(id);
-      if (!item || revisionOf(item) !== revision || this.dossierSeen.get(id) === revision) continue;
-      this.dossierSeen.set(id, revision);
-      changed.push(id);
+      if (this.settleDossierMessage(id, revision)) changed.push(id);
     }
     return changed;
+  }
+  settleDossierMessage(id, revision) {
+    const item = this.messages.get(id);
+    if (item?.unread !== true || revisionOf(item) !== revision || this.dossierSeen.get(id) === revision) return false;
+    this.dossierSeen.set(id, revision);
+    return true;
+  }
+  // Core settles a person's ordinary delivery when they reply to it.
+  // A reply already present when an agent edited the message cannot read the edit.
+  learnDossierReply(reply) {
+    const parent = this.messages.get(reply.reply_to);
+    if (reply.author_id !== this.reader || !parent || !integer(reply.sent_ms) ||
+        (revisionOf(parent) > 1 && !(reply.sent_ms > parent.edited_ms))) return;
+    this.settleDossierMessage(parent.id, revisionOf(parent));
   }
   dossierRead(item) { return this.dossierSeen.get(item.id) === revisionOf(item); }
   unreadForDossier(item, marked) {
