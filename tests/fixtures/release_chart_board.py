@@ -147,6 +147,12 @@ if mode in ('forecast-waits', 'forecast-person'):
              'build', 'holding_ask', 'landing_offer', None, 'auditor')
     for row, waiting_on in zip(DATA['projected'], waits):
         row['waiting_on'] = waiting_on
+if mode == 'forecast-terminal':
+    next_day = (live // 86_400_000 + 1) * 86_400_000
+    DATA.update(version=5, projected_at_ms=next_day + 11 * 3_600_000)
+    for row in DATA['projected']:
+        row['waiting_on'] = None
+    DATA['projected'][1]['gap_minutes'] = 12
 if mode == 'forecast-person':
     DATA['projected'][1].update(gap_minutes=0, waiting_on='holding_ask', waiting_for=['Tony'])
     DATA['projected'][1]['items'][0]['title'] = 'Check on the phone'
