@@ -84,6 +84,20 @@ def ordinary_pair_transfer_refusal(observed, spec, merge, offer_message):
     return None
 
 
+def ordinary_group_transfer_refusal(observed, spec, merge, offered):
+    refusal = ordinary_offer_refusal(observed, spec["source"], spec["base"])
+    if refusal:
+        return refusal
+    piece = observed["piece"]
+    offer = piece["landing_offer"]
+    if ((piece.get("kind"), str(piece.get("release_number")), piece.get("commit")) != ("release", str(spec["release"]), merge)
+            or piece.get("items") != spec["items"] or (piece.get("topic") or {}).get("id") != spec["topic"]
+            or (offer.get("source_piece_ids"), offer.get("message_id"), offer.get("plan_revision"), offer.get("merge_commit"))
+            != (spec["source_piece_ids"], offered["message_id"], offered["plan_revision"], merge)):
+        return "The release does not retain the exact group offer and verified merge"
+    return None
+
+
 def proof(spec, piece, carry_read=None):
     """The landing's proof clause for the dossier, or raises ValueError with why there is none.
 

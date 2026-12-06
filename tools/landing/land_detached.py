@@ -40,10 +40,18 @@ def worker(folder, log):
         spec = json.loads((folder / 'SPEC.json').read_text())
         item = str(spec['items'][0])
         if spec.get('kind', 'ordinary') == 'ordinary':
-            expected = Path(config.get('work')).resolve() / (item + '-land')
+            work = config.get('work')
+            group = 'source_piece_ids' in spec
+            if group:
+                from release_group import group_folder
+                expected = group_folder(work, spec)
+            else:
+                expected = Path(work).resolve() / (item + '-land')
             if folder != expected:
                 raise RuntimeError('The landing folder must be ' + str(expected))
             command = ['/bin/bash', str(SCRIPT.with_name('land_ordinary.sh')), item, spec['wt']]
+            if group:
+                command.append(str(folder))
         else:
             command = [sys.executable, '-I', str(SCRIPT.parent.parent / 'lane_lock.py'),
                        'landing', '--label', f"{spec['release']} {item}", '--',

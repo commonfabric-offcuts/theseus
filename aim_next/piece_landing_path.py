@@ -9,6 +9,7 @@ from .delivery import _now_ms
 from .judgment import SHA
 from .ordinary_landing import comparison_passed, offer_state, tell_offer
 from .piece_freeze import relative_repo_paths
+from .release_options import source_snapshot
 
 
 KEY = "landing_path.v1:"
@@ -124,10 +125,12 @@ class PieceLandingPaths:
         current = self._landing_path_observation(db, piece)
         freeze = self._piece_freeze(db, piece["id"])
         reading = _shown(_reading(db, piece["id"]), current)
-        offer = offer_state(self, db, workspace, piece, freeze, reading, self._members(db, piece["id"]),
-                            self._open_entry(db, piece["id"]), {})
+        members = self._members(db, piece["id"])
+        entry = self._open_entry(db, piece["id"])
+        offer = offer_state(self, db, workspace, piece, freeze, reading, members, entry, {})
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "piece_id": piece["id"],
                 "observation": current, "freeze": freeze, "landing_path": reading,
+                "release_group_source": source_snapshot(piece, members, freeze, reading, entry, offer),
                 "offer": {key: value for key, value in offer.items() if key != "key"} if offer else None}
 
     def _command_pipeline_landing_path_record(self, db, actor, envelope):

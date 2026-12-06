@@ -11,6 +11,7 @@ from .contract import Refusal, _json
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
 from .message_edit import current_words
+from .release_options import current_merge_gate, group_status, read_plan, source_snapshot
 
 
 VERDICT = re.compile(
@@ -98,12 +99,14 @@ def comparison_passed(reading, now_ms):
                 and all(comparison[key] == reading.get(key) for key in ("carry_commit", "base_commit")))
 
 
-def offer_state(store, db, workspace, piece, freeze, reading, members, stage, cache):
+def offer_state(store, db, workspace, piece, freeze, reading, members, stage, cache, *, comparison_at_ms=None):
     if (not freeze or freeze["judged"] or not reading or len(members) not in (1, 2) or not stage
             or reading["path"] != "ordinary" or reading["needs_checking_again"]):
         return None
     observation = reading["observation"]
-    if observation["approval"] is None or not comparison_passed(reading, _now_ms()):
+    if comparison_at_ms is None:
+        comparison_at_ms = _now_ms()
+    if observation["approval"] is None or not comparison_passed(reading, comparison_at_ms):
         return None
     if "offers_enabled" not in cache:
         cache["offers_enabled"] = db.execute("SELECT 1 FROM pipelines WHERE workspace_id=? AND enabled=1 AND ships_in_releases=1",
@@ -172,15 +175,94 @@ def combined_offer(store, db, workspace, release, members, link, cache):
     return dict(offer, source_piece_id=source["id"])
 
 
+def group_offer(store, db, workspace, record, sources, cache, *, admitted=False, now_ms=None):
+    choice = record["selected"]
+    group = record["group"]
+    base = landing_live_base(db, cache)
+    gate = current_merge_gate(record, base) if admitted else None
+    if (not choice or choice["option"] != "group" or choice["group"] != group
+            or (admitted and not gate)
+            or group_status(group, sources, base, _now_ms() if now_ms is None else now_ms,
+                            merge_admitted=admitted) != "ready"
+            or store._held(db, workspace["id"], "release", store._next_release(db))):
+        return None
+    recipient = _build_actor(db, workspace)
+    if not recipient:
+        return None
+    key = OFFER_KEY + hashlib.sha256(_json([workspace["id"], record["revision"], choice]).encode()).hexdigest()
+    sent = db.execute("SELECT metadata.value, messages.topic_id FROM metadata "
+                      "JOIN messages ON messages.id=metadata.value WHERE metadata.key=?", (key,)).fetchone()
+    if gate and (not sent or (gate["message_id"], gate["by"]) != (sent["value"], recipient)):
+        return None
+    return {"status": "ready", "key": key, "item": choice["items"][0], "items": choice["items"],
+            "source_piece_ids": group["piece_ids"], "head": group["candidate_commit"], "base": group["base_commit"],
+            "recipient": recipient, "message_id": sent["value"] if sent else None,
+            "topic_id": sent["topic_id"] if sent else None, "plan_revision": record["revision"]}
+
+
+def read_group_sources(store, db, workspace, snapshots, cache, *, admitted_at_ms, transferred=False):
+    from .piece_landing_path import _reading, _shown
+
+    sources = {}
+    for snapshot in snapshots:
+        piece_id = snapshot["piece_id"]
+        piece = db.execute("SELECT * FROM pipeline_pieces WHERE id=? AND workspace_id=? AND kind='piece'",
+                           (piece_id, workspace["id"])).fetchone()
+        entry = db.execute("SELECT * FROM pipeline_stage_entries WHERE seq=? AND piece_id=? AND workspace_id=?",
+                           (snapshot["entry"], piece_id, workspace["id"])).fetchone()
+        if piece is None or entry is None:
+            continue
+        observation = store._landing_path_observation(db, piece)
+        if transferred:
+            if (piece["version"] != snapshot["observation"]["piece_revision"] + 1
+                    or entry["left_outcome"] != "combined"):
+                continue
+            observation["piece_revision"] -= 1
+            members = [snapshot["number"]]
+        else:
+            if entry["left_ms"] is not None:
+                continue
+            members = store._members(db, piece_id)
+        if observation != snapshot["observation"]:
+            continue
+        freeze = store._piece_freeze(db, piece_id)
+        reading = _shown(_reading(db, piece_id), observation)
+        # Only expiry uses the old clock. Approval, holds and the comparison itself are current reads.
+        offer = offer_state(store, db, workspace, piece, freeze, reading, members, entry, cache,
+                            comparison_at_ms=admitted_at_ms)
+        current = source_snapshot(piece, members, freeze, reading, entry, offer)
+        if current is not None:
+            sources[piece_id] = current
+    return sources
+
+
+def combined_group_offer(store, db, workspace, release, members, transfer, cache):
+    if members != transfer["items"] or release["commit_sha"] != transfer["merge_commit"]:
+        return None
+    record = read_plan(db, workspace["id"])
+    gate = current_merge_gate(record, landing_live_base(db, cache))
+    if record["revision"] != transfer["plan_revision"] or not gate:
+        return None
+    sources = read_group_sources(store, db, workspace, transfer["sources"], cache,
+                                 admitted_at_ms=gate["at_ms"], transferred=True)
+    if store._held(db, workspace["id"], "release", store._next_release(db)):
+        return {"status": "held", "reason": "a holding Ask"}
+    offer = group_offer(store, db, workspace, record, sources, cache, admitted=True)
+    if not offer or offer["key"] != transfer["key"] or offer["message_id"] != transfer["message_id"]:
+        return None
+    return dict(offer, merge_commit=transfer["merge_commit"])
+
+
 def tell_offer(store, db, actor, topic, offer, argv):
     if actor != offer["recipient"]:
         raise Refusal("FORBIDDEN", "The Build recipient records the command for this landing offer")
+    folder = "-".join(str(item) for item in offer["items"]) if "source_piece_ids" in offer else str(offer["item"])
     if (not isinstance(argv, list) or len(argv) != 4
             or any(not isinstance(word, str) or any(char in word for char in "\r\n\0`") for word in argv)
             or argv[:2] != ["/usr/bin/python3", "-I"]
             or not all(PurePosixPath(word).is_absolute() and ".." not in PurePosixPath(word).parts for word in argv[2:])
             or PurePosixPath(argv[2]).parts[-3:] != ("tools", "landing", "land_detached.py")
-            or PurePosixPath(argv[3]).name != f"{offer['item']}-land"):
+            or PurePosixPath(argv[3]).name != f"{folder}-land"):
         raise Refusal("INVALID_ARGUMENT", "Use the detached landing command for this item")
     if offer["message_id"]:
         return {"message_id": offer["message_id"], "changed": False}, []
