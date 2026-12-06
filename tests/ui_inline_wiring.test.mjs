@@ -7755,6 +7755,42 @@ test('891 fold, Earlier and Only new cannot restore a hidden question while repl
 });
 
 const sourcePosition891 = { root_id: 'q891', order_key: 100, order_tie: 1, at: { acts: 0, messages: 8 }, name: null, cover: null };
+test('448 a drawn outline jump keeps its stack and confirms uncertain targets with the anchored page', async () => {
+  const root = 'root448', reply = 'reply448', position = { ...sourcePosition891, root_id: root };
+  const p = await questionPage891([
+    { id: root, seq: 1, author_id: 'dan', body: 'Starred dossier', stack_position: position },
+    { id: reply, seq: 2, author_id: 'dan', body: 'An unread reply', reply_to: root, unread: true, stack_position: position },
+  ]);
+  const { f } = p, anchored = [];
+  Object.assign(f.fresh, { enabled: true, stopped: false, dirty: new Map() });
+  const view = f.api.view;
+  f.api.view = async (name, args, options) => {
+    if (name !== 'topic_messages' || args.dossier_id !== root) return view(name, args, options);
+    anchored.push(structuredClone(args));
+    return { instance_id: 'fixture', items: [...p.sources.values()], next_cursor: null };
+  };
+  f.views.messagesPage = () => true;
+  const jump = () => f.runObservation(`landOnMessage('${root}', undefined, undefined, true, false, false, () => true)`);
+  for (let repeat = 0; repeat < 2; repeat++) {
+    assert.equal(await jump(), true);
+    assert.equal(f.document.activeElement?.dataset.id, root);
+    assert.deepEqual(p.ids(), [[root, reply]]);
+    assert.equal(f.views.messages.get(reply).unread, true);
+  }
+  assert.deepEqual(anchored, [], 'the current visible root lands with no dossier read');
+  const request = { topic_id: 't1', limit: 30, dossier_id: root };
+  for (const freshness of [
+    { dirty: new Map([['dossier_move', { version: 1 }]]) },
+    { stopped: true },
+    { enabled: false },
+    { failures: 1 },
+  ]) {
+    Object.assign(f.fresh, { enabled: true, stopped: false, failures: 0, dirty: new Map() }, freshness);
+    assert.equal(await jump(), true);
+    assert.deepEqual(anchored.splice(0), [request]);
+  }
+});
+
 test('891 supplemental withdrawn root never promotes back into head or generated reply excerpt', async () => {
   const p = await questionPage891([reply891('r891', 8, { stack_position: sourcePosition891 })], { heads: [ask891({ stack_position: sourcePosition891 })] });
   assert.ok(p.reads.some(([name, args]) => name === 'topic_messages' && args.message_ids?.includes('q891')));

@@ -406,7 +406,16 @@ export class OutlineDossiers {
         link.onclick = event => {
           if (!plain(event)) return;
           event.preventDefault();
-          this.outline.open(landsOnUnread(event.target, event) && link.unreadTarget ? link.unreadTarget : link.pageTarget, link.title);
+          const target = landsOnUnread(event.target, event) && link.unreadTarget ? link.unreadTarget : link.pageTarget;
+          if (this.pageStars || target !== link.pageTarget) return this.outline.open(target, link.title);
+          const handles = this.outline.handles, epoch = this.epoch;
+          // The shell may hold a navigation while it changes runs. Only
+          // this run’s still-current outline row can authorize a local landing.
+          const useDrawn = () => handles === this.outline.handles && epoch === this.epoch &&
+            link.isConnected && target === link.pageTarget && !state.stale && !state.busy && !state.error;
+          // Cross-topic navigation clones the route. Keep this local check out of the cloned route.
+          const landing = useDrawn() ? Object.defineProperty({ ...target }, 'drawnStarredDossier', { value: useDrawn }) : target;
+          this.outline.open(landing, link.title);
         };
         state.links.set(id, link);
       }

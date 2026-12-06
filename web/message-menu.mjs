@@ -335,6 +335,8 @@ export class MessageMenu {
     // viewport to measure until the original card becomes visible.
     const card = cardIn(this.lit);
     if (item.preview && !card.hidden) this.expand(card, item);
+    const { full, fold } = this.buttons;
+    full.hidden = card.hidden || !this.clipped(card, item);
     // The shared menu owns whether Edit exists. Borrow its pencil only when
     // offered; the bar and activation do not maintain a second permissions rule.
     this.buttons.edit.hidden = !this.editChoice?.(item, card);
@@ -353,8 +355,7 @@ export class MessageMenu {
     const answerable = mayAnswer(item, this.viewer, this.kind), mine = answerOf(item, this.viewer);
     yes.hidden = no.hidden = !answerable;
     yes.setAttribute('aria-pressed', String(mine === 'yes')); no.setAttribute('aria-pressed', String(mine === 'no'));
-    const { full, fold } = this.buttons, folding = this.foldState(item);
-    full.hidden = card.hidden || !this.clipped(card, item);
+    const folding = this.foldState(item);
     fold.hidden = !folding;
     this.behind.clear();
     if (folding) {

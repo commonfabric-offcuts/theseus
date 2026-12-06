@@ -443,7 +443,13 @@ export function reveal(entry, { full = false, open = false } = {}) {
   let changed = false;
   if (section && levelOf(state, id) === 'head') { state.levels.set(id, 'open'); changed = true; }
   if (section && entry.hidden) { state.levels.set(id, 'open'); changed = true; }
-  if (section && full && own === id && state.levels.get(id) !== 'open') { state.levels.set(id, 'open'); changed = true; }
+  if (section && full && own === id && state.levels.get(id) !== 'open') {
+    const level = levelOf(state, id);
+    // Keep the explicit open choice without redrawing a dossier that
+    // already shows at that level.
+    state.levels.set(id, 'open');
+    changed ||= level !== 'open';
+  }
   if (section && open && state.levels.get(id) !== 'open') { state.levels.set(id, 'open'); changed = true; }
   const stack = state.stacks.find(each => each.id === own || each.replies.some(item => item.id === own));
   if (section && stack && (own !== id || full) && earlierOf(stack, levelOf(state, id), { held: state.held.get(id) ?? null }).some(item => item.id === own)) {
