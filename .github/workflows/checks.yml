@@ -20,12 +20,12 @@ jobs:
       - name: Run the opt-in login trial through the Python shard harness
         shell: bash
         env:
-          THESEUS_TEST_LAUNCHD: '1'
           AIM_PYTHON_SHARD_FILES: '["tests/test_instance_login.py"]'
         run: |
           set -euo pipefail
           /bin/launchctl managername
           /usr/bin/python3 -I tools/unit_shards.py --shard 1/4 2>&1 | tee "$RUNNER_TEMP/login-trial.log"
+          grep -E '^test_real_login_jobs_start_once_and_leave_a_deploy_stop_alone \(test_instance_login.InstanceLoginCase\) .+ ok$' "$RUNNER_TEMP/login-trial.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
