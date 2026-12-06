@@ -129,6 +129,8 @@ def readings(checks, steps, started_ms=None, finished_ms=None):
                 detail["replay_runs"] = replay
                 words += " · first %s · replay %s" % (
                     ", ".join(map(str, values)), ", ".join(map(str, replay)))
+            elif "speed_gate" in detail:
+                words += " · first " + ", ".join(map(str, values))
             out.append({"check_id": check["check_id"], "result": "measured", "value": value,
                         "words": words, "detail": detail})
     return out

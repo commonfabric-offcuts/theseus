@@ -51,3 +51,18 @@ class SpeedGateCase(unittest.TestCase):
             self.assertEqual(set(live_trees), {"aim_next", "web", "tools"})
             self.assertEqual(release_speed.runtime_trees(repo, docs), live_trees)
             self.assertNotEqual(release_speed.runtime_trees(repo, tools), live_trees)
+
+            def archive(commit_id):
+                return release_speed.archive(repo, commit_id, repo / ("src-" + commit_id),
+                                             repo / (commit_id + ".tar"))
+
+            docs_archive = archive(docs)
+            self.assertEqual(archive(live), docs_archive)
+            git("checkout", "--quiet", docs)
+            (repo / ".gitattributes").write_text("web/fixture export-ignore\n")
+            # Keep the archives and extracted fixtures out of the commit.
+            git("add", ".gitattributes")
+            git("commit", "-qm", "Filter a file at archive time")
+            filtered = git("rev-parse", "HEAD")
+            self.assertEqual(release_speed.runtime_trees(repo, filtered), live_trees)
+            self.assertNotEqual(archive(filtered), docs_archive)

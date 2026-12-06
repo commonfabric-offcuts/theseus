@@ -85,7 +85,7 @@ The view adds `deployed_ms` (the same time in epoch milliseconds),
 ```
 
 When the deploy runs the paired speed check, `measurements.speed_gate`
-records the runtime tree comparison and whether a second pair ran. A
+records the runtime tree and archive fingerprints and whether a second pair ran. A
 release with identical measured application, web and tools trees records
 that reason for passing the speed gate. Measurements keeps the samples
 from both pairs, and the deploy evidence retains the original reports.

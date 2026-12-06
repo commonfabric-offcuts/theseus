@@ -2887,6 +2887,8 @@ class OutcomeChecksConfig(DeployCase):
 class OutcomeChecksBeforeAnythingStops(DeployCase):
     """02-checks and 02-worse (items 12, 104): the candidate's readings beside the live release's, read through the live CLI."""
 
+    ARCHIVES = {"live": "a" * 64, "candidate": "a" * 64}
+
     def setUp(self):
         super().setUp()
         self.config_path.write_text(json.dumps(dict(self.raw, outcome="building-theseus", reporter_profile="agent-b.profile.json")))
@@ -2911,7 +2913,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
             return {"name": speed_checks.STEP, "passed": True, "series": values}
 
         return {"commit": SHA, "tools": tools, "started_at": at, "finished_at": at,
-                "steps": [step(timings)], "base": {"commit": HEAD, "tools": tools, "steps": [step(baseline)]}}
+                "archives": self.ARCHIVES, "steps": [step(timings)], "base": {"commit": HEAD, "tools": tools, "steps": [step(baseline)]}}
 
     def test_release_speed_replays_once_and_only_a_repeat_of_the_same_timing_holds(self):
         timing, other = speed_checks.definitions()[:2]
@@ -2934,6 +2936,9 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         first_reading = comparison["run"]["readings"][0]
         self.assertEqual(first_reading["detail"]["runs"], [150, 160, 170])
         self.assertEqual(first_reading["detail"]["replay_runs"], values)
+        self.assertEqual(first_reading["detail"]["live_runs"], values)
+        self.assertEqual(first_reading["detail"]["live_replay_runs"], values)
+        self.assertIn("Live first 100, 110, 120 · Live replay 100, 110, 120", first_reading["words"])
         self.assertEqual(comparison["run"]["base"]["readings"][0]["detail"]["replay_runs"], values)
 
     def test_release_speed_allows_matching_runtime_trees_and_records_why(self):
@@ -2948,9 +2953,22 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         measure.assert_called_once()
         gate = json.loads((self.evidence / "02-release.json").read_text())["record"]["measurements"]["speed_gate"]
         self.assertEqual(gate, {"rule": speed_checks.MATCHING_TREES,
-                                "trees": {"live": {"web": HEAD}, "candidate": {"web": HEAD}}, "replayed": False})
+                                "trees": {"live": {"web": HEAD}, "candidate": {"web": HEAD}},
+                                "archives": self.ARCHIVES, "replayed": False})
         reading = json.loads((self.evidence / "02-checks.json").read_text())["run"]["readings"][0]
         self.assertEqual(reading["detail"]["runs"], [150, 160, 170])
+
+    def test_release_speed_does_not_waive_equal_git_trees_with_different_archives(self):
+        timing = speed_checks.definitions()[0]
+        values = {timing["source"]: [100, 110, 120]}
+        pair = self.pair({timing["source"]: [150, 160, 170]}, values)
+        pair["archives"] = {"live": "a" * 64, "candidate": "b" * 64}
+        view = dict(live_view(), checks=[timing], readings={})
+        host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
+        with mock.patch.object(deploy.release_speed, "runtime_trees", return_value={"web": HEAD}), \
+                mock.patch.object(deploy.release_speed, "measure", return_value=pair) as measure:
+            self.assertIn("got worse in every run", self.refused(host))
+        self.assertEqual(measure.call_count, 2)
 
     def test_release_speed_ignores_small_gaps_on_changed_trees(self):
         timing = speed_checks.definitions()[0]
@@ -2981,7 +2999,8 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         at = "2026-11-07T05:00:00-08:00"
         tools = {"release-speed": "same harness"}
         step = lambda values: {"name": speed_checks.STEP, "passed": True, "series": {check["source"]: values}}
-        speed = {"commit": SHA, "tools": tools, "started_at": at, "finished_at": at, "steps": [step([150, 160, 170])],
+        speed = {"commit": SHA, "tools": tools, "started_at": at, "finished_at": at,
+                 "archives": self.ARCHIVES, "steps": [step([150, 160, 170])],
                  "base": {"commit": HEAD, "tools": tools, "steps": [step([100, 110, 120])]}}
         view = dict(live_view(), checks=[check], readings={})
         host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
