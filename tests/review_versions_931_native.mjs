@@ -56,7 +56,7 @@ try {
     const editor = new Editor({ instanceId: b.instance_id, actor: b.actor, kind: 'reply', sourceRef: ref, topicId: 't1' }, state.draft);
     await journal.save({ ...editor.snapshot(), activeAuthority: b.authority, authorityRecovery: null, attempts: [] });
     const row = await journal.own(editor.key);
-    return { id: row.id, key: editor.key, format: row.snapshot.format, hasUploads: Object.hasOwn(row.snapshot, 'uploadState') };
+    return { id: row.id, key: editor.key, saved_ms: row.saved_ms, format: row.snapshot.format, hasUploads: Object.hasOwn(row.snapshot, 'uploadState') };
   }, facts.token);
   assert.equal(held.format, 1); assert.equal(held.hasUploads, false, 'plain reply row has no upload state');
   await page.reload(); await field.waitFor();
@@ -66,12 +66,15 @@ try {
     const b = await new Api(token).bootstrap(), journal = await openJournal({ instanceId: b.instance_id, actor: b.actor });
     try {
       const rows = await journal.current(held.key, [held.id]);
-      return { availability: rows[0]?.availability, hasSnapshot: Object.hasOwn(rows[0] ?? {}, 'snapshot'), uploadPresent: rows[0]?.uploadPresent };
+      return { availability: rows[0]?.availability, saved_ms: rows[0]?.saved_ms, hasSnapshot: Object.hasOwn(rows[0] ?? {}, 'snapshot'), uploadPresent: rows[0]?.uploadPresent };
     } finally { journal.close(); }
   }, { token: facts.token, held });
-  assert.deepEqual(heldShape, { availability: 'open-in-another-tab', hasSnapshot: false, uploadPresent: false });
+  assert.deepEqual(heldShape, { availability: 'open-in-another-tab', saved_ms: held.saved_ms, hasSnapshot: false, uploadPresent: false });
   await pill.click();
-  await page.locator('#review-content h3').filter({ hasText: /^Open in another tab$/ }).waitFor();
+  const caption = page.locator('#review-content h3').filter({ hasText: /^Kept in another tab · / });
+  await caption.waitFor();
+  assert.equal(await caption.locator('time').getAttribute('datetime'), new Date(held.saved_ms).toISOString());
+  assert.doesNotMatch(await page.locator('#review-content').textContent(), /Writer |[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i);
   assert.equal(await page.locator('#review-retry').isVisible(), true);
   assert.equal(await field.inputValue(), currentWords);
   await page.screenshot({ path: `${evidence}/other-tab-recovery.png` });
