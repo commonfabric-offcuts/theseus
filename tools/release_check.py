@@ -22,7 +22,9 @@ and its failed cases stay in the summary. docs/tools.md has the details.
 """
 
 import collections
+from contextlib import ExitStack
 import datetime
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -36,6 +38,8 @@ import time
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from aim_next import host_work  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 PYTHON = "/usr/bin/python3"
@@ -289,15 +293,17 @@ def native_counts(step, evidence, log=None):
     return counts, bool(results) and not failed and closed and not lines
 
 
-def run_step(name, argv, root, out, judge, tool, log_name=None, playwright=None):
+def run_step(name, argv, root, out, judge, tool, log_name=None, playwright=None, *,
+             test_env=None, pass_fds=()):
     log = out / ((log_name or name) + ".log")
-    env = dict(os.environ, PYTHONPYCACHEPREFIX=str(out / "pyc" / (log_name or name)))
+    env = dict(os.environ if test_env is None else test_env,
+               PYTHONPYCACHEPREFIX=str(out / "pyc" / (log_name or name)))
     if playwright is not None:
         env["AIM_PLAYWRIGHT_CORE"] = playwright
     started = now()
     with open(log, "wb") as handle:
         code = subprocess.run(argv, cwd=str(root), stdin=subprocess.DEVNULL, stdout=handle,
-                              stderr=subprocess.STDOUT, env=env).returncode
+                              stderr=subprocess.STDOUT, env=env, pass_fds=pass_fds).returncode
     counts, judged = judge(log.read_text(errors="replace"))
     result = {"name": name, "tool": tool, "argv": argv, "exit": code, "passed": code == 0 and judged,
               "counts": counts, "log": str(log), "started_at": started, "finished_at": now()}
@@ -672,6 +678,7 @@ def quarantined(steps):
     return [{"step": step["name"], "case": case} for step in steps for case in (step.get("quarantine") or {}).get("held") or []]
 
 
+@host_work.comparison()
 def check(root, out, chrome, python, node, playwright=None, repeats=1, only=None, base=None, report=None, live=None,
           quarantine_at=None, scoped=None, python_shard=None):
     """Run every step serially (or only those named) and write summary.json; returns the summary.
@@ -749,22 +756,30 @@ def check(root, out, chrome, python, node, playwright=None, repeats=1, only=None
             held_by["entries"] = len(entries)
     out.mkdir(parents=True, exist_ok=True)
     tools = tools_of(root, chrome, python, node)
-    base_dir = Path(tempfile.mkdtemp(prefix="theseus-release-base-")).resolve() if base else None
     reporter = Reporter(report[0], report[1], report[2], commit) if report else None
-    try:
+    with ExitStack() as resources:
+        try:
+            test_env, descriptors = resources.enter_context(host_work.test_environment())
+        except (OSError, ValueError) as error:
+            raise Refused("cannot prepare owned test temp space: %s" % error) from error
+        run = partial(run_step, test_env=test_env, pass_fds=descriptors)
+        base_dir = None
+        if base:
+            scratch = tempfile.TemporaryDirectory(prefix="theseus-release-base-", dir=test_env["TMPDIR"])
+            base_dir = Path(resources.enter_context(scratch)).resolve()
         if base_dir is not None:
             base_code(root, base_commit, base_dir)
         native = {"native-" + step.name: step for step in NATIVE_STEPS}
 
         def replay(code, evidence, number):
             evidence.mkdir(parents=True)
-            return run_step(WAKE_REPLAY, [python, "-I", "-B", str(root / REPLAY_TOOL), "run", "--file", str(root / REPLAY_FILE), "--out", str(evidence),
+            return run(WAKE_REPLAY, [python, "-I", "-B", str(root / REPLAY_TOOL), "run", "--file", str(root / REPLAY_FILE), "--out", str(evidence),
                                           "--code", str(code)], root, out, lambda text: replay_counts(evidence), REPLAY_TOOL,
                             log_name="%s-%s" % (WAKE_REPLAY, number))
 
         def one(name):
             if name == "python-units":
-                result = run_step(name, [python, str(REPO / "tools/unit_shards.py"), "--root", str(root)]
+                result = run(name, [python, str(REPO / "tools/unit_shards.py"), "--root", str(root)]
                                   + (["--shard", python_shard] if python_shard else []), root, out,
                                   lambda text: python_counts(text, allow_empty=bool(python_shard)), "unittest")
                 for line in Path(result['log']).read_text(errors='replace').splitlines():
@@ -778,10 +793,10 @@ def check(root, out, chrome, python, node, playwright=None, repeats=1, only=None
                     print(json.dumps({'python_shard': result.get('python_shard'), 'timing': result['timing']}), flush=True)
                 return result
             if name == "node-units":
-                return run_step(name, [node, "--test", "--test-reporter=tap"] + node_units(root), root, out, node_counts, "node --test")
+                return run(name, [node, "--test", "--test-reporter=tap"] + node_units(root), root, out, node_counts, "node --test")
             if name == DEPLOY_REFUSALS:
                 # The deploy's refusals (its DeployRefuses classes) and every test of the train it may take instead.
-                return run_step(name, [python, "-m", "unittest", "discover", "-s", "tests", "-p", "test_tools_*.py",
+                return run(name, [python, "-m", "unittest", "discover", "-s", "tests", "-p", "test_tools_*.py",
                                        "-k", "test_tools_deploy.DeployRefuses", "-k", "test_tools_train.", "-v"],
                                 root, out, python_counts, "unittest")
             if name == WAKE_REPLAY:
@@ -801,7 +816,7 @@ def check(root, out, chrome, python, node, playwright=None, repeats=1, only=None
             half = halves.get(name)
             if half is not None:
                 argv += ['', str(half)]
-            result = run_step(name, argv, root, out, lambda text: native_counts(step, evidence, text), step.harness,
+            result = run(name, argv, root, out, lambda text: native_counts(step, evidence, text), step.harness,
                               playwright=playwright if step.harness in PLAYWRIGHT_HARNESSES else None)
             if half is not None:
                 try:
@@ -832,9 +847,6 @@ def check(root, out, chrome, python, node, playwright=None, repeats=1, only=None
             steps.append(one(name))
         if reporter is not None:
             reporter.note(steps, None, out)
-    finally:
-        if base_dir is not None:
-            shutil.rmtree(str(base_dir))
     after, changes = tree(root)
     unchanged = after == commit and not changes
     summary = {"tool": TOOL, "commit": commit, "checkout": str(root), "chrome": chrome, "playwright": playwright, "tools": tools,
