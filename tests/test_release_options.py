@@ -19,7 +19,7 @@ class ReleaseOptions(unittest.TestCase):
         options = release_options([single, building], None, rows, 1000)
         self.assertEqual(options["single"], {
             "items": [{"number": 7, "title": "Fix 7"}],
-            "estimated_live_ms": 181000, "deploys_saved": 0, "blocker": None,
+            "estimated_live_ms": 181000, "deploys_saved": 0, "blocker": None, "sources": [],
         })
         self.assertEqual(options["group"]["blocker"], "companion_approval")
         self.assertEqual([item["number"] for item in options["group"]["items"]], [7, 8])

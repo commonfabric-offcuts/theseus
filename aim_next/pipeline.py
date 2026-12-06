@@ -37,8 +37,9 @@ from .message_edit import held_refusal, is_held, words as message_words, withhel
 from .removal import value as removal_value
 from .piece_freeze import PieceFreezes
 from .piece_landing_path import PieceLandingPaths, UNCHECKED_FORECAST, forecast_wait
-from .ordinary_landing import combined_offer, landing_live_base, offer_state
-from .release_options import release_options
+from .ordinary_landing import (combined_group_offer, combined_offer, group_offer, landing_live_base,
+                               offer_state, read_group_sources, tell_offer)
+from .release_options import read_plan, release_options, save_plan, source_snapshot
 from .judgment import SHA
 from .blocking import ASK_COLUMNS
 
@@ -1364,10 +1365,132 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         version = self._bump(db, workspace["id"], piece["id"])
         return {"piece_id": piece["id"], "pipeline_revision": version}, []
 
+    def _shown_release_options(self, db, workspace, work_pieces, release_piece, stage_rows, cache, record=None):
+        if not work_pieces and not release_piece and record is None:
+            record = read_plan(db, workspace["id"])
+            if not record["revision"]:
+                return None
+        record = record if record is not None else read_plan(db, workspace["id"])
+        sources = cache.get("release_plan_sources", {})
+        transfer = record.get("transfer")
+        release = (db.execute("SELECT commit_sha,items FROM releases WHERE number=?", (transfer["release"],)).fetchone()
+                   if transfer and not release_piece else None)
+        shipped = bool(release and release["commit_sha"] == transfer["merge_commit"]
+                       and _loads(release["items"], []) == record["selected"]["items"])
+        options = release_options(work_pieces, release_piece, stage_rows, _now_ms(), record=record,
+                                  sources=sources, live_base=landing_live_base(db, cache), shipped=shipped)
+        if options and not release_piece and options["selected"]:
+            offer = group_offer(self, db, workspace, record, sources, cache)
+            options["selected_offer"] = {key: value for key, value in offer.items() if key != "key"} if offer else None
+        return options
+
+    def _change_release_plan(self, db, actor, envelope):
+        target = envelope["target"]
+        if set(target) != {"workspace_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name one outcome for the release plan")
+        workspace = self._steerer(db, actor, target["workspace_id"])
+        pipeline = self._pipeline_on(db, workspace["id"])
+        if not pipeline["ships_in_releases"]:
+            raise Refusal("NOT_A_RELEASE_PIPELINE", "This pipeline does not ship in releases")
+        record = read_plan(db, workspace["id"])
+        self._check_revision(envelope, "release_plan_revision", record["revision"])
+        _, stages, _, _, pieces, _, cache = self._pipeline_context(db, actor, workspace)
+        if any(piece["kind"] == "release" for piece in pieces):
+            raise Refusal("RELEASE_OPEN", "Finish the current release before choosing another")
+        return workspace, stages, pieces, cache, record
+
+    def _save_release_plan(self, db, workspace, record):
+        record["revision"] += 1
+        save_plan(db, workspace["id"], record)
+        revision = self._bump(db, workspace["id"], "release_plan")
+        return {"release_plan": record, "pipeline_revision": revision}, []
+
+    def _command_pipeline_release_group_record(self, db, actor, envelope):
+        args = envelope["args"]
+        if set(args) != {"piece_ids", "base_commit", "candidate_commit", "comparison_sha256", "fallback_at_ms"}:
+            raise Refusal("INVALID_ARGUMENT", "Record the ordered pieces, exact group comparison, and fallback time")
+        ids = args["piece_ids"]
+        if (not isinstance(ids, list) or len(ids) != 2 or any(not isinstance(key, str) for key in ids)
+                or ids[0] == ids[1] or any(not isinstance(args[key], str) or not SHA.fullmatch(args[key])
+                                         for key in ("base_commit", "candidate_commit"))
+                or args["base_commit"] == args["candidate_commit"]
+                or not isinstance(args["comparison_sha256"], str)
+                or re.fullmatch("[0-9a-f]{64}", args["comparison_sha256"]) is None
+                or type(args["fallback_at_ms"]) is not int):
+            raise Refusal("INVALID_ARGUMENT", "A group comparison names two distinct pieces, full commits and a comparison digest")
+        workspace, _, pieces, cache, record = self._change_release_plan(db, actor, envelope)
+        live_base = landing_live_base(db, cache)
+        sources = cache.get("release_plan_sources", {})
+        options = self._shown_release_options(db, workspace, pieces, None, [], cache, record) or {}
+        first = (options.get("single") or {}).get("sources", ())
+        if (args["base_commit"] != live_base or not first or first[0]["piece_id"] != ids[0]
+                or any(key not in sources for key in ids)):
+            raise Refusal("RELEASE_PLAN_STALE", "The group must start with the first ready fix and keep current evidence for both pieces")
+        selected = [sources[key] for key in ids]
+        now_ms = _now_ms()
+        if not now_ms < args["fallback_at_ms"] <= min(source["comparison_expires_ms"] for source in selected):
+            raise Refusal("INVALID_ARGUMENT", "The fallback must be in the future and within both source comparisons")
+        record["group"] = dict(args, sources=selected, by=actor, at_ms=now_ms,
+                               operation_id=envelope["operation_id"])
+        return self._save_release_plan(db, workspace, record)
+
+    def _command_pipeline_release_plan_choose(self, db, actor, envelope):
+        args = envelope["args"]
+        if set(args) != {"option", "token"} or args["option"] not in ("single", "group") or not isinstance(args["token"], str):
+            raise Refusal("INVALID_ARGUMENT", "Choose the single or group option as it appears on the board")
+        workspace, stages, pieces, cache, record = self._change_release_plan(db, actor, envelope)
+        stage_rows = [{"release": self._typical(db, workspace["id"], stage, None, 1, cache)}
+                      for stage in stages if stage["scope"] == "release"]
+        options = self._shown_release_options(db, workspace, pieces, None, stage_rows, cache, record) or {}
+        option = options.get(args["option"]) or {}
+        if option.get("token") != args["token"]:
+            raise Refusal("RELEASE_PLAN_STALE", "That release option is no longer ready")
+        record.pop("transfer", None)
+        record["selected"] = {"option": args["option"], "by": actor, "at_ms": _now_ms(),
+                              "operation_id": envelope["operation_id"], "base_commit": landing_live_base(db, cache),
+                              "items": [item["number"] for item in option["items"]], "sources": option["sources"],
+                              "estimated_live_ms": option["estimated_live_ms"],
+                              "group": option.get("evidence")}
+        return self._save_release_plan(db, workspace, record)
+
+    def _command_pipeline_release_group_offer(self, db, actor, envelope):
+        args = envelope["args"]
+        if set(args) != {"topic_id", "argv"}:
+            raise Refusal("INVALID_ARGUMENT", "Name the group’s topic and detached landing command")
+        workspace, _, _, cache, record = self._change_release_plan(db, actor, envelope)
+        offer = group_offer(self, db, workspace, record, cache.get("release_plan_sources", {}), cache)
+        if not offer:
+            raise Refusal("RELEASE_PLAN_STALE", "The chosen group no longer has current evidence")
+        topic = self._topic(db, actor, args["topic_id"])
+        if topic["workspace_id"] != workspace["id"]:
+            raise Refusal("TOPIC_OUTSIDE_OUTCOME", "The group’s topic belongs to this outcome")
+        return tell_offer(self, db, actor, topic, offer, args["argv"])
+
+    def _ordinary_group_transfer(self, db, actor, workspace, piece_ids, commit, receipt):
+        if (not isinstance(receipt, dict)
+                or set(receipt) != {"offer_message_id", "parents", "merge_commit", "plan_revision"}
+                or type(receipt["plan_revision"]) is not int or not isinstance(commit, str)
+                or SHA.fullmatch(commit) is None or receipt["merge_commit"] != commit):
+            raise Refusal("ORDINARY_GROUP_MERGE", "Name the verified merge and its exact group plan revision")
+        record = read_plan(db, workspace["id"])
+        choice = record["selected"]
+        group = record["group"]
+        if (record["revision"] != receipt["plan_revision"] or not choice or choice["option"] != "group"
+                or not group or choice["group"] != group or group["piece_ids"] != piece_ids):
+            raise Refusal("RELEASE_PLAN_STALE", "The chosen group has changed")
+        cache = {}
+        sources = read_group_sources(self, db, workspace, group["sources"], cache)
+        offer = group_offer(self, db, workspace, record, sources, cache)
+        if (not offer or not offer["message_id"] or offer["recipient"] != actor
+                or receipt["offer_message_id"] != offer["message_id"]
+                or receipt["parents"] != [offer["base"], offer["head"]]):
+            raise Refusal("RELEASE_PLAN_STALE", "The supplied merge no longer carries the chosen group offer")
+        return {**offer, "sources": group["sources"], "merge_commit": commit}
+
     def _command_pipeline_combine(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"workspace_id"} or set(args) - {"release_number", "commit_sha", "piece_ids", "topic_id",
-                                                         "ask_message_id", "ordinary_merge"}:
+                                                         "ask_message_id", "ordinary_merge", "ordinary_group"}:
             raise Refusal("INVALID_ARGUMENT", "Combining names the release, its pieces and its topic")
         workspace = self._workspace(db, actor, target["workspace_id"])
         pipeline = self._pipeline_on(db, workspace["id"])
@@ -1415,6 +1538,12 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                 or not isinstance(paired_merge["merge_commit"], str) or SHA.fullmatch(paired_merge["merge_commit"]) is None
                 or paired_merge["merge_commit"] != args.get("commit_sha")):
             raise Refusal("ORDINARY_PAIR_MERGE", "An ordinary merge receipt names one exact two-item piece and its verified merge")
+        ordinary_group = None
+        if "ordinary_group" in args:
+            if paired_merge is not None or len(selected) != 2 or any(judged) or any(len(members) != 1 for _, _, members, _ in selected):
+                raise Refusal("ORDINARY_GROUP_MERGE", "An ordinary group transfers two independent ordinary pieces")
+            ordinary_group = self._ordinary_group_transfer(db, actor, workspace, piece_ids, args.get("commit_sha"),
+                                                          args["ordinary_group"])
         train_sources = None
         if multiple and any(judged):
             if not all(judged):
@@ -1445,6 +1574,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             numbers += members
         self._enter(db, actor, {"id": release_id, "workspace_id": workspace["id"]}, first, 1, None, ms, args.get("ask_message_id"))
         payload = {"release": release_id, "pieces": list(dict.fromkeys(piece_ids)), "numbers": numbers}
+        if ordinary_group:
+            payload["ordinary_group"] = ordinary_group
         if train_sources is not None:
             # A combine is a durable candidate plan. Git membership and the
             # authenticated run are checked by admission outside this transaction.
@@ -1469,6 +1600,17 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                     payload["ordinary_offer"]["items"] = offer["items"]
                 if paired_merge is not None:
                     payload["ordinary_offer"]["merge_commit"] = paired_merge["merge_commit"]
+        if ordinary_group or payload.get("ordinary_offer"):
+            record = read_plan(db, workspace["id"])
+            choice = record["selected"]
+            ordinary = payload.get("ordinary_offer") or {}
+            if ordinary_group or (
+                    choice and choice["option"] == "single" and numbers == choice["items"]
+                    and choice["sources"][0]["piece_id"] == ordinary["source"]
+                    and choice["sources"][0]["carry"] == ordinary["head"]
+                    and choice["sources"][0]["observation"] == ordinary["observation"]):
+                record["transfer"] = {"piece_id": release_id, "release": release, "merge_commit": args.get("commit_sha")}
+                save_plan(db, workspace["id"], record)
         self._fact(db, workspace["id"], "combine", ms, actor, payload)
         self._settle(db, workspace["id"])
         version = self._bump(db, workspace["id"], release_id)
@@ -1590,6 +1732,9 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         if piece["kind"] == "piece":
             reading = view["landing_path"] = self._shown_landing_path(db, piece, view["freeze"], view["approval"], cache)
             offer = offer_state(self, db, workspace, piece, view["freeze"], reading, members, current, cache)
+            snapshot = source_snapshot(piece, members, view["freeze"], reading, current, offer)
+            if snapshot:
+                cache.setdefault("release_plan_sources", {})[piece["id"]] = snapshot
             if offer and (offer["status"] == "held" or offer["message_id"]):
                 view["landing_offer"] = {key: value for key, value in offer.items() if key != "key"}
             elif offer:
@@ -1603,7 +1748,10 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             view["train_sources"] = planned["sources"] if isinstance(planned, dict) else None
             view["train_candidate"] = planned.get("candidate_commit") if isinstance(planned, dict) else None
             if current:
-                offer = combined_offer(self, db, workspace, piece, members, payload.get("ordinary_offer"), cache)
+                if "ordinary_group" in payload:
+                    offer = combined_group_offer(self, db, workspace, piece, members, payload["ordinary_group"], cache)
+                else:
+                    offer = combined_offer(self, db, workspace, piece, members, payload.get("ordinary_offer"), cache)
                 if offer:
                     view["landing_offer"] = {key: value for key, value in offer.items() if key != "key"}
         topic = db.execute("SELECT id,substr(CAST(title AS BLOB),1,257) AS title_prefix,state FROM topics WHERE id=?", (piece["topic_id"],)).fetchone()
@@ -1873,7 +2021,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                       "next_release": ({"release": release_piece["release_number"], "piece_id": release_piece["id"],
                                         "stage": release_piece["stage"], "items": release_piece["items"]} if release_piece else None),
                       "approved_waiting": approved,
-                      "release_options": release_options(work_pieces, release_piece, stage_rows, _now_ms())
+                      "release_options": self._shown_release_options(db, workspace, work_pieces, release_piece,
+                                                                      stage_rows, cache)
                       if pipeline["ships_in_releases"] else None,
                       "building": {"items": [number for piece in work_pieces for number in piece["items"]], "pieces": len(work_pieces)},
                       "done": db.execute("SELECT count(DISTINCT m.number) FROM pipeline_piece_members m JOIN pipeline_stage_entries e "

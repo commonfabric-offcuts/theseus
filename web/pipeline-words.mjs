@@ -305,19 +305,39 @@ export function factBoxes(answer, now) {
 }
 
 export function releaseOptionWords(options, now) {
-  if (!options?.single) return [];
-  const entries = [['Ship the ready fix now', options.single]];
-  if (options.group) entries.push(['Ship the proposed group', options.group]);
-  return entries.map(([heading, option]) => ({
-    heading,
+  const entries = [];
+  if (options?.single) entries.push(['single', 'Ship the ready fix now', options.single]);
+  if (options?.group) entries.push(['group', 'Ship the proposed group', options.group]);
+  return entries.map(([kind, heading, option]) => ({
+    kind, heading, token: option.token,
     items: option.items,
     estimate: option.estimated_live_ms == null ? 'Live estimate unavailable' : `Estimated live ${shownTime(option.estimated_live_ms, now)}`,
     savings: option.deploys_saved === 1 ? '1 fewer deploy if grouped' : '',
     blocker: {
       companion_approval: 'Waiting for the other item’s approval.',
       combined_evidence: 'Waiting for checks on the combined change.',
+      fallback_time_too_soon: 'The estimated live time is later than the group’s fallback.',
     }[option.blocker],
+    fallback: option.evidence ? `Fall back at ${shownTime(option.evidence.fallback_at_ms, now)}` : '',
   }));
+}
+
+export function releaseChoiceWords(choice, reader) {
+  if (!choice) return '';
+  const kind = choice.option === 'group' ? 'the proposed group' : 'the ready fix';
+  const who = choice.by === reader ? 'You' : sentenceName(choice.by);
+  const status = {
+    ready: 'Ready for landing.',
+    predecessor_changed: 'Dev advanced. Recheck against the live release.',
+    source_changed: 'A source approval or its evidence changed.',
+    group_changed: 'The checked group changed.',
+    fallback_time_passed: 'The fallback time passed.',
+    fallback_time_too_soon: 'The current live estimate is past the fallback.',
+    release_in_progress: 'Landing is in progress.',
+    shipped: 'Shipped.',
+    landing_slot_taken: 'Another release is in progress.',
+  }[choice.status];
+  return `${who} chose ${kind} for ${listWords(choice.items)}. ${status ?? ''}`.trim();
 }
 
 // A piece's topic line: "Topic: Building 37, 35 and 34 · built together as one large piece · Activity seen 7:16 AM".

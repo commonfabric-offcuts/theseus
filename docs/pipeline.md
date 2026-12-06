@@ -647,6 +647,34 @@ when enough observations exist, and what still needs to be checked. A
 forecast of a group is descriptive until it has evidence for the combined
 candidate. Showing it does not hold the ready fix.
 
+An ordinary release plan keeps one checked group and the most recent choice
+for the outcome. `pipeline.release_group_record` takes `{workspace_id}`,
+the two ordered `piece_ids`, the full `base_commit` and `candidate_commit`,
+the `comparison_sha256` of the combined passing comparison, and
+`fallback_at_ms`. The landing machine records this after checking the
+exact combined candidate. The coordinator (or owner) supplies the last
+`release_plan_revision` and Core captures both current ordinary offers,
+their freezes, Audit message revisions, and approved stage entries.
+The fallback time must be in the future and within both source comparisons'
+validity windows.
+
+`pipeline.release_plan_choose` takes the same target and revision, with
+`option` (`single` or `group`) and the option's `token` from
+`facts.release_options`. Core refuses a changed option and keeps the
+choosing actor, operation, live predecessor, exact sources, and estimated
+live time. The Now response returns the recorded choice with its current
+status. A changed predecessor, approval or missed fallback makes the
+saved group unavailable while leaving any current single option available.
+Both commands use the existing pipeline read model and operation retry.
+
+The Build recipient can record the detached group command with
+`pipeline.release_group_offer` on the chosen plan revision. Its folder names
+both items in order. Combine transfers the offer and both approved pieces
+together when `ordinary_group` gives the plan revision, offer message, and
+verified merge with the chosen base and candidate as parents. Checks and
+recovery revalidate the two source entries, freezes, Audit verdicts and
+comparison evidence against that same transferred plan.
+
 A source is `{message_id}`, `{message_seq}` (a message by its number,
 as people say it), `{memory_item_id}` or `{note}`; never an agent's whisper
 (`WHISPER_STAYS_PRIVATE`). A person's whisper may be one, named by either of

@@ -11,6 +11,7 @@ from .contract import Refusal, _json
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
 from .message_edit import current_words
+from .release_options import group_status, read_plan, source_snapshot
 
 
 VERDICT = re.compile(
@@ -172,15 +173,81 @@ def combined_offer(store, db, workspace, release, members, link, cache):
     return dict(offer, source_piece_id=source["id"])
 
 
+def group_offer(store, db, workspace, record, sources, cache):
+    choice = record["selected"]
+    group = record["group"]
+    if (not choice or choice["option"] != "group" or choice["group"] != group
+            or group_status(group, sources, landing_live_base(db, cache), _now_ms()) != "ready"):
+        return None
+    recipient = _build_actor(db, workspace)
+    if not recipient:
+        return None
+    key = OFFER_KEY + hashlib.sha256(_json([workspace["id"], record["revision"], choice]).encode()).hexdigest()
+    sent = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+    return {"status": "ready", "key": key, "item": choice["items"][0], "items": choice["items"],
+            "source_piece_ids": group["piece_ids"], "head": group["candidate_commit"], "base": group["base_commit"],
+            "recipient": recipient, "message_id": sent[0] if sent else None, "plan_revision": record["revision"]}
+
+
+def read_group_sources(store, db, workspace, snapshots, cache, *, transferred=False):
+    from .piece_landing_path import _reading, _shown
+
+    sources = {}
+    for snapshot in snapshots:
+        piece_id = snapshot["piece_id"]
+        piece = db.execute("SELECT * FROM pipeline_pieces WHERE id=? AND workspace_id=? AND kind='piece'",
+                           (piece_id, workspace["id"])).fetchone()
+        entry = db.execute("SELECT * FROM pipeline_stage_entries WHERE seq=? AND piece_id=? AND workspace_id=?",
+                           (snapshot["entry"], piece_id, workspace["id"])).fetchone()
+        if piece is None or entry is None:
+            continue
+        observation = store._landing_path_observation(db, piece)
+        if transferred:
+            if (piece["version"] != snapshot["observation"]["piece_revision"] + 1
+                    or entry["left_outcome"] != "combined"):
+                continue
+            observation["piece_revision"] -= 1
+            members = [snapshot["number"]]
+        else:
+            if entry["left_ms"] is not None:
+                continue
+            members = store._members(db, piece_id)
+        if observation != snapshot["observation"]:
+            continue
+        freeze = store._piece_freeze(db, piece_id)
+        reading = _shown(_reading(db, piece_id), observation)
+        offer = offer_state(store, db, workspace, piece, freeze, reading, members, entry, cache)
+        current = source_snapshot(piece, members, freeze, reading, entry, offer)
+        if current is not None:
+            sources[piece_id] = current
+    return sources
+
+
+def combined_group_offer(store, db, workspace, release, members, transfer, cache):
+    if members != transfer["items"] or release["commit_sha"] != transfer["merge_commit"]:
+        return None
+    record = read_plan(db, workspace["id"])
+    if record["revision"] != transfer["plan_revision"]:
+        return None
+    sources = read_group_sources(store, db, workspace, transfer["sources"], cache, transferred=True)
+    offer = group_offer(store, db, workspace, record, sources, cache)
+    if not offer or offer["key"] != transfer["key"] or offer["message_id"] != transfer["message_id"]:
+        return None
+    if store._held(db, workspace["id"], "release", store._next_release(db)):
+        return {"status": "held", "reason": "a holding Ask"}
+    return dict(offer, merge_commit=transfer["merge_commit"])
+
+
 def tell_offer(store, db, actor, topic, offer, argv):
     if actor != offer["recipient"]:
         raise Refusal("FORBIDDEN", "The Build recipient records the command for this landing offer")
+    folder = "-".join(str(item) for item in offer["items"]) if "source_piece_ids" in offer else str(offer["item"])
     if (not isinstance(argv, list) or len(argv) != 4
             or any(not isinstance(word, str) or any(char in word for char in "\r\n\0`") for word in argv)
             or argv[:2] != ["/usr/bin/python3", "-I"]
             or not all(PurePosixPath(word).is_absolute() and ".." not in PurePosixPath(word).parts for word in argv[2:])
             or PurePosixPath(argv[2]).parts[-3:] != ("tools", "landing", "land_detached.py")
-            or PurePosixPath(argv[3]).name != f"{offer['item']}-land"):
+            or PurePosixPath(argv[3]).name != f"{folder}-land"):
         raise Refusal("INVALID_ARGUMENT", "Use the detached landing command for this item")
     if offer["message_id"]:
         return {"message_id": offer["message_id"], "changed": False}, []
