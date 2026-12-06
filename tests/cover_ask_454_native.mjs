@@ -275,6 +275,23 @@ try {
         await chooserField.fill('');
         await savedAsk(chooser, second.id, '');
         await check.click();
+        await dialog.getByText(otherWords, { exact: true }).waitFor();
+        const newOwner = await context.newPage();
+        await newOwner.goto(baseURL);
+        await newOwner.locator('.cover-ask-field').first().waitFor();
+        await newOwner.evaluate(() => releaseCoverHold());
+        await newOwner.waitForFunction(([id, expected]) =>
+          document.querySelector(`.reply-stack[data-stack="${id}"] .cover-ask-field`).value === expected, [second.id, otherWords]);
+        await dialog.getByRole('button', { name: 'Recover this version' }).click();
+        await dialog.locator('#review-status').filter({ hasText: 'recovery version changed' }).waitFor();
+        await savedAsk(chooser, second.id, '');
+        await newOwner.close();
+        await chooser.reload();
+        await secondCover.waitFor();
+        await chooser.evaluate(() => releaseCoverHold());
+        await check.waitFor();
+        assert.equal(await chooserField.inputValue(), '', 'a stale recovery keeps the deliberate clear through reload');
+        await check.click();
         await dialog.getByRole('button', { name: 'Recover this version' }).click();
         await dialog.waitFor({ state: 'hidden' });
         assert.equal(await chooserField.inputValue(), otherWords);

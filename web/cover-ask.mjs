@@ -122,7 +122,7 @@ export class CoverAsks {
   }
 
   mayReplace(entry) {
-    return !entry.writing && !entry.saving && !entry.busy && this.available(entry.topicId);
+    return !entry.writing && !entry.saving && !entry.saveFailed && !entry.busy && this.available(entry.topicId);
   }
 
   canRecover(entry) {
@@ -143,15 +143,7 @@ export class CoverAsks {
     this.paint(entry);
     const owns = () => current() && this.mayReplace(entry);
     try {
-      // An empty saved draft records a deliberate clear. Replace it only
-      // when the reader selects an earlier copy and this exact clear still holds.
-      const stamp = entry.stamp;
-      if (stamp) {
-        if (!await this.journal.removeExact(entry.key, stamp, () => owns() && entry.stamp === stamp))
-          throw Error('The current writing changed. Review it before recovering.');
-        entry.stamp = null;
-      }
-      const row = await this.journal.adopt(entry.key, candidate, owns);
+      const row = await this.journal.adopt(entry.key, candidate, owns, { replaceEmpty: entry.stamp ?? null });
       this.take(entry, row);
     } finally {
       entry.adopting = false;
