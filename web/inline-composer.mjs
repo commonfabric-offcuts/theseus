@@ -577,13 +577,15 @@ export class InlineComposer {
     this.$('save-state').textContent = 'Writing is disabled until this composer can load.';
     this.$('retry').textContent = 'Retry composer'; this.$('retry').hidden = false;
   }
-  appendQuote(quote, p) {
+  appendQuote(quote, p, chartContext) {
     const editor = this.editor;
     if (!this.cardReply || this.presentation !== p || !this.admits(p, editor) || this.state().readOnly) return false;
     const body = editor.draft.body;
     const gap = !body || body.endsWith('\n\n') ? '' : body.endsWith('\n') ? '\n' : '\n\n';
     const block = quote.excerpt.split('\n').map(line => '> ' + line).join('\n');
-    const next = `${body}${gap}${block}\n\n`;
+    // A chart's rendered time accompanies the exact, revisioned quotation.
+    const context = chartContext ? chartContext + '\n\n' : '';
+    const next = `${body}${gap}${block}\n\n${context}`;
     editor.edit({ body: next, quotes: [...editor.draft.quotes, quote],
       caret: { start: next.length, end: next.length, direction: 'none' } });
     this.callbacks.edit(editor, p);

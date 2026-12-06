@@ -303,7 +303,7 @@ function paintSavedPassage(doc, readout, span, expected) {
     ` · about ${clock.format(expected)}`, literalTextAt(doc, span.text.slice(at), span.start + at));
 }
 
-function trackMark(doc, chart, readout, { passages, button, times, time, forecast }) {
+function trackMark(doc, chart, readout, { passages, button, times, quoteTimes, time, forecast }) {
   const mark = node => node?.closest?.('[data-release], [data-projected]');
   let hovered = null, focused = null, chosen = null, shown = null;
   for (const point of chart.querySelectorAll('[data-release], [data-projected]')) {
@@ -311,7 +311,9 @@ function trackMark(doc, chart, readout, { passages, button, times, time, forecas
     if (times.has(release)) point.setAttribute('aria-description', times.get(release));
     const projected = point.getAttribute('data-projected');
     const span = passages.get(release ?? `projected:${projected}`);
-    if (button && span) quoteSpans.set(point, { span, readout });
+    if (!button || !span) continue;
+    const context = release === null ? forecast?.quoteTimes[projected] : quoteTimes.get(release);
+    quoteSpans.set(point, { span, readout, context });
   }
   const show = () => {
     const active = hovered ?? focused ?? chosen;
@@ -824,14 +826,21 @@ export function releaseChart(source, doc, offset = null) {
     }
   }
   const labels = rows.map((row, index) => passages.get(String(row.release))?.text ?? releaseLabel(row, rounds?.[index]));
+  const zone = data.day?.time_zone ?? range?.time_zone;
+  const quoteClock = dayLabels(zone);
+  const stampedTime = stamp => `${quoteClock.clock.format(stamp)} ${quoteClock.weekday.format(stamp)}${quoteClock.zoneSuffix(stamp)}`;
+  const quoteTimes = new Map(rows.map(row => [String(row.release), `Live ${stampedTime(row.deployed_ms)}`]));
   const times = new Map(rows.filter(row => passages.has(String(row.release))).map(row => [
     String(row.release),
-    `Live ${liveTime.format(row.deployed_ms)}` + (row.prediction_ms === undefined ? '' : ` · Predicted ~${clock.format(row.prediction_ms)}`),
+    (zone ? quoteTimes.get(String(row.release)) : `Live ${liveTime.format(row.deployed_ms)}`) + (row.prediction_ms === undefined ? '' : ` · Predicted ~${clock.format(row.prediction_ms)}`),
   ]));
   let forecast = null;
   if (data.projected?.length) {
     const times = projectTimes(data.projected, data.releases.at(-1).deployed_ms, data.projected_at_ms, data.version);
-    forecast = { rows: data.projected, times, snapshotTime: data.projected_at_ms,
+    const created = `(forecast at ${stampedTime(data.projected_at_ms)})`;
+    const quoteTimes = data.projected.map((row, index) => row.waiting_for ? created :
+      `About ${stampedTime(times[index])} ${created}`);
+    forecast = { rows: data.projected, times, snapshotTime: data.projected_at_ms, quoteTimes,
       labels: data.projected.map((row, index) => projectedLabel(row, times[index])) };
     const summary = doc.createElement('span');
     summary.className = 'release-chart-projection-summary';
@@ -882,7 +891,7 @@ export function releaseChart(source, doc, offset = null) {
       button.hidden = true;
       readoutArea.append(button);
     }
-    trackMark(doc, chart, readout, { passages, button, times, time, forecast });
+    trackMark(doc, chart, readout, { passages, button, times, quoteTimes, time, forecast });
     card.append(heading, plotBox.frame);
     if (rolling) card.append(gapLegend(doc, forecast, rows.some(row => row.prediction_ms !== undefined)));
     if (rolling && rows.some(row => row.schema_step !== undefined)) card.append(schemaLegend(doc));

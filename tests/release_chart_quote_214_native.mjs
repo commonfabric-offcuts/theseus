@@ -199,7 +199,13 @@ try {
       };
 
       const sendQuote = async (excerpt, label) => {
-        const opening = '> ' + excerpt + '\n\n';
+        const stamp = excerpt === passage ? 1800000000000 : excerpt === previousPassage ? 1799999145000 : null;
+        const live = stamp === null ? '' : await page.evaluate(stamp => {
+          const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(stamp);
+          const day = new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(stamp);
+          return `Live ${time} ${day}\n\n`;
+        }, stamp);
+        const opening = '> ' + excerpt + '\n\n' + live;
         await field.waitFor();
         assert.equal(await field.inputValue(), opening);
         assert.equal(await general.count(), 0);
@@ -272,6 +278,19 @@ try {
           await page.keyboard.press('Enter');
           await sendQuote(passage, `Plot ${index + 1} quoted the hovered release over the focused release.`);
         }
+
+        await point(gap, 190).focus();
+        await point(lead).hover();
+        assert.equal(await point(gap, 190).evaluate(node => node === document.activeElement), true);
+        await page.keyboard.press('Enter');
+        await sendQuote(passage, 'Return quoted the hovered plot over the other focused plot.');
+
+        const summary = cover.locator('.cover-structured-section > summary').first();
+        await summary.focus();
+        await point(lead).hover();
+        assert.equal(await summary.evaluate(node => node === document.activeElement), true);
+        await page.keyboard.press('Enter');
+        await sendQuote(passage, 'Return quoted the hovered plot while the cover heading kept focus.');
 
         await page.mouse.move(2, 2);
         await point(gap, 190).focus();

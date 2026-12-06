@@ -96,7 +96,7 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     return null;
   };
   const uncovered = () => activeHost() === host;
-  const choose = (words, excerpt, fromReturn = false) => {
+  const choose = (words, excerpt, fromReturn = false, chartContext) => {
     const surface = activeHost(), source = coverQuoteSource(words), body = drawnText(words);
     if (!source || !surface?.contains(words) || !available(source, surface) || typeof body !== 'string' ||
         body.slice(excerpt.start, excerpt.end) !== excerpt.text ||
@@ -105,17 +105,16 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     const start = Array.from(body.slice(0, excerpt.start)).length;
     const end = start + Array.from(excerpt.text).length;
     doc.getSelection()?.removeAllRanges();
-    return quote({ source, start, end, excerpt: excerpt.text, section: excerpt.section }, { fromReader: surface === readerHost, fromReturn });
+    return quote({ source, start, end, excerpt: excerpt.text, section: excerpt.section }, { fromReader: surface === readerHost, fromReturn, chartContext });
   };
   const quoteChart = (target, fromReturn = false) => {
     const chart = releaseChartQuoteSpan(target), words = entryOf(target);
     const source = words && coverQuoteSource(words);
     const surface = activeHost();
     if (!chart || !source || !surface?.contains(words) || !available(source, surface)) return false;
-    choose(words, { ...chart.span, section: fieldNames.stands }, fromReturn);
+    choose(words, { ...chart.span, section: fieldNames.stands }, fromReturn, chart.context);
     return true;
   };
-  const quoteChartReadout = stop => quoteChart(stop?.closest('.chart-card')?.querySelector('.chart-readout'), true);
   const chartClick = event => {
     const button = element(event.target)?.closest('.release-chart-quote');
     if (button && quoteChart(button)) event.stopPropagation();
@@ -243,24 +242,28 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     if ((!returning && !copying) || event.defaultPrevented || event.isComposing || event.repeat) return;
     const surface = activeHost(), target = element(event.target);
     if (!surface || !available(undefined, surface)) return;
-    if (returning && quoteChartReadout(target?.closest('.release-chart-stop'))) {
-      event.preventDefault(); event.stopImmediatePropagation(); return;
-    }
+    const selection = doc.getSelection();
     const control = target?.closest(RETURN_CONTROL);
+    if (returning && selection?.isCollapsed !== false) {
+      const pointed = pointerLight(doc) ? surface.querySelector('.release-chart-stop:hover') : null;
+      // A cover control can keep focus when the reader points at a bar in
+      // that cover. A writing control or a control elsewhere keeps Return.
+      const cover = pointed?.closest('.dossier-cover');
+      const keepsReturn = control && (!cover?.contains(control) ||
+        control.matches('input,textarea,select,[contenteditable]'));
+      const focused = target?.closest('.release-chart-stop');
+      if ((!keepsReturn && quoteChart(pointed, true)) || quoteChart(focused, true)) {
+        event.preventDefault(); event.stopImmediatePropagation(); return;
+      }
+    }
     if (control && (!returning || !yieldsToPassage(lit?.target, control))) return;
-    const selection = doc.getSelection(), words = entryOf(selection?.anchorNode);
+    const words = entryOf(selection?.anchorNode);
     const field = returning && words && surface.contains(words) && coverQuoteSource(words);
     const picked = field && selected(words, doc);
     const source = lit && coverQuoteSource(lit.words);
     const hover = lit && selection?.isCollapsed !== false && pointerLight(doc) && source?.revision === lit.excerpt.revision &&
       available(source, surface) && surface.contains(lit.words) && lit.range.getClientRects().length ? lit : null;
     if (control && !hover) return;
-    // The plot already indicates the pointed release. Return can use its
-    // stored passage even when a browser cannot paint a text highlight.
-    if (returning && !field && !hover && selection?.isCollapsed !== false && pointerLight(doc) &&
-        surface.querySelector('.dev-release-charts') && quoteChartReadout(surface.querySelector('.release-chart-stop:hover'))) {
-      event.preventDefault(); event.stopImmediatePropagation(); return;
-    }
     if (!field && !hover) return;
     event.preventDefault(); event.stopImmediatePropagation();
     if (picked) choose(words, picked, true);
