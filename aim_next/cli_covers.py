@@ -42,6 +42,14 @@ def register(verb):
     birth.add_argument("--stands")
     birth.add_argument("--operation")
 
+    day_cover = verb("day-cover")
+    day_cover.add_argument("outcome")
+    choice = day_cover.add_mutually_exclusive_group()
+    choice.add_argument("message", nargs="?")
+    choice.add_argument("--clear", action="store_true")
+    day_cover.add_argument("--expected", type=int)
+    day_cover.add_argument("--operation")
+
     cover = verb("cover")
     cover.add_argument("message")
     cover.add_argument("--expected", type=int)
@@ -227,6 +235,21 @@ class CoverVerbs:
         elif options.no_payload:
             args["payload"] = None
         return args
+
+    def do_day_cover(self):
+        options = self.options
+        target = {"workspace_id": options.outcome}
+        writing = options.clear or options.message is not None
+        if not writing and (options.expected is not None or options.operation):
+            self.refuse("INVALID_ARGUMENT", "Use a message or --clear to change the day cover")
+        if not writing or options.expected is None:
+            selection = self.view("pipeline_day_cover", target)
+        if writing:
+            expected = options.expected if options.expected is not None else selection["revision"]
+            selection = self.command("pipeline.day_cover_set", target, {"message_id": options.message},
+                                     {"day_cover_revision": expected}, operation=self.operation_of())
+        root = selection["message_id"] or "no visible day dossier"
+        self.out.plain(f"{root} (revision {selection['revision']})")
 
     def do_cover(self):
         args = self.cover_args()

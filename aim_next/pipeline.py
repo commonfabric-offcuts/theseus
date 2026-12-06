@@ -35,6 +35,7 @@ from .standing_conversation import partial
 from .whispers import actor_kind, private_source_refused
 from .message_edit import held_refusal, is_held, words as message_words, withheld
 from .removal import value as removal_value
+from .day_cover import DayCover
 from .piece_freeze import PieceFreezes
 from .piece_landing_path import PieceLandingPaths, UNCHECKED_FORECAST, forecast_wait
 from .ordinary_landing import (combined_group_offer, combined_offer, group_offer, landing_live_base,
@@ -276,7 +277,7 @@ def chart_ask_matches_item(db, workspace_id, message_id, number, release_by_work
         (piece_id, number)).fetchone() is not None
 
 
-class Pipeline(PieceFreezes, PieceLandingPaths):
+class Pipeline(DayCover, PieceFreezes, PieceLandingPaths):
     """Store mixin: pipeline commands (4.1), the `pipeline`, `pipeline_item` and `pipeline_row` views (5.1)."""
 
     # ---- reading the records -------------------------------------------------
