@@ -559,8 +559,11 @@ function dayLabels(timeZone) {
   const date = formatter({ year: 'numeric', month: 'numeric', day: 'numeric' });
   const grid = formatter({ hour: 'numeric' });
   const hours = formatter({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const viewerZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = clock.resolvedOptions().timeZone === viewerZone ? null : formatter({ timeZoneName: 'short' });
   return {
     clock, weekday, grid, hours,
+    zoneSuffix: stamp => zone ? ' ' + zone.formatToParts(stamp).find(part => part.type === 'timeZoneName').value : '',
     time: (stamp, reference) => date.format(stamp) === date.format(reference) ?
       clock.format(stamp) : `${clock.format(stamp)} ${weekday.format(stamp)}`,
   };
@@ -708,7 +711,7 @@ function dayCard(doc, day) {
   head.className = 'release-day-head';
   head.append(
     text('h3', 'release-day-heading', `Next · ${day.items_left} ${day.items_left === 1 ? 'item' : 'items'}`),
-    text('span', 'release-day-snapshot', `At ${labels.clock.format(day.at_ms)} ${labels.weekday.format(day.at_ms)}`),
+    text('span', 'release-day-snapshot', `At ${labels.clock.format(day.at_ms)} ${labels.weekday.format(day.at_ms)}${labels.zoneSuffix(day.at_ms)}`),
   );
   const finish = doc.createElement('p');
   finish.className = 'release-day-finish';
