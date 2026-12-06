@@ -528,12 +528,15 @@ retains the selection through a runner restart or a fresh installation
 against the same instance.
 
 After recording a deployment, the landing kit asks Core to update the
-registered cover’s release status and its How section’s Now and Next rows.
-The rows follow Core’s order for active work and the first startable item.
-A replay of that deployment leaves the cover as it is. The landing caller
-receives the result of the refresh without needing access to the dossier.
-An explicitly configured chart refresh also updates its chart fence. The
-registration takes effect on the next deployment or qualifying gap.
+registered cover’s release status and existing Now and Next strips. If no
+strip exists, Core adds one to How. The rows follow Core’s order for
+unshipped active work and the first startable item. The registered cover
+also receives the release chart when the kit has no explicit
+`release_chart_cover`. Its forecast stays first, with the release status
+following it. A replay of the same deployment leaves the cover as it is.
+The landing caller receives the result of the refresh without needing
+access to the dossier. A chart with an explicit calendar range keeps that
+range. Registration takes effect on the next deployment or qualifying gap.
 
 While Health reports a gap of more than 40 minutes, the runner updates only
 the release status. It names the first active item and its stage, the first
@@ -548,8 +551,10 @@ revision and the dossier's first message when the caller can read it.
 `pipeline.day_cover_set` targets `workspace_id`, takes a nullable
 `message_id`, and requires `day_cover_revision`. The landing kit uses
 `pipeline.day_cover_refresh` with `workspace_id` and the just-recorded
-`release` and `commit`, fenced by `day_cover_revision`. The owner and
-pipeline coordinator also read the deployment still due for a refresh.
+`release` and `commit`, fenced by `day_cover_revision`. With `chart: true`,
+Core prepares a chart using the registrant’s access and only commits it if
+the registration, release, cover, and pipeline observations still match.
+The owner and pipeline coordinator also read the deployment still due for a refresh.
 Core rechecks the registrant's access and accepts the refresh from the
 pipeline owner or coordinator.
 

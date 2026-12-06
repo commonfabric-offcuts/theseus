@@ -32,6 +32,10 @@ class BindingMismatch(Refused):
     pass
 
 
+class DayCoverConflict(Refused):
+    pass
+
+
 def _json_bytes(value):
     return (json.dumps(value, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
 
@@ -203,13 +207,19 @@ class Recorder:
         target = {"workspace_id": self.settings["workspace"]}
         with self._write_slot("day-cover:" + target["workspace_id"], target=target,
                               continue_after_refusal=True) as pending:
-            selection = self.view("pipeline_day_cover", target)
             release = {key: latest[key] for key in ("release", "commit")}
-            if selection.get("refresh_due") == release:
-                # Reconcile any lost answer before reading what Core still owes.
-                # A settled refusal leaves the day due, so a repaired cover can be retried.
-                self._write(pending, "pipeline.day_cover_refresh", None, release, target=target,
-                            expected={"day_cover_revision": selection["revision"]}, identity=uuid.uuid4().hex)
+            args = dict(release, chart=True) if not self.settings.get("release_chart_cover") else release
+            for attempt in range(2):
+                selection = self.view("pipeline_day_cover", target)
+                if selection.get("refresh_due") != release:
+                    return
+                try:
+                    # Recover lost answers in the write slot before preparing a new refresh.
+                    return self._write(pending, "pipeline.day_cover_refresh", None, args, target=target,
+                                       expected={"day_cover_revision": selection["revision"]}, identity=uuid.uuid4().hex)
+                except DayCoverConflict:
+                    if attempt == 1:
+                        raise
 
     def refresh_chart(self, *, release=False):
         cover = self.settings.get("release_chart_cover")
@@ -345,6 +355,8 @@ class Recorder:
 
     def _recorded_result(self, kind, answer):
         if answer.get("status") != "committed":
+            if kind == "pipeline.day_cover_refresh" and (answer.get("error") or {}).get("code") == "REVISION_CONFLICT":
+                raise DayCoverConflict(_refusal(answer))
             raise Refused(_refusal(answer))
         if kind in {"pipeline.landing_path_offer", "pipeline.release_group_record", "pipeline.release_group_offer",
                     "pipeline.release_group_merge_gate", "pipeline.day_cover_refresh"}:
