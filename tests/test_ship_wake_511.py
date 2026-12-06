@@ -77,6 +77,50 @@ class ShipWakeCase(QueueWakeFixture):
         })
         return claim
 
+    def test_freeze_frees_the_lane_and_wakes_for_the_next_item(self):
+        ready = self.add_next("Ready after handoff")
+        source = self.topic("handoff-next", BUILDER)
+        self.clear(BUILDER)
+        busy = self.start(ready, BUILDER, "handoff-next", actor=BUILDER, source=source, take=True)
+        self.assertEqual(busy["error"]["code"], "LANE_BUSY")
+
+        target = {"piece_id": self.original}
+        revision = self.store.view(BUILDER, "pipeline_freeze", target)["piece_revision"]
+        with mock.patch("aim_next.piece_freeze._now_ms", return_value=self.now):
+            self.committed(self.command("pipeline.freeze", {
+                "base_commit": "b" * 40, "head_commit": "c" * 40, "files": ["docs/pipeline.md"],
+            }, target, {"piece_revision": revision}, actor=BUILDER))
+        self.assertEqual(self.store.runner_schedule([BUILDER], queue_hint=True)["next_due_ms"], self.now)
+        claim, = self.claims()
+        wake_adapter._claim(claim)
+        self.assertEqual(claim["builder_wake"]["kind"], "handoff")
+        self.assertIn("recorded the freeze handoff", hosted_notice.builder_notice(
+            claim["builder_wake"], claim["captured_seq"], lane=BUILDER)["input"][0]["text"])
+        self.hand(claim, "freeze-handoff")
+        self.committed(self.start(ready, BUILDER, "handoff-next", actor=BUILDER, source=source, take=True))
+
+        self.review(self.original)
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "build", "left_outcome": "sent back"},
+                                    target))
+        original = self.store.view("owner", "pipeline_item", dict(self.workspace, number=self.next))["item"]
+        self.assertIn("takes priority", original["stage"]["note"])
+        self.end("freeze-handoff")
+        returned, = self.claims(offset=240_000)
+        self.assertEqual(returned["builder_wake"]["item"], self.next)
+        self.assertEqual(returned["builder_wake"]["topic"], "first-build")
+
+    def test_bound_builder_can_freeze_a_piece_opened_by_another_actor(self):
+        item = self.add_item("A piece opened by the coordinator", section="now")
+        topic = "coordinator-build"
+        source = self.topic(topic, BUILDER)
+        piece = self.committed(self.start(item, OTHER_LANE, topic, source=source))["piece_id"]
+        target = {"piece_id": piece}
+        version = self.store.view(OTHER_LANE, "pipeline_freeze", target)["piece_revision"]
+        frozen = self.committed(self.command("pipeline.freeze", {
+            "base_commit": "b" * 40, "head_commit": "c" * 40, "files": ["docs/pipeline.md"],
+        }, target, {"piece_revision": version}, actor=OTHER_LANE))
+        self.assertEqual(frozen["freeze"]["by"], OTHER_LANE)
+
     def test_verified_ship_wakes_lane_and_atomic_take_skips_blocked_head(self):
         dependency = self.add_item("Later prerequisite", section="later")
         blocked = self.add_item("Waiting at the front", needs=[dependency])

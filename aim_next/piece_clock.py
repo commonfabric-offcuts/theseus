@@ -10,6 +10,7 @@ from . import delegation
 from .agent_roles import role_holders
 from .contract import Refusal, StoreError, _identifier, _json
 from .delivery import _now_ms
+from .piece_freeze import HANDOFF
 
 PREFIX = "piece_clock.v1:"
 DUE = PREFIX + "due"
@@ -341,9 +342,12 @@ class PieceClock:
     def _build_lane_piece(self, db, workspace_id, lane):
         return db.execute(
             "SELECT p.id FROM pipeline_stage_entries e INDEXED BY open_entries JOIN pipeline_pieces p ON p.id=e.piece_id "
-            "JOIN metadata c ON c.key=?||p.id WHERE e.workspace_id=? AND e.stage_id='build' AND e.left_ms IS NULL "
-            "AND p.kind='piece' AND CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END=? LIMIT 1",
-            (PREFIX, workspace_id, lane)).fetchone()
+            "JOIN metadata c ON c.key=?||p.id LEFT JOIN metadata h ON h.key=?||p.id "
+            "WHERE e.workspace_id=? AND e.stage_id='build' AND e.left_ms IS NULL "
+            "AND p.kind='piece' AND CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END=? "
+            "AND (json_extract(h.value,'$.entry') IS NOT e.seq OR json_extract(h.value,'$.lane') IS NOT ?) "
+            "ORDER BY e.seq DESC LIMIT 1",
+            (PREFIX, HANDOFF, workspace_id, lane, lane)).fetchone()
 
     def _can_take_own_lane(self, db, actor, workspace_id):
         seat = self._actor(db, actor)
