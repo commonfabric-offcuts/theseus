@@ -641,12 +641,10 @@ const element = (doc, tag, className, text) => {
 
 function makeStack(doc, id) {
   const section = element(doc, 'div', 'reply-stack'), replies = element(doc, 'div', 'stack-replies');
-  const coverChanges = element(doc, 'div', 'stack-cover-changes-panel');
   const toggle = element(doc, 'button', 'stack-toggle'); toggle.type = 'button';
   replies.id = `stack-replies-${id}`; toggle.setAttribute('aria-controls', replies.id);
-  coverChanges.id = `stack-cover-changes-${id}`;
   section.dataset.stack = id; section.setAttribute('role', 'group');
-  parts.set(section, { replies, coverChanges, toggle, tools: makeTools(doc), header: element(doc, 'div', 'stack-frame-head'), lines: new Map(), placed: null, rename: null, cover: null, coverKey: '' });
+  parts.set(section, { replies, toggle, tools: makeTools(doc), header: element(doc, 'div', 'stack-frame-head'), lines: new Map(), placed: null, rename: null, cover: null, coverKey: '' });
   return section;
 }
 
@@ -1510,9 +1508,13 @@ function paintStack(section, stack, byId, context) {
     });
     coverRows.push(notice);
   }
+  if (coverRows.length && !p.coverChanges) {
+    p.coverChanges = element(doc, 'div', 'stack-cover-changes-panel');
+    p.coverChanges.id = `stack-cover-changes-${stack.id}`;
+  }
   const coverDisclosure = history?.items.length
     ? coverChangesDisclosure(section, stack, p.coverChanges, context) : null;
-  if (!coverDisclosure) p.coverChanges.hidden = false;
+  if (p.coverChanges && !coverDisclosure) p.coverChanges.hidden = false;
   if (earlierReplies && (drawnOpen || single || record)) {
     const button = line(section, 'earlier-replies', () => {
       const node = element(doc, 'button', 'stack-earlier', 'Show earlier replies');
@@ -1582,7 +1584,7 @@ function paintStack(section, stack, byId, context) {
   withEchoes.push(...editEchoes);
   const used = new Set([...withEchoes, ...coverRows, headEcho, recordToggle, coverDisclosure]);
   for (const [key, node] of p.lines) if (!used.has(node)) { node.remove(); p.lines.delete(key); }
-  reconcile(p.coverChanges, coverRows, moved);
+  if (p.coverChanges) reconcile(p.coverChanges, coverRows, moved);
   reconcile(p.replies, withEchoes, moved);
   if (historyFocus) (coverDisclosure ?? recordToggle)?.focus({ preventScroll: true });
   // Presentation only: overlap adjacent visible faces, never a provenance
