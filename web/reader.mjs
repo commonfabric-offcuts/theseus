@@ -1280,6 +1280,7 @@ export class Reader {
     const dossier = found?.rootId ?? null;
     if (dossier !== (this.coverDossier ?? null)) { host.open = false; this.coverDossier = dossier; }
     const context = found ? { viewer: this.callbacks.actor?.() ?? null, nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: found.topicId, rootId: dossier,
+      privateRoot: found.privateRoot || source.source_ref.id === dossier && source.whisper === true,
       // An unchanged cover can keep its buttons when Reader moves within the
       // dossier. Capture the presentation at the press, not at this paint.
       answering: () => { const presentation = this.presentation; return receipt => this.callbacks.answered?.(presentation, receipt); } } : null;

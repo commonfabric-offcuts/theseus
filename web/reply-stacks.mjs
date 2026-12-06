@@ -1360,7 +1360,9 @@ function paintStack(section, stack, byId, context) {
   const separate = single || Boolean(state.only);
   if (separate) unhead(head);
   const cover = state.apart.has(stack.id) ? null : stackCover(stack, { alone: true, provenance: true });
-  const coverContext = { viewer: state.viewer, nameOf, topicId: stack.head.topic_id, rootId: dossierOf(stack) };
+  const rootId = dossierOf(stack);
+  const coverContext = { viewer: state.viewer, nameOf, topicId: stack.head.topic_id, rootId,
+    privateRoot: stack.head.id === rootId && stack.head.whisper === true };
   const key = coverKey(cover, coverContext);
   const hasRecord = hasDossierRecord(state, stack, cover);
   const record = hasRecord && level !== 'open' ? state.recordOpen.has(stack.id) : null;

@@ -206,6 +206,18 @@ test('Reader cover lookup uses the actual unloaded-root dossier position', () =>
   assert.deepEqual(result,{cover:COVER,topicId:'actual-topic',rootId:'unloaded-root'},'Reader must use the retained dossier cover above the loaded page');
 });
 
+test('Reader cover lookup marks a whispered root when reading one of its replies', () => {
+  const root = { id: 'root', topic_id: 'topic', acts: { cover: COVER, cover_revision: 1 }, whisper: false };
+  const reply = { id: 'reply', reply_to: root.id, topic_id: root.topic_id, whisper: true };
+  const stack = { id: root.id, head: root, replies: [reply], dossier: root.id };
+  const feed = { state: { stacks: [stack] } };
+  const lookup = () => StackFeed.prototype.dossierCover.call(feed, reply.id, { alone: true });
+  const publicCover = { cover: COVER, topicId: root.topic_id, rootId: root.id };
+  assert.deepEqual(lookup(), publicCover);
+  root.whisper = true;
+  assert.deepEqual(lookup(), { ...publicCover, privateRoot: true });
+});
+
 test('864 cover written query link stays active alongside 963 formatted words', t => {
   const previous = globalThis.location; globalThis.location = new URL('https://theseus.example/?topic=t1');
   t.after(() => { globalThis.location = previous; });

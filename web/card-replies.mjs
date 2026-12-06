@@ -66,7 +66,7 @@ export class CardReplies {
       this.open(id, card, { focus: false }).catch(error => this.say(error)).finally(() => { --this.loading; this.drain(); });
     }
   }
-  async open(id, card, { focus = true, timing = null } = {}) {
+  async open(id, card, { focus = true, timing = null, coverOnly = false } = {}) {
     if (!card?.isConnected || this.disposed || this.registry.disposed) return null;
     let row = this.rows.get(id);
     if (!row) {
@@ -97,7 +97,7 @@ export class CardReplies {
             }, sent: (p, result) => this.sent(id, p, result) }, { root, prefix, cardReply: true });
           const preview = card.querySelector(':scope > .message-preview');
           const sourceHeight = preview?.clientHeight ? Math.max(24, Math.min(preview.clientHeight, card.clientHeight - (card.scrollHeight - preview.clientHeight))) : 240;
-          row = { ui, card, p, sourceHeight, composing: false };
+          row = { ui, card, p, sourceHeight, composing: false, coverOnly };
           ui.field.addEventListener('compositionstart', () => { row.composing = true; });
           ui.field.addEventListener('compositionend', () => { row.composing = false; });
           this.rows.set(id, row);
@@ -116,7 +116,8 @@ export class CardReplies {
           ui.field.placeholder = 'Write a reply…'; ui.$('writing-to').hidden = true;
           this.mount(() => {
             card.insertBefore(root, card.querySelector(':scope > .note-corner'));
-            ui.show(p); ui.bar.expand();
+            ui.show(p); root.hidden = coverOnly;
+            if (!coverOnly) ui.bar.expand();
           });
           const fieldBox = ui.field.closest('.field-box');
           let fieldTop = fieldBox.offsetTop;
@@ -136,17 +137,20 @@ export class CardReplies {
       try { row = await load; } finally { waited?.(); }
     }
     if (!row || this.disposed || this.registry.disposed) return null;
-    if (focus) {
+    if (focus || coverOnly) {
       row.ui.opening = Symbol();
+      row.clickOpened = true;
+      this.closed.delete(id);
+    }
+    if (focus) {
       for (const [otherId, other] of this.rows) {
         const editor = other.p.editors.reply;
         if (other !== row && other.clickOpened && !other.p.hidden && !keepsReply(editor)) await this.close(otherId, { focus: false });
       }
-      row.clickOpened = true;
-    }
-    if (focus) this.closed.delete(id);
+      row.coverOnly = false;
+    } else if (coverOnly && row.p.hidden) row.coverOnly = true;
     if (this.closed.has(id)) return row.p;
-    this.mount(() => { row.p.hidden = false; row.ui.root.hidden = Boolean(this.registry.current); this.paint(); });
+    this.mount(() => { row.p.hidden = false; this.paint(); });
     if (focus && !this.registry.current) {
       row.ui.bar.expand(); row.ui.field.focus({ preventScroll: true }); revealCardReply(row.ui.field);
       if (timing && row.ui.field.ownerDocument.activeElement === row.ui.field) timingCall(timing, 'endpoint', 'reply_focused');
@@ -268,7 +272,7 @@ export class CardReplies {
           !holdsWriting(reply.draft) && !uploadWork(reply) && !this.registry.doubt?.(reply)?.label) {
         this.hide(id, row, { focus: false }); continue;
       }
-      const hidden = row.p.hidden || Boolean(this.registry.current);
+      const hidden = row.p.hidden || row.coverOnly || Boolean(this.registry.current);
       if (!hidden && !row.card.hasAttribute('data-card-reply')) {
         row.card.style.setProperty('--reply-message-height', `${row.sourceHeight}px`);
       }
