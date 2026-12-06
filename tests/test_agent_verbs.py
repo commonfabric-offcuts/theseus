@@ -48,6 +48,66 @@ class AgentVerbCase(test_agent_cli.AgentCLIBase):
 
 
 class PostAndOutboxCase(AgentVerbCase):
+    def test_tell_with_a_choice_is_refused_before_saving_or_uploading(self):
+        root = self.opening["id"]
+        before = self.latest()
+        options = "| Option | Effect |\n| --- | --- |\n| A | Ship now |\n| B | Wait |"
+        for command, body in (
+            (("post", "t1"), options),
+            (("reply", root, "--quote", "Opening message"), "The timing is **your call**."),
+            (("post", "t1", "--reply-to", root, "--quote", "Opening message"), "Which do you want?"),
+        ):
+            with self.subTest(command=command):
+                code, out, _ = self.run_cli("--json", *command, "--tells", "owner", "--attach", "/missing", body)
+                self.assertEqual(code, 2)
+                error = json.loads(out.splitlines()[-1])["error"]
+                self.assertEqual(error["code"], "DECISION_NEEDS_ASK")
+                for flag in ("--asks", "--option", "--default", "--no-decision"):
+                    self.assertIn(flag, error["message"])
+        self.assertEqual(self.saved(), [])
+        self.assertEqual(self.latest(), before)
+
+    def test_corrected_decision_ask_records_the_cover_wait_with_options(self):
+        root = self.opening["id"]
+        question = "When should we ship?"
+        code, out, err = self.run_cli("reply", root, "--quote", "Opening message", "--asks", "owner",
+                                      "--option", "Ship today", "--option", "Wait for review", "--default", "Wait for review",
+                                      question + "\n\nThe timing is your call.")
+        self.assertEqual(code, 0, err)
+        ask = self.latest()[0]
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+        [wait] = cover["waiting"]
+        self.assertEqual(wait["ask_id"], ask)
+        self.assertEqual(wait["actor_id"], "owner")
+        self.assertEqual(wait["text"], question)
+        self.assertEqual(wait["options"], ["Ship today", "Wait for review"])
+        self.assertEqual(wait["default"], "Wait for review")
+
+    def test_tell_exception_and_saved_retry_leave_outgoing_text_unchanged(self):
+        body = "The log originally said: the timing is yours. The launch already happened."
+        kwargs = ("reply", self.opening["id"], "--quote", "Opening message", "--tells", "owner", "--operation", "saved-info")
+        code, _, err = self.run_cli(*kwargs, "--no-decision", "Reporting a past decision", body)
+        self.assertEqual(code, 0, err)
+        sent = self.latest()
+        self.assertEqual(sent[3], "> Opening message\n\n" + body)
+        code, _, err = self.run_cli(*kwargs, body)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.latest(), sent)
+        code, out, _ = self.run_cli("--json", "post", "t1", "--tells", "owner", "--no-decision", "  ", body)
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out)["error"]["code"], "INVALID_ARGUMENT")
+
+    def test_tell_guard_ignores_quotes_code_status_tables_and_agent_tells(self):
+        body = ("> The decision is yours.\n\n```md\n| Option | Effect |\n| --- | --- |\n| A | Ship |\n```\n\n"
+                "The example contains `which do you want` in a code span.\n\n"
+                "| Item | State |\n| --- | --- |\n| Review | Done |")
+        post = ("post", "t1", "--divergence-reason", "Separate fixture subject")
+        code, _, err = self.run_cli(*post, "--tells", "owner", body)
+        self.assertEqual(code, 0, err)
+        self.participation("agent-b", True)
+        code, _, err = self.run_cli(*post, "--tells", "agent-b", "The order is your call.")
+        self.assertEqual(code, 0, err)
+
     def test_post_saves_the_request_before_dispatch_and_the_receipt_after(self):
         seen = []
         original = Store.command

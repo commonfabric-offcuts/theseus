@@ -194,8 +194,8 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| seat-add OUTCOME NAME --role TEXT|- [--template ID] [--model MODEL] [--effort LEVEL] [--operation ID] | seat-retry OUTCOME SEAT_REQUEST [--template ID] [--operation ID] | seat-templates OUTCOME | seat-end OUTCOME SEAT_REQUEST [--operation ID] | seat-status OUTCOME [SEAT_REQUEST] "
          "| link-add OUTCOME URL [--title TITLE] | link-rename OUTCOME URL TITLE | link-remove OUTCOME URL "
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ] [--limit N] "
-         "| inbox | reply MESSAGE [--asks A,B | --tells A,B] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
-         "| post TOPIC [--asks A,B | --tells A,B] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
+         "| inbox | reply MESSAGE [--asks A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
+         "| post TOPIC [--asks A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
          "| thumb MESSAGE [--off] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--nature TEXT] [--stands TEXT | --release-chart OUTCOME [--release-chart-since YYYY-MM-DD] [--release-chart-on-change]] [--now TEXT] [--next TEXT] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
@@ -362,6 +362,7 @@ def _parser(verbs_out=None):
         post.add_argument("--default", help="the promised default for an agent Ask to a person")
         post.add_argument("--ask-wait", help="literal ask_wait JSON; omitted agent asks use the last question line, or first line, with no choices/default")
         post.add_argument("--tells")
+        post.add_argument("--no-decision", metavar="REASON", help="why a Tell that looks like a choice is informational")
         post.add_argument("--to")
         post.add_argument("--part", action="store_true")
         # An Ask that offers its people ✅ (go ahead) and 🚫 (don't) (docs/thumbs.md).
@@ -553,10 +554,8 @@ _TIME_CONTINUATION = re.compile(
 )
 
 
-def _ends_with_alternatives(body):
-    """Match the final authored question, skipping Markdown quotes and fences."""
-    paragraph = []
-    separated = False
+def _authored_lines(body):
+    """Yield authored text, preserving paragraph boundaries around quotes and code."""
     fence = None
     for raw in body.splitlines():
         line = _ask_line(raw)
@@ -570,7 +569,39 @@ def _ends_with_alternatives(body):
             close = re.search(re.escape(opener[0]) + r"{%d,}" % len(opener), remainder)
             if close is None or remainder[close.end():].strip():
                 fence = opener
-        if marker or not line or line.startswith(">"):
+        yield "" if marker or line.startswith(">") else line
+
+
+_DECISION_WORDS = re.compile(
+    r"\b(?:is yours|your call|you decide|up to you|which (?:one )?do you want)\b", re.IGNORECASE
+)
+_OPTION_HEADER = re.compile(r"(?:options?|choices?|alternatives?)(?:\s+for\s+.+)?", re.IGNORECASE)
+_TABLE_RULE = re.compile(r":?-{3,}:?")
+
+
+def decision_in_tell(body):
+    """Recognize authored choices without treating code, quotes or status tables as decisions."""
+    lines = [re.sub(r"`+[^`]+`+", "", line).replace("**", "").replace("__", "")
+             for line in _authored_lines(body)]
+    paragraphs = "\n".join(lines).split("\n\n")
+    if any(_DECISION_WORDS.search(" ".join(paragraph.split())) for paragraph in paragraphs):
+        return True
+    for header, rule, row in zip(lines, lines[1:], lines[2:]):
+        headings = header.strip("|").split("|")
+        columns = rule.strip("|").split("|")
+        if (len(headings) >= 2 and len(headings) == len(columns) and "|" in row
+                and all(_TABLE_RULE.fullmatch(cell.strip()) for cell in columns)
+                and any(_OPTION_HEADER.fullmatch(cell.strip()) for cell in headings)):
+            return True
+    return False
+
+
+def _ends_with_alternatives(body):
+    """Match the final authored question, skipping Markdown quotes and fences."""
+    paragraph = []
+    separated = False
+    for line in _authored_lines(body):
+        if not line:
             separated = True
             continue
         if separated:
@@ -1785,6 +1816,14 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             self.refuse("INVALID_ARGUMENT", "%s names who it is to (%s A,B), and these name nobody; nothing was sent" % (flag, flag))
         operation = self.operation_of()
         args = {"body": self.text(), "addressees": addressees}
+        if options.no_decision is not None and (options.tells is None or not options.no_decision.strip()):
+            self.refuse("INVALID_ARGUMENT", "--no-decision needs a nonempty reason and --tells. Nothing was sent.")
+        if (options.tells is not None and options.no_decision is None and decision_in_tell(args["body"])
+                and not (operation and (self.outbox() / (operation + ".request.json")).exists())
+                and self.human_addressees(addressees)):
+            self.refuse("DECISION_NEEDS_ASK", "Send the choice as --asks with the question first, --option choices and "
+                        "--default. Put the explanation in the body. If the Tell is informational, pass "
+                        "--no-decision REASON. Nothing was sent.")
         if options.ask_wait is not None:
             try:
                 args["ask_wait"] = json.loads(options.ask_wait)
@@ -1933,10 +1972,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 if wait is not None:
                     args["ask_wait"] = wait
                 return
-        named = set(args["addressees"]) - {getattr(self.options, "for_actor", None) or self.actor}
-        people = []
-        if self.view("capabilities", {})["actor_kind"] == "agent":
-            people = [person["id"] for person in self.pages("actors", {"kind": "human"}) if person["id"] in named]
+        people = self.human_addressees(args["addressees"])
         if not people:
             if choice_flags:
                 self.refuse("INVALID_ARGUMENT", "--option and --default belong to an agent Ask to a person. Nothing was sent.")
@@ -1957,6 +1993,12 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         args["ask_wait"] = {"root_id": root, "cover_revision": revision, "questions": [
             {"actor_id": person, "text": text, "options": options, "default": default, "reason": reason}
             for person in people]}
+
+    def human_addressees(self, addressees):
+        if self.view("capabilities", {})["actor_kind"] != "agent":
+            return []
+        named = set(addressees) - {getattr(self.options, "for_actor", None) or self.actor}
+        return [person["id"] for person in self.pages("actors", {"kind": "human"}) if person["id"] in named]
 
     def namer_hint(self, message_id):
         """After posting, offer the shared first-cover or naming act that the current read permits."""
