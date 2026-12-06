@@ -47,7 +47,7 @@ class HostedPrompts:
         _text(child_id, 'child_id')
         if observation is not None:
             required = {'turn_id', 'active', 'clients', 'settled_client'}
-            if (type(observation) is not dict or not required <= set(observation) <= required | {'turn_status', 'announced_seq'} or
+            if (type(observation) is not dict or not required <= set(observation) <= required | {'turn_status', 'announced_seq', 'replay_end'} or
                     type(observation['active']) is not bool or type(observation['clients']) is not list or
                     len(observation['clients']) > 128 or any(type(client) is not str or len(client) > 200 for client in observation['clients']) or
                     observation['turn_id'] is None and (observation['active'] or observation['clients'])):
@@ -61,6 +61,8 @@ class HostedPrompts:
                     (native_status not in ('inProgress', 'completed', 'interrupted', 'failed') or
                      (observation['active'] and native_status != 'inProgress'))):
                 raise RunnerError('INVALID_ARGUMENT', 'Use the observed native turn status')
+            if 'replay_end' in observation and type(observation['replay_end']) is not bool:
+                raise RunnerError('INVALID_ARGUMENT', 'Specify whether the host has the exact terminal event')
             if 'announced_seq' in observation:
                 _bounded(observation['announced_seq'], 0, MAX_SEQ, 'announced_seq')
 
@@ -89,10 +91,12 @@ class HostedPrompts:
                     settled = bool(pending.get('replied') or old is not None and old['cleanup'] == 'confirmed')
                     prior_pid = old['pid'] if not settled and old is not None and pending['child'] != child_id else None
                     reply['pending_start'] = {'client_id': pending['client_id'], 'settled': settled, 'prior_pid': prior_pid}
+                    if 'wake_source' in pending:
+                        reply['pending_start']['builder_wake'] = True
                 return reply, False
 
             before = observation['turn_id']
-            repaired = False
+            repaired, recovered = False, {}
             if pending:
                 if before != pending['previous_turn'] and pending['client_id'] in observation['clients']:
                     if 'wake_source' in pending:
@@ -100,6 +104,7 @@ class HostedPrompts:
                             return {'status': 'unconfirmed'}, False
                         builder_wake.record_delivery(db, actor, pending['wake_source'])
                         self._recover_builder_hand(db, now, actor, thread, pending, observation)
+                        recovered["recovered_start"] = {"turn_id": before, "client_id": pending["client_id"]}
                     if pending.get('apply_prompt', True):
                         state.update(applied_version=pending['version'], applied_turn=before)
                 elif before != pending['previous_turn'] or observation['settled_client'] != pending['client_id']:
@@ -109,12 +114,12 @@ class HostedPrompts:
             if wake and builder_wake.was_delivered(db, actor, wake['source']):
                 if repaired:
                     _write(db, actor, thread, state)
-                return {'status': 'wake_recorded'}, repaired
+                return {'status': 'wake_recorded', **recovered}, repaired
             version = latest['version'] if latest and latest['version'] > state.get('applied_version', 0) else None
             if observation['active'] or (version is None and not wake):
                 if repaired:
                     _write(db, actor, thread, state)
-                return {'status': 'active' if observation['active'] else 'current'}, repaired
+                return {'status': 'active' if observation['active'] else 'current', **recovered}, repaired
 
             state['pending'] = {'client_id': CLIENT_PREFIX + attempt['id'],
                                 'version': version if version is not None else state.get('applied_version', 0),
@@ -127,8 +132,8 @@ class HostedPrompts:
                                         apply_prompt=version is not None)
             _write(db, actor, thread, state)
             if version is None:
-                return {'status': 'reserved'}, True
-            return {'status': 'prepared', 'version': version, 'body': latest['body']}, True
+                return {'status': 'reserved', **recovered}, True
+            return {'status': 'prepared', 'version': version, 'body': latest['body'], **recovered}, True
 
         return self._effect(guard, action)
 

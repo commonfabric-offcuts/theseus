@@ -902,6 +902,12 @@ class Host:
             return self._settle(work, 'unavailable', None, 'child_exited')
 
         def proceed(prompt):
+            recovered = prompt.get('recovered_start')
+            if recovered is not None:
+                turn_id = recovered['turn_id']
+                self._replay_early(thread, turn_id, recovered['client_id'])
+                if turn_id == thread.active_turn and replay_end:
+                    thread.active_turn, thread.status = None, 'idle'
             status = prompt.get('status')
             if status == 'stale':
                 return self._settle(work, 'unavailable', None, 'observation_stale')
@@ -917,11 +923,12 @@ class Host:
             elif status == 'reserved':
                 work.prompt_child = child.child_id
             elif status == 'wake_recorded':
-                return self._settle(work, 'unavailable', None, 'builder_wake_delivered')
+                return self._settle(work, 'queued', None, 'builder_wake_delivered')
             elif status != 'current':
                 raise HostFault('invalid_prompt_start')
             self._start(work, params)
 
+        replay_end = False
         subject = (thread.actor, thread.id, work.claim['claim_token'], child.child_id)
         prompt = self.core('hosted_prompt_for_start', *subject)
         if prompt.get('status') != 'inspect':
@@ -943,6 +950,7 @@ class Host:
                     pass
 
         def inspected(result, error):
+            nonlocal replay_end
             if error is GONE:
                 return self._settle(work, 'unavailable', None, 'child_exited')
             if error is not None:
@@ -955,10 +963,15 @@ class Host:
                        and isinstance(item.get('clientId'), str) and item['clientId'].startswith(CLIENT_PREFIX)]
             # The current dispatch already got a native steer refusal for
             # this exact turn. Stale history must not cancel that fallback.
-            active = bool(last and thread.status == 'active' and last['id'] != work.refused_steer)
+            checking_builder = "builder_wake" in work.claim or (pending and pending.get('builder_wake'))
+            replay_end = bool(checking_builder and last and pending and pending['client_id'] in clients[:128]
+                              and last['id'] in thread.early_ends)
+            active = bool(last and thread.status == 'active' and last['id'] != work.refused_steer and not replay_end)
             observed = {'turn_id': last['id'] if last else None, 'active': active, 'clients': clients[:128],
-                        'settled_client': settled_client, 'turn_status': last['status'] if last else None,
-                        'announced_seq': work.notice['announced_seq']}
+                        'settled_client': settled_client}
+            if checking_builder:
+                observed.update(turn_status=last['status'] if last else None,
+                                announced_seq=work.notice['announced_seq'], replay_end=replay_end)
             proceed(self.core('hosted_prompt_for_start', *subject, observed))
 
         return self._request(work, 'thread/turns/list', dict(LAST_TURN, threadId=thread.id, itemsView='summary'), inspected)

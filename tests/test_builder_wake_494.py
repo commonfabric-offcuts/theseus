@@ -2,6 +2,11 @@ from __future__ import annotations
 
 import datetime
 import json
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from aim_next import hosted_notice
+from aim_next.codex_host import Dispatch, Host, HostedThread
 
 import test_codex_host as native
 from test_queue_wake import BUILDER, QueueWakeFixture
@@ -178,7 +183,7 @@ class BuilderWakeCase(QueueWakeFixture):
         self.hand(claim, "resume-with-deliveries")
         self.assertEqual(self.claims(), [])
 
-    def test_a_lost_start_answer_is_reconciled_before_another_builder_start(self):
+    def reserve_lost_start(self):
         self.end("original")
         claim, = self.claims(QUIET)
         child = self.store.record_hosted_child(self.guard, self.token, self.destination["codex_home"], 24123, "fixture-start")
@@ -195,6 +200,10 @@ class BuilderWakeCase(QueueWakeFixture):
         self.now += 21000
         replacement, = self.claims()
         self.assertNotEqual(claim["attempt_id"], replacement["attempt_id"])
+        return claim, replacement, child["child_id"], prompt
+
+    def test_a_lost_start_answer_is_reconciled_before_another_builder_start(self):
+        claim, replacement, _, prompt = self.reserve_lost_start()
         pending = prompt(replacement)
         client = "theseus:" + claim["attempt_id"]
         self.assertEqual(pending["pending_start"]["client_id"], client)
@@ -206,11 +215,61 @@ class BuilderWakeCase(QueueWakeFixture):
         self.assertEqual(self.sql("SELECT turn_id,final_status FROM hosted_turns WHERE attempt_id=?", (claim["attempt_id"],)),
                          [("actual-start", "completed")])
         self.assertEqual(self.store.finish_wake(self.guard, self.token, replacement["claim_token"],
-                                                "unavailable")["status"], "settled")
+                                                "queued", reason="builder_wake_delivered")["status"], "settled")
+        self.assertEqual(self.sql("SELECT failed_wakes FROM wake_facts WHERE recipient_id=?", (BUILDER,)), [(0,)])
         self.assertEqual(self.schedule(), self.now + QUIET)
         self.assertEqual(self.claims(QUIET - 1), [])
         follow, = self.claims(1)
         self.assertEqual(follow["builder_wake"]["kind"], "idle")
+
+
+    def test_a_failed_start_that_carried_no_delivery_keeps_older_unanswered_wakes(self):
+        self.committed(self.command("message.post", {
+            "body": "An older pending delivery.", "intent": "tell", "addressees": [BUILDER],
+        }, {"topic_id": "t-queue"}))
+        self.end("original")
+        self.sql("UPDATE recipient_schedule SET unanswered_wakes=3,named_seq=last_seq WHERE recipient_id=?", (BUILDER,))
+        claim, = self.claims(QUIET)
+        # Model a claim whose deliveries were handed back before the native
+        # start replied. The turn began but counted no delivery wake.
+        self.sql("UPDATE recipient_schedule SET captured_seq=NULL WHERE recipient_id=?", (BUILDER,))
+        self.hand(claim, "empty-native-start")
+        self.end("empty-native-start", status="failed")
+        self.assertEqual(self.sql("SELECT unanswered_wakes FROM recipient_schedule WHERE recipient_id=?", (BUILDER,)), [(3,)])
+
+    def test_history_adoption_replays_a_buffered_end_before_starting_again(self):
+        claim, replacement, child_id, _ = self.reserve_lost_start()
+        client = "theseus:" + claim["attempt_id"]
+        thread = HostedThread(BUILDER, SimpleNamespace(destination=self.destination, permission_mode="full"))
+        thread.status, thread.applied_mode = "active", "full"
+        thread.active_turn = "actual-start"
+        host = Host.__new__(Host)
+        host.children = {thread.home: SimpleNamespace(child_id=child_id)}
+        host.threads = {thread.id: thread}
+        host.apply_controls, host.log = Mock(), Mock()
+        host._settle, host._start = Mock(), Mock()
+        host.core = Mock(side_effect=lambda method, *args: getattr(self.store, method)(self.guard, self.token, *args))
+
+        def delayed_history(work, method, params, answer):
+            self.assertEqual(method, "thread/turns/list")
+            thread.early_ends["actual-start"] = ("completed", None, {"input_tokens": 123})
+            thread.early_seen.add(client)
+            answer({"data": [{"id": "actual-start", "status": "inProgress", "items": [
+                {"type": "userMessage", "clientId": client},
+            ]}]}, None)
+
+        host._request = delayed_history
+        notice = hosted_notice.builder_notice(replacement["builder_wake"], replacement["captured_seq"])
+        work = Dispatch(replacement, thread, notice, self.now)
+        host._send(work)
+        host._start.assert_not_called()
+        host._settle.assert_called_once_with(work, "queued", None, "builder_wake_delivered")
+        self.assertEqual((thread.status, thread.active_turn), ("idle", None))
+        self.assertEqual(self.sql("SELECT final_status,input_tokens,seen_ms IS NOT NULL FROM hosted_turns WHERE attempt_id=?",
+                                  (claim["attempt_id"],)), [("completed", 123, 1)])
+        self.assertEqual(self.store.finish_wake(self.guard, self.token, replacement["claim_token"],
+                                                "queued", reason="builder_wake_delivered")["status"], "settled")
+        self.assertEqual(self.schedule(), self.now + QUIET)
 
 
 class TwoSeatBuilderRestartCase(native.HostCase):

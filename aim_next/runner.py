@@ -90,6 +90,7 @@ CLIENT_PREFIX = "theseus:"
 # Conservative until probe P5 shows whether Codex echoes clientUserMessageId
 # on steered input: an unseen steer re-arms, which costs at most one extra turn.
 UNSEEN_REARM_MODES = frozenset(("steer",))
+UNCOUNTED_START = "hosted_uncounted_start.v1:"
 MAX_SEQ = 9223372036854775807
 
 
@@ -464,6 +465,11 @@ class Runner:
                 return {"status": "stale"}, False
             if outcome == "handed":
                 return self._hand(db, now, attempt, row, turn), True
+            reconciled = outcome == "queued" and reason == "builder_wake_delivered"
+            if reconciled:
+                selected = builder_wake.selected_claim(db, attempt["recipient_id"], claim_token)
+                if selected is None or not builder_wake.was_delivered(db, attempt["recipient_id"], selected["source"]):
+                    raise RunnerError("INVALID_ARGUMENT", "Reconciliation needs the exact confirmed builder wake")
             retry, delay = _backoff(row["retry_count"]) if outcome in {"busy", "error"} else (0, delivery.REWAKE_MS)
             head = self._pending_head(db, row["recipient_id"])
             if row["pending_count"] == 0:
@@ -474,12 +480,13 @@ class Runner:
                 due = now + delay
             db.execute("INSERT INTO wake_results VALUES (?,?,?)", (attempt["id"], outcome, now))
             # One attempt to reach the agent (health.py): an accepted notice with work waiting stays unanswered until it acts.
-            self._claim_settled(db, attempt["id"], outcome, now, reason, work=row["pending_count"], from_turn=from_turn)
+            if not reconciled:
+                self._claim_settled(db, attempt["id"], outcome, now, reason, work=row["pending_count"], from_turn=from_turn)
             db.execute("UPDATE recipient_schedule SET claim_token=NULL,claim_until_ms=NULL,next_due_ms=?,retry_count=? WHERE recipient_id=?", (due, retry, row["recipient_id"]))
             if outcome == "accepted" and row["pending_count"]:
                 # The notice reached the agent's chat; it stays unanswered until the agent acts.
                 self._wake_unanswered(db, row["recipient_id"], now, attempt["captured_seq"])
-            elif outcome == "queued" and row["pending_count"]:
+            elif outcome == "queued" and row["pending_count"] and not reconciled:
                 # The notice already waiting unread leads the agent to this work too.
                 self._wake_named(db, row["recipient_id"], attempt["captured_seq"])
             db.execute("UPDATE runner_state SET child_pid=NULL,child_started_at=NULL,child_claim_token=NULL WHERE id=1 AND child_claim_token=?", (claim_token,))
@@ -560,13 +567,20 @@ class Runner:
         # retry_count is otherwise kept: a turn that fails again backs off further, and only a clean turn end resets it.
         db.execute("UPDATE recipient_schedule SET claim_token=NULL,claim_until_ms=NULL,next_due_ms=?,handed_seq=?,retry_count=? WHERE recipient_id=?",
                    (due, handed, retry, attempt["recipient_id"]))
-        if handed is not None and turn["mode"] == "start":
-            # A turn started with this work; a steer joins a turn already counted.
-            self._wake_unanswered(db, attempt["recipient_id"], now, handed)
+        if turn["mode"] == "start":
+            if handed is not None:
+                self._wake_unanswered(db, attempt["recipient_id"], now, handed)
+            elif not ended:
+                self._record_uncounted_start(db, attempt["id"])
         elif handed is not None:
             self._wake_named(db, attempt["recipient_id"], handed)
         db.execute("UPDATE runner_state SET child_pid=NULL,child_started_at=NULL,child_claim_token=NULL WHERE id=1 AND child_claim_token=?", (attempt["claim_token"],))
         return {"status": "settled", "wake_status": "handed", "next_due_ms": due, "pending_count": pending, "handed_seq": handed}
+
+    def _record_uncounted_start(self, db, attempt_id):
+        # A synthetic or otherwise empty start cannot withdraw a wake counted
+        # for another attempt if this turn later fails or is reconciled.
+        db.execute("INSERT INTO metadata VALUES (?,'1')", (UNCOUNTED_START + attempt_id,))
 
     def _insert_hosted_hand(self, db, now, attempt, turn, ended=None):
         db.execute("INSERT INTO hosted_turns(attempt_id,recipient_id,thread_id,turn_id,mode,client_id,announced_seq,handed_ms,final_status,error_code,finished_ms) "
@@ -594,8 +608,9 @@ class Runner:
         if known is None:
             self._insert_hosted_hand(db, now, attempt, turn, ended)
             if ended is None:
+                self._record_uncounted_start(db, attempt["id"])
                 self._turn_handed(db, attempt, turn, now, False)
-        if ended is not None or observation["active"]:
+        if ended is not None or observation["active"] or observation.get("replay_end"):
             return
         status = observation["turn_status"]
         self._turn_ended(db, now, thread, turn["turn_id"], "lost" if status == "inProgress" else status,
@@ -654,15 +669,14 @@ class Runner:
             # Usage is the turn's, so it lands once: on the first handed row.
             db.execute("UPDATE hosted_turns SET " + ",".join(key + "=?" for key in sorted(counts)) + " WHERE attempt_id=?",
                        [counts[key] for key in sorted(counts)] + [rows[0]["attempt_id"]])
-        if status == "completed":
-            for row in rows:
-                work.turn_completed(db, row["attempt_id"], row["recipient_id"], now)
-        else:
-            # A turn that did not complete never gave the agent its wake to
-            # answer, so the scheduler wakes it again.
-            for row in rows:
-                if row["mode"] == "start":
+        for row in rows:
+            if row["mode"] == "start":
+                uncounted = db.execute("DELETE FROM metadata WHERE key=?",
+                                       (UNCOUNTED_START + row["attempt_id"],)).rowcount
+                if status != "completed" and not uncounted:
                     self._wake_withdrawn(db, row["recipient_id"])
+            if status == "completed":
+                work.turn_completed(db, row["attempt_id"], row["recipient_id"], now)
         # The turn, with every hand it took, was one attempt to reach the agent: it settles once (health.py).
         self._turn_settled(db, thread_id, turn_id, status, error_code, now)
         rearmed = False
