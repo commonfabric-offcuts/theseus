@@ -24,6 +24,8 @@ COMMANDS = {
     "performance.record": "_command_performance_record",
     "current_rule.update": "_command_current_rule_update",
     "pipeline.clock_record": "_command_pipeline_clock_record",
+    "pipeline.day_cover_set": "_command_pipeline_day_cover_set",
+    "pipeline.day_cover_refresh": "_command_pipeline_day_cover_refresh",
     **{"assessment."+name: "_command_assessment_"+name for name in ("request","attach","finish","renew","abandon")},
     "agent.execution": "_command_agent_execution",
     "agent_prompt.save": "_command_agent_prompt_save",
@@ -206,12 +208,15 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "stack.move": "move_revision", "stack.cover": "cover_revision", "stack.cover_refresh": "cover_revision"}
 EXPECTED["workspace.delegation_set"] = set()
 EXPECTED["pipeline.clock_record"] = {"clock_revision"}
+EXPECTED["pipeline.day_cover_set"] = {"day_cover_revision"}
+EXPECTED["pipeline.day_cover_refresh"] = set()
 EXPECTED["performance.record"] = set()
 EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
 EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
+REQUIRED_EXPECTED["pipeline.day_cover_set"] = "day_cover_revision"
 REQUIRED_EXPECTED["pipeline.landing_path_record"] = "piece_revision"
 REQUIRED_EXPECTED["pipeline.landing_path_compare"] = "piece_revision"
 REQUIRED_EXPECTED["pipeline.landing_path_offer"] = "piece_revision"
@@ -235,6 +240,7 @@ VIEWS = {
     "current_rule": {"workspace_id", "history"},
     "work_context": {"workspace_id", "piece_id", "topic_id", "topic_ids"},
     "pipeline_clock": {"piece_id"},
+    "pipeline_day_cover": {"workspace_id"},
     "pipeline_predictions": {"workspace_id", "piece_ids", "from_ms", "until_ms", "work_class"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},

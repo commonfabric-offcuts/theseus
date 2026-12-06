@@ -198,20 +198,24 @@ class Recorder:
 
     def refresh_chart(self, *, release=False):
         cover = self.settings.get("release_chart_cover")
-        if not cover:
-            return True
         try:
             if release:
-                releases = self.view("releases", {"limit": 1})["items"]
+                releases = self.view("releases", {"order": "deployment", "limit": 1})["items"]
                 if not releases:
                     raise Refused("There is no recorded release for the chart")
                 latest = releases[0]
+                if latest.get("source") == "deploy":
+                    target = {"workspace_id": self.settings["workspace"]}
+                    args = {key: latest[key] for key in ("release", "commit")}
+                    with self._write_slot("day-cover:" + target["workspace_id"], target=target) as pending:
+                        self._write(pending, "pipeline.day_cover_refresh", None, args, target=target, expected={})
                 self._queue_chart(f"release:{latest['release']}:{latest['commit']}")
-            with self._chart_slot(cover) as folder:
-                for pending in sorted(folder.glob("*.pending")):
-                    self._refresh_chart_event(cover, pending)
+            if cover:
+                with self._chart_slot(cover) as folder:
+                    for pending in sorted(folder.glob("*.pending")):
+                        self._refresh_chart_event(cover, pending)
         except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
-            print(f"Release chart refresh needs attention for {cover}: {error}", file=sys.stderr)
+            print(f"Release chart refresh needs attention: {error}", file=sys.stderr)
             return False
         return True
 
@@ -324,7 +328,7 @@ class Recorder:
         if answer.get("status") != "committed":
             raise Refused(_refusal(answer))
         if kind in {"pipeline.landing_path_offer", "pipeline.release_group_record", "pipeline.release_group_offer",
-                    "pipeline.release_group_merge_gate"}:
+                    "pipeline.release_group_merge_gate", "pipeline.day_cover_refresh"}:
             return answer["result"]
         return answer["result"]["landing_path"]
 

@@ -1,0 +1,218 @@
+from __future__ import annotations
+
+"""The release pipeline's current day dossier and its automatic cover updates."""
+
+import json
+
+from .contract import Refusal, _identifier, _json
+from .cover_echo import write_cover_steps
+from .cover_values import STANDS_CHARS, has_cover_words, stored_value
+from .health import HEALTH_ACTOR, MINUTE_MS, RELEASE_GAP_MS
+from .release_chart import WAIT_WORDS
+from .releases import COMMIT, DEPLOYMENT_ORDER
+from .stacks import StackRoots
+
+
+GAP_INTERVAL_MS = 20 * MINUTE_MS
+EDIT_GRACE_MS = 15 * MINUTE_MS
+STATUS = "Release status: "
+
+
+def _key(workspace_id):
+    return "release_day_cover.v1:" + workspace_id
+
+
+def _selection(db, workspace_id):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (_key(workspace_id),)).fetchone()
+    return json.loads(row[0]) if row else {"revision": 0}
+
+
+def _save(db, workspace_id, selection):
+    db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (_key(workspace_id), _json(selection)))
+
+
+def _latest(db):
+    return db.execute("SELECT number,commit_sha,deployed_ms,source FROM releases"
+                      + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
+
+
+def _item(number, title):
+    return f"#{number} {' '.join((title or '').split())}".rstrip()
+
+
+def _status_line(stands, status):
+    lines = stands.split("\n") if stands else []
+    index = int(bool(lines and lines[0].startswith("Next: ")))
+    if index < len(lines) and lines[index].startswith(STATUS):
+        lines[index] = STATUS + status
+    else:
+        lines.insert(index, STATUS + status)
+    return "\n".join(lines)
+
+
+class DayCover:
+    def _day_cover_pipeline(self, db, actor, workspace_id, *, steer=False):
+        workspace = (self._steerer if steer else self._workspace)(db, actor, workspace_id)
+        self._require_day_cover_pipeline(db, workspace_id)
+        return workspace
+
+    def _require_day_cover_pipeline(self, db, workspace_id):
+        if not self._pipeline_on(db, workspace_id)["ships_in_releases"] or self._closed(db, workspace_id):
+            raise Refusal("FORBIDDEN", "The day cover belongs to an open release pipeline")
+
+    def _day_cover_root(self, db, actor, root_id, workspace):
+        message, topic = self._acted_message(db, actor, {"message_id": root_id})
+        if (topic["owner_id"] != workspace["owner_id"] or actor not in (topic["owner_id"], topic["coordinator_id"])):
+            raise Refusal("FORBIDDEN", "Register as the day outcome's owner or coordinator, with the same owner as the pipeline")
+        if (message["private_to"] is not None or topic["kind"] != "topic" or topic["archived"]
+                or topic["state"] == "done" or self._closed(db, topic["workspace_id"])
+                or StackRoots(db, actor).root(root_id) != root_id):
+            raise Refusal("INVALID_ARGUMENT", "Register the first message of an open dossier on the record")
+        return message
+
+    def _bound_day_cover(self, db, workspace, selection):
+        if not selection.get("message_id"):
+            return None
+        actor = selection["registered_by"]
+        try:
+            self._actor(db, actor)
+            self._workspace(db, actor, workspace["id"])
+            message = self._day_cover_root(db, actor, selection["message_id"], workspace)
+        except Refusal:
+            return None
+        return message if message["topic_id"] == selection["topic_id"] else None
+
+    def _view_pipeline_day_cover(self, db, actor, args):
+        workspace_id = args.get("workspace_id")
+        workspace = self._day_cover_pipeline(db, actor, workspace_id)
+        selection = _selection(db, workspace_id)
+        message = self._bound_day_cover(db, workspace, selection)
+        root_id = None
+        if message:
+            try:
+                self._acted_message(db, actor, {"message_id": message["id"]})
+            except Refusal:
+                pass
+            else:
+                root_id = message["id"]
+        return {"workspace_id": workspace_id, "message_id": root_id, "revision": selection["revision"]}
+
+    def _command_pipeline_day_cover_set(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if set(target) != {"workspace_id"} or set(args) != {"message_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name a release pipeline and its day dossier, or clear the selection")
+        workspace_id = target["workspace_id"]
+        root_id = args["message_id"]
+        workspace = self._day_cover_pipeline(db, actor, workspace_id, steer=root_id is None)
+        previous = _selection(db, workspace_id)
+        if envelope["expected"]["day_cover_revision"] != previous["revision"]:
+            raise Refusal("REVISION_CONFLICT", "The day selection changed. Read its current revision.")
+        revision = previous["revision"] + 1
+        selection = {"revision": revision}
+        if root_id is not None:
+            _identifier(root_id, "message_id")
+            root = self._day_cover_root(db, actor, root_id, workspace)
+            binding = {"message_id": root_id, "topic_id": root["topic_id"], "registered_by": actor}
+            if all(previous.get(key) == value for key, value in binding.items()):
+                return {"message_id": root_id, "revision": previous["revision"]}, []
+            selection.update(binding)
+        elif not previous.get("message_id"):
+            return {"message_id": None, "revision": previous["revision"]}, []
+        _save(db, workspace_id, selection)
+        return {"message_id": root_id, "revision": revision}, []
+
+    def _day_cover_forecast(self, db, workspace, selection):
+        pipeline, _, releases, _, pieces, _, _ = self._pipeline_context(db, selection["registered_by"], workspace)
+        item, _ = self._next_startable(db, pipeline, releases)
+        next_step = _item(item["number"], item["title"]) if item else None
+        for piece in pieces:
+            if piece["stage"] and piece["items"]:
+                number = piece["items"][0]
+                words = [_item(number, piece["titles"].get(str(number))), piece["stage"]["name"]]
+                wait = piece.get("forecast", {}).get("waiting_on")
+                if wait in WAIT_WORDS and wait is not None:
+                    words.append(WAIT_WORDS[wait])
+                return " · ".join(words), next_step
+        return None, next_step
+
+    def _write_day_cover(self, db, message, status, steps=None):
+        root = message["id"]
+        before = stored_value(self._act_value(db, root, "cover", ""))
+        value = dict(before, stands=_status_line(before["stands"] or "", status))
+        if steps is not None:
+            sections = dict(before.get("sections", {}))
+            try:
+                sections["how"] = write_cover_steps(sections.get("how", ""), *steps)
+            except ValueError as error:
+                raise Refusal("INVALID_ARGUMENT", str(error)) from error
+            if sum(map(len, sections.values())) > STANDS_CHARS:
+                raise Refusal("INVALID_ARGUMENT", "The forecast does not fit in the day cover sections")
+            value["sections"] = sections
+        if len(value["stands"]) > STANDS_CHARS:
+            raise Refusal("INVALID_ARGUMENT", "The release status does not fit on the day cover")
+        if not has_cover_words(before) and not before.get("birth", {}).get("nature"):
+            value["birth"] = dict(before.get("birth", {}), nature="Tracking")
+        if value != before:
+            if not self._health_author(db):
+                raise Refusal("FORBIDDEN", "The reserved Theseus author is unavailable")
+            revision = self._act_revision(db, root, "cover", "") + 1
+            self._record_cover(db, HEALTH_ACTOR, message, before, value, revision)
+        return value != before
+
+    def _command_pipeline_day_cover_refresh(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if (set(target) != {"workspace_id"} or set(args) != {"release", "commit"}
+                or type(args["release"]) is not int or not isinstance(args["commit"], str)
+                or not COMMIT.fullmatch(args["commit"])):
+            raise Refusal("INVALID_ARGUMENT", "Name the latest deployment's release and full commit")
+        workspace_id = target["workspace_id"]
+        workspace = self._day_cover_pipeline(db, actor, workspace_id, steer=True)
+        release = _latest(db)
+        if (release is None or release["source"] != "deploy"
+                or (release["number"], release["commit_sha"]) != (args["release"], args["commit"])):
+            return {"status": "superseded"}, []
+        selection = _selection(db, workspace_id)
+        message = self._bound_day_cover(db, workspace, selection)
+        if message is None:
+            return {"status": "unavailable"}, []
+        if selection.get("last_refresh") == release["number"]:
+            return {"status": "already refreshed"}, []
+        now_step, next_step = self._day_cover_forecast(db, workspace, selection)
+        self._write_day_cover(db, message, f"Release {release['number']} is Live.",
+                              (now_step or "No work is active", next_step or "No startable item in Next"))
+        _save(db, workspace_id, dict(selection, last_refresh=release["number"]))
+        return {"status": "refreshed"}, []
+
+    def _tick_day_cover(self, db, now):
+        row = db.execute("SELECT workspace_id FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
+        if row is None:
+            return
+        workspace_id = row["workspace_id"]
+        selection = _selection(db, workspace_id)
+        if not selection.get("message_id") or self._closed(db, workspace_id):
+            return
+        release = _latest(db)
+        if release is None or now - release["deployed_ms"] <= RELEASE_GAP_MS:
+            return
+        last_gap = selection.get("last_gap")
+        if last_gap and last_gap[0] == release["number"] and now - last_gap[1] < GAP_INTERVAL_MS:
+            return
+        workspace = db.execute("SELECT * FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
+        message = self._bound_day_cover(db, workspace, selection)
+        if message is None or db.execute(
+            "SELECT 1 FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' AND at_ms>? AND actor_id<>? LIMIT 1",
+            (message["id"], now - EDIT_GRACE_MS, HEALTH_ACTOR),
+        ).fetchone():
+            return
+        gap = self._release_gap(db, workspace_id, now - release["deployed_ms"])
+        if gap is None:
+            return
+        now_step, next_step = self._day_cover_forecast(db, workspace, selection)
+        status = f"{gap}. {now_step or (next_step and 'Next up · ' + next_step) or 'Waiting for startable work'}."
+        try:
+            self._write_day_cover(db, message, status)
+        except Refusal:
+            # A full cover or unavailable system author must not hold the runner's lease.
+            return
+        _save(db, workspace_id, dict(selection, last_gap=[release["number"], now]))
