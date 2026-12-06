@@ -167,7 +167,7 @@ IMAGE_WINDOW = 200
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
 
 
-POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason"}
+POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
 
 
 def _preview(value, size=1024):
@@ -334,7 +334,12 @@ class Conversation:
         if set(target) != {"topic_id"} or "body" not in args or set(args) - POST_FIELDS:
             raise Refusal("INVALID_ARGUMENT", "A post names one topic and carries its body, and optionally attachments, addressees, intent, reply_to, quotes and whisper")
         subjects, blocks = args.get("subjects"), args.get("blocks")
-        snapshot = self._writing({key: value for key, value in args.items() if key not in ("subjects", "go_ahead", "blocks")})
+        confirmation = args.get("no_decision")
+        if "no_decision" in args and (args.get("intent") != "tell" or args.get("whisper")
+                or not isinstance(confirmation, str) or not confirmation.strip() or len(confirmation) > 300):
+            raise Refusal("INVALID_ARGUMENT", "A no-decision confirmation names a reason of up to 300 characters for a public Tell")
+        snapshot = self._writing({key: value for key, value in args.items()
+                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision")})
         # An Ask that asks for a go-ahead offers its people ✅ and 🚫 (reactions.py); only a post says so.
         snapshot["go_ahead"] = go_ahead_flag(args)
         if snapshot.get("reply_to") is not None:
@@ -347,6 +352,8 @@ class Conversation:
         if blocks is not None:
             # What an ask holds is written with it, so the ask and the piece or release it holds never come apart (blocking.py).
             result = dict(result, blocks=self._record_blocks(db, result["message_id"], blocks))
+        if confirmation is not None:
+            result = dict(result, no_decision=confirmation)
         return result, affected
 
     def _command_topic_read_through(self, db, actor, envelope):
