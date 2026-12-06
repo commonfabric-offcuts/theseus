@@ -422,6 +422,7 @@ export class EditorRegistry {
   parkPeopleWriting() {
     if (!this.peopleSignedOut) {
       this.peopleSignedOut = true;
+      this.cancelOpen();
       for (const { editor } of this.sessions.values()) {
         this.cancelSave(editor);
         editor.peopleSignedOut = true;
@@ -431,44 +432,72 @@ export class EditorRegistry {
     return this.keepPeopleWriting();
   }
 
-  async open(sourceRef, { topicId, opener, mode = 'reply', replyCard = null, fromCardReply = false, timing = null } = {}) {
+  async open(sourceRef, { topicId, opener, mode = 'reply', replyCard = null, fromCardReply = false, timing = null,
+    previewSource = null, currentSource = () => true } = {}) {
     // Reserve before local keeping so queued cleanup cannot overtake the open.
     let foreground = this.cleanup.foreground();
     const token = ++this.generation;
+    let discardPreview = null;
     this.pendingOpen = token;
     this.activity();
     try {
     await this.keepBeforeStep(this.interactive);
     if (this.cards?.size) await this.keepEditorsLocal([...this.cards.values()].flatMap(p => Object.values(p.editors)));
     const sourceAuthority = copy(this.runtime.current);
+    const previewsSource = previewSource && !this.current && mode === 'reply' && !replyCard && !fromCardReply && sourceRef.kind === 'message';
+    const current = () => !this.disposed && !this.peopleSignedOut && token === this.generation && currentSource();
+    const ownsOpen = source => current() && (!previewsSource || same(this.runtime.current, sourceAuthority)) &&
+      (!source || currentSource(source));
+    const confirmed = source => !source?.error && source?.instance_id === this.bootstrap.instance_id && same(source.source_ref, sourceRef);
     const [sourceAnswer, state] = await repeatBusyRead(async () => {
       foreground ??= this.cleanup.foreground();
+      let active = true;
       try {
-        return await foreground.read(options => pairedReads([
-          this.api.view('source', sourceRef, { ...options, timing }),
-          this.api.view('editor_state', { source_ref: sourceRef, topic_id: topicId ?? null, limit: this.pendingPageSize, unsent: true }, { ...options, timing }),
-        ]));
+        return await foreground.read(options => {
+          const ownsPreview = source => active && !options.signal?.aborted && this.pendingOpen === token && ownsOpen(source);
+          const showSource = async source => {
+            if (!previewsSource || !ownsPreview(source) || !confirmed(source) || source.topic_id !== topicId ||
+                source.withheld || source.removal) return source;
+            // Keep outgoing writing before drawing. A foreground deadline can
+            // end this attempt while the read or the local keep is still pending.
+            this.leaving = token;
+            await this.keepBeforeStep(this.interactive);
+            if (ownsPreview(source)) discardPreview = previewSource(source, token);
+            return source;
+          };
+          return pairedReads([
+            this.api.view('source', sourceRef, { ...options, timing }).then(showSource),
+            this.api.view('editor_state', { source_ref: sourceRef, topic_id: topicId ?? null, limit: this.pendingPageSize, unsent: true }, { ...options, timing }),
+          ]);
+        });
       } catch (error) {
+        discardPreview?.(); discardPreview = null;
         foreground.release(); foreground = null;
         throw error;
+      } finally {
+        active = false;
       }
-    }, () => !this.disposed && token === this.generation);
+    }, current);
     // A message the person may not read, such as a whisper they are not in, is
     // refused exactly as one that is not there (docs/whispers.md): a link to
     // either opens nothing of it, and says so in plain words (docs/links.md).
     if(sourceAnswer?.error?.code==='PAGE_DELETED'&&state?.error?.code==='PAGE_DELETED')throw Error('This Notebook page was deleted. Its history is kept.');
     if (sourceAnswer?.error?.code === 'FORBIDDEN' && state?.error?.code === 'FORBIDDEN') throw Error('This message is not available to you.');
     this.validateState(state, sourceRef, topicId);
-    const sourceUnavailable = ['FORBIDDEN','PAGE_DELETED'].includes(sourceAnswer?.error?.code) && state.source_available === false && Boolean(state.draft || state.note);
-    if (!sourceUnavailable && (sourceAnswer?.error || sourceAnswer?.instance_id !== this.bootstrap.instance_id ||
-        !same(sourceAnswer.source_ref, sourceRef))) throw Error('The full source identity could not be confirmed.');
-    if (token !== this.generation || this.disposed) return null;
+    const denied = state.source_available === false;
+    const sourceUnavailable = denied && Boolean(state.draft || state.note) &&
+      (confirmed(sourceAnswer) || ['FORBIDDEN', 'PAGE_DELETED'].includes(sourceAnswer?.error?.code));
+    if (denied) { discardPreview?.(); discardPreview = null; }
+    if (denied && !sourceUnavailable && confirmed(sourceAnswer)) throw Error('This message is not available to you.');
+    if (!sourceUnavailable && !confirmed(sourceAnswer)) throw Error('The full source identity could not be confirmed.');
+    const availableSource = sourceUnavailable ? null : sourceAnswer;
+    if (!ownsOpen(availableSource)) return null;
     const context = { instanceId: this.bootstrap.instance_id, actor: this.bootstrap.actor, sourceRef, topicId };
     // The fresh list stands even if this open is dropped below; the view is told.
     this.setPending(editorKey({ ...context, kind: 'reply' }), copy(state.submissions));
     const reply = await this.register({ ...context, kind: 'reply' }, state.draft);
     const note = await this.register({ ...context, kind: 'note' }, state.note);
-    if (token !== this.generation || this.disposed) return null;
+    if (!ownsOpen(availableSource)) return null;
     // A corner can appear after this document saved an empty note. Reuse its
     // editor, but admit the newer saved words while there is no local writing
     // or unsettled save to protect. Never replace a nonempty or uncertain copy.
@@ -484,7 +513,7 @@ export class EditorRegistry {
     // step replaces it, or the step is refused and the writing stays in front.
     this.leaving = token; this.activity();
     await this.keepBeforeStep(this.interactive);
-    if (token !== this.generation || this.disposed) return null;
+    if (!ownsOpen(availableSource)) return null;
     reply.unavailable = sourceUnavailable || !state.destination_available;
     note.unavailable = sourceUnavailable;
     // What the person now reads; writing not yet begun is about it.
@@ -501,7 +530,7 @@ export class EditorRegistry {
     } catch (error) {
       if (token !== this.generation || this.disposed) return null;
       throw error;
-    } finally { foreground?.release(); if (this.pendingOpen === token) this.pendingOpen = null; this.activity(); }
+    } finally { discardPreview?.(); foreground?.release(); if (this.pendingOpen === token) this.pendingOpen = null; this.activity(); }
   }
 
   // Escape before the Reader shows, or a page that is leaving: the open under

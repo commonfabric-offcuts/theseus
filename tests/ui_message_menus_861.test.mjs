@@ -219,7 +219,7 @@ test('the actual app source-open returns only the confirmed current presentation
       status() {}, marks: { open: async () => {
         assert.notEqual(outcome, 'recovering', 'Reader loading waits for draft recovery');
         return outcome === 'cancelled' ? null : p;
-      } }, retired: false,
+      } }, retired: false, shell: { peopleFenced: false }, api: {},
       bootstrap: { instance_id: 'i-fixture' }, reader, releaseTopArrivals() {}, landOn() {} };
     const open = new Function(...Object.keys(env), openCode + '\nreturn openSource;')(...Object.values(env));
     const result = await open({ kind: 'message', id: 'm-first' });
