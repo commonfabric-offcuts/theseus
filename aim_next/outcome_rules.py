@@ -13,6 +13,9 @@ since when Theseus last saw something, and that someone may be working on it
 outside Theseus.
 """
 
+from . import speed_checks
+
+
 # How many facts the peek shows, and how many items are named before
 # "and N more" (D4's facts, mockup 86).
 FACTS_SHOWN = 3
@@ -474,11 +477,33 @@ def regressions(checks, base, now, allowances=(), rerun=None, commit=None):
         members_now, members_base = _members(after, name), _members(against, name)
         if members_now and members_base:
             for member in sorted(members_now):
-                runs_now, runs_base = members_now[member].get("runs") or [], (members_base.get(member) or {}).get("runs") or []
+                current, live = members_now[member], members_base.get(member) or {}
+                runs_now, runs_base = current.get("runs") or [], live.get("runs") or []
+                gate = current.get("speed_gate") if check["source"] in speed_checks.SOURCES else None
                 if len(runs_now) < repeats or len(runs_base) < repeats:
                     found.append({"check_id": check_id, "kind": "fewer", "member": member,
                                   "why": "%s ran %d of %d times" % (member, min(len(runs_now), len(runs_base)), repeats)})
-                elif slower_in_every_run(runs_base, runs_now, tolerance, better):
+                    continue
+                if gate is not None and (gate != live.get("speed_gate")
+                                         or gate not in (speed_checks.MATCHING_TREES, speed_checks.CONFIRM_TIMINGS)):
+                    found.append({"check_id": check_id, "kind": "fewer", "member": member,
+                                  "why": "not compared: the speed pairs use different gate rules"})
+                    continue
+                if gate == speed_checks.MATCHING_TREES:
+                    continue
+                if gate == speed_checks.CONFIRM_TIMINGS and check["source"] in speed_checks.TIMINGS:
+                    if not speed_checks.timing_trips(check, runs_base, runs_now):
+                        continue
+                    replay_base, replay_now = live.get("replay_runs"), current.get("replay_runs")
+                    if not speed_checks.complete_runs(replay_base, repeats) or not speed_checks.complete_runs(replay_now, repeats):
+                        found.append({"check_id": check_id, "kind": "fewer", "member": member,
+                                      "why": "not compared: the timing confirmation did not complete"})
+                        continue
+                    runs_base, runs_now = replay_base, replay_now
+                    worse = speed_checks.timing_trips(check, runs_base, runs_now)
+                else:
+                    worse = slower_in_every_run(runs_base, runs_now, tolerance, better)
+                if worse:
                     found.append({"check_id": check_id, "kind": "failed", "member": member, "now": _median(runs_now),
                                   "base": _median(runs_base), "unit": check.get("unit", ""),
                                   "why": "%s got worse in every run" % member})

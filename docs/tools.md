@@ -568,6 +568,16 @@ Before it lists a process, the deploy reads each fact again, from the live check
 8. An `ordinary` train changes none of the deploy tool (`tools/deploy.py` and every `tools/` module it loads: `tools/release_check.py`, `tools/known_reds.py`, `tools/releases.py`, `tools/train.py`, `tools/checks.py`, the host-source policy `tools/runner_runtime.py`, GitHub's classifier `tools/ci_known_reds.py` with its input-read audit `tools/ci_input_reads.py`, which the known reds reuse, the release check's quarantine `tools/quarantine.py`, and the selection of the steps a small fix touches, `tools/steps_for.py`), the files that classifier requires to equal the event base (those modules and `tools/ci-input-reads.json`), the controller (`.github/`) or the service's data migrations (`aim_next/migrations.py`, where every schema step is a row of `STEPS`), read as the paths that differ between the live HEAD and the merge commit, so an earlier train merged but not deployed counts too. `tests/test_tools_train.py` reads the modules the deploy loads and the classifier's pinned files from the code itself, so one that starts being loaded is guarded or that test fails. The service's own modules (`aim_next/`, apart from its migrations) are what trains ship, and are not guarded. Such a train is `judged-first`. An ordinary train's `judgment` may be `null`; when it is given, each run and check must be completed and name the merge commit as its head.
 9. A `judged-first` train comes with its judgment: every listed run and check is completed and names one head, a parent of the merge commit whose tree is the merge commit's. Each conclusion is recorded as GitHub gives it, beside the audit that read it, whatever it is (train 1 merged with the App check red, on its audit).
 
+Set `"ordinary_group": true` when the ordinary train combines two independently
+approved pieces. List those items once each and in approval order. Before a
+new release, the first merge parent must be the Live predecessor and the
+merge must preserve the pull request head's tree. The pull request head must
+join the two approved sources in order. Release planning checks each source
+history for its own approved item and refuses a source that claims or
+reverts the other group's item. It verifies the final merge's Pipeline
+trailer and keeps approval order even when Git lists the source claims in
+a different order.
+
 `tools/base_move.py` validates an explicit version 4 `base_move` record when the live base has moved.
 It binds the PR head, tested merge, controller-produced App Verdict and audit records for every original red.
 It requires a passing own-case run per engine at the assembly before reusing judgment for its different tree.
@@ -688,9 +698,15 @@ messages. The fixture adds 890 dossier stars and 2,752 Notebook stars through
 Core. Every view has 25 ms of added delay. A second Reader open adds 80 ms to its
 editor-state read with the ordinary open as its control.
 
-Each measure has three samples per tree. The outcome shows medians. The existing
-comparison holds a candidate when every sample is slower than every matched
-live sample. Targets describe what the outcome wants to keep. The Reader and
+Each measure has three samples per tree. Measurements shows the median and
+keeps the first and replay samples from both sides. When the application,
+web and tools Git trees and their archived contents match Live, the deploy
+records that match and lets the speed check pass. For changed trees, a
+timing can hold a candidate only if it exceeds the timing floor in both
+pairs. Each side's replay uses the same tools and archived contents as the
+first comparison. Read counts use their initial comparison. The timing
+floor and owner acceptance are described in [What got worse](targets.md#what-got-worse).
+Targets describe what the outcome wants to keep. The Reader and
 authored-link ceilings subtract the requested improvement from the upper end
 of Triage's Release 389 readings. The existing owner acceptance applies to one
 check and candidate commit. Retrying the same commit beside the same live
@@ -699,6 +715,10 @@ retry uses its own recording times. The duration check uses the times in the
 original local release-check summary. The browser trace and tools are in deploy evidence
 under `release-speed/`, referenced by `02-speed.json`. A refused or incomplete
 browser run stops deployment before the live processes are stopped.
+
+Land the speed rule through the installed predecessor guard. Install the
+reviewed guard after the matching Core is live so the release check and
+Measurements agree on the recorded decision.
 
 Land this deploy change through the judged train path and install and verify the
 updated deploy guard and its speed harness. After the live Core recognizes these

@@ -118,19 +118,19 @@ async function seedCoverRevisions(topic) {
 
 async function seedCoverRevisionReplyPage(topic) {
   const { root } = await seedRecordRetention(topic);
-  const write = note => committed({ method: 'stack_act', kind: 'stack.cover', sender: facts.agent,
-    message_id: root, operation_id: topic + '-' + note, args: { nature: 'Tracking', note } });
-  const first = await write('Marked the crossing.');
+  const write = (note, sender = facts.agent, extra = {}) => committed({ method: 'stack_act', kind: 'stack.cover', sender,
+    message_id: root, operation_id: topic + '-' + note, args: { nature: 'Tracking', note, ...extra } });
+  const first = await write('Marked the crossing.', facts.agent, { stands: 'The routes and trail markers are ready to review.' });
   const boundary = await message(topic, 'older-boundary', { sender: trailLead, join: true, read: true, reply_to: root,
     reply_without_quote: 'Fixture reply.', body: 'Use the crossing past the old mill.' });
-  const second = await write('Added the return route.');
+  const second = await write('Added the return route.', trailLead);
   const third = await write('Checked the return route.');
   for (let index = 0; index < 12; index++) {
     await message(topic, 'newer-reply-' + index, { read: true, reply_to: root,
       reply_without_quote: 'Fixture reply.' });
   }
   await write('Formatted the guide.');
-  const newest = await write('Printed the guide.');
+  const newest = await write('Printed the guide.', trailLead);
   return { root, first, boundary, second, third, newest };
 }
 
@@ -356,8 +356,8 @@ async function recordCase(page, topic, { root, latest, replies }, viewReads) {
 async function recordCoverRevisionsCase(page, topic, { root, interleaved, initial, revised, write }, viewReads) {
   const section = page.locator('#messages > .reply-stack[data-dossier="' + root + '"]');
   const control = section.getByRole('button', { name: 'Record', exact: true });
-  const revisionLines = section.locator(':scope > .stack-replies > [data-cover-revision]');
-  const groups = section.locator(':scope > .stack-replies > [data-cover-run]');
+  const revisionLines = section.locator(':scope > .stack-cover-changes-panel > [data-cover-revision]');
+  const changes = section.getByRole('button', { name: 'Cover changes', exact: true });
   const reading = card(page, interleaved.message_id), width = page.viewportSize().width;
   const press = locator => width === 390 ? locator.tap() : locator.click();
   const historyReads = () => viewReads.filter(read => read.name === 'dossier_cover_revisions');
@@ -411,15 +411,16 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
       await frames(page);
       assert.equal(await revisionLines.count(), 0, 'history waits for the held pointer to release');
     } finally { await page.mouse.up(); }
-    await revisionLines.last().waitFor();
+    await revisionLines.last().waitFor({ state: 'attached' });
+    assert.equal(await changes.getAttribute('aria-expanded'), 'false');
     await frames(page);
     const afterHistory = await box(reading);
     exact(beforeHistory.top, afterHistory.top, 'cover history arriving above an open reply holds the reading position');
     assert.notEqual(await reading.getAttribute('data-folded'), 'true');
-    const order = await section.locator(':scope > .stack-replies > :is([data-id], [data-cover-revision])').evaluateAll(nodes =>
+    const order = await section.locator(':scope > .stack-cover-changes-panel > [data-cover-revision], :scope > .stack-replies > [data-id]').evaluateAll(nodes =>
       nodes.map(node => node.dataset.id ?? Number(node.dataset.coverRevision)));
     assert.ok(order.indexOf(initial.cover_revision) < order.indexOf(interleaved.message_id), JSON.stringify(order));
-    assert.ok(order.indexOf(interleaved.message_id) < order.indexOf(revised.cover_revision), JSON.stringify(order));
+    assert.ok(order.indexOf(revised.cover_revision) < order.indexOf(interleaved.message_id), JSON.stringify(order));
     assert.deepEqual(await revisionLines.locator('.stack-cover-revision-note').allTextContents(),
       ['Field team marked the last junction.', 'The field team chose Saturday.']);
     assert.match(await revisionLines.last().textContent(), /When/);
@@ -434,6 +435,8 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     exact(afterHistory.top, afterArrival.top, 'a reply arriving after cover history preserves reading position');
     assert.equal(historyReads().length, 1);
 
+    await press(changes);
+    assert.equal(historyReads().length, 1, 'the Cover changes heading makes no read');
     const change = revisionLines.last();
     const summary = change.getByRole('button');
     if (width === 390) await press(summary);
@@ -478,19 +481,22 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     const latestGrouped = await write('revisions-guide', { note: 'Have the printed guide ready.' });
     await press(control);
     assert.equal(await revisionLines.count(), 0);
+    assert.equal(await section.locator('.stack-cover-changes-panel').count(), 0);
     assert.equal(historyReads().length, 1);
     capHistory = true;
     await press(control);
-    const group = groups.filter({ hasText: '2 updates' });
-    await group.waitFor();
-    assert.equal(await group.getAttribute('data-cover-run'), String(latestGrouped.cover_revision));
-    assert.equal(await group.getAttribute('aria-expanded'), 'false');
+    await changes.waitFor();
+    assert.equal(await changes.getAttribute('aria-expanded'), 'true', 'closing and reopening the Record preserves the choice');
+    await press(changes);
+    assert.equal(await changes.getAttribute('aria-expanded'), 'false');
+    assert.equal(await changes.locator('.stack-cover-changes-count').textContent(), '2+');
+    assert.equal(Number(await revisionLines.last().getAttribute('data-cover-revision')), latestGrouped.cover_revision);
     assert.equal(await revisionLines.filter({ visible: true }).count(), 0);
     assert.equal(historyReads().length, 2);
     const beforeGroupDetailReads = detailReads().length;
-    if (width === 390) await press(group);
-    else await group.press('Enter');
-    assert.equal(await group.getAttribute('aria-expanded'), 'true');
+    if (width === 390) await press(changes);
+    else await changes.press('Enter');
+    assert.equal(await changes.getAttribute('aria-expanded'), 'true');
     assert.equal(detailReads().length, beforeGroupDetailReads, 'opening a group only reveals its summaries');
     const removedChange = revisionLines.filter({ hasText: 'Corrected the junction label.' });
     assert.equal(await removedChange.getAttribute('data-cover-revision'), String(correction.cover_revision));
@@ -501,7 +507,7 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     assert.equal(await removedDetail.locator('.stack-cover-change-current').count(), 0);
     await press(removedChange.getByRole('button'));
     const more = section.getByRole('button', { name: 'Show earlier cover changes' });
-    const sameGroup = section.locator('[data-cover-run="' + latestGrouped.cover_revision + '"]');
+    const sameGroup = changes;
     await sameGroup.evaluate(node => { node.dataset.fixtureHeld = 'true'; });
     delayOlder = true;
     if (width === 390) await press(more);
@@ -511,7 +517,7 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     await frames(page);
     const groupBefore = await box(sameGroup);
     olderGate.release();
-    await sameGroup.getByText('3 updates', { exact: false }).waitFor();
+    await revisionLines.getByText('Meet at the footbridge.').waitFor();
     await frames(page);
     exact(groupBefore.top, (await box(sameGroup)).top, 'an open group keeps its position as older pages extend it');
     assert.equal(await sameGroup.getAttribute('data-fixture-held'), 'true');
@@ -519,7 +525,7 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     await revisionLines.getByText('Meet at the footbridge.').waitFor();
     assert.equal(historyReads().at(-1).args.cursor, correction.cover_revision);
     assert.equal(await revisionLines.count(), 4);
-    assert.equal(await groups.count(), 1, 'the intervening reply ends the run');
+    assert.equal(await changes.count(), 1, 'the heading persists as pages are added');
     assert.equal(await revisionLines.getByText('Meet at the footbridge.').evaluate(node =>
       node.closest('[data-cover-revision]').dataset.coverRevision), String(firstGrouped.cover_revision));
     if (width === 390) await press(more);
@@ -528,7 +534,8 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     assert.equal(historyReads().length, 4);
     assert.equal(historyReads().at(-1).args.cursor, revised.cover_revision);
     assert.equal(await revisionLines.count(), 5);
-    if (width !== 390) assert.equal(await control.evaluate(node => document.activeElement === node), true);
+    assert.equal(await changes.locator('.stack-cover-changes-count').textContent(), '5');
+    if (width !== 390) assert.equal(await changes.evaluate(node => document.activeElement === node), true);
     if (previewDir) {
       const engine = page.context().browser().browserType().name();
       for (const theme of ['light', 'dark']) {
@@ -550,7 +557,7 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     await press(control);
     await write('revisions-after-close', { note: 'The field guide was sent.' });
     await press(control);
-    await groups.getByText('4 updates', { exact: false }).waitFor();
+    await revisionLines.getByText('The field guide was sent.').waitFor({ state: 'attached' });
     const oldResponse = page.waitForResponse(reply => reply.url().endsWith('/api/view') &&
       reply.request().postDataJSON()?.name === 'dossier_cover_revisions');
     staleGate.release();
@@ -566,39 +573,91 @@ async function recordCoverRevisionReplyPageCase(page, topic, { root, first, boun
   const section = page.locator('#messages > .reply-stack[data-dossier="' + root + '"]');
   const recordButton = section.getByRole('button', { name: 'Record', exact: true });
   const earlier = section.getByRole('button', { name: 'Show earlier replies', exact: true });
-  const revisions = section.locator(':scope > .stack-replies > [data-cover-revision]');
-  const groups = section.locator(':scope > .stack-replies > [data-cover-run]');
+  const changes = section.getByRole('button', { name: 'Cover changes', exact: true });
+  const panel = section.locator(':scope > .stack-cover-changes-panel');
   const reads = name => viewReads.filter(read => read.name === name);
   const width = page.viewportSize().width, press = node => width === 390 ? node.tap() : node.click();
   await press(recordButton);
-  await earlier.waitFor();
-  await revisions.getByText('Printed the guide.').waitFor({ state: 'attached' });
-  assert.equal(await card(page, boundary.message_id).count(), 0);
-  assert.deepEqual(await groups.evaluateAll(nodes => nodes.map(node => Number(node.dataset.coverRun))),
-    [newest.cover_revision], 'group only inside the loaded reply interval');
-  for (const revision of [first, second, third]) {
-    await section.locator('[data-cover-revision="' + revision.cover_revision + '"]').waitFor();
+  await changes.waitFor();
+  assert.equal(await changes.count(), 1);
+  assert.equal(await changes.getAttribute('aria-expanded'), 'false');
+  assert.equal(await panel.isVisible(), false);
+  assert.equal(await changes.evaluate(node => node.previousElementSibling.classList.contains('stack-record-toggle')), true);
+  assert.equal(await changes.locator('.stack-cover-changes-count').textContent(), '5');
+  assert.ok(await changes.locator('time').getAttribute('datetime'));
+  assert.equal(await changes.locator('.stack-cover-changes-writers').textContent(),
+    (await panel.locator('.stack-cover-writer').allTextContents()).join(', '));
+  if (width === 390) {
+    const fits = await changes.evaluate(node => {
+      const time = node.querySelector('time'), writers = node.querySelector('.stack-cover-changes-writers');
+      const original = [time.textContent, writers.textContent];
+      time.textContent = '11:16 AM Thu Nov 12 – 12:16 PM Thu Dec 24';
+      writers.textContent = 'Alexandria Montgomery-Williams, Marguerite Leclerc, Francisco Pereira';
+      try {
+        const right = node.getBoundingClientRect().right;
+        return [time, writers].every(part => part.getBoundingClientRect().right <= right && part.scrollWidth <= part.clientWidth);
+      } finally {
+        [time.textContent, writers.textContent] = original;
+      }
+    });
+    assert.equal(fits, true, 'the summary fits with a longer date range and writer names');
   }
+  assert.equal(await card(page, boundary.message_id).count(), 0);
   assert.equal(reads('topic_messages').filter(read => read.args.dossier_id === root).length, 0);
+  assert.equal(reads('dossier_cover_revisions').length, 1);
+
+  await press(changes);
+  if (width === 390) {
+    assert.deepEqual(await changes.evaluate(node => {
+      const style = getComputedStyle(node);
+      return [style.backgroundColor, style.webkitTapHighlightColor];
+    }), ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
+  }
+  if (width !== 390) {
+    assert.equal(await changes.evaluate(node => document.activeElement === node), true);
+    await changes.evaluate(node => { node.style.outline = 'none'; });
+    await page.keyboard.press('Enter');
+    assert.equal(await changes.getAttribute('aria-expanded'), 'false', 'Return stays with the pointer-focused disclosure');
+    await page.keyboard.press('Enter');
+    assert.equal(await changes.getAttribute('aria-expanded'), 'true');
+    await changes.evaluate(node => { node.style.removeProperty('outline'); });
+  }
+  const groups = () => panel.locator(':scope > :is([data-cover-revision], .stack-cover-writer)').evaluateAll(nodes => {
+    const byWriter = [];
+    for (const node of nodes) {
+      if (node.matches('.stack-cover-writer')) byWriter.push([]);
+      else byWriter.at(-1).push(Number(node.dataset.coverRevision));
+    }
+    return byWriter;
+  });
+  const grouped = await groups();
+  assert.equal(grouped.length, 2);
+  assert.deepEqual(grouped[0].slice(0, 2), [first.cover_revision, third.cover_revision]);
+  assert.deepEqual(grouped[1], [second.cover_revision, newest.cover_revision]);
+  assert.equal(await panel.locator('time').count(), 5);
   assert.equal(reads('dossier_cover_revisions').length, 1);
   assert.equal(reads('dossier_cover_revision').length, 0);
 
   await press(earlier);
   await card(page, boundary.message_id).locator('.stack-record-row').waitFor();
-  await section.locator('[data-cover-run="' + third.cover_revision + '"]').waitFor();
-  const order = await section.locator(':scope > .stack-replies > :is([data-id], [data-cover-run], [data-cover-revision])')
-    .evaluateAll(nodes => nodes.map(node => node.dataset.id ?? node.dataset.coverRun ?? node.dataset.coverRevision));
-  const firstIndex = order.indexOf(String(first.cover_revision));
-  const boundaryIndex = order.indexOf(boundary.message_id);
-  assert.ok(firstIndex >= 0 && firstIndex < boundaryIndex, JSON.stringify(order));
-  assert.deepEqual(order.slice(boundaryIndex, boundaryIndex + 4),
-    [boundary.message_id, String(third.cover_revision), String(second.cover_revision), String(third.cover_revision)]);
-  assert.deepEqual(await groups.evaluateAll(nodes => nodes.map(node => Number(node.dataset.coverRun))),
-    [third.cover_revision, newest.cover_revision], 'group consecutive revisions after the older interval is known');
+  assert.deepEqual(await groups(), grouped);
+  assert.equal(await changes.getAttribute('aria-expanded'), 'true');
   assert.equal(reads('topic_messages').filter(read => read.args.dossier_id === root).length, 1);
   assert.equal(reads('dossier_cover_revisions').length, 1);
   assert.equal(reads('dossier_cover_revision').length, 0);
   record({ phase: 'cover groups with older replies', width, messageReads: 1, historyReads: 1, detailReads: 0 });
+  if (previewDir) {
+    for (const theme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await section.locator(':scope > .dossier-cover').evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 115));
+      await frames(page);
+      await page.screenshot({ path: join(previewDir, `cover-changes-${width}-${theme}.png`), animations: 'disabled' });
+      await press(changes);
+      await frames(page);
+      await page.screenshot({ path: join(previewDir, `cover-changes-folded-${width}-${theme}.png`), animations: 'disabled' });
+      await press(changes);
+    }
+  }
 }
 
 async function recordRetentionCase(page, topic, { root, older, latest }) {

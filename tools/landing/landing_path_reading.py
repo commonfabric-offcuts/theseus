@@ -32,6 +32,10 @@ class BindingMismatch(Refused):
     pass
 
 
+class DayCoverConflict(Refused):
+    pass
+
+
 def _json_bytes(value):
     return (json.dumps(value, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
 
@@ -117,7 +121,7 @@ class Recorder:
         return answer
 
     @contextmanager
-    def _write_slot(self, piece, *, target=None, continue_after_refusal=False):
+    def _write_slot(self, piece, *, target=None, continue_after_refusal=False, only_operation=None):
         target = {"piece_id": piece} if target is None else target
         folder = self.work / hashlib.sha256(piece.encode("utf-8")).hexdigest()
         folder.mkdir(parents=True, exist_ok=True)
@@ -131,14 +135,16 @@ class Recorder:
                 if saved["command"]["target"] != target:
                     raise Refused("The pending reading belongs to another piece: " + str(pending))
                 operation = saved["command"]["operation_id"]
-                recovered = self.view("operation", {"operation_id": operation})
-                if recovered["status"] == "unknown":
-                    recovered = self._send(pending, operation)
-                self._settle(pending, operation, recovered)
-                settled_refusal = continue_after_refusal and recovered.get("recorded") is True
-                if (recovered["status"] != "committed" and not settled_refusal
-                        and (recovered.get("error") or {}).get("code") != "REVISION_CONFLICT"):
-                    raise Refused(_refusal(recovered))
+                if only_operation is None or operation == only_operation:
+                    recovered = self.view("operation", {"operation_id": operation})
+                    if recovered["status"] == "unknown" and only_operation is None:
+                        recovered = self._send(pending, operation)
+                    if only_operation is None or recovered["status"] != "unknown":
+                        self._settle(pending, operation, recovered)
+                        settled_refusal = continue_after_refusal and recovered.get("recorded") is True
+                        if (recovered["status"] != "committed" and not settled_refusal
+                                and (recovered.get("error") or {}).get("code") != "REVISION_CONFLICT"):
+                            raise Refused(_refusal(recovered))
             yield pending
 
     def record(self, piece, candidate, repo, items, *, refresh_chart=True):
@@ -203,13 +209,19 @@ class Recorder:
         target = {"workspace_id": self.settings["workspace"]}
         with self._write_slot("day-cover:" + target["workspace_id"], target=target,
                               continue_after_refusal=True) as pending:
-            selection = self.view("pipeline_day_cover", target)
             release = {key: latest[key] for key in ("release", "commit")}
-            if selection.get("refresh_due") == release:
-                # Reconcile any lost answer before reading what Core still owes.
-                # A settled refusal leaves the day due, so a repaired cover can be retried.
-                self._write(pending, "pipeline.day_cover_refresh", None, release, target=target,
-                            expected={"day_cover_revision": selection["revision"]}, identity=uuid.uuid4().hex)
+            args = dict(release, chart=True) if not self.settings.get("release_chart_cover") else release
+            for attempt in range(2):
+                selection = self.view("pipeline_day_cover", target)
+                if selection.get("refresh_due") != release:
+                    return
+                try:
+                    # Recover lost answers in the write slot before preparing a new refresh.
+                    return self._write(pending, "pipeline.day_cover_refresh", None, args, target=target,
+                                       expected={"day_cover_revision": selection["revision"]}, identity=uuid.uuid4().hex)
+                except DayCoverConflict:
+                    if attempt == 1:
+                        raise
 
     def refresh_chart(self, *, release=False):
         cover = self.settings.get("release_chart_cover")
@@ -297,20 +309,32 @@ class Recorder:
             return self._write(pending, kind, None, args, target=target,
                                expected={"release_plan_revision": revision}, identity=identity)
 
+    def reconcile_group(self, kind, args, revision, *, identity):
+        """Settle this saved group operation if Core recorded it."""
+        workspace = self.settings["workspace"]
+        target = {"workspace_id": workspace}
+        request = self._request(kind, args, target, {"release_plan_revision": revision}, identity)
+        with self._write_slot("release-group:" + workspace, target=target,
+                              only_operation=request["command"]["operation_id"]):
+            pass
+
+    def _request(self, kind, args, target, expected, identity):
+        authority = {key: self.binding[key] for key in ("authority_id", "authority_epoch")}
+        command = {"v": 1, "instance_id": self.binding["instance_id"], "kind": kind, "target": target, "args": args,
+                   "expected": dict(expected, authority=authority)}
+        inputs = [self.binding, command] if identity is None else [self.binding, command, identity]
+        digest = hashlib.sha256(_json_bytes(inputs)).hexdigest()
+        command["operation_id"] = "landing-path-" + digest
+        return {"v": 1, "binding": self.binding, "command": command}
+
     def _write(self, pending, kind, piece, args, *, guard_report=None, identity=None, piece_revision=None,
                target=None, expected=None):
         if expected is None:
             if piece_revision is None:
                 piece_revision = args["observation"]["piece_revision"]
             expected = {"piece_revision": piece_revision}
-        authority = {key: self.binding[key] for key in ("authority_id", "authority_epoch")}
-        command = {"v": 1, "instance_id": self.binding["instance_id"], "kind": kind,
-                   "target": {"piece_id": piece} if target is None else target, "args": args,
-                   "expected": dict(expected, authority=authority)}
-        inputs = [self.binding, command] if identity is None else [self.binding, command, identity]
-        digest = hashlib.sha256(_json_bytes(inputs)).hexdigest()
-        operation = command["operation_id"] = "landing-path-" + digest
-        request = {"v": 1, "binding": self.binding, "command": command}
+        request = self._request(kind, args, {"piece_id": piece} if target is None else target, expected, identity)
+        operation = request["command"]["operation_id"]
         receipt = pending.with_name(operation + ".receipt.json")
         if receipt.exists():
             return self._recorded_result(kind, json.loads(receipt.read_bytes()))
@@ -345,6 +369,8 @@ class Recorder:
 
     def _recorded_result(self, kind, answer):
         if answer.get("status") != "committed":
+            if kind == "pipeline.day_cover_refresh" and (answer.get("error") or {}).get("code") == "REVISION_CONFLICT":
+                raise DayCoverConflict(_refusal(answer))
             raise Refused(_refusal(answer))
         if kind in {"pipeline.landing_path_offer", "pipeline.release_group_record", "pipeline.release_group_offer",
                     "pipeline.release_group_merge_gate", "pipeline.day_cover_refresh"}:

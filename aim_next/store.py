@@ -44,7 +44,7 @@ from .sources import Sources, SOURCE_SCHEMA
 from .wake_health import WakeHealth, WAKE_HEALTH_SCHEMA
 from .health import Health, HEALTH_SCHEMA, LIGHT_KEY
 from . import delivery as _delivery
-from .releases import Releases, JUDGMENT_SCHEMA, RELEASE_SCHEMA, write_judgment, write_release
+from .releases import Releases, JUDGMENT_SCHEMA, RELEASE_SCHEMA, write_disk_freed, write_judgment, write_release
 from .release_cards import ReleaseCards
 from .outcome_light import OutcomeLight
 from .whispers import WHISPER_SCHEMA, redact_topic
@@ -341,6 +341,18 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         attached = self._operator_write(write, "attached", "release judgment")
         return {"instance_id": self.instance_id, "release": found["release"], "attached": attached}
 
+    def record_release_disk(self, record):
+        found = {}
+
+        def write(db):
+            found["disk-freed"], written = write_disk_freed(db, record, _now_ms())
+            if written:
+                self._change(db, "workspace", record["workspace_id"], "checks", "disk-freed", self._commit_seq(db) + 1)
+            return written
+
+        recorded = self._operator_write(write, "recorded", "disk reading")
+        return {"instance_id": self.instance_id, "disk-freed": found["disk-freed"], "recorded": recorded}
+
     def import_pipeline(self, seed, actor):
         """Operator import of the hand-written pipeline (docs/pipeline.md); never a command or an HTTP route."""
         found = {}
@@ -516,6 +528,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             args = envelope.get('args')
             if isinstance(args, dict) and set(args) == {'seat_file'} and args['seat_file'] is True:
                 return self._import_seat_prompt(actor, envelope)
+        if isinstance(envelope, dict) and envelope.get("kind") == "pipeline.day_cover_refresh":
+            args = envelope.get("args")
+            if isinstance(args, dict) and args.get("chart") is True:
+                return self._refresh_day_cover_with_chart(actor, envelope)
         return self._execute_command(actor, envelope)
 
     def _execute_command(self, actor, envelope, preflight=None, effect=None):
