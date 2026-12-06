@@ -9,10 +9,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from aim_next.work_copies import record_source
+from aim_next.work_copies import prepare_source, save_source
+from aim_next.cli_outcome import PipelineVerbs
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'landing'))
 import cleanup_released_work as cleanup  # noqa: E402
@@ -78,7 +80,8 @@ class ReleasedWork(unittest.TestCase):
                 before_effects(self.head)
             return {'release': release}
 
-        with patch.object(cleanup, 'clean', side_effect=completed) as sweep, patch.object(
+        with patch.object(cleanup, 'Recorder', return_value=Mock(binding={'instance_id': 'fixture'})), patch.object(
+                cleanup, 'clean', side_effect=completed) as sweep, patch.object(
                 cleanup, 'disk_available', side_effect=[('disk', 100), ('disk', 120)]) as df, patch.object(
                 cleanup.config, 'cli'), patch.object(
                 cleanup, 'command', side_effect=[subprocess.CalledProcessError(1, 'lost reply'), '{}', '{}']):
@@ -91,6 +94,25 @@ class ReleasedWork(unittest.TestCase):
             self.assertEqual(df.call_count, 2)
         self.assertEqual(replayed['disk-freed'], later['disk-freed'])
         self.assertEqual(replayed['disk-freed']['bytes'], 20)
+
+    def test_a_refused_freeze_cannot_register_hosted_work_copies(self):
+        from aim_next import cli_outcome
+
+        actor = SimpleNamespace(
+            options=SimpleNamespace(repo=str(self.live), base=self.head, head=self.head, piece='p-old',
+                                    profile='/fixture/profile.json', work_copy=[], keep_evidence=[]),
+            profile=SimpleNamespace(db_path=self.parent / 'instance' / 'data.sqlite3'),
+            binding={'instance_id': 'fixture', 'actor_id': 'blue'},
+            view=Mock(return_value={'workspace_id': 'w', 'piece_revision': 6}),
+            command=Mock(side_effect=cleanup.Refused('closed piece')),
+        )
+        with patch.object(cli_outcome, 'source_diff', return_value=[]), patch.object(
+                cli_outcome, 'source_test_bodies', return_value={}), patch.object(
+                cli_outcome.work_copies, 'prepare_source', return_value=object()), patch.object(
+                cli_outcome.work_copies, 'save_source') as saved:
+            with self.assertRaisesRegex(cleanup.Refused, 'closed piece'):
+                PipelineVerbs.do_freeze(actor)
+            saved.assert_not_called()
 
     def test_removes_only_released_clean_copies_and_expired_evidence(self):
         old, old_tree, old_evidence = self.item(32, 12)
@@ -126,31 +148,41 @@ class ReleasedWork(unittest.TestCase):
             work.mkdir(parents=True)
         clean, dirty, open_tree, unknown = blue / 'clean', blue / 'dirty', green / 'open', green / 'unknown'
         reused, moved = blue / 'reused', blue / 'moved'
-        borrowed = green / 'borrowed'
-        for tree in (clean, dirty, open_tree, unknown, reused, borrowed):
+        borrowed, abandoned, switched = green / 'borrowed', blue / 'abandoned', blue / 'switched'
+        for tree in (clean, dirty, open_tree, unknown, reused, borrowed, abandoned, switched):
             self.git('worktree', 'add', '--quiet', '--detach', str(tree), self.head)
         (dirty / 'uncommitted').write_text('retain')
         evidence = blue / 'evidence'
         evidence.mkdir()
         (evidence / 'proof').write_text('shipped proof')
-        record_source(instance, {'instance_id': 'fixture', 'actor_id': 'blue'}, 'w', 'p-shipped',
-                      clean, self.head, [dirty, reused], [evidence], profile=blue.parent / 'blue.profile.json')
-        record_source(instance, {'instance_id': 'fixture', 'actor_id': 'green'}, 'w', 'p-open',
-                      open_tree, self.head, [], [], profile=green.parent / 'green.profile.json')
-        record_source(instance, {'instance_id': 'fixture', 'actor_id': 'blue'}, 'w', 'p-shipped',
-                      borrowed, self.head, [], [], profile=green.parent / 'green.profile.json')
+        mixed = blue / 'mixed'
+        mixed.mkdir()
+        self.git('init', '--quiet', str(mixed / 'local-clone'))
+        (mixed / 'local-clone' / 'unsaved').write_text('keep this checkout')
+
+        def register(source, actor, piece, copies=(), keep=()):
+            prepared = prepare_source(instance, {'instance_id': 'fixture', 'actor_id': actor}, 'w', piece,
+                                      source, self.head, copies, keep, profile=source.parent.parent / f'{actor}.profile.json')
+            save_source(prepared, 6)
+
+        register(clean, 'blue', 'p-shipped', [dirty, reused, switched], [evidence, mixed])
+        register(open_tree, 'green', 'p-open')
+        register(borrowed, 'blue', 'p-shipped')
+        register(abandoned, 'blue', 'p-abandoned')
         self.git('worktree', 'move', str(reused), str(moved))
         self.git('worktree', 'add', '--quiet', '--detach', str(reused), self.head)
+        self.git('switch', '-c', 'new-work', repository=switched)
 
         def view(name, args):
             if name == 'hosted_seat':
                 return {'seat': {'agent_id': args['seat_request_id'].removeprefix('seat-')}}
             if name == 'pipeline_item':
-                return {'item': {'pieces': [{'id': 'p-shipped', 'stages_so_far': [{'left_outcome': 'combined'}]}]}}
-            shipped = args['piece_id'] == 'p-shipped'
+                return {'item': {'pieces': [{'kind': 'release', 'commit': self.head, 'source_piece_ids': ['p-shipped'],
+                                              'stages_so_far': [{'left_outcome': 'shipped'}]}]}}
+            shipped = args['piece_id'] in ('p-shipped', 'p-abandoned')
             actor = 'blue' if shipped else 'green'
             if name == 'pipeline_freeze':
-                return {'freeze': {'head_commit': self.head, 'by': actor}}
+                return {'freeze': {'head_commit': self.head, 'by': actor, 'piece_revision': 6}}
             self.assertEqual(name, 'pipeline_clock')
             return {'clock': {'workspace_id': 'w', 'lane': actor, 'items': [32] if shipped else [36],
                               'first_live': {'release': 12, 'head': self.head, 'items': [32], 'receipts': [12]}
@@ -161,15 +193,39 @@ class ReleasedWork(unittest.TestCase):
         with patch.object(cleanup, 'Recorder', return_value=recorder):
             receipt = self.clean()
         self.assertFalse(clean.exists())
-        for kept in (dirty, open_tree, unknown, reused, moved, borrowed):
+        for kept in (dirty, open_tree, unknown, reused, moved, borrowed, abandoned, switched, mixed / 'local-clone' / 'unsaved'):
             self.assertTrue(kept.exists())
         self.assertEqual({row['path']: row['seat'] for row in receipt['retained_by_seat']},
                          {str(dirty): 'seat-blue', str(open_tree): 'seat-green', str(unknown): 'seat-green',
-                          str(reused): 'seat-blue', str(moved): 'seat-blue', str(borrowed): 'seat-green'})
+                          str(reused): 'seat-blue', str(moved): 'seat-blue', str(borrowed): 'seat-green',
+                          str(abandoned): 'seat-blue', str(switched): 'seat-blue'})
         self.assertFalse(evidence.exists())
         archived = Path(receipt['archived'][0])
         self.assertEqual((archived / 'evidence' / 'proof').read_text(), 'shipped proof')
         self.assertIn('proof', json.loads((archived / 'SHA256.json').read_text()))
+        self.assertTrue(any('contains a Git checkout' in row['reason'] for row in receipt['archive_skips']))
+
+    def test_hosted_evidence_retries_after_an_interrupted_local_retirement(self):
+        source = self.root / 'evidence'
+        source.mkdir()
+        (source / 'proof').write_text('checked source')
+        info = source.stat()
+        entry = {'identity': [info.st_dev, info.st_ino]}
+        held = self.root / 'pending'
+        archive = self.parent / 'archive'
+        archive.mkdir()
+        destination = Path('12/hosted/evidence')
+        archived, skips = [], []
+        with patch.object(cleanup, 'remove_evidence', side_effect=OSError('interrupted')):
+            cleanup.archive_hosted_evidence(source, entry, held, destination, archive, archived, skips)
+        self.assertFalse(source.exists())
+        self.assertTrue(held.exists())
+        source.mkdir()
+        (source / 'new').write_text('unrelated evidence')
+        cleanup.archive_hosted_evidence(source, entry, held, destination, archive, archived, skips)
+        self.assertFalse(held.exists())
+        self.assertEqual((source / 'new').read_text(), 'unrelated evidence')
+        self.assertEqual((archive / destination / 'evidence' / 'proof').read_text(), 'checked source')
 
     def test_refuses_an_unverified_item_or_a_symlink_before_cleanup(self):
         _, old_tree, evidence = self.item(32, 12)
@@ -406,6 +462,16 @@ class PublishedWork(kit_fixture.Seat):
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         latest = json.loads((seat_work / '.released-work.jsonl').read_text().splitlines()[-1])
         self.assertEqual(latest['disk-freed'], reading)
+
+    def test_a_landing_without_optional_cleanup_roots_still_records_disk_space(self):
+        _, attempt, checkout, _, _ = self.published_fixture()
+        del self.settings['cleanup_root']
+        self.write_config()
+        result = self.run_kit('publish.sh', '1300', attempt)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        record = json.loads((Path(self.settings['work']) / '.released-work.jsonl').read_text())
+        self.assertEqual(record['disk-freed']['release'], 9)
+        self.assertTrue(checkout.exists())
 
     def test_verification_failure_retains_the_work_and_publication_can_retry(self):
         folder, attempt, checkout, _, _ = self.published_fixture()

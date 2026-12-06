@@ -120,14 +120,15 @@ after that release’s own dossier and card publication is recorded. The
 currently publishing release’s receipts and attempt stay available through
 that run. Publication records, backups and landing specifications are retained.
 
-Freezing a source checkout inside its hosted seat's work directory records
-the checkout and Git head for that piece. Pass `--work-copy PATH` to register
+After a source freeze is accepted, the CLI records the hosted checkout and
+Git ref for that piece. Pass `--work-copy PATH` to register
 a separate control checkout and `--keep-evidence PATH` to mark a separate
 evidence directory for archiving. These paths must be in the same seat's work
 folder. The kit reads these records after a verified release and confirms the
 piece, bound lane, freeze, and deployment before removing a clean registered
 worktree. It lists retained paths by seat. Marked evidence from older
-deployments follows the archive and retention window above.
+deployments follows the archive and retention window above. Evidence
+directories containing a Git checkout stay with the seat.
 
 Set `archive_root` to this instance's directory on the optional archive drive. Under
 `/Volumes` the kit checks the mount before creating the destination.

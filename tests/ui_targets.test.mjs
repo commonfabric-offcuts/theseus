@@ -49,6 +49,28 @@ test('Measurements gives the before, after, and signed disk change for each rele
   assert.match(host.textContent, /Release 2250\.00 GiB49\.00 GiB-1\.00 GiB/);
 });
 
+test('an older disk page survives a live first-page refresh and preserves the newest release', async t => {
+  const dom = installDocument(t);
+  const host = dom.host(), header = { eyebrow: dom.host(), title: dom.host(), description: dom.host() };
+  const row = release => ({ release, before_bytes: 0, after_bytes: 0, bytes: 0 });
+  const readings = (release, next_cursor) => ({ checks: [], 'disk-freed': { readings: [row(release)], next_cursor } });
+  let release = 23, finish;
+  const older = new Promise(resolve => { finish = resolve; });
+  const page = new MeasurementsPage({ host, header, workspace: 'w1', read: async (name, args) =>
+    name === 'outcome_checks' ? view() : args.cursor === 23 ? older : readings(release, release) });
+  await page.load();
+  const first = buttons(host).find(button => button.textContent === 'Older disk readings').onclick();
+  release = 24;
+  await page.load();
+  finish(readings(22, null));
+  await first;
+  assert.match(host.textContent, /Release 24/);
+  assert.match(host.textContent, /Release 22/);
+  await page.load();
+  assert.match(host.textContent, /Release 22/);
+  assert.equal(buttons(host).some(button => button.textContent === 'Older disk readings'), false);
+});
+
 test('the owner chooses the kind with two chips, one tap each, and the current one is pressed', async t => {
   const f = page(t, view());
   await f.targets.load();

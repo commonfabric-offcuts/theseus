@@ -178,6 +178,10 @@ def write_release(db, record, now_ms):
     return release_item(db.execute(RECORDS + " WHERE releases.number=?", (number,)).fetchone()), True
 
 
+def _disk_key_prefix(workspace):
+    return 'release.disk-freed:' + workspace.encode('utf-8').hex() + ':'
+
+
 def write_disk_freed(db, record, now_ms):
     """Attach the landing disk reading once beside an exact verified deployment."""
     if not isinstance(record, dict) or set(record) != {"workspace_id", "release", "commit", "before_bytes", "after_bytes"}:
@@ -193,7 +197,7 @@ def write_disk_freed(db, record, now_ms):
     row = db.execute("SELECT commit_sha, source FROM releases WHERE number=?", (number,)).fetchone()
     if row is None or row["source"] != "deploy" or row["commit_sha"] != record["commit"]:
         raise Refusal("RELEASE_UNKNOWN", "The disk reading needs the exact verified deployed release")
-    key = f"release.disk-freed:{workspace}:{number}"
+    key = _disk_key_prefix(workspace) + f"{number:010d}"
     reading = dict(record, bytes=after - before, recorded_ms=now_ms)
     previous = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
     if previous is not None:
@@ -206,10 +210,10 @@ def write_disk_freed(db, record, now_ms):
 
 
 def disk_freed_readings(db, workspace, before, limit):
+    prefix = _disk_key_prefix(workspace)
+    upper = prefix + ('~' if before is None else f'{before:010d}')
     rows = [json.loads(row["value"]) for row in db.execute(
-        "SELECT m.value FROM releases r JOIN metadata m ON m.key=? || r.number "
-        "WHERE (? IS NULL OR r.number < ?) ORDER BY r.number DESC LIMIT ?",
-        (f"release.disk-freed:{workspace}:", before, before, limit + 1))]
+        "SELECT value FROM metadata WHERE key>=? AND key<? ORDER BY key DESC LIMIT ?", (prefix, upper, limit + 1))]
     return {"readings": rows[:limit], "next_cursor": rows[limit - 1]["release"] if len(rows) > limit else None}
 
 

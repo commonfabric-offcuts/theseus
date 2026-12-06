@@ -499,7 +499,8 @@ export class OutcomeTargets {
 export class MeasurementsPage {
   constructor({ host, header, workspace, read }) {
     Object.assign(this, { host, header, workspace, read });
-    this.older = [];
+    this.olderDisk = null;
+    this.loadingDisk = false;
   }
 
   async load() {
@@ -508,6 +509,7 @@ export class MeasurementsPage {
       this.header.eyebrow.textContent = view.workspace_id;
       this.header.title.textContent = `Measurements: ${view.workspace_title}`;
       this.header.description.textContent = 'Every check of this outcome, with each reading by release and what produced it.';
+      this.latest = { view, readings };
       this.paint(view, readings);
       return true;
     } catch (error) {
@@ -524,8 +526,13 @@ export class MeasurementsPage {
     }
     const parts = [el('p', null, el('a', { href: '?' + new URLSearchParams({ workspace: view.workspace_id }), text: `← ${view.workspace_title}` })),
       el('p', null, chip(WORD[view.word] ?? 'No target yet', 'word-' + view.word), ' ', view.target?.text ?? '')];
-    const disk = readings['disk-freed'];
-    if (disk?.readings.length) parts.push(this.diskMeasurements(view, readings, disk));
+    const top = readings['disk-freed'];
+    const disk = top && this.olderDisk ? {
+      readings: [...top.readings, ...this.olderDisk.readings.filter(row => !top.readings.some(current => current.release === row.release))]
+        .sort((a, b) => b.release - a.release),
+      next_cursor: this.olderDisk.next_cursor,
+    } : top;
+    if (disk?.readings.length) parts.push(this.diskMeasurements(disk));
     for (const [name, checks] of byGroup) {
       parts.push(el('h2', { class: 'tg-section', text: name }));
       for (const check of checks) {
@@ -544,7 +551,7 @@ export class MeasurementsPage {
     repaint(this.host, ...parts);
   }
 
-  diskMeasurements(view, readings, disk) {
+  diskMeasurements(disk) {
     const gib = bytes => `${(bytes / 2 ** 30).toFixed(2)} GiB`;
     const rows = disk.readings.map(reading => el('tr', null, el('th', { scope: 'row' }, `Release ${reading.release}`),
       el('td', { text: gib(reading.before_bytes) }), el('td', { text: gib(reading.after_bytes) }),
@@ -555,20 +562,27 @@ export class MeasurementsPage {
         el('thead', null, el('tr', null, headings.map(text => el('th', { scope: 'col', text })))), el('tbody', null, rows))));
     if (disk.next_cursor !== null) {
       const older = el('button', { type: 'button', text: 'Older disk readings' });
+      older.disabled = this.loadingDisk;
       older.onclick = async () => {
+        if (this.loadingDisk) return;
+        this.diskError = null;
+        this.loadingDisk = true;
         older.disabled = true;
         try {
           const page = await this.read('check_readings', { workspace_id: this.workspace, cursor: disk.next_cursor });
           const next = page['disk-freed'];
-          this.paint(view, { ...readings, 'disk-freed': { readings: [...disk.readings, ...(next?.readings ?? [])],
-            next_cursor: next?.next_cursor ?? null } });
+          this.olderDisk = { readings: [...disk.readings, ...(next?.readings ?? [])], next_cursor: next?.next_cursor ?? null };
+          this.loadingDisk = false;
+          this.paint(this.latest.view, this.latest.readings);
         } catch (error) {
-          older.disabled = false;
-          section.append(el('p', { class: 'notice', text: error.message }));
+          this.loadingDisk = false;
+          this.diskError = error.message;
+          this.paint(this.latest.view, this.latest.readings);
         }
       };
       section.append(older);
     }
+    if (this.diskError) section.append(el('p', { class: 'notice', text: this.diskError }));
     return section;
   }
 }

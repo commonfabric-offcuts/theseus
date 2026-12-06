@@ -390,10 +390,11 @@ class PipelineVerbs:
             test_sources = source_test_bodies(options.repo, options.head, files)
         except ValueError as error:
             self.refuse('INVALID_ARGUMENT', str(error))
+        prepared = None
         try:
-            work_copies.record_source(self.profile.db_path.parent, self.binding, observed["workspace_id"],
-                                      options.piece, options.repo, options.head, options.work_copy, options.keep_evidence,
-                                      profile=options.profile)
+            prepared = work_copies.prepare_source(self.profile.db_path.parent, self.binding, observed["workspace_id"],
+                                                 options.piece, options.repo, options.head, options.work_copy,
+                                                 options.keep_evidence, profile=options.profile)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             if options.work_copy or options.keep_evidence:
                 self.refuse('INVALID_ARGUMENT', str(error))
@@ -401,6 +402,10 @@ class PipelineVerbs:
         result = self.command('pipeline.freeze', {'piece_id': options.piece},
             {'base_commit': options.base, 'head_commit': options.head, 'files': files, 'test_sources': test_sources},
             {'piece_revision': observed['piece_revision']})
+        try:
+            work_copies.save_source(prepared, result['freeze']['piece_revision'])
+        except (OSError, ValueError, KeyError) as error:
+            self.out.plain(f'The source is frozen. Could not record its hosted work copies: {error}')
         self.out.plain('froze %s at %s · %s' % (options.piece, options.head,
             'judged' if result['freeze']['judged'] else 'ordinary'))
 

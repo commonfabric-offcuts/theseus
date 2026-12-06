@@ -1059,6 +1059,8 @@ class Checks:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
             raise Refusal("INVALID_ARGUMENT", "limit is 1 to 50 releases")
         before = args.get("cursor")
+        if before is not None and (type(before) is not int or not 1 <= before <= 2 ** 31):
+            raise Refusal("INVALID_ARGUMENT", "Use the previous release number as the Measurements cursor")
         checks = []
         oldest = None
         for check, status in zip(context["checks"], context["statuses"]):

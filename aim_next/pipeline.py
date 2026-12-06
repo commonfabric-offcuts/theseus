@@ -1821,6 +1821,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths):
                               "AND json_extract(payload,'$.release')=? ORDER BY seq DESC LIMIT 1",
                               (workspace["id"], piece["id"])).fetchone()
             payload = _loads(fact["payload"], {}) if fact else {}
+            view["source_piece_ids"] = payload.get("pieces", [])
             planned = payload.get("judged_train")
             view["train_sources"] = planned["sources"] if isinstance(planned, dict) else None
             view["train_candidate"] = planned.get("candidate_commit") if isinstance(planned, dict) else None
