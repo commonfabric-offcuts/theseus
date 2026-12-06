@@ -49,6 +49,8 @@ def steps(report):
     if report.get("repetitions") != speed_checks.REPEATS or not report.get("version"):
         raise ValueError("The speed report did not complete its fixed comparison")
     fixture = report["fixture"]
+    if "agent_activity" in fixture or "set_aside_dossiers" in fixture:
+        raise ValueError("The landing speed report used the dedicated agent fixture")
     required = dict(messages=30000, dossiers=7085, notebooks=14800, topics=181, stars=890, notebook_stars=2752)
     if (any(fixture.get(key, 0) < expected for key, expected in required.items())
             or (fixture.get("large_messages"), fixture.get("medium_messages")) != (6235, 1458)):

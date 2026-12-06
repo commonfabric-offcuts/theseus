@@ -16,7 +16,7 @@ if (tempLease !== undefined) assert.match(tempLease, /^(?:[3-9]|[1-9]\d+)$/);
 const fixtureStdio = ['pipe', 'pipe', 'pipe', ...(tempLease === undefined ? [] : [Number(tempLease)])];
 
 async function fixture(checkout, name) {
-  const child = spawn('/usr/bin/python3', ['-B', fixtureScript, checkout, join(evidence, name), ...(quick ? ['--quick'] : [])], { stdio: fixtureStdio });
+  const child = spawn('/usr/bin/python3', ['-B', fixtureScript, checkout, join(evidence, name), '--routine', ...(quick ? ['--quick'] : [])], { stdio: fixtureStdio });
   const stopped = once(child, 'close');
   child.stderr.pipe(process.stderr, { end: false });
   const lines = createInterface({ input: child.stdout });

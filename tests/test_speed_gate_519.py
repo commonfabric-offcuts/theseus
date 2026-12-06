@@ -35,6 +35,13 @@ class SpeedGateCase(unittest.TestCase):
             self.assertLessEqual({fixture["target_topic"], fixture["medium_topic"]},
                                  {row["id"] for row in rail})
 
+            routine = subprocess.run([
+                sys.executable, "-I", str(checkout / "tools/release_speed_fixture.py"),
+                str(checkout), str(root), "--quick", "--seed-only", "--routine",
+            ], capture_output=True, text=True)
+            self.assertNotEqual(routine.returncode, 0)
+            self.assertIn("does not match the requested history", routine.stderr)
+
             agents = fixture["agent_activity"]
             self.assertEqual(len(agents), 8)
             plan = release_speed_fixture.activity_plan(quick=False)
@@ -80,6 +87,37 @@ class SpeedGateCase(unittest.TestCase):
                 item = fixture_view("pipeline_item", workspace_id="w", number=number)["item"]
                 [piece] = [piece for piece in item["pieces"] if piece["kind"] == "piece"]
                 self.assertEqual((item["glyph"], piece["started"]["by"]), ("shipped", builder))
+
+    def test_routine_speed_fixture_keeps_the_existing_board(self):
+        checkout = Path(__file__).resolve().parents[1]
+        with TemporaryDirectory(prefix="speed-routine-") as folder:
+            root = Path(folder) / "seed"
+            command = [sys.executable, "-I", str(checkout / "tools/release_speed_fixture.py"),
+                       str(checkout), str(root), "--quick", "--seed-only"]
+            fixture = json.loads(subprocess.check_output([*command, "--routine"]))
+            self.assertEqual(
+                (fixture["messages"], fixture["topics"], fixture["notebooks"], fixture["stars"], fixture["notebook_stars"],
+                 fixture["large_messages"], fixture["medium_messages"]),
+                (402, 13, 50, 25, 30, 95, 82),
+            )
+            self.assertEqual(fixture["resident"], "m-00000000000000000000000000000547")
+            self.assertNotIn("agent_activity", fixture)
+            self.assertNotIn("set_aside_dossiers", fixture)
+            store, _ = open_seed(root)
+            team = store.view("reader", "workspace_team", {"workspace_id": "w"})
+            self.assertNotIn("error", team, team)
+            self.assertEqual({row["actor_id"] for row in team["items"]}, {"owner", "reader", "worker"})
+
+            mismatched = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(mismatched.returncode, 0)
+            self.assertIn("does not match the requested history", mismatched.stderr)
+
+    def test_landing_receipt_refuses_dedicated_agent_history(self):
+        for field in ("agent_activity", "set_aside_dossiers"):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(ValueError, "used the dedicated agent fixture"):
+                    release_speed.steps({"repetitions": speed_checks.REPEATS, "version": "test",
+                                         "fixture": {field: {}}})
 
     def test_speed_comparison_puts_disposable_data_in_the_selected_instance_temp(self):
         with TemporaryDirectory(prefix="speed-owned-") as directory:

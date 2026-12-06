@@ -699,11 +699,15 @@ the logs and timing receipt stay with the evidence. If the pair is cut short
 while a fixture is still writing, the sweep can remove it after the lease and
 open handles are gone.
 
-Each side receives a database with at least 30,000 messages, 7,085
+The routine landing runner selects `--routine` for both sides. Each side
+receives a database with at least 30,000 messages, 7,085
 dossiers and 14,800 Notebook pages. The measured topics have 6,235 and 1,458
 messages. The fixture adds 890 dossier stars and 2,752 Notebook stars through
-Core. Its Team has eight synthetic agents with post shares from 13% to 74%.
-The two busiest have 50,000 and 25,000 commands and 6,000 and 3,000 hosted
+Core.
+
+The concurrent card comparison and Triage's Team baseline use the dedicated
+agent board. Its Team has eight synthetic agents with post shares from 13%
+to 74%. The two busiest have 50,000 and 25,000 commands and 6,000 and 3,000 hosted
 turn receipts. Their work spans one to four topics each and includes pending
 and acknowledged deliveries. Three agents write Notebook pages and cover
 payloads, two publish attachments, and one builds two items in a recorded
