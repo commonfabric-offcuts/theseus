@@ -135,11 +135,16 @@ test('the ready fix keeps its estimate when the group still needs approval', () 
     single: { items: items.slice(0, 1), estimated_live_ms: at(7, 45), deploys_saved: 0, blocker: null },
     group: { items, estimated_live_ms: null, deploys_saved: 1, blocker: 'companion_approval' },
   }, NOW);
-  assert.equal(options[0].estimate, 'Estimated live 7:45 AM');
+  assert.equal(options[0].estimate, 'Live about 7:45 AM');
   assert.equal(options[0].blocker, undefined);
   assert.deepEqual(options[1].items, items);
-  assert.equal(options[1].blocker, 'Waiting for the other item’s approval.');
+  assert.equal(options[1].blocker, 'Waiting for 8’s approval.');
   assert.equal(options[1].savings, '1 fewer deploy if grouped');
+  const [group] = releaseOptionWords({ group: {
+    items, estimated_live_ms: at(7, 48), evidence: { fallback_at_ms: at(7, 50) },
+  } }, NOW);
+  assert.equal(group.estimate, 'Live about 7:48 AM');
+  assert.equal(group.fallback, 'If the group isn’t live by 7:50 AM, ship 7 on its own.');
 });
 
 test('an answer that is not this instance’s pipeline is refused loudly', () => {

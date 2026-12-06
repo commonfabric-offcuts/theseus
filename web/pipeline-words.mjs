@@ -311,14 +311,16 @@ export function releaseOptionWords(options, now) {
   return entries.map(([kind, heading, option]) => ({
     kind, heading, token: option.token,
     items: option.items,
-    estimate: option.estimated_live_ms == null ? 'Live estimate unavailable' : `Estimated live ${shownTime(option.estimated_live_ms, now)}`,
+    estimate: option.estimated_live_ms == null ? 'Live estimate unavailable' : `Live about ${shownTime(option.estimated_live_ms, now)}`,
     savings: option.deploys_saved === 1 ? '1 fewer deploy if grouped' : '',
     blocker: {
-      companion_approval: 'Waiting for the other item’s approval.',
+      companion_approval: `Waiting for ${option.items[1]?.number}’s approval.`,
       combined_evidence: 'Waiting for checks on the combined change.',
       fallback_time_too_soon: 'The estimated live time is later than the group’s fallback.',
     }[option.blocker],
-    fallback: option.evidence ? `Fall back at ${shownTime(option.evidence.fallback_at_ms, now)}` : '',
+    fallback: option.evidence
+      ? `If the group isn’t live by ${shownTime(option.evidence.fallback_at_ms, now)}, ship ${option.items[0].number} on its own.`
+      : '',
   }));
 }
 

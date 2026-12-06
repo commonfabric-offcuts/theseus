@@ -31,17 +31,14 @@ try {
   let serial = 0;
   const view = (name, args) => control({ method: 'agent_view', actor, name, args });
   const options = async () => (await view('pipeline', { ...workspace, section: 'now' })).facts.release_options;
-  async function pipeline(kind, target, args, sender) {
+  async function pipeline(kind, target, args, sender, at_ms) {
     const response = await control({ method: 'pipeline', operation_id: 'group-preview-' + ++serial,
-      kind: 'pipeline.' + kind, target, args, sender, ...workspace });
+      kind: 'pipeline.' + kind, target, args, sender, at_ms, ...workspace });
     assert.equal(response.status, 'committed', JSON.stringify(response));
     return response.result;
   }
 
   const base = 'a'.repeat(40);
-  await control({ method: 'targets', kind: 'release', operation_id: 'group-preview-release',
-    record: { release: 429, commit: base, items: [], source: 'backfill',
-      deployed_at: new Date().toISOString().replace('Z', '+00:00') } });
   await pipeline('configure', workspace, { enabled: true, ships_in_releases: true });
   const stages = [
     { stage_id: 'build', name: 'Build' }, { stage_id: 'review', name: 'Review' },
@@ -56,6 +53,29 @@ try {
       size: 'small', sources: [{ note: 'Synthetic bookshop release preview.' }] });
     const target = await pipeline('piece_start', workspace, { numbers: [number], topic_id: topic.id, stage_id: 'build' });
     pieces.push({ number, topic: topic.id, target: { piece_id: target.piece_id } });
+  }
+
+  // Three completed releases provide a real three-minute forecast from Core.
+  const historyTopic = 'shipped-repairs';
+  const earlier = Date.now() - 3_600_000;
+  const recordRelease = (release, commit, items, ms) => control({ method: 'targets', kind: 'release',
+    operation_id: 'group-preview-release-' + release,
+    record: { release, commit, items, source: 'backfill', deployed_at: new Date(ms).toISOString().replace('Z', '+00:00') } });
+  await recordRelease(426, '6'.repeat(40), [], earlier - 60_000);
+  await control({ method: 'light_outcome', outcome: workspace.workspace_id, exists: true,
+    topic: { id: historyTopic, title: 'Previously shipped bookshop repairs' } });
+  for (const [index, commit] of ['7'.repeat(40), '8'.repeat(40), base].entries()) {
+    const ms = earlier + index * 300_000;
+    const { number } = await pipeline('item_add', workspace, { title: 'Earlier bookshop repair',
+      section: 'now', size: 'small', sources: [{ note: 'Synthetic release history.' }] });
+    const { piece_id: built } = await pipeline('piece_start', workspace,
+      { numbers: [number], topic_id: historyTopic, stage_id: 'wait' }, actor, ms);
+    const { piece_id: released, release_number } = await pipeline('combine', workspace,
+      { piece_ids: [built], topic_id: historyTopic, commit_sha: commit }, actor, ms);
+    const target = { piece_id: released };
+    await pipeline('stage_enter', target, { stage_id: 'checks', left_outcome: 'approved' }, actor, ms + 60_000);
+    await pipeline('piece_finish', target, {}, actor, ms + 180_000);
+    await recordRelease(release_number, commit, [number], ms + 180_000);
   }
   async function approve(piece, head) {
     await pipeline('freeze', piece.target, { base_commit: base, head_commit: head, files: ['web/fixture.mjs'] });
@@ -107,7 +127,8 @@ try {
   }
 
   await display(390, 'light', 'waiting', async (_page, block) => {
-    assert.ok(await block.getByText('Waiting for the other item’s approval.').isVisible());
+    assert.ok(await block.getByText(`Waiting for ${pieces[1].number}’s approval.`).isVisible());
+    assert.equal(await block.getByText(/^Live about /).count(), 1);
     assert.equal(await block.getByRole('button', { name: 'Choose ship the ready fix now' }).isEnabled(), true);
     assert.equal(await block.getByRole('button', { name: 'Choose ship the proposed group' }).count(), 0);
   });
@@ -123,11 +144,14 @@ try {
     fallback_at_ms: Date.now() + 600_000 }, agent);
   const checked = await options();
   assert.ok(checked.single.token && checked.group.token);
+  assert.ok(checked.single.estimated_live_ms > Date.now());
+  assert.equal(checked.single.estimated_live_ms, checked.group.estimated_live_ms);
 
   for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
     await display(width, theme, 'comparison', async (_page, block) => {
       assert.ok(await block.getByText('1 fewer deploy if grouped').isVisible());
-      assert.ok(await block.getByText(/^Fall back at/).isVisible());
+      assert.equal(await block.getByText(/^Live about /).count(), 2);
+      assert.ok(await block.getByText(new RegExp(`^If the group isn’t live by .+, ship ${numbers[0]} on its own\\.$`)).isVisible());
       assert.equal(await block.getByRole('button', { name: 'Choose ship the proposed group' }).isEnabled(), true);
     });
   }
@@ -140,6 +164,11 @@ try {
     await page.reload();
     const link = block.getByRole('link', { name: 'Open the landing offer' });
     await link.waitFor();
+    const chosen = block.locator('.pl-release-chosen');
+    assert.ok(await chosen.getByText('✓ Chosen', { exact: true }).isVisible());
+    assert.equal(await chosen.getByRole('button').count(), 0);
+    assert.notEqual(await chosen.evaluate(el => getComputedStyle(el).borderColor),
+      await block.locator('article').first().evaluate(el => getComputedStyle(el).borderColor));
     const query = new URL(await link.getAttribute('href'), url).searchParams;
     assert.equal(query.get('topic'), pieces[0].topic);
     assert.equal(query.get('message'), offer);

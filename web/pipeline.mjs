@@ -241,7 +241,8 @@ export class PipelinePage {
     }
     const releaseOptions = answer.facts?.release_options;
     const options = releaseOptionWords(releaseOptions, now);
-    const choice = releaseChoiceWords(releaseOptions?.selected, this.reader);
+    const savedChoice = releaseOptions?.selected;
+    const choice = releaseChoiceWords(savedChoice, this.reader);
     const offer = releaseOptions?.selected_offer;
     if (options.length || choice) {
       page.push(section(answer.release_piece ? 'Release plan' : 'Next release', null,
@@ -251,9 +252,11 @@ export class PipelinePage {
           : null,
         el('div', { class: 'pl-release-options' }, ...options.map(option => {
           const key = `release-option:${option.kind}`;
-          const selected = releaseOptions.selected?.option === option.kind && releaseOptions.selected.status === 'ready';
+          const selected = savedChoice?.status === 'ready' && savedChoice.option === option.kind &&
+            savedChoice.items.length === option.items.length &&
+            option.items.every((item, index) => item.number === savedChoice.items[index]);
           const pending = this.pendingReleaseChoice?.args.option === option.kind;
-          return el('article', { class: 'pl-item', 'data-key': key },
+          return el('article', { class: selected ? 'pl-item pl-release-chosen' : 'pl-item', 'data-key': key },
             el('h3', { class: 'pl-title', text: option.heading }),
             el('ul', { class: 'pl-meta pl-release-items' }, ...option.items.map(item => el('li', {},
               el('a', { href: pipelineHref(this.workspace, item.number), text: `${item.number} · ${item.title ?? 'Open item'}` })))),
@@ -261,11 +264,11 @@ export class PipelinePage {
             option.savings ? el('p', { class: 'pl-meta', text: option.savings }) : null,
             option.fallback ? el('p', { class: 'pl-meta', text: option.fallback }) : null,
             option.blocker ? el('p', { class: 'pl-meta', text: option.blocker }) : null,
-            pipeline.you_steer && (option.token || pending) ? el('button', {
+            selected ? el('strong', { class: 'pl-meta' }, '✓ Chosen') : pipeline.you_steer && (option.token || pending) ? el('button', {
               type: 'button', 'data-role': 'choose-release-plan',
-              disabled: selected || (this.pendingReleaseChoice !== null && !pending),
+              disabled: this.pendingReleaseChoice !== null && !pending,
               'aria-label': pending ? 'Check the saved release choice' : `Choose ${option.heading.toLowerCase()}`,
-              text: pending ? 'Check choice' : selected ? 'Chosen' : 'Choose this plan',
+              text: pending ? 'Check choice' : 'Choose this plan',
               onclick: () => this.chooseRelease(key, option, releaseOptions.revision),
             }) : null,
             ...this.said(key));
