@@ -21,25 +21,18 @@ import argparse
 import fcntl
 import json
 import os
-import pwd
 from pathlib import Path
 import signal
 import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from aim_next.host_work import lock_dir, test_environment  # noqa: E402
+
 SLOTS = 3
 WAIT_LOG = 'run-slot-waits.jsonl'
 RUN_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-# Lanes run their tests with HOME pointed at scratch, so the default comes from the
-# account's own home and every seat on this Mac meets the same files.
-DEFAULT_DIR = Path(pwd.getpwuid(os.getuid()).pw_dir) / '.local' / 'share' / 'theseus' / 'locks'
-
-
-def lock_dir():
-    path = Path(os.environ.get('THESEUS_LOCK_DIR') or DEFAULT_DIR)
-    path.mkdir(parents=True, exist_ok=True)
-    return path
 
 
 class Held:
@@ -154,9 +147,9 @@ def take_slot(directory, label, slots, waits, poll=1.0):
             waits.append((started_ms, time.monotonic_ns() - started_ns))
 
 
-def run_child(command, held):
+def run_child(command, held, *, env=None, descriptors=()):
     # The command holds the same open files, so a lock outlives a killed wrapper while its command runs.
-    child = subprocess.Popen(command, pass_fds=[h.fd for h in held])
+    child = subprocess.Popen(command, env=env, pass_fds=[*(h.fd for h in held), *descriptors])
 
     def forward(signum, _frame):
         child.send_signal(signum)
@@ -216,7 +209,8 @@ def run(label, command, slots=SLOTS):
         return 128 + error.signum
     try:
         record_slot_wait(directory, waits, abandoned=False)
-        return run_child(command, [running, slot])
+        with test_environment() as (env, descriptors):
+            return run_child(command, [running, slot], env=env, descriptors=descriptors)
     finally:
         slot.release()
         running.release()

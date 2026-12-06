@@ -11,6 +11,9 @@
 # summary does not add up, its result lines or plan do not match its counts, it ran a fraction of the suite, its summary and its failing identities disagree, node's return code disagrees with its
 # summary, or the carry's failure count rose without a named new failure.
 set -u
+if [ "${THESEUS_COMPARISON_WRAPPED:-}" != 1 ]; then
+  exec /usr/bin/python3 -I "$(dirname "$0")/../with_comparison.py" /bin/bash "$0" "$@"
+fi
 . "$(dirname "$0")/kit.sh"
 CARRY="$1"; LIVE="${2:-$(cfg live)}"
 SCRATCH=$(cfg scratch) || exit 2

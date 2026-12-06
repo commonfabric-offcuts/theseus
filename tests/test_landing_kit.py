@@ -36,6 +36,11 @@ class Seat(unittest.TestCase):
         self.kit = self.root / 'clone' / 'tools' / 'landing'
         shutil.copytree(KIT, self.kit, ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copy(ROOT / 'tools' / 'lane_lock.py', self.kit.parent / 'lane_lock.py')
+        shutil.copy(ROOT / 'tools' / 'with_comparison.py', self.kit.parent / 'with_comparison.py')
+        package = self.kit.parents[1] / 'aim_next'
+        package.mkdir()
+        (package / '__init__.py').touch()
+        shutil.copy(ROOT / 'aim_next' / 'host_work.py', package / 'host_work.py')
         self.settings = {key: str(self.root / key) for key in config.KEYS}
         self.settings.update({'guard': 'guard.json', 'seat': 'tester', 'workspace': 'w', 'dossier_tells': 'tony',
                               'cards_note': 'n-1', 'releases_topic': 't-1', 'remote': 'r', 'repo': 'o/r', 'release_branch': 'b'})

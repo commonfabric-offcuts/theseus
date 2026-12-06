@@ -37,6 +37,8 @@ import time
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from aim_next import host_work  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[1]
 PYTHON = "/usr/bin/python3"
 CHROME_SUFFIX = "/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
@@ -672,6 +674,7 @@ def quarantined(steps):
     return [{"step": step["name"], "case": case} for step in steps for case in (step.get("quarantine") or {}).get("held") or []]
 
 
+@host_work.comparison()
 def check(root, out, chrome, python, node, playwright=None, repeats=1, only=None, base=None, report=None, live=None,
           quarantine_at=None, scoped=None, python_shard=None):
     """Run every step serially (or only those named) and write summary.json; returns the summary.

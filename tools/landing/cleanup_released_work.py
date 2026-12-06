@@ -13,7 +13,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from aim_next import host_work  # noqa: E402
 import config  # noqa: E402
 import released_evidence_archive as archive  # noqa: E402
 from landing_path_reading import Recorder, Refused  # noqa: E402
@@ -283,6 +285,8 @@ def clean(settings, item, release):
                     archive_skips.append({'path': str(path), 'reason': 'overlaps a registered worktree'})
                     continue
                 retire_evidence(path, archive_base / 'landing' / name, archive_root, archived, archive_skips)
+
+    print('test temp sweep', json.dumps(host_work.sweep_test_temp(settings.get('instance'))))
 
     cutoff = time.time() - QUIET_SECONDS
     for path, numbers in loose.items():
