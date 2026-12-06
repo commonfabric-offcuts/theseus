@@ -499,8 +499,30 @@ versions in the background. Unread navigation and the opening readiness mark
 can finish while those checks continue. Publishing new writing waits until
 the initial lookup completes.
 
-The `topic_open_timings` view returns the latest 20 opens for the reader.
-With `workspace_id`, it returns the workspace owner's opens for topics
-the caller can still read in that workspace. Other callers need an active
-delegation grant from that owner in the workspace. Timing reports never
-record a topic title or message content, and the view needs no page-open read.
+The `topic_open_timings` view returns up to 20 opens, newest first. It defaults
+to the signed-in reader. `reader` selects a reader by actor ID. To select another
+reader, the caller must have a current delegation grant and team membership in
+an outcome that reader owns. Only opens from those outcomes whose topics the
+caller can still read are included. With `workspace_id`, the view returns the
+outcome owner's opens for topics the caller can still read in that outcome.
+Other callers need an active delegation grant from that owner in the outcome.
+`reader` and `workspace_id` are separate selectors.
+
+Health and `aim-next health` show the same Speed line from the signed-in reader's
+own last 20 opens. It shows median time from the reads to the first card, median
+time from the first card to writing ready, median star reads, and the slowest of
+the four wait medians. The release targets apply to cold opens and switches.
+The slowest wait is shown against the writing-ready budget. Star reads count
+`stars`, `memory_stars` and `outline_star_pages` from the recorded opening reads.
+Medians use available readings. An open without a first card contributes neither
+card nor ready time. Missing waits and star counts from a truncated read list
+are unavailable. The row names the biggest proportional miss and shows how many
+other measures missed. Open it for all four measurements and their targets.
+The CLI prints those same measurements below its Speed line.
+
+`aim-next opens [--reader ACTOR]` lists the permitted observations with the
+opening time, browser, kind, message count, first card after reads, ready after
+the first card, four waits, number of recorded reads, and dropped reads. In JSON,
+unavailable measurements are null and times and durations are in milliseconds.
+Timing reports never record a topic title or message content. These displays
+read saved observations without adding a request to topic opening.

@@ -274,7 +274,7 @@ VIEWS = {
     "source_topics": {"message_id", "cursor", "limit"},
     "wakes": set(),
     "health": set(),
-    "topic_open_timings": {"workspace_id"},
+    "topic_open_timings": {"workspace_id", "reader"},
     "health_light": set(),
     "releases": {"cursor", "limit", "order"},
     "conversation": {"workspace_id"},
@@ -371,6 +371,10 @@ def _view_arguments(name, args):
     # No public or private view can substitute an actor from a JSON field.
     if set(args) - VIEWS[name]:
         raise Refusal("INVALID_ARGUMENT", "Unsupported view arguments, including actor or owner overrides")
+    if name == "topic_open_timings" and "reader" in args:
+        _identifier(args["reader"], "reader")
+        if "workspace_id" in args:
+            raise Refusal("INVALID_ARGUMENT", "Choose reader or workspace_id")
     if name in ("topic_messages", "stack_positions") and "position_format" in args:
         from .dossier_positions import FORMAT
         if args["position_format"] != FORMAT:

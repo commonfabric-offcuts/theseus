@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 import test_store as fixtures
+from aim_next import cli
+from aim_next.profile import write_profile
 
 
 def reading(identity="action", sequence=1, **changes):
@@ -16,6 +20,15 @@ def reading(identity="action", sequence=1, **changes):
                long_tasks=dict(count=0, duration_ms=0), idle=dict(samples=0, maximum_gap_ms=None), failure=None)
     row.update(changes)
     return row
+
+
+def opening(index, **changes):
+    return dict(dict(v=1, id=f"open-{index}", kind="topic_open", opening="cold", topic_id="t1",
+                     messages=30, build="dev-361", browser="webkit", device="desktop", started_ms=index,
+                     elapsed_ms=20, document_ms=2, script_loaded_ms=5, script_ran_ms=9,
+                     first_card_ms=16, burst_ms=14, ready_ms=20, dropped_reads=0,
+                     reads=[dict(view="topic_opening", start_ms=10, end_ms=14)],
+                     tasks=dict(source=None, busy_ms=None, script_ms=None, layout_ms=None)), **changes)
 
 
 class ActionTimingCase(fixtures.StoreCase):
@@ -43,13 +56,6 @@ class ActionTimingCase(fixtures.StoreCase):
 
     def test_topic_open_is_private_capped_and_readable_by_the_workspace_owner_designee(self):
         self.create_topic()
-        def opening(index):
-            return dict(v=1, id=f"open-{index}", kind="topic_open", opening="cold", topic_id="t1",
-                        messages=30, build="dev-361", browser="webkit", device="desktop", started_ms=index,
-                        elapsed_ms=20, document_ms=2, script_loaded_ms=5, script_ran_ms=9,
-                        first_card_ms=16, burst_ms=14, ready_ms=20, dropped_reads=0,
-                        reads=[dict(view="topic_opening", start_ms=10, end_ms=14)],
-                        tasks=dict(source=None, busy_ms=None, script_ms=None, layout_ms=None))
         def version():
             return json.loads(self.sql("SELECT value FROM metadata WHERE key='health_light'")[0][0])
         before = version()
@@ -68,16 +74,21 @@ class ActionTimingCase(fixtures.StoreCase):
         self.assertNotIn("waits_ms", own[1])
         self.assertEqual(self.store.view("agent-a", "topic_open_timings", {})["items"], [])
         scoped = {"workspace_id": "w1"}
+        selected = {"reader": "owner"}
+        self.assertEqual(self.store.view("owner", "topic_open_timings", selected)["items"], own)
         self.assertEqual(self.store.view("agent-a", "topic_open_timings", scoped)["error"]["code"], "FORBIDDEN")
         from aim_next import delegation
         with patch.object(delegation, "ENABLED", True):
             result = self.command("workspace.delegation_set", {"writer_id": "agent-a", "present": True}, scoped)
             self.assertEqual(result["status"], "committed", result)
             self.assertEqual(self.store.view("agent-a", "topic_open_timings", scoped)["items"], own)
+            self.assertEqual(self.store.view("agent-a", "topic_open_timings", selected)["items"], own)
+            self.assertEqual(self.store.view("agent-b", "topic_open_timings", selected)["error"]["code"], "FORBIDDEN")
             self.assertEqual(self.store.view("agent-b", "topic_open_timings", scoped)["error"]["code"], "FORBIDDEN")
             result = self.command("workspace.delegation_set", {"writer_id": "agent-a", "present": False}, scoped)
             self.assertEqual(result["status"], "committed", result)
             self.assertEqual(self.store.view("agent-a", "topic_open_timings", scoped)["error"]["code"], "FORBIDDEN")
+            self.assertEqual(self.store.view("agent-a", "topic_open_timings", selected)["error"]["code"], "FORBIDDEN")
         candidate = dict(opening(23), title="a private title")
         result = self.command("performance.record", {"records": [reading(), candidate]})
         self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
@@ -85,6 +96,92 @@ class ActionTimingCase(fixtures.StoreCase):
             result = self.command("performance.record", {"records": [dict(opening(23), waits_ms=bad_waits)]})
             self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
         self.assertEqual(self.performance()["retained"], 0)
+
+    def test_reader_selection_excludes_opens_from_another_outcome(self):
+        self.create_topic()
+        self.assertEqual(self.command("workspace.create", {"id": "private", "title": "Other outcome"})["status"], "committed")
+        source = dict(kind="new_topic", id="private-opening", workspace_id="private")
+        draft = self.save_draft("private-draft", source, "private-topic", "Private timing fixture",
+                                opening=dict(workspace_id="private", title="Private timing topic", participants=[]))
+        self.assertEqual(draft["status"], "committed", draft)
+        prepared = self.prepare("private-draft", "private-topic", submission="private-submission", send_op="private-open")
+        self.assertEqual(prepared["status"], "committed", prepared)
+        created = self.command("topic.create_and_send", {"submission_id": "private-submission"},
+                               target={"topic_id": "private-topic"}, op="private-open")
+        self.assertEqual(created["status"], "committed", created)
+        self.record([opening(1), opening(2, topic_id="private-topic")])
+        self.assertEqual(len(self.store.view("owner", "topic_open_timings", {"reader": "owner"})["items"]), 2)
+        from aim_next import delegation
+        with patch.object(delegation, "ENABLED", True):
+            grant = self.command("workspace.delegation_set", {"writer_id": "agent-a", "present": True}, {"workspace_id": "w1"})
+            self.assertEqual(grant["status"], "committed", grant)
+            visible = self.store.view("agent-a", "topic_open_timings", {"reader": "owner"})
+            self.assertEqual([row["id"] for row in visible["items"]], ["open-1"])
+            distinct = self.store.view("agent-a", "health", {})["speed"]
+            self.assertEqual(distinct, {"text": "No openings recorded yet", "alert": False, "measures": []})
+
+    def test_speed_medians_use_only_the_readers_recent_available_observations(self):
+        self.create_topic()
+        self.assertEqual(self.store.view("owner", "health", {})["speed"],
+                         {"text": "No openings recorded yet", "alert": False, "measures": []})
+        self.record([opening(1, first_card_ms=None, dropped_reads=8)])
+        missing = self.store.view("owner", "health", {})["speed"]
+        self.assertFalse(missing["alert"])
+        self.assertEqual(missing["text"], "No timings available in your last open")
+        self.assertTrue(all("unavailable" in measure["text"] and not measure["alert"] for measure in missing["measures"]))
+        stars = [dict(view=view, start_ms=1, end_ms=2)
+                 for view in ("stars", "memory_stars", "outline_star_pages") for _ in range(9)]
+        self.record([opening(2, elapsed_ms=1800, first_card_ms=320, ready_ms=1500, reads=stars,
+                             waits_ms={"journal_lock": 1100, "journal_database": 3}),
+                     opening(3, opening="switch", document_ms=None, elapsed_ms=1800, first_card_ms=360,
+                             ready_ms=1500, reads=stars, waits_ms={"journal_lock": 1200, "initial_editor": 5}),
+                     opening(4, elapsed_ms=4000, first_card_ms=1900, ready_ms=4000, reads=stars,
+                             waits_ms={"journal_lock": 3000})])
+        speed = self.store.view("owner", "health", {})["speed"]
+        self.assertTrue(speed["alert"])
+        self.assertEqual(speed["measures"], [{"text": words, "alert": True} for words in (
+            "First card after reads · 346 ms · target 300 ms", "Ready after first card · 1,180 ms · target 1,000 ms",
+            "Star reads · 27 reads · target 24 reads", "Slowest wait (journal lock) · 1,200 ms · target 1,000 ms")])
+        self.assertEqual(speed["text"], "Over target (median of your last 4 opens). "
+                         "Slowest wait (journal lock) took 1,200 ms (target 1,000 ms) · +3 more.")
+        self.record([opening(1, first_card_ms=None)], actor="agent-a")
+        their_speed = self.store.view("agent-a", "health", {})["speed"]
+        self.assertFalse(their_speed["alert"])
+        self.assertIn("your last open", their_speed["text"])
+        self.assertNotIn("346", their_speed["text"])
+
+    def test_opens_cli_projects_only_timings_and_health_reuses_the_speed_line(self):
+        self.create_topic()
+        self.record([opening(1), opening(2, first_card_ms=None, dropped_reads=4, waits_ms={"journal_database": 0})])
+
+        def run(actor, *args, status=0):
+            profile = Path(self.temp.name).resolve() / f"{actor}.json"
+            if not profile.exists():
+                write_profile(profile, str(self.path.resolve()), "test-instance", actor, binding=self.binding)
+            out, err = io.StringIO(), io.StringIO()
+            self.assertEqual(cli.main(["--profile", str(profile), *args], stdout=out, stderr=err), status, err.getvalue())
+            return out.getvalue(), err.getvalue()
+
+        text, _ = run("owner", "opens")
+        self.assertIn("Card after reads", text)
+        self.assertIn("Recovery discovery", text)
+        self.assertEqual(len(text.splitlines()), 4)
+        answer = json.loads(run("owner", "--json", "opens", "--reader", "owner")[0])
+        self.assertEqual(answer["items"][0], dict(started_ms=2, browser="webkit", opening="cold", messages=30,
+                                                 card_after_reads_ms=None, ready_after_card_ms=None,
+                                                 waits_ms=dict(journal_lock=None, journal_database=0,
+                                                               initial_editor=None, recovery_discovery=None),
+                                                 reads=1, dropped_reads=4))
+        self.assertEqual(answer["items"][1]["card_after_reads_ms"], 2)
+        self.assertEqual(answer["items"][1]["ready_after_card_ms"], 4)
+        self.assertNotIn("Opening message", json.dumps(answer))
+        self.assertEqual(run("agent-a", "opens")[0], "No openings recorded.\n")
+        self.assertIn("FORBIDDEN", run("agent-b", "opens", "--reader", "owner", status=2)[1])
+        speed = self.store.view("owner", "health", {})["speed"]
+        health = run("owner", "health")[0].splitlines()
+        line = health.index("Speed: " + speed["text"])
+        self.assertIn("your last 2 opens", health[line])
+        self.assertEqual(health[line + 1:line + 5], ["  " + measure["text"] for measure in speed["measures"]])
 
     def test_newer_snapshot_updates_one_action_and_older_snapshot_cannot_replace_it(self):
         self.record([reading(outcome="running", elapsed_ms=5)])

@@ -916,7 +916,7 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .health-heading{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:1.4rem 0 .3rem}
 .health-line{width:fit-content;max-width:100%}.health-line summary{cursor:pointer;min-height:2.75rem;padding:.55rem 0;overflow-wrap:anywhere;-webkit-tap-highlight-color:transparent}.health-line summary:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
 .health-line summary::marker{color:var(--muted)}.health-line .health-label{color:var(--muted)}
-.health-line.bad summary{color:var(--alert)}.health-line.bad .health-label{color:inherit}
+.health-line.bad summary,.health-line .health-metric-alert{color:var(--alert)}.health-line.bad .health-label{color:inherit}
 .health-line p{margin:0 0 .35rem 1.1rem;overflow-wrap:anywhere}
 .agent-role-chips{display:inline-flex;flex-wrap:wrap;gap:.25rem;max-width:100%;vertical-align:middle}
 .agent-role-chip{padding:.12rem .42rem;border-radius:.6rem;background:var(--agent-tag);color:var(--ink);font-size:.75rem;font-weight:600}

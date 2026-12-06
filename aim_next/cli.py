@@ -26,6 +26,7 @@ from .topic_state import STATES
 from .profile import ProfileError, load_profile
 from .store import StoreOpenError
 from .health import report_lines
+from . import topic_open_timing
 
 
 class InvalidRequest(ValueError):
@@ -203,7 +204,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| start OUTCOME --title TITLE [--with A,B] [--from MESSAGE [--seen T1,T2]] [--operation ID] [--attach FILE]... TEXT|- "
          "| state TOPIC active|waiting|review|done [--note TEXT] [--waiting-on A,B] | responsible TOPIC TEXT|- | rename TOPIC TITLE "
          "| archive TOPIC | unarchive TOPIC "
-         "| publish OPENING [--seen T1,T2] | ack DELIVERY... | read-through TOPIC SEQ | watch [--once] | reconcile OPERATION | retry OPERATION | releases [--limit N] | health "
+         "| publish OPENING [--seen T1,T2] | ack DELIVERY... | read-through TOPIC SEQ | watch [--once] | reconcile OPERATION | retry OPERATION | releases [--limit N] | health | opens [--reader ACTOR] "
          "| attachment ATTACHMENT (--message MESSAGE | --page PAGE) --out FILE "
          "| notes SCOPE [--topic] | note new SCOPE [--topic] --title TITLE [--attach FILE]... FILE|- "
          "| note revise ITEM --expected N [--title TITLE] [--attach FILE]... FILE|- "
@@ -451,6 +452,7 @@ def _parser(verbs_out=None):
     verb("reconcile").add_argument("operation")
     verb("releases").add_argument("--limit", type=int)
     verb("health")
+    verb("opens").add_argument("--reader", metavar="ACTOR")
     attachment = verb("attachment")
     attachment.add_argument("attachment")
     attachment_source = attachment.add_mutually_exclusive_group(required=True)
@@ -728,11 +730,14 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
 
     # Reads -----------------------------------------------------------------
 
-    def view(self, name, args):
+    def view(self, name, args, project=None):
         result = self.store.view(self.actor, name, args)
-        self.out.raw(result)
         if result.get("error"):
+            self.out.raw(result)
             self.fail(result["error"])
+        if project is not None:
+            result = project(result)
+        self.out.raw(result)
         return result
 
     def read_back(self, name, args, recorded, check):
@@ -1245,6 +1250,28 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         answer = self.view("health", {})
         for line in report_lines(answer, lambda ms: time.strftime("%Y-%m-%d %H:%M", time.localtime(ms / 1000.0))):
             self.out.plain(line)
+
+    def do_opens(self):
+        args = {} if self.options.reader is None else {"reader": self.options.reader}
+        answer = self.view("topic_open_timings", args, project=topic_open_timing.display_rows)
+        if not answer["items"]:
+            self.out.plain("No openings recorded.")
+            return
+        def duration(value):
+            return "—" if value is None else f"{value:,.2f}".rstrip("0").rstrip(".")
+
+        rows = [("Time", "Browser", "Kind", "Messages", "Card after reads", "Ready after card",
+                 "Journal lock", "Journal database", "Initial editor", "Recovery discovery", "Reads", "Dropped")]
+        for item in answer["items"]:
+            at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(item["started_ms"] / 1000.0))
+            rows.append((at, item["browser"], item["opening"], str(item["messages"]),
+                         duration(item["card_after_reads_ms"]), duration(item["ready_after_card_ms"]),
+                         *(duration(item["waits_ms"][key]) for key in topic_open_timing.WAIT_LABELS),
+                         str(item["reads"]), str(item["dropped_reads"])))
+        self.out.plain("Opening times in ms. — means unavailable.")
+        widths = [max(map(len, column)) for column in zip(*rows)]
+        for row in rows:
+            self.out.plain("  ".join(value.ljust(width) for value, width in zip(row, widths)).rstrip())
 
     def update_topic(self, args):
         topic = self.view("topic", {"topic_id": self.options.topic})["topic"]
