@@ -156,7 +156,8 @@ function validDay(day) {
       Array.isArray(row[2]) && row[2].every(id)) &&
     Array.isArray(day.up_next) && day.up_next.length === Math.min(day.items_left, UP_NEXT_COUNT) && day.up_next.every(item) &&
     (!hasHeld || (Array.isArray(day.held_now) && day.held_now.length <= UP_NEXT_COUNT &&
-      day.held_now.every(row => item(row) && row.waiting_for && row.wait && row.first_ms === null && row.late_minutes === null)));
+      day.held_now.every(row => item(row) && row.waiting_for && row.wait &&
+        (row.first_ms !== null || row.late_minutes === null))));
 }
 
 export function parseReleaseChart(source) {
@@ -170,6 +171,7 @@ export function parseReleaseChart(source) {
   if (data?.version >= 3 && data.version <= 5) fields.push('projected_at_ms', 'projected');
   if (data?.version === 4 || data?.version === 5) fields.push('first_predictions', 'release_predictions');
   if (data?.version === 6) fields.push('day', predictionField);
+  if (data?.version === 6 && data.build_allowance === true) fields.push('build_allowance');
   const scoped = data?.version === 6 && Object.hasOwn(data, 'range');
   if (scoped) {
     if (!validRange(data.range)) return null;
