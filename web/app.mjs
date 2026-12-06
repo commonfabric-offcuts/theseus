@@ -4763,7 +4763,8 @@ function openKeptDossierMenu(item, projection, row, at) {
     { label: 'Back to the feed', glyph: 'back', act: () => run(() => landKeptDossier(projection, row)) },
     { label: 'Unstar', glyph: 'star', act: async () => {
       const undo = await keptDossierAct(id, row, 'unstar');
-      showUndo(`Unstarred and archived “${title}”`, undo);
+      const action = stackFeed?.dossierInFeed(id) ? 'Unstarred' : 'Unstarred and archived';
+      showUndo(`${action} “${title}”`, undo);
     } },
     { label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, { anchor: row }) },
     { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id, null)) },
@@ -6391,6 +6392,7 @@ async function initialize() {
     readingNavigation: () => releaseTopArrivals(),
     // The rail's Starred takes a star off (stack-feed.mjs); its Notebook section starts the topic's pages and the outcome's.
     unstar: star => stackFeed?.unstar(star), undoFeed: () => stackFeed?.undo(),
+    dossierInFeed: root => stackFeed?.dossierInFeed(root) ?? false,
     moveRailDossier: (root, way, neighbors) => stackFeed?.moveFromRail(root, way, neighbors),
     undoRailDossier: report => {
       const undone = stackFeed?.undoRailDossier(report);

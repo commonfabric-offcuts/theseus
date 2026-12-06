@@ -1850,7 +1850,9 @@ export function arrangeStacks(list, messages, options = {}) {
     // An agent coordination dossier moves below More like any other.
     const below = drawnBelow(stack, item => {
       const mark = state.here.get(item.id);
-      if (mark && state.keepArchivedStarred && mark.kept !== archivedStarred(state, stack)) {
+      // A reveal keeps its reading position when the last star is removed.
+      // Adding a star to an ordinary archive reveal still makes it kept.
+      if (mark && state.keepArchivedStarred && !mark.kept && archivedStarred(state, stack)) {
         state.here.delete(item.id);
         return null;
       }
