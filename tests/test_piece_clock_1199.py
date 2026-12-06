@@ -205,6 +205,45 @@ class ClockCase(steering.PipelineCase):
         self.assertEqual(data["day"]["up_next"][0]["late_minutes"], 7)
         self.assertEqual(update_stands(refreshed, next_chart), refreshed)
 
+    def test_chart_allowance_samples_releases_available_at_the_snapshot_time(self):
+        minute = 60_000
+        self.add("A small item in Next", size="small")
+        self.now += 70 * minute
+        self.live()
+        snapshot_time = self.now
+        self.now += minute
+        deployed_at = datetime.datetime.fromtimestamp(self.now / 1000, datetime.timezone.utc).isoformat()
+        for number in range(2, 42):
+            self.store.record_release({"release": number, "commit": f"{number + 100:040x}",
+                                       "items": [], "source": "backfill", "deployed_at": deployed_at})
+        projection = self.store.view("owner", "pipeline", {"workspace_id": "w1", "section": "next",
+                                                            "chart_forecast_at_ms": snapshot_time})
+        self.assertEqual(projection["items"][0]["chart_build_allowance_ms"], 70 * minute)
+
+    def test_release_number_does_not_grade_a_local_clock_in_a_nonshipping_pipeline(self):
+        minute = 60_000
+        self.committed(self.on(ships_in_releases=False))
+        self.build_topic("planning-only")
+        number = self.add("Local planning task", section="now", size="small")
+        self.add("Next local task", size="small")
+        self.committed(self.command("pipeline.piece_start", {
+            "numbers": [number], "topic_id": "planning-only", "stage_id": "build",
+            "clock": {"lane": "agent-b", "work_class": "core", "source": self.assignment, "forecasts": [
+                {"kind": "forecast", "id": "planning-live", "milestone": "live", "anchor": "build",
+                 "deadline_ms": self.now + 30 * minute, "reason": "Local target", "source": self.lane_source}
+            ]}}, {"workspace_id": "w1"}))
+        self.now += 70 * minute
+        self.live(numbers=(number,))
+        card = {"release": 1, "commit": "1" * 40, "attempt_id": "other-pipeline", "state": "live",
+                "title": "A global release", "forecasts": {"push_at": None, "live_at": None}}
+        posted = self.committed(self.command("release_card.create", {
+            "payload": card, "divergence_reason": "A release fixture"}, {"topic_id": "planning-only"}))
+        words = self.store.view("owner", "source", {"kind": "message", "id": posted["message_id"]})["body"]
+        self.assertNotIn("Build-entry forecast", words)
+        projection = self.store.view("owner", "pipeline", {"workspace_id": "w1", "section": "next",
+                                                            "chart_forecast_at_ms": self.now})
+        self.assertEqual(projection["items"][0]["chart_build_allowance_ms"], 45 * minute)
+
     def test_chart_forecast_uses_the_atomic_estimate_for_first_members_beside_returning_work(self):
         first = self.now
         self.committed(self.move(1, section="next", note="Rejoin the queue"))

@@ -2207,7 +2207,9 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             allowances = self._typical_build_to_live(db, workspace["id"], {item["size"] for item in upcoming}, forecast_at)
             for item in upcoming:
                 item["chart_build_allowance_ms"] = allowances[item["size"]]
-                item["chart_first_live_ms"] = self._chart_first_live(db, workspace["id"], item["number"], at_ms=forecast_at)
+                if pipeline["ships_in_releases"]:
+                    item["chart_first_live_ms"] = self._chart_first_live(db, workspace["id"], item["number"],
+                                                                       at_ms=forecast_at)
         answer["items"] = items
         answer["next_cursor"] = offset + len(items) if offset + len(items) < len(rows) else None
         return answer

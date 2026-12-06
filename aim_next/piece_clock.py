@@ -149,13 +149,14 @@ class PieceClock:
     def _typical_build_to_live(self, db, workspace_id, sizes, now):
         if not sizes:
             return {}
+        pipeline = self._pipeline_row(db, workspace_id)
+        if pipeline is None or not pipeline["ships_in_releases"]:
+            return dict.fromkeys(sizes, CHART_DEFAULT_BUILD_TO_LIVE_MS)
         comparable = {size: [] for size in sizes}
         overall = []
-        releases = db.execute("SELECT deployed_ms,recorded_ms,items FROM releases "
-                              "ORDER BY number DESC LIMIT ?", (CHART_SAMPLE_RELEASES,))
+        releases = db.execute("SELECT deployed_ms,items FROM releases WHERE recorded_ms<=? AND deployed_ms<=? "
+                              "ORDER BY number DESC LIMIT ?", (now, now, CHART_SAMPLE_RELEASES))
         for release in releases:
-            if release["recorded_ms"] > now or release["deployed_ms"] > now:
-                continue
             # The release record bounds the item list. Count a shared Build once.
             builds = db.execute("SELECT DISTINCT e.seq,e.size,e.entered_ms FROM json_each(:items) AS item "
                                 "CROSS JOIN pipeline_stage_entries e ON e.seq=(" + FIRST_ITEM_BUILD.format("item.value") + ") "

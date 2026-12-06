@@ -142,7 +142,12 @@ def enrich(db, items):
 
 class ReleaseCards:
     def _release_card_body(self, db, workspace_id, value, revision, live):
-        deadlines = [] if live is None else [
+        if live is None:
+            return render(value, revision, live)
+        pipeline = self._pipeline_row(db, workspace_id)
+        if pipeline is None or not pipeline["ships_in_releases"]:
+            return render(value, revision, live)
+        deadlines = [
             self._chart_first_live(db, workspace_id, number, at_ms=live["deployed_ms"])
             for number in json.loads(live["items"])
         ]
@@ -159,7 +164,8 @@ class ReleaseCards:
         live = verified(db, value)
         if db.execute("SELECT 1 FROM metadata WHERE key=?", (identity_key(topic["workspace_id"], value["release"]),)).fetchone():
             raise Refusal("RELEASE_CARD_EXISTS", "This workspace already keeps that release in one card")
-        posted = dict(envelope, args={"body": self._release_card_body(db, topic["workspace_id"], value, 1, live), "divergence_reason": args["divergence_reason"]})
+        body = self._release_card_body(db, topic["workspace_id"], value, 1, live)
+        posted = dict(envelope, args={"body": body, "divergence_reason": args["divergence_reason"]})
         result, affected = self._command_message_post(db, actor, posted)
         mid = result["message_id"]
         db.execute("INSERT INTO metadata VALUES (?,?)", (identity_key(topic["workspace_id"], value["release"]), _json(mid)))
