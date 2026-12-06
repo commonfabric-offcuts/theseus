@@ -23,7 +23,7 @@ from tools import checks as outcome_checks, release_check
 HARNESS = Path(__file__).resolve().parents[1]
 NATIVE = HARNESS / "tools/release_speed_native.mjs"
 RUNTIME_TREES = ("aim_next", "web", "tools")
-HARNESS_FILES = (NATIVE, HARNESS / "tools/release_speed_fixture.py",
+HARNESS_FILES = (NATIVE, HARNESS / "tools/release_speed_probe.mjs", HARNESS / "tools/release_speed_fixture.py",
                  HARNESS / "tests/fixtures/scale_history.py", HARNESS / "tests/fixtures/scale_1250.py")
 
 
