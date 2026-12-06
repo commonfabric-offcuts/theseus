@@ -30,6 +30,7 @@ function fixture() {
   const writing = { text: 'Exact draft', selection: [2, 5] }; doc.activeElement = writing;
   const ports = { document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
     authorityReviewPending: () => flags.authority, topic: { id: 'topic' }, bootstrap: { actor: 'viewer' },
+    cardIn: entry => entry, drawnRevision: () => 1, revisionOf: () => 1,
     views: { messages: records, runOf: () => 0, sighted() {} }, seenRanges, halfShown, atMiddle, unreadLandingBusy: false, readThrough: { seen: (...args) => { reports.push(args); return Promise.resolve(null); } }, registry: {}, laidOut: true, review: { open: false }, messageEntries: entries, anchorHold: null,
     button: (text, activate) => { const control = doc.createElement('button'); control.textContent = text; control.style = {}; control.activate = activate; return control; },
     releaseTopArrivals: () => { released++; }, reveal() {}, opened: entry => entry,
@@ -127,7 +128,8 @@ test('1242 actual read pass clears manually read arrivals and reuses its existin
   assert.equal(f.api.offers.size, 0); assert.equal(f.api.pill().hidden, true);
   assert.equal(f.counts().columnReads, before + 1, 'one repaint for a changed batch');
   assert.equal(f.counts().geometryReads, 5, 'existing read pass measures each accepted card once'); assert.equal(f.counts().noteReads, 2);
-  assert.deepEqual(f.reports, [['topic',1,5]], 'actual seenRanges feeds the existing report port');
+  const versions = new Map(arrivals.map((entry, i) => [i + 1, { id: entry.dataset.id, revision: 1 }]));
+  assert.deepEqual(f.reports, [['topic', 1, 5, [], versions]], 'the range carries the exact visible messages');
 });
 
 test('1242 stale, hidden and unavailable observer events retain current offers', () => {
@@ -187,5 +189,5 @@ test('1242 stale true observer event preserves the offer until current geometry 
  assert.deepEqual(f.reports,[]);
  card.top=0; observe([{target:card,isIntersecting:true}]);
  assert.equal(f.counts().geometryReads,2,'one existing read measurement per pass, no duplicate scan');
- assert.equal(f.api.offers.has('stale'),false); assert.deepEqual(f.reports,[['topic',1,1]]);
+ assert.equal(f.api.offers.has('stale'),false); assert.deepEqual(f.reports, [['topic', 1, 1, [], new Map([[1, { id: 'stale', revision: 1 }]])]]);
 });
