@@ -805,7 +805,7 @@ function dayCard(doc, day, range, asks) {
     return row;
   };
   if (day.held_now?.length) {
-    card.append(text('h4', 'release-day-held-label', 'Waiting now'));
+    card.append(text('h4', 'release-day-list-heading', 'Waiting now'));
     const held = doc.createElement('ul');
     held.className = 'release-day-next';
     held.setAttribute('aria-label', 'Waiting now');
@@ -813,6 +813,7 @@ function dayCard(doc, day, range, asks) {
     card.append(held);
   }
   if (day.up_next.length) {
+    if (day.held_now?.length) card.append(text('h4', 'release-day-list-heading', 'Up next'));
     const list = doc.createElement('ul');
     list.className = 'release-day-next';
     list.setAttribute('aria-label', 'Up next');

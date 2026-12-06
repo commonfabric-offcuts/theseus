@@ -125,7 +125,12 @@ try {
       assert.equal(await cards.count(), 2);
       const gap = cards.first(), lead = cards.nth(1);
       if (chartMode === 'day-waiting') {
+        for (const title of ['Waiting now', 'Up next']) {
+          assert.ok(await cover.getByRole('heading', { name: title, exact: true }).isVisible(),
+            `${title} has a visible heading`);
+        }
         assert.equal(await cover.getByRole('list', { name: 'Waiting now' }).locator('.release-day-number').textContent(), '#1');
+        assert.deepEqual(await cover.getByRole('list', { name: 'Up next' }).locator('.release-day-number').allTextContents(), ['#2', '#3']);
         assert.equal(await cover.locator('.release-day-heading').textContent(), 'Next · 2 items');
         const rows = cover.locator('.release-day-next .release-day-row');
         const labels = rows.locator('.release-day-wait');
