@@ -221,6 +221,7 @@ const guide = new InteractionGuide(document);
 const halfShown = new Set(), atMiddle = new Set();
 // Only observer-selected current entries, not every retained card.
 const seenEntries = new Map();
+const coverReadEntries = new Map();
 let readingStopped = false;
 // Whether what is drawn above the topic page's messages after they paint has
 // had its first fill, so no card the page counts as seen moves (noteRead).
@@ -942,15 +943,22 @@ function noteRead() {
     return;
   }
   if (!laidOut || $('messages').dataset?.openingLink) return;
-  const shown = new Set(), arrivals = [];
+  const shown = new Set(), arrivals = new Set();
   for (const entry of seenEntries.values()) {
     const seq = Number(entry.dataset.seq), id = entry.dataset.id, item = views.messages.get(id);
     if (!entry.isConnected || messageEntries.get(id) !== entry) { forgetReadEntry(entry); continue; }
     if (item?.topic_id !== topic.id || item.seq !== seq || entry.dataset.stackContext === 'true') continue;
     if ((halfShown.has(seq) || atMiddle.has(seq)) && onScreen(entry)) {
       shown.add(seq);
-      if (item.author_id !== bootstrap.actor) arrivals.push(id);
+      if (item.author_id !== bootstrap.actor) arrivals.add(id);
     }
+  }
+  if (topic.kind === 'topic') for (const [row, visibility] of coverReadEntries) {
+    const id = row.dataset.dossierAsk, item = views.messages.get(id);
+    if (!row.isConnected || !visibility.size || item?.unread !== true || item.topic_id !== topic.id ||
+        item.seq !== Number(row.dataset.askSeq) || revisionOf(item) !== Number(row.dataset.askRevision) || !onScreen(row)) continue;
+    shown.add(item.seq);
+    arrivals.add(id);
   }
   if (!shown.size) return;
   for (const [from, through] of seenRanges([...views.messages.values()], seq => shown.has(seq), id => views.runOf(id), bootstrap.actor))
@@ -974,6 +982,11 @@ const cardsSeen = (shown, test) => entries => {
   if (readingStopped || retired) return;
   for (const entry of entries) {
     const target = entry.target, id = target.dataset.id, seq = Number(target.dataset.seq);
+    if (target.dataset.dossierAsk) {
+      const visibility = coverReadEntries.get(target);
+      if (test(entry)) visibility?.add(shown); else visibility?.delete(shown);
+      continue;
+    }
     if (!target.isConnected || messageEntries.get(id) !== target) continue;
     if (test(entry)) shown.add(seq); else shown.delete(seq);
     if (halfShown.has(seq) || atMiddle.has(seq)) seenEntries.set(seq, target);
@@ -994,6 +1007,7 @@ function stopReadTracking() {
   readingStopped = true;
   cardObserver?.disconnect(); middleObserver?.disconnect();
   seenEntries.clear(); halfShown.clear(); atMiddle.clear();
+  if (topic?.kind === 'topic') coverReadEntries.clear();
 }
 function revokeMedia() { for (const url of mediaURLs) URL.revokeObjectURL(url); mediaURLs.clear(); }
 async function present(presentation, timing = null) {
@@ -1099,6 +1113,17 @@ function takeNeighbors(presentation, core) {
 // stacks are drawn (More opened or closed, Only new, an act, another device):
 // the Reader's ↑ and ↓, the New line and Earlier messages.
 function stacksRedrawn() {
+  if (topic?.kind === 'topic' && !readingStopped) {
+    const rows = new Set($('messages').querySelectorAll('[data-dossier-ask]'));
+    for (const row of coverReadEntries.keys()) if (!rows.has(row)) {
+      forgetReadEntry(row);
+      coverReadEntries.delete(row);
+    }
+    for (const row of rows) if (!coverReadEntries.has(row)) {
+      coverReadEntries.set(row, new Set());
+      observeReadEntry(row);
+    }
+  }
   reader?.keepReplyVisible();
   const presentation = registry?.current;
   if ($('reader').open && presentation?.core && registry.isSourceCurrent(presentation)) takeNeighbors(presentation, presentation.core);

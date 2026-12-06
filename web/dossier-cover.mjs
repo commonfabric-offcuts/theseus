@@ -928,6 +928,12 @@ export function coverSheet(doc, cover, context, previous = null) {
       ? new Intl.ListFormat('en', { type: 'conjunction' }).format(choiceLabels) : null;
     const row = line('cover-wait', [written, cover.owner, quote ? index : null, destination]);
     row.dataset.waitMet = String(met === true);
+    if (!met && !ctx.readOnly && wait.actor_id === ctx.viewer && (wait.go_ahead || wait.options?.length) &&
+        wait.ask_id && Number.isSafeInteger(wait.ask_seq) && Number.isSafeInteger(wait.revision)) {
+      row.dataset.dossierAsk = wait.ask_id;
+      row.dataset.askSeq = String(wait.ask_seq);
+      row.dataset.askRevision = String(wait.revision);
+    }
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
     const links = words.querySelectorAll('a');

@@ -27,6 +27,7 @@ function fixture(count = 3) {
   let receipt = { recorded: true, status: 'committed', result: { acknowledged: 1 } };
   const context = { retired: false, readingStopped: false, unreadLandingBusy: false, topicUnavailable: false, denied: false, atUnread: false,
     laidOut: true, innerHeight: 800, halfShown: new Set(), atMiddle: new Set(), seenEntries: new Map(),
+    coverReadEntries: new Map(),
     bootstrap: { instance_id: 'fixture1263', actor: 'viewer', authority: { authority_id: 'a', authority_epoch: 'e' } },
     topic: { id: 't' }, registry: { disposed: false, cards: new Map(), current: null }, review: { open: false },
     authorityReviewPending: () => context.denied, document,
@@ -78,6 +79,28 @@ test('526 a Reader still showing earlier words does not report the newer loaded 
   f.actions.noteRead();
   await f.flush();
   assert.equal(f.envelopes.length, 1);
+});
+
+test('526 cover sightings report only the visible revision of the linked decision', async () => {
+  const f = fixture(3), item = f.records.get('m2');
+  item.unread = true;
+  item.revision = 2;
+  const cover = {
+    dataset: { dossierAsk: item.id, askSeq: String(item.seq), askRevision: '1' },
+    isConnected: true,
+    getBoundingClientRect: () => ({ top: 20, bottom: 120, height: 100 }),
+  };
+  f.context.topic.kind = 'topic';
+  f.context.revisionOf = revisionOf;
+  f.context.views.dossierReading = () => ({ reopened: [], revisions: new Map() });
+  f.context.coverReadEntries.set(cover, new Set());
+  f.half([cover]);
+  await f.flush();
+  assert.equal(f.envelopes.length, 0);
+  cover.dataset.askRevision = '2';
+  f.actions.noteRead();
+  await f.flush();
+  assert.deepEqual(f.envelopes.map(e => [e.args.from_seq, e.args.seq]), [[2, 2]]);
 });
 
 for (const count of [1, 40, 300]) test(`1263 ${count} retained cards: observer/read processing visits only its current candidates`, async () => {

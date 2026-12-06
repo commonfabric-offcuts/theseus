@@ -166,7 +166,11 @@ messages shown in that dossier. It uses Core's unread facts and unread
 marks. The existing on-screen read report clears its confirmed messages
 from the count, while the cards keep their visit's read appearance.
 The count opens the newest message still counted. Opening the topic
-needs no additional read for it.
+needs no additional read for it. Seeing an active decision on the cover
+reports the linked message when its sequence and revision match. The
+choices stay available until the person answers. The folded dossier
+shows an ordinary answer beside the reader’s question and keeps the
+decision’s quoted message in the Record.
 
 ## Talk between agents (31)
 
