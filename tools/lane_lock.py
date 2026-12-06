@@ -10,9 +10,10 @@ already started to end. Every lock is a kernel flock on an open file, and the wr
 inherits that file, so the lock is held until both the wrapper and its command have exited,
 for any reason: a wrapper killed with kill -9 leaves the lock with its still-running command.
 
-Completed slot waits are appended to run-slot-waits.jsonl in the lock directory.
-Each row records the seat, UTC epoch start in milliseconds, and monotonic duration in
-milliseconds. Use THESEUS_LANE_SEAT to identify a seat outside its hosted work directory.
+Slot waits are appended to run-slot-waits.jsonl in the lock directory. Each row records
+the seat, first UTC epoch start in milliseconds, and total monotonic slot wait in
+milliseconds. Interrupted admissions are marked abandoned. Use THESEUS_LANE_SEAT
+to identify a seat outside its hosted work directory.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ import time
 
 SLOTS = 3
 WAIT_LOG = 'run-slot-waits.jsonl'
+RUN_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 # Lanes run their tests with HOME pointed at scratch, so the default comes from the
 # account's own home and every seat on this Mac meets the same files.
 DEFAULT_DIR = Path(pwd.getpwuid(os.getuid()).pw_dir) / '.local' / 'share' / 'theseus' / 'locks'
@@ -111,10 +113,13 @@ def run_seat():
     return 'unknown'
 
 
-def record_slot_wait(directory, started_ms, started_ns, finished_ns):
+def record_slot_wait(directory, waits, *, abandoned):
+    if not waits:
+        return
     try:
-        record = {'seat': run_seat(), 'started_ms': started_ms,
-                  'duration_ms': (finished_ns - started_ns) // 1000000}
+        record = {'seat': run_seat(), 'started_ms': waits[0][0],
+                  'duration_ms': sum(duration for _, duration in waits) // 1000000,
+                  'abandoned': abandoned}
         data = (json.dumps(record) + '\n').encode('utf-8')
         fd = os.open(directory / WAIT_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
@@ -126,25 +131,27 @@ def record_slot_wait(directory, started_ms, started_ns, finished_ns):
         say('could not record the slot wait: {}'.format(error))
 
 
-def take_slot(directory, label, slots, poll=1.0):
+def take_slot(directory, label, slots, waits, poll=1.0):
     """Wait for a free run slot. flock cannot wait on any one of several files, so a
     run with every slot taken tries them all again each second."""
-    started_ms = None
-    while True:
-        for index in range(slots):
-            try:
-                slot = Held(directory / 'run-slot-{}'.format(index), fcntl.LOCK_EX, blocking=False)
-            except BlockingIOError:
-                continue
-            if started_ms is not None:
-                record_slot_wait(directory, started_ms, started_ns, time.monotonic_ns())
-            slot.name(label)
-            return slot
-        if started_ms is None:
-            started_ms = time.time_ns() // 1000000
-            started_ns = time.monotonic_ns()
-            say('all {} run slots are in use; waiting'.format(slots))
-        time.sleep(poll)
+    started = None
+    try:
+        while True:
+            for index in range(slots):
+                try:
+                    slot = Held(directory / 'run-slot-{}'.format(index), fcntl.LOCK_EX, blocking=False)
+                except BlockingIOError:
+                    continue
+                slot.name(label)
+                return slot
+            if started is None:
+                started = (time.time_ns() // 1000000, time.monotonic_ns())
+                say('all {} run slots are in use; waiting'.format(slots))
+            time.sleep(poll)
+    finally:
+        if started is not None:
+            started_ms, started_ns = started
+            waits.append((started_ms, time.monotonic_ns() - started_ns))
 
 
 def run_child(command, held):
@@ -153,16 +160,16 @@ def run_child(command, held):
 
     def forward(signum, _frame):
         child.send_signal(signum)
-    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    for signum in RUN_SIGNALS:
         signal.signal(signum, forward)
     return child.wait()
 
 
-def admit(directory, label, slots):
+def admit(directory, label, slots, waits):
     """A slot and the shared running lock, taken only while no landing is pending. A run waiting
     for capacity holds no landing lock, so it cannot keep a pending landing from draining."""
     while True:
-        slot = take_slot(directory, label, slots)
+        slot = take_slot(directory, label, slots, waits)
         try:
             gate = Held(directory / 'landing-pending', fcntl.LOCK_SH, blocking=False)
         except BlockingIOError:
@@ -179,9 +186,36 @@ def admit(directory, label, slots):
             gate.release()
 
 
+class AdmissionInterrupted(BaseException):
+    def __init__(self, signum):
+        self.signum = signum
+
+
 def run(label, command, slots=SLOTS):
-    slot, running = admit(lock_dir(), label, slots)
+    directory = lock_dir()
+    waits = []
+
+    def interrupt(signum, _frame):
+        raise AdmissionInterrupted(signum)
+
+    previous = {}
+    for signum in RUN_SIGNALS:
+        if signal.getsignal(signum) != signal.SIG_IGN:
+            previous[signum] = signal.signal(signum, interrupt)
     try:
+        try:
+            slot, running = admit(directory, label, slots, waits)
+        finally:
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
+    except AdmissionInterrupted as error:
+        record_slot_wait(directory, waits, abandoned=True)
+        # Preserve the signal exit status after recording the abandoned wait.
+        signal.signal(error.signum, signal.SIG_DFL)
+        signal.raise_signal(error.signum)
+        return 128 + error.signum
+    try:
+        record_slot_wait(directory, waits, abandoned=False)
         return run_child(command, [running, slot])
     finally:
         slot.release()

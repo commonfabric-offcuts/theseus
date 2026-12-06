@@ -61,8 +61,13 @@ cell for one revision, then keep just the new value.
   coder has written an estimate. Any initial forecast must be a typed forecast
   event citing the coder's current public estimate. Check `result.clock.lane`
   in the `--json` receipt before handing over the piece. The owner or
-  coordinator binds the first piece, then each coder uses their own lane for
-  take-next.
+  coordinator binds each coder's first piece and can still bind or move pieces
+  as needed. Each coder uses their own lane for take-next.
+- Set `THESEUS_LANE_SEAT` to your bound actor ID when running lane-wrapped
+  checks outside a hosted seat workspace. Report observed slot waits from the
+  lock directory's `run-slot-waits.jsonl` to the reported `test-slot-wait`
+  measure in Build Measurements. Keep the seat and start time with the
+  duration and identify abandoned waits.
 - Before freezing, search for every other caller, consumer and entry path of
   what you changed, and say in the review ask what each does now. Then do
   the changed action twice in a row.
