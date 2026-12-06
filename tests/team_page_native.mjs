@@ -31,10 +31,46 @@ try {
         reads.push(value.view ?? value.name);
       }
     });
+    const follow = locator => width === 390 ? locator.tap() : locator.click();
+    if (width !== 390) await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    const fromTopic = page.getByRole('link', { name: 'Open Release work Team page', exact: true });
+    const memberPill = page.locator('#participants').getByRole('button', { name: 'Builder', exact: true });
+    await fromTopic.waitFor();
+    await memberPill.waitFor();
+    assert.equal(reads.filter(name => name === 'workspace_team').length, 0);
+    if (width === 390) {
+      assert.ok((await fromTopic.boundingBox()).height >= 44);
+      assert.ok((await memberPill.boundingBox()).height >= 44);
+    }
+    await page.screenshot({ path: join(output, `topic-team-${width}-${colorScheme}.png`) });
+    if (width === 390) await fromTopic.tap(); else await fromTopic.press('Enter');
+    await page.waitForURL('**/?team=w1');
+    await page.locator('[data-team-actor=agent-a]').waitFor();
+    assert.equal(await page.locator('.team-card-arrival').count(), 0);
+    await page.goBack();
+    await memberPill.waitFor();
+    const draft = page.locator('#inline-writing-body');
+    const words = `Unsent Team navigation draft at ${width} ${colorScheme}`;
+    await draft.fill(words);
+    await follow(memberPill);
+    await page.waitForURL('**/?team=w1&member=agent-a');
+    const arrival = page.locator('[data-team-actor=agent-a].team-card-arrival');
+    await arrival.waitFor();
+    assert.equal(await arrival.evaluate(card => card === document.activeElement), true);
+    const timing = await arrival.evaluate(card => getComputedStyle(card).animationTimingFunction);
+    if (width === 390) assert.ok(['step-end', 'steps(1)'].includes(timing), timing);
+    else assert.equal(timing, 'ease-out');
+    await page.screenshot({ path: join(output, `topic-member-${width}-${colorScheme}.png`) });
+    await page.goBack();
+    await page.waitForFunction(value => document.querySelector('#inline-writing-body')?.value === value, words);
+    await draft.fill('');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    reads.length = 0;
     await page.goto(origin + '/?workspace=w1');
     await page.locator('body[data-ready=true]').waitFor();
     assert.equal(reads.filter(name => name === 'workspace_team').length, 0);
-    const follow = locator => width === 390 ? locator.tap() : locator.click();
     if (width === 390) await follow(page.getByRole('tab', { name: /^Agents/ }));
     const fromOutcome = page.locator('#outcome-team').getByRole('link', { name: 'Team page ›', exact: true });
     await fromOutcome.waitFor();
