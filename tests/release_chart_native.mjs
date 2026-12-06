@@ -8,7 +8,7 @@ import { once } from 'node:events';
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
   ['legacy', 'schema', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short',
-    'forecast-waits', 'forecast-person', 'calendar-day'].includes(chartMode));
+    'forecast-waits', 'forecast-person', 'calendar-day', 'day-waiting'].includes(chartMode));
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale, chartMode]);
@@ -109,7 +109,7 @@ try {
       await page.addInitScript(({ root, releaseCount }) => {
         const observer = new MutationObserver(() => {
           const card = document.querySelector(`#messages .message-card[data-id="${root}"]`);
-          const plotted = document.querySelectorAll('#messages .dev-release-charts [data-release]').length;
+          const plotted = document.querySelectorAll('#messages .dev-release-charts figure [data-release]').length;
           if (!card?.getClientRects().length || plotted !== 2 * releaseCount) return;
           observer.disconnect();
           requestAnimationFrame(() => requestAnimationFrame(() => { window.firstChartCard = performance.now(); }));
@@ -124,6 +124,33 @@ try {
       const cards = cover.locator('figure');
       assert.equal(await cards.count(), 2);
       const gap = cards.first(), lead = cards.nth(1);
+      if (chartMode === 'day-waiting') {
+        for (const title of ['Waiting now', 'Up next']) {
+          assert.ok(await cover.getByRole('heading', { name: title, exact: true }).isVisible(),
+            `${title} has a visible heading`);
+        }
+        assert.equal(await cover.getByRole('list', { name: 'Waiting now' }).locator('.release-day-number').textContent(), '#1');
+        assert.deepEqual(await cover.getByRole('list', { name: 'Up next' }).locator('.release-day-number').allTextContents(), ['#2', '#3']);
+        assert.equal(await cover.locator('.release-day-heading').textContent(), 'Next · 2 items');
+        const rows = cover.locator('.release-day-next .release-day-row');
+        const labels = rows.locator('.release-day-wait');
+        assert.deepEqual(await labels.allTextContents(), ['on reader', 'on worker', 'on 2']);
+        assert.equal(await labels.nth(1).getAttribute('href'), null);
+        const [first, , shared] = facts.waiting_asks;
+        const target = ask => '?' + new URLSearchParams({ topic: ask.topic, message: ask.message });
+        assert.equal(await labels.first().getAttribute('href'), target(first));
+        assert.equal(await labels.last().getAttribute('href'), target(shared));
+        assert.ok(!requests.includes('releases') && requests.filter(name => name === 'pipeline').length <= 1,
+          JSON.stringify(requests));
+        await cover.screenshot({ path: join(output, `${width}-${colorScheme}-day-waiting.png`) });
+        if (phone) await labels.last().tap();
+        else await labels.first().press('Enter');
+        const selected = phone ? shared : first;
+        await page.locator('#source-body').filter({ hasText: selected.question }).waitFor();
+        assert.deepEqual(pageErrors, []);
+        report.cases.push({ width, colorScheme, firstCardMs, requests, opened: selected });
+        continue;
+      }
       if (chartMode === 'calendar-day') {
         const date = await cover.locator('.release-chart-range').textContent();
         assert.equal(date, 'Saturday, December 5 · 5 releases');
@@ -227,8 +254,8 @@ try {
             return { value: label.textContent, fits: text.x >= hit.x && text.x + text.width <= hit.x + hit.width };
           }));
           for (const { value, fits } of times) {
-            if (person && value === 'Waiting') {
-              assert.ok(fits, 'Waiting fits in its column');
+            if (person && value === 'on Tony') {
+              assert.ok(fits, 'The wait label fits in its column');
               continue;
             }
             assert.match(value, /^~?(?:[1-9]|1[0-2]):[0-5][0-9]$/, 'en-US axis uses the local hour without a day period');

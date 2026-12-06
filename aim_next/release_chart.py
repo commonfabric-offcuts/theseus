@@ -480,12 +480,21 @@ def _day_snapshot(view, workspace, now, releases, recent, pending, shipped, wind
     args = {'workspace_id': workspace, 'section': 'next'}
     # Resolve any saved numbers the releases already in hand could not settle.
     missing = [[start, end] for start, end, _ in _without_shipped(pending, sorted(shipped))]
-    page = view('pipeline', dict(args, shipment_ranges=missing) if missing else args)
+    first = dict(args, waiting_now_limit=UP_NEXT_COUNT)
+    if missing:
+        first['shipment_ranges'] = missing
+    page = view('pipeline', first)
     if missing:
         if 'matched_shipments' not in page:
             raise ValueError('The pipeline did not return the recorded shipments for the saved times.')
         shipped.update(page['matched_shipments'])
-    upcoming = []
+    upcoming, held, asks = [], [], []
+    for item in page.get('waiting_now', ()):
+        names = item['waiting_for']
+        wait = ', '.join(names)
+        held.append({'number': item['number'], 'title': item['title'], 'waiting_for': names,
+                     'wait': wait, 'hold': wait, 'first_ms': None, 'late_minutes': None})
+        asks.extend(dict(ask, number=item['number']) for ask in item.get('waiting_asks', ()))
     count = 0
     for item in _pipeline_items(view, args, page):
         count += 1
@@ -507,14 +516,20 @@ def _day_snapshot(view, workspace, now, releases, recent, pending, shipped, wind
                 hold = f"audit round {stage['round']}"
             elif checked_wait in ('auditor', 'holding_ask'):
                 hold = WAIT_WORDS[checked_wait]
-        upcoming.append({'number': item['number'], 'title': item['title'], 'wait': wait, 'hold': hold})
+        row = {'number': item['number'], 'title': item['title'], 'wait': wait, 'hold': hold}
+        if people:
+            row['waiting_for'] = people
+            asks.extend(dict(ask, number=item['number']) for ask in item.get('waiting_asks', ()))
+        upcoming.append(row)
     shipped_count = len({number for _, _, numbers in recent for number in numbers})
     sample = _pace_window(now, window)
     return {'version': 6, 'kind': 'dev_releases', 'gap_cap_minutes': GAP_CAP_MINUTES,
             'lead_cap_minutes': LEAD_CAP_MINUTES, 'releases': releases,
+            **({'chart_asks': asks} if asks else {}),
             'recorded_shipments': sorted(shipped),
             'day': {'at_ms': now, 'items_left': count, 'shipped_items': shipped_count,
                     'pace_per_hour': shipped_count * (60 * MINUTE_MS) / sample if sample else 0, 'recent_releases': recent,
+                    **({'held_now': held} if held else {}),
                     'up_next': upcoming}}
 
 
@@ -783,6 +798,7 @@ def _without_day_summary(before, previous_day):
 
 
 def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True):
+    chart = {key: value for key, value in chart.items() if key != 'chart_asks'}
     before, fence, after = _parts(stands)
     previous = _previous_chart(fence) if chart['version'] >= 3 and fence else {}
     previous_time = previous.get('projected_at_ms')
