@@ -60,7 +60,8 @@ def expected_tree(repo, approved, base):
 
 def same_sources(repo, expected, compared, env):
     # A tree comparison includes mode, renames, deletions and additions.
-    found = git(repo, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", *compared, expected,
+    found = git(repo, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none",
+                *compared, expected,
                 "--", ".", ":(exclude,literal)" + ARCHIVE, env=env)
     require(not found, "The carry changes source outside the generated startup archive")
 
@@ -155,20 +156,51 @@ def verify(repo, approved, base, carry, receipt):
     return checked
 
 
+def keep_pending(path, branch, receipt):
+    with NamedTemporaryFile(mode="w", dir=path.parent, prefix="archive-proof-", delete=False) as stream:
+        draft = Path(stream.name)
+        try:
+            json.dump({"branch": branch, "receipt": receipt}, stream, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+            draft.replace(path)
+        finally:
+            draft.unlink(missing_ok=True)
+
+
+def pending(repo, approved, base, path, branch):
+    try:
+        saved = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    receipt = saved["receipt"]
+    if (saved["branch"], receipt["approved_head"], receipt["base"]) != (branch, approved, base):
+        return None
+    checked = inspect(repo, approved, base, receipt["carry"], check_bundle=False)
+    require(checked == receipt, "The staged archive carry differs from its saved receipt")
+    return receipt
+
+
 def main(argv):
     try:
         mode, approved, base, *rest = argv
         repo = Path.cwd()
         if mode == "prepare" and not rest:
             receipt = prepare(repo, approved, base)
-        elif mode == "seal" and len(rest) == 2:
-            carry, prepared = rest
+        elif mode == "seal" and len(rest) == 4:
+            carry, prepared, path, branch = rest
             receipt = inspect(repo, approved, base, carry, check_bundle=False)
             require(receipt == dict(json.loads(prepared), carry=carry),
                     "The committed archive differs from the checked regeneration")
+            keep_pending(Path(path), branch, receipt)
+        elif mode == "resume" and len(rest) == 2:
+            path, branch = rest
+            receipt = pending(repo, approved, base, Path(path), branch)
         else:
-            raise Refused("Expected prepare APPROVED BASE or seal APPROVED BASE CARRY PROOF")
-        print(json.dumps(receipt, sort_keys=True))
+            raise Refused("Expected prepare, seal or resume for an archive carry")
+        if receipt is not None:
+            print(json.dumps(receipt, sort_keys=True))
         return 0
     except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print("Startup archive carry needs review: %s" % error, file=sys.stderr)

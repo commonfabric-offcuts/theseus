@@ -33,14 +33,25 @@ SAVED=$(spec "$F" carry 2>/dev/null)
 SAVED_TREE=$(spec "$F" tree 2>/dev/null)
 REUSED=no
 STARTUP_RECEIPT=
-if [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$(spec "$F" base 2>/dev/null)" = "$LIVE" ] &&
+PENDING="$F/STARTUP-ARCHIVE-PENDING.json"
+restore_carry() {
+  [ -d "$W" ] || git worktree add -q --detach "$W" "$1"
+  cd "$W" && [ -z "$(git status --porcelain)" ] && git checkout -q --detach "$1" ||
+    { echo "STOP: cannot restore the verified carry $1 in $W"; exit 2; }
+}
+if [ -f "$PENDING" ] && [ -z "${RESOLVER:-}" ] && [ "$(spec "$F" kind)" = ordinary ]; then
+  STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" resume "$HEAD" "$LIVE" "$PENDING" "$BR") || exit 3
+fi
+if [ -n "$STARTUP_RECEIPT" ]; then
+  PENDING_CARRY=$(/usr/bin/python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["carry"])' "$STARTUP_RECEIPT") || exit 3
+  restore_carry "$PENDING_CARRY"
+  echo "Reusing staged archive carry $PENDING_CARRY on the same approved head and live base"
+elif [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$(spec "$F" base 2>/dev/null)" = "$LIVE" ] &&
    [ "$(spec "$F" source 2>/dev/null)" = "$SAVED" ] &&
    [ -n "$SAVED_TREE" ] && [ "$(git rev-parse --verify "${SAVED}^{tree}" 2>/dev/null)" = "$SAVED_TREE" ] &&
    { { [ "$SAVED" = "$HEAD" ] && git merge-base --is-ancestor "$LIVE" "$SAVED"; } ||
      [ "$(git rev-parse "${SAVED}^@" 2>/dev/null)" = "$HEAD"$'\n'"$LIVE" ]; }; then
-  [ -d "$W" ] || git worktree add -q --detach "$W" "$SAVED"
-  cd "$W" && [ -z "$(git status --porcelain)" ] && git checkout -q --detach "$SAVED" ||
-    { echo "STOP: cannot restore the verified carry $SAVED in $W"; exit 2; }
+  restore_carry "$SAVED"
   REUSED=yes
   echo "Reusing carry $SAVED on the same approved head and live base"
 else
@@ -55,7 +66,7 @@ else
         { git merge --abort; exit 3; }
       git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" commit -q -m "Carry $ITEM onto live" ||
         { echo "STOP: commit after archive regeneration failed"; git merge --abort; exit 3; }
-      STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" seal "$HEAD" "$LIVE" "$(git rev-parse HEAD)" "$STARTUP_RECEIPT") ||
+      STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" seal "$HEAD" "$LIVE" "$(git rev-parse HEAD)" "$STARTUP_RECEIPT" "$PENDING" "$BR") ||
         exit 3
       echo "Regenerated and checked the startup archive on $LIVE"
     elif [ -n "${RESOLVER:-}" ]; then
@@ -106,6 +117,7 @@ else:
         open(body, 'w').write(open(body).read().rstrip('\n') + '\n\n' + want + '\n'); print('MERGE-BODY.txt: trailer set to', want)
 PY
 [ $? -eq 0 ] || { echo "NOT CARRIED: $ITEM's SPEC or merge body refused above; the carry $NEW is pushed to $BR"; exit 3; }
+[ -z "$STARTUP_RECEIPT" ] || rm -f "$PENDING"
 echo "CARRIED $ITEM $(date '+%-I:%M %p'): $NEW on $BR"
 /usr/bin/python3 -I "$K/land.py" "$F" --preflight --record-landing-path > "$F/carry-preflight.out" 2>&1; PRE=$?
 /usr/bin/grep -E "^(PREFLIGHT OK|STOP|AssertionError|RUNNER POLICY)" "$F/carry-preflight.out" | head -3

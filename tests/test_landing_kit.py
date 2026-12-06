@@ -760,7 +760,7 @@ class Carry(Seat):
 
         from tools.landing.verify_published_release import check_approved_tree
         with patch.dict(os.environ, PATH=self.env['PATH']):
-            receipt = check_approved_tree(repo, self.landing, carried, [], self.head)
+            receipt = check_approved_tree(repo, self.landing, carried, [], self.head)['startup_archive']
             self.assertEqual(receipt, carried['startup_archive'])
             wrong_receipt = dict(carried, startup_archive=dict(receipt, archive_sha256='0' * 64))
             with self.assertRaisesRegex(ValueError, 'differs from the carry receipt'):
@@ -781,6 +781,36 @@ class Carry(Seat):
         self.assertIn('CONFLICT: web/app.mjs web/startup-modules.json.gz', result.stdout)
         self.assertEqual(path.read_bytes(), before)
 
+    def test_archive_carry_resumes_the_same_commit_after_a_lost_push_result(self):
+        path = self.archive_conflict()
+        original = path.read_bytes()
+        real_git = shlex.quote(shutil.which('git'))
+        wrapper = self.root / 'bundle-bin' / 'git'
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = push ] && [ "${LOSE_PUSH_RESULT:-}" = yes ]; then\n'
+            f'  {real_git} "$@" && exit 1\n'
+            '  exit $?\n'
+            'fi\n'
+            f'exec {real_git} "$@"\n'
+        )
+        wrapper.chmod(0o700)
+        self.env.update(LOSE_PUSH_RESULT='yes', GIT_COMMITTER_DATE='2026-12-01T00:00:00Z')
+        argv = ('carry_ordinary.sh', '1300', self.head, self.live, 'archive-carry')
+        result = self.run_kit(*argv)
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.assertEqual(path.read_bytes(), original)
+        pending = self.landing / 'STARTUP-ARCHIVE-PENDING.json'
+        receipt = json.loads(pending.read_text())['receipt']
+        self.assertEqual(git(self.root / 'remote.git', 'rev-parse', 'refs/heads/archive-carry'), receipt['carry'])
+
+        self.env.update(LOSE_PUSH_RESULT='no', GIT_COMMITTER_DATE='2026-12-02T00:00:00Z')
+        retried = self.run_kit(*argv)
+        self.assertEqual(retried.returncode, 0, retried.stdout + retried.stderr)
+        self.assertIn('Reusing staged archive carry ' + receipt['carry'], retried.stdout)
+        self.assertEqual(json.loads(path.read_text())['startup_archive'], receipt)
+        self.assertFalse(pending.exists())
+
     def test_a_failed_bundle_check_refuses_without_publishing_a_carry(self):
         path = self.archive_conflict(good_bundle=False)
         before = path.read_bytes()
@@ -790,6 +820,45 @@ class Carry(Seat):
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(git(Path(json.loads(before)['wt']), 'status', '--porcelain'), '')
         self.assertEqual(git(self.root / 'remote.git', 'for-each-ref', 'refs/heads/archive-carry'), '')
+
+    def test_group_publication_keeps_a_member_archive_receipt(self):
+        from tools.landing.release_group import source_archives
+        from tools.landing.verify_published_release import Refused, check_approved_tree, _json_bytes
+
+        path = self.archive_conflict()
+        first = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'archive-carry')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        spec = json.loads(path.read_text())
+        repo = Path(spec['wt'])
+        git(repo, 'switch', '-qc', 'group-other', self.live)
+        (repo / 'guide.md').write_text('Independent documentation\n')
+        git(repo, 'add', 'guide.md')
+        git(repo, 'commit', '-qm', 'Second approved source')
+        other = git(repo, 'rev-parse', 'HEAD')
+        git(repo, 'switch', '-q', '--detach', spec['source'])
+        git(repo, 'merge', '-q', '--no-edit', other)
+        group = dict(base=self.live, source=git(repo, 'rev-parse', 'HEAD'), tree=git(repo, 'rev-parse', 'HEAD^{tree}'),
+                     source_piece_ids=['p-one', 'p-two'])
+        rows = [{'item': 1300, 'approved_head': self.head}, {'item': 1301, 'approved_head': other}]
+        sources = [{'number': 1300, 'frozen_head': self.head, 'carry': spec['source']},
+                   {'number': 1301, 'frozen_head': other, 'carry': other}]
+        folder = self.landing.with_name('1300-1301-land')
+        folder.mkdir()
+        with patch.dict(os.environ, PATH=self.env['PATH']):
+            proof = source_archives(folder.parent, repo, self.live, sources)
+            self.assertEqual(proof, {'1300': spec['startup_archive']})
+            comparison = dict(base_commit=self.live, candidate_commit=group['source'], tree=group['tree'],
+                              sources=sources, startup_archives=proof)
+            packet = dict(comparison=comparison,
+                          offer={'comparison_sha256': hashlib.sha256(_json_bytes(comparison)).hexdigest()})
+            evidence = folder / 'GROUP-PREMERGE.json'
+            evidence.write_text(json.dumps(packet))
+            self.assertEqual(check_approved_tree(repo, folder, group, rows, group['source']),
+                             {'startup_archives': proof})
+            proof['1300']['archive_sha256'] = '0' * 64
+            evidence.write_text(json.dumps(packet))
+            with self.assertRaisesRegex(Refused, 'differ from the admitted group comparison'):
+                check_approved_tree(repo, folder, group, rows, group['source'])
 
 
 class Execution(Seat):
