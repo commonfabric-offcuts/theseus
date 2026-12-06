@@ -156,7 +156,8 @@ class DayCover:
             if not piece["stage"]:
                 continue
             stage = " ".join(piece["stage"]["name"].split())
-            wait = WAIT_WORDS.get(piece.get("forecast", {}).get("waiting_on"))
+            waiting_on = piece.get("forecast", {}).get("waiting_on")
+            wait = WAIT_WORDS.get(waiting_on) if waiting_on is not None else None
             for number in piece["items"]:
                 if number in releases or number in active:
                     continue
