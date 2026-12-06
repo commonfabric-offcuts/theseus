@@ -116,7 +116,8 @@ class Recorder:
         return answer
 
     @contextmanager
-    def _write_slot(self, piece):
+    def _write_slot(self, piece, *, target=None):
+        target = {"piece_id": piece} if target is None else target
         folder = self.work / hashlib.sha256(piece.encode("utf-8")).hexdigest()
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / "lock").open("ab") as lock:
@@ -126,7 +127,7 @@ class Recorder:
                 saved = json.loads(pending.read_bytes())
                 if saved["binding"] != self.binding:
                     raise BindingMismatch("The pending reading belongs to another binding: " + str(pending))
-                if saved["command"]["target"] != {"piece_id": piece}:
+                if saved["command"]["target"] != target:
                     raise Refused("The pending reading belongs to another piece: " + str(pending))
                 operation = saved["command"]["operation_id"]
                 recovered = self.view("operation", {"operation_id": operation})
@@ -266,13 +267,23 @@ class Recorder:
         self.refresh_chart()
         return result
 
-    def _write(self, pending, kind, piece, args, *, guard_report=None, identity=None, piece_revision=None):
-        if piece_revision is None:
-            piece_revision = args["observation"]["piece_revision"]
+    def group(self, kind, args, revision):
+        workspace = self.settings["workspace"]
+        target = {"workspace_id": workspace}
+        with self._write_slot("release-group:" + workspace, target=target) as pending:
+            return self._write(pending, kind, None, args, target=target,
+                               expected={"release_plan_revision": revision})
+
+    def _write(self, pending, kind, piece, args, *, guard_report=None, identity=None, piece_revision=None,
+               target=None, expected=None):
+        if expected is None:
+            if piece_revision is None:
+                piece_revision = args["observation"]["piece_revision"]
+            expected = {"piece_revision": piece_revision}
+        authority = {key: self.binding[key] for key in ("authority_id", "authority_epoch")}
         command = {"v": 1, "instance_id": self.binding["instance_id"], "kind": kind,
-                   "target": {"piece_id": piece}, "args": args,
-                   "expected": {"piece_revision": piece_revision,
-                                "authority": {key: self.binding[key] for key in ("authority_id", "authority_epoch")}}}
+                   "target": {"piece_id": piece} if target is None else target, "args": args,
+                   "expected": dict(expected, authority=authority)}
         inputs = [self.binding, command] if identity is None else [self.binding, command, identity]
         digest = hashlib.sha256(_json_bytes(inputs)).hexdigest()
         operation = command["operation_id"] = "landing-path-" + digest
@@ -312,7 +323,7 @@ class Recorder:
     def _recorded_result(self, kind, answer):
         if answer.get("status") != "committed":
             raise Refused(_refusal(answer))
-        if kind == "pipeline.landing_path_offer":
+        if kind in {"pipeline.landing_path_offer", "pipeline.release_group_record", "pipeline.release_group_offer"}:
             return answer["result"]
         return answer["result"]["landing_path"]
 

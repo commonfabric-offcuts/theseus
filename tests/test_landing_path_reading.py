@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.landing import landing_path_reading as tool
-from tools.landing import compare_ordinary
+from tools.landing import compare_ordinary, release_group
 
 
 BASE = "a" * 40
@@ -23,6 +23,35 @@ def _answer(value, exit_code=0):
 
 
 class LandingPathReadingCase(unittest.TestCase):
+    def test_group_requires_both_approved_parents_and_the_unmodified_merge_tree(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+
+            def git(*arguments):
+                return subprocess.check_output(["git", "-C", folder, *arguments], text=True).strip()
+
+            git("init", "-q", "-b", "main")
+            git("config", "user.name", "Release group fixture")
+            git("config", "user.email", "release-group@example.invalid")
+            git("commit", "-qm", "Live", "--allow-empty")
+            base = git("rev-parse", "HEAD")
+            sources = []
+            for name in ("first", "second"):
+                git("checkout", "-qb", name, base)
+                (repo / name).write_text(name + "\n")
+                git("add", name)
+                git("commit", "-qm", name)
+                sources.append({"base": base, "carry": git("rev-parse", "HEAD")})
+            first, second = [source["carry"] for source in sources]
+            tree = git("merge-tree", "--write-tree", first, second)
+            candidate = git("commit-tree", tree, "-p", first, "-p", second, "-m", "Group")
+            self.assertEqual(release_group.verify_carry(repo, candidate, base, sources), tree)
+            with self.assertRaisesRegex(release_group.Refused, "parents, in order"):
+                release_group.verify_carry(repo, candidate, base, sources[::-1])
+            altered = git("commit-tree", second + "^{tree}", "-p", first, "-p", second, "-m", "Omit first")
+            with self.assertRaisesRegex(release_group.Refused, "changes the tree"):
+                release_group.verify_carry(repo, altered, base, sources)
+
     def test_a_refused_preflight_never_records_an_ordinary_path(self):
         args = tool.reading({"status": "refused", "count": "ordinary", "live_commit": BASE,
                              "refusal": "The proposed merge must use live as its first parent"},

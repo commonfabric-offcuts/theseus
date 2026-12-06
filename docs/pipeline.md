@@ -649,12 +649,13 @@ candidate. Showing it does not hold the ready fix.
 
 An ordinary release plan keeps one checked group and the most recent choice
 for the outcome. `pipeline.release_group_record` takes `{workspace_id}`,
-the two ordered `piece_ids`, the full `base_commit` and `candidate_commit`,
+the two ordered `piece_ids` and exact `sources`, the full `base_commit` and `candidate_commit`,
 the `comparison_sha256` of the combined passing comparison, and
 `fallback_at_ms`. The landing machine records this after checking the
 exact combined candidate. The coordinator (or owner) supplies the last
 `release_plan_revision` and Core captures both current ordinary offers,
-their freezes, Audit message revisions, and approved stage entries.
+their freezes, Audit message revisions, and approved stage entries. The two
+sources supplied by the machine must match these snapshots exactly.
 The fallback time must be in the future and within both source comparisons'
 validity windows.
 

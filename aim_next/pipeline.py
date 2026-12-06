@@ -1407,7 +1407,7 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
 
     def _command_pipeline_release_group_record(self, db, actor, envelope):
         args = envelope["args"]
-        if set(args) != {"piece_ids", "base_commit", "candidate_commit", "comparison_sha256", "fallback_at_ms"}:
+        if set(args) != {"piece_ids", "sources", "base_commit", "candidate_commit", "comparison_sha256", "fallback_at_ms"}:
             raise Refusal("INVALID_ARGUMENT", "Record the ordered pieces, exact group comparison, and fallback time")
         ids = args["piece_ids"]
         if (not isinstance(ids, list) or len(ids) != 2 or any(not isinstance(key, str) for key in ids)
@@ -1427,9 +1427,14 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                 or any(key not in sources for key in ids)):
             raise Refusal("RELEASE_PLAN_STALE", "The group must start with the first ready fix and keep current evidence for both pieces")
         selected = [sources[key] for key in ids]
+        if _json(args["sources"]) != _json(selected):
+            raise Refusal("RELEASE_PLAN_STALE", "A source changed after the combined comparison")
         now_ms = _now_ms()
         if not now_ms < args["fallback_at_ms"] <= min(source["comparison_expires_ms"] for source in selected):
             raise Refusal("INVALID_ARGUMENT", "The fallback must be in the future and within both source comparisons")
+        previous = record["group"]
+        if previous and all(previous.get(key) == value for key, value in args.items()):
+            return {"release_plan": record, "changed": False}, []
         record["group"] = dict(args, sources=selected, by=actor, at_ms=now_ms,
                                operation_id=envelope["operation_id"])
         return self._save_release_plan(db, workspace, record)

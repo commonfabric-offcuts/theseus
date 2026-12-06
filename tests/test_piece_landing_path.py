@@ -353,7 +353,10 @@ class LandingPathCase(PipelineCase):
         self.committed(self.offer(verdict, carry_commit="c" * 40))
         self.piece, self.number = first, primary
         comparison = self.shown()["node_comparison"]
-        return {"piece_ids": [first, second], "base_commit": "a" * 40, "candidate_commit": "d" * 40,
+        sources = [self.store.view("owner", "pipeline_landing_path", {"piece_id": piece_id})["release_group_source"]
+                   for piece_id in (first, second)]
+        return {"piece_ids": [first, second], "sources": sources,
+                "base_commit": "a" * 40, "candidate_commit": "d" * 40,
                 "comparison_sha256": "f" * 64, "fallback_at_ms": comparison["at_ms"] + 600000}
 
     def test_release_plan_saves_the_choice_and_keeps_the_ready_fix_on_expiry(self):
@@ -362,6 +365,10 @@ class LandingPathCase(PipelineCase):
         self.assertIsNone(before["group"].get("token"))
         self.rejected(self.command("pipeline.release_group_record", candidate, {"workspace_id": "w1"},
                                     {"release_plan_revision": 0}, actor="agent-b"), "FORBIDDEN")
+        changed = [candidate["sources"][0], dict(candidate["sources"][1], carry="f" * 40)]
+        self.rejected(self.command("pipeline.release_group_record", dict(candidate, sources=changed),
+                                    {"workspace_id": "w1"}, {"release_plan_revision": 0}, actor="agent-a"),
+                      "RELEASE_PLAN_STALE")
         self.committed(self.command("pipeline.release_group_record", candidate, {"workspace_id": "w1"},
                                     {"release_plan_revision": 0}, actor="agent-a"))
         options = self.release_plan_options()
