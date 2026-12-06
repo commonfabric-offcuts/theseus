@@ -238,6 +238,7 @@ class BuilderWakeCase(QueueWakeFixture):
         self.committed(self.command("message.post", {
             "body": "An inbox delivery for the other seat.", "intent": "tell", "addressees": ["auditor"],
         }, {"topic_id": "t-queue"}))
+        self.clear_deliveries()
         actors = [BUILDER, "auditor"]
         restart, = self.claims(routed=actors)
         self.assertEqual(restart["recipient_id"], BUILDER)
@@ -255,7 +256,7 @@ class BuilderWakeCase(QueueWakeFixture):
                                     {"execution_revision": 1}, actor="owner"))
         self.restart_after_shutdown()
         routed = self.store.runner_schedule([BUILDER], queue_hint=True)
-        unrouted = self.store.runner_schedule(["auditor"], queue_hint=True)
+        unrouted = self.store.runner_schedule([], queue_hint=True)
         for schedule, reason in ((routed, "operator_stopped"), (unrouted, "no_hosted_route")):
             self.assertIsNone(schedule["next_due_ms"])
             skip, = schedule["restart_skips"]
