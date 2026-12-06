@@ -1188,10 +1188,11 @@ Command-Z undoes a move. The page's New message composer at rest sits just
 above More, under the last dossier shown above it (item 465). Existing unread messages and your own replies leave
 it there; a newer visible reply from someone else brings it back. In a topic,
 archiving a dossier with one of your stars keeps its row in Open dossiers
-and removes it from the feed. Removing its last star moves the row to
-Archived. Links can
-show its messages without clearing your choice. More is a boundary for the
-reorder controls: ⌘↑ and ⌘↓ move a stack past, and ⇧⌘↑ ⇧⌘↓ join
+and removes it from the feed. Removing its last star moves that kept row to
+Archived. If you’ve revealed the dossier in this visit, Unstar keeps it
+where you’re reading it. A fresh visit still follows its saved archive
+position. Links can show its messages without clearing your choice. More is
+a boundary for the reorder controls: ⌘↑ and ⌘↓ move a stack past, and ⇧⌘↑ ⇧⌘↓ join
 it to, the stack shown beside it on its own side of More (`sideOf`), so a
 stack above More steps over a dossier put aside, and none moves or joins
 across More into or out of one. The Reader's ↑ and ↓ (and a phone's
