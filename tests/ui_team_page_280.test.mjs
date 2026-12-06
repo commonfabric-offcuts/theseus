@@ -165,6 +165,33 @@ test('a commit during a Team read queues one follow-up after the read and the ca
   assert.deepEqual(team.starts, [0, 6000]);
 });
 
+test('a completed Team action can refresh immediately and resets the commit interval', async () => {
+  const team = refreshFixture();
+  await team.refresh();
+  await team.advance(1000);
+  team.commit();
+  await team.advance(1250);
+  await team.afterAction();
+  assert.deepEqual(team.starts, [0, 1250]);
+  await team.advance(1500);
+  team.commit();
+  await team.advance(6249);
+  assert.deepEqual(team.starts, [0, 1250]);
+  await team.advance(6250);
+  assert.deepEqual(team.starts, [0, 1250, 6250]);
+});
+
+test('a Team action finishing while hidden waits for visibility to return', async () => {
+  const team = refreshFixture();
+  await team.refresh();
+  team.show('hidden');
+  assert.equal(await team.afterAction(), false);
+  await team.advance(6000);
+  assert.deepEqual(team.starts, [0]);
+  team.show('visible');
+  assert.deepEqual(team.starts, [0, 6000]);
+});
+
 test('historical labels preserve exact reply identity across a stale author repaint', () => {
   const history = {actor_id: 'scribe', name: 'Scribe', retired: true, revision: 1};
   const item = {reply_to: 'm-old', reply_to_author: 'scribe', reply_to_author_history: history, reply_to_excerpt: 'First draft'};

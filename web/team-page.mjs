@@ -99,7 +99,7 @@ export function followTeamCommits({ load, live, doc = document, now = () => perf
 
   function schedule() {
     if (!queued || reading || timer !== null || !visible()) return;
-    const remaining = lastStart + interval - now();
+    const remaining = queued.immediate ? 0 : lastStart + interval - now();
     if (remaining <= 0) {
       void read();
       return;
@@ -127,22 +127,31 @@ export function followTeamCommits({ load, live, doc = document, now = () => perf
     }
   }
 
-  function refresh() {
+  function requestRefresh(immediate = false) {
     if (!visible()) return Promise.resolve(false);
-    if (queued) return queued.promise;
-    const request = {};
-    request.promise = new Promise((resolve, reject) => {
-      request.resolve = resolve;
-      request.reject = reject;
-    });
-    queued = request;
+    if (!queued) {
+      const request = { immediate };
+      request.promise = new Promise((resolve, reject) => {
+        request.resolve = resolve;
+        request.reject = reject;
+      });
+      queued = request;
+    } else if (immediate) {
+      queued.immediate = true;
+      clearScheduled();
+    }
+    const { promise } = queued;
     schedule();
-    return request.promise;
+    return promise;
+  }
+
+  function clearScheduled() {
+    if (timer !== null) timers.clearTimeout(timer);
+    timer = null;
   }
 
   function cancelQueued() {
-    if (timer !== null) timers.clearTimeout(timer);
-    timer = null;
+    clearScheduled();
     queued?.resolve(false);
     queued = null;
   }
@@ -151,15 +160,15 @@ export function followTeamCommits({ load, live, doc = document, now = () => perf
   const stop = live?.listen(event => {
     const changed = event.kind === 'commit' && !(event.initial && event.seq === live.initialSeq);
     if (changed || (failed && event.state === 'live' && !event.initial)) {
-      void refresh().catch(onError);
+      void requestRefresh().catch(onError);
     }
   });
   const visibilityChanged = () => {
-    if (visible()) void refresh().catch(onError);
+    if (visible()) void requestRefresh().catch(onError);
     else cancelQueued();
   };
   doc.addEventListener('visibilitychange', visibilityChanged);
-  return { refresh, dispose() {
+  return { refresh: () => requestRefresh(), afterAction: () => requestRefresh(true), dispose() {
     disposed = true;
     stop?.();
     doc.removeEventListener('visibilitychange', visibilityChanged);
@@ -244,7 +253,7 @@ export class TeamPage {
     backHost.append(this.back);
     const controls = el(doc, 'div', 'team-management-controls');
     controls.append(this.summary);
-    if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload: () => this.load(), current});
+    if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current});
     host.append(controls, this.filterBar, this.note, this.grid, this.moreRetired);
     this.additions = new TeamAdditions({ host, workspace, read, reload, add, current, color,
       focusMember: id => this.buttons.get(id)?.get('more') });
