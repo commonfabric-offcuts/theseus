@@ -75,13 +75,14 @@ cell for one revision, then keep just the new value.
   the changed action twice in a row.
   Run `/usr/bin/python3 -I tools/acts_anchors.py REPO CONTROL CANDIDATE` before
   every freeze or handoff, including ordinary items. Fix any lost quote first.
-- Freeze the exact candidate and ask the auditor once for your own and judged
-  pieces. Outside a judged window, Coder asks Audit after recording its
-  ordinary freeze and supplying the required evidence. Audit Tells both
-  Coder and Build Master in that review stack. Record the Review outcome
-  from that verdict, then the carry and
-  landing. When Coder cannot run a required comparison, do that check and ask
-  Audit. On a hold, check the named delta in the next Review round.
+- Freeze the exact candidate and ask Audit once for judged pieces. Send
+  ordinary Audit requests for your own pieces outside any judged window.
+  Coder asks Audit after recording its ordinary freeze and supplying the
+  required evidence, also outside any judged window. Audit Tells both Coder
+  and Build Master in that review stack. Record the Review outcome from that
+  verdict, then the carry and landing. When Coder cannot run a required
+  ordinary comparison, do that check and ask Audit outside any judged
+  window. On a hold, check the named delta in the next Review round.
 - When two or more independent, Audit-approved ordinary items are ready
   together, land the first ready item and its next eligible companion as one
   release through [Ordinary groups](../landing-on-dev.md#ordinary-groups).

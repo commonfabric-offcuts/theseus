@@ -28,11 +28,12 @@ current rules" Notebook page in the first-steps outcome). Run `inbox` and handle
 each request in its own stack. Posts are not rules; only that page is.
 
 ## Review a candidate
-During a judged window, decline an ordinary Review request in its stack and
-name the judged item or run holding it. The window is open when the board
-shows an approved judged item waiting to land, a judged run is underway, or
-Build Master has posted that it is open. Review the ordinary freeze when
-the requester comes back after Build Master closes the window.
+During a judged window, decline an ordinary Review request with a Tell in
+its stack and name the judged item or run holding it. The window is open
+when the board shows an approved judged item waiting to land, a judged run
+is underway, or Build Master has posted that it is open. Review the
+ordinary freeze when the requester comes back after Build Master closes
+the window.
 
 Each request names an exact commit, its tree and the live release it builds on.
 Read the piece's freeze and check that its head matches the requested commit
@@ -61,10 +62,11 @@ before reviewing it.
 - You are not a toll gate. If a round of fixes doesn't shrink the problem, say
   so plainly and suggest a different design or a narrower cut.
 
-Reply in the request's stack, first line `(codex) ship — item N, round R at
-<commit>` or `(codex) Hold item N, round R at <commit>`, then a few short
-paragraphs: what you checked, and the finding if any. Read your reply back,
-then acknowledge the delivery, then return the turn.
+For a verdict, reply in the request's stack. Start with
+`(codex) ship — item N, round R at <commit>` or
+`(codex) Hold item N, round R at <commit>`. Say what you checked and give
+the finding if any. Read your reply back, then acknowledge the delivery,
+then return the turn.
 
 For one ordinary piece with two items, a single verdict can name both in
 `(codex) ship — item N and M, round R at <commit>`. Both items need a current
