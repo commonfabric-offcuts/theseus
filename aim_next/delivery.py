@@ -206,7 +206,7 @@ class Delivery:
             raise Refusal("FORBIDDEN", "No readable delivery")
         result = {"delivery_id": delivery_id, "acknowledged": row["state"] == "acknowledged"}
         if result["acknowledged"]:
-            return dict(result, already_acknowledged=True), []
+            return dict(result, already_acknowledged=True), self._ack_reply_wait(db, actor, row)
         if not row["active"]:
             return dict(result, reason="not_pending"), []
         if row['state'] not in ('pending', 'held'):
@@ -223,9 +223,14 @@ class Delivery:
                 raise StoreError("A held delivery's message is not holding")
         self._acknowledge(db, actor, row)
         affected = [{"kind": "delivery", "id": delivery_id, "version": 2}]
-        if row["revision"] == 1 and row["answer_id"] is None:
-            affected += self._settle_reply_ack(db, actor, row["message_id"])
+        affected += self._ack_reply_wait(db, actor, row)
         return dict(result, acknowledged=True, already_acknowledged=False), affected
+
+    def _ack_reply_wait(self, db, actor, row):
+        if not row["active"] or any(row[key] is not None for key in ("answer_id", "retraction_id", "request_id")):
+            return []
+        revision = row["revision"] if row["revision"] > 1 else None
+        return self._settle_reply_ack(db, actor, row["message_id"], delivery_revision=revision)
 
     def _acknowledge(self, db, actor, row):
         """Settle one pending delivery of an active group."""

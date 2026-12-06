@@ -75,6 +75,15 @@ class ConversationCase(verbs.AgentVerbCase):
 
 
 class WhoIsInItCase(ConversationCase):
+    def test_an_acknowledgement_in_reply_to_a_conversation_update_is_delivered_without_new_work(self):
+        parent = self.posted("There is an update", actor="agent-a", addressees=["owner"], intent="tell")
+        reply = self.posted("Thanks!", reply_to=parent, addressees=["agent-a"], intent="reply_default")
+        self.assertEqual(self.page()[reply]["intent"], "tell")
+        self.assertEqual(self.sql("SELECT message_id FROM conversation_items WHERE message_id=?", (reply,)), [])
+        inbox = self.store.view("agent-a", "deliveries", {"limit": 100})["items"]
+        self.assertTrue(any(item["message_id"] == reply and item["state"] == "pending" for item in inbox))
+        self.assertEqual(self.waiting(), [])
+
     def test_a_new_outcome_starts_its_conversation_with_its_people_and_coordinator_and_lists_it_apart(self):
         self.assertEqual(self.sql("SELECT kind,title,state,archived FROM topics WHERE id=?", (self.conversation,)),
                          [("conversation", standing.TITLE, "active", 0)])

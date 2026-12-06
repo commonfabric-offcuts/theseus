@@ -44,11 +44,11 @@ import json
 from .whispers import visible
 from .contract import READABLE, Refusal, _identifier, _revision
 from .delivery import _now_ms
-from .message_edit import edited, is_held, revision
+from .message_edit import current_words, edited, is_held, revision
 from .outcome_asks import held_ask, record_ask
 from .standing_conversation import is_conversation
 from .removal import value as removal_value
-from .reply_intent import AMBIGUOUS, receipt_key
+from .reply_intent import AMBIGUOUS, receipt_key, reply_intent
 
 
 # The version after 29 (provisional; the release train renumbers).
@@ -217,7 +217,8 @@ class Reactions:
                 return self._read_by(dict(result, thumbed=True, thumb_revision=current, reaction_version=version,
                                           answered=answered_yes(row) and removal_value(db, message['id']) is None,
                                           changed=True, settled=settled),
-                                     [{"kind": "reaction", "id": message["id"], "version": version}], message, cleared)
+                                     [{"kind": "reaction", "id": message["id"], "version": version}]
+                                     + self._settle_reply_ack(db, actor, message["id"]), message, cleared)
             # Unchanged, it reports what the thumb on the message does: a 👍 that answered an ask holds `yes`, a taken-back one nothing.
             return dict(result, thumbed=thumbed, thumb_revision=current, answered=answered_yes(row) and removal_value(db, message['id']) is None, changed=False, settled=False), []
         value, waits = self._thumb_answer(db, actor, message, thumbed, answered_yes(row))
@@ -236,17 +237,23 @@ class Reactions:
                                   changed=True, settled=settled), waits + [
             {"kind": "reaction", "id": message["id"], "version": version}] + covered, message, cleared)
 
-    def _settle_reply_ack(self, db, actor, message_id):
+    def _settle_reply_ack(self, db, actor, message_id, *, delivery_revision=None):
         """A named agent can acknowledge their wait from an ambiguous reply."""
         message = db.execute(
-            "SELECT m.* FROM metadata k CROSS JOIN messages m ON m.id=? "
+            "SELECT m.*, " + revision() + " AS message_revision FROM metadata k CROSS JOIN messages m ON m.id=? "
             "WHERE k.key=? AND m.intent='ask' AND m.private_to IS NULL AND NOT m.go_ahead "
-            "AND " + revision() + "=1 AND EXISTS (SELECT 1 FROM actors WHERE id=? AND kind='agent') "
+            "AND EXISTS (SELECT 1 FROM actors WHERE id=? AND kind='agent') "
             "AND NOT EXISTS (SELECT 1 FROM message_blocks WHERE message_id=m.id)",
             (message_id, AMBIGUOUS + message_id, actor)).fetchone()
         if (message is None or actor not in json.loads(message["addressees"])
                 or is_held(db, message_id, _now_ms())):
             return []
+        if delivery_revision is not None and message["message_revision"] != delivery_revision:
+            return []
+        if message["message_revision"] > 1:
+            body = current_words(db, message_id, plain=True)[0]
+            if reply_intent(body, json.loads(message["attachments"])) == "ask":
+                return []
         try:
             topic = self._topic(db, actor, message["topic_id"])
         except Refusal as error:
@@ -255,9 +262,9 @@ class Reactions:
             return []
         if topic["replaced_by"] is not None or self._closed(db, topic["workspace_id"]) is not None:
             return []
-        if not self._ask_waits(db, topic, message, actor):
+        if not self._ask_waits(db, topic, message, actor, include_archived=True):
             return []
-        others_wait = any(member != actor and self._ask_waits(db, topic, message, member)
+        others_wait = any(member != actor and self._ask_waits(db, topic, message, member, include_archived=True)
                           for member in json.loads(message["addressees"]))
         if others_wait:
             db.execute("INSERT INTO metadata VALUES (?, '1')", (receipt_key(message_id, actor),))

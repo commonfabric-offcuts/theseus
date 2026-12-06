@@ -19,7 +19,7 @@ const node = (tag, text, className) => {
 export const DEFAULT_REPLY = 'reply_default';
 
 // Keep in step with the positive acknowledgement rule in aim_next/reply_intent.py.
-const acknowledgement = /^(?:thank(?:s| you)(?: (?:very much|so much|a lot|again))?|(?:this|that) (?:is|was) (?:(?:very|really|super) )?helpful|(?:(?:ah|oh)[,! ]+)?that['’]s (?:probably |prob )?it|got it|that makes sense|sounds good|i see|i agree|agreed|ok(?:ay)?|understood|👍|🙏|🙌)[.! ]*$/u;
+const acknowledgement = /^(?:thank(?:s| you)(?: (?:very much|so much|a lot|again|for (?:the (?:update|help|explanation)|checking|looking into (?:this|that))))?|(?:this|that) (?:is|was) (?:(?:very|really|super) )?helpful|(?:(?:ah|oh)[,! ]+)?that['’]s (?:probably |prob )?it|i think (?:this|that) is (?:already )?resolved(?: below)?|got it|that makes sense|sounds good|i see|i agree|agreed|ok(?:ay)?|understood|👍|🙏|🙌)[.! ]*$/u;
 function infersReply(draft, names, kindOf, options) {
   const untouched = draft.intent === DEFAULT_REPLY || draft.intent == null && draft.whisper == null;
   return options.replyDefault && untouched && names.length > 0 && names.every(name => kindOf(name) === 'agent');

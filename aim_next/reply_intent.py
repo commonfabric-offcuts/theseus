@@ -10,15 +10,16 @@ AMBIGUOUS = "reply_ambiguous.v1:"
 
 # Keep the acknowledgement expression in step with web/whisper-choice.mjs.
 ACK_WORDS = re.compile(
-    r"(?:thank(?:s| you)(?: (?:very much|so much|a lot|again))?|"
+    r"(?:thank(?:s| you)(?: (?:very much|so much|a lot|again|for (?:the (?:update|help|explanation)|checking|looking into (?:this|that))))?|"
     r"(?:this|that) (?:is|was) (?:(?:very|really|super) )?helpful|"
     r"(?:(?:ah|oh)[,! ]+)?that['’]s (?:probably |prob )?it|"
+    r"i think (?:this|that) is (?:already )?resolved(?: below)?|"
     r"got it|that makes sense|sounds good|i see|i agree|agreed|ok(?:ay)?|understood|👍|🙏|🙌)[.! ]*"
 )
 MENTIONS = re.compile(r"^(?:@[a-z0-9_.-]+[ ,:;]+)+")
 ASK_WORDS = re.compile(
-    r"\?|\bplease\b|\b(?:can|could|would|will) you\b|\bi (?:want|need|wonder)\b|"
-    r"(?:^|[.!]\s+)(?:add|build|change|check|choose|explain|find|fix|get|give|"
+    r"\?|\bplease\b|\b(?:can|could|would|will|do|did|have|are) you\b|\bi (?:want|need|wonder)\b|"
+    r"(?:^|[.!]\s+)(?:what|why|how|which|where|when|who|is|are|do|did|add|build|change|check|choose|explain|find|fix|get|give|"
     r"make|move|open|put|read|remove|run|send|show|take|tell|try|use|verify|write)\b"
 )
 

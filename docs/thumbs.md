@@ -95,8 +95,10 @@ a named agent can clear their own wait by giving it a thumbs-up or
 acknowledging its delivery. The action reads the message and records that the
 agent acknowledged it. A thumbs-up here means “read and understood.” Taking
 it back leaves the acknowledgement in place. Clear requests and explicitly
-chosen Asks still need a reply. A correction to the message requires the
-agent to use the usual reply path.
+chosen Asks still need a reply. For an edited reply, Core checks its
+current words so a newly clear request still waits. An exact delivery
+acknowledgement works after reading through a topic and in an archived
+topic.
 
 ## A thumbs-up answers an ask
 

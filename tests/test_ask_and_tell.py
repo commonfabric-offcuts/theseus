@@ -123,7 +123,7 @@ class AskOrTellCase(fixtures.ReaderCase):
         return self.source({"kind": "message", "id": message_id})["question"]
 
     def test_two_reported_acknowledgements_are_replies_and_still_reach_the_agent(self):
-        for words in ("ah, that's prob it", "that was very helpful"):
+        for words in ("ah, that's prob it", "that was very helpful", "i think this is resolved below", "Thanks for the update!"):
             with self.subTest(words=words):
                 parent = self.committed(self.post({"body": "Earlier update. Any questions?"}))["message_id"]
                 sent = self.send("> Earlier update. Any questions?\n\n" + words,
@@ -169,10 +169,40 @@ class AskOrTellCase(fixtures.ReaderCase):
         self.assertFalse(self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]["waiting"])
         self.assertEqual(self.question(later)["waiting_on"], ["agent-a"])
 
+    def test_exact_ack_of_an_archived_reply_already_read_through_is_durable(self):
+        message_id = self.person_reply("The other notes")
+        delivery = next(item for item in self.store.view("agent-a", "deliveries", {"limit": 100})["items"]
+                        if item["message_id"] == message_id)
+        seq = self.source({"kind": "message", "id": message_id})["seq"]
+        for archive in (True, False):
+            version = self.sql("SELECT version FROM topics WHERE id='t1'")[0][0]
+            self.committed(self.command("topic.update", {"archived": archive}, target={"topic_id": "t1"},
+                                        expected={"topic_revision": version}))
+            if archive:
+                self.committed(self.command("topic.read_through", {"seq": seq, "from_seq": seq},
+                                            target={"topic_id": "t1"}, actor="agent-a"))
+                ack = self.committed(self.command("delivery.ack", {}, target={"delivery_id": delivery["id"]}, actor="agent-a"))
+                self.assertTrue(ack["already_acknowledged"])
+        self.assertEqual(self.question(message_id)["state"], "resolved")
+        self.assertEqual(self.question(message_id)["waiting_on"], [])
+
+    def test_ack_uses_the_current_correction_without_closing_a_new_clear_request(self):
+        for words, still_waiting in [("The chart's data", False), ("How does the chart work", True)]:
+            message_id = self.person_reply("The chart data")
+            self.committed(self.command("message.edit", {"body": words}, target={"message_id": message_id},
+                                        expected={"message_revision": 1}))
+            delivery = next(item for item in self.store.view("agent-a", "deliveries", {"limit": 100})["items"]
+                            if item["message_id"] == message_id)
+            self.assertEqual(delivery["message"]["revision"], 2)
+            self.committed(self.command("delivery.ack", {}, target={"delivery_id": delivery["id"]}, actor="agent-a"))
+            self.assertEqual(bool(self.question(message_id)["waiting_on"]), still_waiting)
+
     def test_explicit_and_clear_asks_survive_receipt_acknowledgement(self):
         messages = [self.person_reply("The layout on the other panel", intent="ask"),
                     self.person_reply("Thanks. Could you check why the layout changed"),
-                    self.person_reply("Check the layout tomorrow")]
+                    self.person_reply("Check the layout tomorrow"),
+                    self.person_reply("How does this work"),
+                    self.person_reply("What are the options")]
         for message_id in messages:
             self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": message_id},
                                         expected={"thumb_revision": 0}, actor="agent-a"))

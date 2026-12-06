@@ -28,6 +28,7 @@ from .delivery import _now_ms
 from .health import HEALTH_ACTOR
 from . import whispers
 from .message_edit import mark, revision, words, withheld
+from .reply_intent import DEFAULT_REPLY
 
 
 # A removed answer keeps its immutable take, but no longer settles or appears
@@ -376,7 +377,8 @@ class StandingConversation:
         open_ask = parent_id is not None and reaches and db.execute(
             "SELECT 1 FROM conversation_waits WHERE ask_id=? AND actor_id=?", (parent_id, actor)).fetchone() is not None
         # Theseus's own notices (health.py) are nobody's request, as the coordinator's posts are not.
-        if private is None and actor not in (coordinator, HEALTH_ACTOR) and not answering and not open_ask:
+        acknowledgement = snapshot.get("intent") == DEFAULT_REPLY and intent == "tell"
+        if private is None and actor not in (coordinator, HEALTH_ACTOR) and not answering and not open_ask and not acknowledgement:
             db.execute("INSERT INTO conversation_items(message_id) VALUES (?)", (message_id,))
         if answering:
             # An answer even when it asks the item's author back: its ask waits on them apart (below).
