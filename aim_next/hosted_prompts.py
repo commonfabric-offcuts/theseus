@@ -7,7 +7,7 @@ import json
 from . import builder_wake
 from .contract import _json
 from .route_pins import RoutePinError
-from .runner import CLIENT_PREFIX, RunnerError, _text, _thread
+from .runner import CLIENT_PREFIX, MAX_SEQ, RunnerError, _bounded, _text, _thread
 
 
 def _key(actor, thread):
@@ -46,7 +46,8 @@ class HostedPrompts:
         _text(claim_token, 'claim_token')
         _text(child_id, 'child_id')
         if observation is not None:
-            if (type(observation) is not dict or set(observation) != {'turn_id', 'active', 'clients', 'settled_client'} or
+            required = {'turn_id', 'active', 'clients', 'settled_client'}
+            if (type(observation) is not dict or not required <= set(observation) <= required | {'turn_status', 'announced_seq'} or
                     type(observation['active']) is not bool or type(observation['clients']) is not list or
                     len(observation['clients']) > 128 or any(type(client) is not str or len(client) > 200 for client in observation['clients']) or
                     observation['turn_id'] is None and (observation['active'] or observation['clients'])):
@@ -55,9 +56,16 @@ class HostedPrompts:
                 _text(observation['turn_id'], 'turn_id')
             if observation['settled_client'] is not None:
                 _text(observation['settled_client'], 'settled_client')
+            native_status = observation.get('turn_status')
+            if ('turn_status' in observation and observation['turn_id'] is not None and
+                    (native_status not in ('inProgress', 'completed', 'interrupted', 'failed') or
+                     (observation['active'] and native_status != 'inProgress'))):
+                raise RunnerError('INVALID_ARGUMENT', 'Use the observed native turn status')
+            if 'announced_seq' in observation:
+                _bounded(observation['announced_seq'], 0, MAX_SEQ, 'announced_seq')
 
         def action(db, now):
-            attempt = db.execute('SELECT a.id FROM wake_attempts a JOIN recipient_schedule r ON r.claim_token=a.claim_token '
+            attempt = db.execute('SELECT a.id,a.captured_seq FROM wake_attempts a JOIN recipient_schedule r ON r.claim_token=a.claim_token '
                                  'AND r.recipient_id=a.recipient_id WHERE a.claim_token=? AND a.runner_token=? '
                                  'AND a.recipient_id=? AND a.lease_until_ms>?', (claim_token, runner_token, actor, now)).fetchone()
             if attempt is None or self._ownership(self._runner_state(db), guard, runner_token, now) != 'running':
@@ -87,10 +95,13 @@ class HostedPrompts:
             repaired = False
             if pending:
                 if before != pending['previous_turn'] and pending['client_id'] in observation['clients']:
-                    if pending['version'] is not None:
-                        state.update(applied_version=pending['version'], applied_turn=before)
                     if 'wake_source' in pending:
+                        if observation.get('turn_status') is None:
+                            return {'status': 'unconfirmed'}, False
                         builder_wake.record_delivery(db, actor, pending['wake_source'])
+                        self._recover_builder_hand(db, now, actor, thread, pending, observation)
+                    if pending.get('apply_prompt', True):
+                        state.update(applied_version=pending['version'], applied_turn=before)
                 elif before != pending['previous_turn'] or observation['settled_client'] != pending['client_id']:
                     return {'status': 'unconfirmed'}, False
                 del state['pending']
@@ -105,10 +116,15 @@ class HostedPrompts:
                     _write(db, actor, thread, state)
                 return {'status': 'active' if observation['active'] else 'current'}, repaired
 
-            state['pending'] = {'client_id': CLIENT_PREFIX + attempt['id'], 'version': version,
+            state['pending'] = {'client_id': CLIENT_PREFIX + attempt['id'],
+                                'version': version if version is not None else state.get('applied_version', 0),
                                 'previous_turn': before, 'child': child_id}
             if wake:
-                state['pending']['wake_source'] = wake['source']
+                announced = observation.get('announced_seq', 0)
+                if announced > attempt['captured_seq']:
+                    raise RunnerError('INVALID_ARGUMENT', 'A wake can only announce captured deliveries')
+                state['pending'].update(wake_source=wake['source'], announced_seq=announced,
+                                        apply_prompt=version is not None)
             _write(db, actor, thread, state)
             if version is None:
                 return {'status': 'reserved'}, True
@@ -139,7 +155,7 @@ class HostedPrompts:
         state = _state(db, actor, thread)
         pending = state.get('pending')
         if pending is not None and pending['client_id'] == turn['client_id']:
-            if pending['version'] is not None:
+            if pending.get('apply_prompt', True):
                 state.update(applied_version=pending['version'], applied_turn=turn['turn_id'])
             del state['pending']
             _write(db, actor, thread, state)

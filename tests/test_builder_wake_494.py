@@ -104,11 +104,54 @@ class BuilderWakeCase(QueueWakeFixture):
                                                      self.destination, claim["claim_token"], False)
         self.assertEqual(result["status"], "stale")
 
+    def end_after_reattach(self, observed):
+        ended = self.store.end_hosted_turn(self.guard, self.token, self.destination["thread_id"],
+                                           "original", "lost", observed=observed)
+        self.assertEqual(ended["status"], "ended", ended)
+
+    def test_a_child_exit_after_a_successful_reattach_does_not_become_a_restart(self):
+        self.now += 31000
+        self.start_runner()
+        self.end_after_reattach(observed=True)
+        self.assertIsNone(self.schedule())
+        self.assertEqual(self.claims(QUIET), [])
+
+    def test_pending_unanswered_deliveries_do_not_park_the_builder_lane(self):
+        self.committed(self.command("message.post", {
+            "body": "An older pending delivery.", "intent": "tell", "addressees": [BUILDER],
+        }, {"topic_id": "t-queue"}))
+        self.end("original")
+        self.sql("UPDATE recipient_schedule SET unanswered_wakes=3,named_seq=last_seq WHERE recipient_id=?", (BUILDER,))
+        self.assertIsNone(self.store.runner_schedule([BUILDER])["next_due_ms"])
+        self.assertEqual(self.schedule(), self.now + QUIET)
+        claim, = self.claims(QUIET)
+        self.assertTrue(claim["builder_wake"]["with_deliveries"])
+
+    def test_disabled_pipeline_supplies_no_idle_work(self):
+        self.end("original")
+        pipeline = self.store.view("owner", "pipeline", self.workspace)["pipeline"]
+        self.committed(self.command("pipeline.configure", {"enabled": False}, self.workspace,
+                                    {"pipeline_revision": pipeline["version"]}))
+        self.assertIsNone(self.schedule())
+
+    def test_an_ask_to_auditor_in_another_topic_defers_the_builder(self):
+        opening = {"opening_id": "review-opening"}
+        self.committed(self.command("opening.save", dict(self.workspace, topic_id="review-topic", title="Review",
+                                    participants=[BUILDER, "auditor"], body="Please inspect the fixture.", attachments=[]),
+                                    opening, {"opening_revision": 0}))
+        self.committed(self.command("opening.publish", {}, opening, {"opening_revision": 1}))
+        self.clear_deliveries()
+        self.committed(self.command("message.post", {
+            "body": "Can you check this?", "intent": "ask", "addressees": ["auditor"],
+        }, {"topic_id": "review-topic"}, actor=BUILDER))
+        self.end("original")
+        self.assertIsNone(self.schedule())
+
     def test_an_open_turn_reconciled_after_restart_is_due_immediately(self):
         self.now += 31000
         self.start_runner()
         self.assertEqual(self.claims(), [])
-        self.end("original", status="lost")
+        self.end_after_reattach(observed=False)
         deployed = datetime.datetime.fromtimestamp(self.now / 1000, datetime.timezone.utc).isoformat()
         self.store.record_release({"release": 411, "commit": "a" * 40, "deployed_at": deployed,
                                    "items": [999], "source": "backfill"})
@@ -125,7 +168,7 @@ class BuilderWakeCase(QueueWakeFixture):
         }, {"topic_id": "t-queue"}))
         self.now += 31000
         self.start_runner()
-        self.end("original", status="lost")
+        self.end_after_reattach(observed=False)
         claim, = self.claims()
         self.assertEqual(claim["builder_wake"]["kind"], "restart")
         self.assertTrue(claim["builder_wake"]["with_deliveries"])
@@ -158,11 +201,16 @@ class BuilderWakeCase(QueueWakeFixture):
         self.assertEqual(prompt(replacement, {"turn_id": "original", "active": False,
                                               "clients": [], "settled_client": None})["status"], "unconfirmed")
         reconciled = prompt(replacement, {"turn_id": "actual-start", "active": False,
-                                          "clients": [client], "settled_client": None})
+                                          "clients": [client], "settled_client": None, "turn_status": "completed"})
         self.assertEqual(reconciled["status"], "wake_recorded")
+        self.assertEqual(self.sql("SELECT turn_id,final_status FROM hosted_turns WHERE attempt_id=?", (claim["attempt_id"],)),
+                         [("actual-start", "completed")])
         self.assertEqual(self.store.finish_wake(self.guard, self.token, replacement["claim_token"],
                                                 "unavailable")["status"], "settled")
-        self.assertIsNone(self.schedule())
+        self.assertEqual(self.schedule(), self.now + QUIET)
+        self.assertEqual(self.claims(QUIET - 1), [])
+        follow, = self.claims(1)
+        self.assertEqual(follow["builder_wake"]["kind"], "idle")
 
 
 class TwoSeatBuilderRestartCase(native.HostCase):
@@ -222,7 +270,8 @@ class TwoSeatBuilderRestartCase(native.HostCase):
         for actor in threads:
             items[actor] = self.start_piece(actor)
             runner.event("host_dispatch", outcome="handed", mode="start", actor_id=actor)
-            self.clear_builder_deliveries(actor)
+            if actor == native.AGENT:
+                self.clear_builder_deliveries(actor)
         self.stopped_cleanly(runner)
         self.assertEqual([(row["final_status"], row["error_code"]) for row in self.turns_rows()],
                          [("interrupted", "runner_shutdown")] * 2)
@@ -250,3 +299,5 @@ class TwoSeatBuilderRestartCase(native.HostCase):
             self.assertIn("Release 411", text)
             self.assertIn(f"bound item {items[actor]}", text)
             self.assertIn(f"aim-next read build-{actor}", text)
+            if actor != native.AGENT:
+                self.assertIn(f"topic build-{actor}", text)

@@ -61,7 +61,7 @@ def builder_notice(wake, announced_seq, deliveries=None):
     lead = {"type": "text", "text": why + " " + task, "text_elements": []}
     if deliveries is None:
         return {"input": [lead], "additionalContext": None, "announced_seq": announced_seq}
-    return dict(deliveries, input=[lead, *deliveries["input"]])
+    return dict(deliveries, input=[dict(lead, text=lead["text"] + "\n\n" + deliveries["input"][0]["text"])])
 
 
 def cli_command(cli, profile_path, broker=None):

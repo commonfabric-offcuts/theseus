@@ -869,7 +869,7 @@ class Host:
         if work.thread.control_stopped:
             return self._settle(work, 'busy', None, 'operator_stopped')
         thread, config, notice = work.thread, work.thread.config, work.notice
-        if ("queue_item" in work.claim or "builder_wake" in work.claim) and thread.status == "active":
+        if "queue_item" in work.claim and thread.status == "active":
             return self._settle(work, "busy", None, "queue_turn_active")
         if (config.permission_mode != thread.applied_mode or
                 config.permission_mode == 'workspace' and (thread.bridge is None or not thread.proxy_verified)):
@@ -884,6 +884,10 @@ class Host:
         params = {"threadId": thread.id, "input": notice["input"], "clientUserMessageId": work.client_id}
         if notice["additionalContext"] is not None:
             params["additionalContext"] = notice["additionalContext"]
+        if "builder_wake" in work.claim:
+            # A previous native start may already have created this turn.
+            # Inspect its exact reservation before a continuation can start.
+            return self._fresh_prompt(work, params)
         if thread.status == "active" and thread.active_turn is not None and not work.fallback:
             expected = thread.active_turn
             params["expectedTurnId"] = expected
@@ -953,7 +957,8 @@ class Host:
             # this exact turn. Stale history must not cancel that fallback.
             active = bool(last and thread.status == 'active' and last['id'] != work.refused_steer)
             observed = {'turn_id': last['id'] if last else None, 'active': active, 'clients': clients[:128],
-                        'settled_client': settled_client}
+                        'settled_client': settled_client, 'turn_status': last['status'] if last else None,
+                        'announced_seq': work.notice['announced_seq']}
             proceed(self.core('hosted_prompt_for_start', *subject, observed))
 
         return self._request(work, 'thread/turns/list', dict(LAST_TURN, threadId=thread.id, itemsView='summary'), inspected)
@@ -1361,7 +1366,7 @@ class Host:
             if last is not None and last["id"] == turn_id and last["status"] in TURN_END:
                 self._end_turn(thread, turn_id, last["status"], error_code(last.get("error")) if last["status"] != "completed" else None, observed=False)
             elif not (live and last["id"] == turn_id):
-                self._end_turn(thread, turn_id, ORPHANED_IN_PROGRESS, None)
+                self._end_turn(thread, turn_id, ORPHANED_IN_PROGRESS, None, observed=False)
         thread.attached, thread.attaching, thread.uncertain = True, False, False
         self._lifecycle_changed()
         self.log.write("resume", thread=thread.id, status=thread.status)

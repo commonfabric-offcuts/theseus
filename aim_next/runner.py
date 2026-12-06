@@ -332,7 +332,7 @@ class Runner:
         if queue_started_ms is not None:
             actors = json.loads(routed or '[]')
             builds = builder_wake.offers(self, db, self._runner_state(db), actors, now)
-            ready = next((build for build in builds if not build["notice"]["with_deliveries"]), None)
+            ready = next(iter(builds), None)
             if ready is not None:
                 due = ready["due"] if due is None else min(due, ready["due"])
             offer = queue_wake.offer(self, db, queue_started_ms, actors, now)
@@ -365,7 +365,7 @@ class Runner:
                       if queue_started is not None else [])
             ready_builds = {offer["actor"]: offer for offer in builds if offer["due"] <= now}
             if not rows and queue_started is not None:
-                ready = next((offer for offer in ready_builds.values() if not offer["notice"]["with_deliveries"]), None)
+                ready = next(iter(ready_builds.values()), None)
                 if ready is not None:
                     actor = ready["actor"]
                 else:
@@ -549,11 +549,7 @@ class Runner:
         if pending and row["last_seq"] > attempt["captured_seq"] and self._pending_above(db, attempt["recipient_id"], attempt["captured_seq"]):
             due = now
         db.execute("INSERT INTO wake_results VALUES (?,?,?)", (attempt["id"], "handed", now))
-        db.execute("INSERT INTO hosted_turns(attempt_id,recipient_id,thread_id,turn_id,mode,client_id,announced_seq,handed_ms,final_status,error_code,finished_ms) "
-                   "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                   (attempt["id"], attempt["recipient_id"], turn["thread_id"], turn["turn_id"], turn["mode"], turn["client_id"],
-                    turn["announced_seq"], now, ended["final_status"] if ended else None, ended["error_code"] if ended else None,
-                    now if ended else None))
+        self._insert_hosted_hand(db, now, attempt, turn, ended)
         builder_wake.record_hand(db, attempt["recipient_id"], attempt["claim_token"])
         self._recovery_handed(db, attempt, turn)
         self._record_hosted_prompt_hand(db, attempt['recipient_id'], turn)
@@ -571,6 +567,39 @@ class Runner:
             self._wake_named(db, attempt["recipient_id"], handed)
         db.execute("UPDATE runner_state SET child_pid=NULL,child_started_at=NULL,child_claim_token=NULL WHERE id=1 AND child_claim_token=?", (attempt["claim_token"],))
         return {"status": "settled", "wake_status": "handed", "next_due_ms": due, "pending_count": pending, "handed_seq": handed}
+
+    def _insert_hosted_hand(self, db, now, attempt, turn, ended=None):
+        db.execute("INSERT INTO hosted_turns(attempt_id,recipient_id,thread_id,turn_id,mode,client_id,announced_seq,handed_ms,final_status,error_code,finished_ms) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                   (attempt["id"], attempt["recipient_id"], turn["thread_id"], turn["turn_id"], turn["mode"], turn["client_id"],
+                    turn["announced_seq"], now, ended["final_status"] if ended else None, ended["error_code"] if ended else None,
+                    now if ended else None))
+
+    def _recover_builder_hand(self, db, now, actor, thread, pending, observation):
+        """Adopt an exact native start without settling any newer delivery claim."""
+        client = pending["client_id"]
+        attempt = db.execute("SELECT * FROM wake_attempts WHERE id=? AND recipient_id=?",
+                             (client[len(CLIENT_PREFIX):], actor)).fetchone()
+        if attempt is None:
+            raise RunnerError("INVALID_ARGUMENT", "The reserved builder start has no matching claim")
+        turn = dict(thread_id=thread, turn_id=observation["turn_id"], client_id=client, mode="start",
+                    announced_seq=pending["announced_seq"])
+        known = db.execute("SELECT thread_id,turn_id,final_status FROM hosted_turns WHERE attempt_id=?",
+                           (attempt["id"],)).fetchone()
+        if known and (known["thread_id"], known["turn_id"]) != (thread, turn["turn_id"]):
+            raise RunnerError("INVALID_ARGUMENT", "The reserved builder start names a different turn")
+        ended = db.execute("SELECT final_status,error_code FROM hosted_turns INDEXED BY hosted_turns_turn "
+                           "WHERE thread_id=? AND turn_id=? AND final_status IS NOT NULL LIMIT 1",
+                           (thread, turn["turn_id"])).fetchone()
+        if known is None:
+            self._insert_hosted_hand(db, now, attempt, turn, ended)
+            if ended is None:
+                self._turn_handed(db, attempt, turn, now, False)
+        if ended is not None or observation["active"]:
+            return
+        status = observation["turn_status"]
+        self._turn_ended(db, now, thread, turn["turn_id"], "lost" if status == "inProgress" else status,
+                         observed=False)
 
     def hosted_turn_seen(self, guard, runner_token, client_id):
         """Record when a handed input appeared in its thread as a userMessage item."""
