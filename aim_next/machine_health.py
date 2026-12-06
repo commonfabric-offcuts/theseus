@@ -72,6 +72,15 @@ def floor_gb(byte_count):
     return f"{(byte_count + GB // 10 - 1) // (GB // 10) / 10:g}"
 
 
+def disk_warning(machine, now=None):
+    free = machine.get("disk_free_bytes")
+    floor = machine.get("disk_floor_bytes", DEFAULT_DISK_FLOOR_BYTES)
+    stale = machine.get("sample_stale") if now is None else now - machine.get("sample_ms", now) > STALE_MS
+    if not stale and free is not None and free < floor:
+        return f"The Mac has {free_gb(free)} GB free, under its {floor_gb(floor)} GB floor."
+    return None
+
+
 def read(db):
     row = db.execute("SELECT value FROM metadata WHERE key=?", (STATE_KEY,)).fetchone()
     return json.loads(row[0]) if row else {}
@@ -95,7 +104,7 @@ def record(db, now, sample):
             if now - old_ms <= STALE_MS:
                 rate = round(max(0, old_free - disk) / GB * 60_000 / (now - old_ms), 2)
             if old_free >= floor > disk:
-                alerts["disk"] = f"The Mac has {free_gb(disk)} GB free, under its {floor_gb(floor)} GB floor."
+                alerts["disk"] = disk_warning(sample)
         state["last_disk"] = [disk, now]
         history = state.get("disk_history", [[previous_disk[1], previous_disk[0]]] if previous_disk else [])
         state["disk_history"] = ([point for point in history if point[0] >= now - DISK_HISTORY_MS]

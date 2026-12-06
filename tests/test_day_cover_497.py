@@ -6,12 +6,14 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import time
 from unittest.mock import patch
 
 from aim_next import cli
 from aim_next.day_cover import update_stands
 from aim_next.profile import write_profile
 from aim_next.cover_values import STANDS_CHARS
+from aim_next.database_contention import publish_read_refusals
 from aim_next.release_chart import _parts, _previous_chart, snapshot
 from aim_next.store import Store
 from test_pipeline_steering import PipelineCase
@@ -56,11 +58,13 @@ class DayCoverCase(PipelineCase):
     def restart(self):
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
 
-    def tick(self, minutes, offset=0):
+    def tick(self, minutes, offset=0, *, machine=None):
         time = DEPLOYED_MS + minutes * MINUTE_MS + offset
         with patch("aim_next.delivery._now_ms", return_value=time), patch("aim_next.stacks._now_ms", return_value=time):
             with self.store.runner_guard("test-runner") as guard:
                 token = self.store.acquire_runner(guard)["runner_token"]
+                if machine is not None:
+                    self.assertEqual(self.store.record_machine_health(guard, token, machine)["status"], "recorded")
                 self.assertEqual(self.store.renew_runner(guard, token)["status"], "renewed")
                 self.store.stop_runner(guard, token)
 
@@ -170,6 +174,45 @@ class DayCoverCase(PipelineCase):
         self.assertTrue(second["cover"]["stands"].endswith("\nOwner's update"))
         self.tick(73)
         self.assertEqual(self.cover()["cover_revision"], second["cover_revision"])
+
+    def test_health_warnings_follow_disk_and_refusals_across_agent_edits(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.write_cover(nature="Tracking", stands=STANDS, sections={"how": HOW})
+        machine = {"disk_free_bytes": 49_400_000_000, "disk_floor_bytes": 50_000_000_000,
+                   "power_source": None, "battery_percent": None, "charging": None}
+        disk = "The Mac has 49.4 GB free, under its 50 GB floor."
+        busy = "The database was briefly busy: 7 reads turned away."
+        self.assertTrue(publish_read_refusals(self.path, {int(time.monotonic()): 7}))
+        self.tick(1, machine=machine)
+        first = self.cover()["cover"]
+        self.assertIn(f"Health warning: {disk} {busy}", first["stands"])
+        self.assertIn("Keep these notes.", first["stands"])
+        self.assertEqual(first["sections"], [{"key": "how", "text": HOW}])
+
+        revision = self.cover()["cover_revision"]
+        with patch("aim_next.stacks._now_ms", return_value=DEPLOYED_MS + MINUTE_MS):
+            self.committed(self.command("stack.cover", {"stands": "Agent's words."},
+                                       {"message_id": self.root}, {"cover_revision": revision}, actor="agent-a"))
+        self.assertTrue(publish_read_refusals(self.path, {int(time.monotonic()) - 60: 7}))
+        self.tick(2)
+        self.assertEqual(self.cover()["cover"]["stands"], f"Health warning: {disk}\nAgent's words.")
+        self.tick(3, machine=dict(machine, disk_free_bytes=51_000_000_000))
+        self.assertEqual(self.cover()["cover"]["stands"], "Agent's words.")
+        cleared_revision = self.cover()["cover_revision"]
+        self.tick(4)
+        self.assertEqual(self.cover()["cover_revision"], cleared_revision)
+
+    def test_gap_warning_clears_when_there_is_no_startable_work(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        item = self.add("A queued item")
+        self.write_cover(nature="Tracking", stands="A note to keep.")
+        self.tick(41)
+        self.assertIn("No release in 41 min; 0 approved items waiting", self.cover()["cover"]["stands"])
+        self.committed(self.move(item, section="later"))
+        self.tick(42)
+        self.assertEqual(self.cover()["cover"]["stands"], "Release status: Release 1 is Live.\nA note to keep.")
 
     def test_registered_chart_and_existing_what_strip_follow_two_releases(self):
         self.open_private_day_cover()
