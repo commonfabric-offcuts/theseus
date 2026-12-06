@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from aim_next import speed_checks
+from aim_next import host_work, speed_checks
 from tools import checks as outcome_checks, release_check
 
 HARNESS = Path(__file__).resolve().parents[1]
@@ -84,6 +84,7 @@ def archive(repo, commit, destination, tarball):
     return fingerprint.hexdigest()
 
 
+@host_work.comparison()
 def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, node=None):
     """Keep only readings and request traces. No fixture databases survive a release check."""
     chrome = release_check.chrome_path(chrome)

@@ -172,6 +172,16 @@ in place. The cleanup receipt lists any folder whose archive failed to verify,
 and cleanup continues with the other folders. Retire the old verify and
 evidence-move scripts after checking the landing kit’s receipts in use.
 
+Local lane runs, whole Node comparisons and direct release Checks use an owned
+temporary directory under the account’s home, where wake replay can launch its
+stand-in through the normal executable checks. Landing comparisons use the
+instance selected in the landing config even when the caller leaves
+`THESEUS_INSTANCE` unset.
+The landing kit sweeps only this instance’s marked directory after publication,
+leaving recent or open paths in place. The receipt names removed paths and
+records available bytes before and after the sweep. Other applications’ temp
+files and unmarked bare fetches stay outside the sweep.
+
 After verifying publication, Build Master saves the completed landing and
 publication receipts under `landing-receipts/<release>/<item>/` in the seat’s
 work directory, before starting the next landing. For both landing kinds,
