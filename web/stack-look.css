@@ -1141,6 +1141,7 @@ button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent
 .cover-ask-field:focus-visible, .cover-ask-composer:focus-visible, .cover-wait-link:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 @media (max-width:640px), (pointer:coarse) {
   .cover-ask { --cover-ask-padding:12px; --cover-ask-height:44px; }
+  .cover-ask-field::placeholder { font-size:12px; }
   .cover-accept, .cover-wait-link { min-block-size:44px; }
 }
 .ask-choice-chip[data-wrapped] { inline-size:100%; border-radius:.6rem; padding:.5rem .75rem; }
