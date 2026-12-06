@@ -2565,15 +2565,30 @@ function lightWaitingCard(card) {
     waitingLights.delete(card);
   }, reduceMotion ? 2000 : 2100));
 }
-async function landOnMessage(id, serial = ++landingSerial, current = () => true, dossier = false, exact = false, waiting = false) {
+function drawnStarredRoot(id) {
+  const stale = ['availability', 'topic', 'acts', 'dossier_move', 'removal:' + id, 'withdrawal:' + id];
+  if (authorityReviewPending() || !freshness?.enabled || freshness.stopped || freshness.disposed || freshness.failures ||
+      freshness.hasUnclassifiedContent() || stale.some(key => freshness.dirty.has(key))) return false;
+  const item = views.messages.get(id), entry = messageEntries.get(id), list = $('messages');
+  const section = entry?.closest('.reply-stack');
+  return item?.topic_id === topic.id && item.stack_position?.root_id === id && !item.removal &&
+    section?.dataset.stack === id && section.dataset.dossier === id &&
+    entry.isConnected && list.contains(section) && !list.hidden &&
+    !stackState(list).waiting.size && drawn(list, id);
+}
+async function landOnMessage(id, serial = ++landingSerial, current = () => true, dossier = false, exact = false,
+  waiting = false, drawnStarredDossier = null) {
+  const landingTopic = topic.id, landingViews = views;
   const accessEpoch = listAccessEpoch, generation = registry.generation, windowRequest = ++windowReadSerial, windowReadStart = views.windowKnowledge;
   const mine = () => !retired && !registry.disposed && !topicUnavailable &&
-    accessEpoch === listAccessEpoch && serial === landingSerial && generation === registry.generation && windowRequest === windowReadSerial && current();
+    topic?.id === landingTopic && views === landingViews && accessEpoch === listAccessEpoch && serial === landingSerial &&
+    generation === registry.generation && windowRequest === windowReadSerial && current();
   if (!mine()) return false;
   const openExact = () => waiting ? null : openSource({ kind: 'message', id }, document.activeElement);
   const local = exact ? feedMessages().get(id) : null;
   if (local && ownWithdrawnQuestion(local, bootstrap.actor)) return Boolean(await openExact());
-  if (dossier || !(views.messages.has(id) || local && stackFeed.entryFor(id))) {
+  const reuseDrawn = dossier && typeof drawnStarredDossier === 'function' && drawnStarredDossier() && drawnStarredRoot(id);
+  if ((dossier && !reuseDrawn) || !(views.messages.has(id) || local && stackFeed.entryFor(id))) {
     const foreground = registry.cleanup.foreground();
     try {
       let cursor = Number.MAX_SAFE_INTEGER, args = { topic_id: topic.id, limit: 30 };
@@ -3527,8 +3542,8 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
     const card = cardIn(messageEntries.get(item.id));
     if (cardScroll?.clipped(card, item)) items.push({ label: 'Show full message', glyph: 'full', act: () => run(() => cardScroll.showFull(card, item)) });
   }
-  if (mayEdit(item, rights) && (remote || !messageEdit)) items.push({ label: 'Edit', glyph: 'pencil',
-    act: () => run(() => editMessage(item.id, inReader ? anchor : editOpener(item, anchor))) });
+  const edit = messageEditChoice(item, anchor, { rights, inReader, remote });
+  if (edit) items.push(edit);
   const update = available && !ended && updateMenuItem(document, item, updateContext(item.topic_id));
   if (update) items.push(update);
   const withdraw = withdrawalItem(item, rights, item => run(() => withdrawals.withdraw(item)));
@@ -3554,6 +3569,12 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   }
   return [...items, ...stack.last].map(choice => ({ ...choice, key: choice.key ?? choice.label,
     ...(remote ? { act: () => remote.choose(choice.key ?? choice.label, choice.label) } : {}) }));
+}
+// The card toolbar needs only Edit. Share its descriptor with the menus
+// without building choices that measure the card or inspect its stack.
+function messageEditChoice(item, anchor, { rights = editRights(), inReader = false, remote = false } = {}) {
+  if (mayEdit(item, rights) && (remote || !messageEdit)) return { label: 'Edit', glyph: 'pencil',
+    act: () => run(() => editMessage(item.id, inReader ? anchor : editOpener(item, anchor))) };
 }
 async function readDossierTagNames(workspaceId, id, prefix) {
   return checkedView(await api.view('dossier_tag_names', {
@@ -5098,7 +5119,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
   // Back live, Topic settings asks Core about a save whose answer was lost.
   live?.listen(event => {
     if (event.state === 'live') topicState?.reconnected();
-    if (refreshesContent(event)) freshness.request();
+    if (refreshesContent(event)) freshness.request({ contentChanged: true });
     else if (event.state === 'down' || event.state === 'unavailable') freshness.schedule(freshness.delay ?? 500);
   });
   document.addEventListener('visibilitychange', () => freshness.setVisible(document.visibilityState === 'visible'));
@@ -5113,7 +5134,9 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
   // A retained Files checkpoint can still owe older actor changes.
   const openingCurrent = live?.contentCurrentAt?.(beforeOpening) &&
     actorCheckpoint && fileCheckpoint?.after_seq === actorCheckpoint.after_seq;
-  freshness.setVisible(document.visibilityState === 'visible', { changes: !openingCurrent });
+  freshness.setVisible(document.visibilityState === 'visible', {
+    changes: !openingCurrent, contentChanged: !openingCurrent && Boolean(live?.connected),
+  });
 }
 // What could not be done for want of Theseus is done again once Theseus has
 // answered since the attempt that failed began (api.mjs answeredSince): at
@@ -5902,7 +5925,10 @@ async function initialize() {
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
   menu = new MessageMenu({ host: $('messages'), acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
-    editChoice: (item, card) => messageMenuItems(item, null, card).find(choice => choice.label === 'Edit'),
+    editChoice: (item, card) => {
+      const edit = messageEditChoice(item, card);
+      if (edit) return cardMenuActs(item, [edit], card)[0];
+    },
     navigate: () => releaseTopArrivals(),
     reply: (id, card) => run(() => replyMessage(id, card)),
     inlineReply: (id, card) => run(() => replyInCard(id, card)),
@@ -6623,7 +6649,8 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
     if (target.land) return run(async () => {
       if (target.land === 'waiting' && reader?.dialog.open) await reader.close('parent');
-      if (!await landOnMessage(target.message, landing, undefined, target.land === 'dossier', false, target.land === 'waiting')) return false;
+      if (!await landOnMessage(target.message, landing, undefined, target.land === 'dossier', false,
+        target.land === 'waiting', target.drawnStarredDossier)) return false;
       if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target);
     });
     // Ordinary message links keep their Reader-opening behavior.

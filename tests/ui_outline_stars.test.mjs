@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dossierRows, dossierTitle, OutlineDossiers, OutlineStarPages } from '../web/outline-dossiers.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const star = (n, id, name='') => ({star:n,topic_id:'t',dossier:{id,name,body:'**First words**\nMore'}});
 test('outline dossiers preserve star order and real identity, and use the feed title rule', () => {
@@ -10,6 +11,28 @@ test('outline dossiers preserve star order and real identity, and use the feed t
   assert.equal(dossierTitle(stars[0].dossier),'Same title');
   assert.equal(dossierTitle(star(1,'z').dossier),'First words');
   assert.equal(dossierTitle({name:'',body:'',attachments:[]}),'Untitled dossier');
+});
+test('448 an outline star can reuse the drawn dossier only while its navigation stays current', () => {
+  const doc = miniDocument(), box = doc.byId('dossiers'), opened = [];
+  const outline = { doc, handles: {}, open: target => opened.push(target) };
+  const subject = Object.assign(Object.create(OutlineDossiers.prototype), { outline, epoch: 1 });
+  const state = { id: 't', stars: [star(1, 'root')], box, links: new Map(), next: null };
+  const click = () => state.links.get('root').onclick({ button: 0, preventDefault() {} });
+  subject.paint(state);
+  click();
+  const first = opened[0].drawnStarredDossier;
+  assert.equal(first(), true);
+  assert.deepEqual(structuredClone(opened[0]), { kind: 'topic', id: 't', message: 'root', land: 'dossier' });
+  state.stale = true;
+  assert.equal(first(), false, 'known stale stars must use the anchored read');
+  click();
+  assert.equal(opened[1].drawnStarredDossier, undefined);
+  state.stale = false;
+  click();
+  const deferred = opened[2].drawnStarredDossier;
+  assert.equal(deferred(), true);
+  subject.epoch++;
+  assert.equal(deferred(), false, 'a queued navigation cannot reuse a different outline run');
 });
 const fixture = () => {
   const queue=[], calls=[];
