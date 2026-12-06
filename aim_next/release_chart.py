@@ -405,7 +405,8 @@ def snapshot(view, workspace, *, version=4, previous_stands='', release_day=None
               if since is not None and since <= row['deployed_ms'] <= projected_at]
     pending, recorded_shipments = (), set()
     if version == 6:
-        pending = _pending_predictions(previous, 'day_predictions')
+        if previous.get('build_allowance') is True:
+            pending = _pending_predictions(previous, 'day_predictions')
         recorded_shipments.update(number for row in records for number in row['items'])
     if window is None:
         records = records[-(visible + MEDIAN_WINDOW):]
@@ -477,7 +478,7 @@ def _pace_window(at, window):
 
 
 def _day_snapshot(view, workspace, now, releases, recent, pending, shipped, window):
-    args = {'workspace_id': workspace, 'section': 'next'}
+    args = {'workspace_id': workspace, 'section': 'next', 'chart_forecast_at_ms': now}
     # Resolve any saved numbers the releases already in hand could not settle.
     missing = [[start, end] for start, end, _ in _without_shipped(pending, sorted(shipped))]
     first = dict(args, waiting_now_limit=UP_NEXT_COUNT)
@@ -516,7 +517,9 @@ def _day_snapshot(view, workspace, now, releases, recent, pending, shipped, wind
                 hold = f"audit round {stage['round']}"
             elif checked_wait in ('auditor', 'holding_ask'):
                 hold = WAIT_WORDS[checked_wait]
-        row = {'number': item['number'], 'title': item['title'], 'wait': wait, 'hold': hold}
+        row = {'number': item['number'], 'title': item['title'], 'wait': wait, 'hold': hold,
+               'build_allowance_ms': item.get('chart_build_allowance_ms'),
+               'build_entry_ms': item.get('chart_first_live_ms')}
         if people:
             row['waiting_for'] = people
             asks.extend(dict(ask, number=item['number']) for ask in item.get('waiting_asks', ()))
@@ -524,7 +527,7 @@ def _day_snapshot(view, workspace, now, releases, recent, pending, shipped, wind
     shipped_count = len({number for _, _, numbers in recent for number in numbers})
     sample = _pace_window(now, window)
     return {'version': 6, 'kind': 'dev_releases', 'gap_cap_minutes': GAP_CAP_MINUTES,
-            'lead_cap_minutes': LEAD_CAP_MINUTES, 'releases': releases,
+            'lead_cap_minutes': LEAD_CAP_MINUTES, 'releases': releases, 'build_allowance': True,
             **({'chart_asks': asks} if asks else {}),
             'recorded_shipments': sorted(shipped),
             'day': {'at_ms': now, 'items_left': count, 'shipped_items': shipped_count,
@@ -694,19 +697,34 @@ def _day_at(chart, previous, at, zone):
     if shipped is None:
         shipped = {item['number'] for row in chart['releases'] for item in row['items']}
         shipped.update(number for _, _, numbers in day['recent_releases'] for number in numbers)
-    pending = list(_without_shipped(_pending_predictions(previous, 'day_predictions'), sorted(shipped)))
+    uses_allowance = chart.get('build_allowance') is True
+    previous_times = ()
+    if uses_allowance == (previous.get('build_allowance') is True):
+        previous_times = _pending_predictions(previous, 'day_predictions')
+    started = {item['number'] for item in day['up_next'] if item.get('build_entry_ms') is not None}
+    pending = list(_without_shipped(previous_times, sorted(set(shipped) | started)))
     starts = [span[0] for span in pending]
     added, rows = [], []
-    for position, item in enumerate(day['up_next'], 1):
+    for position, snapshot_item in enumerate(day['up_next'], 1):
+        item = dict(snapshot_item)
         number = item['number']
-        due = at + round(position * sample / shipped_count) if shipped_count and sample and not item['wait'] else None
+        allowance = item.pop('build_allowance_ms', None)
+        entry_time = item.pop('build_entry_ms', None)
         index = bisect_right(starts, number) - 1
         if index >= 0 and number <= pending[index][1]:
             first = pending[index][2]
         else:
-            first = due
-            if first is not None:
+            first = entry_time
+            if first is None and not item['wait']:
+                if uses_allowance and allowance is not None and shipped_count and sample:
+                    queue_wait = round((position - 1) * sample / shipped_count)
+                    first = at + queue_wait + allowance
+                elif not uses_allowance and shipped_count and sample:
+                    first = at + round(position * sample / shipped_count)
+            if _timestamp(first):
                 added.append((number, number, first))
+            else:
+                first = None
         late = ((day['at_ms'] - first) // MINUTE_MS
                 if first is not None and day['at_ms'] > first else None)
         rows.append(dict(item, first_ms=first, late_minutes=late))

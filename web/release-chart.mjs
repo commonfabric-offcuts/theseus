@@ -166,6 +166,7 @@ export function parseReleaseChart(source) {
   if (data?.version >= 3 && data.version <= 5) fields.push('projected_at_ms', 'projected');
   if (data?.version === 4 || data?.version === 5) fields.push('first_predictions', 'release_predictions');
   if (data?.version === 6) fields.push('day', predictionField);
+  if (data?.version === 6 && data.build_allowance === true) fields.push('build_allowance');
   const scoped = data?.version === 6 && Object.hasOwn(data, 'range');
   if (scoped) {
     if (!validRange(data.range)) return null;

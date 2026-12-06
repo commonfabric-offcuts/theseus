@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from statistics import median
 
 from . import delegation
 from .agent_roles import role_holders
@@ -14,6 +15,14 @@ from .piece_freeze import HANDOFF
 
 PREFIX = "piece_clock.v1:"
 DUE = PREFIX + "due"
+CHART_FIRST_LIVE = PREFIX + "chart_first_live:"
+# Keep Build admission work bounded even when recent releases shipped many items.
+CHART_SAMPLE_RELEASES = 40
+CHART_SAMPLE_ITEMS = 64
+CHART_DEFAULT_BUILD_TO_LIVE_MS = 45 * 60_000
+FIRST_ITEM_BUILD = ("SELECT e.seq FROM pipeline_piece_members m INDEXED BY item_pieces "
+                    "JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=m.piece_id "
+                    "WHERE m.workspace_id=:workspace_id AND m.number={} AND e.stage_id='build' ORDER BY e.seq LIMIT 1")
 STATE_BYTES = 256 * 1024
 QUEUE_LIMIT = 256
 HOUR = 3600000
@@ -110,18 +119,91 @@ class PieceClock:
         put(db, PREFIX + state["piece_id"], state)
         self._change(db, "workspace", workspace_id, "piece_clock", state["piece_id"], state["revision"])
 
+    def _item_first_build(self, db, workspace_id, number):
+        return db.execute(
+            "SELECT seq,piece_id,entered_ms,entered_by,size FROM pipeline_stage_entries "
+            "WHERE seq=(" + FIRST_ITEM_BUILD.format(":number") + ")",
+            {"workspace_id": workspace_id, "number": number}).fetchone()
+
     def _clock_build(self, db, piece):
         # Item history follows its indexed memberships, including a returned
         # incarnation. A resumed/new piece cannot reset an item's first Build.
         rows = db.execute("SELECT number FROM pipeline_piece_members WHERE piece_id=? ORDER BY number", (piece["id"],)).fetchall()
         candidates = []
         for row in rows:
-            found = db.execute("SELECT e.seq,e.piece_id,e.entered_ms,e.entered_by,e.size FROM pipeline_piece_members m INDEXED BY item_pieces "
-                               "JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=m.piece_id "
-                               "WHERE m.workspace_id=? AND m.number=? AND e.stage_id='build' ORDER BY e.seq LIMIT 1", (piece["workspace_id"], row[0])).fetchone()
+            found = self._item_first_build(db, piece["workspace_id"], row[0])
             if found is not None:
                 candidates.append(dict(found))
         return min(candidates, key=lambda r: r["seq"]) if candidates else None
+
+    @staticmethod
+    def _build_live_estimate(state, entry, *, recorded_with_entry=False):
+        for forecast in state["forecasts"]:
+            if (forecast["milestone"] == "live" and forecast["at_build"]
+                    and (recorded_with_entry or forecast["anchor"]["id"] == str(entry["seq"]))):
+                deadline = forecast["revisions"][0]["deadline_ms"]
+                if deadline > entry["entered_ms"]:
+                    return deadline
+        return None
+
+    def _typical_build_to_live(self, db, workspace_id, sizes, now):
+        if not sizes:
+            return {}
+        comparable = {size: [] for size in sizes}
+        overall = []
+        releases = db.execute("SELECT deployed_ms,recorded_ms,items FROM releases "
+                              "ORDER BY number DESC LIMIT ?", (CHART_SAMPLE_RELEASES,))
+        for release in releases:
+            if release["recorded_ms"] > now or release["deployed_ms"] > now:
+                continue
+            # The release record bounds the item list. Count a shared Build once.
+            builds = db.execute("SELECT DISTINCT e.seq,e.size,e.entered_ms FROM json_each(:items) AS item "
+                                "CROSS JOIN pipeline_stage_entries e ON e.seq=(" + FIRST_ITEM_BUILD.format("item.value") + ") "
+                                "WHERE e.entered_ms<:deployed_ms ORDER BY e.seq DESC",
+                                {"workspace_id": workspace_id, "items": release["items"], "deployed_ms": release["deployed_ms"]})
+            for build in builds:
+                duration = release["deployed_ms"] - build["entered_ms"]
+                if len(overall) < CHART_SAMPLE_ITEMS:
+                    overall.append(duration)
+                sample = comparable.get(build["size"])
+                if sample is not None and len(sample) < CHART_SAMPLE_ITEMS:
+                    sample.append(duration)
+            if all(len(sample) == CHART_SAMPLE_ITEMS for sample in comparable.values()):
+                break
+        fallback = int(median(overall)) if overall else CHART_DEFAULT_BUILD_TO_LIVE_MS
+        return {size: int(median(sample)) if sample else fallback for size, sample in comparable.items()}
+
+    def _remember_chart_first_live(self, db, workspace_id, result, state=None):
+        if result["stage_id"] != "build" or not self._pipeline_row(db, workspace_id)["ships_in_releases"]:
+            return
+        piece_id = result["piece_id"]
+        entry = self._open_entry(db, piece_id)
+        first_items = []
+        for number in self._members(db, piece_id):
+            build = self._item_first_build(db, workspace_id, number)
+            if build is not None and build["seq"] == entry["seq"]:
+                first_items.append(number)
+        if not first_items:
+            return
+        # A new member can join a returning item. The clock still anchors the
+        # group's recorded estimate to its oldest Build, but the estimate was
+        # supplied in this entry's transaction for the new member too.
+        deadline = self._build_live_estimate(state, entry, recorded_with_entry=True) if state is not None else None
+        if deadline is None:
+            size, started = entry["size"], entry["entered_ms"]
+            deadline = started + self._typical_build_to_live(db, workspace_id, {size}, started)[size]
+        for number in first_items:
+            put(db, f"{CHART_FIRST_LIVE}{workspace_id}:{number}", deadline)
+
+    def _chart_first_live(self, db, workspace_id, number, *, at_ms=None):
+        entry = self._item_first_build(db, workspace_id, number)
+        if entry is None or (at_ms is not None and entry["entered_ms"] > at_ms):
+            return None
+        saved = read(db, f"{CHART_FIRST_LIVE}{workspace_id}:{number}", None)
+        if saved is not None:
+            return saved
+        # Earlier builds can have an original typed forecast even without a chart time.
+        return self._build_live_estimate(self._clock_state(db, entry["piece_id"]), entry)
 
     def _clock_live(self, db, piece, build):
         pipeline = self._pipeline_row(db, piece["workspace_id"])
@@ -401,7 +483,9 @@ class PieceClock:
         if clock is None:
             if take_next:
                 raise Refusal("INVALID_ARGUMENT", "Taking the next independent item requires a lane binding")
-            return super()._command_pipeline_piece_start(db, actor, reduced)
+            result, affected = super()._command_pipeline_piece_start(db, actor, reduced)
+            self._remember_chart_first_live(db, envelope["target"]["workspace_id"], result)
+            return result, affected
         workspace = self._workspace(db, actor, envelope["target"].get("workspace_id"))
         if not isinstance(clock, dict) or set(clock) != {"lane", "work_class", "source", "forecasts"} or not isinstance(clock["forecasts"], list) or len(clock["forecasts"]) > 8:
             raise Refusal("INVALID_ARGUMENT", "An initial clock names lane, class, assignment source and at most8 forecasts")
@@ -421,7 +505,16 @@ class PieceClock:
             self._clock_event(db, actor, piece, workspace, state, forecast, envelope["operation_id"], at_build=True)
         if advance is not None:
             result["lane_advance"] = advance
+        self._remember_chart_first_live(db, workspace["id"], result, state)
         return dict(result, clock_revision=state["revision"], clock=state), affected
+
+    def _command_pipeline_stage_enter(self, db, actor, envelope):
+        result, affected = super()._command_pipeline_stage_enter(db, actor, envelope)
+        if result["stage_id"] == "build":
+            piece, workspace = self._piece(db, actor, result["piece_id"])
+            if piece["kind"] == "piece":
+                self._remember_chart_first_live(db, workspace["id"], result)
+        return result, affected
 
     def _clock_summary(self, db, actor, piece, state, now):
         build = self._clock_build(db, piece)

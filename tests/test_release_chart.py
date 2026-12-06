@@ -70,7 +70,8 @@ class ReleaseChartTest(unittest.TestCase):
             {'number': 202, 'title': 'Run a phone check', 'waiting_for': ['Tony'], 'hands_on': True},
             {'number': 201, 'title': 'Send a photograph', 'hands_on': True},
             {'number': 204, 'title': 'Confirm the pilot', 'forecast': {'waiting_on': 'hosted_evidence'}},
-            {'number': 203, 'title': 'Show a finish', 'forecast': {'waiting_on': 'landing_path'}},
+            {'number': 203, 'title': 'Show a finish', 'forecast': {'waiting_on': 'landing_path'},
+             'chart_build_allowance_ms': 45 * MINUTE_MS},
             {'number': 205, 'title': 'Fifth in Next'},
         ]
 
@@ -99,7 +100,7 @@ class ReleaseChartTest(unittest.TestCase):
         self.assertEqual(day['slow_ms'], now + 30 * MINUTE_MS)
         self.assertEqual([r['number'] for r in day['up_next']], [202, 201, 204, 203])
         self.assertEqual([r['wait'] for r in day['up_next']], ['Tony', 'hands-on', 'waiting for its judged evidence', None])
-        self.assertEqual([r['first_ms'] for r in day['up_next']], [None, None, None, now + round(4 * PACE_WINDOW_MS / 116)])
+        self.assertEqual([r['first_ms'] for r in day['up_next']], [None, None, None, now + 45 * MINUTE_MS + round(3 * PACE_WINDOW_MS / 116)])
         self.assertNotIn('projected', stored)
         self.assertIn('likely by', words.splitlines()[0])
         self.assertIn('Keep these words.', words)
@@ -987,10 +988,10 @@ class ReleaseChartCLITest(ReaderCase):
         self.assertEqual(stored['version'], 6)
         self.assertEqual(stored['day']['at_ms'], first_snapshot)
         self.assertEqual(stored['day']['expected_ms'], first_snapshot + PACE_WINDOW_MS)
-        self.assertEqual(stored['day_predictions'], [[first_snapshot + PACE_WINDOW_MS, [upcoming]]])
+        self.assertEqual(stored['day_predictions'], [[first_snapshot + 45 * MINUTE_MS, [upcoming]]])
         self.assertEqual(stored['day']['up_next'], [
             {'number': upcoming, 'title': 'Write  the follow-up', 'wait': None, 'hold': None,
-             'first_ms': first_snapshot + PACE_WINDOW_MS, 'late_minutes': None}])
+             'first_ms': first_snapshot + 45 * MINUTE_MS, 'late_minutes': None}])
         self.assertNotIn('Projected passages', stands)
         stored_title = stored['releases'][0]['items'][0]['title']
         seq = self.sql("SELECT value FROM metadata WHERE key='commit_seq'")
@@ -1015,7 +1016,7 @@ class ReleaseChartCLITest(ReaderCase):
         self.assertEqual(stored['day']['at_ms'], next_snapshot)
         self.assertEqual([row['number'] for row in stored['day']['up_next']], [upcoming, later])
         self.assertEqual(stored['day_predictions'],
-                         [[first_snapshot + PACE_WINDOW_MS, [upcoming]], [next_snapshot + 2 * PACE_WINDOW_MS, [later]]])
+                         [[first_snapshot + 45 * MINUTE_MS, [upcoming]], [next_snapshot + PACE_WINDOW_MS + 45 * MINUTE_MS, [later]]])
 
         for options in ((), ('--nature', 'Tracking')):
             day = self.committed(self.command('message.post', {'body': 'New daily release chart'},

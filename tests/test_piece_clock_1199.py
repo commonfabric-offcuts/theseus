@@ -11,6 +11,7 @@ from unittest import mock
 from aim_next import Store
 from aim_next.contract import Refusal
 from aim_next.profile import write_profile
+from aim_next.release_chart import snapshot, update_stands
 import test_pipeline_steering as steering
 
 
@@ -31,6 +32,10 @@ class ClockCase(steering.PipelineCase):
         self.assignment = {"kind": "message", "id": self.post("Assign clock fixture", actor="agent-a"), "revision": 1}
         self.lane_source = {"kind": "message", "id": self.post("My explicit estimate", actor="agent-b"), "revision": 1}
         self.piece = self.committed(self.command("pipeline.piece_start", {"numbers": [1], "topic_id": "clock-work", "stage_id": "build"}, {"workspace_id": "w1"}))["piece_id"]
+
+    def first_release_forecast(self, number):
+        rows = self.sql("SELECT value FROM metadata WHERE key=?", (f"piece_clock.v1:chart_first_live:w1:{number}",))
+        return json.loads(rows[0][0])
 
     def clock(self, actor="owner", piece=None):
         result = self.store.view(actor, "pipeline_clock", {"piece_id": piece or self.piece})
@@ -117,6 +122,7 @@ class ClockCase(steering.PipelineCase):
             "clock": {"lane": "agent-b", "work_class": "page", "source": self.assignment, "forecasts": [forecast]}}, {"workspace_id": "w1"}))["piece_id"]
         self.now += 60000
         self.committed(self.event("revise", id="original-live", deadline_ms=start+240000, reason="Actual remaining work changed"))
+        self.assertEqual(self.first_release_forecast(2), start+120000)
         self.now = start+180000
         self.live(numbers=(2,))
         clock = self.clock()["clock"]
@@ -128,6 +134,93 @@ class ClockCase(steering.PipelineCase):
         cohort = self.cohort([self.piece, original_piece])
         self.assertEqual(cohort["counts"]["prediction_scored"], 1)
         self.assertEqual(cohort["counts"]["prediction_within_target"], 1)
+
+    def test_chart_baseline_is_the_build_entry_plus_measured_lead_even_after_a_return(self):
+        minute = 60000
+        self.now += 45 * minute
+        self.live()
+        self.build_topic("medium-work")
+        group = [self.add(f"Part {i} of a different-sized build", section="now", size="medium") for i in range(64)]
+        self.committed(self.command("pipeline.piece_start", {
+            "numbers": group, "topic_id": "medium-work", "stage_id": "build"}, {"workspace_id": "w1"}))
+        self.now += 75 * minute
+        self.live(numbers=group, number=2)
+
+        self.build_topic("keeper-work")
+        keeper = self.add("A keeper sets a card's kind", section="now", size="small")
+        queued = self.add("Queued behind the keeper", size="small")
+        self.now += minute
+        start = self.now
+        self.piece = self.committed(self.command("pipeline.piece_start", {
+            "numbers": [keeper], "topic_id": "keeper-work", "stage_id": "build"}, {"workspace_id": "w1"}))["piece_id"]
+        self.bind()
+        self.now += minute
+        self.forecast(deadline=start + 48 * minute)
+        for stage in ("review", "build"):
+            self.now += minute
+            self.committed(self.command("pipeline.stage_enter", {
+                "stage_id": stage, "round": 2 if stage == "build" else 1, "left_outcome": "passed"},
+                {"piece_id": self.piece}, {"piece_revision": self.item(keeper)["piece"]["version"]}))
+        self.assertEqual(self.first_release_forecast(keeper), start + 45 * minute)
+
+        self.now = start + 51 * minute + 55169
+        self.live(numbers=(keeper,), number=3)
+        current = datetime.datetime.fromtimestamp((start + 48 * minute) / 1000, datetime.timezone.utc).isoformat()
+        card = {"release": 3, "commit": "3" * 40, "attempt_id": "release-404-replay", "state": "live",
+                "title": "Keeper", "forecasts": {"push_at": None, "live_at": current}}
+        posted = self.committed(self.command("release_card.create", {
+            "payload": card, "divergence_reason": "A release fixture"}, {"topic_id": "keeper-work"}))
+        words = self.store.view("owner", "source", {"kind": "message", "id": posted["message_id"]})["body"]
+        self.assertIn("Build-entry forecast: 7 min late", words)
+        self.assertIn(f"Current live forecast: {current} · 4 min late", words)
+
+        view = lambda name, args: self.store.view("owner", name, args)
+        with mock.patch("aim_next.release_chart._now_ms", return_value=self.now):
+            chart = snapshot(view, "w1", version=6)
+        words = update_stands("", chart)
+        self.assertNotIn("forecast:", words)
+        saved = json.loads(words.split("```theseus-chart\n", 1)[1].splitlines()[0])
+        next_row = saved["day"]["up_next"][0]
+        self.assertEqual(next_row["number"], queued)
+        self.assertEqual(next_row["first_ms"], self.now + (self.now - start + 45 * minute) // 2)
+        self.assertIsNone(next_row["late_minutes"])
+
+        self.build_topic("next-returned")
+        self.committed(self.move(queued, section="now"))
+        self.now += minute
+        deadline = self.now + 10 * minute
+        self.committed(self.command("pipeline.piece_start", {
+            "numbers": [queued], "topic_id": "next-returned", "stage_id": "build",
+            "clock": {"lane": "agent-b", "work_class": "core", "source": self.assignment, "forecasts": [
+                {"kind": "forecast", "id": "next-live", "milestone": "live", "anchor": "build",
+                 "deadline_ms": deadline, "reason": "Builder estimates ten minutes", "source": self.lane_source}
+            ]}}, {"workspace_id": "w1"}))
+        self.committed(self.move(queued, section="next", note="Return to Next"))
+        self.now = deadline + 7 * minute
+        with mock.patch("aim_next.release_chart._now_ms", return_value=self.now):
+            next_chart = snapshot(view, "w1", version=6, previous_stands=words)
+        refreshed = update_stands(words, next_chart)
+        data = json.loads(refreshed.split("```theseus-chart\n", 1)[1].splitlines()[0])
+        self.assertEqual(data["day_predictions"], [[deadline, [queued]]])
+        self.assertEqual(data["day"]["up_next"][0]["late_minutes"], 7)
+        self.assertEqual(update_stands(refreshed, next_chart), refreshed)
+
+    def test_chart_forecast_uses_the_atomic_estimate_for_first_members_beside_returning_work(self):
+        first = self.now
+        self.committed(self.move(1, section="next", note="Rejoin the queue"))
+        self.committed(self.move(1, section="now"))
+        self.build_topic("mixed-clock")
+        added = self.add("A first-time member", section="now", size="small")
+        self.now += 120000
+        deadline = self.now + 600000
+        self.committed(self.command("pipeline.piece_start", {
+            "numbers": [1, added], "topic_id": "mixed-clock", "stage_id": "build",
+            "clock": {"lane": "agent-b", "work_class": "core", "source": self.assignment, "forecasts": [
+                {"kind": "forecast", "id": "mixed-live", "milestone": "live", "anchor": "build",
+                 "deadline_ms": deadline, "reason": "An explicit estimate for both items", "source": self.lane_source}
+            ]}}, {"workspace_id": "w1"}))
+        forecasts = [self.first_release_forecast(number) for number in (1, added)]
+        self.assertEqual(forecasts, [first + 45 * 60000, deadline])
 
     def test_a_later_build_anchored_forecast_never_fills_missing_original_or_wins_the_denominator(self):
         self.bind()
