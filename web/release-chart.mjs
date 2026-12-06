@@ -540,7 +540,7 @@ function auditCaption(doc, rounds, dayScoped) {
   const dayLabel = known.length < rounds.length ? 'today with audit history' : 'today';
   const sampleLabel = dayScoped ? `${sample.length} ${releaseWord} ${dayLabel}` :
     sample.length === 10 ? 'the last 10 releases' : `${sample.length} recent ${releaseWord}`;
-  recent.textContent = `First pass: ${firstPass(sample)} of ${sampleLabel}`;
+  recent.textContent = dayScoped && known.length === 0 ? "No audit history for today's releases yet" : `First pass: ${firstPass(sample)} of ${sampleLabel}`;
   caption.append(recent);
   if (sample.length < known.length) caption.append(` · ${firstPass(known)} of ${known.length} shown`);
   return caption;

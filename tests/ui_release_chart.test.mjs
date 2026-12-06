@@ -414,6 +414,28 @@ test('a partial audit history uses the available sample and an outlined unknown 
   assert.match(lead.querySelector('.release-chart-audit-legend').text, /Outline: audit history unavailable/);
 });
 
+test('the day chart caption handles absent and partial audit history', async t => {
+  const start = Date.UTC(2026, 11, 5, 8);
+  const range = { date: '2026-12-05', time_zone: 'America/Los_Angeles', start_ms: start, end_ms: start + 86_400_000 };
+  const caption = reviewRounds => {
+    const releases = [1, 2].map(number => row(number, {
+      deployed_ms: start + number * 60_000, lead_minutes: 15,
+      items: [{ number, title: 'Field notes', first_build_ms: start, review_rounds: reviewRounds[number - 1] }],
+    }));
+    const chart = { ...snapshot(releases), version: 6, range, day_predictions: [],
+      day: { at_ms: range.end_ms, items_left: 0, shipped_items: 0, pace_per_hour: 0, time_zone: range.time_zone,
+        recent_releases: [], expected_ms: null, slow_ms: null, up_next: [] } };
+    return coverSheet(chartDocument(), { stands: fence(chart), waiting: [] }, { nameOf: id => id })
+      .querySelector('.release-chart-audit-caption').text;
+  };
+  await t.test('releases without audit history explain the empty sample', () => {
+    assert.equal(caption([null, null]), "No audit history for today's releases yet");
+  });
+  await t.test('releases with audit history keep their first-pass count', () => {
+    assert.equal(caption([1, null]), 'First pass: 1 of 1 release today with audit history');
+  });
+});
+
 const forecastItem = (number, title = 'Check the records', size = 'medium') => ({ number, title, size });
 const projected = (gap_minutes, ...items) => ({ items, gap_minutes });
 const forecastAt = deployed + 45 * 60000;
