@@ -26,6 +26,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aim_next.host_work import lock_dir, test_environment  # noqa: E402
@@ -216,7 +217,8 @@ def run(label, command, slots=SLOTS):
         running.release()
 
 
-def landing(label, command):
+@contextmanager
+def landing_lock(label):
     directory = lock_dir()
     pending = Held(directory / 'landing-pending', fcntl.LOCK_EX)
     pending.name(label)
@@ -228,11 +230,16 @@ def landing(label, command):
         running.name(label)
         try:
             say('landing {} holds the lock; no lane run starts until it ends'.format(label))
-            return run_child(command, [pending, running])
+            yield [pending, running]
         finally:
             running.release()
     finally:
         pending.release()
+
+
+def landing(label, command):
+    with landing_lock(label) as held:
+        return run_child(command, held)
 
 
 def status():
