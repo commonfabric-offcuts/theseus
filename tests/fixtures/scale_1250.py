@@ -77,21 +77,24 @@ def construction_batch(path):
 
 
 class Seed:
+    actors = ({"id": "owner", "kind": "human"}, {"id": "reader", "kind": "human"},
+              {"id": "worker", "kind": "agent"})
+
     def __init__(self, root, count=100, dossiers=300, batched=True):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=False)
         self.path = self.root / "instance.sqlite3"
         self.instance = "scale-1250"
-        initial = initialize(self.path, self.instance, [
-            {"id": "owner", "kind": "human"}, {"id": "reader", "kind": "human"},
-            {"id": "worker", "kind": "agent"}], authority_path=self.root / "control/authority.json")
+        initial = initialize(self.path, self.instance, list(self.actors),
+                             authority_path=self.root / "control/authority.json")
         self.binding = initial["binding"]
         self.store = Store(self.path, self.instance, expected_binding=self.binding, tools=self.root / "empty-tools")
         self.serial, self.ledger = 0, []
         self.count, self.dossiers = count, dossiers
         scope = construction_batch(self.path) if batched else contextlib.nullcontext()
         identities = itertools.count(1)
-        with scope, mock.patch.object(uuid, "uuid4", side_effect=lambda: uuid.UUID(int=next(identities))):
+        # Pipeline pieces keep only the first 24 hex characters of a UUID.
+        with scope, mock.patch.object(uuid, "uuid4", side_effect=lambda: uuid.UUID(int=next(identities) << 32)):
             self.populate()
         self.save()
 
@@ -161,8 +164,8 @@ class Seed:
             raise AssertionError(receipt)
         return self.remember(name, "Opening " + name, receipt["result"])
 
-    def post(self, topic, body, parent=None, addressees=None, actor="owner"):
-        args = {"body": body, "reply_to": parent, "addressees": addressees or []}
+    def post(self, topic, body, parent=None, addressees=None, actor="owner", **fields):
+        args = {"body": body, "reply_to": parent, "addressees": addressees or [], **fields}
         if addressees:
             args["intent"] = "tell"
         return self.remember(topic, body, self.command("message.post", args, {"topic_id": topic}, actor=actor), parent, addressees)
