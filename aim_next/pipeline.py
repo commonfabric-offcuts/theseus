@@ -348,6 +348,24 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         # What shipped is listed under its release, never in its section.
         return (row for row in rows if not self._shipped(db, pipeline, row, releases))
 
+    def _next_startable(self, db, pipeline, releases):
+        """Use item prerequisites in the same transaction that advances the queue."""
+        workspace_id = pipeline["workspace_id"]
+        finished, skipped = {}, []
+        for item in self._unshipped_section_items(db, pipeline, "next", releases):
+            unfinished = []
+            for number in json.loads(item["needs"]):
+                if number not in finished:
+                    dependency = db.execute("SELECT * FROM pipeline_items WHERE workspace_id=? AND number=?",
+                                            (workspace_id, number)).fetchone()
+                    finished[number] = bool(dependency and self._shipped(db, pipeline, dependency, releases))
+                if not finished[number]:
+                    unfinished.append(number)
+            if not unfinished:
+                return item, skipped
+            skipped.append({"number": item["number"], "unfinished_needs": unfinished})
+        return None, skipped
+
     def _next_release(self, db):
         """The number the next release ships as: one past the last a release record names (1 before any). A number is spent
         only when a deploy records it, so a release piece that ended or was emptied never held one."""
@@ -897,7 +915,7 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         version = self._bump(db, workspace["id"], item["number"])
         return {"workspace_id": workspace["id"], "number": item["number"], "pipeline_revision": version}, []
 
-    def _command_pipeline_item_move(self, db, actor, envelope):
+    def _command_pipeline_item_move(self, db, actor, envelope, *, lane_advance=None, releases=None):
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"workspace_id", "number"} or set(args) - {"section", "above", "below", "underway_confirmed", "undo_of",
                                                                     "because_message_id", "candidate_group", "note"}:
@@ -913,9 +931,11 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         # Other moves of an owner-placed item still need the owner’s word.
         owner_placed = actor != owner and placed is not None and placed["by"] == owner
         because = args.get("because_message_id")
-        owner_placement_event, releases = None, None
+        owner_placement_event = None
         if owner_placed and because is None:
-            if (item["section"] == "next" and args.get("section") == "now"
+            if lane_advance is not None:
+                owner_placement_event = placed["seq"]
+            elif (item["section"] == "next" and args.get("section") == "now"
                     and all(args.get(key) is None for key in ("above", "below", "undo_of"))):
                 releases = self._shipped_numbers(db)
                 first = next(self._unshipped_section_items(db, pipeline, "next", releases), None)
@@ -992,6 +1012,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         payload = dict({"undo_of": undo_of, "because_message_id": because}, **({"go_ahead": go_ahead} if go_ahead else {}))
         if owner_placement_event is not None:
             payload["owner_placement_event"] = owner_placement_event
+        if lane_advance is not None:
+            payload["lane_advance"] = lane_advance
         if aside is not None:
             # Every item of the piece goes, the one moved first and the rest below it, each with its own event (and Undo).
             names = []

@@ -456,5 +456,93 @@ class ClockCase(steering.PipelineCase):
         self.assertEqual(self.clock()["record"], before)
 
 
+class FreeLaneCase(steering.PipelineCase):
+    def setUp(self):
+        super().setUp()
+        self.committed(self.on(ships_in_releases=True))
+        self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"})
+        self.build_topic("first-build")
+        self.build_topic("second-build")
+        self.source = {"kind": "message", "id": self.post("Assign the next independent build"), "revision": 1}
+
+    def start_next(self, item, *, actor="agent-a", source=None, topic="first-build"):
+        return self.command("pipeline.piece_start", {
+            "numbers": [item], "topic_id": topic, "stage_id": "build", "size": "small", "take_next": True,
+            "clock": {"lane": "agent-b", "work_class": "core", "source": source or self.source, "forecasts": []},
+        }, {"workspace_id": "w1"}, actor=actor)
+
+    def test_free_lane_skips_only_unfinished_prerequisites_and_records_why(self):
+        dependency = self.add("Prerequisite", section="later")
+        blocked = self.add("Waiting first", needs=[dependency])
+        ready = self.add("First independent item")
+        following = self.add("Second independent item")
+        self.rejected(self.move(ready, actor="agent-a", section="now"), "OWNER_PLACED")
+        refused = self.start_next(following)
+        self.rejected(refused, "NEXT_ITEM_REQUIRED")
+        self.assertIn(f"item {ready}", refused["error"]["message"])
+        self.rejected(self.start_next(ready, actor="agent-b"), "FORBIDDEN")
+        started = self.committed(self.start_next(ready))
+        self.assertEqual(started["clock"]["lane"], "agent-b")
+        self.assertEqual(started["lane_advance"], {"lane": "agent-b", "passed": [
+            {"number": blocked, "unfinished_needs": [dependency]},
+        ]})
+        self.assertEqual(self.item(ready)["events"][-1]["payload"]["lane_advance"], started["lane_advance"])
+        self.assertEqual(self.section("next"), [blocked, following])
+        self.rejected(self.start_next(following, topic="second-build"), "LANE_BUSY")
+        self.assertEqual(self.section("next"), [blocked, following])
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
+                                    {"piece_id": started["piece_id"]}, actor="agent-a"))
+        second = self.committed(self.start_next(following, topic="second-build"))
+        self.assertEqual(second["clock"]["lane"], "agent-b")
+
+    def test_cli_takes_an_earlier_item_once_its_recorded_prerequisite_ships(self):
+        from aim_next.cli import main
+
+        path = Path(self.temp.name)
+        for actor in ("owner", "agent-a"):
+            write_profile(path / f"{actor}.json", str(self.path.resolve()), "test-instance",
+                          actor, binding=self.binding)
+
+        def call(actor, *args):
+            out, err = io.StringIO(), io.StringIO()
+            status = main(["--profile", str(path / f"{actor}.json"), *args],
+                          stdin=io.BytesIO(), stdout=out, stderr=err)
+            return status, out.getvalue(), err.getvalue()
+
+        prerequisite = self.add("Prerequisite", section="later")
+        status, out, err = call("owner", "add", "w1", "--title", "Wait first", "--size", "small",
+                                "--section", "next", "--needs", str(prerequisite),
+                                "--note", "Test item", "Wait for the first change to ship")
+        self.assertEqual((status, err), (0, ""), out)
+        waiting, = self.section("next")
+        later = self.add("Later independent")
+        clock = path / "initial-clock.json"
+        clock.write_text(json.dumps({"lane": "agent-b", "work_class": "core",
+                                     "source": self.source, "forecasts": []}))
+        start = ("piece", "w1", str(waiting), "--topic", "first-build", "--stage", "build",
+                 "--take-next", "--clock", str(clock))
+        status, _, err = call("agent-a", *start)
+        self.assertEqual(status, 2)
+        self.assertIn(f"NEXT_ITEM_REQUIRED: Take item {later}", err)
+        self.store.record_release({"release": 1, "commit": "a" * 40, "items": [prerequisite],
+                                   "source": "backfill", "deployed_at": "2026-11-06T05:28:35-08:00"})
+        status, out, err = call("agent-a", *start)
+        self.assertEqual((status, err), (0, ""), out)
+        self.assertIn(f"with {waiting} in build", out)
+        self.assertEqual(self.section("next"), [later])
+        self.assertEqual(self.item(waiting)["events"][-1]["payload"]["lane_advance"],
+                         {"lane": "agent-b", "passed": []})
+
+    def test_advance_rolls_back_if_the_lane_cannot_be_bound(self):
+        dependency = self.add("Prerequisite", section="later")
+        blocked = self.add("Waiting first", needs=[dependency])
+        ready = self.add("First independent item")
+        before = self.item(ready)
+        self.rejected(self.start_next(ready, source=dict(self.source, revision=100)), "INVALID_CLOCK_SOURCE")
+        self.assertEqual(self.section("next"), [blocked, ready])
+        self.assertEqual(self.item(ready)["events"], before["events"])
+        self.assertIsNone(self.item(ready)["piece"])
+
+
 if __name__ == "__main__":
     unittest.main()
