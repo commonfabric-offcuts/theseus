@@ -267,12 +267,12 @@ class Recorder:
         self.refresh_chart()
         return result
 
-    def group(self, kind, args, revision):
+    def group(self, kind, args, revision, *, identity=None):
         workspace = self.settings["workspace"]
         target = {"workspace_id": workspace}
         with self._write_slot("release-group:" + workspace, target=target) as pending:
             return self._write(pending, kind, None, args, target=target,
-                               expected={"release_plan_revision": revision})
+                               expected={"release_plan_revision": revision}, identity=identity)
 
     def _write(self, pending, kind, piece, args, *, guard_report=None, identity=None, piece_revision=None,
                target=None, expected=None):
@@ -323,7 +323,8 @@ class Recorder:
     def _recorded_result(self, kind, answer):
         if answer.get("status") != "committed":
             raise Refused(_refusal(answer))
-        if kind in {"pipeline.landing_path_offer", "pipeline.release_group_record", "pipeline.release_group_offer"}:
+        if kind in {"pipeline.landing_path_offer", "pipeline.release_group_record", "pipeline.release_group_offer",
+                    "pipeline.release_group_merge_gate"}:
             return answer["result"]
         return answer["result"]["landing_path"]
 

@@ -31,12 +31,17 @@ def source_snapshot(piece, members, freeze, reading, entry, offer):
             "comparison_expires_ms": reading["node_comparison"]["expires_ms"]}
 
 
-def group_status(group, sources, live_base, now_ms):
+def current_merge_gate(record, live_base):
+    gate = record.get("merge_gate")
+    return gate if gate and gate["base"] == live_base else None
+
+
+def group_status(group, sources, live_base, now_ms, *, merge_admitted=False):
     if not group:
         return None
     if group["base_commit"] != live_base:
         return "predecessor_changed"
-    if group["fallback_at_ms"] <= now_ms:
+    if not merge_admitted and group["fallback_at_ms"] <= now_ms:
         return "fallback_time_passed"
     if any(sources.get(source["piece_id"]) != source for source in group["sources"]):
         return "source_changed"
@@ -71,7 +76,8 @@ def release_options(work_pieces, release_piece, stage_rows, now_ms, *,
     record = record or {"revision": 0, "group": None, "selected": None}
     sources = sources or {}
     group = record["group"]
-    status = group_status(group, sources, live_base, now_ms)
+    gate = current_merge_gate(record, live_base)
+    status = group_status(group, sources, live_base, now_ms, merge_admitted=bool(gate))
     selected = record["selected"]
     if selected and not release_piece:
         if shipped:
@@ -85,7 +91,7 @@ def release_options(work_pieces, release_piece, stage_rows, now_ms, *,
         elif any(sources.get(source["piece_id"]) != source for source in selected["sources"]):
             result = "source_changed"
         else:
-            result = "ready"
+            result = "merge_admitted" if gate else "ready"
         selected = dict(selected, status=result)
     options = {"revision": record["revision"], "single": None, "group": None,
                "selected": selected, "group_status": status}
@@ -96,6 +102,8 @@ def release_options(work_pieces, release_piece, stage_rows, now_ms, *,
             return dict(options, selected=dict(selected, status="shipped"))
         in_progress = (record.get("transfer") or {}).get("piece_id") == release_piece["id"]
         return dict(options, selected=dict(selected, status="release_in_progress" if in_progress else "landing_slot_taken"))
+    if gate:
+        return dict(options, merge_gate=gate)
 
     ready = next((piece for piece in work_pieces
                   if len(piece["items"]) == 1 and piece["forecast"]["path"] == "ordinary"

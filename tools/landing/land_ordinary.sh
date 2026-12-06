@@ -43,6 +43,12 @@ PHASES="preflight-early node-suite preflight land"
 A=$(attempt "$F" "$W" "$LIVE") || { echo "STOP: cannot open a receipts folder under $F/attempts"; exit 2; }
 [ "$#" -ne 3 ] || GROUP_ARGS=(--attempt "$A")
 echo "receipts: $A"
+if [ "$#" -eq 3 ]; then
+  PHASES="reconcile-group $PHASES"
+  step "$A" reconcile-group "GROUP MERGE RECONCILED" /usr/bin/python3 -I "$K/land.py" "$F" --reconcile-group "${GROUP_ARGS[@]}"; RC=$?
+  tail -3 "$A/reconcile-group.out" 2>/dev/null
+  [ "$RC" = 0 ] || { phases "$A" $PHASES; seal "$A"; exit 4; }
+fi
 # The preflight reads the installed guard's file policy and the release record without merging; run once here so a
 # refusal there costs seconds, not the whole suite, and again after the suite against what is then live.
 step "$A" preflight-early "PREFLIGHT OK" /usr/bin/python3 -I "$K/land.py" "$F" --preflight --check-detachment --record-landing-path; RC=$?

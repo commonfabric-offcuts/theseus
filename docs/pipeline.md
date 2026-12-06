@@ -664,17 +664,27 @@ validity windows.
 `facts.release_options`. Core refuses a changed option and keeps the
 choosing actor, operation, live predecessor, exact sources, and estimated
 live time. The Now response returns the recorded choice with its current
-status. A changed predecessor, approval or missed fallback makes the
-saved group unavailable while leaving any current single option available.
+status. A changed predecessor, approval or missed fallback before merge
+admission makes the saved group unavailable while leaving any current single
+option available.
 Both commands use the existing pipeline read model and operation retry.
 
 The Build recipient can record the detached group command with
 `pipeline.release_group_offer` on the chosen plan revision. Its folder names
-both items in order. Combine transfers the offer and both approved pieces
-together when `ordinary_group` gives the plan revision, offer message, and
-verified merge with the chosen base and candidate as parents. Checks and
-recovery revalidate the two source entries, freezes, Audit verdicts and
-comparison evidence against that same transferred plan.
+both items in order. Immediately before requesting the merge, the Build
+recipient records `pipeline.release_group_merge_gate` with action `admit`
+and the exact offer message. Core checks the cutoff and the source evidence
+in that write. The admission prevents a competing release choice until the
+worker confirms the GitHub outcome. When the PR is still unmerged and the
+branch remains at the predecessor, the worker can clear the admission using
+the original offer message and admission time.
+
+Combine transfers the admitted offer and both approved pieces when
+`ordinary_group` gives the plan revision, offer message, and verified
+merge with the chosen base and candidate as parents. An admitted merge
+keeps its cutoff decision through Checks and restart. Core still revalidates
+the source entries, freezes, Audit verdicts, predecessor, and comparison
+evidence.
 
 A source is `{message_id}`, `{message_seq}` (a message by its number,
 as people say it), `{memory_item_id}` or `{note}`; never an agent's whisper

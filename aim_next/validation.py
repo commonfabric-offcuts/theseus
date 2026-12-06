@@ -90,6 +90,7 @@ COMMANDS = {
     "pipeline.stage_enter": "_command_pipeline_stage_enter",
     "pipeline.stage_note": "_command_pipeline_stage_note",
     "pipeline.release_group_offer": "_command_pipeline_release_group_offer",
+    "pipeline.release_group_merge_gate": "_command_pipeline_release_group_merge_gate",
     "pipeline.release_group_record": "_command_pipeline_release_group_record",
     "pipeline.release_plan_choose": "_command_pipeline_release_plan_choose",
     "pipeline.combine": "_command_pipeline_combine",
@@ -154,6 +155,7 @@ EXPECTED = {"release_card.create": set(), "release_card.update": {"message_revis
             "pipeline.stage_enter": {"piece_revision"},
             "pipeline.stage_note": {"piece_revision"},
             "pipeline.release_group_offer": {"release_plan_revision"},
+            "pipeline.release_group_merge_gate": {"release_plan_revision"},
             "pipeline.release_group_record": {"release_plan_revision"},
             "pipeline.release_plan_choose": {"release_plan_revision"},
             "pipeline.combine": set(),
@@ -214,6 +216,7 @@ REQUIRED_EXPECTED["pipeline.landing_path_record"] = "piece_revision"
 REQUIRED_EXPECTED["pipeline.landing_path_compare"] = "piece_revision"
 REQUIRED_EXPECTED["pipeline.landing_path_offer"] = "piece_revision"
 REQUIRED_EXPECTED["pipeline.release_group_offer"] = "release_plan_revision"
+REQUIRED_EXPECTED["pipeline.release_group_merge_gate"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_group_record"] = "release_plan_revision"
 REQUIRED_EXPECTED["pipeline.release_plan_choose"] = "release_plan_revision"
 REQUIRED_EXPECTED["stack.birth"] = "name_revision"

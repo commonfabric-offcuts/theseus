@@ -62,7 +62,7 @@ def checked_group(folder, spec, options, *, require_message):
     selected = options.get("selected") or {}
     offer = options.get("selected_offer") or {}
     group = selected.get("group") or {}
-    if (selected.get("option") != "group" or selected.get("status") != "ready"
+    if (selected.get("option") != "group" or selected.get("status") not in {"ready", "merge_admitted"}
             or offer.get("status") != "ready" or offer.get("plan_revision") != options["revision"]
             or (require_message and not offer.get("message_id"))
             or (offer.get("items"), offer.get("source_piece_ids"), offer.get("base"), offer.get("head"))
@@ -83,13 +83,40 @@ def checked_group(folder, spec, options, *, require_message):
     return dict(offer, comparison_sha256=digest), comparison
 
 
-def resumed_group(folder, spec, recorder, merge):
+def premerge_packet(folder, spec):
     saved = json.loads((folder / "GROUP-PREMERGE.json").read_text())
     offer, comparison = saved["offer"], saved["comparison"]
     if (hashlib.sha256(_json_bytes(comparison)).hexdigest() != offer["comparison_sha256"]
             or (comparison["status"], comparison["base_commit"], comparison["candidate_commit"], comparison["tree"])
             != ("passed", spec["base"], spec["source"], spec["tree"])):
         raise Refused("The saved group comparison no longer matches this landing")
+    return offer, comparison
+
+
+def clear_unmerged_gate(folder, spec, recorder, pr, branch, read_remote, *, identity):
+    """Release an interrupted reservation only while GitHub still has the predecessor."""
+    options = current_options(recorder)
+    gate = options.get("merge_gate")
+    if not gate:
+        return
+    offer, _ = premerge_packet(folder, spec)
+    if (gate["message_id"], gate["base"], options["revision"]) != (
+            offer["message_id"], spec["base"], offer["plan_revision"]):
+        raise Refused("The pending group merge belongs to another offer")
+    if (pr.get("number"), pr.get("baseRefName"), pr.get("headRefOid")) != (spec["pr"], branch, spec["source"]):
+        raise Refused("The pending group merge names a different pull request")
+    if pr["state"] == "MERGED":
+        return
+    if (pr["state"] not in {"OPEN", "CLOSED"} or (pr.get("mergeCommit") or {}).get("oid")
+            or pr.get("baseRefOid") != spec["base"] or read_remote() != spec["base"]):
+        raise Refused("The release branch must still name the predecessor before clearing the group merge")
+    recorder.group("pipeline.release_group_merge_gate",
+                   {"action": "clear", "message_id": gate["message_id"], "at_ms": gate["at_ms"]},
+                   options["revision"], identity=identity)
+
+
+def resumed_group(folder, spec, recorder, merge):
+    offer, comparison = premerge_packet(folder, spec)
     observed = recorder.view("pipeline_item", {"workspace_id": recorder.settings["workspace"], "number": spec["items"][0]})["item"]
     piece = observed.get("piece") or {}
     if piece.get("kind") == "release":
@@ -101,8 +128,11 @@ def resumed_group(folder, spec, recorder, merge):
         if [source["piece_id"] for source in comparison["sources"]] != spec["source_piece_ids"]:
             raise Refused("The saved group no longer names its exact transferred sources")
         verify_carry(Path(spec["wt"]), spec["source"], spec["base"], comparison["sources"])
-    elif checked_group(folder, spec, current_options(recorder), require_message=True) != (offer, comparison):
-        raise Refused("The verified merge was offered by a different group choice")
+    else:
+        options = current_options(recorder)
+        if ((options.get("merge_gate") or {}).get("message_id") != offer["message_id"]
+                or checked_group(folder, spec, options, require_message=True) != (offer, comparison)):
+            raise Refused("The verified merge lacks its exact admitted group offer")
     return offer, comparison
 
 

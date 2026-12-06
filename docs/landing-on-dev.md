@@ -70,11 +70,17 @@ through lane admission. It records a whole Node comparison only if both
 approved sources are still current. The owner or coordinator selects the
 group on Next release. Run `tools/landing/release_group.py offer FOLDER` to
 publish the bound detached command. The ordinary worker repeats the checks
-for the chosen group and transfers both approvals to the release.
+for the chosen group. It waits for any known runner boundary before asking
+Core to admit the exact group to merge. A missed cutoff at that decision
+leaves the release branch on the predecessor and the ready fix available.
+Once GitHub merges under that admission, the worker transfers both approvals
+and continues through Checks even if the cutoff passes.
 
 Restart the same detached command if the worker was interrupted. When
 GitHub already merged it, the worker checks that merge's parents and tree
-and the saved offer. It uses an existing Combine or Checks entry when it
+against the admitted offer. If GitHub confirms the PR is unmerged and the
+remote branch still names the predecessor, the worker clears a pending
+admission and checks the cutoff again. It uses an existing Combine or Checks entry when it
 still holds both source approvals. When the bound release already records
 the verified deploy, the worker checks the live and remote tips and resumes
 publication from the original attempt. A deploy that started with no matching

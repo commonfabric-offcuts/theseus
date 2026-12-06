@@ -325,7 +325,7 @@ export function releaseOptionWords(options, now) {
       fallback_time_too_soon: 'The estimated live time is later than the group’s fallback.',
     }[option.blocker],
     fallback: option.evidence
-      ? `If the group isn’t live by ${shownTime(option.evidence.fallback_at_ms, now)}, ship ${option.items[0].number} on its own.`
+      ? `If the group isn’t cleared to merge by ${shownTime(option.evidence.fallback_at_ms, now)}, ship ${option.items[0].number} on its own.`
       : '',
   }));
 }
@@ -336,6 +336,7 @@ export function releaseChoiceWords(choice, reader) {
   const who = choice.by === reader ? 'You' : sentenceName(choice.by);
   const status = {
     ready: 'Ready for landing.',
+    merge_admitted: 'Cleared to merge. The landing worker is confirming the result.',
     predecessor_changed: 'Dev advanced. Recheck against the live release.',
     source_changed: 'A source approval or its evidence changed.',
     group_changed: 'The checked group changed.',

@@ -163,6 +163,41 @@ class LandingPathReadingCase(unittest.TestCase):
             with self.assertRaisesRegex(release_group.Refused, "an Audit hold"):
                 release_group.resumed_group(folder, spec, recorder, merge)
 
+    def test_group_merge_gate_is_only_cleared_when_the_predecessor_is_still_remote(self):
+        spec = {"base": BASE, "source": CANDIDATE, "pr": 12}
+        offer = {"message_id": "m-offer", "plan_revision": 9}
+        recorder = Mock(settings={"workspace": "w"})
+        recorder.view.return_value = {"facts": {"release_options": {"revision": 9,
+            "merge_gate": {"message_id": "m-offer", "base": BASE, "at_ms": 1000}}}}
+        pr = {"number": 12, "baseRefName": "release", "headRefOid": CANDIDATE, "baseRefOid": BASE}
+        with patch.object(release_group, "premerge_packet", return_value=(offer, {})):
+            read_remote = Mock(return_value=CANDIDATE)
+            release_group.clear_unmerged_gate(Path("/fixture"), spec, recorder, dict(pr, state="MERGED"),
+                                              "release", read_remote, identity="restart")
+            read_remote.assert_not_called()
+            with self.assertRaisesRegex(release_group.Refused, "still name the predecessor"):
+                release_group.clear_unmerged_gate(Path("/fixture"), spec, recorder, dict(pr, state="OPEN"),
+                                                  "release", read_remote, identity="restart")
+            recorder.group.assert_not_called()
+            read_remote.return_value = BASE
+            release_group.clear_unmerged_gate(Path("/fixture"), spec, recorder, dict(pr, state="OPEN"),
+                                              "release", read_remote, identity="restart")
+            recorder.group.assert_called_once_with("pipeline.release_group_merge_gate",
+                {"action": "clear", "message_id": "m-offer", "at_ms": 1000}, 9, identity="restart")
+
+    def test_recovery_before_combine_requires_the_exact_admitted_offer(self):
+        spec = {"items": [4, 7]}
+        offer, comparison = {"message_id": "m-offer"}, {"status": "passed"}
+        recorder = Mock(settings={"workspace": "w"})
+        recorder.view.return_value = {"item": {"piece": {"kind": "piece"}}}
+        with patch.object(release_group, "premerge_packet", return_value=(offer, comparison)), patch.object(
+            release_group, "current_options", return_value={"merge_gate": {"message_id": "m-offer"}},
+        ) as options, patch.object(release_group, "checked_group", return_value=(offer, comparison)):
+            self.assertEqual(release_group.resumed_group(Path("/fixture"), spec, recorder, BASE), (offer, comparison))
+            options.return_value = {"merge_gate": {"message_id": "m-other"}}
+            with self.assertRaisesRegex(release_group.Refused, "exact admitted group offer"):
+                release_group.resumed_group(Path("/fixture"), spec, recorder, BASE)
+
     def test_recorded_group_runs_only_publication_and_skips_a_completed_publication(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)

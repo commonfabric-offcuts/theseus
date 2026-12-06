@@ -11,7 +11,7 @@ from .contract import Refusal, _json
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
 from .message_edit import current_words
-from .release_options import group_status, read_plan, source_snapshot
+from .release_options import current_merge_gate, group_status, read_plan, source_snapshot
 
 
 VERDICT = re.compile(
@@ -173,11 +173,15 @@ def combined_offer(store, db, workspace, release, members, link, cache):
     return dict(offer, source_piece_id=source["id"])
 
 
-def group_offer(store, db, workspace, record, sources, cache):
+def group_offer(store, db, workspace, record, sources, cache, *, admitted=False, now_ms=None):
     choice = record["selected"]
     group = record["group"]
+    base = landing_live_base(db, cache)
+    gate = current_merge_gate(record, base) if admitted else None
     if (not choice or choice["option"] != "group" or choice["group"] != group
-            or group_status(group, sources, landing_live_base(db, cache), _now_ms()) != "ready"
+            or (admitted and not gate)
+            or group_status(group, sources, base, _now_ms() if now_ms is None else now_ms,
+                            merge_admitted=admitted) != "ready"
             or store._held(db, workspace["id"], "release", store._next_release(db))):
         return None
     recipient = _build_actor(db, workspace)
@@ -186,6 +190,8 @@ def group_offer(store, db, workspace, record, sources, cache):
     key = OFFER_KEY + hashlib.sha256(_json([workspace["id"], record["revision"], choice]).encode()).hexdigest()
     sent = db.execute("SELECT metadata.value, messages.topic_id FROM metadata "
                       "JOIN messages ON messages.id=metadata.value WHERE metadata.key=?", (key,)).fetchone()
+    if gate and (not sent or (gate["message_id"], gate["by"]) != (sent["value"], recipient)):
+        return None
     return {"status": "ready", "key": key, "item": choice["items"][0], "items": choice["items"],
             "source_piece_ids": group["piece_ids"], "head": group["candidate_commit"], "base": group["base_commit"],
             "recipient": recipient, "message_id": sent["value"] if sent else None,
@@ -235,7 +241,7 @@ def combined_group_offer(store, db, workspace, release, members, transfer, cache
     sources = read_group_sources(store, db, workspace, transfer["sources"], cache, transferred=True)
     if store._held(db, workspace["id"], "release", store._next_release(db)):
         return {"status": "held", "reason": "a holding Ask"}
-    offer = group_offer(store, db, workspace, record, sources, cache)
+    offer = group_offer(store, db, workspace, record, sources, cache, admitted=True)
     if not offer or offer["key"] != transfer["key"] or offer["message_id"] != transfer["message_id"]:
         return None
     return dict(offer, merge_commit=transfer["merge_commit"])

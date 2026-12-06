@@ -438,7 +438,19 @@ class LandingPathCase(PipelineCase):
                 "commit_sha": merge, "ordinary_group": proof}
         self.rejected(self.command("pipeline.combine", dict(args, ordinary_group=dict(proof, parents=["d" * 40, "a" * 40])),
                                     target, actor="agent-a"), "RELEASE_PLAN_STALE")
-        result = self.committed(self.command("pipeline.combine", args, target, actor="agent-a"))
+        self.rejected(self.command("pipeline.combine", args, target, actor="agent-a"), "RELEASE_PLAN_STALE")
+        gate_args = {"action": "admit", "message_id": offer["message_id"]}
+        self.rejected(self.command("pipeline.release_group_merge_gate", gate_args, target, expected), "RELEASE_PLAN_STALE")
+        self.committed(self.command("pipeline.release_group_merge_gate", gate_args, target, expected, actor="agent-a"))
+        self.assertEqual(self.release_plan_options()["selected"]["status"], "merge_admitted")
+        with patch("aim_next.pipeline._now_ms", return_value=candidate["fallback_at_ms"]):
+            recovered = self.release_plan_options(store=Store(self.path, "test-instance", expected_binding=self.binding))
+            self.assertEqual(recovered["selected"]["status"], "merge_admitted")
+            self.assertEqual(recovered["selected_offer"]["message_id"], offer["message_id"])
+            self.assertIsNone(recovered["single"])
+            self.rejected(self.command("pipeline.release_group_merge_gate", gate_args, target, expected, actor="agent-a"),
+                          "RELEASE_PLAN_STALE")
+            result = self.committed(self.command("pipeline.combine", args, target, actor="agent-a"))
         fresh = Store(self.path, "test-instance", expected_binding=self.binding)
 
         def release():
@@ -452,15 +464,45 @@ class LandingPathCase(PipelineCase):
         self.assertEqual(reopened["landing_offer"]["message_id"], offer["message_id"])
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "checks", "left_outcome": "approved"},
                                     {"piece_id": result["piece_id"]}, actor="agent-a"))
-        self.assertEqual(release()["landing_offer"]["message_id"], offer["message_id"])
-        self.post(f"(codex) hold item {items[1]}, round 1 at {'c' * 40}", actor="agent-b", topic="companion")
-        self.assertNotIn("landing_offer", release())
+        with patch("aim_next.ordinary_landing._now_ms", return_value=candidate["fallback_at_ms"]):
+            self.assertEqual(release()["landing_offer"]["message_id"], offer["message_id"])
+            self.post(f"(codex) hold item {items[1]}, round 1 at {'c' * 40}", actor="agent-b", topic="companion")
+            self.assertNotIn("landing_offer", release())
         record = {"release": 252, "commit": merge, "items": items, "source": "backfill",
                   "deployed_at": "2026-11-12T09:00:00-08:00"}
         self.store.record_release(record)
         self.store.record_release(record)
         self.assertEqual(self.release_plan_options(actor="agent-a", store=fresh)["selected"]["status"], "shipped")
         self.assertEqual(self.sql("SELECT count(*) FROM releases WHERE number=252"), [(1,)])
+
+    def test_expired_unmerged_group_releases_the_single_fallback_after_recovery(self):
+        group = self.group_plan()
+        target = {"workspace_id": "w1"}
+        self.committed(self.command("pipeline.release_group_record", group, target, {"release_plan_revision": 0}))
+        options = self.release_plan_options()
+        single = {"option": "single", "token": options["single"]["token"]}
+        self.committed(self.command("pipeline.release_plan_choose", {"option": "group", "token": options["group"]["token"]},
+                                    target, {"release_plan_revision": 1}))
+        expected = {"release_plan_revision": 2}
+        items = self.release_plan_options()["selected"]["items"]
+        argv = ["/usr/bin/python3", "-I", "/fixture/tools/landing/land_detached.py", "/fixture/work/%s-%s-land" % tuple(items)]
+        offer = self.committed(self.command("pipeline.release_group_offer", {"topic_id": "landing-piece", "argv": argv},
+                                            target, expected, actor="agent-a"))["message_id"]
+        admit = {"action": "admit", "message_id": offer}
+        gate = self.committed(self.command("pipeline.release_group_merge_gate", admit, target, expected,
+                                           actor="agent-a"))["merge_gate"]
+        self.rejected(self.command("pipeline.release_plan_choose", single, target, expected), "RELEASE_OPEN")
+        with patch("aim_next.pipeline._now_ms", return_value=group["fallback_at_ms"]):
+            self.rejected(self.command("pipeline.release_group_merge_gate", admit, target, expected, actor="agent-a"),
+                          "RELEASE_PLAN_STALE")
+            clear = {"action": "clear", "message_id": offer, "at_ms": gate["at_ms"]}
+            self.rejected(self.command("pipeline.release_group_merge_gate", dict(clear, at_ms=0), target, expected,
+                                       actor="agent-a"), "RELEASE_PLAN_STALE")
+            self.committed(self.command("pipeline.release_group_merge_gate", clear, target, expected, actor="agent-a"))
+            options = self.release_plan_options()
+            self.assertEqual(options["selected"]["status"], "fallback_time_passed")
+            self.assertEqual(options["single"]["token"], single["token"])
+            self.committed(self.command("pipeline.release_plan_choose", single, target, expected))
 
     def test_forecast_reports_the_landing_slot_behind_an_active_release(self):
         self.offer_fixture()

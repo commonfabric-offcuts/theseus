@@ -152,7 +152,7 @@ try {
     await display(width, theme, 'comparison', async (_page, block) => {
       assert.ok(await block.getByText('1 fewer deploy if grouped').isVisible());
       assert.equal(await block.getByText(/^Live about /).count(), 2);
-      assert.ok(await block.getByText(new RegExp(`^If the group isn’t live by .+, ship ${numbers[0]} on its own\\.$`)).isVisible());
+      assert.ok(await block.getByText(new RegExp(`^If the group isn’t cleared to merge by .+, ship ${numbers[0]} on its own\\.$`)).isVisible());
       assert.equal(await block.getByRole('button', { name: 'Choose ship the proposed group' }).isEnabled(), true);
     });
   }
@@ -173,6 +173,14 @@ try {
     const query = new URL(await link.getAttribute('href'), url).searchParams;
     assert.equal(query.get('topic'), pieces[0].topic);
     assert.equal(query.get('message'), offer);
+  });
+  const offered = await options();
+  await pipeline('release_group_merge_gate', workspace,
+    { action: 'admit', message_id: offered.selected_offer.message_id }, agent);
+  await display(390, 'light', 'merge-admitted', async (_page, block) => {
+    assert.ok(await block.getByText(/Cleared to merge/).isVisible());
+    assert.equal(await block.getByRole('button').count(), 0);
+    assert.ok(await block.getByRole('link', { name: 'Open the landing offer' }).isVisible());
   });
 } finally {
   await browser?.close();

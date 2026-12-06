@@ -39,7 +39,7 @@ from .piece_freeze import PieceFreezes
 from .piece_landing_path import PieceLandingPaths, UNCHECKED_FORECAST, forecast_wait
 from .ordinary_landing import (combined_group_offer, combined_offer, group_offer, landing_live_base,
                                offer_state, read_group_sources, tell_offer)
-from .release_options import read_plan, release_options, save_plan, source_snapshot
+from .release_options import current_merge_gate, read_plan, release_options, save_plan, source_snapshot
 from .judgment import SHA
 from .blocking import ASK_COLUMNS
 
@@ -1380,11 +1380,12 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         options = release_options(work_pieces, release_piece, stage_rows, _now_ms(), record=record,
                                   sources=sources, live_base=landing_live_base(db, cache), shipped=shipped)
         if options and not release_piece and options["selected"]:
-            offer = group_offer(self, db, workspace, record, sources, cache)
+            admitted = bool(current_merge_gate(record, landing_live_base(db, cache)))
+            offer = group_offer(self, db, workspace, record, sources, cache, admitted=admitted)
             options["selected_offer"] = {key: value for key, value in offer.items() if key != "key"} if offer else None
         return options
 
-    def _change_release_plan(self, db, actor, envelope):
+    def _change_release_plan(self, db, actor, envelope, *, allow_merge_gate=False):
         target = envelope["target"]
         if set(target) != {"workspace_id"}:
             raise Refusal("INVALID_ARGUMENT", "Name one outcome for the release plan")
@@ -1397,9 +1398,12 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         _, stages, _, _, pieces, _, cache = self._pipeline_context(db, actor, workspace)
         if any(piece["kind"] == "release" for piece in pieces):
             raise Refusal("RELEASE_OPEN", "Finish the current release before choosing another")
+        if not allow_merge_gate and current_merge_gate(record, landing_live_base(db, cache)):
+            raise Refusal("RELEASE_OPEN", "Confirm the admitted group merge before choosing another release")
         return workspace, stages, pieces, cache, record
 
     def _save_release_plan(self, db, workspace, record):
+        record.pop("merge_gate", None)
         record["revision"] += 1
         save_plan(db, workspace["id"], record)
         revision = self._bump(db, workspace["id"], "release_plan")
@@ -1471,6 +1475,31 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             raise Refusal("TOPIC_OUTSIDE_OUTCOME", "The group’s topic belongs to this outcome")
         return tell_offer(self, db, actor, topic, offer, args["argv"])
 
+    def _command_pipeline_release_group_merge_gate(self, db, actor, envelope):
+        args = envelope["args"]
+        action = args.get("action")
+        fields = {"action", "message_id", "at_ms"} if action == "clear" else {"action", "message_id"}
+        if set(args) != fields or action not in ("admit", "clear"):
+            raise Refusal("INVALID_ARGUMENT", "Admit or clear the saved group offer at the merge boundary")
+        workspace, _, _, cache, record = self._change_release_plan(db, actor, envelope, allow_merge_gate=True)
+        base = landing_live_base(db, cache)
+        gate = current_merge_gate(record, base)
+        if action == "clear":
+            if not gate or (gate["message_id"], gate["by"], gate["at_ms"]) != (args["message_id"], actor, args["at_ms"]):
+                raise Refusal("RELEASE_PLAN_STALE", "Only the worker that admitted this offer can clear it")
+            del record["merge_gate"]
+        else:
+            now_ms = _now_ms()
+            offer = group_offer(self, db, workspace, record, cache.get("release_plan_sources", {}), cache, now_ms=now_ms)
+            if not offer or not offer["message_id"] or offer["message_id"] != args["message_id"] or offer["recipient"] != actor:
+                raise Refusal("RELEASE_PLAN_STALE", "The offer is no longer current before merging")
+            if gate:
+                return {"merge_gate": gate, "changed": False}, []
+            gate = record["merge_gate"] = {"base": base, "message_id": offer["message_id"], "by": actor, "at_ms": now_ms}
+        save_plan(db, workspace["id"], record)
+        self._bump(db, workspace["id"], "release_plan")
+        return {"merge_gate": record.get("merge_gate"), "changed": True}, []
+
     def _ordinary_group_transfer(self, db, actor, workspace, piece_ids, commit, receipt):
         if (not isinstance(receipt, dict)
                 or set(receipt) != {"offer_message_id", "parents", "merge_commit", "plan_revision"}
@@ -1485,7 +1514,7 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             raise Refusal("RELEASE_PLAN_STALE", "The chosen group has changed")
         cache = {}
         sources = read_group_sources(self, db, workspace, group["sources"], cache)
-        offer = group_offer(self, db, workspace, record, sources, cache)
+        offer = group_offer(self, db, workspace, record, sources, cache, admitted=True)
         if (not offer or not offer["message_id"] or offer["recipient"] != actor
                 or receipt["offer_message_id"] != offer["message_id"]
                 or receipt["parents"] != [offer["base"], offer["head"]]):
@@ -1506,6 +1535,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             # 3.4: one release at a time, so "the release" is one piece; approved work waits until it ships or ends.
             raise Refusal("RELEASE_OPEN", "Release %d is still being put together (%s); combine once it ships or every item has left it"
                           % (open_release["release_number"], self._stage(db, workspace["id"], open_release["stage_id"], current=False)["name"]))
+        if "ordinary_group" not in args and current_merge_gate(read_plan(db, workspace["id"]), landing_live_base(db, {})):
+            raise Refusal("RELEASE_OPEN", "Confirm the admitted group merge before combining another release")
         release = self._next_release(db)
         if args.get("release_number") is not None and _number(args["release_number"], "release_number") != release:
             raise Refusal("RELEASE_NUMBER", "The next release is %d, one past the last one shipped" % release)

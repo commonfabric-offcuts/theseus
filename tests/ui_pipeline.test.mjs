@@ -144,7 +144,7 @@ test('the ready fix keeps its estimate when the group still needs approval', () 
     items, estimated_live_ms: at(7, 48), evidence: { fallback_at_ms: at(7, 50) },
   } }, NOW);
   assert.equal(group.estimate, 'Live about 7:48 AM');
-  assert.equal(group.fallback, 'If the group isn’t live by 7:50 AM, ship 7 on its own.');
+  assert.equal(group.fallback, 'If the group isn’t cleared to merge by 7:50 AM, ship 7 on its own.');
 });
 
 test('the approval blocker names the pending items in Core’s projection', () => {

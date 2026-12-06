@@ -1,6 +1,7 @@
 from __future__ import annotations
 import time
 import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
 # land.py FOLDER [--preflight]: the landing of one approved head, from the landing folder FOLDER (SPEC.json,
@@ -26,10 +27,11 @@ WT = Path(SPEC['wt']); BASE = SPEC['base']; SOURCE = SPEC['source']; TREE = SPEC
 ITEMS = SPEC['items']; PIECE = SPEC['piece']; TOPIC = SPEC['topic']; RELEASE = SPEC['release']; REVIEW = SPEC['review']
 TITLE = SPEC['title']; FILES = SPEC['files']; KIND = SPEC.get('kind', 'ordinary'); JUDGMENT = SPEC.get('judgment')
 PREFLIGHT = '--preflight' in sys.argv
+RECONCILE_GROUP = '--reconcile-group' in sys.argv
 GROUP_ORDINARY = 'source_piece_ids' in SPEC
 if GROUP_ORDINARY:
-    from landing_path_reading import Recorder, _atomic_write, _json_bytes
-    from release_group import checked_group, current_options, group_folder, resumed_group
+    from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes
+    from release_group import checked_group, clear_unmerged_gate, current_options, group_folder, resumed_group
 PAIRED_ORDINARY = KIND == 'ordinary' and len(ITEMS) == 2 and not GROUP_ORDINARY
 pair_offer_message = None
 group_offer = None
@@ -48,6 +50,9 @@ def read_pr():
 
 def read_merge(merge):
     return github_commands.read_merge(WT, LIVE, REMOTE, merge)
+
+def remote_base():
+    return github_git(WT, 'ls-remote', REMOTE, 'refs/heads/'+BRANCH).split()[0]
 
 def item(name):
     raw = run(CLI+['item',WORKSPACE,str(ITEMS[0])]); (OUT/name).write_text(raw)
@@ -68,12 +73,25 @@ def before_merge(attempt):
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
     observed = item(receipt)
     if GROUP_ORDINARY:
+        pr = read_pr()
+        if ((pr['number'], pr['state'], pr['headRefOid'], pr['baseRefName'], pr['baseRefOid'])
+                != (PR, 'OPEN', SOURCE, BRANCH, BASE) or remote_base() != BASE):
+            raise RuntimeError('The group pull request or release predecessor changed before merge admission')
         group_offer, comparison = read_group_offer()
         packet = {'offer': group_offer, 'comparison': comparison}
         path = OUT / 'GROUP-PREMERGE.json'
         if attempt > 1 and json.loads(path.read_text()) != packet:
             raise RuntimeError('The group choice changed before the merge retry')
         _atomic_write(path, _json_bytes(packet))
+        recorder = Recorder(SETTINGS)
+        try:
+            recorder.group('pipeline.release_group_merge_gate', {'action': 'admit', 'message_id': group_offer['message_id']},
+                           group_offer['plan_revision'], identity=f'{attempt_dir}:merge:{attempt}')
+        except Refused as error:
+            if attempt > 1 and str(error).startswith('RELEASE_PLAN_STALE:'):
+                clear_unmerged_gate(OUT, SPEC, recorder, read_pr(), BRANCH, remote_base,
+                                    identity=f'{attempt_dir}:refused-retry')
+            raise
         return group_offer, comparison
     require_offer(observed)
     carry_read = None
@@ -95,6 +113,8 @@ def stage(name, argv):
         save(name.replace('.json','-REFUSED.json'), {'at': now(), 'error': str(error)[:4000]}); print('STAGE REFUSED', name, flush=True); return False
 
 phase='preflight'
+group_runner_hold = ExitStack()
+waited_before_merge = False
 try:
     merge_record = OUT / 'MERGED.json'
     assert GROUP_ORDINARY or not merge_record.exists(), 'Read the existing attempt before proceeding'
@@ -106,9 +126,11 @@ try:
     if GROUP_ORDINARY:
         assert OUT == group_folder(LANDDIR, SPEC) and PIECE == SPEC['source_piece_ids'][0]
         assert not (OUT/'DEPLOY-START.json').exists(), 'Read the existing group deployment before retrying'
-        if not PREFLIGHT:
+        if not PREFLIGHT or RECONCILE_GROUP:
             attempt_dir = Path(sys.argv[sys.argv.index('--attempt') + 1]).resolve()
-            assert attempt_dir.parent == OUT / 'attempts' and (attempt_dir / 'node-suite.exit').read_text().strip() == '0'
+            assert attempt_dir.parent == OUT / 'attempts'
+            if not RECONCILE_GROUP:
+                assert (attempt_dir / 'node-suite.exit').read_text().strip() == '0'
     else:
         _refusal = decisions.carry_refusal(SPEC, git('rev-parse', SOURCE+'^@').split())
         assert _refusal is None, _refusal
@@ -124,6 +146,12 @@ try:
     group_resume_merge = None
     if GROUP_ORDINARY:
         pr = read_pr()
+        if RECONCILE_GROUP:
+            land_detached.require_detached(OUT)
+            clear_unmerged_gate(OUT, SPEC, Recorder(SETTINGS), pr, BRANCH, remote_base,
+                                identity=f'{attempt_dir}:reconcile')
+            print('GROUP MERGE RECONCILED', flush=True)
+            sys.exit(0)
         if pr['state'] == 'MERGED':
             group_resume_merge = github_commands.verified_merge(pr, number=PR, branch=BRANCH, base=BASE, head=SOURCE,
                                                               tree=TREE, read_merge=read_merge)
@@ -134,7 +162,7 @@ try:
         else:
             assert not merge_record.exists(), 'The saved group merge no longer matches GitHub'
             read_group_offer()
-    assert github_git(WT, 'ls-remote', REMOTE, 'refs/heads/'+BRANCH).split()[0] == (group_resume_merge or BASE)
+    assert remote_base() == (group_resume_merge or BASE)
     latest = json.loads(run(CLI+['releases','--limit','1']))['items'][0]
     assert latest['release']==RELEASE-1 and latest['commit']==BASE, latest
     if not GROUP_ORDINARY:
@@ -285,6 +313,11 @@ try:
             assert scale.returncode == 0, 'the production-scale schema rehearsal failed; read SCALE-REHEARSAL.json'
     # The runner must be one the deploy can see before anything is merged: a refusal here changes nothing.
     print('RUNNER VISIBLE', runner_visible.ensure(LANDDIR), flush=True)
+    if GROUP_ORDINARY:
+        group_runner_hold.enter_context(runner_visible.hold(LANDDIR))
+        if deployment.runner_policy(deploy_config, pre)['kind'] == 'restart':
+            wait_boundary(INSTANCE, SETTINGS['seat'])
+            waited_before_merge = True
     phase='merge'
     if group_resume_merge:
         merge = github_commands.verified_merge(read_pr(), number=PR, branch=BRANCH, base=BASE, head=SOURCE,
@@ -293,12 +326,18 @@ try:
         group_offer, _ = resumed_group(OUT, SPEC, Recorder(SETTINGS), merge)
         print('Reusing verified group merge', merge, flush=True)
     else:
-        pr=github_commands.merge_pull(
-            ['gh', 'pr', 'merge', str(PR), '--repo', REPO, '--merge', '--match-head-commit', SOURCE,
-             '--subject', TITLE, '--body-file', str(OUT/'MERGE-BODY.txt')],
-            read_pr, number=PR, branch=BRANCH, base=BASE, head=SOURCE, tree=TREE, read_merge=read_merge,
-            before_merge=before_merge,
-        )
+        try:
+            pr=github_commands.merge_pull(
+                ['gh', 'pr', 'merge', str(PR), '--repo', REPO, '--merge', '--match-head-commit', SOURCE,
+                 '--subject', TITLE, '--body-file', str(OUT/'MERGE-BODY.txt')],
+                read_pr, number=PR, branch=BRANCH, base=BASE, head=SOURCE, tree=TREE, read_merge=read_merge,
+                before_merge=before_merge,
+            )
+        except github_commands.CommandFailed:
+            if GROUP_ORDINARY:
+                clear_unmerged_gate(OUT, SPEC, Recorder(SETTINGS), read_pr(), BRANCH, remote_base,
+                                    identity=f'{attempt_dir}:failed-merge')
+            raise
         if GROUP_ORDINARY:
             _atomic_write(merge_record, _json_bytes(pr))
         else:
@@ -357,12 +396,12 @@ try:
         assert stage('CHECKS-STAGE.json', ['enter-stage',release_piece,'checks','--left','approved','--note',REVIEW]), 'enter checks refused'
     # The keepalive is held from this check until the deploy ends, so no runner it resumes can appear in between; a
     # runner the deploy cannot see stops the landing here, with the server still up (377's first deploy).
-    with runner_visible.hold(LANDDIR):
+    with nullcontext() if GROUP_ORDINARY else runner_visible.hold(LANDDIR):
         land_detached.require_detached(OUT)
         print('RUNNER VISIBLE', runner_visible.ensure(LANDDIR), flush=True)
         host_policy=deployment.runner_policy(deploy_config,merge)
         save('RUNNER-POLICY-PREDEPLOY.json',host_policy)
-        if host_policy['kind']=='restart': wait_boundary(INSTANCE, SETTINGS['seat'])
+        if host_policy['kind']=='restart' and not waited_before_merge: wait_boundary(INSTANCE, SETTINGS['seat'])
         if PAIRED_ORDINARY or GROUP_ORDINARY:
             current = item('ITEM-STAGE-PREDEPLOY.json')
             refusal = (decisions.ordinary_group_transfer_refusal(current, SPEC, merge, group_offer) if GROUP_ORDINARY
@@ -378,6 +417,7 @@ try:
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
         deployment.deploy(deploy_config,merge,OUT/'deploy',None,False,number=RELEASE,train=OUT/'TRAIN.json',github=github)
         save('DEPLOY-END.json',{'at':now(),'exit':0,'release':RELEASE,'merge':merge});print('DEPLOY EXIT0',merge,flush=True)
+    group_runner_hold.close()
     try:
         refreshed = subprocess.run([sys.executable, '-I', '-B', str(KIT/'landing_path_reading.py'), 'refresh'],
                                    capture_output=True, text=True, timeout=120)
@@ -391,6 +431,8 @@ try:
     except OSError as error:
         print('LANDING PATH refresh receipt could not be written:', error, flush=True)
 except BaseException as error:
-    if not (PREFLIGHT and isinstance(error, SystemExit)):
+    if not ((PREFLIGHT or RECONCILE_GROUP) and isinstance(error, SystemExit) and error.code == 0):
         save('STOP.json',{'at':now(),'phase':phase,'error':str(error)[:4000]});print('STOP',phase,str(error)[:1500],flush=True)
     raise
+finally:
+    group_runner_hold.close()
