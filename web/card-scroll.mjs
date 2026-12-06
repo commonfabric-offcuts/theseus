@@ -27,7 +27,7 @@ export function edges(box) {
 
 export class CardScroll {
   // press: the page's PressHold, which a redraw of the words waits on.
-  constructor({ read, press = null, displayRules = () => [], changes = null, changed = () => {} }) { this.read = read; this.press = press; this.displayRules = displayRules; this.changes = changes; this.changed = changed; this.loading = new WeakSet(); this.wholes = new Map(); this.revisions = new Map(); this.strikes = new Map(); this.bases = new Map(); this.epochs = new Map(); }
+  constructor({ read, press = null, displayRules = () => [], changes = null, changed = () => {}, hold = paint => paint() }) { this.read = read; this.press = press; this.displayRules = displayRules; this.changes = changes; this.changed = changed; this.hold = hold; this.loading = new WeakSet(); this.wholes = new Map(); this.revisions = new Map(); this.strikes = new Map(); this.bases = new Map(); this.epochs = new Map(); this.ends = new Map(); }
   // The whole of a cut-off message, read from its source once (a read that
   // fails is asked again next time); known(id) has it once it has come.
   // readClass: 'background' for what lighting a card reads ahead, which the
@@ -44,6 +44,42 @@ export class CardScroll {
     return source.body;
   }
   known(id) { return this.wholes.get(id); }
+
+  // The first and newest shown cards use the existing whole-source read.
+  // Keep the capped layout underneath so a reply arriving below can restore
+  // the old newest card's normal size without discarding its loaded source.
+  dossierEnds(cards) {
+    const previous = this.ends;
+    this.ends = new Map([...cards].map(([card, item]) => [card, { item, revision: revisionOf(item) }]));
+    for (const card of previous.keys()) if (!cards.has(card)) {
+      this.endObserver?.unobserve(card);
+      delete card.dataset.dossierEnd;
+    }
+    for (const [card, item] of cards) {
+      card.dataset.dossierEnd = 'true';
+      if (!item.preview || card.dataset.whole === 'shown' || previous.get(card)?.revision === revisionOf(item)) continue;
+      // Background reads start after paint and only for cards in view. In
+      // particular, a feed of long singleton dossiers does not queue them all.
+      const Observer = card.ownerDocument.defaultView?.IntersectionObserver;
+      if (!Observer) { queueMicrotask(() => this.readDossierEnd(card)); continue; }
+      this.endObserver ??= new Observer(entries => {
+        for (const entry of entries) if (entry.isIntersecting) this.readDossierEnd(entry.target);
+      });
+      this.endObserver.unobserve(card);
+      this.endObserver.observe(card);
+    }
+  }
+
+  readDossierEnd(card) {
+    const end = this.ends.get(card);
+    if (!end || !card.isConnected) return;
+    const current = () => {
+      const chosen = this.ends.get(card);
+      return chosen?.item.id === end.item.id && chosen.revision === end.revision;
+    };
+    void this.expand(card, end.item, current);
+  }
+
   // An edited message (docs/message-edit.md): its whole words are read again
   // when next wanted, and its card, drawn afresh from its new words, reads
   // as a card not yet read on.
@@ -59,6 +95,7 @@ export class CardScroll {
   // reuse its node; nothing is saved to Core or browser storage.
   clipped(card, item) {
     const preview = card?.querySelector(':scope > .message-preview');
+    if (card?.dataset.dossierEnd === 'true' && (!item?.preview || card.dataset.whole === 'shown')) return false;
     return Boolean(preview?.getBoundingClientRect().height && card.dataset.full !== 'shown' &&
       ((item?.preview && card.dataset.whole !== 'shown') || card.scrollHeight > card.clientHeight + 1 || preview.scrollHeight > preview.clientHeight + 1));
   }
@@ -86,7 +123,7 @@ export class CardScroll {
     return true;
   }
   // card: the message's card; item: its topic_messages item.
-  async expand(card, item) {
+  async expand(card, item, current = () => true) {
     if (!item?.preview || card.dataset.whole === 'shown' || this.loading.has(card)) return false;
     const preview = card.querySelector(':scope > .message-preview');
     if (!preview?.getBoundingClientRect().height) return false;
@@ -100,7 +137,7 @@ export class CardScroll {
         // reading. Only its current focus may borrow one foreground attempt;
         // leaving, hiding or editing it ends that claim before another read.
         const active = card.ownerDocument?.activeElement;
-        if (!isBusy(error) || !card.isConnected || this.epochs.get(item.id) !== epoch ||
+        if (!isBusy(error) || !card.isConnected || !current() || this.epochs.get(item.id) !== epoch ||
             !preview.getBoundingClientRect().height || card.dataset.full === 'shown' ||
             active !== card && !card.contains(active)) throw error;
         body = await this.whole(item.id, 'foreground');
@@ -111,12 +148,13 @@ export class CardScroll {
       // the Reader the click opens would never open. They wait for the press
       // and its click to be over.
       if (this.press) await this.press.over();
-      if (!card.isConnected || !preview.getBoundingClientRect().height || card.dataset.full === 'shown') return false;
+      if (!card.isConnected || !current() || this.epochs.get(item.id) !== epoch ||
+          !preview.getBoundingClientRect().height || card.dataset.full === 'shown') return false;
       // Lighting a preview fetches the full text. Keep the same Copy button
       // under keyboard focus until the reader leaves it.
       const active = preview.ownerDocument?.activeElement;
       if (active?.matches?.('.fence-copy') && preview.contains(feedFence(active) ?? active)) {
-        active.addEventListener('blur', () => this.expand(card, item), { once: true });
+        active.addEventListener('blur', () => this.expand(card, item, current), { once: true });
         return false;
       }
       // Measure only while the message is shown, never a closed stack's zero-
@@ -124,15 +162,19 @@ export class CardScroll {
       // A reply may have docked while the whole source was loading. Its
       // field is outside the source's scrolling room, including on close.
       const height = parseFloat(card.style.getPropertyValue?.('--reply-card-height')) || card.getBoundingClientRect().height;
-      card.style.maxHeight = `${Math.ceil(height)}px`;
-      formatWords(preview, body, { replyBasis: this.bases.get(item.id), agentReply: item.author_kind === 'agent' && Boolean(item.reply_to), copyFences: 'feed', revision: this.revisions.get(item.id), struck: this.strikes.get(item.id), displayRules: this.displayRules(), showChanges: this.changes?.shown(item.id, item.preview ? this.revisions.get(item.id) : revisionOf(item)) ?? true });
-      preview.classList.add('scroll-in-place');
-      card.classList.add('scroll-in-place');
-      edges(card);
-      card.addEventListener('scroll', () => edges(card), { passive: true });
-      const cue = card.querySelector(':scope > .message-preview-cue');
-      if (cue) cue.textContent = SCROLL_CUE;
-      card.dataset.whole = 'shown'; this.changed(card, item);
+      const paint = () => {
+        card.style.maxHeight = `${Math.ceil(height)}px`;
+        formatWords(preview, body, { replyBasis: this.bases.get(item.id), agentReply: item.author_kind === 'agent' && Boolean(item.reply_to), copyFences: 'feed', revision: this.revisions.get(item.id), struck: this.strikes.get(item.id), displayRules: this.displayRules(), showChanges: this.changes?.shown(item.id, revisionOf(item)) ?? true });
+        preview.classList.add('scroll-in-place');
+        card.classList.add('scroll-in-place');
+        edges(card);
+        card.addEventListener('scroll', () => edges(card), { passive: true });
+        const cue = card.querySelector(':scope > .message-preview-cue');
+        if (cue) cue.textContent = SCROLL_CUE;
+        card.dataset.whole = 'shown'; this.changed(card, item);
+      };
+      if (card.dataset.dossierEnd === 'true') this.hold(paint);
+      else paint();
       return true;
     } catch { return false; }
     finally { this.loading.delete(card); }

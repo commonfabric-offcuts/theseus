@@ -140,11 +140,15 @@ selects1. The rail menu uses the same choice writer.
   in place. At either end, scrolling carries on with the page. Where a finger
   scrolls, the excerpt is never taller
   than 60% of the window, so a drag outside the lit message still scrolls the
-  page; a message the reader folded shows none of it, only its row. In a topic or Conversation feed, its ⋯ also offers **Show full
+  page; a message the reader folded shows none of it, only its row. In an open
+  dossier, the visible first card and newest reply use their full text and
+  height by default. A one-message dossier has one such card. A new reply
+  takes the latest place without moving the reader's place on the page.
+  In a topic or Conversation feed, a capped card's ⋯ also offers **Show full
   message**: the one card grows to the whole message, without opening the
   Reader, and the words the reader had scrolled to inside the card stay where
   they were on the screen (the page takes up the card's own scroll). This choice lasts through incoming updates on this page; leaving
-  or reloading the page restores ordinary clipping. It is never saved or
+  or reloading the page restores the dossier's defaults. It is never saved or
   shared with another browser or device. Choosing it is the person's act, so
   a cut-off message is read whole on the server's foreground lane, as ⌘C reads
   it: a slow read ahead on the background lane never refuses it.
