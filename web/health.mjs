@@ -19,7 +19,7 @@ const readsTurnedAway = n => plural(n, 'read turned away', 'reads turned away');
 const SIGNAL_RETRY = 'Signal refused it. It tries again by itself, waiting longer each time, up to an hour.';
 const signalUnconfirmed = name =>
   `Signal didn't say whether it arrived, so it isn't sent again, in case it reaches ${name} twice. ` +
-  `If it isn't on ${name}'s phone, everything it said is on the board.`;
+  `If it isn't on ${name}'s phone, check the board for the question or current Health.`;
 // Agents whose failures began this close together began failing for one reason.
 const TOGETHER_MS = 2 * 60 * 1000;
 
@@ -127,12 +127,31 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
   if (overloaded(machine)) {
     problems.push(`The Mac is overloaded: its load is ${machine.load[0]} on ${machine.cpus} cores, so everything here may be slow.`);
   }
+  if (diskBelowFloor(machine)) {
+    problems.push(`The Mac has ${freeGB(machine.disk_free_bytes)} GB free, under its ${floorGB(machine.disk_floor_bytes)} GB floor.`);
+  }
+  if (batteryLow(machine)) {
+    const subject = machine.power_source === 'battery' ? 'The Mac is on battery' : 'The Mac battery is';
+    problems.push(`${subject} at ${machine.battery_percent}%.`);
+  }
   if (answer.passkey_helper && answer.passkey_helper.status !== 'ready') {
     problems.push("The passkey helper isn't working, so no one can sign in or make a passkey from another device.");
   }
   if (typeof answer.release_gap === 'string' && answer.release_gap) problems.push(answer.release_gap);
   if (typeof answer.queue_build_warning === 'string' && answer.queue_build_warning) problems.push(answer.queue_build_warning);
   return problems;
+}
+
+const freeGB = bytes => (Math.floor(bytes / 100_000_000) / 10).toFixed(1);
+const floorGB = bytes => Math.ceil(bytes / 100_000_000) / 10;
+
+function diskBelowFloor(machine) {
+  return !machine?.sample_stale && Number.isFinite(machine?.disk_free_bytes) &&
+    machine.disk_free_bytes < machine.disk_floor_bytes;
+}
+
+function batteryLow(machine) {
+  return !machine?.sample_stale && Number.isFinite(machine?.battery_percent) && machine.battery_percent < machine.battery_floor_percent;
 }
 
 // One agent's line and its details.
@@ -250,6 +269,19 @@ export function healthLines(answer, { now, feed } = {}) {
     lines.push({ group: 'This Mac and releases', key: 'machine', label: 'This Mac', summary: `Its load could not be read · ${cores}`,
       details: [`The Mac did not give its load when this page last read Health, at ${at(answer.read_ms, now)}; it is read again with the next change.`], bad: false });
   }
+  const free = Number.isFinite(machine.disk_free_bytes) ? `${freeGB(machine.disk_free_bytes)} GB free` : 'Free space unavailable';
+  const floor = Number.isFinite(machine.disk_floor_bytes) ? `${floorGB(machine.disk_floor_bytes)} GB floor` : 'Floor unavailable';
+  const drop = machine.disk_drop_gb_per_min > 0 ? ` · dropping ${machine.disk_drop_gb_per_min} GB/min` : '';
+  const sampled = Number.isInteger(machine.sample_ms)
+    ? [`${machine.sample_stale ? 'Last sampled' : 'Sampled'} at ${at(machine.sample_ms, now)}.`]
+    : ['Waiting for a runner sample.'];
+  const stale = machine.sample_stale ? ' · stale' : '';
+  lines.push({ group: 'This Mac and releases', key: 'disk', label: 'Disk',
+    summary: `${free} · ${floor}${drop}${stale}`, details: sampled, bad: diskBelowFloor(machine) });
+  const source = { ac: machine.charging ? 'Charging' : 'Plugged in', battery: 'On battery' }[machine.power_source] ?? 'Source unavailable';
+  const battery = Number.isFinite(machine.battery_percent) ? ` · ${machine.battery_percent}%` : '';
+  lines.push({ group: 'This Mac and releases', key: 'power', label: 'Power',
+    summary: `${source}${battery}${stale}`, details: sampled, bad: batteryLow(machine) });
   const release = answer.release;
   if (release) {
     const details = [];
@@ -327,10 +359,12 @@ export class HealthPage {
     }
     if (!this.current()) return false;
     const { contention_refresh_in_ms: contention, passkey_refresh_in_ms: passkey } = this.answer?.server ?? {};
+    const machine = this.answer?.machine?.refresh_in_ms;
     const passkeyDelay = Number.isInteger(passkey) && passkey > 0 && passkey <= 301000 ? passkey : Infinity;
     const delay = this.failed && Number.isFinite(passkeyDelay) ? 5000 : Math.min(
       Number.isInteger(contention) && contention > 0 && contention <= 60000 ? contention : Infinity,
       passkeyDelay,
+      Number.isInteger(machine) && machine > 0 && machine <= 60000 ? machine : Infinity,
     );
     clearTimeout(this.refreshTimer);
     if (Number.isFinite(delay)) {

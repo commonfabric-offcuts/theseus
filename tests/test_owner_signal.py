@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from aim_next import Store
 from aim_next.health import report_lines
+from aim_next.machine_health import GB
 from aim_next.owner_signal import ACTIVE, NOTICE, PENDING, MAX_NOTICE_AGE_MS, SIGNAL_LIMIT, active_sender, format_batch
 from aim_next.owner_signal_transport import SenderSettings, SignalTransport, deliver, sender_settings
 from reader_fixture import ReaderCase
@@ -327,6 +328,67 @@ class OwnerSignalCase(ReaderCase):
         self.assertEqual(self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["state_note"],
                          "We no longer need an answer")
 
+    def test_machine_crossings_reach_only_tony_through_the_durable_worker(self):
+        self.configure_second_wait_recipient()
+        sent = self.path.parent / "sent.txt"
+        script = self.path.parent / "signal-fixture.sh"
+        script.write_text('#!/bin/sh\necho "$1" >> ' + shlex.quote(str(sent)) + '\necho "sent: fixture applied"\n')
+        script.chmod(0o700)
+        transport = self.transport(self.path.parent / "outbox")
+        revision = self.settings().revision
+        start = time.time_ns() // 1_000_000 + 1000
+
+        with patch("aim_next.delivery._now_ms") as clock:
+            clock.return_value = start
+
+            def record(guard, token, free, source, percent):
+                sample = dict(disk_free_bytes=free, disk_floor_bytes=50 * GB,
+                              power_source=source, battery_percent=percent)
+                return self.store.record_machine_health(guard, token, sample, revision)
+
+            with self.store.runner_guard("machine-fixture") as guard:
+                token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+                self.assertFalse(record(guard, token, 52 * GB, "ac", 50)["alert"])
+                clock.return_value += 60_000
+                self.assertTrue(record(guard, token, 49 * GB, "battery", 29)["alert"])
+                after = self.store.view("tony", "health", {})
+                self.assertEqual(after["machine"]["disk_drop_gb_per_min"], 3)
+                self.assertEqual(after["owner_signal"]["queued"], 3)
+                self.assertIn("Disk: 49.0 GB free, 50 GB floor, dropping 3 GB/min.", report_lines(after, str))
+                self.assertEqual(self.store.stop_runner(guard, token)["status"], "stopped")
+
+            self.store = Store(self.path, "test-instance", expected_binding=self.binding)
+            clock.return_value += 1
+            with self.store.runner_guard("machine-fixture") as guard:
+                token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+                self.assertFalse(record(guard, token, None, None, None)["alert"])
+                clock.return_value += 59_999
+                self.assertFalse(record(guard, token, 45 * GB, "battery", 26)["alert"])
+                batch = self.claim(guard, token)["batch"]
+                self.assertEqual(batch["recipient"], "tony")
+                self.assertEqual(len(batch["notice_ids"]), 3)
+                self.assertIn("49.0 GB free, under its 50 GB floor", batch["body"])
+                self.assertIn("now 29%", batch["body"])
+                self.assertIn("switched to battery power", batch["body"])
+                self.assertEqual(batch["body"].count("https://example.ts.net/?health="), 3)
+
+                with patch("aim_next.owner_signal_transport.subprocess.Popen") as launcher:
+                    self.assertIsNone(transport.advance(batch, clock.return_value))
+                    argv = launcher.call_args.args[0]
+                for _ in range(2):
+                    checked = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(checked.returncode, 0, checked.stderr)
+                self.assertEqual(sent.read_text().splitlines(), [batch["body"]])
+                self.assertEqual(transport.advance(batch, clock.return_value), "sent")
+                self.store.finish_owner_signal(guard, token, batch["id"], batch["attempt"], "sent")
+                self.assertEqual(self.claim(guard, token)["status"], "idle")
+
+                clock.return_value += 1_000
+                self.assertFalse(record(guard, token, 50 * GB, "ac", 30)["alert"])
+                clock.return_value += 1_000
+                self.assertTrue(record(guard, token, 49 * GB, "battery", 29)["alert"])
+                self.assertEqual(self.store.view("tony", "health", {})["owner_signal"]["queued"], 3)
+
     def test_claim_reuses_the_durable_batch_and_retries_a_confirmed_failure(self):
         origin = "https://example.ts.net:5193"
         self.configure_sender(origin)
@@ -376,7 +438,7 @@ class OwnerSignalCase(ReaderCase):
                 lines = report_lines(health, str)
                 self.assertIn("Signal to Tony: 1 may not have arrived", lines)
                 self.assertIn("  Signal didn't say whether it arrived, so it isn't sent again, in case it reaches Tony twice. "
-                              "If it isn't on Tony's phone, everything it said is on the board.", lines)
+                              "If it isn't on Tony's phone, check the board for the question or current Health.", lines)
                 self.assertFalse(any(line.startswith("  - Signal to Tony") for line in lines))
                 self.assertEqual(self.claim(guard, token)["status"], "idle")
 
