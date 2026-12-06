@@ -555,7 +555,7 @@ _TIME_CONTINUATION = re.compile(
 )
 
 
-def _authored_lines(body):
+def _authored_lines(body, *, keep_addresses=False):
     """Yield authored text, preserving paragraph boundaries around quotes and code."""
     fence = None
     for raw in body.splitlines():
@@ -570,21 +570,69 @@ def _authored_lines(body):
             close = re.search(re.escape(opener[0]) + r"{%d,}" % len(opener), remainder)
             if close is None or remainder[close.end():].strip():
                 fence = opener
-        yield "" if marker or line.startswith(">") else line
+        yield "" if marker or line.startswith(">") else raw.strip() if keep_addresses else line
 
 
 _DECISION_WORDS = re.compile(
-    r"\b(?:is yours|your call|you decide|up to you|which (?:one )?do you want)\b", re.IGNORECASE
+    r"\b(?:(?:is|are) yours|yours to choose|your call|you decide|up to you|which (?:one )?do you want)\b",
+    re.IGNORECASE,
 )
-_INLINE_CODE = re.compile(r"(?<!`)`+[^`]+`+")
+_ADDRESS_PREFIX = re.compile(r"^(?:@(?:\[[\w.-]+\]|[\w.-]+)[,:]?(?:\s+|$))+")
+_ADDRESS_NAME = re.compile(r"@(?:\[([\w.-]+)\]|([\w.-]+))")
+_BACKTICKS = re.compile(r"`+")
+_LABEL_QUOTES = re.compile(
+    r"""(?<!\\)"(?:\\.|[^"\\])*"|“[^“”]*”|(?<![\w\\])'(?:\\.|[^'\\]|(?<=\w)'(?=\w))*'(?!\w)"""
+    r"|‘(?:[^‘’]|(?<=\w)’(?=\w))*’(?!\w)|«[^«»]*»"
+)
+_INLINE_EMPHASIS = (
+    re.compile(r"(?<![\\*])(\*{1,3})(?![\s*])([^*]*?[^\s\\*])\1(?!\*)"),
+    re.compile(r"(?<![\w\\_])(_{1,3})(?![\s_])([^_]*?[^\s\\_])\1(?![\w_])"),
+)
+_DECISION_STATEMENT_END = re.compile(r"(?:!|(?<!\b[A-Za-z])\.)[*_)\]}]*(?=\s|$)")
 _OPTION_HEADER = re.compile(r"(?:options?|choices?|alternatives?)(?:\s+for\s+.+)?", re.IGNORECASE)
 _TABLE_RULE = re.compile(r":?-{3,}:?")
 
 
-def decision_in_tell(body):
-    """Recognize authored choices without treating code, quotes or status tables as decisions."""
-    lines = [_INLINE_CODE.sub("", line).replace("**", "").replace("__", "")
-             for line in _authored_lines(body)]
+def _mask_code_spans(text):
+    """Hide paired backtick spans without changing character positions."""
+    next_end, paired = {}, {}
+    for run in reversed(list(_BACKTICKS.finditer(text))):
+        width = len(run[0])
+        if width in next_end:
+            paired[run.start()] = next_end[width]
+        next_end[width] = run.end()
+    parts, end = [], 0
+    for start, stop in reversed(paired.items()):
+        if start < end:
+            continue
+        before = start - 1
+        while before >= 0 and text[before] == "\\":
+            before -= 1
+        if (start - before - 1) % 2:
+            continue
+        parts.extend((text[end:start], "\0" * (stop - start)))
+        end = stop
+    parts.append(text[end:])
+    return "".join(parts)
+
+
+def decision_in_tell(body, people=()):
+    """Recognize authored choices, scoped to the supplied people when explicitly addressed."""
+    authored = "\n".join(_authored_lines(body, keep_addresses=True))
+    prose = "\n\n".join(_mask_code_spans(paragraph) for paragraph in authored.split("\n\n"))
+    people = set(people)
+    lines, relevant = [], True
+    for line in prose.splitlines():
+        address = _ADDRESS_PREFIX.match(line)
+        if address:
+            names = {bracketed or bare for bracketed, bare in _ADDRESS_NAME.findall(address[0])}
+            relevant = not people or bool(people & names)
+            lines.append("")
+            line = line[address.end():]
+        if relevant:
+            for emphasis in _INLINE_EMPHASIS:
+                line = emphasis.sub(r"\2", line)
+        lines.append(line if relevant else "")
     paragraphs = "\n".join(lines).split("\n\n")
     if any(_DECISION_WORDS.search(" ".join(paragraph.split())) for paragraph in paragraphs):
         return True
@@ -606,8 +654,10 @@ def _first_decision_question(body):
         elif lines:
             break
     question = " ".join(lines)
-    match = _ASK_QUESTION_END.search(question)
-    if match and len(question[:match.end()]) <= LINKED_WAIT_TEXT_CHARS:
+    prose = _LABEL_QUOTES.sub(lambda label: "\0" * len(label[0]), _mask_code_spans(question))
+    match = _ASK_QUESTION_END.search(prose)
+    if (match and match.end() <= LINKED_WAIT_TEXT_CHARS
+            and not _DECISION_STATEMENT_END.search(prose, 0, match.start())):
         return question[:match.end()]
     return None
 
@@ -1854,11 +1904,12 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             args["no_decision"] = options.no_decision
         # Saved requests keep their original payload and are checked by command().
         if (options.tells is not None and options.no_decision is None and decision_in_tell(args["body"])
-                and not (operation and (self.outbox() / (operation + ".request.json")).exists())
-                and self.human_addressees(addressees)):
-            self.refuse("CONFIRM_TELL_INTENT", "Is this a decision for the recipient? Use --decide with the question first, "
-                        "--option choices or --go-ahead, and --default. For an informational Tell, confirm with "
-                        "--no-decision REASON. Nothing was sent.")
+                and not (operation and (self.outbox() / (operation + ".request.json")).exists())):
+            people = self.human_addressees(addressees)
+            if people and decision_in_tell(args["body"], people):
+                self.refuse("CONFIRM_TELL_INTENT", "Is this a decision for the recipient? Use --decide with the question first, "
+                            "--option choices or --go-ahead, and --default. For an informational Tell, confirm with "
+                            "--no-decision REASON. Nothing was sent.")
         if options.ask_wait is not None:
             try:
                 args["ask_wait"] = json.loads(options.ask_wait)

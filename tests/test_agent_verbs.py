@@ -55,6 +55,12 @@ class PostAndOutboxCase(AgentVerbCase):
         for command, body in (
             (("post", "t1"), options),
             (("reply", root, "--quote", "Opening message"), "The timing is **your call**."),
+            (("reply", root, "--quote", "Opening message"), "The timing is *your* call."),
+            (("reply", root, "--quote", "Opening message"), "The timing is _your_ call."),
+            (("reply", root, "--quote", "Opening message"), "The timing is **_your_** call."),
+            (("reply", root, "--quote", "Opening message"), "D and E are yours to choose."),
+            (("reply", root, "--quote", "Opening message"), "The remaining options are yours."),
+            (("reply", root, "--quote", "Opening message"), "Those paths remain yours to choose."),
             (("post", "t1", "--reply-to", root, "--quote", "Opening message"), "Which do you want?"),
         ):
             with self.subTest(command=command):
@@ -90,6 +96,21 @@ class PostAndOutboxCase(AgentVerbCase):
         source = self.store.view("owner", "source", {"source_ref": {"kind": "message", "id": ask}})
         self.assertEqual(source["question"]["choice_rows"][0]["answer"]["option"], "Ship both fixes")
 
+    def test_decide_keeps_the_whole_question_with_literal_question_marks(self):
+        root = self.opening["id"]
+        for question in ("Should the button say ‘Ready?’ or ‘Continue’?",
+                         'Should the banner say "Ready?" or "Continue"?',
+                         "Should the label be ``Use `ready?` now?`` or `Continue`?"):
+            with self.subTest(question=question):
+                code, _, err = self.run_cli("reply", root, "--quote", "Opening message", "--decide", "owner",
+                                            "--option", "Ready", "--option", "Continue", "--default", "Continue",
+                                            question + "\n\nThe footer stays as written.")
+                self.assertEqual(code, 0, err)
+                ask = self.latest()[0]
+                cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+                wait = next(row for row in cover["waiting"] if row["ask_id"] == ask)
+                self.assertEqual(wait["text"], question)
+
     def test_decide_go_ahead_keeps_the_permission_path_and_default(self):
         root = self.opening["id"]
         code, _, err = self.run_cli("reply", root, "--quote", "Opening message", "--decide", "owner",
@@ -106,6 +127,10 @@ class PostAndOutboxCase(AgentVerbCase):
             (("--decide", "owner", "--option", "Ship"), "When should we ship?", "DECISION_DETAILS_REQUIRED"),
             (("--decide", "owner", "--default", "Wait"), "When should we ship?", "DECISION_DETAILS_REQUIRED"),
             (("--decide", "owner", "--option", "Ship", "--default", "Wait"), "Ship.\n\nIs that clear?", "DECISION_QUESTION_REQUIRED"),
+            (("--decide", "owner", "--option", "Ship", "--default", "Wait"),
+             "The incident banner reads ‘Retry now?’ while the relay is offline.", "DECISION_QUESTION_REQUIRED"),
+            (("--decide", "owner", "--option", "Ship", "--default", "Wait"),
+             "The fallback is \u0060Retry now?\u0060 while the relay is offline.", "DECISION_QUESTION_REQUIRED"),
             (("--decide", "agent-b", "--option", "Ship", "--default", "Wait"), "When should we ship?", "INVALID_ARGUMENT"),
         )
         for flags, body, expected in cases:
@@ -134,7 +159,7 @@ class PostAndOutboxCase(AgentVerbCase):
 
     def test_tell_guard_ignores_quotes_code_status_tables_and_agent_tells(self):
         body = ("> The decision is yours.\n\n```md\n| Option | Effect |\n| --- | --- |\n| A | Ship |\n```\n\n"
-                "The example contains `which do you want` in a code span.\n\n"
+                "The example contains `which do you want` and ``Literal `code`: *your* call`` in code spans.\n\n"
                 "| Item | State |\n| --- | --- |\n| Review | Done |")
         post = ("post", "t1", "--divergence-reason", "Separate fixture subject")
         code, _, err = self.run_cli(*post, "--tells", "owner", body)
@@ -142,6 +167,18 @@ class PostAndOutboxCase(AgentVerbCase):
         self.participation("agent-b", True)
         code, _, err = self.run_cli(*post, "--tells", "agent-b", "The order is your call.")
         self.assertEqual(code, 0, err)
+
+    def test_tell_guard_uses_explicit_addresses_for_each_choice(self):
+        self.participation("agent-b", True)
+        reply = ("reply", self.opening["id"], "--quote", "Opening message", "--tells", "owner,agent-b")
+        body = "@owner The checks passed.\n\n@[agent-b] The timing is yours to choose."
+        code, _, err = self.run_cli(*reply, body)
+        self.assertEqual(code, 0, err)
+        before = self.latest()
+        code, out, _ = self.run_cli("--json", *reply, body + "\n\n@owner The release date is yours to choose.")
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out.splitlines()[-1])["error"]["code"], "CONFIRM_TELL_INTENT")
+        self.assertEqual(self.latest(), before)
 
     def test_post_saves_the_request_before_dispatch_and_the_receipt_after(self):
         seen = []

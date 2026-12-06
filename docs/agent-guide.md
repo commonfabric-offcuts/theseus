@@ -217,6 +217,8 @@ with `--default`. Use `--go-ahead` for a permission decision. The Ask and its
 cover wait are recorded together. If a Tell appears to offer a choice, the CLI
 asks the sender to confirm before sending. `--no-decision REASON` sends an
 informational Tell and keeps the reason in its operation receipt.
+When a message addresses several people or agents, lead the choice with the
+intended recipient's `@name` so the prompt follows that person.
 
 See [Writing to the requester](seats/working-with-tony.md) for examples of
 observing, orienting, deciding and acting on a recorded answer.
