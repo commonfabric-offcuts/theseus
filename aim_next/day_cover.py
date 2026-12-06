@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from .contract import Refusal, _identifier, _json
+from .contract import Refusal, _json
 from .cover_echo import write_cover_steps
 from .cover_values import STANDS_CHARS, has_cover_words, stored_value
 from .health import HEALTH_ACTOR, MINUTE_MS, RELEASE_GAP_MS
@@ -62,12 +62,9 @@ class DayCover:
 
     def _day_cover_pipeline(self, db, actor, workspace_id, *, steer=False):
         workspace = (self._steerer if steer else self._workspace)(db, actor, workspace_id)
-        self._require_day_cover_pipeline(db, workspace_id)
-        return workspace
-
-    def _require_day_cover_pipeline(self, db, workspace_id):
         if not self._pipeline_on(db, workspace_id)["ships_in_releases"] or self._closed(db, workspace_id):
             raise Refusal("FORBIDDEN", "The day cover belongs to an open release pipeline")
+        return workspace
 
     def _day_cover_root(self, db, actor, root_id, workspace):
         message, topic = self._acted_message(db, actor, {"message_id": root_id})
@@ -104,7 +101,8 @@ class DayCover:
                 pass
             else:
                 root_id = message["id"]
-        result = {"workspace_id": workspace_id, "message_id": root_id, "revision": selection["revision"]}
+        result = {"instance_id": self.instance_id, "workspace_id": workspace_id,
+                  "message_id": root_id, "revision": selection["revision"]}
         if self._steers(workspace, actor):
             release = self._day_cover_latest_release(db) if message else None
             due = (release is not None and release["source"] == "deploy"
@@ -125,7 +123,6 @@ class DayCover:
         revision = previous["revision"] + 1
         selection = {"revision": revision}
         if root_id is not None:
-            _identifier(root_id, "message_id")
             root = self._day_cover_root(db, actor, root_id, workspace)
             binding = {"message_id": root_id, "topic_id": root["topic_id"], "registered_by": actor}
             same_root = (previous.get("message_id"), previous.get("topic_id")) == (root_id, root["topic_id"])
@@ -168,12 +165,12 @@ class DayCover:
             try:
                 sections["how"] = write_cover_steps(sections.get("how", ""), *steps)
             except ValueError as error:
-                raise Refusal("INVALID_ARGUMENT", str(error)) from error
+                raise Refusal("DAY_COVER_BLOCKED", str(error)) from error
             if sum(map(len, sections.values())) > STANDS_CHARS:
-                raise Refusal("INVALID_ARGUMENT", "The forecast does not fit in the day cover sections")
+                raise Refusal("DAY_COVER_BLOCKED", "The forecast does not fit in the day cover sections")
             value["sections"] = sections
         if len(value["stands"] or "") > STANDS_CHARS:
-            raise Refusal("INVALID_ARGUMENT", "The release status does not fit on the day cover")
+            raise Refusal("DAY_COVER_BLOCKED", "The release status does not fit on the day cover")
         if not has_cover_words(before) and not before.get("birth", {}).get("nature"):
             value["birth"] = dict(before.get("birth", {}), nature="Tracking")
         if value != before:
@@ -181,7 +178,6 @@ class DayCover:
                 raise Refusal("FORBIDDEN", "The reserved Theseus author is unavailable")
             revision = self._act_revision(db, root, "cover", "") + 1
             self._record_cover(db, HEALTH_ACTOR, message, before, value, revision)
-        return value != before
 
     def _command_pipeline_day_cover_refresh(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
@@ -207,7 +203,8 @@ class DayCover:
         last_gap = selection.get("last_gap")
         # A delayed landing refresh still writes the forecast, while the runner's
         # later observation remains the release status of this deployment.
-        status = None if last_gap and last_gap[0] == release["number"] else f"Release {release['number']} is Live."
+        newer_status = last_gap and last_gap[0] == release["number"] and last_gap[2]
+        status = None if newer_status else f"Release {release['number']} is Live."
         self._write_day_cover(db, message, status,
                               (now_step or "No work is active", next_step or "No startable item in Next"))
         _save(db, workspace_id, dict(selection, last_refresh=release["number"]))
@@ -239,9 +236,10 @@ class DayCover:
             return
         now_step, next_step = self._day_cover_forecast(db, workspace, selection)
         status = f"{gap}. {now_step or (next_step and 'Next up · ' + next_step) or 'Waiting for startable work'}."
+        written = True
         try:
             self._write_day_cover(db, message, status)
         except Refusal:
-            # A full cover or unavailable system author must not hold the runner's lease.
-            return
-        _save(db, workspace_id, dict(selection, last_gap=[release["number"], now]))
+            # A blocked cover backs off on the same cadence without holding the runner's lease.
+            written = False
+        _save(db, workspace_id, dict(selection, last_gap=[release["number"], now, written]))

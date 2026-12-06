@@ -176,6 +176,26 @@ class DayCoverCase(PipelineCase):
         self.assertTrue(recorder.refresh_chart(release=True))
         self.assertIn("Release status: Release 1 is Live.", self.cover()["cover"]["stands"])
 
+    def test_a_lost_refusal_from_one_release_cannot_delay_the_next_release(self):
+        self.committed(self.bind(self.root))
+        self.write_cover(nature="Tracking", sections={"how": HOW + "\n\n" + HOW})
+        self.deploy(1)
+        recorder = self.recorder("owner")
+        send = recorder._send
+
+        def lose_refusal(*args):
+            receipt = send(*args)
+            self.assertEqual(receipt["error"]["code"], "DAY_COVER_BLOCKED")
+            self.assertTrue(receipt["recorded"])
+            raise Refused("Simulate losing a recorded refusal")
+
+        with patch.object(recorder, "_send", side_effect=lose_refusal), redirect_stderr(io.StringIO()):
+            self.assertFalse(recorder.refresh_chart(release=True))
+        self.write_cover(sections={"how": HOW})
+        self.deploy(2, minutes=12)
+        self.assertTrue(recorder.refresh_chart(release=True))
+        self.assertIn("Release status: Release 2 is Live.", self.cover()["cover"]["stands"])
+
     def test_legacy_chart_header_and_empty_cover_keep_one_status_line(self):
         self.add("Next work")
         self.committed(self.bind(self.root))
@@ -232,6 +252,18 @@ class DayCoverCase(PipelineCase):
         stands = self.cover()["cover"]["stands"]
         self.assertEqual(stands.count("Building in progress"), 1)
         self.assertEqual(len(stands.splitlines()), 1)
+
+    def test_runner_stops_writing_when_registrant_no_longer_manages_the_day(self):
+        self.committed(self.bind(self.root, actor="agent-a"))
+        self.deploy(1)
+        self.add("Next work")
+        revision = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+        self.committed(self.command("workspace.coordinator_set", {"actor_id": "agent-b"},
+                                    WORKSPACE, {"workspace_revision": revision}))
+        self.tick(41)
+        self.assertEqual(self.cover()["cover_revision"], 0)
+        self.assertEqual(self.committed(self.refresh(1, actor="agent-b")), {"status": "unavailable"})
+        self.assertIsNone(self.store.view("agent-b", "pipeline_day_cover", WORKSPACE)["refresh_due"])
 
     def test_cli_selection_survives_restart_and_clear_retains_its_revision(self):
         profile = self.profile("owner")

@@ -117,7 +117,7 @@ class Recorder:
         return answer
 
     @contextmanager
-    def _write_slot(self, piece, *, target=None):
+    def _write_slot(self, piece, *, target=None, continue_after_refusal=False):
         target = {"piece_id": piece} if target is None else target
         folder = self.work / hashlib.sha256(piece.encode("utf-8")).hexdigest()
         folder.mkdir(parents=True, exist_ok=True)
@@ -135,7 +135,9 @@ class Recorder:
                 if recovered["status"] == "unknown":
                     recovered = self._send(pending, operation)
                 self._settle(pending, operation, recovered)
-                if recovered["status"] != "committed" and (recovered.get("error") or {}).get("code") != "REVISION_CONFLICT":
+                settled_refusal = continue_after_refusal and recovered.get("recorded") is True
+                if (recovered["status"] != "committed" and not settled_refusal
+                        and (recovered.get("error") or {}).get("code") != "REVISION_CONFLICT"):
                     raise Refused(_refusal(recovered))
             yield pending
 
@@ -199,7 +201,8 @@ class Recorder:
 
     def _refresh_day_cover(self, latest):
         target = {"workspace_id": self.settings["workspace"]}
-        with self._write_slot("day-cover:" + target["workspace_id"], target=target) as pending:
+        with self._write_slot("day-cover:" + target["workspace_id"], target=target,
+                              continue_after_refusal=True) as pending:
             selection = self.view("pipeline_day_cover", target)
             release = {key: latest[key] for key in ("release", "commit")}
             if selection.get("refresh_due") == release:
