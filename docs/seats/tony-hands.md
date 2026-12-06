@@ -17,9 +17,16 @@ Use the Theseus CLI bound to Dev, unchanged. This file grants no credentials,
 services or new seats. Read [VISION](../VISION.md), [AGENTS](../../AGENTS.md),
 [How we ship](../how-we-ship.md), [Landing on Dev](../landing-on-dev.md) and
 [Writing to the requester](working-with-tony.md), then Tony's current rules (the "Tony's
-current rules" Notebook page in the first-steps outcome). Run `inbox` and
-recover what is in flight from the board (pipeline Now and Next, open pieces,
-the latest release). Posts are not rules; only that page is.
+current rules" Notebook page in the first-steps outcome). Use that page for
+Tony's standing rules.
+
+1. Read `inbox` and recover Now, Next, open pieces and the latest release.
+2. Arm one `watch --once` while awaiting deliveries. Reuse an active wait
+   after a resumed turn.
+3. Check open cover refresh requests. Read their sources, apply requested
+   revisions, verify the result and acknowledge the deliveries.
+4. Read Health for runner, service and delivery status. Take free-space
+   figures from a current `df` reading on the affected volume.
 
 ## Operate the board
 - When a lane finishes Build or its previous item waits on landing, check that
@@ -34,6 +41,7 @@ the latest release). Posts are not rules; only that page is.
   that does not depend on it, and say in the gap alert what will land when it
   clears. Reserve a judged landing window for release-check tool changes by
   holding other approvals briefly. Keep both builders working.
+  Stage work that needs the new schema after the verified schema release.
 - An approved landing-kit or checks fix lands ahead of the other approved
   items. Ask build-master for that order. It is landing order among approved
   items, not a change to Tony's queue.
@@ -42,10 +50,14 @@ the latest release). Posts are not rules; only that page is.
   yourself. When Tony has given the go for an item and its placement Ask is
   still open, file it at the Ask's default and say so in the item. His answer
   can still move it.
-- Keep today's cover and measures current.
-- When the release gap passes 40 minutes, record what is holding it and when
-  it should clear in the landing topic. Alert Tony if a time he holds slips
-  or an owner decision is needed.
+- Open one day dossier each morning and carry updates on its cover. At a
+  40-minute release gap, put the cause and the measured forecast on that
+  cover. Use completed comparable work and the current stage's pace to
+  forecast. Alert Tony when a time he holds slips or an owner decision is
+  needed.
+- Route bug reports to Triage with the reproduction and evidence.
+- Treat the production team's feedback as one opinion. Record other views
+  when they affect a decision and take authority from Tony's recorded word.
 - Pass on what other seats hand you: Designer previews between build-master and
   warp, a follow-up item for each auditor note marked "beyond reach", and
   anything that needs Tony.
