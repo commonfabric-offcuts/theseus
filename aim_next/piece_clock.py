@@ -333,14 +333,50 @@ class PieceClock:
         event = self._clock_event(db, actor, piece, workspace, state, envelope["args"], envelope["operation_id"])
         return {"piece_id": piece["id"], "clock_revision": state["revision"], "event": event, "record": state}, []
 
+    def _advance_for_lane(self, db, actor, workspace, args, clock):
+        numbers = args.get("numbers")
+        if (not isinstance(numbers, list) or len(numbers) != 1 or type(numbers[0]) is not int
+                or numbers[0] < 1 or args.get("stage_id") != "build" or args.get("from_release")):
+            raise Refusal("INVALID_ARGUMENT", "Taking the next independent item starts one item in Build")
+        lane = _identifier(clock["lane"], "lane")
+        self._workspace(db, lane, workspace["id"])
+        for row in db.execute(
+                "SELECT p.id FROM pipeline_stage_entries e JOIN pipeline_pieces p ON p.id=e.piece_id "
+                "WHERE e.workspace_id=? AND e.stage_id='build' AND e.left_ms IS NULL AND p.kind='piece'",
+                (workspace["id"],)):
+            if self._clock_state(db, row["id"])["lane"] == lane:
+                raise Refusal("LANE_BUSY", f"{lane} is already bound to Build piece {row['id']}")
+        pipeline = self._pipeline_on(db, workspace["id"])
+        releases = self._shipped_numbers(db) if pipeline["ships_in_releases"] else {}
+        item, skipped = self._next_startable(db, pipeline, releases)
+        if item is None:
+            raise Refusal("NO_STARTABLE_ITEM", "No item in Next can start yet")
+        number = item["number"]
+        if number != numbers[0]:
+            raise Refusal("NEXT_ITEM_REQUIRED", f"Take item {number} ({item['title']}), the first independent item in Next")
+        advance = {"lane": lane, "passed": skipped}
+        self._command_pipeline_item_move(db, actor, {
+            "target": {"workspace_id": workspace["id"], "number": number},
+            "args": {"section": "now"},
+            "expected": {},
+        }, lane_advance=advance, releases=releases)
+        return advance
+
     def _command_pipeline_piece_start(self, db, actor, envelope):
-        clock = envelope["args"].get("clock")
+        args = envelope["args"]
+        clock = args.get("clock")
+        take_next = args.get("take_next", False)
+        if type(take_next) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "take_next is true or false")
+        reduced = dict(envelope, args={k: v for k, v in args.items() if k not in ("clock", "take_next")})
         if clock is None:
-            return super()._command_pipeline_piece_start(db, actor, envelope)
+            if take_next:
+                raise Refusal("INVALID_ARGUMENT", "Taking the next independent item requires a lane binding")
+            return super()._command_pipeline_piece_start(db, actor, reduced)
         workspace = self._steerer(db, actor, envelope["target"].get("workspace_id"))
         if not isinstance(clock, dict) or set(clock) != {"lane", "work_class", "source", "forecasts"} or not isinstance(clock["forecasts"], list) or len(clock["forecasts"]) > 8:
             raise Refusal("INVALID_ARGUMENT", "An initial clock names lane, class, assignment source and at most8 forecasts")
-        reduced = dict(envelope, args={k: v for k, v in envelope["args"].items() if k != "clock"})
+        advance = self._advance_for_lane(db, actor, workspace, args, clock) if take_next else None
         result, affected = super()._command_pipeline_piece_start(db, actor, reduced)
         piece, _ = self._piece(db, actor, result["piece_id"])
         state = empty(piece["id"])
@@ -351,6 +387,8 @@ class PieceClock:
             if not isinstance(forecast, dict) or forecast.get("kind") != "forecast":
                 raise Refusal("INVALID_ARGUMENT", "Initial forecasts are typed forecast events")
             self._clock_event(db, actor, piece, workspace, state, forecast, envelope["operation_id"], at_build=True)
+        if advance is not None:
+            result["lane_advance"] = advance
         return dict(result, clock_revision=state["revision"], clock=state), affected
 
     def _clock_summary(self, db, actor, piece, state, now):

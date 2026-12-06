@@ -52,6 +52,7 @@ def register(verb):
     edit.add_argument("--title")
     edit.add_argument("--size", choices=("small", "medium", "large", "none"))
     edit.add_argument("--group")
+    edit.add_argument("--needs", type=_numbers)
     edit.add_argument("--work-kind", choices=("code", "hands-on"))
     edit.add_argument("--words", dest="file")
     on = verb("pipeline-on")
@@ -71,6 +72,7 @@ def register(verb):
     add.add_argument("--section", default="candidates")
     add.add_argument("--work-kind", choices=("code", "hands-on"))
     add.add_argument("--group", default="")
+    add.add_argument("--needs", type=_numbers)
     add.add_argument("--from", dest="sources")
     add.add_argument("--note")
     add.add_argument("--raised-by")
@@ -102,6 +104,7 @@ def register(verb):
     piece.add_argument("--ask")
     piece.add_argument("--from-release", action="store_true")
     piece.add_argument("--clock", dest="clock_file")
+    piece.add_argument("--take-next", action="store_true")
     freeze = verb("freeze")
     freeze.add_argument("piece")
     freeze.add_argument("--repo", required=True)
@@ -219,12 +222,14 @@ class PipelineVerbs:
             args["size"] = None if options.size == "none" else options.size
         if options.group is not None:
             args["candidate_group"] = options.group
+        if options.needs is not None:
+            args["needs"] = options.needs
         if options.file is not None:
             args["description"] = self.page_words()
         if options.work_kind is not None:
             args["hands_on"] = options.work_kind == "hands-on"
         if not args:
-            self.refuse("INVALID_ARGUMENT", "Give --title, --size, --group, --work-kind or --words to edit this item")
+            self.refuse("INVALID_ARGUMENT", "Give --title, --size, --group, --needs, --work-kind or --words to edit this item")
         target = {"workspace_id": options.outcome, "number": options.number}
         item = self.view("pipeline_item", target)["item"]
         self.command("pipeline.item_edit", target, args, {"item_revision": item["version"]})
@@ -255,6 +260,11 @@ class PipelineVerbs:
                     if payload.get("go_ahead") else "")
             self.out.plain("     event %d: %s by %s %s%s%s" % (event["seq"], what, event["by"], _at(event["ms"]), word,
                                                           ": " + aside["note"] if aside else ""))
+            advance = payload.get("lane_advance")
+            if advance:
+                for passed in advance["passed"]:
+                    self.out.plain("       Passed item %d while it waits for %s." %
+                                   (passed["number"], _and(passed["unfinished_needs"])))
 
     def do_pipeline_on(self):
         options = self.options
@@ -300,6 +310,8 @@ class PipelineVerbs:
         args = {"title": options.title, "description": self.text(), "section": options.section, "sources": self._sources()}
         if options.size:
             args["size"] = options.size
+        if options.needs is not None:
+            args["needs"] = options.needs
         if options.work_kind is not None:
             args["hands_on"] = options.work_kind == "hands-on"
         if options.section == "candidates":
@@ -355,6 +367,8 @@ class PipelineVerbs:
             args["ask_message_id"] = options.ask
         if options.from_release:
             args["from_release"] = True
+        if options.take_next:
+            args["take_next"] = True
         if options.clock_file:
             try:
                 args["clock"] = json.loads(self.read_file(options.clock_file, 65536))

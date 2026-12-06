@@ -453,6 +453,16 @@ of the owner's placement in `owner_placement_event`. Other moves of an
 owner-placed item still require the owner's go-ahead, including skipping
 ahead in Next, choosing a relative position, or undoing a move.
 
+To start the first independent item on a free lane, use
+`piece OUTCOME ITEM --topic TOPIC --stage build --take-next --clock FILE`.
+The owner or coordinator names the item and its lane. Core checks that the
+lane has no piece in Build and finds the first item in Next with all recorded
+prerequisites finished. A refusal to take a later item names the one that
+can start. The move into Now and the new Build binding commit together.
+The move event's `lane_advance` records the lane and each earlier item's
+unfinished prerequisites. The earlier items retain their places in Next,
+and landing uses its existing ordering rules.
+
 A move can name the message it is made on as `because_message_id` (the CLI's
 `--because`): one the mover can read, and never an agent's whisper
 (`WHISPER_STAYS_PRIVATE`). A person's whisper counts as their word: the owner
