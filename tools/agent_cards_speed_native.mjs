@@ -19,7 +19,13 @@ function plan(quick) {
 }
 
 async function at(start, offset, signal) {
-  await sleep(Math.max(0, start + offset - performance.now()), undefined, { signal });
+  signal.throwIfAborted();
+  const deadline = start + offset;
+  let remaining = deadline - performance.now();
+  while (remaining > 0) {
+    await sleep(Math.ceil(remaining), undefined, { signal });
+    remaining = deadline - performance.now();
+  }
 }
 
 async function traffic(control, phases, postCount, start, signal) {
