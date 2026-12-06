@@ -99,12 +99,14 @@ def comparison_passed(reading, now_ms):
                 and all(comparison[key] == reading.get(key) for key in ("carry_commit", "base_commit")))
 
 
-def offer_state(store, db, workspace, piece, freeze, reading, members, stage, cache):
+def offer_state(store, db, workspace, piece, freeze, reading, members, stage, cache, *, comparison_at_ms=None):
     if (not freeze or freeze["judged"] or not reading or len(members) not in (1, 2) or not stage
             or reading["path"] != "ordinary" or reading["needs_checking_again"]):
         return None
     observation = reading["observation"]
-    if observation["approval"] is None or not comparison_passed(reading, _now_ms()):
+    if comparison_at_ms is None:
+        comparison_at_ms = _now_ms()
+    if observation["approval"] is None or not comparison_passed(reading, comparison_at_ms):
         return None
     if "offers_enabled" not in cache:
         cache["offers_enabled"] = db.execute("SELECT 1 FROM pipelines WHERE workspace_id=? AND enabled=1 AND ships_in_releases=1",
@@ -198,7 +200,7 @@ def group_offer(store, db, workspace, record, sources, cache, *, admitted=False,
             "topic_id": sent["topic_id"] if sent else None, "plan_revision": record["revision"]}
 
 
-def read_group_sources(store, db, workspace, snapshots, cache, *, transferred=False):
+def read_group_sources(store, db, workspace, snapshots, cache, *, admitted_at_ms, transferred=False):
     from .piece_landing_path import _reading, _shown
 
     sources = {}
@@ -225,7 +227,9 @@ def read_group_sources(store, db, workspace, snapshots, cache, *, transferred=Fa
             continue
         freeze = store._piece_freeze(db, piece_id)
         reading = _shown(_reading(db, piece_id), observation)
-        offer = offer_state(store, db, workspace, piece, freeze, reading, members, entry, cache)
+        # Only expiry uses the old clock. Approval, holds and the comparison itself are current reads.
+        offer = offer_state(store, db, workspace, piece, freeze, reading, members, entry, cache,
+                            comparison_at_ms=admitted_at_ms)
         current = source_snapshot(piece, members, freeze, reading, entry, offer)
         if current is not None:
             sources[piece_id] = current
@@ -236,9 +240,11 @@ def combined_group_offer(store, db, workspace, release, members, transfer, cache
     if members != transfer["items"] or release["commit_sha"] != transfer["merge_commit"]:
         return None
     record = read_plan(db, workspace["id"])
-    if record["revision"] != transfer["plan_revision"]:
+    gate = current_merge_gate(record, landing_live_base(db, cache))
+    if record["revision"] != transfer["plan_revision"] or not gate:
         return None
-    sources = read_group_sources(store, db, workspace, transfer["sources"], cache, transferred=True)
+    sources = read_group_sources(store, db, workspace, transfer["sources"], cache,
+                                 admitted_at_ms=gate["at_ms"], transferred=True)
     if store._held(db, workspace["id"], "release", store._next_release(db)):
         return {"status": "held", "reason": "a holding Ask"}
     offer = group_offer(store, db, workspace, record, sources, cache, admitted=True)

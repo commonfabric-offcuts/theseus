@@ -683,8 +683,10 @@ Combine transfers the admitted offer and both approved pieces when
 `ordinary_group` gives the plan revision, offer message, and verified
 merge with the chosen base and candidate as parents. An admitted merge
 keeps its cutoff decision through Checks and restart. Core still revalidates
-the source entries, freezes, Audit verdicts, predecessor, and comparison
-evidence.
+the source entries, freezes, Audit verdicts, predecessor, and exact comparison
+evidence. It checks an admitted comparison's expiry against the admission
+time. A fresh merge attempt still requires comparisons current at that
+attempt.
 
 A source is `{message_id}`, `{message_seq}` (a message by its number,
 as people say it), `{memory_item_id}` or `{note}`; never an agent's whisper

@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from aim_next.store import Store
 from test_pipeline_steering import PipelineCase
-from tools.landing.decisions import ordinary_offer_refusal, ordinary_pair_transfer_refusal
+from tools.landing.decisions import ordinary_group_transfer_refusal, ordinary_offer_refusal, ordinary_pair_transfer_refusal
 
 
 class LandingPathCase(PipelineCase):
@@ -332,7 +332,7 @@ class LandingPathCase(PipelineCase):
     def release_plan_options(self, actor="owner", store=None):
         return (store or self.store).view(actor, "pipeline", {"workspace_id": "w1"})["facts"]["release_options"]
 
-    def group_plan(self):
+    def group_plan(self, *, cutoff_at_companion_expiry=False):
         self.offer_fixture()
         self.committed(self.record(carry_commit="b" * 40))
         self.committed(self.compare(self.shown()))
@@ -348,16 +348,21 @@ class LandingPathCase(PipelineCase):
         self.approve(head="c" * 40)
         self.committed(self.record(carry_commit="c" * 40, candidate_commit="c" * 40))
         self.committed(self.compare(self.item(companion)["piece"]["landing_path"]))
+        companion_comparison = self.item(companion)["piece"]["landing_path"]["node_comparison"]
         verdict = self.post(f"(codex) ship item {companion}, round 1 at {'c' * 40}",
                             actor="agent-b", topic="companion")
         self.committed(self.offer(verdict, carry_commit="c" * 40))
         self.piece, self.number = first, primary
+        if cutoff_at_companion_expiry:
+            with patch("aim_next.piece_landing_path._now_ms", return_value=companion_comparison["at_ms"] + 1):
+                self.committed(self.compare(self.shown()))
         comparison = self.shown()["node_comparison"]
         sources = [self.store.view("owner", "pipeline_landing_path", {"piece_id": piece_id})["release_group_source"]
                    for piece_id in (first, second)]
+        fallback = companion_comparison["expires_ms"] if cutoff_at_companion_expiry else comparison["at_ms"] + 600000
         return {"piece_ids": [first, second], "sources": sources,
                 "base_commit": "a" * 40, "candidate_commit": "d" * 40,
-                "comparison_sha256": "f" * 64, "fallback_at_ms": comparison["at_ms"] + 600000}
+                "comparison_sha256": "f" * 64, "fallback_at_ms": fallback}
 
     def test_release_plan_saves_the_choice_and_keeps_the_ready_fix_on_expiry(self):
         candidate = self.group_plan()
@@ -414,7 +419,17 @@ class LandingPathCase(PipelineCase):
         self.assertIsNone(moved["single"])
 
     def test_combine_transfers_the_chosen_group_and_rechecks_both_sources_after_reopen(self):
-        candidate = self.group_plan()
+        self.check_group_recovery_at_comparison_expiry()
+
+    def test_verified_merge_can_transfer_after_the_companion_comparison_expires(self):
+        self.check_group_recovery_at_comparison_expiry(transfer_after_expiry=True)
+
+    def check_group_recovery_at_comparison_expiry(self, *, transfer_after_expiry=False):
+        candidate = self.group_plan(cutoff_at_companion_expiry=True)
+        cutoff = candidate["fallback_at_ms"]
+        first, companion = candidate["sources"]
+        self.assertEqual(companion["comparison_expires_ms"], cutoff)
+        self.assertGreater(first["comparison_expires_ms"], cutoff)
         self.committed(self.command("pipeline.release_group_record", candidate, {"workspace_id": "w1"},
                                     {"release_plan_revision": 0}))
         selected = self.release_plan_options()["group"]["token"]
@@ -443,13 +458,18 @@ class LandingPathCase(PipelineCase):
         self.rejected(self.command("pipeline.release_group_merge_gate", gate_args, target, expected), "RELEASE_PLAN_STALE")
         self.committed(self.command("pipeline.release_group_merge_gate", gate_args, target, expected, actor="agent-a"))
         self.assertEqual(self.release_plan_options()["selected"]["status"], "merge_admitted")
-        with patch("aim_next.pipeline._now_ms", return_value=candidate["fallback_at_ms"]):
-            recovered = self.release_plan_options(store=Store(self.path, "test-instance", expected_binding=self.binding))
-            self.assertEqual(recovered["selected"]["status"], "merge_admitted")
-            self.assertEqual(recovered["selected_offer"]["message_id"], offer["message_id"])
-            self.assertIsNone(recovered["single"])
-            self.rejected(self.command("pipeline.release_group_merge_gate", gate_args, target, expected, actor="agent-a"),
-                          "RELEASE_PLAN_STALE")
+        if transfer_after_expiry:
+            with patch("aim_next.pipeline._now_ms", return_value=cutoff), patch(
+                "aim_next.ordinary_landing._now_ms", return_value=cutoff
+            ):
+                recovered = self.release_plan_options(store=Store(self.path, "test-instance", expected_binding=self.binding))
+                self.assertEqual(recovered["selected"]["status"], "merge_admitted")
+                self.assertEqual(recovered["selected_offer"]["message_id"], offer["message_id"])
+                self.assertIsNone(recovered["single"])
+                self.rejected(self.command("pipeline.release_group_merge_gate", gate_args, target, expected, actor="agent-a"),
+                              "RELEASE_PLAN_STALE")
+                result = self.committed(self.command("pipeline.combine", args, target, actor="agent-a"))
+        else:
             result = self.committed(self.command("pipeline.combine", args, target, actor="agent-a"))
         fresh = Store(self.path, "test-instance", expected_binding=self.binding)
 
@@ -462,10 +482,20 @@ class LandingPathCase(PipelineCase):
         self.assertEqual(reopened["landing_offer"]["merge_commit"], merge)
         self.assertEqual(reopened["landing_offer"]["source_piece_ids"], candidate["piece_ids"])
         self.assertEqual(reopened["landing_offer"]["message_id"], offer["message_id"])
-        self.committed(self.command("pipeline.stage_enter", {"stage_id": "checks", "left_outcome": "approved"},
-                                    {"piece_id": result["piece_id"]}, actor="agent-a"))
-        with patch("aim_next.ordinary_landing._now_ms", return_value=candidate["fallback_at_ms"]):
-            self.assertEqual(release()["landing_offer"]["message_id"], offer["message_id"])
+        with patch("aim_next.pipeline._now_ms", return_value=cutoff), patch(
+            "aim_next.ordinary_landing._now_ms", return_value=cutoff
+        ):
+            self.committed(self.command("pipeline.stage_enter", {"stage_id": "checks", "left_outcome": "approved"},
+                                        {"piece_id": result["piece_id"]}, actor="agent-a"))
+            checked = release()
+            self.assertIn("landing_offer", checked)
+            self.assertEqual(checked["landing_offer"]["message_id"], offer["message_id"])
+            restarted = Store(self.path, "test-instance", expected_binding=self.binding)
+            observed = restarted.view("agent-a", "pipeline_item", dict(target, number=items[0]))["item"]
+            spec = {"release": 252, "items": items, "topic": "group-release", "source_piece_ids": candidate["piece_ids"],
+                    "base": candidate["base_commit"], "source": candidate["candidate_commit"]}
+            expected_offer = {"message_id": offer["message_id"], "plan_revision": 2}
+            self.assertIsNone(ordinary_group_transfer_refusal(observed, spec, merge, expected_offer))
             self.post(f"(codex) hold item {items[1]}, round 1 at {'c' * 40}", actor="agent-b", topic="companion")
             self.assertNotIn("landing_offer", release())
         record = {"release": 252, "commit": merge, "items": items, "source": "backfill",
@@ -476,7 +506,7 @@ class LandingPathCase(PipelineCase):
         self.assertEqual(self.sql("SELECT count(*) FROM releases WHERE number=252"), [(1,)])
 
     def test_expired_unmerged_group_releases_the_single_fallback_after_recovery(self):
-        group = self.group_plan()
+        group = self.group_plan(cutoff_at_companion_expiry=True)
         target = {"workspace_id": "w1"}
         self.committed(self.command("pipeline.release_group_record", group, target, {"release_plan_revision": 0}))
         options = self.release_plan_options()
@@ -493,7 +523,9 @@ class LandingPathCase(PipelineCase):
                                            actor="agent-a"))["merge_gate"]
         self.assertTrue(self.item(self.number)["release_merge_pending"])
         self.rejected(self.command("pipeline.release_plan_choose", single, target, expected), "RELEASE_OPEN")
-        with patch("aim_next.pipeline._now_ms", return_value=group["fallback_at_ms"]):
+        with patch("aim_next.pipeline._now_ms", return_value=group["fallback_at_ms"]), patch(
+            "aim_next.ordinary_landing._now_ms", return_value=group["fallback_at_ms"]
+        ):
             self.rejected(self.command("pipeline.release_group_merge_gate", admit, target, expected, actor="agent-a"),
                           "RELEASE_PLAN_STALE")
             clear = {"action": "clear", "message_id": offer, "at_ms": gate["at_ms"]}

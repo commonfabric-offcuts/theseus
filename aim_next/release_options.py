@@ -25,10 +25,12 @@ def source_snapshot(piece, members, freeze, reading, entry, offer):
     """The parts of a ready ordinary offer a plan will have to prove again."""
     if not offer or offer["status"] != "ready" or len(members) != 1:
         return None
+    comparison = reading["node_comparison"]
     return {"piece_id": piece["id"], "number": members[0], "entry": entry["seq"],
             "observation": reading["observation"], "frozen_head": freeze["head_commit"],
             "carry": offer["head"], "base": offer["base"], "audit": offer["audit"],
-            "comparison_expires_ms": reading["node_comparison"]["expires_ms"]}
+            "comparison_expires_ms": comparison["expires_ms"],
+            "node_comparison_sha256": hashlib.sha256(_json(comparison).encode()).hexdigest()}
 
 
 def current_merge_gate(record, live_base):

@@ -1372,16 +1372,20 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                 return None
         record = record if record is not None else read_plan(db, workspace["id"])
         sources = cache.get("release_plan_sources", {})
+        live_base = landing_live_base(db, cache)
+        gate = current_merge_gate(record, live_base)
+        if gate and not release_piece:
+            sources = read_group_sources(self, db, workspace, record["group"]["sources"], cache,
+                                         admitted_at_ms=gate["at_ms"])
         transfer = record.get("transfer")
         release = (db.execute("SELECT commit_sha,items FROM releases WHERE number=?", (transfer["release"],)).fetchone()
                    if transfer and (not release_piece or release_piece["id"] != transfer["piece_id"]) else None)
         shipped = bool(release and release["commit_sha"] == transfer["merge_commit"]
                        and _loads(release["items"], []) == record["selected"]["items"])
         options = release_options(work_pieces, release_piece, stage_rows, _now_ms(), record=record,
-                                  sources=sources, live_base=landing_live_base(db, cache), shipped=shipped)
+                                  sources=sources, live_base=live_base, shipped=shipped)
         if options and not release_piece and options["selected"]:
-            admitted = bool(current_merge_gate(record, landing_live_base(db, cache)))
-            offer = group_offer(self, db, workspace, record, sources, cache, admitted=admitted)
+            offer = group_offer(self, db, workspace, record, sources, cache, admitted=bool(gate))
             options["selected_offer"] = {key: value for key, value in offer.items() if key != "key"} if offer else None
         return options
 
@@ -1513,7 +1517,10 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                 or not group or choice["group"] != group or group["piece_ids"] != piece_ids):
             raise Refusal("RELEASE_PLAN_STALE", "The chosen group has changed")
         cache = {}
-        sources = read_group_sources(self, db, workspace, group["sources"], cache)
+        gate = current_merge_gate(record, landing_live_base(db, cache))
+        if not gate:
+            raise Refusal("RELEASE_PLAN_STALE", "The supplied merge has no current group admission")
+        sources = read_group_sources(self, db, workspace, group["sources"], cache, admitted_at_ms=gate["at_ms"])
         offer = group_offer(self, db, workspace, record, sources, cache, admitted=True)
         if (not offer or not offer["message_id"] or offer["recipient"] != actor
                 or receipt["offer_message_id"] != offer["message_id"]
