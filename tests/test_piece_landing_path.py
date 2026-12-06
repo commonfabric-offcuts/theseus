@@ -305,6 +305,29 @@ class LandingPathCase(PipelineCase):
         with patch("aim_next.pipeline._now_ms", return_value=expires):
             forecast("ordinary", "local_comparison")
 
+    def test_next_release_keeps_the_ready_fix_visible_with_an_unapproved_companion(self):
+        self.offer_fixture()
+        self.committed(self.record(carry_commit="b" * 40))
+        self.committed(self.compare(self.shown()))
+        self.committed(self.offer(self.verdict("ship")))
+        self.build_topic("companion")
+        companion = self.add("A possible companion", section="now", size="small")
+        self.committed(self.command("pipeline.piece_start",
+                                    {"numbers": [companion], "topic_id": "companion", "stage_id": "build"},
+                                    {"workspace_id": "w1"}))
+
+        def options():
+            return self.store.view("owner", "pipeline", {"workspace_id": "w1"})["facts"]["release_options"]
+
+        proposal = options()
+        self.assertEqual(proposal["single"]["items"], [{"number": self.number, "title": "Read the piece's landing path"}])
+        self.assertIsNone(proposal["single"]["blocker"])
+        self.assertEqual([item["number"] for item in proposal["group"]["items"]], [self.number, companion])
+        self.assertEqual(proposal["group"]["blocker"], "companion_approval")
+
+        self.verdict("hold")
+        self.assertIsNone(options())
+
     def test_forecast_reports_the_landing_slot_behind_an_active_release(self):
         self.offer_fixture()
         self.committed(self.record(carry_commit="b" * 40))

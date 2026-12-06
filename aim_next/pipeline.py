@@ -38,6 +38,7 @@ from .removal import value as removal_value
 from .piece_freeze import PieceFreezes
 from .piece_landing_path import PieceLandingPaths, UNCHECKED_FORECAST, forecast_wait
 from .ordinary_landing import combined_offer, landing_live_base, offer_state
+from .release_options import release_options
 from .judgment import SHA
 from .blocking import ASK_COLUMNS
 
@@ -1872,6 +1873,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                       "next_release": ({"release": release_piece["release_number"], "piece_id": release_piece["id"],
                                         "stage": release_piece["stage"], "items": release_piece["items"]} if release_piece else None),
                       "approved_waiting": approved,
+                      "release_options": release_options(work_pieces, release_piece, stage_rows, _now_ms())
+                      if pipeline["ships_in_releases"] else None,
                       "building": {"items": [number for piece in work_pieces for number in piece["items"]], "pieces": len(work_pieces)},
                       "done": db.execute("SELECT count(DISTINCT m.number) FROM pipeline_piece_members m JOIN pipeline_stage_entries e "
                                          "ON e.piece_id=m.piece_id AND e.left_outcome='done' WHERE m.workspace_id=?", (workspace["id"],)).fetchone()[0]},

@@ -14,7 +14,7 @@ import { workNote } from './topic-state.mjs';
 import { glyph as menuGlyph } from './glyphs.mjs';
 import {
   BUSY_WORDS, EMPTY_WORDS, SIZE_WORDS, checkPipeline, duration, eventRuns, factBoxes, gatheringWords, glyphWords, heldWords, historyLine, landingPathWords, listWords, missedWords,
-  pieceTopicWords, placedWords, raisedWords, sentenceName, sourceRuns, stageLine, typicalCell, typicalWords, waitingWords, waitsWords,
+  pieceTopicWords, placedWords, raisedWords, releaseOptionWords, sentenceName, sourceRuns, stageLine, typicalCell, typicalWords, waitingWords, waitsWords,
 } from './pipeline-words.mjs';
 
 export const pipelineHref = (workspace, item) => '?' + new URLSearchParams(item === undefined ? { pipeline: workspace } : { pipeline: workspace, item: String(item) });
@@ -234,6 +234,16 @@ export class PipelinePage {
           el('a', { href: pipelineHref(this.workspace, number), text: piece.titles?.[String(number)] ?? byNumber.get(number)?.title ?? '' }),
           ...(byNumber.get(number) ? this.origin(byNumber.get(number)) : [])))),
         this.stageBox(piece, pipeline, now, false))));
+    }
+    const options = releaseOptionWords(answer.facts?.release_options, now);
+    if (options.length) {
+      page.push(section('Next release', null, ...options.map(option => el('article', { class: 'pl-item' },
+        el('h3', { class: 'pl-title', text: option.heading }),
+        el('ul', { class: 'pl-meta pl-release-items' }, ...option.items.map(item => el('li', {},
+          el('a', { href: pipelineHref(this.workspace, item.number), text: `${item.number} · ${item.title ?? 'Open item'}` })))),
+        el('p', { class: 'pl-meta', text: option.estimate }),
+        option.savings ? el('p', { class: 'pl-meta', text: option.savings }) : null,
+        option.blocker ? el('p', { class: 'pl-meta', text: option.blocker }) : null))));
     }
     // Now: the pieces being built, then what is planned and not started.
     const pieces = answer.pieces ?? [];

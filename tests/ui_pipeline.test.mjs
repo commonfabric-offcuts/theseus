@@ -10,7 +10,7 @@ import { dom as memoryDom } from './fixtures/ui_dom.mjs';
 const dom = () => { const doc=memoryDom(),make=doc.createElement;doc.createElement=tag=>{const node=make(tag);node.requestSubmit=()=>node.onsubmit?.({preventDefault(){}});node.blur=()=>{if(doc.activeElement===node){doc.activeElement=doc.body;node.onblur?.();}};return node;};return doc; };
 import { AttemptError, isBusy, unconfirmed } from '../web/api.mjs';
 import {
-  checkPipeline, duration, eventRuns, eventWords, factBoxes, firstLine, heldWords, historyLine, listWords, placedWords, sourceRuns, typicalCell, typicalWords, waitsWords,
+  checkPipeline, duration, eventRuns, eventWords, factBoxes, firstLine, heldWords, historyLine, listWords, placedWords, releaseOptionWords, sourceRuns, typicalCell, typicalWords, waitsWords,
 } from '../web/pipeline-words.mjs';
 import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine } from '../web/pipeline.mjs';
 import { parseRoute, routeHref } from '../web/topic-navigation.mjs';
@@ -127,6 +127,19 @@ test('the facts boxes say what is live, what is next and what is being built, or
   assert.deepEqual(factBoxes({ pipeline, facts: {} }, NOW)[0], ['Live now', 'Nothing released yet', '']);
   assert.deepEqual(factBoxes({ pipeline: { ships_in_releases: false, unit_one: 'deck', unit_many: 'decks' }, facts: { building: { items: [3], pieces: 1 }, done: 2 } }, NOW),
     [['Being prepared', '1 deck', '3'], ['Done', '2 decks', 'Since this outcome began.']]);
+});
+
+test('the ready fix keeps its estimate when the group still needs approval', () => {
+  const items = [{ number: 7, title: 'Faster opening' }, { number: 8, title: 'Better status line' }];
+  const options = releaseOptionWords({
+    single: { items: items.slice(0, 1), estimated_live_ms: at(7, 45), deploys_saved: 0, blocker: null },
+    group: { items, estimated_live_ms: null, deploys_saved: 1, blocker: 'companion_approval' },
+  }, NOW);
+  assert.equal(options[0].estimate, 'Estimated live 7:45 AM');
+  assert.equal(options[0].blocker, undefined);
+  assert.deepEqual(options[1].items, items);
+  assert.equal(options[1].blocker, 'Waiting for the other item’s approval.');
+  assert.equal(options[1].savings, '1 fewer deploy if grouped');
 });
 
 test('an answer that is not this instance’s pipeline is refused loudly', () => {

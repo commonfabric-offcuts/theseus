@@ -639,6 +639,14 @@ When Combine transfers a current ordinary offer for one exact carry, the
 combine record keeps the link to its source. A resumed landing rechecks
 that source’s evidence and latest Audit verdict before merge.
 
+The Now response's `facts.release_options` compares the earliest ready
+ordinary fix with the next ordinary companion when the release slot is free.
+It uses the open pieces already read for the board and the typical durations
+of the release stages. Each option shows the items, an estimated live time
+when enough observations exist, and what still needs to be checked. A
+forecast of a group is descriptive until it has evidence for the combined
+candidate. Showing it does not hold the ready fix.
+
 A source is `{message_id}`, `{message_seq}` (a message by its number,
 as people say it), `{memory_item_id}` or `{note}`; never an agent's whisper
 (`WHISPER_STAYS_PRIVATE`). A person's whisper may be one, named by either of

@@ -304,6 +304,22 @@ export function factBoxes(answer, now) {
   return [live, next, built];
 }
 
+export function releaseOptionWords(options, now) {
+  if (!options?.single) return [];
+  const entries = [['Ship the ready fix now', options.single]];
+  if (options.group) entries.push(['Ship the proposed group', options.group]);
+  return entries.map(([heading, option]) => ({
+    heading,
+    items: option.items,
+    estimate: option.estimated_live_ms == null ? 'Live estimate unavailable' : `Estimated live ${shownTime(option.estimated_live_ms, now)}`,
+    savings: option.deploys_saved === 1 ? '1 fewer deploy if grouped' : '',
+    blocker: {
+      companion_approval: 'Waiting for the other item’s approval.',
+      combined_evidence: 'Waiting for checks on the combined change.',
+    }[option.blocker],
+  }));
+}
+
 // A piece's topic line: "Topic: Building 37, 35 and 34 · built together as one large piece · Activity seen 7:16 AM".
 export function pieceTopicWords(piece, now) {
   const together = piece.items.length > 1 && piece.size ? ` · built together as one ${piece.size} piece` : '';
