@@ -1,4 +1,9 @@
 """Lane runs and landings share flocks on one Mac (1195), driven through the real command."""
+from __future__ import annotations
+
+from contextlib import ExitStack
+import fcntl
+import json
 import os
 from pathlib import Path
 import signal
@@ -44,10 +49,10 @@ class LaneLockTest(unittest.TestCase):
                 pass
         self.tmp.cleanup()
 
-    def start(self, action, label, name, code=0):
+    def start(self, action, label, name, code=0, cwd=None):
         marker, release = self.dir / (name + '.started'), self.dir / (name + '.release')
         proc = subprocess.Popen([sys.executable, str(TOOL), action, '--label', label, '--'] + held_command(marker, release, code),
-                                env=self.env, stderr=subprocess.PIPE, text=True)
+                                env=self.env, cwd=cwd, stderr=subprocess.PIPE, text=True)
         self.procs.append(proc)
         return proc, marker, release
 
@@ -88,17 +93,60 @@ class LaneLockTest(unittest.TestCase):
         self.assertNotIn('1174 green', self.status())
 
     def test_a_fourth_run_waits_for_one_of_three_slots(self):
+        # Use the hosted layout without opening a profile or sharing live locks.
+        seat = self.dir / 'hosted-runner' / 'seats' / 'seat-fixture'
+        checkout = seat / 'work' / 'checkout'
+        checkout.mkdir(parents=True)
+        (seat / 'coder-2-2.profile.json').touch()
+        self.env.pop('THESEUS_LANE_SEAT', None)
+        log = Path(self.env['THESEUS_LOCK_DIR']) / 'run-slot-waits.jsonl'
         runs = [self.start('run', 'lane {}'.format(i), 'run{}'.format(i)) for i in range(3)]
         for _, marker, _ in runs:
             self.until(marker.exists, 'three runs start')
-        fourth, marker4, release4 = self.start('run', 'lane 3', 'run3')
+        self.assertFalse(log.exists())
+        started_after_ms = time.time_ns() // 1000000
+        before_probe_ns = time.monotonic_ns()
+        fourth, marker4, release4 = self.start('run', 'lane 3', 'run3', cwd=checkout)
+        self.until(lambda: 'all 3 run slots are in use' in self.stderr_so_far(fourth), 'the fourth run waits for a slot')
+        started_before_ms = time.time_ns() // 1000000
         self.stays(lambda: not marker4.exists(), 'a fourth run does not start while three hold the slots')
+        self.assertFalse(log.exists())
         runs[1][2].touch()
         self.until(marker4.exists, 'the fourth run starts once a slot frees')
+        wait, = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(wait['seat'], 'coder-2-2')
+        self.assertFalse(wait['abandoned'])
+        self.assertGreaterEqual(wait['started_ms'], started_after_ms)
+        self.assertLessEqual(wait['started_ms'], started_before_ms)
+        self.assertGreaterEqual(wait['duration_ms'], 600)
+        self.assertLessEqual(wait['duration_ms'], (time.monotonic_ns() - before_probe_ns) // 1000000)
         for _, _, release in runs:
             release.touch()
         release4.touch()
         self.assertEqual(fourth.wait(WAIT), 0)
+
+    def test_a_terminated_run_records_the_slot_wait_without_starting_its_child(self):
+        runs = [self.start('run', 'lane {}'.format(i), 'cancel{}'.format(i)) for i in range(3)]
+        for _, marker, _ in runs:
+            self.until(marker.exists, 'three runs start')
+        self.env['THESEUS_LANE_SEAT'] = 'coder-2-2'
+        started_after_ms = time.time_ns() // 1000000
+        fourth, marker, _ = self.start('run', 'cancel while waiting', 'cancel3')
+        self.until(lambda: 'all 3 run slots are in use' in self.stderr_so_far(fourth), 'the fourth run waits')
+        started_before_ms = time.time_ns() // 1000000
+        self.stays(lambda: not marker.exists(), 'the canceled command has no slot', seconds=0.2)
+        fourth.terminate()
+        self.assertEqual(fourth.wait(WAIT), -signal.SIGTERM)
+        self.assertFalse(marker.exists())
+        log = Path(self.env['THESEUS_LOCK_DIR']) / 'run-slot-waits.jsonl'
+        wait, = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(wait['seat'], 'coder-2-2')
+        self.assertTrue(wait['abandoned'])
+        self.assertGreaterEqual(wait['started_ms'], started_after_ms)
+        self.assertLessEqual(wait['started_ms'], started_before_ms)
+        self.assertGreaterEqual(wait['duration_ms'], 200)
+        for _, _, release in runs:
+            release.touch()
 
     def test_a_landing_waits_for_open_runs_and_holds_new_runs_until_it_ends(self):
         run, run_marker, run_release = self.start('run', '1190 consumers', 'open')
@@ -116,11 +164,13 @@ class LaneLockTest(unittest.TestCase):
         self.until(late_marker.exists, 'the late run starts once the landing ends')
         late_release.touch()
         self.assertEqual(late.wait(WAIT), 0)
+        self.assertFalse((Path(self.env['THESEUS_LOCK_DIR']) / 'run-slot-waits.jsonl').exists())
 
     def test_a_run_waiting_for_a_slot_does_not_start_while_a_landing_is_pending(self):
         runs = [self.start('run', 'lane {}'.format(i), 'w{}'.format(i)) for i in range(3)]
         for _, marker, _ in runs:
             self.until(marker.exists, 'three runs start')
+        before_two_waits_ns = time.monotonic_ns()
         fourth, marker4, release4 = self.start('run', 'lane 3', 'w3')
         self.until(lambda: 'all 3 run slots are in use' in self.stderr_so_far(fourth), 'the fourth run waits for a slot')
         land, land_marker, land_release = self.start('landing', '403 1197', 'wland')
@@ -132,9 +182,26 @@ class LaneLockTest(unittest.TestCase):
         runs[2][2].touch()
         self.until(land_marker.exists, 'the landing starts once the open runs end')
         self.stays(lambda: not marker4.exists(), 'the waiting run still waits while the landing runs')
-        land_release.touch()
-        self.assertEqual(land.wait(WAIT), 0)
-        self.until(marker4.exists, 'the waiting run starts once the landing ends')
+        directory = Path(self.env['THESEUS_LOCK_DIR'])
+        log = directory / 'run-slot-waits.jsonl'
+        self.assertFalse(log.exists(), 'the first interval stays with the waiting run')
+        # Occupy all slots directly to force another slot wait when the gate opens.
+        with ExitStack() as stack:
+            slots = [stack.enter_context((directory / 'run-slot-{}'.format(i)).open('r+')) for i in range(3)]
+            for slot in slots:
+                fcntl.flock(slot, fcntl.LOCK_EX)
+            land_release.touch()
+            self.assertEqual(land.wait(WAIT), 0)
+            self.until(lambda: self.stderr_so_far(fourth).count('all 3 run slots are in use') == 2,
+                       'the same run waits for a slot again')
+            self.assertFalse(marker4.exists())
+            slots[0].close()
+            self.until(marker4.exists, 'the waiting run starts once a slot is free')
+        elapsed_ms = (time.monotonic_ns() - before_two_waits_ns) // 1000000
+        wait, = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertFalse(wait['abandoned'])
+        self.assertGreaterEqual(wait['duration_ms'], 1900)
+        self.assertLess(wait['duration_ms'], elapsed_ms - 500, 'exclude the time spent behind the landing')
         release4.touch()
         self.assertEqual(fourth.wait(WAIT), 0)
 
