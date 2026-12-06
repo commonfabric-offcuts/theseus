@@ -101,8 +101,9 @@ def load(path):
     except (OSError, ValueError, RecursionError, base_move.Refused) as error:
         raise Refused("no readable train at %s: %s" % (path, error))
     if not isinstance(train, dict) or set(train) not in (
-            set(KEYS), set(KEYS) | {"base_move"}, set(KEYS) | {"scoped"}, set(KEYS) | {"lookahead"}):
-        raise Refused("the train is a JSON object with exactly %s, optionally base_move, scoped or lookahead "
+            set(KEYS), set(KEYS) | {"base_move"}, set(KEYS) | {"scoped"}, set(KEYS) | {"lookahead"},
+            set(KEYS) | {"ordinary_group"}):
+        raise Refused("the train is a JSON object with exactly %s, optionally base_move, scoped, lookahead or ordinary_group "
                       "(mutually exclusive)" % ", ".join(KEYS))
     if not _number(train["pr"]):
         raise Refused("pr is the pull request's number, not %r" % (train["pr"],))
@@ -119,6 +120,9 @@ def load(path):
                 or not _sha(item["approved_head"]) or not _words(item["review"])):
             raise Refused("each item is {item, approved_head, review}: a number, a full commit and the review that "
                           "approved it, not %r" % (item,))
+    if "ordinary_group" in train and (train["ordinary_group"] is not True or train["kind"] != "ordinary"
+                                      or len(items) != 2 or items[0]["item"] == items[1]["item"]):
+        raise Refused("ordinary_group is true for two distinct approved ordinary items in group order")
     if train["hosted_run"] is not None and not _number(train["hosted_run"]):
         raise Refused("hosted_run is the merged head's run id, or null until GitHub lists it, not %r" % (train["hosted_run"],))
     judgment = train["judgment"]
@@ -289,6 +293,14 @@ def judge(path, sha, live, release_branch, repository, git, github):
     if tree != train["merged_tree"]:
         raise Refused("the merge commit's tree is %s, not the merged_tree %s" % (tree, train["merged_tree"]))
     merged_pull = pull_merge(git, github, repository, train["pr"], merge, release_branch)
+    if train.get("ordinary_group"):
+        group_head = merged_pull["head"]["sha"]
+        carries = parents_of(git, group_head)
+        if len(carries) != 2 or not all(_contains(git, item["approved_head"], carry, "group carry")
+                                       for item, carry in zip(train["items"], carries)):
+            raise Refused("the group candidate must join both approved sources in group order")
+        if merge != live and (parents_of(git, merge)[0] != live or tree_of(git, group_head) != tree):
+            raise Refused("an ordinary group merge must join the live predecessor and the unchanged pull request tree")
     hosted = None
     if train["hosted_run"] is not None:
         hosted = listed(github, repository, "run", train["hosted_run"])
@@ -341,6 +353,9 @@ def judge(path, sha, live, release_branch, repository, git, github):
         result["scoped"] = scoped
     if "lookahead" in train:
         result["lookahead"] = train["lookahead"]
+    if train.get("ordinary_group"):
+        result["group_head"] = group_head
+        result["group_carries"] = carries
     return result
 
 

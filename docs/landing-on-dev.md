@@ -74,7 +74,12 @@ for the chosen group. It waits for any known runner boundary before asking
 Core to admit the exact group to merge. A missed cutoff at that decision
 leaves the release branch on the predecessor and the ready fix available.
 Once GitHub merges under that admission, the worker transfers both approvals
-and continues through Checks even if the cutoff passes.
+and continues through Checks even if the cutoff passes. The final merge
+trailer must list the approved items in group order. Both landing and deploy
+check the source claims before that trailer and keep the approved order in
+the release record. Update the landing kit and installed release guard
+together before the next group. Group preflight checks that the installed
+guard supports approved group ordering before it admits a merge.
 
 Restart the same detached command if the worker was interrupted. When
 GitHub already merged it, the worker checks that merge's parents and tree
@@ -85,6 +90,17 @@ still holds both source approvals. When the bound release already records
 the verified deploy, the worker checks the live and remote tips and resumes
 publication from the original attempt. A deploy that started with no matching
 verified record stops there for receipt inspection.
+
+If a merged group stopped before Combine and Build Master preserved the merge
+on a remote archive branch and restored the release branch to the verified
+Live predecessor, clear the reservation from the landing seat that admitted it.
+Run `/usr/bin/python3 -I tools/landing/release_group.py recover-restored FOLDER --archive-ref refs/heads/ARCHIVE`
+from the landing checkout. The command takes the landing lock, verifies the
+exact pull request, merge parents and tree, both remote refs, and both pieces
+still in Wait. It saves the evidence and clears the matching reservation.
+The original merge stays on the archive branch and both pieces stay in Wait.
+If the response is interrupted, rerun the same command to settle its saved
+operation.
 
 ## Released work copies
 
@@ -107,10 +123,20 @@ historical evidence.
 
 Set `cleanup_root` to the build-master seat’s work directory. In each
 `SPEC.json`, declare the seat’s own source and control checkout paths with
-their registered heads in `cleanup.worktrees`. Entries have `path` and
-`head` fields. List any separate evidence directories in `cleanup.evidence`.
-Paths are relative to that seat’s work directory. The landing kit already
-removes its carry checkout after publication.
+their checkout evidence in `cleanup.worktrees`. While setting up the landing,
+run `/usr/bin/python3 -I tools/landing/cleanup_released_work.py --describe-copy PATH`
+for each copy and put the resulting JSON object in the list. Use a path
+relative to the seat’s work directory. The entry binds the path, head, Git
+ref and directory identity; a detached checkout has a null ref. Keep this
+initial record when retrying a landing. Entries from older specifications
+with only a path and head stay in the retained-work list when the copy is
+still present. List separate evidence directories in `cleanup.evidence`.
+The ordinary landing attempt records the carry checkout’s path, head, ref
+and directory identity before running its checks. Publication removes that
+copy after verification, including on a publication retry, while the
+recorded checkout still matches. Both removal paths retain a checkout when
+another unshipped landing has a legacy declaration at its path or a carry
+receipt that identifies the same checkout.
 
 The final publication step verifies the item’s release record through the
 bound CLI. It removes the declared clean checkouts, records their removal and
@@ -119,6 +145,16 @@ evidence. Older evidence and disposable landing attempts are removed only
 after that release’s own dossier and card publication is recorded. The
 currently publishing release’s receipts and attempt stay available through
 that run. Publication records, backups and landing specifications are retained.
+
+After a source freeze is accepted, the CLI records the hosted checkout and
+Git ref for that piece. Pass `--work-copy PATH` to register
+a separate control checkout and `--keep-evidence PATH` to mark a separate
+evidence directory for archiving. These paths must be in the same seat's work
+folder. The kit reads these records after a verified release and confirms the
+piece, bound lane, freeze, and deployment before removing a clean registered
+worktree. It lists retained paths by seat. Marked evidence from older
+deployments follows the archive and retention window above. Evidence
+directories containing a Git checkout stay with the seat.
 
 Set `archive_root` to this instance's directory on the optional archive drive. Under
 `/Volumes` the kit checks the mount before creating the destination.
@@ -155,9 +191,11 @@ Keep the most recent ten verified releases in this archive. Leave it outside
 cleanup declarations and the disposable attempt folders.
 
 The seat’s `.released-work.jsonl` records free bytes and registered worktree
-counts after each cleanup. Use the most recent sample for each of ten
-consecutive releases to check disk use. Inspect the retained paths when a
-declared checkout has changed.
+counts after each cleanup. The kit measures available bytes on the landing
+volume with `df` before and after cleanup. Measurements shows the signed
+difference as `disk-freed` for that release. Resuming publication reuses the
+recorded pair of readings. Inspect the retained paths when a checkout has
+changed or its piece could not be verified.
 
 ## Start a detached landing
 
