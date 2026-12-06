@@ -20,6 +20,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 
 SLOTS = 3
 # Lanes run their tests with HOME pointed at scratch, so the default comes from the
@@ -147,7 +148,8 @@ def run(label, command, slots=SLOTS):
         running.release()
 
 
-def landing(label, command):
+@contextmanager
+def landing_lock(label):
     directory = lock_dir()
     pending = Held(directory / 'landing-pending', fcntl.LOCK_EX)
     pending.name(label)
@@ -159,11 +161,16 @@ def landing(label, command):
         running.name(label)
         try:
             say('landing {} holds the lock; no lane run starts until it ends'.format(label))
-            return run_child(command, [pending, running])
+            yield [pending, running]
         finally:
             running.release()
     finally:
         pending.release()
+
+
+def landing(label, command):
+    with landing_lock(label) as held:
+        return run_child(command, held)
 
 
 def status():

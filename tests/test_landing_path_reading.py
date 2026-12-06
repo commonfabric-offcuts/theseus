@@ -198,6 +198,86 @@ class LandingPathReadingCase(unittest.TestCase):
             with self.assertRaisesRegex(release_group.Refused, "exact admitted group offer"):
                 release_group.resumed_group(Path("/fixture"), spec, recorder, BASE)
 
+    def test_restored_merge_clears_only_the_exact_preserved_reservation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, live, origin = root / "repo", root / "live", root / "origin.git"
+
+            def git(directory, *args):
+                return subprocess.check_output(["git", "-C", str(directory), "-c", "user.name=fixture",
+                                                "-c", "user.email=fixture@example.invalid",
+                                                "-c", "commit.gpgsign=false", *args], text=True).strip()
+
+            git(root, "init", "-q", "--bare", str(origin))
+            git(root, "init", "-q", str(repo))
+            git(repo, "commit", "-qm", "Live", "--allow-empty")
+            base, tree = git(repo, "rev-parse", "HEAD"), git(repo, "rev-parse", "HEAD^{tree}")
+            head = git(repo, "commit-tree", tree, "-p", base, "-m", "Group candidate")
+            merge = git(repo, "commit-tree", tree, "-p", base, "-p", head, "-m", "Group release")
+            release_ref, archive_ref = "refs/heads/release", "refs/heads/archive"
+            git(repo, "push", "-q", str(origin), f"{base}:{release_ref}", f"{head}:{archive_ref}")
+            git(root, "clone", "-q", "--branch", "release", str(origin), str(live))
+            spec = {"items": [4, 7], "source_piece_ids": ["first", "second"], "kind": "ordinary",
+                    "base": base, "source": head, "tree": tree, "release": 14, "pr": 12}
+            folder = release_group.group_folder(root, spec)
+            folder.mkdir()
+            pr = {"number": 12, "baseRefName": "release", "headRefOid": head, "state": "MERGED",
+                  "mergeCommit": {"oid": merge}}
+            (folder / "MERGED.json").write_text(json.dumps(pr))
+            comparison = {"status": "passed", "base_commit": base, "candidate_commit": head, "tree": tree,
+                          "sources": [{"number": 4, "piece_id": "first"}, {"number": 7, "piece_id": "second"}]}
+            offer = {"message_id": "m-offer", "plan_revision": 9, "items": [4, 7],
+                     "source_piece_ids": ["first", "second"], "base": base, "head": head,
+                     "comparison_sha256": hashlib.sha256(tool._json_bytes(comparison)).hexdigest()}
+            (folder / "GROUP-PREMERGE.json").write_bytes(tool._json_bytes({"offer": offer, "comparison": comparison}))
+            gate = {"message_id": "m-offer", "by": "builder", "base": base, "at_ms": 1000}
+            options = {"revision": 9, "merge_gate": gate}
+            rows = {4: {"piece": {"id": "first"}, "stage": {"stage_id": "wait"}},
+                    7: {"piece": {"id": "second"}, "stage": {"stage_id": "wait"}}}
+
+            def view(name, args):
+                if name == "pipeline_item":
+                    return {"item": rows[args["number"]]}
+                if name == "releases":
+                    return {"items": [{"release": 13, "commit": base}]}
+                return {"facts": {"release_options": options}}
+
+            def clear(*args, **kwargs):
+                del options["merge_gate"]
+                return {"changed": True}
+
+            recorder = Mock(settings={"work": root, "clone": repo, "live": live, "remote": str(origin),
+                                      "repo": "example/repo", "release_branch": "release", "workspace": "w",
+                                      "seat": "builder"})
+            recorder.view.side_effect = view
+            recorder.group.side_effect = clear
+            with patch.object(release_group.github_commands, "read_command", return_value=json.dumps(pr)):
+                with self.assertRaisesRegex(release_group.Refused, "archive must name the merge"):
+                    release_group.clear_restored_gate(folder, spec, recorder, archive_ref)
+                git(repo, "push", "-q", str(origin), f"{merge}:{archive_ref}", f"{merge}:{release_ref}")
+                with self.assertRaisesRegex(release_group.Refused, "release branch must name the predecessor"):
+                    release_group.clear_restored_gate(folder, spec, recorder, archive_ref)
+                git(repo, "push", "-q", "--force", str(origin), f"{base}:{release_ref}")
+                marker = folder / "DEPLOY-START.json"
+                marker.touch()
+                with self.assertRaisesRegex(release_group.Refused, "reached Combine or deploy"):
+                    release_group.clear_restored_gate(folder, spec, recorder, archive_ref)
+                marker.unlink()
+                rows[7]["stage"]["stage_id"] = "checks"
+                with self.assertRaisesRegex(release_group.Refused, "no longer has its source piece in Wait"):
+                    release_group.clear_restored_gate(folder, spec, recorder, archive_ref)
+                rows[7]["stage"]["stage_id"] = "wait"
+                recorder.group.assert_not_called()
+                self.assertEqual(release_group.clear_restored_gate(folder, spec, recorder, archive_ref),
+                                 {"merge": merge, "changed": True})
+                self.assertEqual(release_group.clear_restored_gate(folder, spec, recorder, archive_ref),
+                                 {"merge": merge, "changed": False})
+            recorder.group.assert_called_once_with("pipeline.release_group_merge_gate",
+                {"action": "clear", "message_id": "m-offer", "at_ms": 1000}, 9, identity=f"restored-group:{merge}")
+            saved = json.loads((folder / f"GROUP-RESTORED-{merge}.json").read_text())
+            self.assertEqual(saved["refs"], {archive_ref: merge, release_ref: base})
+            self.assertEqual(git(live, "rev-parse", "HEAD"), base)
+
     def test_recorded_group_runs_only_publication_and_skips_a_completed_publication(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)

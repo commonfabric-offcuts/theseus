@@ -350,7 +350,12 @@ try:
         else:
             save('MERGED.json',pr)
         merge=pr['mergeCommit']['oid']
-    items,commits=releases.shipped(run(releases.log_argv(WT,BASE,merge)));assert items==ITEMS,items
+    log = run(releases.log_argv(WT, BASE, merge))
+    if GROUP_ORDINARY or PAIRED_ORDINARY:
+        items, _ = releases.shipped_group(log, merge, ITEMS)
+    else:
+        items, _ = releases.shipped(log)
+    assert items == ITEMS, items
     if GROUP_ORDINARY:
         comparison = json.loads((OUT/'GROUP-PREMERGE.json').read_text())['comparison']
         train_items = [{'item': source['number'], 'approved_head': source['frozen_head'],

@@ -289,6 +289,9 @@ def judge(path, sha, live, release_branch, repository, git, github):
     if tree != train["merged_tree"]:
         raise Refused("the merge commit's tree is %s, not the merged_tree %s" % (tree, train["merged_tree"]))
     merged_pull = pull_merge(git, github, repository, train["pr"], merge, release_branch)
+    if train["kind"] == "ordinary" and len(train["items"]) > 1 and merge != live:
+        if parents_of(git, merge)[0] != live or tree_of(git, merged_pull["head"]["sha"]) != tree:
+            raise Refused("an ordinary group merge must join the live predecessor and the unchanged pull request tree")
     hosted = None
     if train["hosted_run"] is not None:
         hosted = listed(github, repository, "run", train["hosted_run"])

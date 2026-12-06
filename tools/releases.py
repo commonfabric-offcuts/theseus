@@ -295,7 +295,32 @@ def shipped(log_text):
     reverts}]) from log_argv's output.
 
     Raises Malformed naming the commit whose Pipeline or Train-Item: Revert trailer does not name item numbers."""
-    commits, items = [], []
+    commits = _pipeline_commits(log_text)
+    return _active_items(commits), commits
+
+
+def shipped_group(log_text, merge, approved):
+    """Read the verified group merge in approval order, with source claims checked separately."""
+    expected = set(approved)
+    if len(expected) < 2 or len(expected) != len(approved):
+        raise Malformed("a group must name each approved Pipeline item once")
+    commits = _pipeline_commits(log_text)
+    if (not commits or commits[-1]["commit"] != merge
+            or any(commit["commit"] == merge for commit in commits[:-1])
+            or commits[-1]["items"] != approved or commits[-1]["reverts"]):
+        raise Malformed("group merge %s must name exactly the approved Pipeline items %s in order, with no reverts"
+                        % (merge, approved))
+    sources = commits[:-1]
+    unexpected = {item for commit in sources for item in commit["items"]} - expected
+    missing = expected - set(_active_items(sources))
+    if unexpected or missing:
+        raise Malformed("group source history has unexpected Pipeline items %s and missing approved items %s"
+                        % (sorted(unexpected), sorted(missing)))
+    return list(approved), commits
+
+
+def _pipeline_commits(log_text):
+    commits = []
     for entry in log_text.split(END):
         entry = entry.strip("\n")
         if not entry:
@@ -307,9 +332,15 @@ def shipped(log_text):
             raise Malformed("commit %s (%s) has a trailer %r that does not name pipeline item numbers"
                             % (commit[:12], subject, str(error)))
         commits.append({"commit": commit, "subject": subject, "items": named, "reverts": reverts})
-        items.extend(item for item in named if item not in items)
-        items = [item for item in items if item not in reverts]
-    return items, commits
+    return commits
+
+
+def _active_items(commits):
+    items = []
+    for commit in commits:
+        items.extend(item for item in commit["items"] if item not in items)
+        items = [item for item in items if item not in commit["reverts"]]
+    return items
 
 
 def reverted(commits, flagged=()):

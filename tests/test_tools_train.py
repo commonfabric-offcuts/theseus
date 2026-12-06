@@ -7,6 +7,7 @@ typed stand-in for `gh api`; nothing here replaces the standard library."""
 import ast
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -15,7 +16,7 @@ import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from unittest import mock
 
-from tools import deploy, release_check
+from tools import deploy, release_check, releases
 import test_tools_deploy as deploys
 
 BRANCH, REPOSITORY, PR = "release/live73", "offcuts/theseus", 31
@@ -116,12 +117,12 @@ class Repositories:
             self.commit("Item 481: %s" % path)
         return self.git(self.work, "rev-parse", "HEAD")
 
-    def merge(self, head, onto=BRANCH, push=True):
+    def merge(self, head, onto=BRANCH, push=True, *, trailer="Pipeline: 481"):
         """The pull request's merge into onto as GitHub makes it (--no-ff), pushed to origin unless push is False;
         the live checkout fetches it. The merge commit."""
         self.git(self.work, "fetch", "-q", "origin")
         self.git(self.work, "checkout", "-q", "-B", "merging", "origin/" + onto if self.has("origin/" + onto) else self.L)
-        self.git(self.work, "merge", "-q", "--no-ff", "-m", "Merge pull request #%d\n\nPipeline: 481" % PR, head)
+        self.git(self.work, "merge", "-q", "--no-ff", "-m", "Merge pull request #%d\n\n%s" % (PR, trailer), head)
         merged = self.git(self.work, "rev-parse", "HEAD")
         if push:
             self.git(self.work, "push", "-q", "origin", "HEAD:refs/heads/" + onto)
@@ -205,6 +206,67 @@ class TrainCase(Repositories, deploys.DeployCase):
 
     def evidence_of(self, name):
         return json.loads((self.evidence / (name + ".json")).read_text())
+
+
+class DeployGroup(TrainCase):
+    def group(self, claims, trailer):
+        self.git(self.work, "push", "-q", "--force", "origin", self.L + ":refs/heads/" + BRANCH)
+        sources = []
+        for lane, day, claim in zip(("first", "second"), (3, 2), claims):
+            date = f"2026-01-{day:02d}T12:00:00Z"
+            self.git(self.work, "checkout", "-q", "-B", lane, self.L)
+            self.write(lane, lane + "\n")
+            with mock.patch.dict(os.environ, {"GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}):
+                self.git(self.work, "commit", "-q", "-m", lane + "\n\n" + claim)
+            sources.append(self.git(self.work, "rev-parse", "HEAD"))
+        tree = self.git(self.work, "merge-tree", "--write-tree", *sources)
+        candidate = self.git(self.work, "commit-tree", tree, "-p", sources[0], "-p", sources[1], "-m", "Group carry")
+        merge = self.merge(candidate, trailer=trailer)
+        return merge, self.train(merge, sources)
+
+    def test_group_uses_merge_order_on_two_predeployment_attempts(self):
+        merge, train = self.group(("Pipeline: 481", "Pipeline: 482"), "Pipeline: 481, 482")
+        history = subprocess.check_output(releases.log_argv(self.live, self.L, merge), text=True)
+        self.assertEqual(releases.shipped(history)[0], [482, 481])
+        for attempt in ("original", "retried"):
+            with self.subTest(attempt=attempt):
+                self.trained(self.host(), train, merge, self.hub())
+                receipt = self.evidence_of("02-release")
+                self.assertEqual(receipt["record"]["items"], [481, 482])
+                self.assertEqual([row["items"] for row in receipt["commits"] if row["items"]],
+                                 [[482], [481], [481, 482]])
+        self.assertEqual(self.git(self.live, "rev-parse", "HEAD"), self.L)
+
+    def test_group_refuses_missing_extra_or_inconsistent_claims_before_stopping(self):
+        for claims, trailer, refusal in (
+            (("Pipeline: 481", "Docs"), "Pipeline: 481, 482", "missing approved items [482]"),
+            (("Pipeline: 481, 900", "Pipeline: 482"), "Pipeline: 481, 482", "unexpected Pipeline items [900]"),
+            (("Pipeline: 481", "Pipeline: 482"), "Pipeline: 482, 481", "must name exactly the approved Pipeline items"),
+            (("Pipeline: 481", "Pipeline: 482"), "Pipeline: 481, 482, 482", "must name exactly the approved Pipeline items"),
+            (("Pipeline: 481", "Pipeline: 482"), "Pipeline: 481, 482\nTrain-Item: Revert 481",
+             "must name exactly the approved Pipeline items"),
+        ):
+            with self.subTest(refusal=refusal):
+                merge, train = self.group(claims, trailer)
+                with self.assertRaises(deploy.Refused) as refused:
+                    self.deployed(self.host(), train, merge, self.hub())
+                self.assertIn(refusal, str(refused.exception))
+                self.assertNotIn("02-release", self.records())
+                self.assertEqual(self.kills, [])
+
+    def test_group_requires_the_live_parent_and_unchanged_candidate_tree(self):
+        _, train = self.group(("Pipeline: 481", "Pipeline: 482"), "Pipeline: 481, 482")
+        candidate = self.pull["head"]["sha"]
+        heads = [item["approved_head"] for item in json.loads(train.read_text())["items"]]
+        another_base = self.git(self.work, "commit-tree", self.tree(self.L), "-p", self.L, "-m", "Different predecessor")
+        for parent, tree in ((another_base, self.tree(candidate)), (self.L, self.tree(self.L))):
+            with self.subTest(parent=parent, tree=tree):
+                wrong = self.git(self.work, "commit-tree", tree, "-p", parent, "-p", candidate,
+                                 "-m", "Unapproved merge\n\nPipeline: 481, 482")
+                self.git(self.work, "push", "-q", "--force", "origin", f"{wrong}:refs/heads/{BRANCH}")
+                self.git(self.live, "fetch", "-q", "origin")
+                self.refused_train(self.train(wrong, heads), wrong, self.hub(pull=pulled(wrong, BRANCH, candidate)),
+                                   "must join the live predecessor and the unchanged pull request tree")
 
 
 class DeployRefusesTrain(TrainCase):

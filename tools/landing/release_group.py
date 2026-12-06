@@ -13,6 +13,7 @@ KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT))
 import config  # noqa: E402
 import decisions  # noqa: E402
+import github_commands  # noqa: E402
 import migrate_record  # noqa: E402
 from compare_ordinary import _head, _result  # noqa: E402
 from landing_path_reading import Recorder, Refused, _json_bytes, _keep  # noqa: E402
@@ -113,6 +114,76 @@ def clear_unmerged_gate(folder, spec, recorder, pr, branch, read_remote, *, iden
     recorder.group("pipeline.release_group_merge_gate",
                    {"action": "clear", "message_id": gate["message_id"], "at_ms": gate["at_ms"]},
                    options["revision"], identity=identity)
+
+
+def clear_restored_gate(folder, spec, recorder, archive_ref):
+    """Release the admitted reservation of a preserved merge stopped before Combine."""
+    settings = recorder.settings
+    if folder != group_folder(settings["work"], spec):
+        raise Refused("Use the landing folder named by both ordered items")
+    if any((folder / name).exists() for name in ("COMBINE.json", "COMBINE-RECOVERED.json", "COMBINE-READBACK.json",
+                                                  "CHECKS-STAGE.json", "DEPLOY-START.json", "DEPLOY-END.json")):
+        raise Refused("This group reached Combine or deploy. Read the existing receipts before recovery.")
+    repo, remote, branch = settings["clone"], settings["remote"], settings["release_branch"]
+    release_ref = "refs/heads/" + branch
+    if not archive_ref.startswith("refs/heads/") or archive_ref == release_ref:
+        raise Refused("Name the full remote archive branch ref")
+    git(repo, "check-ref-format", archive_ref)
+    pr = json.loads(github_commands.read_command([
+        "gh", "pr", "view", str(spec["pr"]), "--repo", settings["repo"], "--json",
+        "number,state,headRefOid,baseRefName,mergeCommit",
+    ]))
+
+    def read_merge(oid):
+        git(repo, "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--no-write-fetch-head",
+            "--no-recurse-submodules", "--refmap=", remote, archive_ref)
+        return git(repo, "show", "-s", "--format=%P", oid).split(), git(repo, "rev-parse", oid + "^{tree}")
+
+    try:
+        merge = github_commands.verified_merge(pr, number=spec["pr"], branch=branch, base=spec["base"],
+                                               head=spec["source"], tree=spec["tree"], read_merge=read_merge)
+    except RuntimeError as error:
+        raise Refused(str(error)) from error
+    recorded = folder / "MERGED.json"
+    if recorded.exists():
+        saved = json.loads(recorded.read_text())
+        if any(saved.get(key) != pr[key] for key in pr):
+            raise Refused("The saved merge receipt disagrees with GitHub")
+    offer, comparison = premerge_packet(folder, spec)
+    if ((offer["items"], offer["source_piece_ids"], offer["base"], offer["head"])
+            != (spec["items"], spec["source_piece_ids"], spec["base"], spec["source"])
+            or [(source["number"], source["piece_id"]) for source in comparison["sources"]]
+            != list(zip(spec["items"], spec["source_piece_ids"]))):
+        raise Refused("The saved admission does not name these two ordered sources")
+    workspace = recorder.settings["workspace"]
+    for number, piece_id in zip(spec["items"], spec["source_piece_ids"]):
+        item = recorder.view("pipeline_item", {"workspace_id": workspace, "number": number})["item"]
+        if ((item.get("piece") or {}).get("id") != piece_id
+                or (item.get("stage") or {}).get("stage_id") != "wait"):
+            raise Refused(f"Item {number} no longer has its source piece in Wait")
+    latest = recorder.view("releases", {"limit": 1})["items"]
+    if (not latest or (latest[0]["release"], latest[0]["commit"]) != (spec["release"] - 1, spec["base"])
+            or _head(Path(settings["live"])) != spec["base"]):
+        raise Refused("Live and its bound release record must still name the predecessor")
+    refs = git(repo, "ls-remote", "--refs", remote, archive_ref, release_ref).splitlines()
+    if sorted(row.split() for row in refs) != sorted([[merge, archive_ref], [spec["base"], release_ref]]):
+        raise Refused("The remote archive must name the merge and the release branch must name the predecessor")
+    options = current_options(recorder)
+    gate = options.get("merge_gate")
+    if not gate:
+        return {"merge": merge, "changed": False}
+    if (gate["message_id"], gate["base"], gate["by"], options["revision"]) != (
+            offer["message_id"], spec["base"], settings["seat"], offer["plan_revision"]):
+        raise Refused("The pending group merge belongs to another offer or landing seat")
+    _keep(folder / f"GROUP-RESTORED-{merge}.json", _json_bytes({
+        "merge": merge, "parents": [spec["base"], spec["source"]], "tree": spec["tree"], "pr": pr,
+        "refs": {archive_ref: merge, release_ref: spec["base"]}, "live": latest[0]["commit"],
+        "items": spec["items"], "gate": gate, "plan_revision": options["revision"],
+    }))
+    result = recorder.group("pipeline.release_group_merge_gate",
+                            {"action": "clear", "message_id": gate["message_id"], "at_ms": gate["at_ms"]},
+                            options["revision"], identity=f"restored-group:{merge}")
+    return {"merge": merge, "changed": result["changed"]}
 
 
 def resumed_group(folder, spec, recorder, merge):
@@ -287,9 +358,21 @@ def main():
     verify_args = verbs.add_parser("verify-publication")
     verify_args.add_argument("folder", type=Path)
     verify_args.add_argument("attempt", type=Path)
+    recover_args = verbs.add_parser("recover-restored")
+    recover_args.add_argument("folder", type=Path)
+    recover_args.add_argument("--archive-ref", required=True)
     args = parser.parse_args()
     try:
         folder = args.folder.resolve()
+        if args.verb == "recover-restored":
+            sys.path.insert(0, str(KIT.parent))
+            from lane_lock import landing_lock
+            settings = config.load()
+            spec = json.loads((folder / "SPEC.json").read_text())
+            with landing_lock(f"recover group release {spec['release']}"):
+                result = clear_restored_gate(folder, spec, Recorder(settings), args.archive_ref)
+            print(json.dumps(result))
+            return 0
         if args.verb == "publish-recorded":
             return publish_recorded(folder)
         if args.verb == "verify-publication":
@@ -302,7 +385,7 @@ def main():
         result = (compare(folder, args.receipts.resolve(), args.fallback_at_ms) if args.verb == "compare"
                   else offer(folder))
         print(json.dumps(result))
-    except (Refused, OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+    except (Refused, OSError, KeyError, ValueError, subprocess.SubprocessError, github_commands.CommandFailed) as error:
         print(str(error), file=sys.stderr)
         return 2
     return 0
