@@ -56,8 +56,8 @@ def _before_upgrade(db, actor, thread):
 
 def _work(db, routed, fallback_builder):
     # The partial index keeps this on open stage entries. Prefer a current
-    # clock binding to the Build entrant, and the latest assignment if a
-    # builder has more than one unfinished piece.
+    # clock binding to the Build entrant. Like take-next, choose the most
+    # recent active Build entry. A clock edit does not reopen a Build entry.
     actors = set(routed)
     work = {}
     rows = db.execute(
@@ -73,7 +73,8 @@ def _work(db, routed, fallback_builder):
         "WHERE e.left_ms IS NULL AND p.kind='piece' AND t.archived=0 AND t.state<>'done' "
         "AND (e.stage_id<>'build' OR json_extract(h.value,'$.entry') IS NOT e.seq "
         "OR json_extract(h.value,'$.lane') IS NOT lane) "
-        "ORDER BY (e.stage_id='build') DESC,max(coalesce(bound_ms,e.entered_ms),e.entered_ms) DESC,e.seq DESC",
+        "ORDER BY (e.stage_id='build') DESC,CASE WHEN e.stage_id='build' THEN e.seq END DESC,"
+        "coalesce(bound_ms,e.entered_ms) DESC,e.seq DESC",
         (CLOCK_PREFIX, HANDOFF))
     for row in rows:
         actor = row["lane"]

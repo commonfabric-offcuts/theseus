@@ -97,11 +97,22 @@ class ShipWakeCase(QueueWakeFixture):
         self.assertIn("recorded the freeze handoff", hosted_notice.builder_notice(
             claim["builder_wake"], claim["captured_seq"], lane=BUILDER)["input"][0]["text"])
         self.hand(claim, "freeze-handoff")
-        self.committed(self.start(ready, BUILDER, "handoff-next", actor=BUILDER, source=source, take=True))
+        next_piece = self.committed(self.start(ready, BUILDER, "handoff-next",
+                                              actor=BUILDER, source=source, take=True))
 
         self.review(self.original)
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "build", "left_outcome": "sent back"},
                                     target))
+        self.now += 1
+        with mock.patch("aim_next.piece_clock._now_ms", return_value=self.now):
+            self.committed(self.command("pipeline.clock_record", {
+                "kind": "lane", "lane": BUILDER, "work_class": "page", "source": source,
+            }, {"piece_id": next_piece["piece_id"]}, {"clock_revision": next_piece["clock"]["revision"]}))
+        following = self.add_next("Stay queued behind the returned item")
+        busy = self.start(following, BUILDER, "handoff-next", actor=BUILDER, source=source, take=True)
+        self.assertEqual(busy["error"]["code"], "LANE_BUSY")
+        self.assertIn(self.original, busy["error"]["message"])
+        self.clear(BUILDER)
         original = self.store.view("owner", "pipeline_item", dict(self.workspace, number=self.next))["item"]
         self.assertIn("takes priority", original["stage"]["note"])
         self.end("freeze-handoff")
@@ -109,7 +120,7 @@ class ShipWakeCase(QueueWakeFixture):
         self.assertEqual(returned["builder_wake"]["item"], self.next)
         self.assertEqual(returned["builder_wake"]["topic"], "first-build")
 
-    def test_bound_builder_can_freeze_a_piece_opened_by_another_actor(self):
+    def test_bound_builder_can_freeze_without_landing_evidence_permission(self):
         item = self.add_item("A piece opened by the coordinator", section="now")
         topic = "coordinator-build"
         source = self.topic(topic, BUILDER)
@@ -120,6 +131,13 @@ class ShipWakeCase(QueueWakeFixture):
             "base_commit": "b" * 40, "head_commit": "c" * 40, "files": ["docs/pipeline.md"],
         }, target, {"piece_revision": version}, actor=OTHER_LANE))
         self.assertEqual(frozen["freeze"]["by"], OTHER_LANE)
+        observation = self.store.view(OTHER_LANE, "pipeline_landing_path", target)["observation"]
+        comparison = self.command("pipeline.landing_path_compare", {
+            "base_commit": "b" * 40, "carry_commit": "c" * 40, "candidate_commit": "d" * 40,
+            "observation": observation, "status": "passed", "reason": None,
+        }, target, {"piece_revision": observation["piece_revision"]}, actor=OTHER_LANE)
+        self.assertEqual(comparison["status"], "rejected")
+        self.assertEqual(comparison["error"]["code"], "FORBIDDEN")
 
     def test_verified_ship_wakes_lane_and_atomic_take_skips_blocked_head(self):
         dependency = self.add_item("Later prerequisite", section="later")

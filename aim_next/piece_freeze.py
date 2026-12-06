@@ -65,14 +65,15 @@ class PieceFreezes:
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "piece_id": piece["id"],
                 "piece_revision": piece["version"], "freeze": self._piece_freeze(db, piece["id"])}
 
-    def _piece_source_writer(self, db, actor, piece_id, operation, release_refusal):
+    def _piece_source_writer(self, db, actor, piece_id, operation, release_refusal, *, allow_bound_lane=False):
         piece, workspace = self._piece(db, actor, piece_id)
         self._pipeline_on(db, workspace["id"])
         if piece["kind"] != "piece":
             raise Refusal("INVALID_ARGUMENT", release_refusal)
         creator = db.execute("SELECT creator_id FROM topics WHERE id=?", (piece["topic_id"],)).fetchone()[0]
-        if not self._steers(workspace, actor) and actor != creator and actor != self._clock_state(db, piece_id)["lane"]:
-            raise Refusal("FORBIDDEN", "The builder, coordinator or owner records this piece's " + operation)
+        if not self._steers(workspace, actor) and actor != creator:
+            if not allow_bound_lane or actor != self._clock_state(db, piece_id)["lane"]:
+                raise Refusal("FORBIDDEN", "The builder, coordinator or owner records this piece's " + operation)
         return piece, workspace
 
     def _command_pipeline_freeze(self, db, actor, envelope):
@@ -81,7 +82,8 @@ class PieceFreezes:
                 or "piece_revision" not in envelope["expected"]):
             raise Refusal("INVALID_ARGUMENT", "A freeze names its piece, version, exact base/head and changed files")
         piece, workspace = self._piece_source_writer(db, actor, target["piece_id"], "freeze",
-                                                    "Freeze an item piece before combining its release")
+                                                    "Freeze an item piece before combining its release",
+                                                    allow_bound_lane=True)
         self._check_revision(envelope, "piece_revision", piece["version"])
         entry = self._moving_entry(db, piece)
         if any(not isinstance(args[k], str) or SHA.fullmatch(args[k]) is None for k in ("base_commit", "head_commit")):
