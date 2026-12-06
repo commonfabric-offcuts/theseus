@@ -316,21 +316,60 @@ def same_checkout(path, copy, registered):
             and checkout_ref(path) == copy['ref'])
 
 
+def describe_checkout(repository, path, name):
+    registered = registered_worktrees(repository)
+    head = registered.get(path)
+    if head is None:
+        raise ValueError('Declare a worktree registered in the landing repository')
+    info = path.lstat()
+    copy = {'path': name, 'head': head, 'ref': checkout_ref(path), 'identity': [info.st_dev, info.st_ino]}
+    if not has_checkout_identity(copy) or not same_checkout(path, copy, registered):
+        raise ValueError('The worktree changed while recording its checkout identity')
+    return copy
+
+
 def describe_copy(settings, relative):
     if not settings.get('cleanup_root'):
         raise ValueError('Set the landing seat cleanup_root before declaring work copies')
     root = Path(settings['cleanup_root']).resolve(strict=True)
     work = Path(settings['work']).resolve(strict=True)
     path = owned_path(root, relative, [*protected_paths(settings), work])
-    registered = registered_worktrees(settings['live'])
-    head = registered.get(path)
-    if head is None:
-        raise ValueError('Declare a worktree registered in the landing repository')
-    info = path.lstat()
-    copy = {'path': relative, 'head': head, 'ref': checkout_ref(path), 'identity': [info.st_dev, info.st_ino]}
-    if not has_checkout_identity(copy) or not same_checkout(path, copy, registered):
-        raise ValueError('The worktree changed while recording its checkout identity')
-    return copy
+    return describe_checkout(settings['live'], path, relative)
+
+
+def record_carry(settings, attempt, supplied):
+    spec = json.loads((attempt.parent.parent / 'SPEC.json').read_text())
+    path = Path(spec['wt'])
+    if Path(supplied).resolve() != path or path.resolve(strict=True) != path:
+        raise ValueError('The carry argument must name the worktree in SPEC.json')
+    copy = describe_checkout(settings['clone'], path, str(path))
+    if copy['head'] != spec['source']:
+        raise ValueError('The carry checkout must still be at the source commit in SPEC.json')
+    _atomic_write(attempt / 'CARRY-WORK-COPY.json', _json_bytes(copy))
+
+
+def retire_carry(settings, attempt, verified_release, retained):
+    receipt = attempt / 'CARRY-WORK-COPY.json'
+    if not receipt.exists() and not receipt.is_symlink():
+        return
+    spec = json.loads((attempt.parent.parent / 'SPEC.json').read_text())
+    with archive.regular_file(receipt) as data:
+        copy = json.load(data)
+    if (spec['wt'], spec['source'], spec['release']) != (copy['path'], copy['head'], verified_release):
+        raise ValueError('The carry receipt does not match the verified landing specification')
+    repository, path = settings['clone'], Path(copy['path'])
+    if not path.exists() and not path.is_symlink():
+        return
+    reason = 'the carry checkout has changed'
+    try:
+        if has_checkout_identity(copy) and same_checkout(path, copy, registered_worktrees(repository)):
+            reason = 'Git retained the dirty, locked or in-use carry checkout'
+            command(['git', '-C', repository, 'worktree', 'remove', str(path)])
+            print('removed carry worktree', path)
+            return
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    retained.append({'seat': settings.get('seat', 'landing seat'), 'path': str(path), 'reason': reason})
 
 
 def held_evidence(work, record, entry):
@@ -444,7 +483,7 @@ def clean_hosted(settings, recorder, areas, registered, by_release, keep, archiv
     return retained
 
 
-def clean(settings, item, release, *, before_effects=None):
+def clean(settings, item, release, *, before_effects=None, attempt=None):
     live = Path(settings['live']).resolve(strict=True)
     work = Path(settings['work']).resolve(strict=True)
     cleanup_enabled = bool(settings.get('cleanup_root'))
@@ -476,6 +515,7 @@ def clean(settings, item, release, *, before_effects=None):
         before_effects(by_release[release]['commit'])
     keep = {row['release'] for row in ordered[:2]}
     declared = []
+    claimed_copies = {}
     for folder, spec in specs:
         cleanup = (spec.get('cleanup') or {}) if cleanup_enabled else {}
         retired = retired_paths(folder)
@@ -484,7 +524,12 @@ def clean(settings, item, release, *, before_effects=None):
         evidence = [(name, owned_path(root, name, [*protected, work]))
                     for name in cleanup.get('evidence', []) if name not in retired['evidence']]
         declared.append((folder, spec, copies, evidence, retired))
-    targets = sorted(path for _, _, copies, evidence, _ in declared for _, path in [*copies, *evidence])
+        for copy, path in copies:
+            if has_checkout_identity(copy):
+                key = (path, copy['head'], copy['ref'], *copy['identity'])
+                claimed_copies[key] = claimed_copies.get(key, 0) + 1
+    own_paths = {path for _, _, copies, _, _ in declared for _, path in copies}
+    targets = sorted([*own_paths, *(path for _, _, _, evidence, _ in declared for _, path in evidence)])
     if any(contains(left, right) for left, right in zip(targets, targets[1:])):
         raise ValueError('Cleanup declarations overlap')
 
@@ -497,7 +542,8 @@ def clean(settings, item, release, *, before_effects=None):
     archive_skips = []
     seat_retained = (clean_hosted(settings, recorder, areas, registered, by_release,
                                   keep | {release}, archive_root, archived, archive_skips) if areas else [])
-    own_paths = {path for _, _, copies, _, _ in declared for _, path in copies}
+    if attempt is not None:
+        retire_carry(settings, attempt, release, seat_retained)
     seat = settings.get('seat', 'landing seat')
     for path in sorted(registered):
         if root in path.parents and path not in own_paths and not any(area in path.parents for area in areas):
@@ -515,9 +561,12 @@ def clean(settings, item, release, *, before_effects=None):
                     reason = 'the checkout has changed'
                     try:
                         if same_checkout(path, copy, registered):
-                            reason = 'Git retained the dirty, locked or in-use checkout'
-                            command(['git', '-C', str(live), 'worktree', 'remove', str(path)])
-                            reason = None
+                            key = (path, copy['head'], copy['ref'], *copy['identity'])
+                            reason = 'more than one declaration claims this checkout'
+                            if claimed_copies[key] == 1:
+                                reason = 'Git retained the dirty, locked or in-use checkout'
+                                command(['git', '-C', str(live), 'worktree', 'remove', str(path)])
+                                reason = None
                     except (OSError, subprocess.CalledProcessError):
                         pass
                 if reason:
@@ -565,7 +614,7 @@ def disk_available(path):
     return row[0], int(row[3]) * 1024
 
 
-def measure_cleanup(settings, item, release, root):
+def measure_cleanup(settings, item, release, root, *, attempt=None):
     recorder = Recorder(settings)
     measurements = root / '.released-work-disk'
     if measurements.is_symlink():
@@ -580,6 +629,7 @@ def measure_cleanup(settings, item, release, root):
     sweep_again = attached.is_file()
     first = {}
     context = {'instance_id': recorder.binding['instance_id'], 'item': item}
+    carry = {'attempt': attempt} if attempt is not None else {}
 
     def before_effects(commit):
         exact = {'workspace_id': settings['workspace'], 'release': release, 'commit': commit}
@@ -594,7 +644,7 @@ def measure_cleanup(settings, item, release, root):
             _atomic_write(start, _json_bytes(first))
 
     if not finished.exists() and not finished.is_symlink():
-        result = clean(settings, item, release, before_effects=before_effects)
+        result = clean(settings, item, release, before_effects=before_effects, **carry)
         device, free = disk_available(root)
         if device != first['device']:
             raise ValueError('The landing volume changed during cleanup')
@@ -618,7 +668,7 @@ def measure_cleanup(settings, item, release, root):
         return completed['result']
     # A later housekeeping pass can retire evidence that became eligible
     # after publication. It leaves the first observed disk reading in place.
-    result = clean(settings, item, release)
+    result = clean(settings, item, release, **carry)
     result['free_bytes_before'] = reading['before_bytes']
     result['disk-freed'] = completed['result']['disk-freed']
     return result
@@ -629,13 +679,17 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == '--describe-copy':
         print(json.dumps(describe_copy(settings, sys.argv[2])))
         return
-    item, release = map(int, sys.argv[1:])
+    if len(sys.argv) == 4 and sys.argv[1] == '--record-carry':
+        record_carry(settings, Path(sys.argv[2]), sys.argv[3])
+        return
+    item, release = map(int, sys.argv[1:3])
+    attempt = Path(sys.argv[3]) if len(sys.argv) == 4 else None
     root = Path(settings.get('cleanup_root') or settings['work']).resolve(strict=True)
     ledger = root / '.released-work.jsonl'
     descriptor = os.open(ledger, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, 'a', encoding='utf-8') as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        result = measure_cleanup(settings, item, release, root)
+        result = measure_cleanup(settings, item, release, root, attempt=attempt)
         handle.write(json.dumps(result) + '\n')
     print(json.dumps(result))
 

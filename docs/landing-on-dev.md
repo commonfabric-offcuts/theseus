@@ -115,7 +115,10 @@ ref and directory identity; a detached checkout has a null ref. Keep this
 initial record when retrying a landing. Entries from older specifications
 with only a path and head stay in the retained-work list when the copy is
 still present. List separate evidence directories in `cleanup.evidence`.
-The landing kit removes its carry checkout after publication.
+The ordinary landing attempt records the carry checkout’s path, head, ref
+and directory identity before running its checks. Publication removes that
+copy after verification, including on a publication retry, while the
+recorded checkout still matches.
 
 The final publication step verifies the item’s release record through the
 bound CLI. It removes the declared clean checkouts, records their removal and

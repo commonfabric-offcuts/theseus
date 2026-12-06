@@ -288,6 +288,34 @@ class ReleasedWork(unittest.TestCase):
                       second['retained_by_seat'])
         self.assertFalse((folder / 'RETIRED-WORK.json').exists())
 
+        # The new occupant can be declared for another landing while the old
+        # declaration remains. Its own release must ship before removal.
+        new = self.work / '36-land'
+        new.mkdir()
+        (new / 'SPEC.json').write_text(json.dumps({'release': 16, 'items': [36], 'cleanup': {
+            'worktrees': [cleanup.describe_copy(self.settings, tree.name)], 'evidence': [],
+        }}))
+        _, unrelated, _ = self.item(35, 15)
+        self.clean()
+        self.assertTrue(tree.is_dir())
+        self.assertFalse(unrelated.exists())
+        self.records.insert(0, {'release': 16, 'items': [36], 'source': 'deploy', 'commit': self.head})
+        self.clean(item=36, release=16)
+        self.assertFalse(tree.exists())
+
+    def test_landing_retains_two_declarations_for_the_same_checkout(self):
+        folder, tree, _ = self.item(34, 14)
+        new = self.work / '36-land'
+        new.mkdir()
+        other = json.loads((folder / 'SPEC.json').read_text())
+        other.update(release=16, items=[36])
+        other['cleanup']['evidence'] = []
+        (new / 'SPEC.json').write_text(json.dumps(other))
+        receipt = self.clean()
+        self.assertTrue(tree.is_dir())
+        self.assertIn('more than one declaration claims this checkout',
+                      [row['reason'] for row in receipt['retained_by_seat'] if row['path'] == str(tree)])
+
     def test_landing_retains_replaced_checkout_and_legacy_declaration(self):
         _, legacy, _ = self.item(32, 12, legacy=True)
         _, replaced, _ = self.item(34, 14)
@@ -523,6 +551,33 @@ class PublishedWork(kit_fixture.Seat):
         record = json.loads((Path(self.settings['work']) / '.released-work.jsonl').read_text())
         self.assertEqual(record['disk-freed']['release'], 9)
         self.assertTrue(checkout.exists())
+
+    def test_verified_publication_retry_removes_only_the_recorded_carry(self):
+        folder, attempt, checkout, _, seat_work = self.published_fixture()
+        self.settings['clone'] = self.settings['live']
+        self.write_config()
+        spec_path = folder / 'SPEC.json'
+        spec = json.loads(spec_path.read_text())
+        carry = seat_work / 'carry'
+        repository = self.settings['live']
+        head = subprocess.check_output(['git', '-C', repository, 'rev-parse', 'HEAD'], text=True).strip()
+        subprocess.run(['git', '-C', repository, 'worktree', 'add', '-q', '--detach', str(carry), head], check=True)
+        spec_path.write_text(json.dumps(dict(spec, wt=str(carry), source=head)))
+        refused = self.run_kit('cleanup_released_work.py', '--record-carry', attempt, checkout)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn('must name the worktree in SPEC.json', refused.stderr)
+        recorded = self.run_kit('cleanup_released_work.py', '--record-carry', attempt, carry)
+        self.assertEqual(recorded.returncode, 0, recorded.stdout + recorded.stderr)
+        verify = self.kit / 'verify_published_release.py'
+        passing = verify.read_text()
+        verify.write_text('raise SystemExit("fixture verification failed")\n')
+        failed = self.run_kit('publish.sh', '1300', attempt)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertTrue(carry.is_dir())
+        verify.write_text(passing)
+        passed = self.run_kit('publish.sh', '1300', attempt)
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        self.assertFalse(carry.exists())
 
     def test_measurement_only_does_not_retire_a_legacy_landing_after_opt_out(self):
         folder, attempt, checkout, evidence, _ = self.published_fixture(releases_ahead=((11, 1302), (10, 1301)))

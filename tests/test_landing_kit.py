@@ -332,7 +332,7 @@ class Landing(Seat):
                 self.assertEqual(land_args, [str(folder)] + (['--attempt', str(attempt)] if group else []))
                 expected = ['1300', str(dossier), str(attempt)]
                 self.assertEqual(evidence_args, expected)
-                self.assertEqual(json.loads((publication / 'cleanup.out').read_text()), ['1300', '9'])
+                self.assertEqual(json.loads((publication / 'cleanup.out').read_text()), ['1300', '9', str(attempt)])
                 if group:
                     publication.rename(folder / 'initial-publication')
                     out = subprocess.run(
