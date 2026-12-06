@@ -688,9 +688,15 @@ messages. The fixture adds 890 dossier stars and 2,752 Notebook stars through
 Core. Every view has 25 ms of added delay. A second Reader open adds 80 ms to its
 editor-state read with the ordinary open as its control.
 
-Each measure has three samples per tree. The outcome shows medians. The existing
-comparison holds a candidate when every sample is slower than every matched
-live sample. Targets describe what the outcome wants to keep. The Reader and
+Each measure has three samples per tree. Measurements shows the median and
+keeps the first and replay samples from both sides. When the application,
+web and tools Git trees and their archived contents match Live, the deploy
+records that match and lets the speed check pass. For changed trees, a
+timing can hold a candidate only if it exceeds the timing floor in both
+pairs. Each side's replay uses the same tools and archived contents as the
+first comparison. Read counts use their initial comparison. The timing
+floor and owner acceptance are described in [What got worse](targets.md#what-got-worse).
+Targets describe what the outcome wants to keep. The Reader and
 authored-link ceilings subtract the requested improvement from the upper end
 of Triage's Release 389 readings. The existing owner acceptance applies to one
 check and candidate commit. Retrying the same commit beside the same live
@@ -699,6 +705,10 @@ retry uses its own recording times. The duration check uses the times in the
 original local release-check summary. The browser trace and tools are in deploy evidence
 under `release-speed/`, referenced by `02-speed.json`. A refused or incomplete
 browser run stops deployment before the live processes are stopped.
+
+Land the speed rule through the installed predecessor guard. Install the
+reviewed guard after the matching Core is live so the release check and
+Measurements agree on the recorded decision.
 
 Land this deploy change through the judged train path and install and verify the
 updated deploy guard and its speed harness. After the live Core recognizes these

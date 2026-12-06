@@ -9,7 +9,10 @@ import subprocess
 from unittest.mock import patch
 
 from aim_next import cli
+from aim_next.day_cover import update_stands
 from aim_next.profile import write_profile
+from aim_next.cover_values import STANDS_CHARS
+from aim_next.release_chart import _parts, _previous_chart, snapshot
 from aim_next.store import Store
 from test_pipeline_steering import PipelineCase
 from tools.landing.landing_path_reading import Recorder, Refused
@@ -33,14 +36,14 @@ class DayCoverCase(PipelineCase):
         return self.command("pipeline.day_cover_set", {"message_id": root}, WORKSPACE,
                             {"day_cover_revision": revision}, actor=actor)
 
-    def deploy(self, number, minutes=0):
+    def deploy(self, number, minutes=0, *, items=(), epoch=DEPLOYED_MS):
         self.store.record_release({
-            "release": number, "commit": f"{number:040x}", "items": [], "source": "deploy",
-            "deployed_at": datetime.fromtimestamp((DEPLOYED_MS + minutes * MINUTE_MS) / 1000, timezone.utc).isoformat(),
+            "release": number, "commit": f"{number:040x}", "items": list(items), "source": "deploy",
+            "deployed_at": datetime.fromtimestamp((epoch + minutes * MINUTE_MS) / 1000, timezone.utc).isoformat(),
         })
 
-    def refresh(self, number, actor="agent-a", revision=1):
-        return self.command("pipeline.day_cover_refresh", {"release": number, "commit": f"{number:040x}"},
+    def refresh(self, number, actor="agent-a", revision=1, **args):
+        return self.command("pipeline.day_cover_refresh", {"release": number, "commit": f"{number:040x}", **args},
                             WORKSPACE, {"day_cover_revision": revision}, actor=actor)
 
     def cover(self):
@@ -75,7 +78,7 @@ class DayCoverCase(PipelineCase):
         recorder.work = Path(self.temp.name) / "landing"
         return recorder
 
-    def test_landing_refreshes_a_cross_outcome_cover_once_and_keeps_reader_words(self):
+    def open_private_day_cover(self):
         self.committed(self.command("workspace.create", {"id": "today", "title": "The day", "team": []}))
         source = {"kind": "new_topic", "id": "day-draft", "workspace_id": "today"}
         self.committed(self.save_draft("day-draft", source, "day", "Today's notes",
@@ -83,6 +86,9 @@ class DayCoverCase(PipelineCase):
         self.committed(self.prepare("day-draft", "day", submission="open-day", send_op="send-day"))
         self.root = self.committed(self.command("topic.create_and_send", {"submission_id": "open-day"},
                                                {"topic_id": "day"}, op="send-day"))["message_id"]
+
+    def test_landing_refreshes_a_cross_outcome_cover_once_and_keeps_reader_words(self):
+        self.open_private_day_cover()
         self.rejected(self.bind(self.root, actor="agent-a"), "FORBIDDEN")
         self.write_cover(nature="Tracking", stands=STANDS, sections={"how": HOW, "why": "Keep the reason"},
                          waiting=[{"text": "Keep the question", "default": "Keep the default"}])
@@ -111,7 +117,10 @@ class DayCoverCase(PipelineCase):
             self.assertFalse(recorder.refresh_chart(release=True))
         result = self.cover()["cover"]
         self.assertEqual(result["by"], "theseus")
-        self.assertEqual(result["stands"], STANDS.replace("Next: A forecast.\n", "Next: A forecast.\nRelease status: Release 1 is Live.\n"))
+        self.assertEqual(result["stands"].splitlines()[:2],
+                         ["Next: 2 items left · No finish estimate yet", "Release status: Release 1 is Live."])
+        self.assertIn("Keep these notes.", result["stands"])
+        self.assertEqual(_previous_chart(_parts(result["stands"])[1])["releases"][0]["release"], 1)
         sections = {row["key"]: row["text"] for row in result["sections"]}
         self.assertIn(f"| Now | #{build} Build \\| the first piece · Build", sections["how"])
         self.assertIn(f"| Next | #{eligible} Can start now |", sections["how"])
@@ -161,6 +170,86 @@ class DayCoverCase(PipelineCase):
         self.assertTrue(second["cover"]["stands"].endswith("\nOwner's update"))
         self.tick(73)
         self.assertEqual(self.cover()["cover_revision"], second["cover_revision"])
+
+    def test_registered_chart_and_existing_what_strip_follow_two_releases(self):
+        self.open_private_day_cover()
+        self.write_cover(nature="Tracking", stands="Keep the day's notes.",
+                         sections={"what": HOW, "why": "Keep the reason"})
+        self.committed(self.bind(self.root))
+        self.assertIsNone(self.store.view("agent-a", "pipeline_day_cover", WORKSPACE)["message_id"])
+        first = self.add("First release", section="now")
+        second = self.add("Second release", section="now")
+        pending = self.add("Next work", needs=[first])
+        self.add("Following work")
+        now = int(datetime.now(timezone.utc).timestamp() * 1000) - 30 * MINUTE_MS
+        recorder = self.recorder("agent-a")
+        self.deploy(1, items=[700], epoch=now)
+
+        for number, items, now_words in ((2, [first], f"#{second} Second release"),
+                                         (3, [second], "No work is active")):
+            self.deploy(number, minutes=number, items=items, epoch=now)
+            self.assertTrue(recorder.refresh_chart(release=True))
+            cover = self.cover()["cover"]
+            forecast, status = [line for line in cover["stands"].splitlines() if line][:2]
+            self.assertRegex(forecast, r"^Next: 2 items left, done about .* at .* items an hour")
+            self.assertEqual(status, f"Release status: Release {number} is Live.")
+            self.assertIn("Keep the day's notes.", cover["stands"])
+            releases = _previous_chart(_parts(cover["stands"])[1])["releases"]
+            self.assertEqual([release["release"] for release in releases], list(range(1, number + 1)))
+            self.assertEqual(releases[0]["items"][0]["title"], "Title unavailable")
+            sections = {row["key"]: row["text"] for row in cover["sections"]}
+            self.assertIn(f"| Now | {now_words}", sections["what"])
+            self.assertIn(f"| Next | #{pending} Next work |", sections["what"])
+            self.assertNotIn("how", sections)
+            self.assertEqual(sections["why"], "Keep the reason")
+            self.assertTrue(recorder.refresh_chart(release=True))
+            self.assertEqual(cover, self.cover()["cover"])
+
+    def test_prepared_chart_cannot_overwrite_a_concurrent_cover_edit(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.write_cover(nature="Tracking", stands="The original note")
+
+        def edit_after_read(*args, **kwargs):
+            self.write_cover(stands="The owner's new note")
+            return update_stands(*args, **kwargs)
+
+        with patch("aim_next.day_cover.update_stands", side_effect=edit_after_read):
+            self.rejected(self.refresh(1, chart=True), "REVISION_CONFLICT")
+        self.assertEqual(self.cover()["cover"]["stands"], "The owner's new note")
+        self.assertEqual(self.committed(self.refresh(1, chart=True)), {"status": "refreshed"})
+        self.assertIn("The owner's new note", self.cover()["cover"]["stands"])
+
+    def test_prepared_chart_cannot_save_an_older_queue(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.add("First up")
+
+        def change_queue_after_read(*args, **kwargs):
+            self.add("Another item")
+            return update_stands(*args, **kwargs)
+
+        with patch("aim_next.day_cover.update_stands", side_effect=change_queue_after_read):
+            self.rejected(self.refresh(1, chart=True), "REVISION_CONFLICT")
+        self.assertEqual(self.cover()["cover_revision"], 0)
+        self.assertEqual(self.committed(self.refresh(1, chart=True)), {"status": "refreshed"})
+        self.assertTrue(self.cover()["cover"]["stands"].startswith("Next: 2 items left"))
+
+    def test_chart_budget_includes_the_new_status_line(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.deploy(2, minutes=10)
+        with patch("aim_next.release_chart._now_ms", return_value=DEPLOYED_MS + 20 * MINUTE_MS):
+            chart = snapshot(lambda name, args: self.store.view("owner", name, args), "w1", version=6)
+            note = "x" * (STANDS_CHARS - len(update_stands("x", chart)) + 1)
+            self.write_cover(nature="Tracking", stands=note)
+            self.assertEqual(self.committed(self.refresh(2, chart=True)), {"status": "refreshed"})
+        stands = self.cover()["cover"]["stands"]
+        self.assertIn("Release status: Release 2 is Live.", stands)
+        self.assertIn(note, stands)
+        self.assertLessEqual(len(stands), STANDS_CHARS)
+        releases = _previous_chart(_parts(stands)[1])["releases"]
+        self.assertEqual([release["release"] for release in releases], [2])
 
     def test_a_settled_error_can_be_retried_and_the_chart_keeps_refreshing(self):
         self.add("Next work")
