@@ -14,6 +14,7 @@ import time
 import unittest
 
 from aim_next.profile import write_profile
+from aim_next.owner_signal_transport import sender_settings
 from aim_next.store import initialize
 from tools import deploy, setup_instance
 
@@ -119,6 +120,38 @@ class InstanceLoginCase(unittest.TestCase):
             self.install()
         self.assertFalse((self.instance / "owner-signal.json").exists())
 
+    def test_signal_settings_change_rotates_the_sender_identity(self):
+        self.install()
+        db = self.instance / "data.sqlite3"
+        before = sender_settings(db, "login-fixture")
+        changed = dict(self.signal_values, recipient="+12025550103")
+        self.private_json(self.signal_private, changed)
+        self.install()
+        after = sender_settings(db, "login-fixture")
+        self.assertNotEqual(before.revision, after.revision)
+        self.assertNotEqual(before.script, after.script)
+        subprocess.run([str(before.script), "Old authorized notice"], capture_output=True, check=True)
+        old_args, old_body = json.loads(self.signal_receipt.read_text())
+        self.assertEqual((old_args[-1], old_body), (self.signal_values["recipient"], "Old authorized notice"))
+        subprocess.run([str(after.script), "New notice"], capture_output=True, check=True)
+        new_args, new_body = json.loads(self.signal_receipt.read_text())
+        self.assertEqual((new_args[-1], new_body), (changed["recipient"], "New notice"))
+
+    def test_another_instance_cannot_replace_an_existing_seat_wrapper(self):
+        self.install((self.runner,))
+        wrapper = self.wrappers / "aim-next-coder"
+        original = wrapper.read_bytes()
+        other = self.root / "other-instance"
+        other.mkdir(mode=0o700)
+        self.profile_pair(other, "other-login-fixture")
+        config_path = other / "deploy.json"
+        self.private_json(config_path, dict(self.config, instance=str(other)))
+        with self.assertRaisesRegex(deploy.Refused, "seat wrapper belongs to another binding"):
+            setup_instance.install(config_path, self.root / "OtherLaunchAgents", self.signal_private,
+                                   "https://board.example.ts.net", (other / "runner.json",), self.wrappers)
+        self.assertEqual(wrapper.read_bytes(), original)
+        self.assertFalse((other / "owner-signal.json").exists())
+
     @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("THESEUS_TEST_LAUNCHD") == "1",
                          "use the explicit isolated macOS launchd trial")
     def test_real_login_jobs_start_once_and_leave_a_deploy_stop_alone(self):
@@ -159,7 +192,11 @@ class InstanceLoginCase(unittest.TestCase):
                 launchctl("bootstrap", domain, str(path))
             self.wait_until(health.is_file, "the bound Health read completed")
             self.assertEqual(json.loads(health.read_text())["instance_id"], "login-fixture")
-            self.assertEqual(len(list(owned_pids())), 2)
+            initial = set(owned_pids())
+            self.assertEqual(len(initial), 2)
+            binding = plistlib.loads(jobs[0][0].read_bytes())["ProgramArguments"][-1]
+            observed = setup_instance.boot(self.deploy_config, "runner", binding)
+            self.assertEqual({observed["server_pid"], observed["runner_pid"]}, initial)
             stop_services()
             time.sleep(1)
             self.assertEqual(list(owned_pids()), [])

@@ -756,8 +756,8 @@ login check does not create a release record.
 Omit `--seat` to install no CLI wrappers. Repeat it for each explicit seat
 profile. Wrappers are named `aim-next-ACTOR` in `~/.local/bin` unless
 `--wrappers` names another directory. They use the fixed profile selected at
-setup. Use `--launch-agents` to write a set of property lists to a staging
-directory.
+setup. An existing wrapper for a different instance stays in place.
+Use `--launch-agents` to write a set of property lists to a staging directory.
 
 ## Signal sender settings on the Mac
 
@@ -767,8 +767,9 @@ operator-owned JSON file with mode `0600` containing `signal_cli` (the
 absolute executable path), `account` and `recipient` (international phone
 numbers), and optionally `data_dir` (the absolute path of the already
 configured Signal account state). Keep the phone numbers in that file. The
-installer writes a private copy beside the sender and leaves the source
-file alone. The board origin comes from the deploy configuration's
+installer writes a private copy beside each version of the sender and leaves
+the source file alone. A settings change installs a new sender path so an
+invocation already authorized cannot switch recipients. The board origin comes from the deploy configuration's
 `tailnet_origin`, or from an explicit `--signal-origin`.
 
 The optional `owner-signal.json` sits beside the instance database. Keep the instance's `instance_id`,

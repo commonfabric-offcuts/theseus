@@ -4,6 +4,7 @@ from __future__ import annotations
 """Install one Dev instance's macOS login and operator files."""
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import http.client
@@ -19,6 +20,7 @@ import sys
 import tempfile
 import time
 from urllib.parse import urlsplit
+import uuid
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -70,10 +72,19 @@ def _existing(path):
     return info
 
 
-def _write(path, data, mode):
+def _exact_file(path, data, mode):
     current = _existing(path)
-    if current and stat.S_IMODE(current.st_mode) == mode and path.read_bytes() == data:
-        return
+    return current is not None and stat.S_IMODE(current.st_mode) == mode and path.read_bytes() == data
+
+
+def _write(path, data, mode, *, wrapper_pin=None):
+    current = _existing(path)
+    if current:
+        old = path.read_bytes()
+        require(wrapper_pin is None or old.startswith(wrapper_pin),
+                "the existing seat wrapper belongs to another binding")
+        if stat.S_IMODE(current.st_mode) == mode and old == data:
+            return
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
         temp = Path(stream.name)
@@ -82,7 +93,13 @@ def _write(path, data, mode):
             stream.flush()
             os.fchmod(stream.fileno(), mode)
             os.fsync(stream.fileno())
-            os.replace(temp, path)
+            if current is not None:
+                os.replace(temp, path)
+            else:
+                try:
+                    os.link(temp, path)
+                except FileExistsError:
+                    require(_exact_file(path, data, mode), "another operation created an installed file")
         finally:
             temp.unlink(missing_ok=True)
 
@@ -96,6 +113,19 @@ def _login_directory(config):
     return folder
 
 
+@contextmanager
+def _login_lock(config):
+    folder = _login_directory(config)
+    folder.mkdir(mode=0o700, exist_ok=True)
+    fd = os.open(folder / "start.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "rb") as lock:
+        info = os.fstat(lock.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+                "the instance login lock must be a private, owned file")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield folder
+
+
 def _signal_files(config, profile, signal_private, origin):
     board_origin = origin or config.tailnet_origin
     url = urlsplit(board_origin or "")
@@ -104,23 +134,38 @@ def _signal_files(config, profile, signal_private, origin):
             and url.geturl() == board_origin and len(board_origin) <= 160, "give Signal the board's HTTPS origin")
     settings = owner_signal_sender.private_settings(signal_private)
     folder = _login_directory(config)
-    script = folder / "owner-signal-send"
     destination = config.instance / "owner-signal.json"
     old = json.loads(destination.read_text()) if _existing(destination) else {}
     require(isinstance(old, dict) and (not old or old.get("instance_id") == profile.instance_id)
             and set(old) <= {"instance_id", "origin", "script", "recipients"},
             "the existing Signal configuration belongs to a different instance or is invalid")
+    recipients = old.get("recipients", {})
+    require(isinstance(recipients, dict), "the existing Signal recipient map is invalid")
+    entry = {}
+    if DEFAULT_RECIPIENT in recipients:
+        entry = recipients[DEFAULT_RECIPIENT]
+        require(isinstance(entry, dict) and set(entry) == {"script", "ask_text"}
+                and type(entry["ask_text"]) is bool, "the existing owner Signal recipient is invalid")
+    previous_path = entry.get("script", old.get("script", ""))
+    require(isinstance(previous_path, str), "the existing Signal sender path is invalid")
+    prior = Path(previous_path)
+    template = Path(owner_signal_sender.__file__).read_bytes()
+    private = _json_bytes(settings)
+    prior_private = prior.with_name(owner_signal_sender.PRIVATE_NAME) if prior.name else None
+    if (prior.name == "owner-signal-send" and prior.parent.parent == folder
+            and re.fullmatch("signal-[a-f0-9]{32}", prior.parent.name) and prior.parent.resolve() == prior.parent
+            and _exact_file(prior, template, 0o700) and _exact_file(prior_private, private, 0o600)):
+        script = prior
+    else:
+        # An older transport may have authorized an invocation of its exact
+        # sender already. Keep that sender and destination paired forever.
+        version = folder / ("signal-" + uuid.uuid4().hex)
+        script = version / "owner-signal-send"
     result = dict(old, instance_id=profile.instance_id, origin=board_origin, script=str(script))
-    if "recipients" in result:
-        require(isinstance(result["recipients"], dict), "the existing Signal recipient map is invalid")
-        if DEFAULT_RECIPIENT in result["recipients"]:
-            entry = result["recipients"][DEFAULT_RECIPIENT]
-            require(isinstance(entry, dict) and type(entry.get("ask_text")) is bool,
-                    "the existing owner Signal recipient is invalid")
-            result["recipients"][DEFAULT_RECIPIENT] = {"script": str(script), "ask_text": entry["ask_text"]}
-    return [(folder / owner_signal_sender.PRIVATE_NAME, _json_bytes(settings), 0o600),
-            (script, Path(owner_signal_sender.__file__).read_bytes(), 0o700),
-            (destination, _json_bytes(result), 0o600)]
+    if DEFAULT_RECIPIENT in recipients:
+        result["recipients"][DEFAULT_RECIPIENT] = {"script": str(script), "ask_text": entry["ask_text"]}
+    return [(script.with_name(owner_signal_sender.PRIVATE_NAME), private, 0o600),
+            (script, template, 0o700), (destination, _json_bytes(result), 0o600)]
 
 
 def _seat_wrappers(config, server, profiles, folder):
@@ -133,8 +178,14 @@ def _seat_wrappers(config, server, profiles, folder):
         require(re.fullmatch(r"aim-next-[A-Za-z0-9][A-Za-z0-9_.-]*", name)
                 and name.casefold() not in names, "seat wrapper names must be distinct, safe actor names")
         names.add(name.casefold())
+        pin = hashlib.sha256(json.dumps([server.instance_id, str(server.db_path), seat.actor_id]).encode()).hexdigest()
+        marker = "# Theseus seat " + pin + "\n"
+        target = folder / name
+        if _existing(target):
+            require(target.read_bytes().startswith(("#!/bin/sh\n" + marker).encode()),
+                    "the existing seat wrapper belongs to another binding")
         command = shlex.join([config.python, "-I", str(config.live / "bin/aim-next"), "--profile", str(path)])
-        script = ("#!/bin/sh\n"
+        script = ("#!/bin/sh\n" + marker +
                   "value=no\n"
                   "for argument in \"$@\"; do\n"
                   "  if [ \"$value\" = yes ]; then value=no; continue; fi\n"
@@ -146,17 +197,11 @@ def _seat_wrappers(config, server, profiles, folder):
                   "  esac\n"
                   "done\n"
                   f"exec {command} \"$@\"\n")
-        files.append((folder / name, script.encode(), 0o700))
+        files.append((target, script.encode(), 0o700))
     return files
 
 
-def install(config_path, launch_agents, signal_private, signal_origin, seat_profiles, wrappers):
-    config = deploy.load_config(config_path)
-    server, runner = _bound_profiles(config)
-    require(all(path.is_absolute() for path in (config_path, launch_agents, signal_private, wrappers)),
-            "use absolute setup paths")
-    files = _signal_files(config, server, signal_private, signal_origin)
-    files.extend(_seat_wrappers(config, server, seat_profiles, wrappers))
+def _launch_files(config, config_path, launch_agents, server, runner):
     label = "org.commonfabric.theseus." + hashlib.sha256(str(config.instance).encode()).hexdigest()[:20]
     digest = _binding_digest(server, runner)
     for kind in ("server", "runner"):
@@ -165,16 +210,30 @@ def install(config_path, launch_agents, signal_private, signal_origin, seat_prof
         args = [config.python, "-I", str(config.live / "tools/lane_lock.py"), "run",
                 "--label", job, "--", config.python, "-I", str(config.live / "tools/setup_instance.py"),
                 "--config", str(config_path), "boot", kind, "--binding", digest]
-        files.append((launch_agents / (job + ".plist"), plistlib.dumps({
+        yield launch_agents / (job + ".plist"), plistlib.dumps({
             "Label": job, "ProgramArguments": args, "RunAtLoad": True, "KeepAlive": False,
             "EnvironmentVariables": {"PATH": LOGIN_PATH}, "WorkingDirectory": str(config.live),
             "StandardOutPath": str(logfile), "StandardErrorPath": str(logfile),
-        }), 0o600))
-    # Inspect every destination before publishing any of the plan.
-    for path, _, _ in files:
-        _existing(path)
-    for path, data, mode in files:
-        _write(path, data, mode)
+        }), 0o600
+
+
+def install(config_path, launch_agents, signal_private, signal_origin, seat_profiles, wrappers):
+    config = deploy.load_config(config_path)
+    server, runner = _bound_profiles(config)
+    require(all(path.is_absolute() for path in (config_path, launch_agents, signal_private, wrappers)),
+            "use absolute setup paths")
+    with _login_lock(config):
+        signals = _signal_files(config, server, signal_private, signal_origin)
+        seat_files = _seat_wrappers(config, server, seat_profiles, wrappers)
+        pins = {path: b"".join(data.splitlines(keepends=True)[:2]) for path, data, _ in seat_files}
+        files = signals[:-1] + seat_files
+        files.extend(_launch_files(config, config_path, launch_agents, server, runner))
+        # Publish a new Signal route only after its immutable sender exists.
+        files.append(signals[-1])
+        for path, _, _ in files:
+            _existing(path)
+        for path, data, mode in files:
+            _write(path, data, mode, wrapper_pin=pins.get(path))
     return [str(path) for path, _, _ in files]
 
 
@@ -189,10 +248,12 @@ def _recorded_process(config, kind, pids):
     require(len(pids) == 1 and records, "an unrecorded or duplicate service is running")
     pid = pids[0]
     require(deploy.recorded(config, kind) == pid, "the service PID differs from the deploy record")
+    identity = deploy.identity(pid)
+    require(identity, "the recorded service is no longer running")
     receipt = records[-1] / "pid.json"
     if receipt.is_file():
         recorded = json.loads(receipt.read_text()).get("identity")
-        require(not recorded or recorded == deploy.identity(pid), "the service start identity changed")
+        require(not recorded or recorded == identity, "the service start identity changed")
     return pid
 
 
@@ -223,6 +284,14 @@ def _start(config, revision, kind, argv, ready, *, source=None):
     process = deploy.start(config, revision, argv, directory, {"reason": "macOS login"}, source=source)
     try:
         _await_ready(process, directory, ready)
+        # macOS's Python launcher can exec the framework binary before the
+        # ready event. Record the stable command once that exec is complete.
+        current = deploy.identity(process.pid)
+        require(current and process.poll() is None, "the ready service lost its process identity")
+        receipt = directory / "pid.json"
+        recorded = json.loads(receipt.read_text())
+        require(recorded["pid"] == process.pid, "the service PID receipt changed during startup")
+        _write(receipt, _json_bytes(dict(recorded, identity=current)), 0o600)
     except BaseException:
         if process.poll() is None:
             process.terminate()
@@ -241,6 +310,14 @@ def _server(config, revision, profile):
                   and event.get("instance_id") == profile.instance_id and event.get("actor") == profile.actor_id)
 
 
+def _runner_state(profile, pid, rows):
+    children = [child for child, parent, _ in rows if parent == pid]
+    state = profile.store().runner_status()
+    require(state.get("state") == "running" and state.get("lease_expired") is False
+            and (state.get("holder") or {}).get("runner_pid") in [pid, *children],
+            "the recorded runner does not hold the current lease")
+
+
 def _runner(config, revision, profile):
     source = runner_runtime.latest(config)
     argv = deploy.supervisor_argv(config, source)
@@ -252,10 +329,7 @@ def _runner(config, revision, profile):
     store = profile.store()
     if pids:
         pid = _recorded_process(config, "runner", pids)
-        state = store.runner_status()
-        require(state.get("state") == "running" and state.get("lease_expired") is False
-                and (state.get("holder") or {}).get("runner_pid") in [pid, *children],
-                "the recorded runner does not hold the current lease")
+        _runner_state(profile, pid, rows)
         return pid
     deadline = time.monotonic() + 125
     while True:
@@ -275,10 +349,7 @@ def boot(config_path, kind, expected_binding):
     config = deploy.load_config(config_path)
     server, runner = _bound_profiles(config)
     require(_binding_digest(server, runner) == expected_binding, "the login job binds a different instance or authority")
-    folder = _login_directory(config)
-    fd = os.open(folder / "start.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
-    with os.fdopen(fd, "rb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with _login_lock(config) as folder:
         git = ["git", "-C", str(config.live)]
         status = deploy.run(git + ["status", "--porcelain", "--untracked-files=no"])
         head = deploy.run(git + ["rev-parse", "HEAD"])
@@ -299,7 +370,11 @@ def boot(config_path, kind, expected_binding):
                                  str(config.server_profile), "--json", "health"], timeout=20)
             require(health.returncode == 0, "the bound Health read failed")
             value = json.loads(health.stdout)
-            require(value.get("instance_id") == server.instance_id, "Health reported a different instance")
+            require(isinstance(value, dict) and value.get("instance_id") == server.instance_id,
+                    "Health reported a different instance")
+            _recorded_process(config, "server", [server_pid])
+            _recorded_process(config, "runner", [result["runner_pid"]])
+            _runner_state(runner, result["runner_pid"], deploy.processes())
             _write(folder / "health.json", _json_bytes(value), 0o600)
             result["health"] = str(folder / "health.json")
         return result
