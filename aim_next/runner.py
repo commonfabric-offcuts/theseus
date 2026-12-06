@@ -479,6 +479,9 @@ class Runner:
                 selected = builder_wake.selected_claim(db, attempt["recipient_id"], claim_token)
                 if selected is None or not builder_wake.was_delivered(db, attempt["recipient_id"], selected["source"]):
                     raise RunnerError("INVALID_ARGUMENT", "Reconciliation needs the exact confirmed builder wake")
+            superseded = outcome == "unavailable" and reason == "builder_restart_pending"
+            if superseded and not builder_wake.consume_superseded(db, attempt["recipient_id"], claim_token):
+                raise RunnerError("INVALID_ARGUMENT", "A pending restart must have superseded this claim at native start")
             retry, delay = _backoff(row["retry_count"]) if outcome in {"busy", "error"} else (0, delivery.REWAKE_MS)
             head = self._pending_head(db, row["recipient_id"])
             if row["pending_count"] == 0:
@@ -489,7 +492,6 @@ class Runner:
                 due = now + delay
             db.execute("INSERT INTO wake_results VALUES (?,?,?)", (attempt["id"], outcome, now))
             # One attempt to reach the agent (health.py): an accepted notice with work waiting stays unanswered until it acts.
-            superseded = outcome == "unavailable" and reason == "builder_restart_pending"
             if not (reconciled or superseded):
                 self._claim_settled(db, attempt["id"], outcome, now, reason, work=row["pending_count"], from_turn=from_turn)
             db.execute("UPDATE recipient_schedule SET claim_token=NULL,claim_until_ms=NULL,next_due_ms=?,retry_count=? WHERE recipient_id=?", (due, retry, row["recipient_id"]))

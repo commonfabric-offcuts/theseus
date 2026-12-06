@@ -16,6 +16,7 @@ SHUTDOWN = "runner_shutdown"
 TURN = "builder_wake_turn.v1:"
 CLAIM = "builder_wake_claim.v1:"
 DELIVERED = "builder_wake_delivered.v1:"
+SUPERSEDED = "builder_wake_superseded.v1:"
 
 
 def record_turn_end(db, rows, now, status, error_code, observed, runner_token):
@@ -213,6 +214,19 @@ def start_status(store, db, actor, token, now):
 
 def was_delivered(db, actor, source):
     return queue_wake._record(db, DELIVERED + actor) == source
+
+
+def record_superseded(db, actor, token):
+    key = SUPERSEDED + actor
+    if queue_wake._record(db, key) == token:
+        return False
+    queue_wake._save(db, key, token)
+    return True
+
+
+def consume_superseded(db, actor, token):
+    return bool(db.execute("DELETE FROM metadata WHERE key=? AND value=?",
+                           (SUPERSEDED + actor, json.dumps(token))).rowcount)
 
 
 def record_delivery(db, actor, source):

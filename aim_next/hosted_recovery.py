@@ -280,6 +280,8 @@ class HostedRecovery:
             if not queue_wake.still_current(self, db, actor, claim_token, now):
                 return {'status':'stale'}, False
             start = builder_wake.start_status(self, db, actor, claim_token, now)
+            if start == 'restart_pending':
+                return {'status':start}, builder_wake.record_superseded(db, actor, claim_token)
             if start != 'current':
                 return {'status':start}, False
             context = self._recovery_context(db, actor, destination)

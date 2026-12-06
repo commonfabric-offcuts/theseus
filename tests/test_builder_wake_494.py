@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 from aim_next import hosted_notice
 from aim_next.codex_host import Dispatch, Host, HostedThread
+from aim_next.runner import RunnerError
 
 import test_codex_host as native
 from test_queue_wake import BUILDER, QueueWakeFixture
@@ -219,6 +220,9 @@ class BuilderWakeCase(QueueWakeFixture):
         earlier, = self.claims()
         self.assertNotIn("builder_wake", earlier)
         self.end_after_reattach(observed=False)
+        with self.assertRaisesRegex(RunnerError, "must have superseded this claim"):
+            self.store.finish_wake(self.guard, self.token, earlier["claim_token"],
+                                   "unavailable", reason="builder_restart_pending")
 
         observed = self.store.begin_hosted_observation(self.guard, self.token, BUILDER,
                                                        self.destination, earlier["claim_token"], False)
