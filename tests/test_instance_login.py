@@ -159,14 +159,20 @@ class InstanceLoginCase(unittest.TestCase):
         directory = self.instance / "run-server-01"
         directory.mkdir()
         self.private_json(directory / "launch.json", {"argv": deploy.server_argv(old)})
+        dot_path = f"{old.server_profile.parent}/./{old.server_profile.name}"
+        self.assertTrue(self.owner.samefile(dot_path))
+        alias = self.instance / "manual owner.json"
+        os.link(self.owner, alias)
         commands = [
             " ".join(deploy.server_argv(old)),
             f"/usr/bin/python3 bin/aim-next-server --profile {old.server_profile} --port {old.port}",
             f"bin/aim-next-server --port {old.port} --profile={old.server_profile}",
+            f"bin/aim-next-server --profile={dot_path} --port {old.port}",
+            f"bin/aim-next-server --port {old.port} --profile {alias}",
         ]
         for command in commands:
             with self.subTest(command=command), mock.patch.object(
-                    deploy, "processes", return_value=[(111, 1, command)]), mock.patch.object(
+                    setup_instance, "_server_processes", return_value=[(111, 1, command)]), mock.patch.object(
                     setup_instance, "_start") as start:
                 with self.assertRaisesRegex(deploy.Refused, "different local listener"):
                     setup_instance._server(current, "revision", None)
@@ -174,10 +180,17 @@ class InstanceLoginCase(unittest.TestCase):
         unrelated = (111, 1, " ".join(deploy.server_argv(old._replace(server_profile=self.runner))))
         for rows in ([], [unrelated]):
             with self.subTest(rows=rows), mock.patch.object(
-                    deploy, "processes", return_value=rows), mock.patch.object(
+                    setup_instance, "_server_processes", return_value=rows), mock.patch.object(
                     setup_instance, "_start", return_value=222) as start:
                 self.assertEqual(setup_instance._server(current, "revision", None), 222)
             self.assertEqual(start.call_args.args[:4], (current, "revision", "server", deploy.server_argv(current)))
+
+    def test_server_processes_are_scoped_to_the_profile_owner(self):
+        uid = os.getuid()
+        listing = f"{uid + 1} 111 1 foreign server\n{uid} 222 1 own server\n"
+        result = subprocess.CompletedProcess([], 0, stdout=listing)
+        with mock.patch.object(deploy, "run", return_value=result):
+            self.assertEqual(setup_instance._server_processes(), [(222, 1, "own server")])
 
     @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("THESEUS_TEST_LAUNCHD") == "1",
                          "use the explicit isolated macOS launchd trial")
@@ -215,6 +228,7 @@ class InstanceLoginCase(unittest.TestCase):
         self.addCleanup(unload)
         health = self.instance / "login/health.json"
         first_launch = self.instance / "run-server-01/launch.json"
+        old_port = self.config["port"]
         for expected_runs in (1, 2):
             for path, _ in jobs:
                 launchctl("bootstrap", domain, str(path))
@@ -246,9 +260,35 @@ class InstanceLoginCase(unittest.TestCase):
             self.assertEqual(list(owned_pids()), [])
             self.assertEqual(len(list(self.instance.glob("run-server-*"))), expected_runs)
             self.assertEqual(len(list(self.instance.glob("run-runner-*"))), expected_runs)
+            if expected_runs == 1:
+                self.assert_manual_alias_blocks_login(old_port, binding)
             unload()
             health.unlink()
         self.assertFalse(self.signal_receipt.exists(), "startup did not send a notice")
+
+    def assert_manual_alias_blocks_login(self, old_port, binding):
+        checkout = Path(self.config["live"])
+        relative = f"{os.path.relpath(self.owner.parent, checkout)}/./{self.owner.name}"
+        self.assertTrue(self.owner.samefile(checkout / relative))
+        log = self.root / "manual-server.log"
+        with log.open("wb") as stdout:
+            process = subprocess.Popen(
+                [self.config["python"], "-I", "bin/aim-next-server", "--port", str(old_port),
+                 f"--profile={relative}"],
+                cwd=checkout, stdout=stdout, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        try:
+            self.wait_until(lambda: '"status": "ready"' in log.read_text() or process.poll() is not None,
+                            "the manually started server became ready")
+            self.assertIsNone(process.poll(), log.read_text())
+            for kind in ("server", "runner"):
+                with self.subTest(manual_kind=kind), self.assertRaisesRegex(deploy.Refused, "different local listener"):
+                    setup_instance.boot(self.deploy_config, kind, binding)
+            self.assertIsNone(process.poll())
+            self.assertFalse((self.instance / "run-server-02").exists())
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            process.wait(timeout=10)
 
     def wait_until(self, predicate, what):
         deadline = time.monotonic() + 15

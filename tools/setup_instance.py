@@ -300,6 +300,42 @@ def _start(config, revision, kind, argv, ready, *, source=None):
     return process.pid
 
 
+def _server_processes():
+    # Only this operator can start a server with their private profile.
+    result = deploy.run(["/bin/ps", "-axo", "uid=,pid=,ppid=,command="], timeout=5)
+    require(result.returncode == 0, "the local server processes could not be listed")
+    owner = str(os.getuid())
+    rows = []
+    for line in result.stdout.splitlines():
+        uid, pid, parent, command = line.split(None, 3)
+        if uid == owner:
+            rows.append((int(pid), int(parent), command))
+    return rows
+
+
+def _live_server_uses_profile(profile, rows):
+    # ps flattens the argument vector. Keep spaces in the profile path and
+    # look for the next option, since the profile flag can appear in any order.
+    command = re.compile(r"(?:^|[ /])aim-next-server (?:.* )?--profile[ =](.+?)"
+                         r"(?= --[a-z][a-z-]*(?:[ =]|$)|$)")
+    for pid, _, words in rows:
+        match = command.search(words)
+        if match is None:
+            continue
+        path = Path(match.group(1))
+        if not path.is_absolute():
+            result = deploy.run(["/usr/sbin/lsof", "-a", "-p", str(pid), "-d", "cwd", "-F0n"], timeout=5)
+            cwd = next((field[1:] for field in result.stdout.split("\0") if field.startswith("n/")), None)
+            require(result.returncode == 0 and cwd, "the running server's profile directory could not be verified")
+            path = Path(cwd) / path
+        try:
+            if path.samefile(profile):
+                return True
+        except OSError as error:
+            raise deploy.Refused("the running server's profile file could not be verified") from error
+    return False
+
+
 def _stale_server_port(config, rows, record):
     try:
         launch = json.loads((record / "launch.json").read_text())
@@ -313,16 +349,12 @@ def _stale_server_port(config, rows, record):
     old_port = prior[len(local) - 1]
     if not (re.fullmatch(r"[0-9]{1,5}", old_port) and 0 < int(old_port) < 65536 and old_port != local[-1]):
         return False
-    # Detect the managed server and the documented manual launch, including
-    # when the interpreter rendered by ps or the option order differs.
-    listener = re.compile(r"(?:^|[ /])aim-next-server (?:.* )?--profile[ =]"
-                          + re.escape(str(config.server_profile)) + r"(?: |$)")
-    return not any(listener.search(command) for _, _, command in rows)
+    return not _live_server_uses_profile(config.server_profile, rows)
 
 
 def _server(config, revision, profile):
     argv = deploy.server_argv(config)
-    rows = deploy.processes()
+    rows = _server_processes()
     records = _runs(config, "server")
     if records and not _stale_server_port(config, rows, records[-1]):
         pids = deploy.running_servers(config, rows)
