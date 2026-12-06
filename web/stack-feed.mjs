@@ -343,6 +343,7 @@ export class StackFeed {
   paintArrangement(reading) {
     const messages = this.arrangeMessages ?? this.messages();
     const active = this.doc.activeElement;
+    const keyboardFocus = active?.matches?.(':focus-visible');
     const focusedEntry = this.list.contains(active) && (entryOf(this.list, active) ??
       this.entryFor(active?.closest?.('.reply-stack')?.dataset.stack));
     const previousStacks = this.state.stacks;
@@ -399,7 +400,7 @@ export class StackFeed {
     } }));
     if (focusedEntry && this.state.trashed?.has(focusedEntry.dataset.id) &&
         [active, this.doc.body, null].includes(this.doc.activeElement)) {
-      if (focusedStack) this.focusAfterDossier(dossierOf(focusedStack), previousStacks)();
+      if (focusedStack) this.focusAfterDossier(dossierOf(focusedStack), previousStacks, keyboardFocus)();
       else this.focusAfterRemoval(Number(focusedEntry.dataset.seq));
     }
     for (const entry of entries(this.list)) {
@@ -425,7 +426,7 @@ export class StackFeed {
       this.list.focus({ preventScroll: true });
     }
   }
-  focusAfterDossier(root, stacks = this.state.stacks) {
+  focusAfterDossier(root, stacks = this.state.stacks, keyboard = this.doc.activeElement?.matches?.(':focus-visible')) {
     const at = stacks.findIndex(stack => dossierOf(stack) === root);
     const order = [...stacks.slice(at + 1), ...stacks.slice(0, Math.max(0, at)).reverse()]
       .filter(stack => dossierOf(stack) !== root).map(stack => stack.id);
@@ -437,7 +438,17 @@ export class StackFeed {
       if (next) {
         const title = this.state.sections?.get(next)?.querySelector(':scope > .stack-toggle, :scope > .stack-frame-head .stack-name');
         if (title?.getClientRects().length) {
-          title.focus({ preventScroll: true, focusVisible: true });
+          if (!title.hasAttribute('data-dossier-focus')) {
+            const clear = () => {
+              title.removeAttribute('data-dossier-focus');
+              title.removeEventListener('blur', clear);
+              title.removeEventListener('keydown', clear);
+            };
+            title.addEventListener('blur', clear);
+            title.addEventListener('keydown', clear);
+          }
+          title.dataset.dossierFocus = keyboard ? 'keyboard' : 'pointer';
+          title.focus({ preventScroll: true, focusVisible: Boolean(keyboard) });
           revealSelection(title);
         } else this.focusOn(next);
         this.currentDossier?.(dossierOf(shown.get(next)));
@@ -1675,7 +1686,7 @@ export class StackFeed {
     return [...this.messages().values()]
       .reduce((newest, each) => (each.stack_position?.root_id === root ? Math.max(newest, each.seq) : newest), boundary);
   }
-  setAside(stack, below, { undoable = true, restoreThrough, restoreKey, focus = true, at = null, committed = null, undoRevision, phoneSwipe, dossierTitle } = {}) {
+  setAside(stack, below, { undoable = true, restoreThrough, restoreKey, focus = true, at = null, committed = null, undoRevision, phoneSwipe, keyboard = phoneSwipe ? false : undefined, dossierTitle } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
@@ -1683,7 +1694,7 @@ export class StackFeed {
     const active = focus ? this.doc?.activeElement : null;
     const activeDossier = active?.closest?.('.reply-stack')?.dataset.dossier;
     const keepFocus = undoRevision !== undefined && this.currentDossier && activeDossier && activeDossier !== root;
-    const moveFocus = below && focus && !keepFocus && (kept || this.focusOpenHeading) ? this.focusAfterDossier(root) : null;
+    const moveFocus = below && focus && !keepFocus && (kept || this.focusOpenHeading) ? this.focusAfterDossier(root, this.state.stacks, keyboard) : null;
     const focused = moveFocus ? active : null;
     let displaced = null;
     // Below More through the newest message of the dossier the page has seen.
@@ -1836,7 +1847,7 @@ export class StackFeed {
   swipeAct(target, folds, through = false) {
     const gesture = this.gestureTarget(target);
     if (!gesture) return this.refuseFold('Nothing to fold here');
-    if (gesture.whole && folds) return this.setAside(gesture.found.stack, true);
+    if (gesture.whole && folds) return this.setAside(gesture.found.stack, true, { keyboard: false });
     if (gesture.whole && !folds && positionOf(gesture.found.stack)?.below) return this.setAside(gesture.found.stack, false);
     if (!gesture.item) return this.refuseFold('Nothing to fold here');
     if (!folds && this.state.recordRows.has(gesture.item.id)) {
@@ -1912,7 +1923,7 @@ export class StackFeed {
       if (event.repeat) return;
       const found = stackOf(this.list, entry);
       if (!found) return false;
-      return this.setAside(found.stack, true);
+      return this.setAside(found.stack, true, { keyboard: true });
     }
     if (action === 'move-up' || action === 'move-down') return this.move(entry, action.slice(5));
     if (action === 'join-up' || action === 'join-down') return this.join(entry, action.slice(5), { anchor: at });

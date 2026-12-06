@@ -187,6 +187,13 @@ try {
     assert.equal(await toast.getByRole('button', { name: 'Undo ⌘Z' }).isVisible(), true);
     await page.screenshot({ path: join(out, `414-${engine}-${width}-${colorScheme}-archive.png`) });
     await flight.waitFor({ state: 'detached' });
+    if (width === 390) {
+      const nextTitle = page.locator('#messages>.reply-stack .stack-name:focus, #messages>.reply-stack>.stack-toggle:focus');
+      await nextTitle.waitFor();
+      assert.equal(await nextTitle.evaluate(node => getComputedStyle(node).outlineStyle), 'none',
+        'a touch Archive selects the next dossier without a separate title ring');
+      await page.screenshot({ path: join(out, `460-${engine}-${width}-touch.png`) });
+    }
     const undo = outcome('stack.aside', unstarred.message_id);
     await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
     assert.equal((await undo).result.through, null);
@@ -260,6 +267,37 @@ try {
     await flight.waitFor({ state: 'detached' });
     assert.equal(await toast.count(), 0);
     assert.equal(archives().length, 7);
+    await page.unroute('**/api/command');
+    const feedTitle = '#messages>.reply-stack .stack-name:focus, #messages>.reply-stack>.stack-toggle:focus';
+    const moveFrom = plain.locator(':scope > .stack-toggle, :scope > .stack-frame-head .stack-name').first();
+    await moveFrom.focus();
+    const keyboardArchive = outcome('stack.aside', unstarred.message_id);
+    await page.keyboard.press('Meta+ArrowRight');
+    assert.equal((await keyboardArchive).status, 'committed');
+    const keyboardTarget = page.locator(feedTitle);
+    await keyboardTarget.waitFor();
+    const keyboardIndicator = await keyboardTarget.evaluate(node => (
+      node.classList.contains('stack-name') ? getComputedStyle(node).outlineStyle :
+        getComputedStyle(node.closest('.reply-stack')).getPropertyValue('--stack-tab-shadow').trim()));
+    assert.notEqual(keyboardIndicator, '', 'Command-Right keeps the next dossier selected');
+    assert.notEqual(keyboardIndicator, 'none', 'Command-Right keeps the keyboard indicator');
+    assert.equal(await keyboardTarget.getAttribute('data-dossier-focus'), 'keyboard');
+    await page.screenshot({ path: join(out, `460-${engine}-${width}-keyboard.png`) });
+    if (engine === 'chromium' && width === 1280) {
+      const keyboardRestore = outcome('stack.aside', unstarred.message_id);
+      await page.keyboard.press('Meta+z');
+      assert.equal((await keyboardRestore).result.through, null);
+      await moveFrom.focus();
+      await title(plain).hover();
+      const wheelArchive = outcome('stack.aside', unstarred.message_id);
+      await page.mouse.wheel(-160, 0);
+      assert.equal((await wheelArchive).status, 'committed');
+      const wheelTarget = page.locator(feedTitle);
+      await wheelTarget.waitFor();
+      assert.equal(await wheelTarget.getAttribute('data-dossier-focus'), 'pointer');
+      assert.equal(await wheelTarget.evaluate(node => getComputedStyle(node).outlineStyle), 'none');
+      await page.screenshot({ path: join(out, `460-${engine}-${width}-wheel.png`) });
+    }
     assert.deepEqual(errors, []);
     await cdp?.detach();
     await context.close();
