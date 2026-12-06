@@ -51,7 +51,7 @@ test('release chart validation bounds the schema and rejects hostile or invalid 
 test('the day snapshot draws both past plots and keeps the saved release quote', () => {
   const at = deployed + 60000;
   const passage = 'Release 1 · Since previous release 25 min · #9 Open sooner';
-  const data = { ...snapshot(), version: 6, first_predictions: [],
+  const data = { ...snapshot(), version: 6, day_predictions: [],
     day: { at_ms: at, items_left: 1, shipped_items: 0, pace_per_hour: 0,
       recent_releases: [[1, at, []]], expected_ms: null, slow_ms: null,
       up_next: [{ number: 10, title: 'Check a phone', wait: 'Tony', hold: 'Tony',
@@ -61,6 +61,7 @@ test('the day snapshot draws both past plots and keeps the saved release quote',
   assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
   for (const broken of [
     { ...data, projected: [] },
+    { ...data, first_predictions: [] },
     { ...data, day: { ...data.day, slow_ms: at, expected_ms: at } },
     { ...data, day: { ...data.day, items_left: 2 } },
     { ...data, releases: Array.from({ length: 13 }, (_, n) => row(n + 1)) },
@@ -74,6 +75,12 @@ test('the day snapshot draws both past plots and keeps the saved release quote',
     assert.equal(stands.slice(start, end), passage);
   }
   assert.equal(cover.querySelector('[data-projected]'), null);
+  const { day_predictions, ...legacyDay } = data;
+  const oldDay = { ...legacyDay, first_predictions: day_predictions };
+  assert.deepEqual(parseReleaseChart(JSON.stringify(oldDay)), oldDay);
+  const oldDayCover = coverSheet(doc, { stands: stands.replace(JSON.stringify(data), JSON.stringify(oldDay)),
+    revision: 4, root_id: 'root', waiting: [] }, options);
+  assert.equal(plots(oldDayCover).length, 2);
   const older = { ...snapshot(Array.from({ length: 40 }, (_, n) => row(n + 1))), version: 5,
     projected_at_ms: at, projected: [], first_predictions: [], release_predictions: {} };
   const oldCover = coverSheet(doc, { stands: fence(older), waiting: [] }, options);

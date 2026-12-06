@@ -73,11 +73,11 @@ function projectTimes(rows, lastTime, snapshotTime, version) {
   });
 }
 
-function validPredictions(data) {
-  if (!Array.isArray(data.first_predictions)) return false;
+function validPredictions(data, field) {
+  if (!Array.isArray(data[field])) return false;
   const spans = [];
   let lastTime = -1;
-  for (const group of data.first_predictions) {
+  for (const group of data[field]) {
     if (!Array.isArray(group) || group.length !== 2) return false;
     const [time, numbers] = group;
     if (!timestamp(time) || time <= lastTime || !Array.isArray(numbers) ||
@@ -120,9 +120,11 @@ export function parseReleaseChart(source) {
   let data;
   try { data = JSON.parse(source.split(PASSAGES, 1)[0]); } catch { return null; }
   const fields = ['version', 'kind', 'gap_cap_minutes', 'lead_cap_minutes', 'releases'];
+  const predictionField = data?.version === 6 && Object.hasOwn(data, 'day_predictions') ?
+    'day_predictions' : 'first_predictions';
   if (data?.version >= 3 && data.version <= 5) fields.push('projected_at_ms', 'projected');
   if (data?.version === 4 || data?.version === 5) fields.push('first_predictions', 'release_predictions');
-  if (data?.version === 6) fields.push('day', 'first_predictions');
+  if (data?.version === 6) fields.push('day', predictionField);
   if (data?.version === 5 && Object.hasOwn(data, 'more_waiting')) {
     if (data.more_waiting !== true) return null;
     fields.push('more_waiting');
@@ -156,7 +158,7 @@ export function parseReleaseChart(source) {
         !data.projected.every(row => validProjectedRow(row, data.version))) return null;
     if (!projectTimes(data.projected, lastTime, data.projected_at_ms, data.version).every(timestamp)) return null;
   }
-  if (data.version >= 4 && !validPredictions(data)) return null;
+  if (data.version >= 4 && !validPredictions(data, predictionField)) return null;
   if (data.version === 6 && !validDay(data.day)) return null;
   return data;
 }

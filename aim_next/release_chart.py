@@ -380,7 +380,7 @@ def snapshot(view, workspace, *, version=4, previous_stands=''):
               if since is not None and since <= row['deployed_ms'] <= projected_at]
     pending, recorded_shipments = (), set()
     if version == 6:
-        pending = _pending_predictions(_previous_chart(_parts(previous_stands)[1]))
+        pending = _pending_predictions(_previous_chart(_parts(previous_stands)[1]), 'day_predictions')
         recorded_shipments.update(number for row in records for number in row['items'])
     records = records[-(visible + MEDIAN_WINDOW):]
     gaps = [None] + [(right['deployed_ms'] - left['deployed_ms']) / MINUTE_MS
@@ -517,8 +517,8 @@ def _item_number(value):
     return type(value) is int and 1 <= value <= MAX_SAFE_ID
 
 
-def _pending_predictions(previous):
-    groups = previous.get('first_predictions', [])
+def _pending_predictions(previous, field='first_predictions'):
+    groups = previous.get(field, [])
     if not isinstance(groups, list):
         raise ValueError('The previous chart has invalid first predictions.')
     spans, last_time = [], -1
@@ -636,7 +636,7 @@ def _day_at(chart, previous, at):
     if shipped is None:
         shipped = {item['number'] for row in chart['releases'] for item in row['items']}
         shipped.update(number for _, _, numbers in day['recent_releases'] for number in numbers)
-    pending = list(_without_shipped(_pending_predictions(previous), sorted(shipped)))
+    pending = list(_without_shipped(_pending_predictions(previous, 'day_predictions'), sorted(shipped)))
     starts = [span[0] for span in pending]
     added, rows = [], []
     for position, item in enumerate(day['up_next'], 1):
@@ -652,7 +652,7 @@ def _day_at(chart, previous, at):
         late = ((day['at_ms'] - first) // MINUTE_MS
                 if first is not None and day['at_ms'] > first else None)
         rows.append(dict(item, first_ms=first, late_minutes=late))
-    data = dict(chart, first_predictions=_prediction_groups(pending + added),
+    data = dict(chart, day_predictions=_prediction_groups(pending + added),
                 day=dict(day, at_ms=at, expected_ms=expected, slow_ms=slow, up_next=rows))
     data.pop('recorded_shipments', None)
     return data
