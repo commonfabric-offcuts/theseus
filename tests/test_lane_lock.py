@@ -1,4 +1,7 @@
 """Lane runs and landings share flocks on one Mac (1195), driven through the real command."""
+from __future__ import annotations
+
+import json
 import os
 from pathlib import Path
 import signal
@@ -44,10 +47,10 @@ class LaneLockTest(unittest.TestCase):
                 pass
         self.tmp.cleanup()
 
-    def start(self, action, label, name, code=0):
+    def start(self, action, label, name, code=0, cwd=None):
         marker, release = self.dir / (name + '.started'), self.dir / (name + '.release')
         proc = subprocess.Popen([sys.executable, str(TOOL), action, '--label', label, '--'] + held_command(marker, release, code),
-                                env=self.env, stderr=subprocess.PIPE, text=True)
+                                env=self.env, cwd=cwd, stderr=subprocess.PIPE, text=True)
         self.procs.append(proc)
         return proc, marker, release
 
@@ -88,13 +91,32 @@ class LaneLockTest(unittest.TestCase):
         self.assertNotIn('1174 green', self.status())
 
     def test_a_fourth_run_waits_for_one_of_three_slots(self):
+        # Use the hosted layout without opening a profile or sharing live locks.
+        seat = self.dir / 'hosted-runner' / 'seats' / 'seat-fixture'
+        checkout = seat / 'work' / 'checkout'
+        checkout.mkdir(parents=True)
+        (seat / 'coder-2-2.profile.json').touch()
+        self.env.pop('THESEUS_LANE_SEAT', None)
+        log = Path(self.env['THESEUS_LOCK_DIR']) / 'run-slot-waits.jsonl'
         runs = [self.start('run', 'lane {}'.format(i), 'run{}'.format(i)) for i in range(3)]
         for _, marker, _ in runs:
             self.until(marker.exists, 'three runs start')
-        fourth, marker4, release4 = self.start('run', 'lane 3', 'run3')
+        self.assertFalse(log.exists())
+        started_after_ms = time.time_ns() // 1000000
+        before_probe_ns = time.monotonic_ns()
+        fourth, marker4, release4 = self.start('run', 'lane 3', 'run3', cwd=checkout)
+        self.until(lambda: 'all 3 run slots are in use' in self.stderr_so_far(fourth), 'the fourth run waits for a slot')
+        started_before_ms = time.time_ns() // 1000000
         self.stays(lambda: not marker4.exists(), 'a fourth run does not start while three hold the slots')
+        self.assertFalse(log.exists())
         runs[1][2].touch()
         self.until(marker4.exists, 'the fourth run starts once a slot frees')
+        wait, = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(wait['seat'], 'coder-2-2')
+        self.assertGreaterEqual(wait['started_ms'], started_after_ms)
+        self.assertLessEqual(wait['started_ms'], started_before_ms)
+        self.assertGreaterEqual(wait['duration_ms'], 600)
+        self.assertLessEqual(wait['duration_ms'], (time.monotonic_ns() - before_probe_ns) // 1000000)
         for _, _, release in runs:
             release.touch()
         release4.touch()
@@ -116,6 +138,7 @@ class LaneLockTest(unittest.TestCase):
         self.until(late_marker.exists, 'the late run starts once the landing ends')
         late_release.touch()
         self.assertEqual(late.wait(WAIT), 0)
+        self.assertFalse((Path(self.env['THESEUS_LOCK_DIR']) / 'run-slot-waits.jsonl').exists())
 
     def test_a_run_waiting_for_a_slot_does_not_start_while_a_landing_is_pending(self):
         runs = [self.start('run', 'lane {}'.format(i), 'w{}'.format(i)) for i in range(3)]

@@ -9,7 +9,13 @@ A landing first marks itself pending, so no new run starts, then waits for the r
 already started to end. Every lock is a kernel flock on an open file, and the wrapped command
 inherits that file, so the lock is held until both the wrapper and its command have exited,
 for any reason: a wrapper killed with kill -9 leaves the lock with its still-running command.
+
+Completed slot waits are appended to run-slot-waits.jsonl in the lock directory.
+Each row records the seat, UTC epoch start in milliseconds, and monotonic duration in
+milliseconds. Use THESEUS_LANE_SEAT to identify a seat outside its hosted work directory.
 """
+from __future__ import annotations
+
 import argparse
 import fcntl
 import json
@@ -22,6 +28,7 @@ import sys
 import time
 
 SLOTS = 3
+WAIT_LOG = 'run-slot-waits.jsonl'
 # Lanes run their tests with HOME pointed at scratch, so the default comes from the
 # account's own home and every seat on this Mac meets the same files.
 DEFAULT_DIR = Path(pwd.getpwuid(os.getuid()).pw_dir) / '.local' / 'share' / 'theseus' / 'locks'
@@ -88,21 +95,55 @@ def say(text):
     print('lane-lock: ' + text, file=sys.stderr, flush=True)
 
 
+def run_seat():
+    explicit = os.environ.get('THESEUS_LANE_SEAT')
+    if explicit:
+        return explicit
+    cwd = Path.cwd()
+    for folder in (cwd, *cwd.parents):
+        if (folder.name == 'work' and folder.parent.name.startswith('seat-')
+                and folder.parent.parent.name == 'seats'
+                and folder.parent.parent.parent.name == 'hosted-runner'):
+            profiles = list(folder.parent.glob('*.profile.json'))
+            if len(profiles) == 1:
+                return profiles[0].name[:-len('.profile.json')]
+            return folder.parent.name
+    return 'unknown'
+
+
+def record_slot_wait(directory, started_ms, started_ns, finished_ns):
+    try:
+        record = {'seat': run_seat(), 'started_ms': started_ms,
+                  'duration_ms': (finished_ns - started_ns) // 1000000}
+        data = (json.dumps(record) + '\n').encode('utf-8')
+        fd = os.open(directory / WAIT_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            if os.write(fd, data) != len(data):
+                say('slot wait measurement was only partly written')
+        finally:
+            os.close(fd)
+    except OSError as error:
+        say('could not record the slot wait: {}'.format(error))
+
+
 def take_slot(directory, label, slots, poll=1.0):
     """Wait for a free run slot. flock cannot wait on any one of several files, so a
     run with every slot taken tries them all again each second."""
-    announced = False
+    started_ms = None
     while True:
         for index in range(slots):
             try:
                 slot = Held(directory / 'run-slot-{}'.format(index), fcntl.LOCK_EX, blocking=False)
             except BlockingIOError:
                 continue
+            if started_ms is not None:
+                record_slot_wait(directory, started_ms, started_ns, time.monotonic_ns())
             slot.name(label)
             return slot
-        if not announced:
+        if started_ms is None:
+            started_ms = time.time_ns() // 1000000
+            started_ns = time.monotonic_ns()
             say('all {} run slots are in use; waiting'.format(slots))
-            announced = True
         time.sleep(poll)
 
 

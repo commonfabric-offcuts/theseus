@@ -54,14 +54,15 @@ cell for one revision, then keep just the new value.
 - For a change that touches web/app.mjs or another shared page module, run the
   whole Node comparison on the frozen head before asking Designer or the
   auditor, and cite its result in the ask.
-- When passing a piece to coder, bind the `coder` lane in the same `piece`
-  command that starts Build. Pass `--clock FILE` with `lane: "coder"`, the
+- Bind each coder's first piece in the same `piece` command that starts Build.
+  Pass `--clock FILE` with that seat's exact bound actor ID as `lane`, the
   `work_class` (`page`, `core` or `database`), the current public assignment
-  `source` (`{kind: "message", id, revision}`), and `forecasts: []` until coder
-  has written an estimate. Any initial forecast must be a typed forecast event
-  citing coder's current public estimate. Check `result.clock.lane` in the
-  `--json` receipt before handing over the piece. The owner or coordinator
-  binds the lane.
+  `source` (`{kind: "message", id, revision}`), and `forecasts: []` until the
+  coder has written an estimate. Any initial forecast must be a typed forecast
+  event citing the coder's current public estimate. Check `result.clock.lane`
+  in the `--json` receipt before handing over the piece. The owner or
+  coordinator binds the first piece, then each coder uses their own lane for
+  take-next.
 - Before freezing, search for every other caller, consumer and entry path of
   what you changed, and say in the review ask what each does now. Then do
   the changed action twice in a row.
