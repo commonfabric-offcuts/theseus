@@ -209,7 +209,13 @@ try {
       try { await journal.comparisonImages(image.key, candidate); } catch { staleDigestRefused = true; }
       finally { crypto.subtle.digest = digest; await write(before); }
       const restored = await read(image.id), restoredBytes = await read(image.bytesId);
+      let unreadable;
+      await write({ ...before, snapshot: { ...before.snapshot, draft: null } });
+      try { [unreadable] = await journal.current(image.key, [image.id]); }
+      finally { await write(before); }
       return { digests, snapshot: after.snapshot, entry: after.snapshot.uploadState.entries[0],
+        damaged: { availability: unreadable?.availability, saved_ms: unreadable?.saved_ms,
+          hasSnapshot: Object.hasOwn(unreadable ?? {}, 'snapshot'), originalSavedMs: before.saved_ms },
         rowUnchanged: JSON.stringify(before) === JSON.stringify(after), restored: JSON.stringify(before) === JSON.stringify(restored),
         data: [...new Uint8Array(afterBytes.data)], restoredData: [...new Uint8Array(restoredBytes.data)],
         metadataUnchanged: JSON.stringify(originalBytes.metadata) === JSON.stringify(afterBytes.metadata), changedDuringHash, staleDigestRefused };
@@ -221,6 +227,8 @@ try {
   assert.equal(bytes.entry.file.sha256, undefined, 'computed digests stay ephemeral');
   assert.deepEqual(Object.values(bytes.digests), [createHash('sha256').update(Buffer.from(imageBytes)).digest('hex')]);
   assert.equal(bytes.changedDuringHash, true); assert.equal(bytes.staleDigestRefused, true);
+  assert.deepEqual(bytes.damaged, { availability: 'unreadable', saved_ms: bytes.damaged.originalSavedMs,
+    hasSnapshot: false, originalSavedMs: bytes.damaged.originalSavedMs });
   results.push({ passed: true, scope: 'actual IDB missing image digest, native image-only comparison, retained bytes unchanged, applied/restored mid-digest stamp mutation', bytes });
   assert.deepEqual(pageErrors, []);
   results.push({ passed: true, scope: 'native typing/save/newer typing; real IDB identical-copy reload; different refused fixture, named pill, first comparison, explicit keep and new-document reload; unchanged frozen snapshot and failed stale/changed choices' });

@@ -291,7 +291,7 @@ function version(label, writing, detail = '') {
 function savedWritingVersion(candidate, { destination = '', recovered = false } = {}) {
   const open = candidate.availability === 'open-in-another-tab';
   const place = open ? 'Kept in another tab' : candidate.availability === 'available' ? 'From a closed tab' : 'Kept on this device';
-  const writing = candidate.snapshot?.draft.body ?? (open ? 'Close the other tab, then Retry to review its writing.' : 'Saved writing is unavailable.');
+  const writing = candidate.snapshot?.draft?.body ?? (open ? 'Close the other tab, then Retry to review its writing.' : 'Saved writing is unavailable.');
   const section = version(recovered ? 'Earlier version · already recovered' : place, writing,
     recovered ? place : candidate.snapshot ? destination : '');
   const saved = candidate.saved_ms;

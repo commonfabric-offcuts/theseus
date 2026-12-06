@@ -8734,6 +8734,7 @@ test('510 shared saved-copy cards show provenance and local save time without wr
   const closed = render({ ...copy, availability: 'available', saved_ms: previous }, { destination: 'Ask from the cover' });
   const prior = render({ ...copy, availability: 'available', saved_ms: previous }, { recovered: true });
   const legacy = render({ availability: 'unreadable', saved_ms: Number.MAX_SAFE_INTEGER });
+  const damaged = render({ availability: 'unreadable', snapshot: { format: 1 }, saved_ms: previous });
 
   assert.equal(open.firstElementChild.textContent, 'Kept in another tab');
   assert.equal(open.querySelector('time').textContent, '12:14 AM');
@@ -8745,6 +8746,7 @@ test('510 shared saved-copy cards show provenance and local save time without wr
   assert.equal(prior.querySelector('time').dateTime, new Date(previous).toISOString());
   assert.equal(legacy.firstElementChild.textContent, 'Kept on this device');
   assert.equal(legacy.querySelector('time'), null);
+  assert.equal(damaged.querySelector('pre').textContent, 'Saved writing is unavailable.');
   assert.equal(closed.querySelector('pre').textContent, 'Saved writing');
 });
 
