@@ -508,3 +508,47 @@ increasing an item's late minutes can change that reading. Calling
 `cover --release-chart` directly advances the snapshot time without
 changing a saved first prediction. An unreadable
 or refused refresh reports the reason in the landing output.
+
+## Keep the current day cover
+
+The person who opens the daily dossier registers its first message with
+`aim-next day-cover OUTCOME MESSAGE`, where OUTCOME is the release pipeline.
+`aim-next day-cover OUTCOME` shows the current binding and its revision.
+Use `--expected N` to fence a change on an earlier read or `--clear` to stop
+automatic updates. The dossier must be on the record in an open topic. Its
+outcome and the release pipeline must have the same owner. An owner or
+coordinator of the dossier’s outcome who can read the pipeline can register
+it. An outcome’s owner or pipeline coordinator can clear its binding.
+Changing to a new day uses the same command with the new dossier. Core
+retains the selection through a runner restart or a fresh installation
+against the same instance.
+
+After recording a deployment, the landing kit asks Core to update the
+registered cover’s release status and its How section’s Now and Next rows.
+The rows follow Core’s order for active work and the first startable item.
+A replay of that deployment leaves the cover as it is. The landing caller
+receives the result of the refresh without needing access to the dossier.
+An explicitly configured chart refresh also updates its chart fence. The
+registration takes effect on the next deployment or qualifying gap.
+
+While Health reports a gap of more than 40 minutes, the runner updates only
+the release status. It names the first active item and its stage, the first
+item waiting to start in Now, or the first startable item in Next. Core keeps the update
+time, at most once every 20 minutes for the same release. An agent or person
+who edited the cover in the preceding 15 minutes keeps their words. The
+status and forecasts use existing cover revisions. Other cover fields
+remain available for the reader’s work.
+
+Core exposes `pipeline_day_cover` with `workspace_id`, returning the selection
+revision and the dossier's first message when the caller can read it.
+`pipeline.day_cover_set` targets `workspace_id`, takes a nullable
+`message_id`, and requires `day_cover_revision`. The landing kit uses
+`pipeline.day_cover_refresh` with `workspace_id` and the just-recorded
+`release` and `commit`, fenced by `day_cover_revision`. The owner and
+pipeline coordinator also read the deployment still due for a refresh.
+Core rechecks the registrant's access and accepts the refresh from the
+pipeline owner or coordinator.
+
+After verifying the built-in refresh and runner on the bound dossier,
+retire `day-root.txt` and the local `gap-alarm3.sh`, `takt-cover.py`,
+`refresh-cover.sh`, and `chart-eta.py` jobs that maintained these fields.

@@ -193,6 +193,40 @@ test('the gap chart distinguishes schema changes and neutral evidence and accept
   assert.equal(legacy.querySelector('.release-chart-schema-legend'), null);
 });
 
+test('the saved day forecast quotes the finish, timeline, and row without moving release anchors', () => {
+  const at = deployed + 60000;
+  const data = { ...snapshot(), version: 6, day_predictions: [],
+    day: { at_ms: at, items_left: 1, shipped_items: 1, pace_per_hour: 3, time_zone: 'America/New_York',
+      recent_releases: [[1, at, []]], expected_ms: at + 20 * 60000, slow_ms: at + 35 * 60000,
+      up_next: [{ number: 10, title: 'Check a phone 🧭', wait: null, hold: null,
+        first_ms: at + 20 * 60000, late_minutes: null }] } };
+  const release = 'Release 1 · Since previous release 25 min';
+  const finish = 'Next: 1 item left, done about 10:51 AM Monday (forecast at 10:31 AM Mon)';
+  const item = '#10 · Check a phone 🧭 · ~10:51 AM (forecast at 10:31 AM Mon)';
+  const leading = 'Before 🧭\n\n```theseus-chart\n';
+  const doc = chartDocument();
+  const options = { nameOf: id => id };
+  const marker = '\nDay forecast passages\n';
+  const source = JSON.stringify(data) + '\nRelease passages\n' + release + marker + finish + '\n' + item;
+  const stands = leading + source + '\n```';
+  const cover = coverSheet(doc, { stands, revision: 4, root_id: 'root', waiting: [] }, options);
+  for (const [selector, expected] of [['.release-day-finish', finish], ['.release-day-run', finish],
+    ['.release-day-row', item], ['.release-chart-stop', release]]) {
+    const mark = cover.querySelector(selector);
+    assert.ok(mark, selector);
+    const quote = releaseChartQuoteSpan(mark);
+    assert.ok(quote, selector);
+    const { start, end, text } = quote.span;
+    assert.equal(text, expected);
+    assert.equal(stands.slice(start, end), expected);
+  }
+  const empty = { ...data, releases: [] };
+  const early = leading + JSON.stringify(empty) + marker + finish + '\n' + item + '\n```';
+  const earlyCover = coverSheet(doc, { stands: early, revision: 5, root_id: 'root', waiting: [] }, options);
+  assert.equal(earlyCover.querySelectorAll('.release-chart-stop').length, 0);
+  assert.equal(releaseChartQuoteSpan(earlyCover.querySelector('.release-day-row')).span.text, item);
+});
+
 test('both release plots and the surrounding prose point into the saved cover', () => {
   const doc = chartDocument();
   const passage = 'Release 1 · Live at noon · #1 Read the chart 🧭';
