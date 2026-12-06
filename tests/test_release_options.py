@@ -38,3 +38,9 @@ class ReleaseOptions(unittest.TestCase):
     def test_no_offer_for_a_busy_slot_or_an_unready_first_piece(self):
         self.assertIsNone(release_options([piece(7)], {"id": "p-release"}, [], 1000))
         self.assertIsNone(release_options([piece(7, waiting_on="auditor", approved=False)], None, [], 1000))
+
+    def test_a_verified_group_stays_shipped_when_another_release_takes_the_slot(self):
+        record = {"revision": 3, "group": None, "selected": {"option": "group", "items": [7, 8]},
+                  "transfer": {"piece_id": "p-shipped"}}
+        options = release_options([], {"id": "p-next"}, [], 1000, record=record, shipped=True)
+        self.assertEqual(options["selected"], {"option": "group", "items": [7, 8], "status": "shipped"})

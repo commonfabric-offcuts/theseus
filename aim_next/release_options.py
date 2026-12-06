@@ -92,6 +92,8 @@ def release_options(work_pieces, release_piece, stage_rows, now_ms, *,
     if release_piece:
         if not selected:
             return None
+        if shipped:
+            return dict(options, selected=dict(selected, status="shipped"))
         in_progress = (record.get("transfer") or {}).get("piece_id") == release_piece["id"]
         return dict(options, selected=dict(selected, status="release_in_progress" if in_progress else "landing_slot_taken"))
 

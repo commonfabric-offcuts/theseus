@@ -1374,7 +1374,7 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         sources = cache.get("release_plan_sources", {})
         transfer = record.get("transfer")
         release = (db.execute("SELECT commit_sha,items FROM releases WHERE number=?", (transfer["release"],)).fetchone()
-                   if transfer and not release_piece else None)
+                   if transfer and (not release_piece or release_piece["id"] != transfer["piece_id"]) else None)
         shipped = bool(release and release["commit_sha"] == transfer["merge_commit"]
                        and _loads(release["items"], []) == record["selected"]["items"])
         options = release_options(work_pieces, release_piece, stage_rows, _now_ms(), record=record,
