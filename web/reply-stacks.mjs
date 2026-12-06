@@ -914,11 +914,13 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   const repliers = head.repliers.length ? piece('repliers', () => element(doc, 'span', 'stack-repliers')) : null;
   if (repliers) detailText(repliers, ` · ${head.repliers.map(nameOf).join(', ')}`);
   const checking = state.checking.get(stack.id);
+  const forYou = state.headerUnread ? [stack.head, ...stack.replies].filter(state.headerUnread).length : null;
   const newMark = (className, words) => {
     const mark = checking?.node ?? piece(className, () => act('new', className + ' stack-new-action', undefined, 'Open and read the newest new message'));
     detailText(mark, words);
     mark.setAttribute('role', 'button'); mark.tabIndex = 0;
-    mark.setAttribute('aria-label', checking ? 'Checked; no new messages' : 'Open and read the newest new message');
+    mark.setAttribute('aria-label', checking ? 'Checked; no new messages'
+      : forYou !== null ? 'Open and read the newest message for you' : 'Open and read the newest new message');
     // Binding is refreshed independently of DOM identity. Retired controls
     // cannot act, and current owners still decide permission/refusal.
     mark.onkeydown = event => {
@@ -928,8 +930,8 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
     };
     return mark;
   };
-  const fresh = checking?.kind === 'fresh' || (!checking && !discloseNew && head.fresh)
-    ? newMark('stack-fresh', checking ? '✓' : ' · ' + head.fresh + ' new') : null;
+  const fresh = checking?.kind === 'fresh' || (!checking && (forYou ?? (!discloseNew && head.fresh)))
+    ? newMark('stack-fresh', checking ? '✓' : forYou === null ? ' · ' + head.fresh + ' new' : ' · ' + forYou + ' for you') : null;
   detailChildren(meta, [count, ...(repliers ? [repliers] : []), ...(fresh ? [fresh] : [])]);
   const minted = head.mintedBy ? piece('minted', () => element(doc, 'span', 'stack-named')) : null;
   if (minted) {
@@ -968,7 +970,8 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   detailText(star, firstStarred ? '★\uFE0E' : '☆\uFE0E');
   star.setAttribute('aria-label', starWords); star.title = starWords;
   star.setAttribute('aria-pressed', String(firstStarred));
-  const newHead = checking?.kind === 'head' || (!checking && head.headNew) ? newMark('stack-new', checking ? '✓' : 'New') : null;
+  const newHead = forYou === null && (checking?.kind === 'head' || (!checking && head.headNew))
+    ? newMark('stack-new', checking ? '✓' : 'New') : null;
   const tags = original ? stack.head.acts?.tags : null;
   const tagLine = tags?.length ? piece('tags', () => element(doc, 'span', 'stack-tags')) : null;
   if (tagLine) {
@@ -1762,6 +1765,7 @@ export function arrangeStacks(list, messages, options = {}) {
   const { keep = () => false, unread = () => false, quiet = () => false, viewer = null, nameOf = id => id, colorOf = () => null, on = null, home = null, coordinationHost = null, doc = list.ownerDocument } = options;
   const state = stackState(list);
   Object.assign(state, { viewer, colorOf, actorName: options.actorName ?? nameOf, keepArchivedStarred: options.keepArchivedStarred,
+    headerUnread: options.headerUnread,
     again: on?.arrange ?? (() => arrangeStacks(list, messages, options)) });
   if (on) state.on = on;
   const active = list.contains(doc.activeElement) ? doc.activeElement : null;

@@ -8,6 +8,7 @@ import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 import { readNow } from '../web/card-reading.mjs';
 import { Marks } from '../web/marks.mjs';
 import { VisitNew } from '../web/visit-new.mjs';
+import { TopicViews } from '../web/topic-views.mjs';
 
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const file = new URL('../web/reply-stacks.mjs', import.meta.url);
@@ -63,6 +64,32 @@ test('781 real header renderer derives count from unread messages and removes it
   }
   paint(); assert.equal(card.querySelector('.stack-new-action'), null);
   unread.add(root.id); paint(); assert.equal(card.querySelector('.stack-new').textContent, 'New');
+});
+
+test('526 one dossier count follows confirmed sighting while the card keeps its visit look', () => {
+  const doc = miniDocument(); doc.getElementById = () => null;
+  const card = doc.createElement('button'), s = stack(), viewer = 'fixture-reader';
+  s.replies[1].unread = false; // Core settled this agent-to-agent delivery on send.
+  s.replies[2].author_id = viewer;
+  const views = new TopicViews({ instanceId: 'fixture', topicId: root.topic_id, reader: viewer });
+  for (const message of [s.head, ...s.replies]) views.messages.set(message.id, message);
+  const unread = message => !readNow(message, { viewer });
+  const state = { renaming: null, checking: new Map(), headerUnread: message => unread(message) && !views.dossierRead(message) };
+  const paint = () => paintHead(card, s, { state, open: true, unread, nameOf: id => id, doc });
+  paint();
+  assert.equal(card.querySelector('.stack-fresh').textContent, ' · 2 for you');
+  assert.equal(card.querySelectorAll('.stack-new-action').length, 1);
+  const reading = views.dossierReading(10, 30, [root.id, middle.id, oldest.id]);
+  const receipt = { status: 'committed', recorded: true, result: { topic_id: root.topic_id, from_seq: 10, seq: 40 } };
+  assert.deepEqual(views.confirmDossierReading(reading, { ...receipt, recorded: false }), []);
+  s.replies[0].revision = 2;
+  assert.deepEqual(views.confirmDossierReading(reading, receipt), [root.id]);
+  paint();
+  assert.equal(card.querySelector('.stack-fresh').textContent, ' · 1 for you');
+  assert.equal(unread(s.head), true, 'seeing the head does not change its visit look');
+  assert.deepEqual(views.confirmDossierReading(views.dossierReading(30, 30, [middle.id]), receipt), [middle.id]);
+  paint();
+  assert.equal(card.querySelector('.stack-new-action'), null);
 });
 
 function appFixture({ headNew = false, failure = false, marked = false, short = false, waiting = false } = {}) {

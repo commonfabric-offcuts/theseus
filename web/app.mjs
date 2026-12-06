@@ -931,8 +931,17 @@ function noteRead() {
     }
   }
   if (!shown.size) return;
-  for (const [from, through] of seenRanges([...views.messages.values()], seq => shown.has(seq), id => views.runOf(id), bootstrap.actor))
-    views.sighted(from, through, readThrough.seen(topic.id, from, through));
+  const sourceViews = views, epoch = listAccessEpoch;
+  for (const [from, through] of seenRanges([...views.messages.values()], seq => shown.has(seq), id => views.runOf(id), bootstrap.actor)) {
+    const captured = topic.kind === 'topic' ? sourceViews.dossierReading(from, through, arrivals) : null;
+    const report = readThrough.seen(topic.id, from, through);
+    sourceViews.sighted(from, through, report);
+    if (captured?.revisions.size) report.then(receipt => {
+      if (views !== sourceViews || epoch !== listAccessEpoch || retired || registry?.disposed || topicUnavailable) return;
+      const ids = sourceViews.confirmDossierReading(captured, receipt);
+      if (ids.length) feedOf().updateReading(ids);
+    });
+  }
   let changed = false;
   for (const id of arrivals) changed = newAbove.delete(id) || changed;
   if (changed) paintNewAbove();
@@ -2451,12 +2460,13 @@ function feedOf() {
     // The page's own act, once Core answers it, tells the Reader's neighbours whether it could have moved them (item 426).
     send: async envelope => { const receipt = await api.command(envelope); if (receipt?.status === 'committed') views.ownAct(envelope.kind, receipt.result); return receipt; },
     quiet: item => agentTalk(item, bootstrap.actor, bootstrap.actor_kind, whisperPeople().kindOf), filterHost: $('agent-coordination-show'),
-    keep: newOnPage, unread: newOnPage, acted: clearVisitNew, captureArchive: captureArchiveReading,
+    keep: newOnPage, unread: newOnPage, headerUnread: topic?.kind === 'topic' ? dossierForYou : undefined,
+    acted: clearVisitNew, captureArchive: captureArchiveReading,
     captureEmptyReply: id => cardReplies?.captureEmpty(id),
     closeReplyToFold: id => cardReplies?.close(id, { focus: false }),
     nameOf: id => (id === bootstrap.actor ? 'You' : displayActor(id)),
     actorName: displayActor,
-    newest: (stack, mark) => run(() => openDossierNew(stack, mark)),
+    newest: (stack, mark) => run(() => openDossierNew(stack, mark, topic?.kind === 'topic' ? dossierForYou : newOnPage)),
     landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
@@ -2572,6 +2582,8 @@ function clearVisitNew(id) {
   if (visitNew?.clear(id)) queueReadingPaint(id);
 }
 const cardRead = item => readNow(item, { viewer: bootstrap.actor, marked: marks?.state(item.id)?.marked === true, opened: openedIds.has(item.id) });
+const dossierForYou = item => !cardRead(item) && (marks?.state(item.id)?.marked === true ||
+  !views?.dossierRead(item));
 // Each loaded card's read look, agent talk, reply arrow and the dots on the
 // reader's own message while it waits for a reply, as they now stand.
 function paintCardReading(id = null, messages = views?.messages) {
@@ -2709,17 +2721,17 @@ async function landOnMessage(id, serial = ++landingSerial, current = () => true,
 // openedHere. Keep an unknown request for an exact retry under the same authority.
 const dossierNewFlights = new Map(), dossierNewReads = new Map();
 let dossierNewSelection = 0;
-function openDossierNew(stack, mark) {
+function openDossierNew(stack, mark, unread = newOnPage) {
   const previous = dossierNewFlights.get(stack.id), epoch = listAccessEpoch;
   const task = (async () => {
     if (previous) await previous.catch(() => {});
     if (epoch !== listAccessEpoch) return;
-    return readDossierNew(stack, mark);
+    return readDossierNew(stack, mark, unread);
   })();
   dossierNewFlights.set(stack.id, task);
   return task.finally(() => { if (dossierNewFlights.get(stack.id) === task) dossierNewFlights.delete(stack.id); });
 }
-async function readDossierNew(stack, mark) {
+async function readDossierNew(stack, mark, unread = newOnPage) {
   if (topicUnavailable || authorityReviewPending() || registry.disposed ||
       $('reader').open || $('main').inert || document.visibilityState !== 'visible' || !document.hasFocus()) return;
   const selection = ++dossierNewSelection;
@@ -2733,7 +2745,7 @@ async function readDossierNew(stack, mark) {
   // Use the current stack, not a header closure from before a join or a read.
   const now = stackState($('messages')).stacks.find(each => each.id === stack.id);
   if (!now) return;
-  const selected = newestNew(now, newOnPage);
+  const selected = newestNew(now, unread);
   if (!selected) { await checkDossierNew($('messages'), now, mark); return; }
   const item = views.messages.get(selected.id);
   if (!item) return;

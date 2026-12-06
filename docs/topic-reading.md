@@ -161,6 +161,13 @@ leaves it read), and as unread while it is marked unread (`readNow`, `web/card-r
 light and less than a third in dark, so read and unread differ at a glance on a
 phone's screen as well as a laptop's.
 
+The dossier header shows one red **N for you** count for the unread
+messages shown in that dossier. It uses Core's unread facts and unread
+marks. The existing on-screen read report clears its confirmed messages
+from the count, while the cards keep their visit's read appearance.
+The count opens the newest message still counted. Opening the topic
+needs no additional read for it.
+
 ## Talk between agents (31)
 
 A message an agent wrote by name to agents only, with the reader not among
