@@ -12,6 +12,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
+from aim_next.hosted_seats import ACTIVE_LIMIT
 from aim_next.profile import write_profile
 from aim_next.serve import server_for_profile
 from test_build_topics import BuildTopicsCase
@@ -122,7 +123,7 @@ def main():
             for line in sys.stdin:
                 request = json.loads(line)
                 if request["method"] == "ready":
-                    answer = {"origin": server.origin}
+                    answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
                 elif request["method"] == "unrelated-commit":
                     answer = case.committed(case.command("color.set", {"color": request["color"]}, {"actor_id": "relay"},
                                                         {"color_revision": request["revision"]}))

@@ -15,7 +15,7 @@ let browser, releasePage, endedSeatRefused = false;
 const cases = [];
 const refreshFailures = [];
 try {
-  const { origin } = await fixture.control({ method: 'ready' });
+  const { origin, hostedSeatLimit } = await fixture.control({ method: 'ready' });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME, headless: true });
   for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 },
@@ -79,7 +79,7 @@ try {
     await page.waitForURL('**/?team=w1');
     await page.locator('body[data-ready=true]').waitFor();
     await page.getByRole('heading', { name: 'Team', exact: true }).waitFor();
-    await page.getByText('7 agents and Tony · 1 of 8 hosted seats in use').waitFor();
+    await page.getByText(`7 agents and Tony · 1 of ${hostedSeatLimit} hosted seats in use`).waitFor();
     await page.screenshot({ path: join(output, `team-${width}-${colorScheme}.png`), fullPage: true });
     const filter = page.getByRole('group', { name: 'Filter Team' });
     const hosted = filter.getByRole('button', { name: 'Hosted · 6', exact: true });
@@ -102,8 +102,8 @@ try {
     assert.ok(reads.includes('workspace_team'), JSON.stringify(reads));
     assert.deepEqual(await page.locator('.team-card-name').allTextContents(),
       ['Tony', 'Builder', 'Ended seat', 'New seat', 'Relay', 'Reviewer', 'Scribe', 'Watcher']);
-    await page.locator('[data-team-agent=agent-a].agent-violet').waitFor();
-    await page.locator('[data-team-agent=agent-b].agent-olive').waitFor();
+    await page.locator('[data-team-identity=agent-a].agent-violet').waitFor();
+    await page.locator('[data-team-identity=agent-b].agent-olive').waitFor();
     const owner = page.locator('[data-team-actor=owner]');
     assert.equal(await owner.locator('.team-identity-dot').evaluate(dot => getComputedStyle(dot).backgroundColor),
       await owner.locator('.team-card-name').evaluate(name => getComputedStyle(name).color));
@@ -255,7 +255,7 @@ try {
     assert.equal(reads.filter(name => name === 'workspace_team').length, beforeHealth);
     await follow(fromHealth);
     await page.waitForURL('**/?team=w1');
-    await page.getByText('7 agents and Tony · 1 of 8 hosted seats in use').waitFor();
+    await page.getByText(`7 agents and Tony · 1 of ${hostedSeatLimit} hosted seats in use`).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Everyone · 8', exact: true }).getAttribute('aria-pressed'), 'true');
     const outside = page.locator('.team-additions');
     assert.equal(await outside.evaluate(panel => Boolean(
@@ -302,7 +302,7 @@ try {
       assert.deepEqual(operations[0], operations[1]);
       assert.deepEqual(operations[1].args, { actor_id: 'visitor', present: true });
     } else await follow(add);
-    await page.getByText('8 agents and Tony · 1 of 8 hosted seats in use').waitFor();
+    await page.getByText(`8 agents and Tony · 1 of ${hostedSeatLimit} hosted seats in use`).waitFor();
     await page.locator('[data-team-actor=visitor]').getByRole('heading', { name: 'Visiting agent', exact: true }).waitFor();
     await visiting.waitFor({ state: 'detached' });
     if (checkPaging) {
