@@ -22,11 +22,13 @@ class ReleaseOptions(unittest.TestCase):
             "estimated_live_ms": 181000, "deploys_saved": 0, "blocker": None, "sources": [],
         })
         self.assertEqual(options["group"]["blocker"], "companion_approval")
+        self.assertEqual(options["group"]["approval_pending_items"], [8])
         self.assertEqual([item["number"] for item in options["group"]["items"]], [7, 8])
 
     def test_a_second_approval_still_requires_combined_evidence(self):
         options = release_options([piece(7), piece(8, waiting_on="landing_slot")], None, [], 1000)
         self.assertEqual(options["group"]["blocker"], "combined_evidence")
+        self.assertEqual(options["group"]["approval_pending_items"], [])
         self.assertEqual(options["group"]["deploys_saved"], 1)
         self.assertIsNone(options["group"]["estimated_live_ms"])
         self.assertIsNone(options["single"]["estimated_live_ms"])

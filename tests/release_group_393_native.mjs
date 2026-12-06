@@ -102,6 +102,7 @@ try {
   const awaiting = await options();
   assert.ok(awaiting.single.token);
   assert.equal(awaiting.group.blocker, 'companion_approval');
+  assert.deepEqual(awaiting.group.approval_pending_items, [pieces[1].number]);
 
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME_FOR_TESTING });
   const url = origin + '/?pipeline=w1';

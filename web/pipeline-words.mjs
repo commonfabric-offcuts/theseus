@@ -304,6 +304,12 @@ export function factBoxes(answer, now) {
   return [live, next, built];
 }
 
+function releaseApprovalWords(numbers) {
+  if (!numbers?.length) return 'Waiting for approval.';
+  if (numbers.length === 1) return `Waiting for ${numbers[0]}’s approval.`;
+  return `Waiting for approvals on ${listWords(numbers)}.`;
+}
+
 export function releaseOptionWords(options, now) {
   const entries = [];
   if (options?.single) entries.push(['single', 'Ship the ready fix now', options.single]);
@@ -314,7 +320,7 @@ export function releaseOptionWords(options, now) {
     estimate: option.estimated_live_ms == null ? 'Live estimate unavailable' : `Live about ${shownTime(option.estimated_live_ms, now)}`,
     savings: option.deploys_saved === 1 ? '1 fewer deploy if grouped' : '',
     blocker: {
-      companion_approval: `Waiting for ${option.items[1]?.number}’s approval.`,
+      companion_approval: releaseApprovalWords(option.approval_pending_items),
       combined_evidence: 'Waiting for checks on the combined change.',
       fallback_time_too_soon: 'The estimated live time is later than the group’s fallback.',
     }[option.blocker],

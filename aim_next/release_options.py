@@ -124,7 +124,9 @@ def release_options(work_pieces, release_piece, stage_rows, now_ms, *,
                       if piece["id"] != ready["id"] and len(piece["items"]) == 1 and not piece["held"]
                       and not (piece.get("freeze") or {}).get("judged")), None)
     if companion is not None:
+        pending_approvals = [] if companion["approval"] else companion["items"]
         options["group"] = {"items": _items(ready) + _items(companion),
                             "estimated_live_ms": None, "deploys_saved": 1,
-                            "blocker": "combined_evidence" if companion["approval"] else "companion_approval"}
+                            "blocker": "companion_approval" if pending_approvals else "combined_evidence",
+                            "approval_pending_items": pending_approvals}
     return options

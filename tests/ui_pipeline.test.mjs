@@ -133,7 +133,7 @@ test('the ready fix keeps its estimate when the group still needs approval', () 
   const items = [{ number: 7, title: 'Faster opening' }, { number: 8, title: 'Better status line' }];
   const options = releaseOptionWords({
     single: { items: items.slice(0, 1), estimated_live_ms: at(7, 45), deploys_saved: 0, blocker: null },
-    group: { items, estimated_live_ms: null, deploys_saved: 1, blocker: 'companion_approval' },
+    group: { items, estimated_live_ms: null, deploys_saved: 1, blocker: 'companion_approval', approval_pending_items: [8] },
   }, NOW);
   assert.equal(options[0].estimate, 'Live about 7:45 AM');
   assert.equal(options[0].blocker, undefined);
@@ -145,6 +145,15 @@ test('the ready fix keeps its estimate when the group still needs approval', () 
   } }, NOW);
   assert.equal(group.estimate, 'Live about 7:48 AM');
   assert.equal(group.fallback, 'If the group isn’t live by 7:50 AM, ship 7 on its own.');
+});
+
+test('the approval blocker names the pending items in Core’s projection', () => {
+  const items = [{ number: 1 }, { number: 2 }, { number: 3 }];
+  const base = { items, blocker: 'companion_approval' };
+  const words = group => releaseOptionWords({ group }, NOW)[0].blocker;
+  assert.equal(words({ ...base, approval_pending_items: [3] }), 'Waiting for 3’s approval.');
+  assert.equal(words({ ...base, approval_pending_items: [2, 3] }), 'Waiting for approvals on 2 and 3.');
+  assert.equal(words({ ...base, items: items.slice(0, 1) }), 'Waiting for approval.');
 });
 
 test('an answer that is not this instance’s pipeline is refused loudly', () => {
