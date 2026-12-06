@@ -1909,37 +1909,49 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                 view["payload"] = dict(payload, because_message_id=None)
         return view
 
-    def _forecast_people_waits(self, db, actor, workspace_id, number, piece, cache):
-        if "forecast_people" not in cache:
-            cache["forecast_people"] = dict(db.execute(
-                "SELECT id,name FROM actors WHERE kind='human' AND enabled=1"))
-        people = cache["forecast_people"]
-        waiting = set()
-        subjects = db.execute(
-            "SELECT " + ASK_COLUMNS + ",t.kind AS topic_kind,t.workspace_id AS topic_workspace FROM message_subjects s "
-            "JOIN messages m ON m.id=s.message_id JOIN topics t ON t.id=m.topic_id "
-            "WHERE s.workspace_id=? AND s.kind='item' AND s.ref=? AND m.intent='ask' AND m.private_to IS NULL",
-            (workspace_id, str(number)))
-        for message in subjects:
-            topic = {"id": message["topic_id"], "kind": message["topic_kind"], "workspace_id": message["topic_workspace"]}
-            recipients = people.keys() & json.loads(message["addressees"])
-            if recipients and not withheld(message["id"]):
-                try:
-                    self._message_access(db, actor, message["id"])
-                except Refusal:
-                    continue
-                waiting.update(member for member in recipients if self._ask_waits(db, topic, message, member))
+    def _forecast_waits(self, db, actor, workspace_id, number, piece, cache):
+        people = cache.setdefault("forecast_people", {})
+
+        def enabled(recipients):
+            missing = sorted(recipients - people.keys())
+            if missing:
+                marks = ",".join("?" * len(missing))
+                found = dict(db.execute(f"SELECT id,name FROM actors WHERE id IN ({marks}) AND enabled=1", missing))
+                people.update((member, found.get(member)) for member in missing)
+            return (member for member in recipients if people[member] is not None)
+
+        waiting = {}
         for ask in (piece or {}).get("held", ()):
-            recipients = people.keys() & ask["waiting_on"]
-            if not recipients or ask["withheld"]:
+            if ask["withheld"]:
                 continue
             try:
                 message = self._message_access(db, actor, ask["message_id"])
             except Refusal:
                 continue
             if message["private_to"] is None:
-                waiting.update(recipients)
-        return sorted({name for member in waiting if (name := " ".join(people[member].split())[:100])})
+                for member in enabled(set(ask["waiting_on"]) - waiting.keys()):
+                    waiting.setdefault(member, message["id"])
+        subjects = db.execute(
+            "SELECT " + ASK_COLUMNS + ",t.kind AS topic_kind,t.workspace_id AS topic_workspace FROM message_subjects s "
+            "JOIN messages m ON m.id=s.message_id JOIN topics t ON t.id=m.topic_id "
+            "WHERE s.workspace_id=? AND s.kind='item' AND s.ref=? AND m.intent='ask' AND m.private_to IS NULL "
+            "ORDER BY m.seq DESC",
+            (workspace_id, str(number)))
+        for message in subjects:
+            topic = {"id": message["topic_id"], "kind": message["topic_kind"], "workspace_id": message["topic_workspace"]}
+            recipients = set(json.loads(message["addressees"])) - waiting.keys()
+            if recipients and not withheld(message["id"]):
+                try:
+                    self._message_access(db, actor, message["id"])
+                except Refusal:
+                    continue
+                for member in enabled(recipients):
+                    if self._ask_waits(db, topic, message, member):
+                        waiting[member] = message["id"]
+        named = sorted((" ".join(people[member].split())[:100] or member, member, ask)
+                       for member, ask in waiting.items())
+        return ([name for name, _, _ in named],
+                [{"actor_id": member, "message_id": ask} for _, member, ask in named])
 
     def _item_view(self, db, actor, workspace, pipeline, row, releases, asks, pieces, cache, full=False):
         number = row["number"]
@@ -1967,9 +1979,10 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             item["hands_on"] = True
         if pipeline["ships_in_releases"] and not shipped and row["section"] in ("now", "next"):
             item["forecast"] = dict(piece["forecast"] if piece else UNCHECKED_FORECAST)
-            waiting_for = self._forecast_people_waits(db, actor, workspace["id"], number, piece, cache)
+            waiting_for, waiting_asks = self._forecast_waits(db, actor, workspace["id"], number, piece, cache)
             if waiting_for:
                 item["waiting_for"] = waiting_for
+                item["waiting_asks"] = waiting_asks
         if full:
             if pipeline["ships_in_releases"] and current_merge_gate(
                     read_plan(db, workspace["id"]), landing_live_base(db, cache)):
@@ -2115,6 +2128,27 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             raise Refusal("INVALID_ARGUMENT", "section is now, next, later, candidates, dropped or shipped")
         offset = args.get("cursor", 0)
         limit = _page_size(args)
+        if "waiting_now_limit" in args:
+            amount = args["waiting_now_limit"]
+            if section != "next" or offset != 0 or type(amount) is not int or not 1 <= amount <= LIMITS["page_max"]:
+                raise Refusal("INVALID_ARGUMENT", "waiting_now_limit bounds waiting items on the first Next page")
+            waiting_now = []
+            for number, piece in by_item.items():
+                title = piece["titles"].get(str(number))
+                if not title or number in releases:
+                    continue
+                names, refs = self._forecast_waits(db, actor, workspace["id"], number, piece, cache)
+                if not names:
+                    continue
+                waiting = {"number": number, "title": title, "waiting_for": names, "waiting_asks": refs}
+                encoded = len(_json(waiting).encode("utf-8")) + 1
+                if size + encoded > LIMITS["summary_utf8_bytes"]:
+                    break
+                waiting_now.append(waiting)
+                size += encoded
+                if len(waiting_now) == amount:
+                    break
+            answer["waiting_now"] = waiting_now
         if section == "now":
             answer.update(self._pipeline_head(db, actor, workspace, pipeline, stages, releases, asks, pieces, cache))
         answer["counts"] = {name: count for name, count in db.execute(

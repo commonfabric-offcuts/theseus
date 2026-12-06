@@ -599,7 +599,7 @@ function coverStands(doc, text, cover, context, quote, readerWait) {
     return node;
   };
   const nodes = literalHTMLNodes(text, doc,
-    (source, doc, offset) => releaseChart(source, doc, quote && !context.readOnly ? offset : null), literal);
+    (source, doc, offset) => releaseChart(source, doc, quote && !context.readOnly ? offset : null, cover.chart_asks), literal);
   const hasChart = nodes.some(node => node.classList?.contains('dev-release-charts'));
   const hasFence = hasChart || nodes.some(node => !fragments.has(node));
   const parts = [];
@@ -838,7 +838,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   const readerWait = waits.some(isReaderWait);
   const stands = cover.stands ? coverStands(doc, cover.stands, cover, ctx, quote, readerWait) : null;
   if (stands) {
-    const row = line('cover-heading', [cover.stands, view?.nature, coverFoldParts.has(stands) && coverWaitPositions.has(stands)]);
+    const row = line('cover-heading', [cover.stands, cover.chart_asks, view?.nature, coverFoldParts.has(stands) && coverWaitPositions.has(stands)]);
     if (view?.nature === 'research') row.append(element(doc, 'span', 'cover-label', 'Finding'));
     row.append(stands);
     addStandsFold(doc, row, stands);
@@ -1137,7 +1137,7 @@ export function coverPills(doc, cover, context) {
 
 // A key for what a cover shows a reader, so a sheet is drawn again only when it changes.
 export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover, context.topicId)) ? JSON.stringify([
-  cover.stands, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
+  cover.stands, cover.chart_asks, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
   cover.by, cover.at_ms, cover.owner, cover.owner_name, cover.accepted_by_name, cover.root_id, cover.revision,
   cover.writer, cover.refresh, cover.refresh_revision, context.viewer, context.topicId, context.rootId, context.readOnly, context.privateRoot,
 ]) : '');

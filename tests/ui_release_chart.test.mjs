@@ -249,8 +249,16 @@ test('a person-held forecast has no ETA or gap bar and keeps a quotable wait', (
   for (const mark of marks) {
     assert.match(mark.getAttribute('aria-label'), /waiting on Tony$/);
     assert.doesNotMatch(mark.getAttribute('aria-label'), /about|projected gap/);
-    assert.deepEqual(mark.querySelectorAll('text').map(text => text.textContent), ['#1', 'Waiting']);
+    assert.deepEqual(mark.querySelectorAll('text').map(text => text.textContent), ['#1', 'on Tony']);
     assert.equal(mark.querySelector('.release-chart-forecast-mark'), null);
+    const { span } = releaseChartQuoteSpan(mark);
+    assert.equal(stands.slice(span.start, span.end), passage);
+  }
+  const recipient = coverSheet(chartDocument(), { stands, revision: 4, root_id: 'root', waiting: [],
+    chart_asks: [{ number: 1, topic_id: 'phone-check', message_id: 'phone-ask' }] }, { nameOf: id => id });
+  for (const mark of recipient.querySelectorAll('[data-projected="0"]')) {
+    assert.equal(mark.getAttribute('role'), 'link');
+    assert.equal(mark.getAttribute('href'), '?topic=phone-check&message=phone-ask');
     const { span } = releaseChartQuoteSpan(mark);
     assert.equal(stands.slice(span.start, span.end), passage);
   }

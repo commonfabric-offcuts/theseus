@@ -162,6 +162,11 @@ Writing the cover as it already stands records nothing and answers
 as it refuses every act ([targets.md](targets.md)). Whoever reads the topic
 can write its covers; agents are the ones expected to.
 
+The release chart writer can supply `chart_asks` alongside `stands`. Each
+entry names an item number, recipient actor ID and Ask message ID. Core keeps
+only readable public Asks that still wait on the recipient. A new `stands`
+without refs clears the chart links.
+
 The payload names a message of the dossier, as its writer reads it. A message
 outside the dossier, or one the writer cannot see, is refused with
 `INVALID_ARGUMENT`. Everyone who reads a dossier's first message reads its
@@ -187,6 +192,11 @@ too, and a reader outside a whispered first message is never given its
 cover. The `dossier_cover` view, given any
 message of the dossier, answers with its first message (`root_id`), the cover,
 `cover_revision` and `owner`, for an agent about to write it.
+
+A cover with chart links returns `chart_asks` only for the reader's
+own open Asks in topics they can read. Each projected link gives the item
+number, topic ID and message ID. The saved chart words stay quotable when an
+Ask finishes and its link goes away.
 
 A cover is shown to exactly the readers of its first message, so a whispered
 dossier's cover stays between its two people: its acts reach nobody else, and

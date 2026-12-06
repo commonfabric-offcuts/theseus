@@ -20,6 +20,7 @@ import json
 import re
 
 from .ask_choice_views import cover_decision_words
+from .blocking import ASK_COLUMNS, ask_waits
 from .contract import Refusal, _bounded_page, _page_size
 from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, done_of, has_cover_words, owners_word, shown, stored_value, written
 from .delivery import _now_ms
@@ -256,6 +257,37 @@ class Covers:
         if not seen:
             raise Refusal("DONE_BY_OWNER", DONE_REFUSED)
 
+    def _chart_ask_ref(self, db, actor, ref):
+        """Check the chart writer's source, the open wait and its item association."""
+        try:
+            source = self._message_access(db, actor, ref["message_id"])
+        except Refusal:
+            return False
+        if source["private_to"] is not None:
+            return False
+        ask = db.execute("SELECT " + ASK_COLUMNS + ",t.kind AS topic_kind,t.workspace_id "
+                         "FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?",
+                         (source["id"],)).fetchone()
+        workspace = ask["workspace_id"]
+        topic = {"id": ask["topic_id"], "kind": ask["topic_kind"], "workspace_id": workspace}
+        if not ask_waits(db, topic, ask, ref["actor_id"]):
+            return False
+        if db.execute("SELECT 1 FROM message_subjects WHERE message_id=? AND kind='item' AND ref=?",
+                      (ask["id"], str(ref["number"]))).fetchone():
+            return True
+        block = db.execute("SELECT kind,ref FROM message_blocks WHERE message_id=?", (ask["id"],)).fetchone()
+        if block is None:
+            return False
+        piece_id = block["ref"]
+        if block["kind"] == "release":
+            release = self._the_release(db, workspace)
+            if release is None or str(release["release_number"]) != block["ref"]:
+                return False
+            piece_id = release["id"]
+        return self._open_entry(db, piece_id) is not None and db.execute(
+            "SELECT 1 FROM pipeline_piece_members WHERE piece_id=? AND number=? AND left_ms IS NULL",
+            (piece_id, ref["number"])).fetchone() is not None
+
     def _record_cover(self, db, actor, message, before, value, revision, note=None, *, tell=True):
         entry = {"changed_fields": changed_cover_fields(before, value)}
         if note is not None:
@@ -337,7 +369,11 @@ class Covers:
             fields["waiting"] += [w for w in before["waiting"] if w.get("ask_id")]
         section_patch = fields.pop("sections", None)
         nature = fields.pop("nature", None)
+        if "chart_asks" in fields:
+            fields["chart_asks"] = [ref for ref in fields["chart_asks"] if self._chart_ask_ref(db, actor, ref)]
         value = dict(before, **fields)
+        if "stands" in fields and not fields.get("chart_asks"):
+            value.pop("chart_asks", None)
         if nature is not None:
             value["birth"] = dict(before.get("birth", {}), nature=nature)
         if section_patch is not None:
