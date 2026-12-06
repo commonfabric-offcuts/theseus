@@ -2568,7 +2568,7 @@ function lightWaitingCard(card) {
 function drawnStarredRoot(id) {
   const stale = ['availability', 'topic', 'acts', 'dossier_move', 'removal:' + id, 'withdrawal:' + id];
   if (authorityReviewPending() || !freshness?.enabled || freshness.stopped || freshness.disposed || freshness.failures ||
-      stale.some(key => freshness.dirty.has(key))) return false;
+      freshness.hasUnclassifiedContent() || stale.some(key => freshness.dirty.has(key))) return false;
   const item = views.messages.get(id), entry = messageEntries.get(id), list = $('messages');
   const section = entry?.closest('.reply-stack');
   return item?.topic_id === topic.id && item.stack_position?.root_id === id && !item.removal &&
@@ -5119,7 +5119,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
   // Back live, Topic settings asks Core about a save whose answer was lost.
   live?.listen(event => {
     if (event.state === 'live') topicState?.reconnected();
-    if (refreshesContent(event)) freshness.request();
+    if (refreshesContent(event)) freshness.request({ contentChanged: true });
     else if (event.state === 'down' || event.state === 'unavailable') freshness.schedule(freshness.delay ?? 500);
   });
   document.addEventListener('visibilitychange', () => freshness.setVisible(document.visibilityState === 'visible'));
@@ -5134,7 +5134,9 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
   // A retained Files checkpoint can still owe older actor changes.
   const openingCurrent = live?.contentCurrentAt?.(beforeOpening) &&
     actorCheckpoint && fileCheckpoint?.after_seq === actorCheckpoint.after_seq;
-  freshness.setVisible(document.visibilityState === 'visible', { changes: !openingCurrent });
+  freshness.setVisible(document.visibilityState === 'visible', {
+    changes: !openingCurrent, contentChanged: !openingCurrent && Boolean(live?.connected),
+  });
 }
 // What could not be done for want of Theseus is done again once Theseus has
 // answered since the attempt that failed began (api.mjs answeredSince): at

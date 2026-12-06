@@ -7762,7 +7762,8 @@ test('448 a drawn outline jump keeps its stack and confirms uncertain targets wi
     { id: reply, seq: 2, author_id: 'dan', body: 'An unread reply', reply_to: root, unread: true, stack_position: position },
   ]);
   const { f } = p, anchored = [];
-  Object.assign(f.fresh, { enabled: true, stopped: false, dirty: new Map() });
+  Object.assign(f.fresh, { enabled: true, stopped: false, dirty: new Map(), actorCheckpoint: { after_seq: 0 },
+    hasUnclassifiedContent: Freshness.prototype.hasUnclassifiedContent });
   const view = f.api.view;
   f.api.view = async (name, args, options) => {
     if (name !== 'topic_messages' || args.dossier_id !== root) return view(name, args, options);
@@ -7789,6 +7790,74 @@ test('448 a drawn outline jump keeps its stack and confirms uncertain targets wi
     assert.equal(await jump(), true);
     assert.deepEqual(anchored.splice(0), [request]);
   }
+});
+
+test('448 a star clicked before either scope classifies an announced move uses the anchored read', async () => {
+  const root = 'root448-live', position = { ...sourcePosition891, root_id: root };
+  const p = await questionPage891([{ id: root, seq: 1, author_id: 'dan', body: 'Starred dossier', stack_position: position }]);
+  const { f } = p, reads = [], topicPage = defer(), actorPage = defer(), enteredActor = defer();
+  const enteredRefresh = defer(), refreshMove = defer();
+  const admission = { version: 1, header: 'X-AIM-Read-Class',
+    foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 },
+    background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 } };
+  const authority = { authority_id: 'a', authority_epoch: 'e' };
+  const boot = { ...f.bootstrap, authority, transport: { read_admission: admission } };
+  const topicScope = { kind: 'topic', id: f.topic.id }, actorScope = { kind: 'actor', id: boot.actor };
+  const cursor = (scope, seq) => ({ v: 1, kind: 'checkpoint', instance_id: boot.instance_id,
+    actor_id: boot.actor, ...authority, scope, after_seq: seq });
+  const response = (scope, items) => ({ instance_id: boot.instance_id, scope, items, baseline: false,
+    has_more: false, continuation: null, checkpoint: cursor(scope, 4011),
+    covered_versions: scope.kind === 'actor' ? {} : { topic: 1, notebook: 0 } });
+  const stream = { seq: 1000, connected: true, browserVersions: { content: 1000, reading: 0 } };
+  const freshness = new Freshness({ bootstrap: boot, topicId: f.topic.id, live: stream,
+    checkpoint: cursor(topicScope, 4010), actorCheckpoint: cursor(actorScope, 4010),
+    api: { view: (_name, args) => {
+      if (args.scope.kind === 'topic') return topicPage.promise;
+      enteredActor.resolve();
+      return actorPage.promise;
+    } },
+    read: action => action({}), keys: () => [],
+    refresh: async () => { enteredRefresh.resolve(); return refreshMove.promise; },
+    timers: { setTimeout: () => 0, clearTimeout() {} },
+  });
+  f.inject({ ...f, freshness });
+  const view = f.api.view;
+  f.api.view = async (name, args, options) => {
+    if (name !== 'topic_messages' || args.dossier_id !== root) return view(name, args, options);
+    reads.push(args.dossier_id);
+    return { instance_id: boot.instance_id, items: [], next_cursor: null };
+  };
+  const jump = () => f.runObservation(`landOnMessage('${root}', undefined, undefined, true, false, false, () => true)`);
+  assert.equal(await jump(), true);
+  assert.deepEqual(reads, []);
+  f.get('main').focus();
+  stream.seq = stream.browserVersions.content = 1001;
+  const pending = freshness.request({ contentChanged: true });
+  const unfocused = async () => {
+    await assert.rejects(jump(), /dossier could not be confirmed/);
+    assert.equal(f.document.activeElement, f.get('main'));
+  };
+  await unfocused();
+  topicPage.resolve(response(topicScope, []));
+  await Promise.race([enteredActor.promise, pending.then(() => assert.fail('the actor change read never started'))]);
+  await unfocused();
+  actorPage.resolve(response(actorScope, [{ resource_kind: 'dossier_move', resource_id: f.topic.id, version: 1, seq: 4011 }]));
+  await Promise.race([enteredRefresh.promise, pending.then(() => assert.fail('the dossier move was not classified'))]);
+  assert.ok(freshness.dirty.has('dossier_move'), 'the classified move still requires reconciliation');
+  await unfocused();
+  assert.deepEqual(reads, [root, root, root]);
+  refreshMove.resolve(true);
+  await pending;
+  stream.seq = stream.browserVersions.reading = 1002;
+  assert.equal(await jump(), true, 'reading-only commits do not suspend a settled root');
+  assert.deepEqual(reads, [root, root, root]);
+  f.get('main').focus();
+  freshness.checkpoint = cursor(topicScope, 4012);
+  await unfocused();
+  freshness.actorCheckpoint = cursor(actorScope, 4012);
+  assert.equal(await jump(), true, 'polling can safely reuse only after the actor scope catches up');
+  assert.deepEqual(reads, [root, root, root, root]);
+  freshness.dispose();
 });
 
 test('891 supplemental withdrawn root never promotes back into head or generated reply excerpt', async () => {

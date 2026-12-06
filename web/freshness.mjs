@@ -131,6 +131,7 @@ export class Freshness {
     // settled: the last pass ran to its end and found nothing left to read.
     this.settled = false;
     this.checkpoint = copy(checkpoint); this.continuation = null; this.actorCheckpoint = copy(actorCheckpoint);
+    this.announcedContent = 0; this.classifyingContent = 0; this.classifiedContent = 0;
     this.dirty = new Map(); this.serial = 0; this.epoch = 0; this.visible = true;
     this.enabled = supportsAdmission(bootstrap) && Boolean(checkpoint);
     this.disposed = false; this.stopped = false; this.requested = false; this.running = null; this.timer = null; this.failures = 0;
@@ -138,6 +139,13 @@ export class Freshness {
   invalidate(key, version = 0, force = false) {
     const old = this.dirty.get(key);
     if (!old || force || version > old.version) this.dirty.set(key, { version: Math.max(version, old?.version ?? 0), serial: ++this.serial });
+  }
+  // Live announces a commit before the scoped reads can say what changed.
+  // A private move is announced to the actor, so both scopes must catch up.
+  hasUnclassifiedContent() {
+    const through = this.continuation?.through_seq ?? this.checkpoint?.after_seq;
+    return this.announcedContent > this.classifiedContent || !this.actorCheckpoint ||
+      this.actorCheckpoint.after_seq < through;
   }
   clearTimer() { if (this.timer !== null) this.timers.clearTimeout(this.timer); this.timer = null; }
   schedule(delay = 500) {
@@ -150,7 +158,12 @@ export class Freshness {
     if (this.enabled && this.visible && !this.stopped && !this.disposed) this.timer = this.timers.setTimeout(() => { this.timer = null; this.request(); }, delay);
   }
   start() { if (this.visible) return this.request(); }
-  setVisible(visible, options) { this.visible = visible; this.clearTimer(); if (!visible) this.interrupt(); else return this.request(options); }
+  setVisible(visible, options) {
+    this.visible = visible; this.clearTimer();
+    if (visible) return this.request(options);
+    if (options?.contentChanged) ++this.announcedContent;
+    this.interrupt();
+  }
   interrupt() { ++this.epoch; }
   dispose() { this.disposed = true; this.interrupt(); this.clearTimer(); }
   bindingMatches() { return sameBinding(bindingOf(this.bootstrap), bindingOf(this.binding())); }
@@ -239,7 +252,8 @@ export class Freshness {
     if (!this.current(epoch)) throw Object.assign(Error('Freshness read was superseded.'), { code: 'CLEANUP_DEFERRED' });
     return checkedView(answer, this.bootstrap.instance_id);
   }
-  request({ refresh = false, retry = false, changes = true } = {}) {
+  request({ refresh = false, retry = false, changes = true, contentChanged = false } = {}) {
+    if (contentChanged) ++this.announcedContent;
     if (!this.enabled || !this.visible || this.disposed || this.stopped && !retry) return Promise.resolve();
     if (retry) { this.stopped = false; this.failures = 0; }
     if (refresh) for (const { key, version } of this.refreshKeys()) this.invalidate(key, version, true);
@@ -268,7 +282,12 @@ export class Freshness {
     try {
       while (current() && (this.requested || this.continuation || this.dirty.size)) {
         if (this.requested || this.continuation) {
-          this.requested = false;
+          // An older continuation cannot classify an announcement that came
+          // after its first read. Leave the next pass owed in that case.
+          if (!this.continuation) {
+            this.requested = false;
+            this.classifyingContent = this.announcedContent;
+          }
           const input = this.continuation ?? this.checkpoint;
           const answer = changesPage(await read('changes', { scope: { kind: 'topic', id: this.topicId }, limit: 50, cursor: input }), this.bootstrap, this.topicId, input);
           for (const item of answer.items) for (const entry of this.keys(item)) this.invalidate(entry.key, entry.version);
@@ -279,6 +298,9 @@ export class Freshness {
           readingActor = true;
           await this.readWhispers(read, current);
           readingActor = false;
+          if (!this.continuation && current() && this.actorCheckpoint?.after_seq >= this.checkpoint.after_seq) {
+            this.classifiedContent = this.classifyingContent;
+          }
           await this.yieldRead();
         }
         if (!current()) return;
