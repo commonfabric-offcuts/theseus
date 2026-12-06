@@ -642,13 +642,14 @@ def _claim(value):
         fields = {"kind", "item", "topic", "release", "with_deliveries"}
         if type(wake) is dict and wake.get("kind") == "restart":
             fields.add("source")
-        if type(wake) is dict and wake.get("kind") == "ship":
+        if type(wake) is dict and wake.get("kind") in ("ship", "handoff"):
             fields.add("workspace")
         if ("queue_item" in value or type(wake) is not dict
                 or set(wake) != fields
-                or wake["kind"] not in ("idle", "restart", "ship") or type(wake["with_deliveries"]) is not bool
+                or wake["kind"] not in ("idle", "restart", "ship", "handoff") or type(wake["with_deliveries"]) is not bool
                 or "source" in wake and not _identity(wake["source"])
-                or "workspace" in wake and (not _identity(wake["workspace"]) or wake["item"] is not None or wake["release"] is None)
+                or "workspace" in wake and (not _identity(wake["workspace"]) or wake["item"] is not None
+                                             or wake["kind"] == "ship" and wake["release"] is None)
                 or wake["item"] is None and (wake["kind"] == "idle" or wake["topic"] is not None)
                 or wake["item"] is not None and
                    (type(wake["item"]) is not int or wake["item"] < 1 or not _identity(wake["topic"]))

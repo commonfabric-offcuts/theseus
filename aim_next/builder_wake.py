@@ -8,6 +8,7 @@ from . import delivery, queue_wake
 from .agent_roles import role_holders
 from .contract import Refusal
 from .piece_clock import PREFIX as CLOCK_PREFIX
+from .piece_freeze import HANDOFF, HANDOFF_OFFER
 from .route_pins import RoutePinError
 
 
@@ -20,6 +21,7 @@ DELIVERED = "builder_wake_delivered.v1:"
 SUPERSEDED = "builder_wake_superseded.v1:"
 SHIP = "builder_wake_ship.v1:"
 SHIP_HANDED = "builder_wake_ship_handed.v1:"
+HANDOFF_HANDED = "builder_wake_handoff_handed.v1:"
 
 
 def record_turn_end(db, rows, now, status, error_code, observed, runner_token):
@@ -54,8 +56,8 @@ def _before_upgrade(db, actor, thread):
 
 def _work(db, routed, fallback_builder):
     # The partial index keeps this on open stage entries. Prefer a current
-    # clock binding to the Build entrant, and the latest assignment if a
-    # builder has more than one unfinished piece.
+    # clock binding to the Build entrant. Like take-next, choose the most
+    # recent active Build entry. A clock edit does not reopen a Build entry.
     actors = set(routed)
     work = {}
     rows = db.execute(
@@ -67,8 +69,13 @@ def _work(db, routed, fallback_builder):
         "FROM pipeline_stage_entries e INDEXED BY open_entries JOIN pipeline_pieces p ON p.id=e.piece_id "
         "JOIN pipelines pp ON pp.workspace_id=p.workspace_id AND pp.enabled=1 "
         "JOIN topics t ON t.id=p.topic_id LEFT JOIN metadata c ON c.key=?||p.id "
+        "LEFT JOIN metadata h ON h.key=?||p.id "
         "WHERE e.left_ms IS NULL AND p.kind='piece' AND t.archived=0 AND t.state<>'done' "
-        "ORDER BY coalesce(bound_ms,e.entered_ms) DESC,e.seq DESC", (CLOCK_PREFIX,))
+        "AND (e.stage_id<>'build' OR json_extract(h.value,'$.entry') IS NOT e.seq "
+        "OR json_extract(h.value,'$.lane') IS NOT lane) "
+        "ORDER BY (e.stage_id='build') DESC,CASE WHEN e.stage_id='build' THEN e.seq END DESC,"
+        "coalesce(bound_ms,e.entered_ms) DESC,e.seq DESC",
+        (CLOCK_PREFIX, HANDOFF))
     for row in rows:
         actor = row["lane"]
         if (actor is None and row["workspace_id"] == queue_wake.WORKSPACE
@@ -149,6 +156,7 @@ def record_ship(db, workspace, release, pieces):
 
 
 def lane_taken(db, workspace, lane):
+    _clear_handoff_offer(db, lane, workspace)
     pending = queue_wake._record(db, SHIP + lane)
     if not pending:
         return
@@ -167,9 +175,17 @@ def _ship_number(source):
     return None
 
 
-def _ship_offer(store, db, actor):
-    pending = queue_wake._record(db, SHIP + actor)
-    if not pending:
+def _clear_handoff_offer(db, actor, workspace):
+    key = HANDOFF_OFFER + actor
+    pending = queue_wake._record(db, key)
+    if pending and pending.pop(workspace, None) is not None:
+        queue_wake._save(db, key, pending)
+
+
+def _next_offer(store, db, actor):
+    pending = queue_wake._record(db, SHIP + actor) or {}
+    handoffs = queue_wake._record(db, HANDOFF_OFFER + actor) or {}
+    if not pending and not handoffs:
         return None
     try:
         thread = store._hosted_thread(db, actor)
@@ -178,7 +194,7 @@ def _ship_offer(store, db, actor):
     schedule, _ = queue_wake._availability(store, db, actor, allow_pending=True, thread=thread)
     if schedule is None:
         return None
-    workspaces = {workspace for ship in pending.values() for workspace in ship["workspaces"]}
+    workspaces = {workspace for ship in pending.values() for workspace in ship["workspaces"]} | handoffs.keys()
     ready = set()
     for workspace in sorted(workspaces):
         try:
@@ -200,6 +216,26 @@ def _ship_offer(store, db, actor):
         if item is not None:
             ready.add(workspace)
     previous = queue_wake._record(db, CLAIM + actor)
+    for workspace in sorted(ready.intersection(handoffs)):
+        handoff = handoffs[workspace]
+        row = db.execute(
+            "SELECT p.topic_id FROM pipeline_pieces p JOIN topics t ON t.id=p.topic_id "
+            "JOIN pipeline_stage_entries e ON e.piece_id=p.id AND e.left_ms IS NULL "
+            "WHERE p.id=? AND p.workspace_id=? AND t.archived=0 AND t.state<>'done' "
+            "AND (e.stage_id<>'build' OR e.seq=?)",
+            (handoff["piece"], workspace, handoff["entry"])).fetchone()
+        if row is None or store._clock_state(db, handoff["piece"])["lane"] != actor:
+            continue
+        source = f"handoff-{handoff['entry']}"
+        due = max(handoff["at_ms"], schedule["claim_until_ms"] or 0)
+        if previous and previous["source"] == source:
+            finished = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
+                                  (previous["attempt"],)).fetchone()
+            if finished is not None:
+                due = max(due, finished["finished_ms"] + delivery.REWAKE_MS)
+        return dict(actor=actor, due=due, record_due=0, source=source, piece=None,
+                    notice=dict(kind="handoff", item=None, topic=None, workspace=workspace,
+                                release=None, with_deliveries=bool(schedule["pending_count"])))
     for number, ship in sorted(pending.items(), key=lambda entry: (entry[1]["at_ms"], int(entry[0]))):
         eligible = sorted(ready.intersection(ship["workspaces"]))
         if not eligible:
@@ -306,9 +342,9 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
         existing = selected.get(actor)
         if existing is not None and existing["notice"]["kind"] == "restart":
             continue
-        ship = _ship_offer(store, db, actor)
-        if ship is not None:
-            selected[actor] = ship
+        next_offer = _next_offer(store, db, actor)
+        if next_offer is not None:
+            selected[actor] = next_offer
     return sorted(selected.values(), key=lambda offer: (offer["due"], offer["actor"]))
 
 
@@ -344,7 +380,7 @@ def start_status(store, db, actor, token, now):
     # Its number is notice copy, so it cannot invalidate this continuation.
     # New inbox traffic still has its own due delivery. It cannot invalidate
     # a ship wake that already captured the current release and queue scope.
-    work_fields = (("kind", "workspace") if claim["notice"]["kind"] == "ship"
+    work_fields = (("kind", "workspace") if claim["notice"]["kind"] in ("ship", "handoff")
                    else ("kind", "item", "topic", "with_deliveries"))
     matches = any(offer["source"] == claim["source"] and offer["piece"] == claim["piece"] and
                   all(offer["notice"].get(key) == claim["notice"].get(key) for key in work_fields) for offer in current)
@@ -355,6 +391,8 @@ def was_delivered(db, actor, source):
     number = _ship_number(source)
     if number is not None:
         return queue_wake._record(db, SHIP_HANDED + actor) == number
+    if isinstance(source, str) and source.startswith("handoff-"):
+        return queue_wake._record(db, HANDOFF_HANDED + actor) == source
     return queue_wake._record(db, DELIVERED + actor) == source
 
 
@@ -372,6 +410,14 @@ def consume_superseded(db, actor, token):
 
 
 def record_delivery(db, actor, source):
+    if isinstance(source, str) and source.startswith("handoff-"):
+        queue_wake._save(db, HANDOFF_HANDED + actor, source)
+        pending = queue_wake._record(db, HANDOFF_OFFER + actor) or {}
+        for workspace, handoff in pending.items():
+            if source == f"handoff-{handoff['entry']}":
+                _clear_handoff_offer(db, actor, workspace)
+                break
+        return
     number = _ship_number(source)
     if number is not None:
         # Only the newest hand is needed for the current claim or native
