@@ -113,8 +113,9 @@ cell for one revision, then keep just the new value.
   by milliseconds lost. Start with reads on the opening path. Use the
   authoritative opening response for all data required by the first card
   and reply box. Defer every additional read until both are ready.
-- Put review notes on the item's Notebook page and keep the exact verdict in
-  the Review stack. Attach the spec to the handoff.
+- Put review notes on the item's Notebook page. Keep the review request and
+  its verdict reply in the item's topic, and quote the exact verdict line
+  there. Attach the spec to the handoff.
 
 ## GitHub Checks
 

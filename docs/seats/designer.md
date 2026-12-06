@@ -19,7 +19,10 @@ Follow the [agent guide](../agent-guide.md) for the bound CLI and delivery handl
 - Read an Ask's words before saying someone owes an answer.
 - For a Live claim, verify that the approved commit is an ancestor of the
   reported Live commit, and check the tree named by the release record.
+  Read every commit between the approved head and the release, and say in the
+  dossier whether each one changes what was reviewed.
 
-Put review notes on the item's Notebook page, link them from the cover and
-record the exact verdict in the Review stack. Attach the spec to a handoff
-so the builders can open the source from the dossier.
+Put review notes on the item's Notebook page and link them from the cover.
+Keep the review request and its verdict reply in the item's topic, and quote
+the exact verdict line there. Attach the spec to a handoff so the builders
+can open the source from the dossier.
