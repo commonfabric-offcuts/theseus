@@ -435,8 +435,8 @@ def snapshot(view, workspace, *, version=4, previous_stands='', release_day=None
         for number in record['items']:
             if number not in items:
                 item_args = {'workspace_id': workspace, 'number': number}
-                result = historical_item(item_args) if window is not None and historical_item else view('pipeline_item', item_args)
-                if window is not None and (result.get('error') or {}).get('code') == 'NOT_FOUND':
+                result = historical_item(item_args) if historical_item else view('pipeline_item', item_args)
+                if (window is not None or historical_item) and (result.get('error') or {}).get('code') == 'NOT_FOUND':
                     items[number] = ('Title unavailable', None, None, None, ())
                 else:
                     item = result['item']

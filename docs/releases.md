@@ -510,8 +510,8 @@ also receives the release chart when the kit has no explicit
 `release_chart_cover`. Its forecast stays first, with the release status
 following it. A replay of the same deployment leaves the cover as it is.
 The landing caller receives the result of the refresh without needing
-access to the dossier. Registration takes effect on the next deployment
-or qualifying gap.
+access to the dossier. A chart with an explicit calendar range keeps that
+range. Registration takes effect on the next deployment or qualifying gap.
 
 While Health reports a gap of more than 40 minutes, the runner updates only
 the release status. It names the first active item and its stage, the first
@@ -528,8 +528,8 @@ revision and the dossier's first message when the caller can read it.
 `pipeline.day_cover_refresh` with `workspace_id` and the just-recorded
 `release` and `commit`, fenced by `day_cover_revision`. With `chart: true`,
 Core prepares a chart using the registrant’s access and only commits it if
-the registration, release, and cover revision still match. The owner and
-pipeline coordinator also read the deployment still due for a refresh.
+the registration, release, cover, and pipeline observations still match.
+The owner and pipeline coordinator also read the deployment still due for a refresh.
 Core rechecks the registrant's access and accepts the refresh from the
 pipeline owner or coordinator.
 

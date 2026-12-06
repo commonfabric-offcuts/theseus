@@ -49,6 +49,17 @@ def _status_line(stands, status):
     return "\n".join(lines)
 
 
+def _refresh_stands(stands, status, steps):
+    if status is not None:
+        stands = _status_line(stands or "", status)
+    if steps is not None and has_cover_steps(stands or ""):
+        try:
+            stands = write_cover_steps(stands, *steps)
+        except ValueError as error:
+            raise Refusal("DAY_COVER_BLOCKED", str(error)) from error
+    return stands
+
+
 class DayCover:
     def _day_cover_latest_release(self, db):
         # Release records are immutable. Count also detects a backfill below max(number).
@@ -167,16 +178,14 @@ class DayCover:
                 value["chart_asks"] = refs
             else:
                 value.pop("chart_asks", None)
-        if status is not None:
-            value["stands"] = _status_line(value["stands"] or "", status)
+        else:
+            value["stands"] = _refresh_stands(before["stands"], status, steps)
         if steps is not None:
             sections = dict(before.get("sections", {}))
             stands = value["stands"] or ""
             inline = has_cover_steps(stands)
             fields = [key for key, words in sections.items() if has_cover_steps(words)]
             try:
-                if inline:
-                    value["stands"] = write_cover_steps(stands, *steps)
                 for key in fields or ([] if inline else ["how"]):
                     sections[key] = write_cover_steps(sections.get(key, ""), *steps)
             except ValueError as error:
@@ -217,13 +226,27 @@ class DayCover:
             return "already refreshed"
         return workspace, release, selection, message
 
+    def _day_cover_live_words(self, db, workspace, release, selection):
+        now_step, next_step = self._day_cover_forecast(db, workspace, selection)
+        last_gap = selection.get("last_gap")
+        # A delayed landing refresh updates the forecast and keeps a later gap observation.
+        newer_status = last_gap and last_gap[0] == release["number"] and last_gap[2]
+        status = None if newer_status else f"Release {release['number']} is Live."
+        return status, (now_step or "No work is active", next_step or "No startable item in Next")
+
+    def _day_chart_revision(self, db, workspace, root):
+        pipeline = self._pipeline_row(db, workspace["id"])
+        return (root, self._act_revision(db, root, "cover", ""), workspace["version"],
+                self._pipeline_snapshot_versions(db, pipeline))
+
     def _read_day_cover_chart(self, db, actor, envelope):
         target = self._day_cover_refresh_target(db, actor, envelope)
         if isinstance(target, str):
             return ()
-        workspace, _, selection, message = target
+        workspace, release, selection, message = target
         root = message["id"]
-        revision = self._act_revision(db, root, "cover", "")
+        revision = self._day_chart_revision(db, workspace, root)
+        status, steps = self._day_cover_live_words(db, workspace, release, selection)
         stands = stored_value(self._act_value(db, root, "cover", ""))["stands"] or ""
         registrant = selection["registered_by"]
         evidence = {}
@@ -245,9 +268,12 @@ class DayCover:
         try:
             chart = snapshot(view, workspace["id"], version=6, previous_stands=stands,
                              historical_item=historical_item, schema_step=collect_evidence)
-        except ValueError as error:
-            return root, revision, stands, None, evidence, str(error)
-        return root, revision, stands, chart, evidence, None
+            stands = _refresh_stands(stands, status, steps)
+        except (ValueError, Refusal) as error:
+            if isinstance(error, Refusal) and error.code != "DAY_COVER_BLOCKED":
+                raise
+            return revision, status, steps, stands, None, evidence, str(error)
+        return revision, status, steps, stands, chart, evidence, None
 
     def _refresh_day_cover_with_chart(self, actor, envelope):
         prepared = self._execute_command(actor, envelope, preflight=self._read_day_cover_chart)
@@ -255,7 +281,7 @@ class DayCover:
             return prepared  # An existing receipt or a refusal from the common command path.
         chart_effect = None
         if prepared:
-            root, revision, stands, chart, evidence, error = prepared
+            revision, status, steps, stands, chart, evidence, error = prepared
             words, asks = None, []
             if error is None:
                 # Read the deploy receipt files after releasing the database snapshot.
@@ -268,7 +294,7 @@ class DayCover:
                     asks = chart.get("chart_asks", [])
                 except ValueError as failed:
                     error = str(failed)
-            chart_effect = (root, revision, words, asks, error)
+            chart_effect = (revision, status, steps, words, asks, error)
 
         def commit(db, actor, envelope):
             return self._command_pipeline_day_cover_refresh(db, actor, envelope, chart_effect=chart_effect)
@@ -280,23 +306,17 @@ class DayCover:
         if isinstance(target, str):
             return {"status": target}, []
         workspace, release, selection, message = target
+        status, steps = self._day_cover_live_words(db, workspace, release, selection)
         chart = None
         if envelope["args"].get("chart"):
-            observed = message["id"], self._act_revision(db, message["id"], "cover", "")
-            if chart_effect is None or chart_effect[:2] != observed:
-                raise Refusal("REVISION_CONFLICT", "The day cover changed while preparing its chart")
-            _, _, stands, asks, error = chart_effect
+            observed = self._day_chart_revision(db, workspace, message["id"]), status, steps
+            if chart_effect is None or chart_effect[:3] != observed:
+                raise Refusal("REVISION_CONFLICT", "The day cover or pipeline changed while preparing its chart")
+            _, _, _, stands, asks, error = chart_effect
             if error is not None:
                 raise Refusal("DAY_COVER_BLOCKED", error)
             chart = stands, asks
-        now_step, next_step = self._day_cover_forecast(db, workspace, selection)
-        last_gap = selection.get("last_gap")
-        # A delayed landing refresh still writes the forecast, while the runner's
-        # later observation remains the release status of this deployment.
-        newer_status = last_gap and last_gap[0] == release["number"] and last_gap[2]
-        status = None if newer_status else f"Release {release['number']} is Live."
-        self._write_day_cover(db, message, status,
-                              (now_step or "No work is active", next_step or "No startable item in Next"),
+        self._write_day_cover(db, message, status, steps,
                               chart=chart, chart_actor=selection["registered_by"])
         _save(db, workspace["id"], dict(selection, last_refresh=release["number"]))
         return {"status": "refreshed"}, []
