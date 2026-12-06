@@ -138,11 +138,14 @@ try {
             return {
               first: releases[0].getBoundingClientRect().left - left,
               last: releases.at(-1).getBoundingClientRect().right - left,
+              scaleGap: scroll.nextElementSibling.getBoundingClientRect().left -
+                scroll.querySelector('.chart').getBoundingClientRect().right,
               width: scroll.clientWidth,
             };
           });
           assert.ok(Math.abs(columns.first) < 1, `First release starts at ${columns.first}px`);
           assert.ok(columns.last <= columns.width + 1, 'All five releases fit');
+          assert.ok(Math.abs(columns.scaleGap) < 1, `Right scale is ${columns.scaleGap}px from the plot`);
         }
         assert.equal(await cover.locator('.release-day-card').count(), 0);
         const first = gap.locator('[data-release="11"]');
@@ -154,6 +157,14 @@ try {
         const median = gap.locator('.release-chart-median');
         assert.match(await median.getAttribute('d'), /^M22 111\.33/);
         await cover.screenshot({ path: join(output, `${width}-${colorScheme}-calendar-day.png`) });
+        const narrow = await cards.evaluateAll(cards => cards.map(card => {
+          card.style.maxWidth = '230px';
+          const scroll = card.querySelector('.release-chart-scroll');
+          const newest = scroll.querySelector('[data-release="15"]').getBoundingClientRect();
+          const edge = scroll.nextElementSibling.getBoundingClientRect().left;
+          return { scrolls: scroll.scrollWidth > scroll.clientWidth, newestAtScale: Math.abs(newest.right - edge) < 1 };
+        }));
+        assert.deepEqual(narrow, Array(2).fill({ scrolls: true, newestAtScale: true }));
         assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
         assert.deepEqual(pageErrors, []);
         report.cases.push({ width, colorScheme, date, audit, passage, firstCardMs, requests });

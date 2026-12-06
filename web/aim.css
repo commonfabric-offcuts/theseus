@@ -991,10 +991,10 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .dev-release-charts .chart-card{min-width:0;grid-template-columns:minmax(0,1fr)}
 .dev-release-charts figcaption{font-size:.9rem;font-weight:650}
 .release-chart-frame{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start}
+.release-chart-calendar-day .release-chart-frame{width:max-content;max-width:100%}
 .release-chart-scale{display:block}
 .release-chart-scroll{overflow-x:auto;min-width:0;direction:rtl}
 .release-chart-track{display:flex;width:max-content;align-items:start;direction:ltr}
-.release-chart-calendar-day .release-chart-track{min-width:100%}
 .release-chart-track>.chart{display:block;flex:none;width:auto;max-width:none}
 .release-chart-stop{cursor:pointer;outline:none;-webkit-tap-highlight-color:transparent}
 .release-chart-hit{fill:transparent;stroke:none}
