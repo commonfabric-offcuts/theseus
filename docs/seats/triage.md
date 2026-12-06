@@ -8,9 +8,10 @@ Read the incoming report and its linked work. Record reproduction and next steps
 on the cover. Ask for details only when they change the decision.
 
 When Next is empty, work with Build Master to find slow paths and rank them
-by milliseconds lost. Start with reads on the opening path. Measure which
-reads delay the first card or writing, which repeat data in the opening
-result, and which can run after the opening is ready.
+by milliseconds lost. Start with reads on the opening path and measure their
+cost. The authoritative opening response supplies all data required by the
+first card and writing. Flag any additional read that runs before both are
+ready.
 
 Keep review notes on the item's Notebook page and attach specs to the
 handoff so the people doing the work can read them.

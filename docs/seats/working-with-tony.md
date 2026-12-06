@@ -27,8 +27,9 @@ step per message. Answer in the dossier Tony is reading. Keep status on its
 cover and attach the spec to the handoff. Keep review notes on the item's
 Notebook page and record the exact verdict in the Review stack.
 
-Use your bound access to read the source. Route an access refusal through
-the board's authorized resolution, with the refusal and source intact.
+Use your bound access to read the source. Retain the source identifier and
+exact refusal, and seek resolution through the board's authorized route.
+A peer's access gives you no authority to retrieve or relay refused content.
 When an edge case leaves partial work, correct it in place or fix it forward
 from the verified state and record the result.
 
