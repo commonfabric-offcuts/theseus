@@ -20,7 +20,7 @@ const RETURN_CONTROL = CONTROL + ',summary,a[href]';
 // row quote and still take their own pointer and keyboard activation.
 const RANGE_CONTROL = ':is(' + CONTROL + '):not(.cover-evidence-toggle)';
 const element = node => node?.nodeType === 1 ? node : node?.parentElement;
-const fieldNames = { stands: 'Where it stands', wait: 'Waiting', default: 'Default', payload: 'Payload' };
+const fieldNames = { stands: 'Where it stands', wait: 'Waiting', default: 'Default', payload: 'Payload', decision: 'Decided' };
 
 function yieldsToPassage(passage, control) {
   if (control.matches('.cover-bar-button'))

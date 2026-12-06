@@ -388,6 +388,24 @@ generated item rows have no quote coordinates. The stored revision and
 coordinates remain on the reply. This uses existing cover history and needs no
 schema change.
 
+## Decided choices
+
+Answered choices stay beside the waits until the first cover write at least
+ten minutes after the answer. The cover uses its recorded write time, so a
+refresh or an open reader's clock leaves the display in place. Older answers
+share a Decided disclosure, newest answer time first. It starts folded and
+uses the reader's saved disclosure preference. The folded row shows the
+count, the latest choice and its time. The open rows show the question,
+chosen option, person and time in one line each.
+
+The disclosure uses the cover's existing bounded choice history, which
+keeps the latest eight recorded answers by answer time. A
+decision row quotes `decision.REPLY_ID` in the cover revision. Its exact
+source is the recorded question, a space, `→`, a space, and the chosen
+option. Core confirms the root, the answer and its Ask are readable, and the
+answer was old enough at the quoted cover revision. The person and time are
+display labels outside the quote.
+
 ## Row choices on a cover
 
 A Markdown table column named `Do` can offer per-row choices such as

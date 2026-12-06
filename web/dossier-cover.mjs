@@ -33,6 +33,7 @@ const element = (doc, tag, className, text) => {
 const PAYLOAD_LABELS = { answer: 'Payload · answer', decision: 'Payload · decision', preview: 'Payload · preview', page: 'Payload · page', release: 'Payload · release' };
 const SECTION_LABELS = { why: 'Why', what: 'What', how: 'How', when: 'When', who: 'Who', where: 'Where', settled: 'Settled', log: 'Log' };
 const PHASES = ['Open', 'Working', 'Delivered', 'Accepted'];
+const DECISION_RECENCY_MS = 10 * 60 * 1000;
 const sentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'sentence' }) : null;
 let coverActions = null;
 export const configureCoverActions = actions => { coverActions = actions; };
@@ -716,6 +717,42 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   return sections;
 }
 
+function drawDecided(doc, row, decisions, ctx, quotable) {
+  const title = element(doc, 'span', 'cover-section-label', 'Decided');
+  const { section, summary, body } = coverDisclosure(title, {
+    ...ctx, doc, sectionId: JSON.stringify(['decided']), initiallyOpen: false,
+  });
+  section.classList.add('cover-structured-section', 'cover-decided');
+  const count = element(doc, 'span', 'cover-decision-count', String(decisions.length));
+  count.setAttribute('aria-label', `${decisions.length} ${decisions.length === 1 ? 'decision' : 'decisions'}`);
+  const latest = decisions[0].answer;
+  const peek = element(doc, 'span', 'cover-section-peek');
+  const option = element(doc, 'span', 'cover-decision-clip', latest.option);
+  peek.append('·', option, '·', timeNode(latest.at_ms, doc));
+  summary.append(count, peek);
+  for (const { text, answer } of decisions) {
+    const decision = element(doc, 'div', 'cover-decision-row');
+    const words = element(doc, 'span', 'cover-decision-words');
+    const question = element(doc, 'span', 'cover-decision-question cover-decision-clip');
+    const arrow = element(doc, 'span', 'cover-decision-arrow');
+    const chosen = element(doc, 'span', 'cover-decision-option cover-decision-clip');
+    question.append(literalTextAt(doc, text, 0));
+    arrow.append(literalTextAt(doc, ' → ', text.length));
+    chosen.append(literalTextAt(doc, answer.option, text.length + 3));
+    words.append(question, arrow, chosen);
+    const passage = `${text} → ${answer.option}`;
+    words.title = passage;
+    quotable(words, `decision.${answer.reply_id}`, passage);
+    peekQuotes.set(words, { start: 0, end: passage.length });
+    const credit = element(doc, 'span', 'cover-decision-credit');
+    credit.append(element(doc, 'span', 'cover-decision-clip', whom(answer.actor_id, ctx)),
+      timeNode(answer.at_ms, doc));
+    decision.append(words, credit);
+    body.append(decision);
+  }
+  row.append(section);
+}
+
 export function coverSheet(doc, cover, context, previous = null) {
   cover = currentQuestionCover(cover, context.topicId);
   const ctx = { ...context, rootId: cover.root_id ?? context.rootId, owner: cover.owner,
@@ -951,10 +988,23 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.remove();
     }
   }
+  const decided = [];
   for (const wait of cover.answered_choices ?? []) {
+    const answer = wait.answer;
+    // The cover write, not a refresh or a timer, moves a recorded choice.
+    if (answer?.kind === 'choice' && answer.reply_id && Number.isSafeInteger(answer.at_ms) &&
+        Number.isSafeInteger(cover.at_ms) && cover.at_ms - answer.at_ms >= DECISION_RECENCY_MS) {
+      decided.push(wait);
+      continue;
+    }
     const row = line('cover-wait', [wait]);
     const choices = choiceControls(doc, wait, ctx);
     if (choices) row.append(element(doc, 'span', 'cover-words', wait.text), choices);
+  }
+  if (decided.length) {
+    decided.sort((a, b) => b.answer.at_ms - a.answer.at_ms);
+    const row = line('cover-decided-field', decided.map(wait => [wait, whom(wait.answer.actor_id, ctx)]));
+    drawDecided(doc, row, decided, ctx, quotable);
   }
   let footer = null, askField = null;
   if (!ctx.readOnly) {
