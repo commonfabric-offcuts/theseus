@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import shutil
 import stat
-import tempfile
 
 
 def available_root(setting):
@@ -76,10 +75,27 @@ def sync_directory(path):
 
 
 def write_archive(source, destination, entries):
-    with tempfile.TemporaryDirectory(prefix='.archive-', dir=destination.parent) as scratch:
-        staged = Path(scratch) / 'ready'
+    # The cleanup ledger serializes these copies. A retry can discard only
+    # the unfinished stage for this exact source and destination.
+    staged = destination.with_name('.archive-incomplete-' + destination.name)
+    owner = staged / 'SOURCE'
+    if staged.is_symlink():
+        raise ValueError('Archive staging must not be a symlink')
+    if staged.exists():
+        children = list(staged.iterdir())
+        if children:
+            with regular_file(owner) as previous:
+                recorded = previous.read().decode()
+                if recorded != str(source) and (children != [owner] or not str(source).startswith(recorded)):
+                    raise ValueError('Archive staging belongs to a different source')
+        shutil.rmtree(staged)
+    staged.mkdir(mode=0o700)
+    try:
+        with owner.open('x', encoding='utf-8') as receipt:
+            receipt.write(str(source))
+            receipt.flush()
+            os.fsync(receipt.fileno())
         payload = staged / 'evidence'
-        staged.mkdir(mode=0o700)
         payload.mkdir()
         for name, digest in entries.items():
             target = payload / name
@@ -105,6 +121,9 @@ def write_archive(source, destination, entries):
         sync_directory(payload)
         sync_directory(staged)
         staged.rename(destination)
+    finally:
+        if staged.exists():
+            shutil.rmtree(staged)
 
 
 def archive(source, root, relative):

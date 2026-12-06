@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -153,9 +154,11 @@ class ReleasedWork(unittest.TestCase):
         drive.mkdir()
         archived = cleanup.archive.archive(declared, drive, Path('12/32-land/declared') / declared.name)
         (archived / 'evidence' / 'proof').write_text('bad copy')
-        with self.assertRaisesRegex(ValueError, 'archive contents do not match'):
-            self.clean()
+        result = self.clean()
+        self.assertTrue(declared.is_dir(), 'the original should be retained when its archive is damaged')
+        self.assertIn('archive contents do not match', result['archive_skips'][0]['reason'])
         self.assertEqual((declared / 'proof').read_text(), 'before')
+        self.assertFalse((folder / 'attempts').exists(), 'unrelated archival still runs')
 
     def test_archive_retry_finishes_a_partially_retired_source(self):
         _, _, declared = self.item(32, 12)
@@ -173,13 +176,28 @@ class ReleasedWork(unittest.TestCase):
             original_remove(path)
 
         with patch.object(cleanup, 'remove_evidence', side_effect=interrupt):
-            with self.assertRaisesRegex(OSError, 'interrupted removal'):
-                self.clean()
+            result = self.clean()
+        self.assertEqual(result['archive_skips'], [{'path': str(declared), 'reason': 'interrupted removal'}])
         self.clean()
         self.assertFalse(declared.exists())
         archived = drive / '12' / '32-land' / 'declared' / declared.name / 'evidence'
         self.assertEqual((archived / 'first').read_text(), 'one')
         self.assertEqual((archived / 'second').read_text(), 'two')
+
+    def test_an_interrupted_copy_reuses_its_own_staging_path(self):
+        _, _, declared = self.item(32, 12)
+        (declared / 'proof').write_text('complete evidence')
+        drive = self.parent / 'archive'
+        destination = drive / '12' / '32-land' / 'declared'
+        staged = destination / ('.archive-incomplete-' + declared.name)
+        (staged / 'evidence').mkdir(parents=True)
+        (staged / 'SOURCE').write_text(str(declared))
+        (staged / 'evidence' / 'proof').write_text('half')
+        self.settings['archive_root'] = str(drive)
+        self.clean()
+        self.assertFalse(staged.exists())
+        self.assertFalse(declared.exists())
+        self.assertEqual((destination / declared.name / 'evidence' / 'proof').read_text(), 'complete evidence')
 
     def test_undeclared_sibling_requires_every_item_to_be_released_old_and_quiet(self):
         evidence_root = self.root / 'landing-evidence'
@@ -273,8 +291,8 @@ class PublishedWork(kit_fixture.Seat):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         phases, = folder.glob('publish-*/phases.txt')
         self.assertEqual(phases.read_text().splitlines(),
-                         ['evidence exit 0', 'dossier exit 0', 'card exit 0', 'verify exit 0',
-                          'on-live not reached', 'cleanup exit 0'])
+                         ['evidence exit 0', 'dossier exit 0', 'card exit 0', 'on-live not reached',
+                          'verify exit 0', 'cleanup exit 0'])
         self.assertEqual((phases.parent / 'published-release').read_text(), '9\n')
         self.assertTrue((phases.parent / 'RELEASE-VERIFICATION.json').is_file())
         self.assertFalse(checkout.exists())
@@ -286,16 +304,28 @@ class PublishedWork(kit_fixture.Seat):
     def test_verification_failure_retains_the_work_and_publication_can_retry(self):
         folder, attempt, checkout, _, _ = self.published_fixture()
         verifier = self.kit / 'verify_published_release.py'
+        calls = self.root / 'on-live-calls'
+        hook = self.root / 'on-live.sh'
+        hook.write_text("printf 'call\\n' >> " + shlex.quote(str(calls)) + "\nprintf 'ran hook\\n'\n")
+        self.settings['on_live'] = '/bin/bash ' + shlex.quote(str(hook))
+        self.write_config()
         passing = verifier.read_text()
         verifier.write_text('import sys\nsys.exit("mismatched artifact")\n')
         result = self.run_kit('publish.sh', '1300', attempt)
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(checkout.exists())
-        self.assertEqual(list(folder.glob('publish-*/published-release')), [])
+        publications = list(folder.glob('publish-*/published-release'))
+        self.assertEqual(len(publications), 1, 'record publication even when verification fails')
+        self.assertEqual(publications[0].read_text(), '9\n')
+        self.assertEqual(list(folder.glob('publish-*/postpublication-complete')), [])
         verifier.write_text(passing)
         result = self.run_kit('publish.sh', '1300', attempt)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(checkout.exists())
+        self.assertEqual(calls.read_text().splitlines(), ['call'])
+        completed, = folder.glob('publish-*/postpublication-complete')
+        self.assertIn('verify exit 0', (completed.parent / 'phases.txt').read_text())
+        self.assertIn('on-live not reached', (completed.parent / 'phases.txt').read_text())
 
     def test_judged_publication_uses_the_same_verification_and_cleanup(self):
         folder, attempt, checkout, _, _ = self.published_fixture()

@@ -32,29 +32,42 @@ P=$(mktemp -d "$F/publish-$(date '+%Y%m%d-%H%M%S')-XXXXXX") || exit 2
 PHASES="evidence dossier card"
 EXTRA=$(/usr/bin/python3 -I -c '
 import json, sys
-items = json.load(open(sys.argv[1]))["items"]
+spec = json.load(open(sys.argv[1]))
+items = spec["items"]
 if not items or any(type(item) is not int or item < 1 for item in items) or str(items[0]) != sys.argv[2]:
     sys.exit("STOP: the landing specification names different items")
-print(" ".join(map(str, items[1:])))
-' "$F/SPEC.json" "$ITEM") || exit 2
+if "source_piece_ids" in spec or sys.argv[3] == "--judged":
+    print(" ".join(map(str, items[1:])))
+' "$F/SPEC.json" "$ITEM" "$MODE") || exit 2
 for other in $EXTRA; do PHASES="$PHASES card-$other"; done
-PHASES="$PHASES verify on-live cleanup"
+PHASES="$PHASES on-live verify cleanup"
 finish() { phases "$P" $PHASES; seal "$P"; echo "$1"; exit "$2"; }
-if [ -f "$POSTS/release-$REL.post.txt" ]; then EVIDENCE=(/usr/bin/grep "^Evidence:" "$POSTS/release-$REL.post.txt"); fi
-step "$P" evidence "Evidence:" "${EVIDENCE[@]}" || finish "NOT PUBLISHED $ITEM: evidence; see $P" 3
-step "$P" dossier "posted" bash "$K/post_dossier.sh" "$REL" "$ITEM" || finish "NOT PUBLISHED $ITEM: dossier; see $P" 3
-step "$P" card "on the page:" /usr/bin/python3 -I "$K/cards_add.py" "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: card; see $P" 3
-for other in $EXTRA; do
-  step "$P" "card-$other" "on the page:" /usr/bin/python3 -I "$K/cards_add.py" "$other" "$REL" ||
-    finish "NOT PUBLISHED $other: card; see $P" 3
+PUBLISHED=no
+for marker in "$F"/publish-*/published-release; do
+  if [ -f "$marker" ] && [ ! -L "$marker" ] && [ ! -L "$(dirname "$marker")" ] &&
+     [ "$(cat "$marker")" = "$REL" ]; then
+    PUBLISHED=yes
+    break
+  fi
 done
+if [ "$PUBLISHED" = no ]; then
+  if [ -f "$POSTS/release-$REL.post.txt" ]; then EVIDENCE=(/usr/bin/grep "^Evidence:" "$POSTS/release-$REL.post.txt"); fi
+  step "$P" evidence "Evidence:" "${EVIDENCE[@]}" || finish "NOT PUBLISHED $ITEM: evidence; see $P" 3
+  step "$P" dossier "posted" bash "$K/post_dossier.sh" "$REL" "$ITEM" || finish "NOT PUBLISHED $ITEM: dossier; see $P" 3
+  step "$P" card "on the page:" /usr/bin/python3 -I "$K/cards_add.py" "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: card; see $P" 3
+  for other in $EXTRA; do
+    step "$P" "card-$other" "on the page:" /usr/bin/python3 -I "$K/cards_add.py" "$other" "$REL" ||
+      finish "NOT PUBLISHED $other: card; see $P" 3
+  done
+  ON_LIVE=$(cfg on_live)
+  if [ -n "$ON_LIVE" ]; then step "$P" on-live "" bash -c "$ON_LIVE \"\$1\" \"live \$2\"" on-live "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: on_live; see $P" 3; fi
+  printf '%s\n' "$REL" > "$P/published-release" || finish "PUBLISHED $ITEM. Could not record publication in $P." 3
+fi
 step "$P" verify "verified published release" /usr/bin/python3 -I "$K/verify_published_release.py" "$F" "$ITEM" "$REL" "$P/RELEASE-VERIFICATION.json" ||
-  finish "POSTED $ITEM. Verification needs attention in $P." 3
-ON_LIVE=$(cfg on_live)
-if [ -n "$ON_LIVE" ]; then step "$P" on-live "" bash -c "$ON_LIVE \"\$1\" \"live \$2\"" on-live "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: on_live; see $P" 3; fi
+  finish "PUBLISHED $ITEM. Verification needs attention in $P." 3
 if [ -n "$(cfg cleanup_root)" ] || [ -n "$(cfg archive_root)" ]; then
   step "$P" cleanup "" /usr/bin/python3 -I "$K/cleanup_released_work.py" "$ITEM" "$REL" ||
     finish "PUBLISHED $ITEM. Cleanup needs attention in $P." 3
 fi
-printf '%s\n' "$REL" > "$P/published-release" || finish "PUBLISHED $ITEM. Could not record publication in $P." 3
+printf '%s\n' "$REL" > "$P/postpublication-complete" || finish "PUBLISHED $ITEM. Could not record completed verification and cleanup in $P." 3
 finish "PUBLISHED $ITEM release $REL: $(cat "$POSTS/release-$REL.id" 2>/dev/null)" 0

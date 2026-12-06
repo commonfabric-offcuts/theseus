@@ -142,11 +142,27 @@ def quiet(path, cutoff):
     if path.lstat().st_mtime > cutoff:
         return False
     for child in path.iterdir():
+        if child.name == '.git':
+            return False
         if child.is_dir() and not child.is_symlink():
             if not quiet(child, cutoff):
                 return False
         elif child.lstat().st_mtime > cutoff:
             return False
+    return True
+
+
+def retire_evidence(path, destination, archive_root, archived, archive_skips):
+    if archive_root is None or not path.exists() and not path.is_symlink():
+        remove_evidence(path)
+        return True
+    try:
+        archived.append(str(archive.archive(path, archive_root, destination)))
+        remove_evidence(path)
+    except (OSError, ValueError) as error:
+        archive_skips.append({'path': str(path), 'reason': str(error)})
+        print('retained evidence %s: %s' % (path, error))
+        return False
     return True
 
 
@@ -218,6 +234,7 @@ def clean(settings, item, release):
             raise ValueError('Declared evidence overlaps a registered worktree')
     retained = []
     archived = []
+    archive_skips = []
     for folder, spec, copies, evidence, retired in declared:
         number = spec.get('release')
         if number not in by_release or not set(spec['items']) <= set(by_release[number]['items']):
@@ -238,17 +255,14 @@ def clean(settings, item, release):
                 and (archive_root is not None or not archive_setting)):
             archive_base = Path(str(number)) / folder.name
             for name, path in evidence:
-                if archive_root is not None and path.is_dir():
-                    archived.append(str(archive.archive(path, archive_root, archive_base / 'declared' / name)))
-                remove_evidence(path)
-                retire(folder, retired, 'evidence', name)
+                if retire_evidence(path, archive_base / 'declared' / name, archive_root, archived, archive_skips):
+                    retire(folder, retired, 'evidence', name)
             for name in ('attempts', 'realdata'):
                 path = folder / name
-                if archive_root is not None and path.is_dir():
-                    if any(contains(path, tree) or contains(tree, path) for tree in registered):
-                        raise ValueError('Landing evidence overlaps a registered worktree')
-                    archived.append(str(archive.archive(path, archive_root, archive_base / 'landing' / name)))
-                remove_evidence(path)
+                if archive_root is not None and any(contains(path, tree) or contains(tree, path) for tree in registered):
+                    archive_skips.append({'path': str(path), 'reason': 'overlaps a registered worktree'})
+                    continue
+                retire_evidence(path, archive_base / 'landing' / name, archive_root, archived, archive_skips)
 
     cutoff = time.time() - QUIET_SECONDS
     for path, numbers in loose.items():
@@ -258,15 +272,15 @@ def clean(settings, item, release):
         if (eligible and not any(contains(path, other) or contains(other, path) for other in [*targets, *registered])
                 and quiet(path, cutoff)):
             number = max(shipped[item] for item in numbers)
-            archived.append(str(archive.archive(path, archive_root, Path(str(number)) / 'loose' / path.name)))
-            remove_evidence(path)
+            retire_evidence(path, Path(str(number)) / 'loose' / path.name, archive_root, archived, archive_skips)
 
     command(['git', '-C', str(live), 'worktree', 'prune'])
     for path in retained:
         print('retained worktree for the seat to inspect', path)
     return {'release': release, 'free_bytes': shutil.disk_usage(root).free,
             'registered_worktrees': len(registered_worktrees(live)), 'retained': retained,
-            'archived': archived, 'archive_unavailable': bool(archive_setting and archive_root is None)}
+            'archived': archived, 'archive_skips': archive_skips,
+            'archive_unavailable': bool(archive_setting and archive_root is None)}
 
 
 def main():

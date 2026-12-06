@@ -92,7 +92,9 @@ Ordinary publication runs a read-only verification after the release dossier
 and Cards entries read back. For a judged release, use
 `bash tools/landing/publish.sh ITEM LANDING_FOLDER --judged` after the deploy
 has verified Live and the dossier and card drafts are ready. Retrying either
-publication uses the saved board operations.
+publication uses the saved board operations. The publication marker records
+the completed posting and seat hook before verification or cleanup. A retry
+after that marker resumes verification and cleanup without rerunning the hook.
 
 The publication attempt saves `RELEASE-VERIFICATION.json` with the bound release,
 the actual Git tree, and the approved ancestors. It reconstructs an ordinary
@@ -118,17 +120,19 @@ after that release’s own dossier and card publication is recorded. The
 currently publishing release’s receipts and attempt stay available through
 that run. Publication records, backups and landing specifications are retained.
 
-Set `archive_root` to a directory on the optional archive drive. Under
+Set `archive_root` to this instance's directory on the optional archive drive. Under
 `/Volumes` the kit checks the mount before creating the destination.
 When configured, the kit moves expired declared evidence and recognized landing
 attempt and real-data evidence only after the archived copy and SHA-256 manifest
 read back. It also checks immediate evidence siblings of the landing directory
-inside `cleanup_root`. These qualify when every item named in the folder has a
+inside `cleanup_root`. It treats a standalone item number in a folder name as
+an item reference. These qualify when every item named in the folder has a
 verified release, all those releases are older than the newest two, and the
 folder has been quiet for an hour. Scratch, carry, unrelated folders and
 registered worktrees stay in place. An unavailable drive leaves the evidence
-in place. The old verify and evidence-move scripts can be retired once the
-landing kit’s verification and archive receipts have been checked in use.
+in place. The cleanup receipt lists any folder whose archive failed to verify,
+and cleanup continues with the other folders. Retire the old verify and
+evidence-move scripts after checking the landing kit’s receipts in use.
 
 After verifying publication, Build Master saves the completed landing and
 publication receipts under `landing-receipts/<release>/<item>/` in the seat’s
