@@ -1532,7 +1532,9 @@ export class StackFeed {
     const cover = candidate?.items?.length ? candidate : stack ? stackCover(stack, { alone }) : null;
     if (!cover) return null;
     const rootId = positionOf(stack)?.root_id ?? stack.head.id;
-    return { cover, topicId: stack.head.topic_id, rootId, privateRoot: stack.head.id === rootId && stack.head.whisper === true };
+    const result = { cover, topicId: stack.head.topic_id, rootId };
+    if (stack.head.id === rootId && stack.head.whisper === true) result.privateRoot = true;
+    return result;
   }
   // The archive shelf, at the foot of the right rail: none where the page has no right rail, and
   // there the feed keeps its own Archived (N).
