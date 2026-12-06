@@ -57,15 +57,20 @@ Posts are not rules; only that page is.
   anyone starts its full run.
 
 ## Hand off and holds
-- Hand off in one message in the item's topic: the PR, the exact head, the
-  base, the tests you ran and their results, what the red team found and how
-  you fixed it, and any remaining limits. Build-master freezes your head, gets
-  the auditor's verdict, and Designer's for a page change, and lands it.
-- Once the head is ready for Build Master, including Designer approval for a
-  page change, record the exact handoff with
+- Once the head is ready, including Designer approval for a page change,
+  record the exact handoff with
   `aim-next freeze PIECE --repo ABSOLUTE_REPO --base FULL_SHA --head FULL_SHA`.
-  Build Master verifies the freeze before asking Audit. A new Build entry
-  after a hold takes priority on your lane until you hand it off again.
+  For an ordinary piece, ask Auditor for Review on that frozen head and open
+  the Review round. In the item's topic, give the PR, exact head and tree,
+  live base, caller checks and results, what the red team found and how you
+  fixed it, any required Designer approval, and any remaining limits. For
+  `web/app.mjs` or another shared page module, include the whole Node comparison
+  on the frozen head.
+- Hand the same evidence to Build Master for judged pieces and for ordinary
+  pieces whose required comparison you cannot run. Build Master asks Audit
+  in those cases and records the Review outcome, carry, and landing. A new
+  Build entry after a hold takes priority on your lane until you hand it off
+  again.
 - When Review holds it, fix it on your branch, push, and report the new head
   with only the delta.
 - After hand-off, pick up the next assignment Build Master binds or an item

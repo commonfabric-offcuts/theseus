@@ -67,8 +67,11 @@ cell for one revision, then keep just the new value.
   the changed action twice in a row.
   Run `/usr/bin/python3 -I tools/acts_anchors.py REPO CONTROL CANDIDATE` before
   every freeze or handoff, including ordinary items. Fix any lost quote first.
-- Freeze the exact candidate and ask the auditor once. Fix what a hold names;
-  ask again with only the delta.
+- Freeze the exact candidate and ask the auditor once for your own and judged
+  pieces. Coder asks Audit after recording its ordinary freeze and supplying
+  the required evidence. When Coder cannot run a required comparison, do that
+  check and ask Audit. Record the Review outcome, carry, and landing. On a
+  hold, check the named delta in the next Review round.
 - Land each item as soon as the auditor approves it. Hold approved items in
   Wait to combine only when the item words carry the owner's explicit request
   for a combined release. Land the approved items separately if any other item
