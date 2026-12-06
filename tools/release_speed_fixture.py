@@ -127,20 +127,24 @@ def main():
         actors = History.actors + tuple({"id": actor, "kind": "agent", "name": name} for actor, name, *_ in AGENTS)
         team = ("reader", *(actor for actor, *_ in AGENTS))
 
-        def populate(self):
-            super().populate()
+        def target_history(self):
             earlier = self.ledger[:]
-            roots = [row["id"] for row in earlier if row["reply_to"] is None]
+            self.star_roots = [row["id"] for row in earlier if row["reply_to"] is None]
             self.notebook_additions = 0
             self.aside_dossiers = self.set_aside_dossiers()
-            agent_topics = self.agents(earlier)
-            probe_start = len(self.ledger)
-            # Give the switch destination a position on the rail's first topic page.
+            self.agent_topics = self.agents(earlier)
+            self.probe_start = len(self.ledger)
+            # Place both probe topics on the first rail page, ordered by opening.
+            return super().target_history()
+
+        def populate(self):
+            super().populate()
+            roots = self.star_roots
             self.history(MEDIUM_TOPIC, 81 if args.quick else 1457)
             self.medium = self.post(MEDIUM_TOPIC, "Speed fixture comparison destination")
             self.resident = self.post(self.target_topic, "Speed fixture resident dossier")
             self.link = self.post(self.target_topic, f"[Open the comparison topic](?topic={MEDIUM_TOPIC})")
-            roots.extend(row["id"] for row in self.ledger[probe_start:]
+            roots.extend(row["id"] for row in self.ledger[self.probe_start:]
                          if row["reply_to"] is None and row["id"] != self.resident)
             # Spread the stars over the whole outline, including the busy topic's latest root.
             for n in range(stars - 1):
@@ -151,7 +155,7 @@ def main():
             for n in range(pages):
                 self.command("memory.star", {"starred": True}, {"item_id": "scale-page-%d" % n},
                              {"star_revision": 0}, actor="reader")
-            hosted_history(self, agent_topics, plan)
+            hosted_history(self, self.agent_topics, plan)
             self.dossiers = sum(r["reply_to"] is None for r in self.ledger)
 
         def set_aside_dossiers(self):

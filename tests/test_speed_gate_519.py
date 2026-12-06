@@ -29,6 +29,10 @@ class SpeedGateCase(unittest.TestCase):
                 self.assertNotIn("error", answer, answer)
                 return answer
 
+            rail = fixture_view("workspace_topics", workspace_id="w", limit=7)["items"]
+            self.assertLessEqual({fixture["target_topic"], fixture["medium_topic"]},
+                                 {row["id"] for row in rail})
+
             agents = fixture["agent_activity"]
             self.assertEqual(len(agents), 8)
             plan = release_speed_fixture.activity_plan(quick=False)

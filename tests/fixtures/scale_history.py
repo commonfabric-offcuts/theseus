@@ -79,11 +79,11 @@ class History(Seed):
         for n in range(self.shape.messages - self.shape.target_messages - sum(allocations)):
             allocations[n] += 1
         if not self.target_last:
-            self.first = self.history(self.target_topic, self.shape.target_messages)
+            self.first = self.target_history()
         for topic, count in zip(other, allocations):
             self.history(topic, count)
         if self.target_last:
-            self.first = self.history(self.target_topic, self.shape.target_messages)
+            self.first = self.target_history()
         topics = [self.target_topic, *other]
         for n in range(self.shape.notebooks):
             topic = topics[n % len(topics)]
@@ -99,6 +99,9 @@ class History(Seed):
                          {"item_id": f"scale-page-{n}", "owner_scope": {"kind": "topic", "id": topic}},
                          {"item_revision": 0})
         self.dossiers = sum(row["reply_to"] is None for row in self.ledger)
+
+    def target_history(self):
+        return self.history(self.target_topic, self.shape.target_messages)
 
     def history(self, topic, count):
         randomizer = self.randomizer
