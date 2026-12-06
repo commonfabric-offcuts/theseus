@@ -343,7 +343,8 @@ export class TopicNavigation {
         return true;
       };
       if (!still()) return false;
-      return (await navigate(still)) !== false;
+      if (confirm) return (await navigate(still)) !== false;
+      navigate(still); return true;
     } catch (error) {
       // Preserve through the same registry even after a refused or offline save.
       const kept = await Promise.allSettled([registry.keepEditorsLocal(editors)]);

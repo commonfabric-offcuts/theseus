@@ -112,3 +112,29 @@ test('449 the timed opening waits for the guard and shares the snapshot with the
   assert.deepEqual(reads, ['bootstrap', 'topic_opening']);
   shell.dropOpening();
 });
+
+test('449 a newer destination aborts a held scoped confirmation', async () => {
+  const route = { kind: 'topic', id };
+  const doc = { body: { dataset: { ready: 'true' } } };
+  const shell = new Shell({ doc, win: null, build: 'current', served: async () => 'current' });
+  const events = [];
+  shell.proceed = () => events.push('proceeded');
+  shell.settleOwed = () => events.push('settled next');
+  let started;
+  const checking = new Promise(resolve => { started = resolve; });
+  const move = shell.checkMove({ target: route, still: () => true, ready: 'true',
+    confirmation: { async check(snapshot, current, signal) {
+      assert.equal(snapshot, undefined);
+      assert.equal(current(), true);
+      const fallback = new Promise(resolve => {
+        signal.addEventListener('abort', () => { events.push('aborted'); resolve(null); }, { once: true });
+      });
+      started();
+      return fallback;
+    } } });
+  await checking;
+  shell.owe({ open: { kind: 'root' } });
+  await move;
+  assert.deepEqual(events, ['aborted', 'settled next']);
+  assert.equal(shell.checkingBuild, false);
+});

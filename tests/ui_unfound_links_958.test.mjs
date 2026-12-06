@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { resolveTopicLink, topicLinkNeedsLookup } from '../web/topic-link-route.mjs';
+import { movesInPlace } from '../web/in-place-navigation.mjs';
 import { openingTopic } from '../web/topic-opening.mjs';
 import { parseRoute, routeHref } from '../web/topic-navigation.mjs';
 const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
@@ -13,22 +14,22 @@ assert.ok(start>=0&&end>start);
 const canonical='t-'+ 'a'.repeat(32), pageId='n-'+ 'b'.repeat(32);
 const query=text=>parseRoute(new URL(text,'https://fixture/'));
 const refusal=code=>Object.assign(Error('Read refused'),{details:{error:{code}}});
-function fixture({surface='message',read=async()=>{throw refusal('FORBIDDEN');},opening, guard=async()=>true}={}) {
+function fixture({surface='message',read=async()=>{throw refusal('FORBIDDEN');},opening, guard=async()=>true, current={kind:'topic',id:'t-current'}}={}) {
   const calls=[], notices=[], writing={body:'Exact unsaved writing',selection:[3,8]}, opener={isConnected:true};
-  const context=vm.createContext({resolveTopicLink,topicLinkNeedsLookup,openingTopic,routeHref,
+  const context=vm.createContext({resolveTopicLink,topicLinkNeedsLookup,openingTopic,movesInPlace,routeHref,
     landingSerial:0,retired:false,topic:{id:'t-current',workspace_id:'w1'},views:{},
     bootstrap:{instance_id:'i'},linkOwnerScope:null,pageHereOutcome:null,
     api:{view:async(name,args,options)=>{calls.push(['read',name,args,options]);return read(name,args);}},
-    topicNavigation:{serial:0,cancelPending(){this.serial++;},async openTarget(route,title,confirm){
+    topicNavigation:{current,serial:0,cancelPending(){this.serial++;},async openTarget(route,title,confirm){
       const serial = ++this.serial;
       const current = () => serial === this.serial;
       if (!await guard() || !current()) return false;
       let snapshot;
-      if (opening && confirm) {
+      if (opening && confirm && movesInPlace(this.current, route)) {
         calls.push(['read','topic_opening',route.id]);
         snapshot = Promise.resolve().then(() => opening(route));
       }
-      if (confirm && !await confirm(snapshot, current)) return false;
+      if (confirm && movesInPlace(this.current, route) && !await confirm(snapshot, current)) return false;
       calls.push(['navigate',route]);return true;
     }},
     notebookSheet:surface==='sheet'?{showing:true,current:{say:words=>notices.push(['sheet',words])}}:null,
@@ -107,6 +108,12 @@ test('449 a plain canonical authored link uses its opening once the guard clears
   assert.equal(await pending, true);
   assert.deepEqual(f.calls.map(call => call[1]?.id ?? call[1]), ['topic_opening', canonical]);
   assert.deepEqual(f.notices, []);
+});
+test('449 a pipeline item confirms canonical authored links before full-page navigation', async () => {
+  const f = fixture({ surface: 'item', current: { kind: 'item', id: 'w1', item: '42' } });
+  assert.equal(await f.open(query('?topic=' + canonical)), false);
+  assert.deepEqual(f.calls.map(call => call[1]), ['topic']);
+  assert.match(f.notices[0]?.[1], /could not be found/);
 });
 test('449 a refused departure makes no target read', async () => {
   const f = fixture({ guard: async () => false, opening: async () => ({ topic_id: canonical }) });

@@ -162,6 +162,7 @@ import { formatWords, redrawMessageWords } from './message-format.mjs';
 import { TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
+import { movesInPlace } from './in-place-navigation.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
 import { endPeopleSession, personAccount } from './person-account.mjs';
 import { endOperatorGrant, operatorWriting } from './operator-delegation.mjs';
@@ -6849,11 +6850,11 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   if (!localPage && !notebookQuote && (writtenQuery || target.page) && (target.kind === 'topic' || target.page || target.kind === 'cards')) {
     const original = target;
     topicNavigation?.cancelPending();
-    const resolve = async (snapshot, wanted = () => true) => {
+    const resolve = async (snapshot, wanted = () => true, signal) => {
       const current = () => !retired && landing === landingSerial && wanted();
       if (!current()) return null;
       try {
-        const resolved = await resolveTopicLink(original, { read: (name, args) => api.view(name, args, { readClass: 'foreground' }),
+        const resolved = await resolveTopicLink(original, { read: (name, args) => api.view(name, args, { readClass: 'foreground', signal }),
           instanceId: bootstrap.instance_id, workspaceId: topic?.workspace_id ?? shell.handles?.workspaceId ?? pageHereOutcome,
           ownerScope: linkOwnerScope?.(), current, confirm: true, currentTopicId: topic?.id,
           confirmOpening: snapshot ? () => snapshot : undefined });
@@ -6867,7 +6868,8 @@ async function openDestination(target, title, from = null, writtenQuery = false,
         return null;
       }
     };
-    if (writtenQuery && topicNavigation && Object.keys(target).length === 2 && openingTopic(target) && target.id !== topic?.id) {
+    if (writtenQuery && movesInPlace(topicNavigation?.current, target) && Object.keys(target).length === 2 &&
+        openingTopic(target) && target.id !== topic?.id) {
       confirm = resolve;
     } else {
       target = await resolve();

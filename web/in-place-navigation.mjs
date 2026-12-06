@@ -522,6 +522,7 @@ export class Shell {
   }
   pausePeopleMoves() {
     this.peopleMoveEpoch++;
+    this.confirming?.abort();
     this.dropOpening();
     const owed = this.owed;
     this.owed = null;
@@ -580,6 +581,7 @@ export class Shell {
     this.checkingBuild = true;
     const current = () => !this.peopleFenced && epoch === this.peopleMoveEpoch && !this.owed;
     const confirm = way.confirmation?.check;
+    const confirmation = this.confirming = confirm ? new AbortController() : null;
     let build, admitted, refused;
     try {
       // The opening can hand over messages. Start only after all existing
@@ -589,12 +591,13 @@ export class Shell {
         const snapshot = this.prepareOpening(way);
         build = await this.waitForBuild(() => { this.dropOpening(); this.reconnectingTo(this.owed ?? way); }, way.timing);
         if (confirm && current()) {
-          admitted = this.mayLeave(way) && await confirm(this.opening ? snapshot : undefined, current);
+          admitted = await confirm(this.opening ? snapshot : undefined, current, confirmation.signal);
         }
       }
     } catch (error) {
       refused = error;
     }
+    this.confirming = null;
     this.checkingBuild = false;
     // The latest choice takes its own guard before any module or document
     // load. A newer history entry already owns the address.
@@ -784,6 +787,7 @@ export class Shell {
   cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
   // The newest ask while no run is up stands for every one before it.
   owe(ask) {
+    this.confirming?.abort();
     this.dropOpening();
     this.owed?.resolve?.(false);
     this.owed = ask;
