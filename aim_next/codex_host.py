@@ -34,6 +34,7 @@ from .hosted_permissions import (permission_profile, validate_workspace, startup
 from .codex_broker import handshake_refusal
 from .profile import load_profile
 from .route_pins import HOSTED_KIND
+from .builder_wake import SHUTDOWN as RUNNER_SHUTDOWN
 from .runner import CLIENT_PREFIX
 
 
@@ -883,6 +884,10 @@ class Host:
         params = {"threadId": thread.id, "input": notice["input"], "clientUserMessageId": work.client_id}
         if notice["additionalContext"] is not None:
             params["additionalContext"] = notice["additionalContext"]
+        if "builder_wake" in work.claim:
+            # A previous native start may already have created this turn.
+            # Inspect its exact reservation before a continuation can start.
+            return self._fresh_prompt(work, params)
         if thread.status == "active" and thread.active_turn is not None and not work.fallback:
             expected = thread.active_turn
             params["expectedTurnId"] = expected
@@ -897,6 +902,12 @@ class Host:
             return self._settle(work, 'unavailable', None, 'child_exited')
 
         def proceed(prompt):
+            recovered = prompt.get('recovered_start')
+            if recovered is not None:
+                turn_id = recovered['turn_id']
+                self._replay_early(thread, turn_id, recovered['client_id'])
+                if turn_id == thread.active_turn and replay_end:
+                    thread.active_turn, thread.status = None, 'idle'
             status = prompt.get('status')
             if status == 'stale':
                 return self._settle(work, 'unavailable', None, 'observation_stale')
@@ -909,10 +920,15 @@ class Host:
                 context = dict(params.get('additionalContext') or {})
                 context['theseus.agent.prompt'] = {'kind': 'application', 'value': hosted_notice.saved_prompt(prompt)}
                 params['additionalContext'] = context
+            elif status == 'reserved':
+                work.prompt_child = child.child_id
+            elif status == 'wake_recorded':
+                return self._settle(work, 'queued', None, 'builder_wake_delivered')
             elif status != 'current':
                 raise HostFault('invalid_prompt_start')
             self._start(work, params)
 
+        replay_end = False
         subject = (thread.actor, thread.id, work.claim['claim_token'], child.child_id)
         prompt = self.core('hosted_prompt_for_start', *subject)
         if prompt.get('status') != 'inspect':
@@ -934,6 +950,7 @@ class Host:
                     pass
 
         def inspected(result, error):
+            nonlocal replay_end
             if error is GONE:
                 return self._settle(work, 'unavailable', None, 'child_exited')
             if error is not None:
@@ -946,9 +963,15 @@ class Host:
                        and isinstance(item.get('clientId'), str) and item['clientId'].startswith(CLIENT_PREFIX)]
             # The current dispatch already got a native steer refusal for
             # this exact turn. Stale history must not cancel that fallback.
-            active = bool(last and thread.status == 'active' and last['id'] != work.refused_steer)
+            checking_builder = "builder_wake" in work.claim or (pending and pending.get('builder_wake'))
+            replay_end = bool(checking_builder and last and pending and pending['client_id'] in clients[:128]
+                              and last['id'] in thread.early_ends)
+            active = bool(last and thread.status == 'active' and last['id'] != work.refused_steer and not replay_end)
             observed = {'turn_id': last['id'] if last else None, 'active': active, 'clients': clients[:128],
                         'settled_client': settled_client}
+            if checking_builder:
+                observed.update(turn_status=last['status'] if last else None,
+                                announced_seq=work.notice['announced_seq'], replay_end=replay_end)
             proceed(self.core('hosted_prompt_for_start', *subject, observed))
 
         return self._request(work, 'thread/turns/list', dict(LAST_TURN, threadId=thread.id, itemsView='summary'), inspected)
@@ -972,7 +995,8 @@ class Host:
                                 work.claim['claim_token'], capable, recovery_fingerprint(config))
         if observation.get('status') != 'observed':
             self._prompt_replied(work)
-            return self._settle(work, 'unavailable', None, 'observation_stale')
+            reason = 'builder_restart_pending' if observation.get('status') == 'restart_pending' else 'observation_stale'
+            return self._settle(work, 'unavailable', None, reason)
         # Sent on every start, so nothing depends on overrides persisting (P2).
         params.update(approvalPolicy="never")
         if config.permission_mode == 'full':
@@ -1356,7 +1380,7 @@ class Host:
             if last is not None and last["id"] == turn_id and last["status"] in TURN_END:
                 self._end_turn(thread, turn_id, last["status"], error_code(last.get("error")) if last["status"] != "completed" else None, observed=False)
             elif not (live and last["id"] == turn_id):
-                self._end_turn(thread, turn_id, ORPHANED_IN_PROGRESS, None)
+                self._end_turn(thread, turn_id, ORPHANED_IN_PROGRESS, None, observed=False)
         thread.attached, thread.attaching, thread.uncertain = True, False, False
         self._lifecycle_changed()
         self.log.write("resume", thread=thread.id, status=thread.status)
@@ -1494,7 +1518,8 @@ class Host:
         if threads and child.child_id is not None:
             by_id = {thread.id: thread for thread in threads}
             for row in self.core("open_hosted_turns", sorted(by_id)).get("turns", []):
-                self._end_turn(by_id[row["thread_id"]], row["turn_id"], "lost", None)
+                self._end_turn(by_id[row["thread_id"]], row["turn_id"], "lost",
+                               RUNNER_SHUTDOWN if self.stopping else None)
         successors, child.successors = child.successors, []
         for thread in successors:
             self._attach(thread)
@@ -1548,6 +1573,8 @@ class Host:
                 thread.status = "idle"
             if turn["status"] in TURN_END:
                 code = error_code(turn.get("error")) if turn["status"] != "completed" else None
+                if turn["status"] == "interrupted" and self.stopping and turn_id in thread.interrupted:
+                    code = RUNNER_SHUTDOWN
                 thread.last_end = (turn_id, turn["status"], code)
                 thread.context_failures = thread.context_failures + 1 if code == "contextWindowExceeded" else 0
                 self._end_turn(thread, turn_id, turn["status"], code)

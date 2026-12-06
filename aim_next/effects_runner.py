@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 
@@ -59,6 +60,24 @@ def _integer(value, nullable=False):
     return (nullable and value is None) or (type(value) is int and 0 <= value <= 9223372036854775807)
 
 
+def _live_revision(broker_executable):
+    """The deploy's explicit broker belongs to the Live checkout, even with a pinned runner."""
+    if broker_executable is None:
+        return None
+    root = Path(broker_executable).parent.parent
+    if not (root / ".git").exists():
+        return ""
+    try:
+        result = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel", "HEAD"],
+                                capture_output=True, text=True, timeout=2, check=True)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return ""
+    lines = result.stdout.splitlines()
+    if len(lines) != 2 or Path(lines[0]).resolve() != root.resolve():
+        return ""
+    return lines[1] if re.fullmatch("[0-9a-f]{40}", lines[1]) else ""
+
+
 class EffectsLoop:
     """Serial foreground scheduler using one caller-owned guard and watch.
 
@@ -69,7 +88,8 @@ class EffectsLoop:
     """
     def __init__(self, profile, store, guard, watch, routes, *, selected_executable,
                  resume_version=None, resume_reason=None, clock=None, emit=None, hosted=frozenset(), host_log=None,
-                 seat_directory=None, operator_routes=None, seat_template=None, owner_signal=None, machine_sampler=None):
+                 seat_directory=None, operator_routes=None, seat_template=None, owner_signal=None,
+                 live_revision=None, machine_sampler=None):
         self.profile, self.store, self.guard, self.watch = profile, store, guard, watch
         self.routes = dict(routes)
         # Only these actors are ever claimed; people and unrouted agents stay pending.
@@ -77,6 +97,7 @@ class EffectsLoop:
         self.executable = selected_executable
         self.resume_version = resume_version
         self.resume_reason = resume_reason
+        self.live_revision = live_revision
         self.clock = clock or Clock()
         self.emit = emit or (lambda event: None)
         self.token = None
@@ -224,7 +245,7 @@ class EffectsLoop:
 
     def _publish_hosted_routes(self):
         if self.token is not None and self.hosted != self.published_hosted:
-            self._response(self._core('publish_queue_hosted_routes', self.hosted), 'ok')
+            self._response(self._core('publish_queue_hosted_routes', self.hosted, self.live_revision), 'ok')
             self.published_hosted = self.hosted
             self.read_needed = True
 
@@ -400,6 +421,10 @@ class EffectsLoop:
         if "queue_item" in claim:
             self.host.dispatch(claim, config, hosted_notice.queue_notice(claim["queue_item"], claim["captured_seq"]))
             return
+        builder = claim.get("builder_wake")
+        if builder is not None and not builder["with_deliveries"]:
+            self.host.dispatch(claim, config, hosted_notice.builder_notice(builder, claim["captured_seq"]))
+            return
         self._observe_pending(claim, wake_diagnostics.observation('reading', 0))
         try:
             items, complete = self._pending(config)
@@ -427,6 +452,8 @@ class EffectsLoop:
             if context.get("code") in work_context.BINDING_ERRORS:
                 raise LoopFault('route_binding_changed')
         notice = hosted_notice.notice(items,claim.get('handed_seq'),actor,claim['attempt_id'],complete,context)
+        if builder is not None:
+            notice = hosted_notice.builder_notice(builder, claim["captured_seq"], notice)
         if notice is None:
             return self._finish(claim,'unavailable',reason='nothing_pending' if complete else 'deliveries_unavailable')
         self.host.dispatch(claim,config,notice)
@@ -834,6 +861,7 @@ def run_foreground(profile_path, runner_id, routes_path, *, resume_version=None,
             selected_executable=executable,resume_version=resume_version,resume_reason=resume_reason,emit=emit,
             hosted=hosted,host_log=host_log,operator_routes=routes_path,seat_template=seat_template,
             seat_directory=host_dir or str(profile.db_path.parent / 'hosted-runner'), owner_signal=signal,
+            live_revision=_live_revision(selected_executable),
             machine_sampler=lambda: machine_health.sample(profile.db_path.parent))
         result = loop.run()
     except (Exception,KeyboardInterrupt) as error:
