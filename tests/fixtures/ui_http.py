@@ -1445,6 +1445,14 @@ def main():
                     elif freshness and request["method"] == "agent_view":
                         # What the fixture's agent (or {"actor": an agent}) is given by a view, as its CLI reads it.
                         answer = store().view(request.get("actor", "fixture-notebook-agent"), request["name"], request.get("args") or {})
+                    elif freshness and request["method"] == "agent_read_and_ack":
+                        sender, message_id = request["sender"], request["message_id"]
+                        source = store().view(sender, "source", {"source_ref": {"kind": "message", "id": message_id}})
+                        assert source.get("source_ref", {}).get("id") == message_id, source
+                        deliveries = store().view(sender, "deliveries", {})["items"]
+                        delivery = next(item for item in deliveries if item["message_id"] == message_id)
+                        answer = command("delivery.ack", request["operation_id"], {},
+                                         {"delivery_id": delivery["id"]}, sender=sender)
                     elif freshness and request["method"] == "outcome_change":
                         # Someone who organises an outcome changes its record, as the CLI
                         # does: {"owner": id} hands it on, {"member": id, "present": bool}
