@@ -23,12 +23,15 @@ test('the same-topic reply choice reads emphasis in authored words', () => {
   const names = ['fable'];
   const options = { replyDefault: true };
   for (const body of ['Thanks!', '**Thanks!**', '*Thanks!*', '__Thanks!__', '_Thanks!_', '***Thanks!***',
-    '**_Thanks!_**', '> **Do you have questions?**\n\n**Thanks!**']) {
+    '**_Thanks!_**', '**Thanks *very* much!**', '**Thanks\r\nvery much!**',
+    '> **Do you have questions?**\n\n**Thanks!**']) {
     assert.equal(choiceOf({ body }, names, kindOf, options).choice, 'tell', body);
     assert.equal(sending({ body }, names, kindOf, options).intent, 'reply_default', body);
   }
-  for (const body of ['Check the release notes', '**Check the release notes**', '> **Thanks!**',
-    '`**Thanks!**`', '** Thanks! **', '**Thanks!*']) {
+  for (const body of ['Check the release notes', '**Check the release notes**', '**Check the *release notes***',
+    '> **Thanks!**', '`**Thanks!**`', '** Thanks! **', '**Thanks!*', '**Thanks\n\n!**',
+    '**Thanks\n> quoted words\n!**', '```md\n\n**Thanks!**\n```', '```md\n**Thanks!**',
+    '**Thanks\u0085!**', '**Thanks\ufeff!**', '\t> **Check the release notes**\n**Thanks!**']) {
     assert.equal(choiceOf({ body }, names, kindOf, options).choice, 'ask', body);
   }
 });

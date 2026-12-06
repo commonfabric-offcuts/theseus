@@ -1,6 +1,7 @@
 // How a message is sent: Whisper, Tell or Ask (docs/whispers.md), and the
 // line above Send that says in words who will see it.
 import { authorTimeAnchor, detailText } from './card-detail-dom.mjs';
+import { parseBlocks, withoutInlineEmphasis } from './message-format.mjs';
 //
 // The draft holds the person's own choice: `whisper` true when they chose
 // Whisper (or held it while a second name made it a Tell), false when they
@@ -20,17 +21,21 @@ export const DEFAULT_REPLY = 'reply_default';
 
 // Keep in step with the positive acknowledgement rule in aim_next/reply_intent.py.
 const acknowledgement = /^(?:thank(?:s| you)(?: (?:very much|so much|a lot|again|for (?:the (?:update|help|explanation)|checking|looking into (?:this|that))))?|(?:this|that) (?:is|was) (?:(?:very|really|super) )?helpful|(?:(?:ah|oh)[,! ]+)?that['’]s (?:probably |prob )?it|i think (?:this|that) is (?:already )?resolved(?: below)?|got it|that makes sense|sounds good|i see|i agree|agreed|ok(?:ay)?|understood|👍|🙏|🙌)[.! ]*$/u;
-const starEmphasis = /(?<![\\*])(\*{1,3})([^\s*](?:[^*]*?[^\s\\*])?)\1(?!\*)/gu;
-const underscoreEmphasis = /(?<![a-z0-9\\_])(_{1,3})([^\s_](?:[^_]*?[^\s\\_])?)\1(?![a-z0-9_])/gu;
 function infersReply(draft, names, kindOf, options) {
   const untouched = draft.intent === DEFAULT_REPLY || draft.intent == null && draft.whisper == null;
   return options.replyDefault && untouched && names.length > 0 && names.every(name => kindOf(name) === 'agent');
 }
 
 function acknowledges(draft) {
-  const words = (draft.body ?? '').split(/\r?\n/u).filter(line => !line.trimStart().startsWith('>'))
-    .join(' ').trim().toLowerCase().replace(/\s+/gu, ' ').replace(/^(?:@[a-z0-9_.-]+[ ,:;]+)+/u, '')
-    .replace(starEmphasis, '$2').replace(underscoreEmphasis, '$2');
+  const body = draft.body ?? '';
+  const parts = /[*_]/u.test(body)
+    ? parseBlocks(body).filter(block => block.kind !== 'quote').map(({ kind, start, end }) => {
+      const written = body.slice(start, end);
+      return kind === 'code' ? written : withoutInlineEmphasis(written);
+    })
+    : body.split(/\r\n|[\r\n]/u).filter(line => !/^ {0,3}>/u.test(line));
+  const words = parts.join(' ').toLowerCase().replace(/[\p{Zs}\t\n\f\r]+/gu, ' ')
+    .replace(/^ +| +$/gu, '').replace(/^(?:@[a-z0-9_.-]+[ ,:;]+)+/u, '');
   return !draft.attachments?.length && acknowledgement.test(words);
 }
 
