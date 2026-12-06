@@ -16,19 +16,32 @@ ITEM="$1"; W="$2"; LIVE=$(cfg live) || exit 2; POSTS=$(cfg posts) || exit 2; F="
 # The deploy this landing makes replaces the live checkout's files under it, so the kit runs from the seat's clone.
 case "$K/" in "$LIVE"/*) echo "STOP: run the kit from your clone, not from the live checkout $LIVE"; exit 2;; esac
 [ -d "$F" ] || { echo "STOP: no landing folder $F"; exit 2; }
-[ -d "$W" ] || { echo "STOP: no carry worktree $W"; exit 2; }
+[ -d "$W" ] || [ "$#" -eq 3 ] || { echo "STOP: no carry worktree $W"; exit 2; }
 # The folder's input contract, checked before the suite so a missing or changed input costs nothing.
 /usr/bin/python3 -I "$K/check_inputs.py" "$F" || exit 2
-# The dossier and the card are drafted before the landing starts, so a live release never waits on its publication.
-for draft in "$POSTS/dossier-$ITEM.txt" "$POSTS/card-$ITEM.md"; do
+CARD_DRAFTS=("$POSTS/card-$ITEM.md")
+if [ "$#" -eq 3 ]; then
+  SECOND=$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["items"][1])' "$F/SPEC.json") || exit 2
+  [[ "$SECOND" =~ ^[1-9][0-9]*$ ]] || exit 2
+  CARD_DRAFTS+=("$POSTS/card-$SECOND.md")
+fi
+# The dossier and cards are drafted before landing.
+for draft in "$POSTS/dossier-$ITEM.txt" "${CARD_DRAFTS[@]}"; do
   [ -s "$draft" ] || { echo "STOP: write $draft before landing (the runbook says what it holds)"; exit 2; }
 done
 if [ -z "${LANDING_LOCK_HELD:-}" ]; then
   export LANDING_LOCK_HELD=1
   exec /usr/bin/python3 -I "$K/../lane_lock.py" landing --label "$(spec "$F" release) $ITEM" -- bash "$K/land_ordinary.sh" "$@"
 fi
+GROUP_ARGS=()
+if [ "$#" -eq 3 ]; then
+  /usr/bin/python3 -I "$K/release_group.py" publish-recorded "$F"; RC=$?
+  [ "$RC" = 3 ] || exit "$RC"
+  [ -d "$W" ] || { echo "STOP: no carry worktree $W"; exit 2; }
+fi
 PHASES="preflight-early node-suite preflight land"
 A=$(attempt "$F" "$W" "$LIVE") || { echo "STOP: cannot open a receipts folder under $F/attempts"; exit 2; }
+[ "$#" -ne 3 ] || GROUP_ARGS=(--attempt "$A")
 echo "receipts: $A"
 # The preflight reads the installed guard's file policy and the release record without merging; run once here so a
 # refusal there costs seconds, not the whole suite, and again after the suite against what is then live.
@@ -42,7 +55,7 @@ tail -4 "$A/node-suite.out" 2>/dev/null
 step "$A" preflight "PREFLIGHT OK" /usr/bin/python3 -I "$K/land.py" "$F" --preflight --require-offer; RC=$?
 tail -3 "$A/preflight.out" 2>/dev/null
 [ "$RC" = 0 ] || { phases "$A" $PHASES; seal "$A"; exit 4; }
-step "$A" land "DEPLOY EXIT0" /usr/bin/python3 -I "$K/land.py" "$F"; RC=$?
+step "$A" land "DEPLOY EXIT0" /usr/bin/python3 -I "$K/land.py" "$F" "${GROUP_ARGS[@]}"; RC=$?
 /usr/bin/grep -E "^(STOP|DEPLOY EXIT|LANDING PATH|RUNNER POLICY|STAGE REFUSED|11-release|06-migrate|Traceback|[A-Za-z.]+Error)" "$A/land.out" 2>/dev/null | cut -c1-160 | tail -8
 /usr/bin/grep -q "^STAGE REFUSED" "$A/land.out" 2>/dev/null && echo "WARNING: a record stage was refused after the deploy decision; read $A/land.out and reconcile the record"
 phases "$A" $PHASES; seal "$A"

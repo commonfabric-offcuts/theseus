@@ -184,10 +184,12 @@ def group_offer(store, db, workspace, record, sources, cache):
     if not recipient:
         return None
     key = OFFER_KEY + hashlib.sha256(_json([workspace["id"], record["revision"], choice]).encode()).hexdigest()
-    sent = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+    sent = db.execute("SELECT metadata.value, messages.topic_id FROM metadata "
+                      "JOIN messages ON messages.id=metadata.value WHERE metadata.key=?", (key,)).fetchone()
     return {"status": "ready", "key": key, "item": choice["items"][0], "items": choice["items"],
             "source_piece_ids": group["piece_ids"], "head": group["candidate_commit"], "base": group["base_commit"],
-            "recipient": recipient, "message_id": sent[0] if sent else None, "plan_revision": record["revision"]}
+            "recipient": recipient, "message_id": sent["value"] if sent else None,
+            "topic_id": sent["topic_id"] if sent else None, "plan_revision": record["revision"]}
 
 
 def read_group_sources(store, db, workspace, snapshots, cache, *, transferred=False):

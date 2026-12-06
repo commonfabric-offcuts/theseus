@@ -28,8 +28,8 @@ TITLE = SPEC['title']; FILES = SPEC['files']; KIND = SPEC.get('kind', 'ordinary'
 PREFLIGHT = '--preflight' in sys.argv
 GROUP_ORDINARY = 'source_piece_ids' in SPEC
 if GROUP_ORDINARY:
-    from landing_path_reading import Recorder
-    from release_group import checked_group, current_options, group_folder
+    from landing_path_reading import Recorder, _atomic_write, _json_bytes
+    from release_group import checked_group, current_options, group_folder, resumed_group
 PAIRED_ORDINARY = KIND == 'ordinary' and len(ITEMS) == 2 and not GROUP_ORDINARY
 pair_offer_message = None
 group_offer = None
@@ -69,7 +69,11 @@ def before_merge(attempt):
     observed = item(receipt)
     if GROUP_ORDINARY:
         group_offer, comparison = read_group_offer()
-        save('GROUP-PREMERGE.json', {'offer': group_offer, 'comparison': comparison})
+        packet = {'offer': group_offer, 'comparison': comparison}
+        path = OUT / 'GROUP-PREMERGE.json'
+        if attempt > 1 and json.loads(path.read_text()) != packet:
+            raise RuntimeError('The group choice changed before the merge retry')
+        _atomic_write(path, _json_bytes(packet))
         return group_offer, comparison
     require_offer(observed)
     carry_read = None
@@ -92,7 +96,8 @@ def stage(name, argv):
 
 phase='preflight'
 try:
-    assert not (OUT/'MERGED.json').exists(), 'Read the existing attempt before proceeding'
+    merge_record = OUT / 'MERGED.json'
+    assert GROUP_ORDINARY or not merge_record.exists(), 'Read the existing attempt before proceeding'
     if KIND == 'judged-first':
         (OUT/'JUDGED-PREFLIGHT.json').unlink(missing_ok=True)
     assert git('rev-parse','HEAD') == SOURCE and git('rev-parse','HEAD^{tree}') == TREE
@@ -100,7 +105,10 @@ try:
     # The review was written of one head; the landing merges exactly that head, or live merged into it.
     if GROUP_ORDINARY:
         assert OUT == group_folder(LANDDIR, SPEC) and PIECE == SPEC['source_piece_ids'][0]
-        read_group_offer()
+        assert not (OUT/'DEPLOY-START.json').exists(), 'Read the existing group deployment before retrying'
+        if not PREFLIGHT:
+            attempt_dir = Path(sys.argv[sys.argv.index('--attempt') + 1]).resolve()
+            assert attempt_dir.parent == OUT / 'attempts' and (attempt_dir / 'node-suite.exit').read_text().strip() == '0'
     else:
         _refusal = decisions.carry_refusal(SPEC, git('rev-parse', SOURCE+'^@').split())
         assert _refusal is None, _refusal
@@ -113,12 +121,26 @@ try:
     assert _mb==BASE or git('rev-parse',_mb+'^{tree}')==git('rev-parse',BASE+'^{tree}'), ('live moved with a different tree; carry first', _mb)
     assert run(['git','-C',str(LIVE),'rev-parse','HEAD']).strip() == BASE, 'live is not at BASE'
     assert not run(['git','-C',str(LIVE),'status','--porcelain','--untracked-files=no']).strip()
-    assert github_git(WT, 'ls-remote', REMOTE, 'refs/heads/'+BRANCH).split()[0] == BASE
+    group_resume_merge = None
+    if GROUP_ORDINARY:
+        pr = read_pr()
+        if pr['state'] == 'MERGED':
+            group_resume_merge = github_commands.verified_merge(pr, number=PR, branch=BRANCH, base=BASE, head=SOURCE,
+                                                              tree=TREE, read_merge=read_merge)
+            if merge_record.exists() and json.loads(merge_record.read_text())['mergeCommit']['oid'] != group_resume_merge:
+                raise RuntimeError('The saved group merge differs from the verified pull request')
+            resumed_group(OUT, SPEC, Recorder(SETTINGS), group_resume_merge)
+            _atomic_write(merge_record, _json_bytes(pr))
+        else:
+            assert not merge_record.exists(), 'The saved group merge no longer matches GitHub'
+            read_group_offer()
+    assert github_git(WT, 'ls-remote', REMOTE, 'refs/heads/'+BRANCH).split()[0] == (group_resume_merge or BASE)
     latest = json.loads(run(CLI+['releases','--limit','1']))['items'][0]
     assert latest['release']==RELEASE-1 and latest['commit']==BASE, latest
-    pr=read_pr()
+    if not GROUP_ORDINARY:
+        pr=read_pr()
     save('PR-BEFORE.json',pr)
-    assert pr['state']=='OPEN' and pr['headRefOid']==SOURCE and pr['baseRefName']==BRANCH, pr
+    assert (group_resume_merge or pr['state']=='OPEN') and pr['headRefOid']==SOURCE and pr['baseRefName']==BRANCH, pr
     guard=json.loads((CO/SPEC['guard']).read_text())
     assert hashlib.sha256(Path(guard['tool']).read_bytes()).hexdigest()==guard['tool_sha256']
     for relative,digest in guard['verified_file_sha256'].items():
@@ -156,19 +178,22 @@ try:
     if KIND == 'ordinary': assert not kept, kept
     spec=importlib.util.spec_from_file_location('ship_warp',SHIP)
     ship=importlib.util.module_from_spec(spec);spec.loader.exec_module(ship)
-    current=item('ITEM-PRELAND.json');assert (current.get('piece') or {}).get('id')==PIECE, current.get('piece')
+    current=item('ITEM-PRELAND.json')
+    release_piece_record=current.get('piece') or {}
+    REUSE_COMBINE=release_piece_record.get('kind')=='release'
+    if not (GROUP_ORDINARY and REUSE_COMBINE and group_resume_merge):
+        assert release_piece_record.get('id')==PIECE, current.get('piece')
     # The combine names the piece's own build topic; a SPEC naming any other topic is refused here, not after the deploy.
     if not GROUP_ORDINARY:
         assert ((current.get('piece') or {}).get('topic') or {}).get('id')==TOPIC, ('SPEC topic is not the piece\'s build topic', TOPIC, ((current.get('piece') or {}).get('topic') or {}).get('id'))
     # A release piece fable has already combined is reused as it stands: its number, members, source commit and stage are
     # checked here, before any effect, and no ENTER-WAIT or second combine is attempted on it.
-    release_piece_record=current.get('piece') or {}
-    REUSE_COMBINE=release_piece_record.get('kind')=='release'
     if PAIRED_ORDINARY and REUSE_COMBINE:
         raise RuntimeError('The ordinary pair must transfer its offer when it combines the verified GitHub merge')
     if REUSE_COMBINE:
         assert str(release_piece_record.get('release_number'))==str(RELEASE), ('release piece number', release_piece_record.get('release_number'), RELEASE)
-        assert release_piece_record.get('commit') in (None, SOURCE), ('release piece commit', release_piece_record.get('commit'), SOURCE)
+        expected_release_commits = (group_resume_merge,) if GROUP_ORDINARY else (None, SOURCE)
+        assert release_piece_record.get('commit') in expected_release_commits, ('release piece commit', release_piece_record.get('commit'), expected_release_commits)
         assert sorted(int(i) for i in (release_piece_record.get('items') or []))==sorted(ITEMS), ('release piece items', release_piece_record.get('items'), ITEMS)
         # A release piece already moved to Checks by a deploy that did not land is reused there, not entered again.
         assert current['stage']['stage_id'] in ('combine','checks'), ('release piece stage', current['stage']['stage_id'])
@@ -188,7 +213,7 @@ try:
     # none and the merge commit carries them, so the candidate admitted here is the exact merge this landing makes:
     # the carry's tree on live and the carry, with the merge subject and body, built locally and never pushed.
     (OUT/'PRE-MERGE-MESSAGE.txt').write_text(TITLE+'\n\n'+(OUT/'MERGE-BODY.txt').read_text())
-    pre=git('commit-tree',TREE,'-p',BASE,'-p',SOURCE,'-F',str(OUT/'PRE-MERGE-MESSAGE.txt')).strip()
+    pre=group_resume_merge or git('commit-tree',TREE,'-p',BASE,'-p',SOURCE,'-F',str(OUT/'PRE-MERGE-MESSAGE.txt')).strip()
     save('PRE-MERGE.json',{'candidate':pre,'tree':TREE,'parents':[BASE,SOURCE],'message':str(OUT/'PRE-MERGE-MESSAGE.txt')})
     if '--record-landing-path' in sys.argv and not REUSE_COMBINE and not GROUP_ORDINARY:
         reading = subprocess.run([sys.executable, '-I', '-B', str(KIT/'landing_path_reading.py'),
@@ -261,14 +286,24 @@ try:
     # The runner must be one the deploy can see before anything is merged: a refusal here changes nothing.
     print('RUNNER VISIBLE', runner_visible.ensure(LANDDIR), flush=True)
     phase='merge'
-    pr=github_commands.merge_pull(
-        ['gh', 'pr', 'merge', str(PR), '--repo', REPO, '--merge', '--match-head-commit', SOURCE,
-         '--subject', TITLE, '--body-file', str(OUT/'MERGE-BODY.txt')],
-        read_pr, number=PR, branch=BRANCH, base=BASE, head=SOURCE, tree=TREE, read_merge=read_merge,
-        before_merge=before_merge,
-    )
-    save('MERGED.json',pr)
-    merge=pr['mergeCommit']['oid']
+    if group_resume_merge:
+        merge = github_commands.verified_merge(read_pr(), number=PR, branch=BRANCH, base=BASE, head=SOURCE,
+                                               tree=TREE, read_merge=read_merge)
+        assert merge == group_resume_merge, 'GitHub changed the verified merge'
+        group_offer, _ = resumed_group(OUT, SPEC, Recorder(SETTINGS), merge)
+        print('Reusing verified group merge', merge, flush=True)
+    else:
+        pr=github_commands.merge_pull(
+            ['gh', 'pr', 'merge', str(PR), '--repo', REPO, '--merge', '--match-head-commit', SOURCE,
+             '--subject', TITLE, '--body-file', str(OUT/'MERGE-BODY.txt')],
+            read_pr, number=PR, branch=BRANCH, base=BASE, head=SOURCE, tree=TREE, read_merge=read_merge,
+            before_merge=before_merge,
+        )
+        if GROUP_ORDINARY:
+            _atomic_write(merge_record, _json_bytes(pr))
+        else:
+            save('MERGED.json',pr)
+        merge=pr['mergeCommit']['oid']
     items,commits=releases.shipped(run(releases.log_argv(WT,BASE,merge)));assert items==ITEMS,items
     if GROUP_ORDINARY:
         comparison = json.loads((OUT/'GROUP-PREMERGE.json').read_text())['comparison']
@@ -285,10 +320,12 @@ try:
     if not (PAIRED_ORDINARY or GROUP_ORDINARY):
         stage('STAGE-NOTE.json', ['stage-note',PIECE,REVIEW]) if PIECE else save('STAGE-NOTE.json',{'skipped':'no piece'})
     if PIECE and REUSE_COMBINE:
-        save('COMBINE.json',{'reused':PIECE,'release':RELEASE,'merge':merge})
+        existing_piece = release_piece_record['id']
+        combine_receipt = 'COMBINE-RECOVERED.json' if GROUP_ORDINARY else 'COMBINE.json'
+        save(combine_receipt,{'reused':existing_piece,'release':RELEASE,'merge':merge})
         current=item('COMBINE-READBACK.json')
-        assert current['piece']['id']==PIECE and current['stage']['stage_id'] in ('combine','checks'), ('release piece changed', current['piece'].get('id'), current['stage'])
-        release_piece=PIECE
+        assert current['piece']['id']==existing_piece and current['stage']['stage_id'] in ('combine','checks'), ('release piece changed', current['piece'].get('id'), current['stage'])
+        release_piece=existing_piece
     elif PIECE:
         extra = []
         selected_pieces = PIECE
@@ -297,8 +334,9 @@ try:
             save('ORDINARY-MERGE.json', {'offer_message_id': pair_offer_message, 'parents': [BASE, SOURCE], 'merge_commit': merge})
             extra = ['--ordinary-merge', str(OUT/'ORDINARY-MERGE.json')]
         if GROUP_ORDINARY:
-            save('ORDINARY-GROUP.json', {'offer_message_id': group_offer['message_id'], 'parents': [BASE, SOURCE],
-                                         'merge_commit': merge, 'plan_revision': group_offer['plan_revision']})
+            _atomic_write(OUT/'ORDINARY-GROUP.json', _json_bytes(
+                {'offer_message_id': group_offer['message_id'], 'parents': [BASE, SOURCE],
+                 'merge_commit': merge, 'plan_revision': group_offer['plan_revision']}))
             extra = ['--ordinary-group', str(OUT/'ORDINARY-GROUP.json')]
             selected_pieces = ','.join(SPEC['source_piece_ids'])
         assert stage('COMBINE.json', ['combine',WORKSPACE,'--release',str(RELEASE),'--pieces',selected_pieces,
@@ -331,7 +369,11 @@ try:
                        else decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, pair_offer_message))
             if refusal or (current.get('stage') or {}).get('stage_id') != 'checks':
                 raise RuntimeError(refusal or 'The release left Checks before deploy')
-        phase='deploy';save('DEPLOY-START.json',{'at':now(),'release':RELEASE,'merge':merge,'source':SOURCE,'base':BASE,'tree':TREE})
+        phase='deploy'
+        deploy_start = {'at': now(), 'release': RELEASE, 'merge': merge, 'source': SOURCE, 'base': BASE, 'tree': TREE}
+        if GROUP_ORDINARY:
+            deploy_start['attempt'] = str(attempt_dir)
+        save('DEPLOY-START.json', deploy_start)
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
         deployment.deploy(deploy_config,merge,OUT/'deploy',None,False,number=RELEASE,train=OUT/'TRAIN.json',github=github)

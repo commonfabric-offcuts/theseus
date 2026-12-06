@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""dossier_evidence.py ITEM DOSSIER ATTEMPT_DIR
+"""dossier_evidence.py ITEM DOSSIER ATTEMPT_DIR [--verified-group]
 
 The Evidence paragraph of an ordinary (page-only) landing, written from that landing's own receipts in ATTEMPT_DIR,
 never kept from a draft: node-suite.out (node-suite-check.sh: each side's counts and its no-new-failure verdict, which
@@ -29,18 +29,29 @@ if not (side['carry'] and side['live'] and re.search(r'^no new node failure', su
     refuse('node-suite.out lacks both sides or its no-new-failure verdict')
 if (attempt / 'node-suite.exit').read_text().strip() != '0':
     refuse('node-suite.exit is not 0')
-land = (attempt / 'land.out').read_text() if (attempt / 'land.out').exists() else ''
-if not re.search(r'^DEPLOY EXIT0', land, re.M):
-    refuse('land.out lacks DEPLOY EXIT0')
-schema = migrate_record.read(land)
-if schema is None:
-    refuse('land.out has no single recognized 06-migrate record')
-if schema[0] != schema[1]:
-    refuse('an ordinary landing reports a database step')
 if attempt.resolve().parent.name != 'attempts':
     refuse('%s is not an attempt inside a landing folder' % attempt)
 folder = attempt.resolve().parent.parent
 spec = json.loads((folder / 'SPEC.json').read_text())
+verified = None
+land = (attempt / 'land.out').read_text() if (attempt / 'land.out').exists() else ''
+if sys.argv[4:] == ['--verified-group']:
+    from release_group import Refused, verified_release
+    try:
+        verified = verified_release(folder, config.load(), spec)
+        if not verified or verified['attempt'] != attempt.resolve():
+            refuse('this attempt is not the verified group deployment')
+    except (Refused, OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+        refuse(str(error))
+    schema = verified['schema']
+else:
+    if not re.search(r'^DEPLOY EXIT0', land, re.M):
+        refuse('land.out lacks DEPLOY EXIT0')
+    schema = migrate_record.read(land)
+if schema is None:
+    refuse('land.out has no single recognized 06-migrate record')
+if schema[0] != schema[1]:
+    refuse('an ordinary landing reports a database step')
 items = spec.get('items')
 group = 'source_piece_ids' in spec
 if not (isinstance(spec.get('piece'), str) and (group or isinstance(spec.get('approved_head'), str))
@@ -96,7 +107,9 @@ def read_group_proofs():
             [spec['base'], spec['source']], offer['message_id'], offer['plan_revision']):
         refuse('the group merge receipt differs from the selected offer')
     problem = decisions.ordinary_group_transfer_refusal(observed, spec, commit, offer)
-    if problem or re.search(r'^DEPLOY EXIT0 ' + re.escape(commit) + r'$', land, re.M) is None:
+    exact_deploy = (verified['merge'] == commit if verified else
+                    re.search(r'^DEPLOY EXIT0 ' + re.escape(commit) + r'$', land, re.M) is not None)
+    if problem or not exact_deploy:
         refuse(problem or 'the deploy receipt does not name the verified group merge')
     released = next((piece for piece in record.get('pieces', ()) if piece.get('id') == observed['piece']['id']), {})
     if (released.get('kind'), released.get('items'), released.get('commit')) != ('release', items, commit):

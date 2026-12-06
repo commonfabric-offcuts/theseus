@@ -54,6 +54,32 @@
    If deployment succeeded and publication failed, resume with
    `tools/landing/publish.sh ITEM ATTEMPT`.
 
+### Ordinary groups
+
+When two independent ordinary items are both approved, use the existing
+landing-path check and Node comparison for each source. Create their group
+folder with `tools/landing/new_folder.sh FIRST-SECOND`. In its specification,
+keep the two numbers and source piece IDs in the same order. Set `piece`
+to the first source piece and fill in the landing topic, release number, PR,
+title, file count, live base, candidate and tree. The candidate is the clean
+merge of the two exact carries in that order. Prepare one release dossier
+for the group, one card per item, and a merge body with both Pipeline numbers.
+
+Run `tools/landing/release_group.py compare FOLDER RECEIPTS --fallback-at-ms TIME`
+through lane admission. It records a whole Node comparison only if both
+approved sources are still current. The owner or coordinator selects the
+group on Next release. Run `tools/landing/release_group.py offer FOLDER` to
+publish the bound detached command. The ordinary worker repeats the checks
+for the chosen group and transfers both approvals to the release.
+
+Restart the same detached command if the worker was interrupted. When
+GitHub already merged it, the worker checks that merge's parents and tree
+and the saved offer. It uses an existing Combine or Checks entry when it
+still holds both source approvals. When the bound release already records
+the verified deploy, the worker checks the live and remote tips and resumes
+publication from the original attempt. A deploy that started with no matching
+verified record stops there for receipt inspection.
+
 ## Released work copies
 
 Set `cleanup_root` to the build-master seat’s work directory. In each

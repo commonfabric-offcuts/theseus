@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools.landing import landing_path_reading as tool
 from tools.landing import compare_ordinary, release_group
@@ -79,6 +79,106 @@ class LandingPathReadingCase(unittest.TestCase):
             path.write_bytes(evidence + b" ")
             with self.assertRaisesRegex(release_group.Refused, "differs from"):
                 release_group.checked_group(folder, spec, options, require_message=True)
+
+    def test_group_recovery_requires_the_bound_verified_deploy_and_original_attempt(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root).resolve()
+            live = work / "live"
+            live.mkdir()
+
+            def git(*args, cwd=live):
+                return subprocess.check_output(["git", "-C", str(cwd), *args], text=True, stderr=subprocess.PIPE).strip()
+
+            git("init", "-q", "-b", "release")
+            git("config", "user.name", "Release recovery fixture")
+            git("config", "user.email", "recovery@example.invalid")
+            git("commit", "-qm", "Live base", "--allow-empty")
+            base = git("rev-parse", "HEAD")
+            tree = git("rev-parse", "HEAD^{tree}")
+            source = git("commit-tree", tree, "-p", base, "-m", "Chosen candidate")
+            merge = git("commit-tree", tree, "-p", base, "-p", source, "-m", "Verified merge")
+            git("reset", "--hard", merge)
+            remote = work / "remote"
+            remote.mkdir()
+            git("init", "-q", "--bare", cwd=remote)
+            git("push", "-q", str(remote), "HEAD:refs/heads/release")
+            spec = {"kind": "ordinary", "items": [4, 7], "source_piece_ids": ["first", "second"],
+                    "release": 14, "base": base, "source": source, "tree": tree}
+            settings = {"work": str(work), "live": str(live), "remote": str(remote), "release_branch": "release"}
+            folder = work / "4-7-land"
+            attempt = folder / "attempts" / "original"
+            attempt.mkdir(parents=True)
+            (attempt / "node-suite.exit").write_text("0\n")
+            evidence = folder / "deploy"
+            evidence.mkdir()
+            (folder / "ORDINARY-GROUP.json").write_bytes(tool._json_bytes({"merge_commit": merge}))
+            start = folder / "DEPLOY-START.json"
+            start.write_bytes(tool._json_bytes({"release": 14, "merge": merge, "base": base, "source": source,
+                                                  "tree": tree, "attempt": str(attempt)}))
+            (evidence / "10-verify.json").write_bytes(tool._json_bytes(
+                {"root_status": 200, "cli_exit": 0, "server_alive": True, "runner_alive": True, "deployed_at": "time"}))
+            (evidence / "06-migrate.json").write_bytes(tool._json_bytes(
+                {"schema": "90", "skipped": True, "why": "compatible"}))
+            record = {"release": 14, "commit": merge, "previous": base, "items": [4, 7],
+                      "source": "deploy", "evidence": str(evidence), "deployed_at": "time"}
+            with patch.object(release_group, "Recorder") as recorder:
+                view = recorder.return_value.view
+                view.return_value = {"items": [record]}
+                expected = {"merge": merge, "schema": ("90", "90"), "attempt": attempt}
+                self.assertEqual(release_group.verified_release(folder, settings, spec), expected)
+                self.assertEqual(release_group.verified_release(folder, settings, spec), expected)
+                self.assertEqual(view.call_count, 2)
+                recorder.return_value.group.assert_not_called()
+                view.return_value = {"items": [dict(record, items=[4])]}
+                with self.assertRaisesRegex(release_group.Refused, "record differs"):
+                    release_group.verified_release(folder, settings, spec)
+                view.return_value = {"items": [{"release": 13, "commit": base}]}
+                with self.assertRaisesRegex(release_group.Refused, "without this verified release record"):
+                    release_group.verified_release(folder, settings, spec)
+                start.unlink()
+                self.assertIsNone(release_group.verified_release(folder, settings, spec))
+
+    def test_resumed_group_uses_the_transferred_offer_and_refuses_a_new_hold(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root).resolve()
+            merge, tree = "c" * 40, "d" * 40
+            spec = {"items": [4, 7], "source_piece_ids": ["first", "second"], "base": BASE,
+                    "source": CANDIDATE, "tree": tree, "wt": str(folder), "release": 14, "topic": "t-group"}
+            sources = [{"piece_id": "first"}, {"piece_id": "second"}]
+            comparison = {"status": "passed", "base_commit": BASE, "candidate_commit": CANDIDATE,
+                          "tree": tree, "sources": sources}
+            offer = {"status": "ready", "plan_revision": 9, "message_id": "m-offer", "items": spec["items"],
+                     "source_piece_ids": spec["source_piece_ids"], "base": BASE, "head": CANDIDATE,
+                     "comparison_sha256": hashlib.sha256(tool._json_bytes(comparison)).hexdigest()}
+            (folder / "GROUP-PREMERGE.json").write_bytes(tool._json_bytes({"offer": offer, "comparison": comparison}))
+            record = {"kind": "release", "release_number": 14, "commit": merge, "items": spec["items"],
+                      "topic": {"id": "t-group"}, "landing_offer": dict(offer, merge_commit=merge)}
+            recorder = Mock(settings={"workspace": "w"})
+            recorder.view.return_value = {"item": {"piece": record, "stage": {"stage_id": "checks"}}}
+            with patch.object(release_group, "verify_carry") as verify:
+                self.assertEqual(release_group.resumed_group(folder, spec, recorder, merge), (offer, comparison))
+                verify.assert_called_once_with(folder, CANDIDATE, BASE, sources)
+            recorder.view.assert_called_once_with("pipeline_item", {"workspace_id": "w", "number": 4})
+            record["landing_offer"] = {"status": "held", "reason": "an Audit hold"}
+            with self.assertRaisesRegex(release_group.Refused, "an Audit hold"):
+                release_group.resumed_group(folder, spec, recorder, merge)
+
+    def test_recorded_group_runs_only_publication_and_skips_a_completed_publication(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            (folder / "SPEC.json").write_text('{"release":14,"items":[4,7]}')
+            verified = {"attempt": folder / "attempts" / "original"}
+            with patch.object(release_group.config, "load", return_value={}), patch.object(
+                release_group, "verified_release", return_value=verified
+            ), patch.object(release_group.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                self.assertEqual(release_group.publish_recorded(folder), 0)
+                launched, = run.call_args.args
+                self.assertEqual(launched[2:], ("4", str(verified["attempt"]), "--verified-group"))
+                publication = folder / "publish-original"
+                publication.mkdir()
+                (publication / "published-release").write_text("14\n")
+                self.assertEqual(release_group.publish_recorded(folder), 0)
+                self.assertEqual(run.call_count, 1)
 
     def test_a_refused_preflight_never_records_an_ordinary_path(self):
         args = tool.reading({"status": "refused", "count": "ordinary", "live_commit": BASE,

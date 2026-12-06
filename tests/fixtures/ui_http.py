@@ -1658,6 +1658,9 @@ def main():
                         if kind in ("pipeline.configure", "pipeline.stages_set"):
                             current = store().view(sender, "pipeline", {"workspace_id": workspace, "limit": 1})["pipeline"]
                             expected = {"pipeline_revision": current["version"] if current else 0}
+                        elif kind in ("pipeline.release_group_record", "pipeline.release_group_offer"):
+                            current = store().view(sender, "pipeline", {"workspace_id": workspace, "section": "now", "limit": 1})
+                            expected = {"release_plan_revision": current["facts"]["release_options"]["revision"]}
                         elif "number" in target:
                             expected = {"item_revision": store().view(sender, "pipeline_item", target)["item"]["version"]}
                         elif "piece_id" in target:

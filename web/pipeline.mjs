@@ -242,9 +242,13 @@ export class PipelinePage {
     const releaseOptions = answer.facts?.release_options;
     const options = releaseOptionWords(releaseOptions, now);
     const choice = releaseChoiceWords(releaseOptions?.selected, this.reader);
+    const offer = releaseOptions?.selected_offer;
     if (options.length || choice) {
       page.push(section(answer.release_piece ? 'Release plan' : 'Next release', null,
         choice ? el('p', { class: 'pl-meta', role: 'status', text: choice }) : null,
+        offer?.message_id && offer.topic_id && (pipeline.you_steer || offer.recipient === this.reader)
+          ? el('p', { class: 'pl-meta' }, el('a', { href: messageHref(offer.topic_id, offer.message_id), text: 'Open the landing offer' }))
+          : null,
         el('div', { class: 'pl-release-options' }, ...options.map(option => {
           const key = `release-option:${option.kind}`;
           const selected = releaseOptions.selected?.option === option.kind && releaseOptions.selected.status === 'ready';

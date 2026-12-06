@@ -12,6 +12,8 @@ import sys
 KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT))
 import config  # noqa: E402
+import decisions  # noqa: E402
+import migrate_record  # noqa: E402
 from compare_ordinary import _head, _result  # noqa: E402
 from landing_path_reading import Recorder, Refused, _json_bytes, _keep  # noqa: E402
 
@@ -81,6 +83,29 @@ def checked_group(folder, spec, options, *, require_message):
     return dict(offer, comparison_sha256=digest), comparison
 
 
+def resumed_group(folder, spec, recorder, merge):
+    saved = json.loads((folder / "GROUP-PREMERGE.json").read_text())
+    offer, comparison = saved["offer"], saved["comparison"]
+    if (hashlib.sha256(_json_bytes(comparison)).hexdigest() != offer["comparison_sha256"]
+            or (comparison["status"], comparison["base_commit"], comparison["candidate_commit"], comparison["tree"])
+            != ("passed", spec["base"], spec["source"], spec["tree"])):
+        raise Refused("The saved group comparison no longer matches this landing")
+    observed = recorder.view("pipeline_item", {"workspace_id": recorder.settings["workspace"], "number": spec["items"][0]})["item"]
+    piece = observed.get("piece") or {}
+    if piece.get("kind") == "release":
+        refusal = decisions.ordinary_group_transfer_refusal(observed, spec, merge, offer)
+        if refusal:
+            raise Refused(refusal)
+        if (observed.get("stage") or {}).get("stage_id") not in {"combine", "checks"}:
+            raise Refused("The verified group is no longer in Combine or Checks")
+        if [source["piece_id"] for source in comparison["sources"]] != spec["source_piece_ids"]:
+            raise Refused("The saved group no longer names its exact transferred sources")
+        verify_carry(Path(spec["wt"]), spec["source"], spec["base"], comparison["sources"])
+    elif checked_group(folder, spec, current_options(recorder), require_message=True) != (offer, comparison):
+        raise Refused("The verified merge was offered by a different group choice")
+    return offer, comparison
+
+
 def run_suite(folder, receipts, carry, live):
     output = subprocess.run(("/bin/bash", str(KIT / "node_suite_check.sh"), str(carry), str(live),
                              str(receipts), str(folder / "SPEC.json")), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -93,16 +118,22 @@ def compare_selected(settings, folder, receipts, spec):
     if folder != group_folder(settings["work"], spec):
         raise Refused("Use the landing folder named by both ordered items")
     recorder = Recorder(settings)
-    options = current_options(recorder)
-    before, _ = checked_group(folder, spec, options, require_message=True)
+    merged = folder / "MERGED.json"
+
+    def authority():
+        if merged.exists():
+            commit = json.loads(merged.read_text())["mergeCommit"]["oid"]
+            return resumed_group(folder, spec, recorder, commit)
+        return checked_group(folder, spec, current_options(recorder), require_message=True)
+
+    before = authority()
     live, carry = Path(settings["live"]), Path(spec["wt"])
     if (_head(live), _head(carry)) != (spec["base"], spec["source"]):
         raise Refused("The selected carry or live predecessor changed")
     result, _ = run_suite(folder, receipts, carry, live)
     if result["status"] != "passed" or (_head(live), _head(carry)) != (spec["base"], spec["source"]):
         raise Refused("The combined Node comparison must pass on the same candidate and live predecessor")
-    after, _ = checked_group(folder, spec, current_options(recorder), require_message=True)
-    if after != before:
+    if authority() != before:
         raise Refused("The selected group changed during the landing comparison")
     return 0
 
@@ -154,6 +185,64 @@ def offer(folder):
                           options["revision"])
 
 
+def verified_release(folder, settings, spec):
+    """Recover only the verification this group already recorded in Core."""
+    if folder != group_folder(settings["work"], spec):
+        raise Refused("Use the landing folder named by both ordered items")
+    records = Recorder(settings).view("releases", {"limit": 1})["items"]
+    start = folder / "DEPLOY-START.json"
+    deployed = records[0] if records else {}
+    if deployed.get("release") != spec["release"]:
+        if start.exists():
+            raise Refused("A group deploy started without this verified release record. Read the deploy receipts before retrying.")
+        return None
+    merge = json.loads((folder / "ORDINARY-GROUP.json").read_text())["merge_commit"]
+    evidence = folder / "deploy"
+    expected = {"release": spec["release"], "items": spec["items"], "commit": merge,
+                "previous": spec["base"], "source": "deploy", "evidence": str(evidence)}
+    if any(deployed.get(key) != value for key, value in expected.items()):
+        raise Refused("The bound release record differs from this group deployment")
+    started = json.loads(start.read_text())
+    if (started["release"], started["merge"], started["base"], started["source"], started["tree"]) != (
+            spec["release"], merge, spec["base"], spec["source"], spec["tree"]):
+        raise Refused("The saved deploy start belongs to a different group")
+    live = Path(settings["live"])
+    if (_head(live) != merge or git(live, "rev-parse", merge + "^@").splitlines() != [spec["base"], spec["source"]]
+            or git(live, "rev-parse", merge + "^{tree}") != spec["tree"]):
+        raise Refused("Live no longer has the verified merge of this group")
+    refs = git(live, "ls-remote", "--refs", settings["remote"], "refs/heads/" + settings["release_branch"])
+    if refs.split() != [merge, "refs/heads/" + settings["release_branch"]]:
+        raise Refused("The release branch does not name the verified group merge")
+    verification = json.loads((evidence / "10-verify.json").read_text())
+    if (verification.get("root_status"), verification.get("cli_exit"), verification.get("server_alive"),
+            verification.get("runner_alive"), verification.get("deployed_at")) != (
+            200, 0, True, True, deployed["deployed_at"]):
+        raise Refused("The original deploy has no matching service verification")
+    migration = migrate_record.schema_versions(json.loads((evidence / "06-migrate.json").read_text()))
+    if migration is None or migration[0] != migration[1]:
+        raise Refused("The original group deploy has no verified ordinary migration result")
+    attempt = Path(started["attempt"]).resolve()
+    if attempt.parent != folder / "attempts" or (attempt / "node-suite.exit").read_text().strip() != "0":
+        raise Refused("The original group attempt has no successful Node comparison")
+    return {"merge": merge, "schema": migration, "attempt": attempt}
+
+
+def publish_recorded(folder):
+    settings = config.load()
+    spec = json.loads((folder / "SPEC.json").read_text())
+    result = verified_release(folder, settings, spec)
+    if result is None:
+        return 3
+    published = any(path.read_text().strip() == str(spec["release"])
+                    for path in folder.glob("publish-*/published-release"))
+    if published:
+        print(f"Release {spec['release']} is already live and published.")
+        return 0
+    print(f"Release {spec['release']} is already verified live. Resuming publication from {result['attempt']}.", flush=True)
+    return subprocess.run(("/bin/bash", str(KIT / "publish.sh"), str(spec["items"][0]), str(result["attempt"]),
+                           "--verified-group"), check=False).returncode
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     verbs = parser.add_subparsers(dest="verb", required=True)
@@ -163,9 +252,23 @@ def main():
     compare_args.add_argument("--fallback-at-ms", required=True, type=int)
     offer_args = verbs.add_parser("offer")
     offer_args.add_argument("folder", type=Path)
+    resume_args = verbs.add_parser("publish-recorded")
+    resume_args.add_argument("folder", type=Path)
+    verify_args = verbs.add_parser("verify-publication")
+    verify_args.add_argument("folder", type=Path)
+    verify_args.add_argument("attempt", type=Path)
     args = parser.parse_args()
     try:
         folder = args.folder.resolve()
+        if args.verb == "publish-recorded":
+            return publish_recorded(folder)
+        if args.verb == "verify-publication":
+            spec = json.loads((folder / "SPEC.json").read_text())
+            result = verified_release(folder, config.load(), spec)
+            if not result or result["attempt"] != args.attempt.resolve():
+                raise Refused("The requested attempt is not the verified group deployment")
+            print(f"Recorded group release {spec['release']} verified.")
+            return 0
         result = (compare(folder, args.receipts.resolve(), args.fallback_at_ms) if args.verb == "compare"
                   else offer(folder))
         print(json.dumps(result))
