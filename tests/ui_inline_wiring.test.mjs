@@ -3482,7 +3482,7 @@ test('the reader\'s agent colors are read with the page, in the foreground, so t
   assert.deepEqual(classes, ['foreground'], 'not in the background lane, which turns a busy start away');
 });
 
-test('the participants’ names open their color pickers, with defaults only for agents', async () => {
+test('the topic participants’ names target their Team cards and retain their pill colors', async () => {
   const opened = [];
   const f = fixture(undefined, { openColorPicker: options => { opened.push(options); return {}; } });
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
@@ -3494,26 +3494,16 @@ test('the participants’ names open their color pickers, with defaults only for
   const chips = f.get('participants').children[0].children;
   const names = chips.map(chip => chip.children[0]);
   assert.deepEqual(names.map(n => n.textContent), ['dan', 'fable', 'fixture-person']);
-  const agent = names[1];
-  assert.equal(names[0].type, 'button', 'another person can be selected');
-  assert.equal(names[2].type, undefined, 'your own name stays plain');
-  assert.equal(agent.type, 'button');
+  assert.deepEqual(names.map(name => name.type), ['button', 'button', 'button']);
+  assert.deepEqual(names.map(name => name.dataset.topicTeam), ['dan', 'fable', 'fixture-person']);
   // Each person is one pill in their colour: an agent's as the reader sees it,
   // the reader's own black, another person's the plain one.
   assert.deepEqual(chips.map(chip => chip.className), ['person-pill', 'person-pill agent-green', 'person-pill own-pill'], 'in the agent\'s color');
-  assert.equal(agent['aria-haspopup'], 'dialog');
-  await agent.onclick(); await settle();
-  assert.deepEqual([opened.length, opened[0]?.anchor, opened[0]?.agent], [1, agent, 'fable']);
-  f.api.command = async () => ({ status: 'committed', recorded: true, result: { actor_id: 'fable', color: 'olive', color_revision: 1 } });
-  await opened[0].choose('olive');
-  await names[0].onclick(); await settle();
-  assert.deepEqual([opened[1]?.agent, opened[1]?.own, opened[1]?.resetLabel], ['dan', null, 'No color']);
-  const now = f.get('participants').children[0].children[1].children[0];
-  assert.equal(now.parent.className, 'person-pill agent-olive', 'the pill takes the choice at once');
-  // The choice repainted the participants; the picker gives the focus back to
-  // the name it opened from, so that name is still the one on the page.
-  assert.equal(now, agent, 'the name that opened the picker is the one in the participants after the repaint');
-  assert.equal(opened[0].back, agent);
+  assert.ok(names.every(name => name['aria-haspopup'] == null && !name.onclick));
+  assert.deepEqual(opened, []);
+  f.paintViews('topic');
+  const repainted = f.get('participants').children[0].children.map(chip => chip.children[0]);
+  for (const [index, name] of names.entries()) assert.equal(repainted[index], name);
 });
 
 test('a message between others is one quiet line that opens and folds its card; one for the person stays a card', async () => {

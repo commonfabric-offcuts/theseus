@@ -200,7 +200,7 @@ try {
       const rechecked = page.waitForResponse(response => {
         const request = response.request().postDataJSON();
         return request?.name === 'workspace_team_holds' && request.args.category === 'teams' && request.args.cursor;
-      }, { timeout: 3500 }).then(response => response.finished().then(() => true), () => false);
+      }, { timeout: 8000 }).then(response => response.finished().then(() => true), () => false);
       await fixture.control({ method: 'unrelated-commit', color: 'peach', revision: 2 });
       const checked = await rechecked;
       if (checked) await page.waitForFunction(() => !document.querySelector('.team-sheet-more').hasAttribute('aria-disabled'));
