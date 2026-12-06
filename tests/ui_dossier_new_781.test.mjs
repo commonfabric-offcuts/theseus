@@ -166,7 +166,7 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   const doc = { visibilityState: 'visible', hasFocus: () => true, addEventListener() {} }, openedIds = new Set(), sent = [], shown = [], focuses = [], focusCalls = [], lights = [], reveals = [];
   let serial = 0, fail = failure, epoch = 1, blockWhole = null, wholeWait = null, afterSend = null, afterRepaint = null, repaints = 0;
   const makeEntry = id => {
-    const card = { dataset: { id }, isConnected: true };
+    const card = { dataset: { id }, isConnected: true, querySelector: () => ({ revision: revisionOf(messages.get(id)) }) };
     card.focus = () => {
       focusCalls.push(id);
       // A browser does not move focus or emit another focus event when the
@@ -184,7 +184,7 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
     if (fail) return { recorded: false, operation_id: envelope.operation_id, status: 'unknown' };
     return { recorded: true, operation_id: envelope.operation_id, status: 'committed', result: envelope.kind === 'message.mark'
       ? { message_id: envelope.target.message_id, mark_revision: envelope.expected.mark_revision + 1, topic_id: 'fixture-topic' }
-      : { topic_id: 'fixture-topic', from_seq: envelope.args.from_seq, seq: envelope.args.seq } };
+      : { topic_id: 'fixture-topic', from_seq: envelope.args.from_seq, seq: envelope.args.seq, seen_revisions: envelope.args.seen_revisions } };
   } };
   const marks = new Marks({ api, instanceId: 'fixture', authority: () => ({ authority_id: 'a', authority_epoch: 'e' }), doc, win: {}, id: () => 'mark-' + ++serial });
   if (marked) marks.learn(short ? root.id : newest.id, 1);
@@ -197,7 +197,7 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
     entries: () => [...entries.values()], reveal: (entry, options) => reveals.push([entry.dataset.id, options]), opened: entry => entry,
     cardScroll: { showFull: async (card, message) => { shown.push([card.dataset.id, message.body]); if (wholeWait) await wholeWait; return true; } },
     revealSelection() {}, menu: { light: entry => lights.push(entry.dataset.id) }, document: doc, onScreen: () => true, marks, api, bootstrap: { instance_id: 'fixture' },
-    crypto: { randomUUID: () => 'read-' + ++serial }, revisionOf: each => each.revision ?? 1,
+    crypto: { randomUUID: () => 'read-' + ++serial }, revisionOf, drawnRevision: face => face.revision,
     openedHere: id => { visitNew.clear(id); openedIds.add(id); }, stackMessages: () => { repaints++; afterRepaint?.(); },
     // This controller fixture observes the render request;1265 executes the
     // actual affected-dossier painter separately, with real stack owners.
@@ -228,7 +228,8 @@ test('781 app consumes three replies one by one via exact Core range, never open
     await f.openDossierNew(f.s, {});
     assert.equal(f.focuses.at(-1), id); assert.equal(f.openedIds.has(id), true);
   }
-  assert.deepEqual(f.sent.map(e => [e.kind, e.target, e.args]), [40, 30, 20].map(seq => ['topic.read_through', { topic_id: 'fixture-topic' }, { from_seq: seq, seq }]));
+  assert.deepEqual(f.sent.map(e => [e.kind, e.target, e.args]), [newest, middle, oldest].map(({ id, seq }) =>
+    ['topic.read_through', { topic_id: 'fixture-topic' }, { from_seq: seq, seq, seen_revisions: { [id]: 1 } }]));
   assert.deepEqual(f.shown.map(each => each[0]), [newest.id, middle.id, oldest.id]);
   assert.deepEqual(f.reveals.map(each => each[1]), Array(3).fill({ full: true, open: true }));
   assert.deepEqual(f.s.replies.map(each => each.id), [middle.id, newest.id, oldest.id]);
@@ -262,7 +263,7 @@ test('865 repeated selection calls keep one focus transition while lighting the 
   assert.deepEqual(f.lights, [root.id, root.id, root.id]);
   assert.deepEqual(f.focuses, [root.id], 'three calls to one already-focused node move focus only once');
   assert.equal(f.doc.activeElement, f.entry(root.id));
-  assert.deepEqual(f.sent.map(envelope => envelope.args), [{ from_seq: root.seq, seq: root.seq }]);
+  assert.deepEqual(f.sent.map(envelope => envelope.args), [{ from_seq: root.seq, seq: root.seq, seen_revisions: { [root.id]: 1 } }]);
   assert.deepEqual(f.writing, f.beforeWriting);
 });
 
@@ -379,7 +380,7 @@ test('833 New selects an already-read live arrival and clears its visit mark onl
   assert.deepEqual(f.sent[1], retry, 'unknown result retries the same exact operation');
   assert.equal(f.focuses.at(-1), newest.id);
   assert.equal(f.visitNew.has(newest.id), false);
-  assert.deepEqual(f.sent[1].args, { from_seq: newest.seq, seq: newest.seq });
+  assert.deepEqual(f.sent[1].args, { from_seq: newest.seq, seq: newest.seq, seen_revisions: { [newest.id]: 1 } });
 });
 
 // A waiting arrival is already recorded and connected, but absent from the

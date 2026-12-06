@@ -27,7 +27,7 @@ function fixture(count = 3) {
   const document = { visibilityState: 'visible', focused: true, hasFocus() { return this.focused; } };
   let receipt = { recorded: true, status: 'committed', result: { acknowledged: 1 } };
   const context = { retired: false, readingStopped: false, unreadLandingBusy: false, topicUnavailable: false, denied: false, atUnread: false,
-    laidOut: true, innerHeight: 800, halfShown: new Set(), atMiddle: new Set(), seenEntries: new Map(),
+    laidOut: true, innerHeight: 800, listAccessEpoch: 0, halfShown: new Set(), atMiddle: new Set(), seenEntries: new Map(),
     coverReadEntries: new Map(),
     bootstrap: { instance_id: 'fixture1263', actor: 'viewer', authority: { authority_id: 'a', authority_epoch: 'e' } },
     topic: { id: 't' }, registry: { disposed: false, cards: new Map(), current: null }, review: { open: false },
@@ -86,6 +86,22 @@ test('526 a Reader still showing earlier words does not report the newer loaded 
   await f.flush();
   assert.equal(f.envelopes.length, 1);
   assert.equal(f.envelopes[0].args.seen_revisions.m1, 2);
+});
+
+test('526 a standalone Reader receipt also settles the count when the Record later admits its source', async () => {
+  const f = fixture(0);
+  f.context.topic.kind = 'topic';
+  const views = new TopicViews({ instanceId: 'fixture1263', topicId: 't', reader: 'viewer', paint() {}, invalidate() {} });
+  f.context.views = views;
+  const source = { source_ref: { kind: 'message', id: 'outside' }, author: 'agent', topic_id: 't', seq: 8, revision: 2 };
+  f.context.registry.current = { source };
+  f.receipt({ recorded: true, status: 'committed', result: { topic_id: 't', from_seq: source.seq, seq: source.seq, acknowledged: 1 } });
+  f.actions.noteRead();
+  await f.flush();
+  assert.deepEqual(f.envelopes[0].args.seen_revisions, { outside: 2 });
+  const admitted = { id: 'outside', seq: source.seq, author_id: 'agent', topic_id: 't', revision: 2, unread: true };
+  views.messages.set(admitted.id, admitted);
+  assert.equal(views.unreadForDossier(admitted, false), false);
 });
 
 test('526 a card awaiting repaint cannot report the newer revision', async () => {

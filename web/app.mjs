@@ -914,16 +914,15 @@ function readingAllowed() {
 function noteRead() {
   if (!readingAllowed()) return;
   const source = registry.current?.source;
-  const reportVisibleReading = (from, through, visible, cover = null) => {
+  const reportVisibleReading = (from, through, visible, unloaded = null) => {
     const sourceViews = views;
-    const captured = topic.kind === 'topic' ? sourceViews.dossierReading(from, through, visible, cover) : null;
+    const captured = topic.kind === 'topic' ? sourceViews.dossierReading(from, through, visible, unloaded) : null;
     const exact = new Map();
     for (const id of visible) {
       const item = sourceViews.messages.get(id);
       if (item && from <= item.seq && item.seq <= through) exact.set(item.seq, { id, revision: revisionOf(item) });
     }
-    if (cover) exact.set(from, cover);
-    if (source) exact.set(source.seq, { id: source.source_ref.id, revision: revisionOf(source) });
+    if (unloaded) exact.set(from, unloaded);
     const report = readThrough.seen(topic.id, from, through, captured?.reopened ?? [], exact);
     if (captured?.revisions.size) {
       const epoch = listAccessEpoch;
@@ -938,12 +937,13 @@ function noteRead() {
   if (source) {
     if (registry.current.sourceUnavailable || source.source_ref.kind !== 'message' || source.topic_id !== topic.id) return;
     views.opened(source.seq);
-    if (source.author !== bootstrap.actor) {
-      const item = views.messages.get(source.source_ref.id);
-      if (item && revisionOf(item) !== revisionOf(source)) return;
-      reportVisibleReading(source.seq, source.seq, [source.source_ref.id]);
-      openedHere(source.source_ref.id);
-    }
+    const { id } = source.source_ref, revision = revisionOf(source);
+    const item = views.messages.get(id);
+    if (item && revisionOf(item) !== revision) return;
+    // The Reader's read port can confirm a source outside the Record window.
+    const readThrough = { seen: (_topicId, from, through) =>
+      reportVisibleReading(from, through, [id], item ? null : { id, revision }) };
+    if (source.author !== bootstrap.actor) { readThrough.seen(topic.id, source.seq, source.seq); openedHere(source.source_ref.id); }
     return;
   }
   if (!laidOut || $('messages').dataset?.openingLink) return;
