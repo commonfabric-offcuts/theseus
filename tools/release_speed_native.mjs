@@ -72,16 +72,19 @@ function instrument({ instance, actor, delayed }) {
       const landed = action.kind === 'jump' ? visible(card) && document.activeElement === card
         : action.kind === 'reader' ? visible(body) && body.textContent.includes('Speed fixture resident dossier')
         : visible(card) && new URLSearchParams(location.search).get('topic') === action.topic;
-      if (action.guardEditor) {
+      if (action.kind === 'reader') {
         const editor = document.querySelector('#reader[open] #writing-body');
-        const editorState = trace.reads.find(row => row.editorDelay === 80);
+        const editorState = trace.reads.find(row => row.name === 'editor_state' && row.started >= action.started &&
+          row.args?.source_ref?.id === action.id);
+        const editorReady = visible(editor) && !editor.disabled && !editor.readOnly && !editor.closest('[inert]');
         action.editorStateSettled = editorState?.finished != null;
-        if (!action.editorStateSettled && visible(editor) && !editor.disabled && !editor.readOnly && !editor.closest('[inert]')) {
-          action.editorReadyEarly = true;
+        if (editorReady) {
+          if (!action.editorStateSettled) action.editorReadyEarly = true;
+          action.editorReady ??= performance.now();
         }
       }
       if (landed && trace.endpoint == null) trace.endpoint = performance.now();
-      if (trace.endpoint == null || action.guardEditor && !action.editorStateSettled) requestAnimationFrame(frame);
+      if (trace.endpoint == null || action.kind === 'reader' && action.editorReady == null) requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
   };
@@ -112,11 +115,11 @@ async function settledStars(page, since, expected) {
     row.started >= since && starViews.includes(row.name)).length, { since, starViews });
 }
 
-async function action(page, kind, id, button, { topic = null, guardEditor = false } = {}) {
+async function action(page, kind, id, button, { topic = null } = {}) {
   await button.evaluate(node => node.scrollIntoView({ block: 'center' }));
-  await page.evaluate(({ kind, id, topic, guardEditor }) => {
-    window.speedTrace.action = { kind, id, topic, guardEditor }; window.speedTrace.endpoint = null;
-  }, { kind, id, topic, guardEditor });
+  await page.evaluate(({ kind, id, topic }) => {
+    window.speedTrace.action = { kind, id, topic }; window.speedTrace.endpoint = null;
+  }, { kind, id, topic });
   if (kind === 'reader') {
     await button.hover({ position: { x: 20, y: 10 } });
     await page.keyboard.press('Enter');
@@ -125,7 +128,7 @@ async function action(page, kind, id, button, { topic = null, guardEditor = fals
   try {
     await page.waitForFunction(() => {
       const { action, endpoint } = window.speedTrace;
-      return endpoint != null && (!action.guardEditor || action.editorStateSettled);
+      return endpoint != null && (action.kind !== 'reader' || action.editorReady != null);
     });
   } catch (error) {
     const state = await page.evaluate(() => ({
@@ -140,6 +143,10 @@ async function action(page, kind, id, button, { topic = null, guardEditor = fals
     const { action, endpoint, reads } = window.speedTrace;
     return { start: action.started, topic: action.topic, ms: endpoint - action.started,
       editorReadyEarly: Boolean(action.editorReadyEarly), editorStateSettled: Boolean(action.editorStateSettled),
+      ...(action.kind === 'reader' ? {
+        editorReadyMs: action.editorReady - action.started,
+        openReads: reads.filter(r => r.started >= action.started && r.started <= Math.max(action.editorReady, endpoint)),
+      } : {}),
       reads: reads.filter(r => r.started >= action.started && r.started <= endpoint) };
   });
 }
@@ -161,10 +168,11 @@ async function sample(browser, server, delayed = false) {
     await resident.waitFor();
     const coldStars = await settledStars(page, 0, true);
     const jump = await action(page, 'jump', server.resident, star);
-    const reader = await action(page, 'reader', server.resident, passage, { guardEditor: delayed });
+    const reader = await action(page, 'reader', server.resident, passage);
+    assert.equal(reader.editorStateSettled, true, 'the Reader completed its editor-state read');
+    assert.equal(reader.editorReadyEarly, false, 'the Reader composer waited for its editor state');
     if (delayed) {
-      assert.equal(reader.editorStateSettled, true, 'the delayed Reader run held its editor state');
-      assert.equal(reader.editorReadyEarly, false, 'the Reader composer waited for its delayed editor state');
+      assert.ok(reader.openReads.some(read => read.editorDelay === 80), 'the delayed Reader run held its editor state');
       return reader;
     }
     await page.locator('#reader-close').click();
