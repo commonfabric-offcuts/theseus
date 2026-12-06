@@ -587,6 +587,21 @@ async function recordCoverRevisionReplyPageCase(page, topic, { root, first, boun
   assert.ok(await changes.locator('time').getAttribute('datetime'));
   assert.equal(await changes.locator('.stack-cover-changes-writers').textContent(),
     (await panel.locator('.stack-cover-writer').allTextContents()).join(', '));
+  if (width === 390) {
+    const fits = await changes.evaluate(node => {
+      const time = node.querySelector('time'), writers = node.querySelector('.stack-cover-changes-writers');
+      const original = [time.textContent, writers.textContent];
+      time.textContent = '11:16 AM Thu Nov 12 – 12:16 PM Thu Dec 24';
+      writers.textContent = 'Alexandria Montgomery-Williams, Marguerite Leclerc, Francisco Pereira';
+      try {
+        const right = node.getBoundingClientRect().right;
+        return [time, writers].every(part => part.getBoundingClientRect().right <= right && part.scrollWidth <= part.clientWidth);
+      } finally {
+        [time.textContent, writers.textContent] = original;
+      }
+    });
+    assert.equal(fits, true, 'the summary fits with a longer date range and writer names');
+  }
   assert.equal(await card(page, boundary.message_id).count(), 0);
   assert.equal(reads('topic_messages').filter(read => read.args.dossier_id === root).length, 0);
   assert.equal(reads('dossier_cover_revisions').length, 1);
