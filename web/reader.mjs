@@ -114,7 +114,7 @@ export class Reader {
     messageFoldSwipe(this.sourceBody, () => {
       const source = this.source;
       const available = () => this.dialog.open && this.source === source
-        && !this.presentation?.sourceUnavailable && !this.presentation?.availabilityUnconfirmed;
+        && !this.pendingSource && !this.presentation?.sourceUnavailable && !this.presentation?.availabilityUnconfirmed;
       if (!available()) return null;
       const act = () => { if (available()) this.callbacks.foldMessage?.(source); };
       act.drag = this.callbacks.starredFoldDrag?.(source);
@@ -123,9 +123,9 @@ export class Reader {
   }
   $(id) { return this.dialog.querySelector(`#${id}`); }
   get editor() { return this.sessions?.[this.mode]; }
-  admits(editor = this.editor, presentation = this.presentation) { return this.callbacks.admits?.(presentation, editor) ?? true; }
+  admits(editor = this.editor, presentation = this.presentation) { return !this.pendingSource && (this.callbacks.admits?.(presentation, editor) ?? true); }
   // Typing, quoting and naming recipients: these go on while a step waits.
-  writes(editor = this.editor, presentation = this.presentation) { return this.callbacks.writes?.(presentation, editor) ?? this.admits(editor, presentation); }
+  writes(editor = this.editor, presentation = this.presentation) { return !this.pendingSource && (this.callbacks.writes?.(presentation, editor) ?? this.admits(editor, presentation)); }
 
   bind() {
     // Naming someone on a phone: the who panel's named chips and + Someone,
@@ -355,6 +355,46 @@ export class Reader {
     finally { this.paintStatus(); }
   }
 
+  // Open the reading pane on the admitted source as its composer loads.
+  // The real editor sessions and their controls are installed by show().
+  showAdmittedSource(source, { opener, topics, token }) {
+    if (this.dialog.open || this.card) return null;
+    ++this.viewToken;
+    const pending = this.pendingSource = { source, token };
+    this.dialog.dataset.editorPending = '';
+    this.$('reader-composer').inert = true;
+    this.field.readOnly = true;
+    this.sessions = null;
+    this.presentation = null;
+    this.source = source;
+    this.opener = opener ?? document.activeElement;
+    this.openerRinged = Boolean(this.opener?.matches?.(':focus-visible'));
+    if (this.layoutInstance !== source.instance_id) {
+      this.layoutInstance = source.instance_id;
+      this.layout = new ReaderLayout(this.layoutInstance);
+    }
+    this.dialog.dataset.layout = this.layoutShape;
+    this.$('reader-title').textContent = this.callbacks.dossierName?.(source) || topics[0]?.title || 'Message';
+    this.sourceBody.classList.add('message-source');
+    this.sourceBody.classList.remove('notebook-reading-source', 'retracted-message');
+    this.sourceBody.classList.toggle('whispering', Boolean(source.whisper));
+    this.paintTone(source);
+    this.sourcePictures.replaceChildren();
+    this.drawSource(source.body ?? '');
+    this.dialog.showModal();
+    this.callbacks.noticeSurface?.(this.dialog);
+    this.moveTo(this.positions.get(this.placeKey()) ?? 0);
+    this.sourceBody.focus({ preventScroll: true });
+    return () => { if (this.pendingSource === pending) this.finishClose(); };
+  }
+
+  clearPendingSource() {
+    if (!this.pendingSource) return;
+    this.pendingSource = null;
+    this.$('reader-composer').inert = false;
+    delete this.dialog.dataset.editorPending;
+  }
+
   show(source, sessions, { opener, topics = [], canPrevious = false, canNext = false, presentation, mode = 'reply' } = {}) {
     const page = { left: window.scrollX, top: window.scrollY };
     ++this.viewToken;
@@ -362,7 +402,8 @@ export class Reader {
     // Moving on to another message from one whose reply holds writing says it
     // is kept. The same message shown again is no move: the composer, its
     // panel, the focus and the place in the message stay as they are.
-    const same = this.dialog.open && sameSource(this.source?.source_ref, source.source_ref);
+    const drawn = this.dialog.open && this.pendingSource?.source === source && this.pendingSource.token === presentation?.token;
+    const same = this.dialog.open && !this.pendingSource && sameSource(this.source?.source_ref, source.source_ref);
     if (!same) this.callbacks.clearStarredFold?.();
     if (!same || this.layoutInstance !== sessions.reply.context.instanceId) {
       this.temporaryWide = false;
@@ -390,7 +431,7 @@ export class Reader {
     const next = opener ?? this.opener ?? document.activeElement;
     if (next !== this.opener || !this.dialog.open) this.openerRinged = Boolean(next?.matches?.(':focus-visible'));
     this.opener = next;
-    this.disarm();
+    if (!drawn) this.disarm();
     this.topics = topics;
     // Only a confirmed source can dock in its own visible card. This is the
     // same Reader and DOM, not another editor or a copied phone bar.
@@ -416,8 +457,10 @@ export class Reader {
     this.$('previous-message').disabled = !canPrevious;
     this.$('next-message').disabled = !canNext;
     this.sourcePictures.replaceChildren();
-    this.drawSource(source.body ?? '');
+    if (!drawn) this.drawSource(source.body ?? '');
     this.drawAttachments(this.$('source-attachments'), source.attachments);
+    this.clearPendingSource();
+    if (drawn) this.placeEnd();
     this.drawEditor();
     this.paintPending();
     const opening = !this.dialog.open;
@@ -427,9 +470,9 @@ export class Reader {
     if (!same) { this.kept = null; this.held = null; this.compose?.fold(); }
     if (left) this.notice(KEPT);
     this.applyLayout({ opening });
-    this.moveTo(this.positions.get(this.placeKey()) ?? 0);
+    if (!drawn) this.moveTo(this.positions.get(this.placeKey()) ?? 0);
     if (mode === 'note') this.field.focus({ preventScroll: true });
-    else if (!same && !this.card) this.sourceBody.focus({ preventScroll: true });
+    else if (!same && !drawn && !this.card) this.sourceBody.focus({ preventScroll: true });
     if (this.card) window.scrollTo({ ...page, behavior: 'instant' });
   }
 
@@ -610,7 +653,7 @@ export class Reader {
     if (pictures?.childElementCount) {
       if (pictures.parentElement !== this.sourceBody) this.sourceBody.append(pictures);
     } else pictures?.remove();
-    if (this.narrow.matches && this.source?.source_ref?.kind === 'message') this.sourceBody.append(this.endLine);
+    if (!this.pendingSource && this.narrow.matches && this.source?.source_ref?.kind === 'message') this.sourceBody.append(this.endLine);
     else this.endLine?.remove();
   }
 
@@ -1487,6 +1530,7 @@ export class Reader {
   }
 
   async close(reason = 'close') {
+    if (this.pendingSource) { this.callbacks.cancelOpen?.(); this.finishClose(); return; }
     const token = this.viewToken;
     this.rememberPlace();
     if (this.editor) this.editor.draft.caret = this.caret();
@@ -1496,6 +1540,12 @@ export class Reader {
   }
 
   finishClose() {
+    if (this.pendingSource) {
+      this.clearPendingSource();
+      disposeReleaseCard(this.sourceBody);
+      this.sourceBody.replaceChildren();
+      this.source = null;
+    }
     this.callbacks.clearStarredFold?.();
     this.input?.mentions?.close();
     // An edit under way is left as Escape leaves it: its writing stays on the device.
@@ -1597,7 +1647,7 @@ export class Reader {
       selection.removeAllRanges(); selection.addRange(range);
       return;
     }
-    if (target === this.field && this.writingReadOnly()) return;
+    if (this.pendingSource || target === this.field && this.writingReadOnly()) return;
     if (target === this.field && this.terminalKey(event)) return;
     if (target !== this.field && target.closest(QUOTE_STOPS)) {
       if (event.key === 'Enter' && event.repeat) event.preventDefault();
