@@ -933,8 +933,11 @@ function noteRead() {
     views.opened(source.seq);
     if (source.author !== bootstrap.actor) {
       const item = views.messages.get(source.source_ref.id);
-      if (topic.kind === 'topic' && item && revisionOf(item) !== revisionOf(source)) return;
-      reportVisibleReading(source.seq, source.seq, [source.source_ref.id]); openedHere(source.source_ref.id);
+      if (topic.kind === 'topic' && item) {
+        if (revisionOf(item) !== revisionOf(source)) return;
+        reportVisibleReading(source.seq, source.seq, [source.source_ref.id]);
+        openedHere(source.source_ref.id);
+      } else { readThrough.seen(topic.id, source.seq, source.seq); openedHere(source.source_ref.id); }
     }
     return;
   }
