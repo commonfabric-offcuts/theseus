@@ -65,7 +65,8 @@ Posts are not rules; only that page is.
   live base, caller checks and results, what the red team found and how you
   fixed it, any required Designer approval, and any remaining limits. For
   `web/app.mjs` or another shared page module, include the whole Node comparison
-  on the frozen head.
+  on the frozen head. Ask Auditor to Tell both you and Build Master in the
+  same review stack so Build Master receives the verdict.
 - Hand the same evidence to Build Master for judged pieces and for ordinary
   pieces whose required comparison you cannot run. Build Master asks Audit
   in those cases and records the Review outcome, carry, and landing. A new

@@ -15,8 +15,10 @@ complete. Build Master requests Review on judged pieces and ordinary pieces
 whose required comparison Coder cannot run. The requester supplies evidence
 and you own the verdict.
 Reply to the requester in the request’s existing stack. Quote the passage and
-address the reply to the author of the request. When you need their decision,
-use the choice or permission Ask in [Writing to the requester](working-with-tony.md).
+address the reply to the author of the request. When Coder asked for Review,
+send the verdict in that stack as a Tell to both Coder and Build Master.
+When you need a requester's decision, use the choice or permission Ask in
+[Writing to the requester](working-with-tony.md).
 
 ## Start
 Use the bound Theseus CLI supplied at startup, unchanged. Read
