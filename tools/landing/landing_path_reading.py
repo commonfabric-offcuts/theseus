@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import uuid
 from tempfile import NamedTemporaryFile
 
 KIT = Path(__file__).resolve().parent
@@ -116,7 +117,7 @@ class Recorder:
         return answer
 
     @contextmanager
-    def _write_slot(self, piece, *, target=None, only_operation=None):
+    def _write_slot(self, piece, *, target=None, continue_after_refusal=False, only_operation=None):
         target = {"piece_id": piece} if target is None else target
         folder = self.work / hashlib.sha256(piece.encode("utf-8")).hexdigest()
         folder.mkdir(parents=True, exist_ok=True)
@@ -136,7 +137,8 @@ class Recorder:
                         recovered = self._send(pending, operation)
                     if only_operation is None or recovered["status"] != "unknown":
                         self._settle(pending, operation, recovered)
-                        if (recovered["status"] != "committed"
+                        settled_refusal = continue_after_refusal and recovered.get("recorded") is True
+                        if (recovered["status"] != "committed" and not settled_refusal
                                 and (recovered.get("error") or {}).get("code") != "REVISION_CONFLICT"):
                             raise Refused(_refusal(recovered))
             yield pending
@@ -199,24 +201,44 @@ class Recorder:
             _atomic_write(attempts / f"{attempt}.conflict", _json_bytes(error))
         raise Refused("The release chart changed during both refresh attempts")
 
+    def _refresh_day_cover(self, latest):
+        target = {"workspace_id": self.settings["workspace"]}
+        with self._write_slot("day-cover:" + target["workspace_id"], target=target,
+                              continue_after_refusal=True) as pending:
+            selection = self.view("pipeline_day_cover", target)
+            release = {key: latest[key] for key in ("release", "commit")}
+            if selection.get("refresh_due") == release:
+                # Reconcile any lost answer before reading what Core still owes.
+                # A settled refusal leaves the day due, so a repaired cover can be retried.
+                self._write(pending, "pipeline.day_cover_refresh", None, release, target=target,
+                            expected={"day_cover_revision": selection["revision"]}, identity=uuid.uuid4().hex)
+
     def refresh_chart(self, *, release=False):
         cover = self.settings.get("release_chart_cover")
-        if not cover:
-            return True
+        day_ok = True
         try:
             if release:
-                releases = self.view("releases", {"limit": 1})["items"]
+                releases = self.view("releases", {"order": "deployment", "limit": 1})["items"]
                 if not releases:
                     raise Refused("There is no recorded release for the chart")
                 latest = releases[0]
+                if latest.get("source") == "deploy":
+                    try:
+                        self._refresh_day_cover(latest)
+                    except BindingMismatch:
+                        raise
+                    except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
+                        print(f"Day cover refresh needs attention: {error}", file=sys.stderr)
+                        day_ok = False
                 self._queue_chart(f"release:{latest['release']}:{latest['commit']}")
-            with self._chart_slot(cover) as folder:
-                for pending in sorted(folder.glob("*.pending")):
-                    self._refresh_chart_event(cover, pending)
+            if cover:
+                with self._chart_slot(cover) as folder:
+                    for pending in sorted(folder.glob("*.pending")):
+                        self._refresh_chart_event(cover, pending)
         except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
-            print(f"Release chart refresh needs attention for {cover}: {error}", file=sys.stderr)
+            print(f"Release chart refresh needs attention: {error}", file=sys.stderr)
             return False
-        return True
+        return day_ok
 
     def path_state(self, piece):
         state = self.view("pipeline_landing_path", {"piece_id": piece})
@@ -339,7 +361,7 @@ class Recorder:
         if answer.get("status") != "committed":
             raise Refused(_refusal(answer))
         if kind in {"pipeline.landing_path_offer", "pipeline.release_group_record", "pipeline.release_group_offer",
-                    "pipeline.release_group_merge_gate"}:
+                    "pipeline.release_group_merge_gate", "pipeline.day_cover_refresh"}:
             return answer["result"]
         return answer["result"]["landing_path"]
 
