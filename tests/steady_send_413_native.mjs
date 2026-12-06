@@ -481,6 +481,7 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     const latestGrouped = await write('revisions-guide', { note: 'Have the printed guide ready.' });
     await press(control);
     assert.equal(await revisionLines.count(), 0);
+    assert.equal(await section.locator('.stack-cover-changes-panel').count(), 0);
     assert.equal(historyReads().length, 1);
     capHistory = true;
     await press(control);
@@ -584,8 +585,16 @@ async function recordCoverRevisionReplyPageCase(page, topic, { root, first, boun
   assert.equal(reads('topic_messages').filter(read => read.args.dossier_id === root).length, 0);
   assert.equal(reads('dossier_cover_revisions').length, 1);
 
-  if (width === 390) await press(changes);
-  else await changes.press('Enter');
+  await press(changes);
+  if (width !== 390) {
+    assert.equal(await changes.evaluate(node => document.activeElement === node), true);
+    await changes.evaluate(node => { node.style.outline = 'none'; });
+    await page.keyboard.press('Enter');
+    assert.equal(await changes.getAttribute('aria-expanded'), 'false', 'Return stays with the pointer-focused disclosure');
+    await page.keyboard.press('Enter');
+    assert.equal(await changes.getAttribute('aria-expanded'), 'true');
+    await changes.evaluate(node => { node.style.removeProperty('outline'); });
+  }
   const groups = () => panel.locator(':scope > :is([data-cover-revision], .stack-cover-writer)').evaluateAll(nodes => {
     const byWriter = [];
     for (const node of nodes) {

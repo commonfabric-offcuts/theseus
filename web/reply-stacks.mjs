@@ -1511,7 +1511,11 @@ function paintStack(section, stack, byId, context) {
   if (coverRows.length && !p.coverChanges) {
     p.coverChanges = element(doc, 'div', 'stack-cover-changes-panel');
     p.coverChanges.id = `stack-cover-changes-${stack.id}`;
+  } else if (!coverRows.length && p.coverChanges) {
+    p.coverChanges.remove();
+    p.coverChanges = null;
   }
+  if (recordToggle && p.coverChanges) recordToggle.setAttribute('aria-controls', `${p.replies.id} ${p.coverChanges.id}`);
   const coverDisclosure = history?.items.length
     ? coverChangesDisclosure(section, stack, p.coverChanges, context) : null;
   if (p.coverChanges && !coverDisclosure) p.coverChanges.hidden = false;
