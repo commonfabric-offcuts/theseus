@@ -243,6 +243,29 @@ test('1146 a starred reveal retains the existing Fold refusal and stays open', (
   assert.deepEqual(f.commands, []);
 });
 
+test('448 landing on an open starred dossier keeps its level without arranging stacks again', () => {
+  const f = fixture({ count: 2, starred: true });
+  let draws = 0;
+  const countArrangements = () => {
+    const arrange = f.state.again;
+    f.state.again = () => { draws++; arrange(); };
+  };
+  countArrangements();
+  assert.equal(f.section().dataset.headOpen, 'true');
+  assert.equal(f.state.levels.has('m1'), false);
+  assert.equal(reveal(f.head(), { full: true }), f.head());
+  assert.equal(f.state.levels.get('m1'), 'open');
+  assert.equal(draws, 0);
+
+  setLevel(f.state, f.state.stacks[0], 'folded');
+  f.draw();
+  assert.equal(f.section().dataset.headOpen, 'false');
+  countArrangements();
+  reveal(f.head(), { full: true });
+  assert.equal(f.section().dataset.headOpen, 'true');
+  assert.equal(draws, 1);
+});
+
 test('1146 an unfolded reveal still sends the ordinary saved fold and keeps Undo', () => {
   const f = fixture(), item = f.messages.get('m1');
   reveal(f.head(), { full: true });
