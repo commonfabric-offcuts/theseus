@@ -189,8 +189,9 @@ class InstanceLoginCase(unittest.TestCase):
         uid = os.getuid()
         listing = f"{uid + 1} 111 1 foreign server\n{uid} 222 1 own server\n"
         result = subprocess.CompletedProcess([], 0, stdout=listing)
-        with mock.patch.object(deploy, "run", return_value=result):
+        with mock.patch.object(deploy, "run", return_value=result) as ps:
             self.assertEqual(setup_instance._server_processes(), [(222, 1, "own server")])
+        ps.assert_called_once_with(["/bin/ps", "-axo", "ruid=,pid=,ppid=,command="], timeout=5)
 
     @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("THESEUS_TEST_LAUNCHD") == "1",
                          "use the explicit isolated macOS launchd trial")

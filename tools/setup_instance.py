@@ -302,7 +302,7 @@ def _start(config, revision, kind, argv, ready, *, source=None):
 
 def _server_processes():
     # Only this operator can start a server with their private profile.
-    result = deploy.run(["/bin/ps", "-axo", "uid=,pid=,ppid=,command="], timeout=5)
+    result = deploy.run(["/bin/ps", "-axo", "ruid=,pid=,ppid=,command="], timeout=5)
     require(result.returncode == 0, "the local server processes could not be listed")
     owner = str(os.getuid())
     rows = []
