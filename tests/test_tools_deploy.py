@@ -2953,8 +2953,8 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
             self.planned(host)
         measure.assert_called_once()
         measured = json.loads((self.evidence / "02-release.json").read_text())["record"]["measurements"]
-        compacted = releases.compact_measurements(measured, self.evidence / "measurements.json")
-        self.assertEqual(compacted["speed_gate"], {"rule": speed_checks.MATCHING_TREES, "replayed": False})
+        self.assertIn("full_measurements", measured)
+        self.assertEqual(measured["speed_gate"], {"rule": speed_checks.MATCHING_TREES, "replayed": False})
         evidence = json.loads((self.evidence / "02-speed.json").read_text())["gate"]
         self.assertEqual(evidence["trees"], {"live": trees, "candidate": trees})
         self.assertEqual(evidence["archives"], self.ARCHIVES)
@@ -3048,7 +3048,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
 
             tools = {"release-speed": "paired harness"}
             return {"commit": SHA, "started_at": at, "finished_at": finished,
-                    "tools": tools, "steps": [step(candidate)],
+                    "tools": tools, "archives": self.ARCHIVES, "steps": [step(candidate)],
                     "base": {"commit": HEAD, "tools": tools, "steps": [step(base)]}}
 
         first = pair("2026-11-07T06:00:00-08:00", "2026-11-07T06:02:00-08:00", [150, 160, 170], [100, 110, 120])
