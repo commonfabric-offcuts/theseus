@@ -1,6 +1,8 @@
 import { closingTopics, projectClosingTopics } from './topic-close-projection.mjs';
 import { validCardId } from './card-details.mjs';
-import { currentImages } from './upload-state.mjs';
+import { currentImages, imageBarrier, uploadWork } from './upload-state.mjs';
+import { holdsWriting } from './editor.mjs';
+import { equalWritingValue, writingValue } from './writing-comparison.mjs';
 import { paintState, paintWork, waitingQuestion } from './topic-state.mjs';
 import { book, scopeOf, arrangeItems, orderOf } from './outline-order.mjs';
 import { menuRouteHash, menuRouteRead, menuRouteValid } from './menu-route.mjs';
@@ -279,6 +281,17 @@ export async function reread(pages, read, pageMax = PAGE) {
 // images not yet safe on this device or in Theseus. A reply in doubt holds
 // nothing (docs/replies-in-doubt.md, item 547): it is kept, in Core and on this
 // device, and its Review button is there when the reader comes back.
+function recoveredCard({ editor, attempts }) {
+  const { draft, recoveryServerDraft: saved } = editor;
+  const matchesSaved = Number.isSafeInteger(saved?.revision) && saved.revision > 0 && saved.id === draft.id && saved.generation === draft.generation &&
+    saved.revision === draft.revision && equalWritingValue(writingValue(saved), writingValue(draft));
+  return editor.context.sourceRef?.kind === 'message' && editor.context.kind === 'reply' &&
+    editor.localVersion === 0 && !editor.dirty && (matchesSaved || !holdsWriting(draft)) &&
+    !editor.submissions.length && !attempts?.length &&
+    !editor.unavailable && !editor.conflict && !editor.authorityRecovery && !editor.journalError &&
+    !uploadWork(editor) && !currentImages(editor).length && !imageBarrier(editor);
+}
+
 export class TopicNavigation {
   constructor({ registry, topicId, current = topicId ? {kind:'topic',id:topicId} : {kind:'root'}, navigate, navigateTarget, beforeLeave, sending }) {
     Object.assign(this, { registry, topicId, current, navigate, navigateTarget, beforeLeave, sending }); this.serial = 0;
@@ -305,8 +318,10 @@ export class TopicNavigation {
     const snapshots = [...registry.sessions.values()].map(owner => ({ owner, editor: owner.editor, version: owner.editor.localVersion,
       sendIds: JSON.stringify(owner.editor.submissions.map(item => item.id)), needsSave: owner.editor.dirty }));
     const editors = snapshots.map(s => s.editor);
-    const same = () => writing() === registry && !registry.disposed && registry.inline === inline && registry.current === current &&
-      registry.sessions.size === snapshots.length &&
+    const originalOwners = new Set(snapshots.map(snapshot => snapshot.owner));
+    const same = (allowCardRecovery = false) => writing() === registry && !registry.disposed && registry.inline === inline && registry.current === current &&
+      (registry.sessions.size === snapshots.length || allowCardRecovery &&
+        [...registry.sessions.values()].every(owner => originalOwners.has(owner) || recoveredCard(owner))) &&
       snapshots.every(s => registry.sessions.get(s.editor.key) === s.owner && s.owner?.editor === s.editor && s.editor.localVersion === s.version &&
         JSON.stringify(s.editor.submissions.map(item => item.id)) === s.sendIds);
     const sendGuard = () => {
@@ -336,14 +351,16 @@ export class TopicNavigation {
       // The guard's last look: false once a newer choice has taken this one's place; it throws why the page stays
       // when what it cleared has changed. The move asks it again where it is made, since the person may write on
       // while a move waits (in-place-navigation.mjs reads the build the server serves first).
-      const still = () => {
+      const still = (allowCardRecovery = false) => {
         if (request !== this.serial) return false;
         sendGuard();
-        if (!same() || !imagesAttached() || registry.hasUnprotectedWriting) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the topic again.');
+        if (!same(allowCardRecovery) || !imagesAttached() || registry.hasUnprotectedWriting) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the topic again.');
         return true;
       };
       if (!still()) return false;
-      if (confirm) return (await navigate(still)) !== false;
+      // Back can restore a saved card draft while an authored link waits for
+      // its topic snapshot. Newly edited writing still holds the move.
+      if (confirm) return (await navigate(() => still(true))) !== false;
       navigate(still); return true;
     } catch (error) {
       // Preserve through the same registry even after a refused or offline save.

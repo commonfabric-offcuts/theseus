@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TopicPages, TopicNavigation, readTopicList, topicPosition, routeHref, parseRoute, topicTarget } from '../web/topic-navigation.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
+import { Editor } from '../web/editor.mjs';
 import { AttemptError, unreached } from '../web/api.mjs';
 
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
@@ -155,6 +156,48 @@ test('topic navigation hands the move its last look, which refuses new typing, a
   const later = navigation.open('c');
   assert.equal(looks[0](), false, 'a newer choice takes the waiting move\'s place, which then stays without a word');
   assert.equal(await later, true); assert.equal(looks[1](), true, 'and the newer one stands');
+});
+
+test('449 an authored opening can finish after an unmodified card draft is restored', async () => {
+  const keep = /Keep this page open until your writing and selected images are safely saved/;
+  const saved = { id: 'draft', generation: 'generation', body: '> saved quote', quotes: [{ message_id: 'm1' }], revision: 2 };
+  const cases = [
+    ['empty recovery', null, () => {}, null],
+    ['saved quote recovery', saved, () => {}, null],
+    ['typing after restore', saved, editor => editor.edit({ body: 'new writing' }), keep],
+    ['different local copy', saved, editor => { editor.draft.body = 'other recovered writing'; }, keep],
+    ['unconfirmed writing', { body: 'unconfirmed draft' }, () => {}, keep],
+    ['image selection', saved, editor => { editor.imageReservation = true; }, keep],
+    ['pending submission', null, editor => { editor.submissions.push({ id: 'pending', status: 'prepared' }); }, keep],
+    ['send', null, (_editor, session) => session.sends.set('s1', {}), /Wait for the send to finish/],
+  ];
+  for (const [label, draft, change, refusal] of cases) {
+    const f = fixture(), checking = deferred(), release = deferred();
+    const target = { kind: 'topic', id: 'b' };
+    const navigation = new TopicNavigation({ registry: f.registry, topicId: 'a',
+      navigateTarget: async (destination, still, _title, _started, confirm) => {
+        assert.equal(still(), true, label);
+        await confirm();
+        if (!still()) return false;
+        f.visits.push(destination);
+        return true;
+      } });
+    const leaving = navigation.openTarget(target, 'Next topic', () => { checking.resolve(); return release.promise; });
+    await checking.promise;
+    const editor = new Editor({ instanceId: 'i1', actor: 'a1', kind: 'reply', sourceRef: { kind: 'message', id: 'm1' }, topicId: 'a' }, draft);
+    editor.recoveryServerDraft = structuredClone(draft);
+    const session = owner(editor);
+    f.registry.sessions.set(editor.key, session);
+    change(editor, session);
+    release.resolve();
+    if (refusal) {
+      await assert.rejects(leaving, refusal, label);
+      assert.deepEqual(f.visits, [], label);
+    } else {
+      assert.equal(await leaving, true, label);
+      assert.deepEqual(f.visits, [target], label);
+    }
+  }
 });
 
 test('newer topic choice wins, current topic does nothing, and clean editors need no receipt', async () => {
