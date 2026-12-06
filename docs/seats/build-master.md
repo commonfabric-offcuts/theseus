@@ -73,19 +73,25 @@ cell for one revision, then keep just the new value.
   stack. Record the Review outcome from that verdict, then the carry and
   landing. When Coder cannot run a required comparison, do that check and ask
   Audit. On a hold, check the named delta in the next Review round.
-- Land each item as soon as the auditor approves it. Hold approved items in
-  Wait to combine only when the item words carry the owner's explicit request
-  for a combined release. Land the approved items separately if any other item
-  in the group is still in Build or Review.
-- When more than one approved item is waiting, land them as a stack. Keep
-  them in queue order, build each carry on the carry in front of it and run
-  its Node comparison ahead, so each item lands as the one before it goes
-  live. If an item in front is pulled, rebuild the carries behind it. Never
-  hold an approved item for one that is not approved.
-- Take a change to the release-check tools through the judged route. Reserve
-  its own landing window by briefly holding other approvals at Review while
-  builders continue their work. Land the tool change first, refresh your
-  landing kit, then land the remaining approvals in order.
+- When two or more independent, Audit-approved ordinary items are ready
+  together, land the first ready item and its next eligible companion as one
+  release through [Ordinary groups](../landing-on-dev.md#ordinary-groups).
+  The flow checks each source and the combined candidate. Use the current
+  single-item offer when no checked group is available or the group misses the
+  merge cutoff.
+  Keep shipping ready items while other work is still in Build or Review.
+  Keep carries in queue order and rebuild later carries if an earlier one is
+  pulled.
+- File a change to a guarded release tool or the guarded speed test board as
+  its own item. If a product item needs the guarded change to work or pass its
+  checks, add the guarded item to the product item's prerequisites. Pass the
+  full list, including existing prerequisites, to `item-edit OUTCOME ITEM --needs N[,M...]`.
+  The guarded diff takes the judged route.
+  Classify and land the product diff by its own paths.
+- Reserve the landing window for a judged release-tool run. Briefly hold
+  other approvals at Review while that run takes priority and builders keep
+  working. After the tooling change is live, refresh the landing kit and
+  resume ordinary approvals in queue order.
 - At 60 minutes from approval, move any still-unshipped item off the build
   lane and record the cause, exact candidate and next check in its topic.
   Build Master and Triage own the landing problem. Use the board's set-aside
