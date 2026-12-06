@@ -113,6 +113,71 @@ class AskOrTellCase(fixtures.ReaderCase):
                                            op="agent-told-send", actor="agent-a"))
         self.assertEqual(self.latest(), (told["message_id"], "agent-a", '["owner"]', "tell"))
 
+    def person_reply(self, body, *, intent="reply_default", recipients=("agent-a",), parent=None):
+        if parent is None:
+            parent = self.committed(self.post({"body": "An agent's update"}))["message_id"]
+        return self.committed(self.post({"body": body, "intent": intent, "addressees": list(recipients),
+                                        "reply_to": parent}, actor="owner"))["message_id"]
+
+    def question(self, message_id):
+        return self.source({"kind": "message", "id": message_id})["question"]
+
+    def test_two_reported_acknowledgements_are_replies_and_still_reach_the_agent(self):
+        for words in ("ah, that's prob it", "that was very helpful"):
+            with self.subTest(words=words):
+                parent = self.committed(self.post({"body": "Earlier update. Any questions?"}))["message_id"]
+                sent = self.send("> Earlier update. Any questions?\n\n" + words,
+                                 addressees=["agent-a"], intent="reply_default")
+                message_id = sent["id"]
+                self.assertEqual(self.latest(), (message_id, "owner", '["agent-a"]', "tell"))
+                self.assertIsNone(self.question(message_id))
+                delivery = [item for item in self.store.view("agent-a", "deliveries", {"limit": 100})["items"]
+                            if item["message_id"] == message_id]
+                self.assertEqual(len(delivery), 1)
+                self.assertEqual(self.source({"kind": "message", "id": message_id})["reply_to"], parent)
+                self.assertEqual(delivery[0]["message"]["intent"], "tell")
+        self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id='t1'"), [])
+
+    def test_thumb_and_ack_clear_only_the_addressee_of_an_ambiguous_reply(self):
+        message_id = self.person_reply("The layout on the other panel", recipients=("agent-a", "agent-b"))
+        self.assertEqual(sorted(self.question(message_id)["waiting_on"]), ["agent-a", "agent-b"])
+        for revision, thumbed in [(0, True), (1, False)]:
+            thumb = self.committed(self.command("message.thumb", {"thumbed": thumbed},
+                target={"message_id": message_id}, expected={"thumb_revision": revision}, actor="agent-a"))
+            self.assertFalse(thumb["answered"])
+            self.assertEqual(self.question(message_id)["waiting_on"], ["agent-b"])
+        delivery = next(item for item in self.store.view("agent-b", "deliveries", {"limit": 100})["items"]
+                        if item["message_id"] == message_id)
+        ack = self.command("delivery.ack", {}, target={"delivery_id": delivery["id"]}, actor="agent-b")
+        for _ in range(2):
+            self.assertTrue(self.committed(ack)["acknowledged"])
+            self.assertEqual(self.question(message_id)["state"], "resolved")
+            self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id='t1'"), [])
+
+    def test_ambiguous_reply_ack_clears_its_cover_wait_and_keeps_a_later_ask(self):
+        message_id = self.person_reply("The other notes")
+        root = self.source({"kind": "message", "id": message_id})["dossier"]["root_id"]
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})
+        self.committed(self.command("stack.cover", {"nature": "Question", "waiting": [
+            {"text": "Wait from the reply", "default": "Wait", "message_id": message_id}
+        ]}, target={"message_id": root}, expected={"cover_revision": cover["cover_revision"]}))
+        later = self.person_reply("Please check those notes")
+        delivery = next(item for item in self.store.view("agent-a", "deliveries", {"limit": 100})["items"]
+                        if item["message_id"] == message_id)
+        self.committed(self.command("delivery.ack", {}, target={"delivery_id": delivery["id"]}, actor="agent-a"))
+        self.assertEqual(self.question(message_id)["state"], "resolved")
+        self.assertFalse(self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]["waiting"])
+        self.assertEqual(self.question(later)["waiting_on"], ["agent-a"])
+
+    def test_explicit_and_clear_asks_survive_receipt_acknowledgement(self):
+        messages = [self.person_reply("The layout on the other panel", intent="ask"),
+                    self.person_reply("Thanks. Could you check why the layout changed"),
+                    self.person_reply("Check the layout tomorrow")]
+        for message_id in messages:
+            self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": message_id},
+                                        expected={"thumb_revision": 0}, actor="agent-a"))
+            self.assertEqual(self.question(message_id)["waiting_on"], ["agent-a"])
+
     def test_a_person_posting_to_someone_without_ask_or_tell_tells_them(self):
         # Asking or telling is a choice agents make; a person's message to
         # someone that says neither is a tell, and an agent's is refused.

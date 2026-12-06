@@ -635,6 +635,12 @@ export class InlineComposer {
   // chips name (at-names.mjs, the rule Core records it by).
   names(editor = this.editor) { return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees) : []; }
   // Whisper, Tell or Ask (whisper-choice.mjs), and who will see it, above the writing.
+  answering(editor = this.editor, presentation = this.presentation) {
+    return {
+      answeringWhisper: Boolean(this.cardReply && presentation?.source?.whisper),
+      replyDefault: this.cardReply && editor?.context?.topicId === presentation?.source?.topic_id,
+    };
+  }
   paintChoice(readOnly = this.state().readOnly) {
     const editor = this.editor;
     if (!editor) return;
@@ -642,7 +648,7 @@ export class InlineComposer {
     paintChoice(this.$('intent-row'), { draft: editor.draft, names: this.names(editor), kindOf: this.kindOf,
       nameOf: this.callbacks.actorLabel,
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly,
-      answeringWhisper: Boolean(this.cardReply && this.presentation?.source?.whisper),
+      ...this.answering(editor),
       to: this.cardReply ? null : this.$('writing-to'), onChoose: choice => this.choose(choice) });
   }
   choose(choice) {
@@ -659,7 +665,7 @@ export class InlineComposer {
     if (!editor.draft.addressees.includes(name)) {
       // Named writing defaults to Ask; adding names holds no private choice (whisper-choice.mjs).
       editor.edit({ addressees: [...editor.draft.addressees, name], ...(this.cardReply ?
-        naming(editor.draft, this.names(editor), this.kindOf, { answeringWhisper: Boolean(p.source?.whisper) }) : {}) });
+        naming(editor.draft, this.names(editor), this.kindOf, this.answering(editor, p)) : {}) });
       this.callbacks.edit(editor, p); this.paintRecipients(); this.paintChoice();
     }
     return true;
@@ -772,7 +778,7 @@ export class InlineComposer {
       const archive = this.cardReply && this.callbacks.checkReplyTarget
         ? await this.callbacks.checkReplyTarget(editor, p, this.$('reply-target')) : undefined;
       if (archive === null || !this.admits(p, editor)) return;
-      editor.edit(sending(editor.draft, this.names(editor), this.kindOf, { answeringWhisper: Boolean(this.cardReply && p.source?.whisper) }));
+      editor.edit(sending(editor.draft, this.names(editor), this.kindOf, this.answering(editor, p)));
       const draft = editor.draft, sent = this.callbacks.send(editor, p, archive);
       if (this.admits(p, editor) && editor.draft !== draft) { this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice(); this.field.focus({ preventScroll: true }); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
       const version = editor.localVersion, cycle = editor.clientCycleId, noticeVersion = this.noticeVersion;

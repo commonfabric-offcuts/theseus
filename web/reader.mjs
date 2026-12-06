@@ -1113,8 +1113,11 @@ export class Reader {
   // Who the writing's destination can be sent to by name (app.mjs whisperPeople).
   members(editor = this.sessions?.reply) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }
   get kindOf() { return name => this.callbacks.people?.().kindOf(name); }
-  // What decides the reply's default (whisper-choice.mjs defaultChoice): a reply to a whisper starts as one.
-  answering() { return { answeringWhisper: Boolean(this.source?.whisper) }; }
+  answering() {
+    const sameTopic = this.sessions?.reply?.context?.topicId === this.source?.topic_id;
+    return { answeringWhisper: Boolean(this.source?.whisper),
+      replyDefault: sameTopic && this.source?.source_ref?.kind === 'message' };
+  }
   // Where the reply is posted when that is not the message's own topic, or
   // null: { name: "the conversation", note: what going there means }. The who
   // chip, its sentence, the field and the line under the chip say it.

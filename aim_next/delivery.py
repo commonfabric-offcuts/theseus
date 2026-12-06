@@ -222,7 +222,10 @@ class Delivery:
             if row["state"] != "pending":
                 raise StoreError("A held delivery's message is not holding")
         self._acknowledge(db, actor, row)
-        return dict(result, acknowledged=True, already_acknowledged=False), [{"kind": "delivery", "id": delivery_id, "version": 2}]
+        affected = [{"kind": "delivery", "id": delivery_id, "version": 2}]
+        if row["revision"] == 1 and row["answer_id"] is None:
+            affected += self._settle_reply_ack(db, actor, row["message_id"])
+        return dict(result, acknowledged=True, already_acknowledged=False), affected
 
     def _acknowledge(self, db, actor, row):
         """Settle one pending delivery of an active group."""

@@ -88,6 +88,16 @@ buttons only. A refusal or failure keeps its notice and the Reader open; a
 late answer never closes a different source. Feed-card and feed-cover answers
 keep their existing behavior.
 
+## Acknowledging an ambiguous reply
+
+When a person's default reply leaves it unclear whether they need an answer,
+a named agent can clear their own wait by giving it a thumbs-up or
+acknowledging its delivery. The action reads the message and records that the
+agent acknowledged it. A thumbs-up here means “read and understood.” Taking
+it back leaves the acknowledgement in place. Clear requests and explicitly
+chosen Asks still need a reply. A correction to the message requires the
+agent to use the usual reply path.
+
 ## A thumbs-up answers an ask
 
 A person's 👍 on a message whose ask waits on them answers it yes, as their
