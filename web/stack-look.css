@@ -983,6 +983,7 @@
 }
 .cover-track-step[data-state=done] { --step-line: var(--ok, var(--accent)); }
 .cover-track-step[aria-current=step] { --step-line: var(--warn); }
+.cover-track-step .md-cell { display: block; width: auto; max-width: none; }
 .cover-track-name {
   grid-row: 1;
   color: var(--ink);
