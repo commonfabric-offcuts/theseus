@@ -49,7 +49,9 @@ try {
     for (const row of rows) posted.push({ row, status: response.status(), receipt });
   });
   const busy = topics['Busy fixture topic'], other = topics['Fixture topic'];
-  await page.addInitScript(otherId => {
+  await page.addInitScript(({ otherId, viewer }) => {
+    localStorage.setItem('aim-next.outline-open.' + JSON.stringify(['passkeys-fixture', viewer]),
+      JSON.stringify({ every: true, marks: {} }));
     globalThis.openingReady = [];
     document.addEventListener('click', event => {
       if (event.target.closest('a[data-topic-id]')?.dataset.topicId === otherId)
@@ -73,7 +75,7 @@ try {
         return instrumented.get(value);
       },
     });
-  }, other.id);
+  }, { otherId: other.id, viewer });
 
   const waitRecord = async kind => {
     for (let attempt = 0; attempt < 100; ++attempt) {
@@ -106,7 +108,7 @@ try {
   const starViews = new Set(['stars', 'memory_stars', 'outline_star_pages']);
   const coldStars = reads.filter(row => starViews.has(row.view));
   assert.ok(coldStars.some(row => row.view === 'outline_star_pages' && row.readClass === 'background'),
-    'a real opening sends the deferred star batch through background admission');
+    `a real opening sends the deferred star batch through background admission: ${JSON.stringify(coldStars)}`);
   assert.equal(cold.star_reads, coldStars.length, 'the opening counts actual star requests');
 
   const disclosure = page.locator('#outline button.ol-disclosure[aria-controls="ol-topics-fixture"]');
