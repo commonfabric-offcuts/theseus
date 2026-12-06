@@ -1,6 +1,7 @@
 // The look of the surfaces on this device (designer prototype), as small switches at the rail's foot. Each is kept
 // in localStorage (with no storage it holds for the page) and set as a data attribute on <html>:
 // - Bookends | Paper (data-look; look.css): Bookends, the default, or Paper.
+// - System | Terminal | Editorial (data-type; look.css): reading and interface type on this device.
 // - Quiet | Vivid (data-agent-colors; agent-colors.css): how strongly agents' cards and names are tinted.
 // - Light on | Light off (data-pointer-light; pointer-light.mjs, 1010): pointer passages, independent of keyboard outlines.
 // - The middle column's colour (data-bench; look.css, 1001): Slate, the default, Graphite, or the look's own third,
@@ -12,6 +13,9 @@ const put = (key, v) => { try { v ? localStorage.setItem(key, v) : localStorage.
 const SWITCHES = [
   { key: 'theseus-look', attr: 'look', label: 'Look', choices: [
     ['', 'Bookends', 'Black rail and Notebook, the conversation lit between them'], ['paper', 'Paper', 'The Notebook is paper']] },
+  { key: 'theseus-type', attr: 'type', label: 'Type', choices: [
+    ['', 'System', 'The Mac’s system type'], ['terminal', 'Terminal', 'One monospace size, like a terminal'],
+    ['editorial', 'Editorial', 'A reading serif for words']] },
   { key: 'theseus-agent-colors', attr: 'agentColors', label: 'Agent colors', choices: [
     ['', 'Quiet', 'Agents in deep, even tints that sit low on the page'], ['vivid', 'Vivid', 'Agents in lighter, more colorful tints']] },
   { key: 'theseus-pointer-light', attr: 'pointerLight', label: 'Passage lighting under the pointer', choices: [

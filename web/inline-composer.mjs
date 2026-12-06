@@ -23,6 +23,13 @@ import { holdsWriting } from './editor.mjs';
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   clientX >= left && clientX < right && clientY >= top && clientY < bottom;
 
+function replyChoiceContext(cardReply, editor, source) {
+  return {
+    answeringWhisper: Boolean(cardReply && source?.whisper),
+    replyDefault: cardReply && editor?.context?.topicId === source?.topic_id,
+  };
+}
+
 // The inline DOM adapter shares the existing registry/session/upload owners.
 // It has no source body, note editor or retry scheduler of its own.
 export class InlineComposer {
@@ -577,15 +584,14 @@ export class InlineComposer {
     this.$('save-state').textContent = 'Writing is disabled until this composer can load.';
     this.$('retry').textContent = 'Retry composer'; this.$('retry').hidden = false;
   }
-  appendQuote(quote, p, chartContext) {
+  appendQuote(quote, p, chartWords) {
     const editor = this.editor;
     if (!this.cardReply || this.presentation !== p || !this.admits(p, editor) || this.state().readOnly) return false;
     const body = editor.draft.body;
     const gap = !body || body.endsWith('\n\n') ? '' : body.endsWith('\n') ? '\n' : '\n\n';
-    const block = quote.excerpt.split('\n').map(line => '> ' + line).join('\n');
-    // A chart's rendered time accompanies the exact, revisioned quotation.
-    const context = chartContext ? chartContext + '\n\n' : '';
-    const next = `${body}${gap}${block}\n\n${context}`;
+    // Display the chart time inside the Markdown quote and keep the saved span as its anchor.
+    const block = (chartWords ?? quote.excerpt).split('\n').map(line => '> ' + line).join('\n');
+    const next = `${body}${gap}${block}\n\n`;
     editor.edit({ body: next, quotes: [...editor.draft.quotes, quote],
       caret: { start: next.length, end: next.length, direction: 'none' } });
     this.callbacks.edit(editor, p);
@@ -644,7 +650,7 @@ export class InlineComposer {
     paintChoice(this.$('intent-row'), { draft: editor.draft, names: this.names(editor), kindOf: this.kindOf,
       nameOf: this.callbacks.actorLabel,
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly,
-      answeringWhisper: Boolean(this.cardReply && this.presentation?.source?.whisper),
+      ...replyChoiceContext(this.cardReply, editor, this.presentation?.source),
       to: this.cardReply ? null : this.$('writing-to'), onChoose: choice => this.choose(choice) });
   }
   choose(choice) {
@@ -774,7 +780,7 @@ export class InlineComposer {
       const archive = this.cardReply && this.callbacks.checkReplyTarget
         ? await this.callbacks.checkReplyTarget(editor, p, this.$('reply-target')) : undefined;
       if (archive === null || !this.admits(p, editor)) return;
-      editor.edit(sending(editor.draft, this.names(editor), this.kindOf, { answeringWhisper: Boolean(this.cardReply && p.source?.whisper) }));
+      editor.edit(sending(editor.draft, this.names(editor), this.kindOf, replyChoiceContext(this.cardReply, editor, p?.source)));
       const draft = editor.draft, sent = this.callbacks.send(editor, p, archive);
       if (this.admits(p, editor) && editor.draft !== draft) { this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice(); this.field.focus({ preventScroll: true }); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
       const version = editor.localVersion, cycle = editor.clientCycleId, noticeVersion = this.noticeVersion;

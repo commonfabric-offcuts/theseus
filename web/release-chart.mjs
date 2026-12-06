@@ -325,8 +325,9 @@ function trackMark(doc, chart, readout, { passages, button, times, quoteTimes, t
     const projected = point.getAttribute('data-projected');
     const span = passages.get(release ?? `projected:${projected}`);
     if (!button || !span) continue;
-    const context = release === null ? forecast?.quoteTimes[projected] : quoteTimes.get(release);
-    quoteSpans.set(point, { span, readout, context });
+    const timing = release === null ? forecast?.quoteTimes[projected] : quoteTimes.get(release);
+    const quoteWords = timing ? `${span.text} · ${timing}` : span.text;
+    quoteSpans.set(point, { span, readout, quoteWords });
   }
   const show = () => {
     const active = hovered ?? focused ?? chosen;
@@ -614,14 +615,36 @@ function dayLabels(timeZone) {
   };
 }
 
-function markDayForecast(target, span, context) {
+function dayForecastQuote(span, day, labels, item) {
+  if (!span || !labels.zoneSuffix(day.at_ms)) return span?.text;
+  const snapshot = span.text.lastIndexOf(' (forecast at ');
+  if (snapshot < 0 || !span.text.endsWith(')')) return span.text;
+  let words = span.text.slice(0, snapshot);
+  if (!item) {
+    if (day.expected_ms !== null) {
+      words = words.replace(/(, done about .*?)( at )/, `$1${labels.zoneSuffix(day.expected_ms)}$2`);
+    }
+    if (day.slow_ms !== null) words += labels.zoneSuffix(day.slow_ms);
+  } else if (item.first_ms !== null) {
+    if (item.late_minutes !== null) {
+      const start = words.lastIndexOf(` · ${item.late_minutes} min past its `);
+      const end = start < 0 ? -1 : words.indexOf(' time', start);
+      if (end >= 0) words = words.slice(0, end) + labels.zoneSuffix(item.first_ms) + words.slice(end);
+    } else if (!item.wait && words.includes(' · ~')) {
+      words += labels.zoneSuffix(item.first_ms);
+    }
+  }
+  return words + span.text.slice(snapshot, -1) + labels.zoneSuffix(day.at_ms) + ')';
+}
+
+function markDayForecast(target, span, quoteWords) {
   if (!span) return;
   target.dataset.dayForecastQuote = '';
   target.setAttribute('tabindex', '0');
-  quoteSpans.set(target, { span, readout: target, context });
+  quoteSpans.set(target, { span, readout: target, quoteWords });
 }
 
-function dayTimeline(doc, day, labels, start, historyWindow, finishSpan, quoteContext) {
+function dayTimeline(doc, day, labels, start, historyWindow, finishSpan, finishQuote) {
   const frame = doc.createElement('div');
   frame.className = 'release-day-timeline';
   const chart = svg(doc, 'svg', { height: 130, role: 'group', 'aria-label': 'Day pace timeline' });
@@ -693,7 +716,7 @@ function dayTimeline(doc, day, labels, start, historyWindow, finishSpan, quoteCo
       const finish = x(day.expected_ms);
       const run = svg(doc, 'rect', { x: now, y: 50, width: Math.max(0, finish - now), height: 12,
         class: 'release-day-run', role: 'img', 'aria-label': 'Forecast to finish Next' });
-      markDayForecast(run, finishSpan, quoteContext);
+      markDayForecast(run, finishSpan, finishQuote);
       chart.append(run);
       const itemWidth = (finish - now) / day.items_left;
       if (itemWidth >= 3) {
@@ -767,9 +790,8 @@ function dayWait(doc, item, ref) {
 
 function dayCard(doc, day, range, asks, passages) {
   const labels = dayLabels(day.time_zone);
-  const zone = labels.zoneSuffix(day.at_ms).trim();
-  const quoteContext = zone ? `Times shown in ${zone}.` : '';
   const finishSpan = passages.get('Next');
+  const finishQuote = dayForecastQuote(finishSpan, day, labels);
   const text = (tag, className, words) => {
     const node = doc.createElement(tag);
     node.className = className;
@@ -800,9 +822,9 @@ function dayCard(doc, day, range, asks, passages) {
   const pace = text('p', 'release-day-pace', day.shipped_items ?
     `At ${day.pace_per_hour.toFixed(1)} items an hour: ${day.shipped_items} ${day.shipped_items === 1 ? 'item' : 'items'} shipped in ${released} ${released === 1 ? 'release' : 'releases'} ${history}.` :
     (sinceMidnight ? 'No items shipped since midnight.' : 'No items shipped in the last 6 hours.'));
-  markDayForecast(finish, finishSpan, quoteContext);
+  markDayForecast(finish, finishSpan, finishQuote);
   card.append(head, finish, pace, dayTimeline(doc, day, labels, start,
-    sinceMidnight ? 'since midnight' : '6 h', finishSpan, quoteContext));
+    sinceMidnight ? 'since midnight' : '6 h', finishSpan, finishQuote));
   const nextRow = item => {
     const row = doc.createElement('li');
     row.className = 'release-day-row';
@@ -823,7 +845,8 @@ function dayCard(doc, day, range, asks, passages) {
     } else if (item.first_ms !== null) {
       row.append(text('span', 'release-day-status', `~${labels.time(item.first_ms, day.at_ms)}`));
     }
-    markDayForecast(row, passages.get(String(item.number)), quoteContext);
+    const span = passages.get(String(item.number));
+    markDayForecast(row, span, dayForecastQuote(span, day, labels, item));
     return row;
   };
   if (day.held_now?.length) {

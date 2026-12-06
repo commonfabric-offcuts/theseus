@@ -96,7 +96,7 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     return null;
   };
   const uncovered = () => activeHost() === host;
-  const choose = (words, excerpt, fromReturn = false, chartContext) => {
+  const choose = (words, excerpt, fromReturn = false, chartWords) => {
     const surface = activeHost(), source = coverQuoteSource(words), body = drawnText(words);
     if (!source || !surface?.contains(words) || !available(source, surface) || typeof body !== 'string' ||
         body.slice(excerpt.start, excerpt.end) !== excerpt.text ||
@@ -105,14 +105,14 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     const start = Array.from(body.slice(0, excerpt.start)).length;
     const end = start + Array.from(excerpt.text).length;
     doc.getSelection()?.removeAllRanges();
-    return quote({ source, start, end, excerpt: excerpt.text, section: excerpt.section }, { fromReader: surface === readerHost, fromReturn, chartContext });
+    return quote({ source, start, end, excerpt: excerpt.text, section: excerpt.section }, { fromReader: surface === readerHost, fromReturn, chartWords });
   };
   const quoteChart = (target, fromReturn = false) => {
     const chart = releaseChartQuoteSpan(target), words = entryOf(target);
     const source = words && coverQuoteSource(words);
     const surface = activeHost();
     if (!chart || !source || !surface?.contains(words) || !available(source, surface)) return false;
-    choose(words, { ...chart.span, section: fieldNames.stands }, fromReturn, chart.context);
+    choose(words, { ...chart.span, section: fieldNames.stands }, fromReturn, chart.quoteWords);
     return true;
   };
   const chartClick = event => {

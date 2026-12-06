@@ -208,14 +208,14 @@ try {
         if (phone) assert.ok(bounds.bottom <= bounds.quoteTop);
       };
 
-      const sendQuote = async (excerpt, label, { coverWords = stands, coverRevision = revision, context } = {}) => {
+      const sendQuote = async (excerpt, label, { coverWords = stands, coverRevision = revision, quoteWords } = {}) => {
         const stamp = excerpt === passage ? 1800000000000 : excerpt === previousPassage ? 1799999145000 : null;
         const live = stamp === null ? '' : await page.evaluate(stamp => {
           const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(stamp);
           const day = new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(stamp);
-          return `Live ${time} ${day}\n\n`;
+          return ` · Live ${time} ${day}`;
         }, stamp);
-        const opening = '> ' + excerpt + '\n\n' + (context ?? live);
+        const opening = '> ' + (quoteWords ?? excerpt + live) + '\n\n';
         await field.waitFor();
         assert.equal(await field.inputValue(), opening);
         assert.equal(await general.count(), 0);
@@ -351,7 +351,9 @@ try {
         .find(part => part.type === 'timeZoneName').value);
       await page.screenshot({ path: join(output, label + '-forecast-quote.png') });
       await sendQuote(forecastPassage, 'The saved day forecast stays quotable.', {
-        coverWords: day, coverRevision: dayRevision, context: `Times shown in ${timeZoneText}.\n\n`,
+        coverWords: day, coverRevision: dayRevision,
+        quoteWords: forecastPassage.replace(' (forecast at ', ` ${timeZoneText} (forecast at `)
+          .replace(/\)$/, ` ${timeZoneText})`),
       });
       const oldFormat = stands.replace(/\nRelease passages(?:\nRelease [^\n]*)+/, '');
       await writeCover(oldFormat, topic + '-legacy');
@@ -377,7 +379,9 @@ try {
       await readerPage.locator('#reader[open]').waitFor({ state: 'hidden' });
       const readerReply = readerPage.locator(`#reply-${root}-writing-body`);
       await readerReply.waitFor();
-      assert.ok((await readerReply.inputValue()).startsWith('> ' + passage + '\n\nLive '));
+      const readerQuote = await readerReply.inputValue();
+      assert.ok(readerQuote.startsWith('> ' + passage + ' · Live '));
+      assert.match(readerQuote, / · Live [^\n]+\n\n$/);
       assert.equal(reads.includes('releases'), false);
       assert.deepEqual(faults, []);
       report.cases.push({ width, colorScheme, timeZone, localTime: localTime.local, pageScroll, quoteReplies });

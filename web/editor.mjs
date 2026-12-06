@@ -221,7 +221,7 @@ export class Editor {
     // person's that says neither as a tell, but the page says it for them
     // anyway, so the frozen act names its intent: a tell, unless they chose Ask.
     // A whisper neither asks nor tells.
-    if (this.draft.addressees?.length && this.draft.whisper !== true && !['ask', 'tell'].includes(this.draft.intent)) this.edit({ intent: 'tell' });
+    if (this.draft.addressees?.length && this.draft.whisper !== true && !['ask', 'tell', 'reply_default'].includes(this.draft.intent)) this.edit({ intent: 'tell' });
     const submission = {
       id: submissionId, prepareOperationId, sendOperationId,
       sourceRef: copy(this.sourceRef), topicId: this.context.topicId,
