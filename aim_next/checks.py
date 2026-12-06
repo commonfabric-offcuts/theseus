@@ -27,6 +27,7 @@ from .delivery import _now_ms
 from . import check_reading, outcome_rules, speed_checks
 from .outcome_asks import release_held
 from .outcome_end import end_view
+from .releases import disk_freed_readings
 from .whispers import private_source_refused
 from .message_edit import words, withheld
 from .work import work_by_topic
@@ -1074,9 +1075,14 @@ class Checks:
             checks.append(dict(view, group_name=check["group_name"]))
         more = oldest is not None and any(item["release"] is not None and item["release"] < oldest and not item["candidate"]
                                           for check in context["checks"] for item in context["readings"][check["check_id"]])
-        return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "workspace_title": workspace["title"],
-                "checks": checks, "next_cursor": oldest if more else None,
-                "relevant_versions": {"checks": self._target_revision(db, workspace["id"])}}
+        answer = {"instance_id": self.instance_id, "workspace_id": workspace["id"], "workspace_title": workspace["title"],
+                  "checks": checks, "next_cursor": oldest if more else None,
+                  "relevant_versions": {"checks": self._target_revision(db, workspace["id"])}}
+        if wanted is None:
+            disk = disk_freed_readings(db, workspace["id"], before, limit)
+            if disk["readings"]:
+                answer["disk-freed"] = disk
+        return answer
 
     def _outcome_target_line(self, db, actor, workspace_id):
         """D10: the topic view's closed target line, or None when the outcome has no target and no checks (to keep)."""

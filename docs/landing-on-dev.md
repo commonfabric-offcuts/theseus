@@ -120,6 +120,15 @@ after that release’s own dossier and card publication is recorded. The
 currently publishing release’s receipts and attempt stay available through
 that run. Publication records, backups and landing specifications are retained.
 
+Freezing a source checkout inside its hosted seat's work directory records
+the checkout and Git head for that piece. Pass `--work-copy PATH` to register
+a separate control checkout and `--keep-evidence PATH` to mark a separate
+evidence directory for archiving. These paths must be in the same seat's work
+folder. The kit reads these records after a verified release and confirms the
+piece, bound lane, freeze, and deployment before removing a clean registered
+worktree. It lists retained paths by seat. Marked evidence from older
+deployments follows the archive and retention window above.
+
 Set `archive_root` to this instance's directory on the optional archive drive. Under
 `/Volumes` the kit checks the mount before creating the destination.
 When configured, the kit moves expired declared evidence and recognized landing
@@ -155,9 +164,11 @@ Keep the most recent ten verified releases in this archive. Leave it outside
 cleanup declarations and the disposable attempt folders.
 
 The seat’s `.released-work.jsonl` records free bytes and registered worktree
-counts after each cleanup. Use the most recent sample for each of ten
-consecutive releases to check disk use. Inspect the retained paths when a
-declared checkout has changed.
+counts after each cleanup. The kit measures available bytes on the landing
+volume with `df` before and after cleanup. Measurements shows the signed
+difference as `disk-freed` for that release. Resuming publication reuses the
+recorded pair of readings. Inspect the retained paths when a checkout has
+changed or its piece could not be verified.
 
 ## Start a detached landing
 

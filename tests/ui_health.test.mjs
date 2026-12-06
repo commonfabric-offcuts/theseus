@@ -376,6 +376,28 @@ class Node {
 }
 const texts = node => [node.textContent, ...node.children.flatMap(texts)].filter(Boolean);
 
+test('Health draws retained disk samples with a gap for missed samples', async () => {
+  const host = new Node('section');
+  const strokes = [];
+  const context = { beginPath() {}, moveTo() { strokes.push('start'); }, lineTo() { strokes.push('line'); },
+    fillRect() {}, stroke() {} };
+  const doc = {
+    createElement(tag) {
+      const node = new Node(tag);
+      if (tag === 'canvas') node.getContext = () => context;
+      return node;
+    },
+    defaultView: { getComputedStyle: () => ({ getPropertyValue: () => '#2f6db0' }) },
+  };
+  const samples = [[NOW - 8 * MIN, 50e9], [NOW - 7 * MIN, 49e9], [NOW - MIN, 48e9], [NOW, 52e9]];
+  const page = new HealthPage({ host, doc, read: async () => answer({ machine: { disk_history: samples } }) });
+  await page.load();
+  const descend = node => typeof node === 'string' ? [] : [node, ...node.children.flatMap(descend)];
+  const trend = descend(host).find(node => node.className === 'health-disk-trend');
+  assert.equal(trend.attributes['aria-label'], 'Free disk space over 8 minutes: 50.0 to 52.0 GB');
+  assert.deepEqual(strokes, ['start', 'line', 'start', 'line']);
+});
+
 test('Health puts role chips on the matching agent and refreshes them in place', async () => {
   const host = new Node('section');
   let roles = ['build', 'audit'];

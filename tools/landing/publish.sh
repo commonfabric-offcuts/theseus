@@ -65,7 +65,7 @@ if [ "$PUBLISHED" = no ]; then
 fi
 step "$P" verify "verified published release" /usr/bin/python3 -I "$K/verify_published_release.py" "$F" "$ITEM" "$REL" "$P/RELEASE-VERIFICATION.json" ||
   finish "PUBLISHED $ITEM. Verification needs attention in $P." 3
-if [ -n "$(cfg cleanup_root)" ] || [ -n "$(cfg archive_root)" ]; then
+if [ -n "$(cfg cleanup_root)" ] || [ -n "$(cfg archive_root)" ] || [ -d "$(cfg instance)/hosted-runner/seats" ]; then
   step "$P" cleanup "" /usr/bin/python3 -I "$K/cleanup_released_work.py" "$ITEM" "$REL" ||
     finish "PUBLISHED $ITEM. Cleanup needs attention in $P." 3
 fi

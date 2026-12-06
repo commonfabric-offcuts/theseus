@@ -921,6 +921,7 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .health-line summary::marker{color:var(--muted)}.health-line .health-label{color:var(--muted)}
 .health-line.bad summary,.health-line .health-metric-alert{color:var(--alert)}.health-line.bad .health-label{color:inherit}
 .health-line p{margin:0 0 .35rem 1.1rem;overflow-wrap:anywhere}
+.health-disk-trend{width:6.75rem;height:1.5rem;margin-inline-start:.65rem;vertical-align:middle}
 .agent-role-chips{display:inline-flex;flex-wrap:wrap;gap:.25rem;max-width:100%;vertical-align:middle}
 .agent-role-chip{padding:.12rem .42rem;border-radius:.6rem;background:var(--agent-tag);color:var(--ink);font-size:.75rem;font-weight:600}
 .health-line summary>.agent-role-chips{max-width:calc(100% - .4rem);margin-inline-start:.4rem}

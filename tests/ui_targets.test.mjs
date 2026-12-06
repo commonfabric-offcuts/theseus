@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDocument, buttons, named } from './targets-dom.mjs';
-import { OutcomeTargets, paintTopicTarget } from '../web/targets.mjs';
+import { MeasurementsPage, OutcomeTargets, paintTopicTarget } from '../web/targets.mjs';
 import { KIND_CHIPS, KIND_QUESTION, WRITE_KEYS, REACH_WHY_FIRST, askWords, kindWords } from '../web/targets-words.mjs';
 
 const drain = () => new Promise(resolve => setImmediate(resolve));
@@ -33,6 +33,21 @@ function page(t, answer, { topics = [], refuse = null } = {}) {
 
 const key = (field, name, more = {}) => field.dispatch('keydown', { key: name, shiftKey: false, isComposing: false, repeat: false, stopPropagation(){}, ...more });
 const type = (field, words) => { field.value = words; field.dispatch('input'); };
+
+test('Measurements gives the before, after, and signed disk change for each release', async t => {
+  const dom = installDocument(t);
+  const host = dom.host(), header = { eyebrow: dom.host(), title: dom.host(), description: dom.host() };
+  const gib = 2 ** 30;
+  const latest = { release: 23, before_bytes: 49 * gib, after_bytes: 51 * gib, bytes: 2 * gib };
+  const older = { release: 22, before_bytes: 50 * gib, after_bytes: 49 * gib, bytes: -gib };
+  const page = new MeasurementsPage({ host, header, workspace: 'w1', read: async (name, args) =>
+    name === 'outcome_checks' ? view() : { checks: [], 'disk-freed': args.cursor === 23
+      ? { readings: [older], next_cursor: null } : { readings: [latest], next_cursor: 23 } } });
+  await page.load();
+  assert.match(host.textContent, /Release 2349\.00 GiB51\.00 GiB\+2\.00 GiB/);
+  await buttons(host).find(button => button.textContent === 'Older disk readings').onclick();
+  assert.match(host.textContent, /Release 2250\.00 GiB49\.00 GiB-1\.00 GiB/);
+});
 
 test('the owner chooses the kind with two chips, one tap each, and the current one is pressed', async t => {
   const f = page(t, view());

@@ -16,7 +16,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import released_evidence_archive as archive  # noqa: E402
-from landing_path_reading import Recorder, Refused  # noqa: E402
+from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
 
 EVIDENCE_ITEM = re.compile(r'(?<![0-9a-z])([1-9][0-9]{2,})(?![0-9a-z])', re.IGNORECASE)
 QUIET_SECONDS = 3600
@@ -208,7 +208,154 @@ def retire(folder, retired, kind, name):
             temporary.unlink(missing_ok=True)
 
 
-def clean(settings, item, release):
+def hosted_work(settings):
+    seats = Path(settings['instance']).resolve() / 'hosted-runner' / 'seats'
+    if not seats.is_dir() or seats != seats.resolve():
+        return []
+    return [work for work in sorted(seats.glob('seat-*/work'))
+            if work.is_dir() and work == work.resolve()]
+
+
+def recorded_copies(work, recorder, workspace):
+    records = work / '.piece-copies'
+    if not records.is_dir() or records.is_symlink():
+        return
+    try:
+        seat = recorder.view('hosted_seat', {'workspace_id': workspace, 'seat_request_id': work.parent.name})['seat']
+    except Refused as error:
+        if not str(error).startswith('NOT_FOUND:'):
+            raise
+        return
+    for source in sorted(records.glob('p-*.json')):
+        try:
+            with archive.regular_file(source) as body:
+                raw = body.read(65537)
+            if len(raw) > 65536:
+                raise ValueError('Work-copy receipt exceeds its size limit')
+            record = json.loads(raw)
+            if (record['instance_id'], record['workspace_id'], record['actor_id']) != (
+                    recorder.binding['instance_id'], workspace, seat['agent_id']):
+                raise ValueError('Work-copy receipt belongs to a different instance, outcome or seat')
+            if source.name != f"{record['piece_id']}-{record['head']}.json":
+                raise ValueError('Work-copy receipt names a different piece or head')
+            for entry in record['worktrees'] + record['evidence']:
+                if (not isinstance(entry, dict) or not isinstance(entry.get('identity'), list)
+                        or len(entry['identity']) != 2 or any(type(value) is not int for value in entry['identity'])):
+                    raise ValueError('Work-copy receipt lacks its directory identity')
+            if any(not re.fullmatch(r'[0-9a-f]{40}', copy.get('head', '')) for copy in record['worktrees']):
+                raise ValueError('Work-copy receipt lacks an exact checkout head')
+            copies = {owned_path(work, copy['path'], [records]): copy for copy in record['worktrees']}
+            evidence = {owned_path(work, entry['path'], [records]): entry for entry in record['evidence']}
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            print('retained work-copy receipt %s: %s' % (source, error))
+            continue
+        if any(path.exists() for path in [*copies, *evidence]):
+            yield record, copies, evidence
+
+
+def shipped_copy(recorder, record):
+    piece = record['piece_id']
+    try:
+        clock = recorder.view('pipeline_clock', {'piece_id': piece})['clock']
+        if clock['workspace_id'] != record['workspace_id'] or clock['lane'] != record['actor_id']:
+            return None
+        freeze = recorder.view('pipeline_freeze', {'piece_id': piece})['freeze']
+        if not freeze or (freeze['head_commit'], freeze['by']) != (record['head'], record['actor_id']):
+            return None
+        actual = clock['first_live']
+        if not actual or actual['receipts'] != [actual['release']] or not clock['items']:
+            return None
+        context = recorder.view('pipeline_item', {'workspace_id': clock['workspace_id'], 'number': clock['items'][0]})['item']
+    except Refused as error:
+        if not str(error).startswith('NOT_FOUND:'):
+            raise
+        return None
+    if not any(each['id'] == piece and any(stage['left_outcome'] == 'combined' for stage in each['stages_so_far'])
+               for each in context['pieces']):
+        return None
+    return actual
+
+
+def same_copy(path, copy):
+    info = path.lstat()
+    return stat.S_ISDIR(info.st_mode) and [info.st_dev, info.st_ino] == copy['identity']
+
+
+def clean_hosted(settings, recorder, areas, registered, by_release, keep, archive_root, archived, archive_skips):
+    retained = []
+    live = settings['live']
+    workspace = settings['workspace']
+    for work in areas:
+        seat = work.parent.name
+        candidates = {}
+        evidence = {}
+        proofs = {}
+        records = list(recorded_copies(work, recorder, workspace))
+        for record, copies, marked in records:
+            for path, copy in copies.items():
+                candidates.setdefault(path, []).append((record, copy))
+            for path in marked:
+                evidence.setdefault(path, set()).add(record['piece_id'])
+
+        def proof(record):
+            key = (record['piece_id'], record['head'])
+            if key not in proofs:
+                actual = shipped_copy(recorder, record)
+                if actual:
+                    deployed = by_release.get(actual['release'])
+                    if deployed is None:
+                        deployed = next((row for row in releases(settings, {actual['release']}, recorder=recorder)
+                                         if row['release'] == actual['release'] and row['source'] == 'deploy'), None)
+                    if (deployed and deployed['commit'] == actual['head'] and set(actual['items']) <= set(deployed['items'])
+                            and subprocess.run(['git', '-C', live, 'merge-base', '--is-ancestor', record['head'], deployed['commit']],
+                                               capture_output=True).returncode == 0):
+                        proofs[key] = deployed['release']
+                        return proofs[key]
+                proofs[key] = None
+            return proofs[key]
+
+        for path in sorted(tree for tree in registered if work in tree.parents):
+            options = candidates.get(path, [])
+            reason = 'no recorded piece owns this checkout'
+            if len({record['piece_id'] for record, _ in options}) > 1:
+                reason = 'more than one piece claims this checkout'
+            elif options:
+                valid = [(record, copy) for record, copy in options if proof(record)]
+                if not valid:
+                    reason = 'the recorded piece or checkout has not shipped'
+                else:
+                    _, copy = valid[-1]
+                    reason = 'the checkout has changed'
+                    try:
+                        if (path == path.resolve(strict=True) and same_copy(path, copy)
+                                and registered[path] == copy['head']
+                                and not any(path in other.parents for other in registered)
+                                and command(['git', '-C', str(path), 'rev-parse', 'HEAD']).strip() == copy['head']):
+                            reason = 'Git retained the dirty, locked or in-use checkout'
+                            command(['git', '-C', live, 'worktree', 'remove', str(path)])
+                            print('removed worktree', path)
+                            continue
+                    except (OSError, subprocess.CalledProcessError):
+                        pass
+            retained.append({'seat': seat, 'path': str(path), 'reason': reason})
+        if archive_root is None or contains(work, archive_root) or contains(archive_root, work):
+            continue
+        for record, _, entries in records:
+            shipped = proof(record) if entries else None
+            if shipped is None or shipped in keep:
+                continue
+            for path, entry in entries.items():
+                if (not path.exists() or path != path.resolve() or not same_copy(path, entry)
+                        or len(evidence[path]) > 1
+                        or any(other != path and (contains(path, other) or contains(other, path)) for other in evidence)
+                        or any(contains(path, other) or contains(other, path) for other in registered)):
+                    continue
+                destination = Path(str(shipped)) / 'hosted' / seat / record['piece_id'] / entry['path']
+                retire_evidence(path, destination, archive_root, archived, archive_skips)
+    return retained
+
+
+def clean(settings, item, release, *, before_effects=None):
     live = Path(settings['live']).resolve(strict=True)
     work = Path(settings['work']).resolve(strict=True)
     cleanup_enabled = bool(settings.get('cleanup_root'))
@@ -221,10 +368,12 @@ def clean(settings, item, release):
         raise ValueError('The archive drive overlaps a landing, source or instance directory')
     specs = read_specs(work, include_undeclared=bool(archive_setting))
     needed = {spec['release'] for _, spec in specs if type(spec.get('release')) is int} | {release}
-    ordered = releases(settings, needed)
+    areas = hosted_work(settings)
+    recorder = Recorder(settings) if areas else None
+    ordered = releases(settings, needed, recorder=recorder)
     loose = loose_evidence(root, work, [*protected, Path(settings.get('scratch') or work).resolve()]) if archive_root else {}
     if loose:
-        recorder = Recorder(settings)
+        recorder = recorder or Recorder(settings)
         shipped = evidence_releases(recorder, loose, ordered)
         missing = set(shipped.values()) - {row['release'] for row in ordered}
         if missing:
@@ -234,6 +383,8 @@ def clean(settings, item, release):
         raise ValueError('The item has no verified release record')
     if ordered[0]['commit'] != command(['git', '-C', str(live), 'rev-parse', 'HEAD']).strip():
         raise ValueError('The latest recorded release does not match the live checkout')
+    if before_effects:
+        before_effects(by_release[release]['commit'])
     keep = {row['release'] for row in ordered[:2]}
     declared = []
     for folder, spec in specs:
@@ -255,19 +406,30 @@ def clean(settings, item, release):
     retained = []
     archived = []
     archive_skips = []
+    seat_retained = (clean_hosted(settings, recorder, areas, registered, by_release,
+                                  keep | {release}, archive_root, archived, archive_skips) if areas else [])
+    own_paths = {path for _, _, copies, _, _ in declared for _, path in copies}
+    seat = settings.get('seat', 'landing seat')
+    for path in sorted(registered):
+        if root in path.parents and path not in own_paths and not any(area in path.parents for area in areas):
+            seat_retained.append({'seat': seat, 'path': str(path), 'reason': 'no recorded piece owns this checkout'})
     for folder, spec, copies, evidence, retired in declared:
         number = spec.get('release')
         if number not in by_release or not set(spec['items']) <= set(by_release[number]['items']):
+            seat_retained.extend({'seat': seat, 'path': str(path), 'reason': 'the recorded piece has not shipped'}
+                                 for _, path in copies if path in registered)
             continue
         for copy, path in copies:
             if path.exists():
                 if registered.get(path) != copy['head']:
                     retained.append(str(path))
+                    seat_retained.append({'seat': seat, 'path': str(path), 'reason': 'the checkout has changed'})
                     continue
                 try:
                     command(['git', '-C', str(live), 'worktree', 'remove', str(path)])
                 except subprocess.CalledProcessError:
                     retained.append(str(path))
+                    seat_retained.append({'seat': seat, 'path': str(path), 'reason': 'Git retained the dirty, locked or in-use checkout'})
                     continue
                 print('removed worktree', path)
             retire(folder, retired, 'worktrees', copy['path'])
@@ -295,27 +457,75 @@ def clean(settings, item, release):
             retire_evidence(path, Path(str(number)) / 'loose' / path.name, archive_root, archived, archive_skips)
 
     command(['git', '-C', str(live), 'worktree', 'prune'])
-    for path in retained:
-        print('retained worktree for the seat to inspect', path)
-    return {'release': release, 'free_bytes': shutil.disk_usage(root).free,
+    for row in seat_retained:
+        print('retained worktree for %(seat)s %(path)s: %(reason)s' % row)
+    return {'release': release, 'commit': by_release[release]['commit'], 'free_bytes': shutil.disk_usage(root).free,
             'registered_worktrees': len(registered_worktrees(live)), 'retained': retained,
+            'retained_by_seat': seat_retained,
             'archived': archived, 'archive_skips': archive_skips,
             'archive_unavailable': bool(archive_setting and archive_root is None)}
 
 
+def disk_available(path):
+    row = command(['/bin/df', '-P', '-k', str(path)]).splitlines()[1].split()
+    return row[0], int(row[3]) * 1024
+
+
+def measure_cleanup(settings, item, release, root):
+    measurements = root / '.released-work-disk'
+    if measurements.is_symlink():
+        raise ValueError('Disk readings require a real directory in the landing seat')
+    measurements.mkdir(mode=0o700, exist_ok=True)
+    start = measurements / f'{release}.start.json'
+    finished = measurements / f'{release}.finished.json'
+    attachment = measurements / f'{release}.json'
+    first = {}
+    context = {'instance': str(Path(settings['instance']).resolve()), 'item': item}
+
+    def before_effects(commit):
+        exact = {'workspace_id': settings['workspace'], 'release': release, 'commit': commit}
+        if start.exists() or start.is_symlink():
+            with archive.regular_file(start) as body:
+                first.update(json.load(body))
+            if any(first[key] != value for key, value in dict(exact, **context).items()):
+                raise ValueError('The saved disk reading belongs to another release')
+        else:
+            device, free = disk_available(root)
+            first.update(exact, **context, device=device, before_bytes=free)
+            _atomic_write(start, _json_bytes(first))
+
+    if not finished.exists() and not finished.is_symlink():
+        result = clean(settings, item, release, before_effects=before_effects)
+        device, free = disk_available(root)
+        if device != first['device']:
+            raise ValueError('The landing volume changed during cleanup')
+        record = {key: first[key] for key in ('workspace_id', 'release', 'commit', 'before_bytes')}
+        reading = dict(record, after_bytes=free)
+        result['free_bytes_before'] = reading['before_bytes']
+        result['disk-freed'] = dict(reading, bytes=reading['after_bytes'] - reading['before_bytes'])
+        _atomic_write(finished, _json_bytes(dict(context, reading=reading, result=result)))
+    with archive.regular_file(finished) as body:
+        completed = json.load(body)
+    reading = completed['reading']
+    if (any(completed[key] != value for key, value in context.items())
+            or (reading['workspace_id'], reading['release']) != (settings['workspace'], release)):
+        raise ValueError('The finished disk reading belongs to another release')
+    _atomic_write(attachment, _json_bytes(reading))
+    config.cli(settings)
+    command(['/usr/bin/python3', '-I', '-B', str(Path(settings['live']) / 'bin/aim-next-admin'),
+             'record-release-disk', '--profile', settings['profile'], '--record', str(attachment)])
+    return completed['result']
+
+
 def main():
     settings = config.load()
-    if not settings.get('cleanup_root') and not settings.get('archive_root'):
-        return
     item, release = map(int, sys.argv[1:])
     root = Path(settings.get('cleanup_root') or settings['work']).resolve(strict=True)
     ledger = root / '.released-work.jsonl'
     descriptor = os.open(ledger, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, 'a', encoding='utf-8') as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        before = shutil.disk_usage(root).free
-        result = clean(settings, item, release)
-        result['free_bytes_before'] = before
+        result = measure_cleanup(settings, item, release, root)
         handle.write(json.dumps(result) + '\n')
     print(json.dumps(result))
 
