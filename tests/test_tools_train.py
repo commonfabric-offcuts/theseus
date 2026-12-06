@@ -209,10 +209,10 @@ class TrainCase(Repositories, deploys.DeployCase):
 
 
 class DeployGroup(TrainCase):
-    def group(self, claims, trailer, *, candidate_message="Group carry"):
+    def group(self, claims, trailer, *, candidate_message="Group carry", days=(3, 2)):
         self.git(self.work, "push", "-q", "--force", "origin", self.L + ":refs/heads/" + BRANCH)
         sources = []
-        for lane, day, claim in zip(("first", "second"), (3, 2), claims):
+        for lane, day, claim in zip(("first", "second"), days, claims):
             date = f"2026-01-{day:02d}T12:00:00Z"
             self.git(self.work, "checkout", "-q", "-B", lane, self.L)
             self.write(lane, lane + "\n")
@@ -262,6 +262,23 @@ class DeployGroup(TrainCase):
             self.deployed(self.host(), train, merge, self.hub())
         self.assertNotIn("02-release", self.records())
         self.assertEqual(self.kills, [])
+
+    def test_each_group_source_must_supply_its_own_approved_claim(self):
+        merge, train = self.group(("Pipeline: 481, 482", "Docs"), "Pipeline: 481, 482")
+        with self.assertRaisesRegex(deploy.Refused, "source for approved item 481 claims or reverts other approved items"):
+            self.deployed(self.host(), train, merge, self.hub())
+        self.assertNotIn("02-release", self.records())
+        self.assertEqual(self.kills, [])
+
+    def test_a_source_cannot_revert_the_other_approved_item_in_either_date_order(self):
+        for days in ((3, 2), (2, 3)):
+            with self.subTest(days=days):
+                merge, train = self.group(("Pipeline: 481", "Pipeline: 482\nTrain-Item: Revert 481"),
+                                          "Pipeline: 481, 482", days=days)
+                with self.assertRaisesRegex(deploy.Refused, "source for approved item 482 claims or reverts other approved items"):
+                    self.deployed(self.host(), train, merge, self.hub())
+                self.assertNotIn("02-release", self.records())
+                self.assertEqual(self.kills, [])
 
     def test_an_ordinary_pair_can_still_name_its_items_in_the_final_merge(self):
         merge, _ = self.group(("Pipeline: 481", "Docs"), "Pipeline: 481, 482")

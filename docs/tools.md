@@ -572,10 +572,11 @@ Set `"ordinary_group": true` when the ordinary train combines two independently
 approved pieces. List those items once each and in approval order. Before a
 new release, the first merge parent must be the Live predecessor and the
 merge must preserve the pull request head's tree. The pull request head must
-join the two approved sources in order. Release planning checks the original
-source claims independently of the group candidate and verifies the final
-merge's Pipeline trailer. The release record keeps approval order even when
-Git lists the source claims in a different order.
+join the two approved sources in order. Release planning checks each source
+history for its own approved item and refuses a source that claims or
+reverts the other group's item. It verifies the final merge's Pipeline
+trailer and keeps approval order even when Git lists the source claims in
+a different order.
 
 `tools/base_move.py` validates an explicit version 4 `base_move` record when the live base has moved.
 It binds the PR head, tested merge, controller-produced App Verdict and audit records for every original red.

@@ -253,7 +253,9 @@ try:
     pre=group_resume_merge or git('commit-tree',TREE,'-p',BASE,'-p',SOURCE,'-F',str(OUT/'PRE-MERGE-MESSAGE.txt')).strip()
     save('PRE-MERGE.json',{'candidate':pre,'tree':TREE,'parents':[BASE,SOURCE],'message':str(OUT/'PRE-MERGE-MESSAGE.txt')})
     if GROUP_ORDINARY:
-        releases.shipped_group(run(releases.log_argv(WT, BASE, pre)), pre, SOURCE, ITEMS)
+        group_carries = git('show', '-s', '--format=%P', SOURCE).split()
+        group_logs = [run(releases.log_argv(WT, BASE, carry, topo_order=True)) for carry in group_carries]
+        releases.shipped_group(run(releases.log_argv(WT, BASE, pre)), pre, SOURCE, ITEMS, group_logs)
     if '--record-landing-path' in sys.argv and not REUSE_COMBINE and not GROUP_ORDINARY:
         reading = subprocess.run([sys.executable, '-I', '-B', str(KIT/'landing_path_reading.py'),
                                   'record', PIECE, pre, '--repo', str(WT),
@@ -356,7 +358,7 @@ try:
         merge=pr['mergeCommit']['oid']
     log = run(releases.log_argv(WT, BASE, merge))
     if GROUP_ORDINARY:
-        items, _ = releases.shipped_group(log, merge, SOURCE, ITEMS)
+        items, _ = releases.shipped_group(log, merge, SOURCE, ITEMS, group_logs)
     else:
         items, _ = releases.shipped(log)
     assert items == ITEMS, items

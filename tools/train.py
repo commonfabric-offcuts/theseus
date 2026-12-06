@@ -355,6 +355,7 @@ def judge(path, sha, live, release_branch, repository, git, github):
         result["lookahead"] = train["lookahead"]
     if train.get("ordinary_group"):
         result["group_head"] = group_head
+        result["group_carries"] = carries
     return result
 
 

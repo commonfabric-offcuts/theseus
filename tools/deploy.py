@@ -532,13 +532,18 @@ def went_live(config, latest, head, live_since):
 
 def shipped_between(config, older, newer, *, group=None):
     """(items, commits) the Pipeline trailers name from older to newer."""
-    log = run(releases.log_argv(config.live, older, newer))
-    require(log.returncode == 0, "the commits from %s to %s could not be read: %s" % (older, newer, log.stderr))
+    def read_log(tip, *, topo_order=False):
+        log = run(releases.log_argv(config.live, older, tip, topo_order=topo_order))
+        require(log.returncode == 0, "the commits from %s to %s could not be read: %s" % (older, tip, log.stderr))
+        return log.stdout
+
+    log = read_log(newer)
     try:
         if group is not None:
-            group_head, approved_items = group
-            return releases.shipped_group(log.stdout, newer, group_head, approved_items)
-        return releases.shipped(log.stdout)
+            group_head, carries, approved_items = group
+            carry_logs = [read_log(carry, topo_order=True) for carry in carries]
+            return releases.shipped_group(log, newer, group_head, approved_items, carry_logs)
+        return releases.shipped(log)
     except releases.Malformed as error:
         raise Refused(str(error))
 
@@ -1099,7 +1104,7 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
     if trained is not None and 'admission' in trained:
         measured['train']['admission'] = trained['admission']
     measured = dict(measured, **steps_beyond_policy(config, head))
-    group = ((trained["group_head"], [item["item"] for item in trained["items"]])
+    group = ((trained["group_head"], trained["group_carries"], [item["item"] for item in trained["items"]])
              if trained and "group_head" in trained else None)
     planned, before, commits, latest = release_plan(config, head, sha, measured, number, no_items, live_since, revert,
                                                    evidence=evidence.resolve(), group=group)
