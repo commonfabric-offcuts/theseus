@@ -22,7 +22,7 @@ const badRoute = () => { throw Error('This destination link is incomplete or amb
 // that it opens at the oldest message still unread for the reader ('at':
 // 'unread', item 613, docs/attention.md); a topic or an outcome, a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person']};
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person'],team:['member']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
 export function routeKey(route) {
   const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
@@ -46,7 +46,7 @@ export function routeHref(route) {
   const page = route.page ? {page:route.page,...(route.revision?{revision:route.revision}:{})} : {};
   if (route.kind === 'work-through') return '?work-through';
   if (route.kind === 'people') return '?people';
-  if (route.kind === 'team') return '?' + new URLSearchParams({ team: route.id });
+  if (route.kind === 'team') return '?' + new URLSearchParams({ team: route.id, ...(route.member ? { member: route.member } : {}) });
   if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
   const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === true ? 'only' : route.land}:{}),...(route.at?{at:route.at}:{}),...page} : route.kind === 'conversation' ? {conversation:route.id} :
     route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
@@ -70,6 +70,7 @@ export function parseRoute(url) {
   else if (keys.length===1 && p.get('health')==='') route={kind:'health'};
   else if (keys.length===1 && p.get('people')==='') route={kind:'people'};
   else if (keys.length===1 && p.has('team')) route={kind:'team',id:p.get('team')};
+  else if (keys.length===2 && p.has('team') && p.has('member')) route={kind:'team',id:p.get('team'),member:p.get('member')};
   else if (keys.length===1 && p.get('work-through')==='') route={kind:'work-through'};
   else if (keys.length===1 && p.has('topic')) route={kind:'topic',id:p.get('topic')};
   else if (keys.length===2 && p.has('topic') && p.has('message')) route={kind:'topic',id:p.get('topic'),message:p.get('message')};
