@@ -254,6 +254,27 @@ class DayCoverCase(PipelineCase):
             self.assertEqual(lines[1:4], [f"Release status: Release {release} is Live.", note, "Keep the day's notes."])
             self.assertEqual(stands.count(note), 1)
 
+    def test_shared_day_chart_keeps_one_authored_next_note_across_releases(self):
+        self.committed(self.bind(self.root))
+        self.add("Queued work")
+        note = "Next: Call the reviewer after lunch."
+        self.write_cover(nature="Tracking", stands=note + "\n\nKeep the day's notes.")
+        recorder = self.recorder("owner", release_chart_cover=self.root)
+
+        for release in (1, 2):
+            self.deploy(release, minutes=release)
+            self.assertTrue(recorder.refresh_chart(release=True))
+            cover = self.cover()["cover"]
+            stands = cover["stands"]
+            lines = [line for line in stands.splitlines() if line]
+            self.assertTrue(lines[0].startswith("Next: 1 item left"))
+            self.assertEqual(lines[1:4], [f"Release status: Release {release} is Live.", note, "Keep the day's notes."])
+            self.assertEqual(stands.count(note), 1)
+            chart = _previous_chart(_parts(stands)[1])
+            self.assertEqual([row["release"] for row in chart["releases"]], list(range(1, release + 1)))
+            self.assertTrue(recorder.refresh_chart(release=True))
+            self.assertEqual(self.cover()["cover"], cover)
+
     def test_now_lists_active_pipeline_members_and_next_skips_a_blocked_item(self):
         self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"},
                     {"stage_id": "wait", "name": "Wait to combine"})
