@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from . import broker_routes, codex_host, hosted_notice, wake_adapter, wake_diagnostics
+from . import broker_routes, codex_host, hosted_notice, machine_health, owner_signal, wake_adapter, wake_diagnostics
 from .contract import Refusal, StoreError
 from .authority import AuthorityError, GuardBusy
 from .route_pins import RoutePinError
@@ -89,7 +89,7 @@ class EffectsLoop:
     def __init__(self, profile, store, guard, watch, routes, *, selected_executable,
                  resume_version=None, resume_reason=None, clock=None, emit=None, hosted=frozenset(), host_log=None,
                  seat_directory=None, operator_routes=None, seat_template=None, owner_signal=None,
-                 live_revision=None):
+                 live_revision=None, machine_sampler=None):
         self.profile, self.store, self.guard, self.watch = profile, store, guard, watch
         self.routes = dict(routes)
         # Only these actors are ever claimed; people and unrouted agents stay pending.
@@ -110,9 +110,11 @@ class EffectsLoop:
         self.read_floor = 0.0
         self.dirty_at = None
         self.last_hint_read = -float('inf')
-        self.gates = {key:0.0 for key in ('acquire','renew','claim','schedule','signal')}
+        self.gates = {key:0.0 for key in ('acquire','renew','claim','schedule','signal','machine')}
         self.busy_counts = {key:0 for key in self.gates}
         self.owner_signal = owner_signal
+        self.machine_sampler = machine_sampler
+        self.machine_due = 0.0
         self.signal_due = self.signal_batch = self.signal_outcome = None
         self.signal_poll_at = 0.0
         self.force_renew = False
@@ -220,7 +222,7 @@ class EffectsLoop:
         except Exception as error:
             # A hosted claim stays outstanding while its RPC runs; renewals and
             # schedule reads go on beside it with the same pacing.
-            if ((self.outstanding is None or action in ('renew','schedule','signal')) and getattr(error,'code',None)=='DATABASE_BUSY'
+            if ((self.outstanding is None or action in ('renew','schedule','signal','machine')) and getattr(error,'code',None)=='DATABASE_BUSY'
                     and getattr(error,'retryable',False) is True and self._cleanup_known(error)):
                 count = self.busy_counts[action]
                 self.gates[action] = self.clock.monotonic()+min(2**min(count,6),60)
@@ -607,6 +609,27 @@ class EffectsLoop:
                      0 if self.read_needed else float('inf'))
         return max(wanted,self.gates['schedule'],self.read_floor)
 
+    def _machine_at(self):
+        if self.machine_sampler is None or self.token is None or self.watch.stopped:
+            return float('inf')
+        return max(self.machine_due, self.gates['machine'])
+
+    def _machine_tick(self, now):
+        sample = self.machine_sampler()
+        revision = self.owner_signal.revisions.get(owner_signal.RECIPIENT) if self.owner_signal else None
+        result = self._preclaim('machine', lambda: self.store.record_machine_health(
+            self.guard, self.token, sample, revision))
+        if result is None:
+            return None
+        stopped = self._paused_or_lost(result)
+        if stopped:
+            return stopped
+        self._response(result, 'recorded')
+        self.machine_due = now + machine_health.SAMPLE_SECONDS
+        if result['alert']:
+            self.read_needed = True
+        return None
+
     def _signal_at(self, now, wall):
         if self.owner_signal is None or self.token is None or self.watch.stopped:
             return float('inf')
@@ -727,6 +750,10 @@ class EffectsLoop:
                     result = self._signal_tick(now, wall)
                     if result: return result
                     continue
+                if not renew and now >= self._machine_at():
+                    result = self._machine_tick(now)
+                    if result: return result
+                    continue
                 if (self.token is not None and not renew and self.due is not None and self.due <= wall
                         and self.outstanding is None and not self.watch.stopped
                         and now >= max(self.gates['claim'],self.short_at)):
@@ -734,6 +761,8 @@ class EffectsLoop:
                     if result: return result
                     continue
                 deadlines = [self._read_at(), self._signal_at(now, wall)]
+                if not renew:
+                    deadlines.append(self._machine_at())
                 if self.seats is not None and self.seats.deadline is not None:
                     deadlines.append(self.seats.deadline)
                 if self.seats is not None and self.seats.next_deadline() is not None:
@@ -832,7 +861,8 @@ def run_foreground(profile_path, runner_id, routes_path, *, resume_version=None,
             selected_executable=executable,resume_version=resume_version,resume_reason=resume_reason,emit=emit,
             hosted=hosted,host_log=host_log,operator_routes=routes_path,seat_template=seat_template,
             seat_directory=host_dir or str(profile.db_path.parent / 'hosted-runner'), owner_signal=signal,
-            live_revision=_live_revision(selected_executable))
+            live_revision=_live_revision(selected_executable),
+            machine_sampler=lambda: machine_health.sample(profile.db_path.parent))
         result = loop.run()
     except (Exception,KeyboardInterrupt) as error:
         # Startup messages are fixed and contain no route/profile or exception

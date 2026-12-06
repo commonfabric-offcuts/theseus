@@ -6,7 +6,7 @@ import re
 import sqlite3
 import uuid
 
-from . import delivery, owner_signal, queue_wake
+from . import delivery, machine_health, owner_signal, queue_wake
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
 from .database_contention import WriteHold
@@ -172,7 +172,7 @@ def _usage(value):
 
 
 class Runner:
-    def _effect(self, guard, action):
+    def _effect(self, guard, action, *, content_unchanged=False):
         from .store import _connect
         if (not isinstance(guard, RunnerGuard) or guard.binding != dict(self.binding, instance_id=self.instance_id, db_path=str(self.path))):
             raise RunnerError("INVALID_GUARD", "Use the actual held guard for this authority")
@@ -197,7 +197,7 @@ class Runner:
             result, changed = action(db, now)
             if changed:
                 # What is red may have changed with this act (health.py).
-                self._health_commit(db, now)
+                self._health_commit(db, now, content_unchanged=content_unchanged)
                 guard.verify()
                 commit_started = True
                 db.commit()
@@ -996,6 +996,17 @@ class Runner:
     def _owner_signal_actionable(self, db, topic, message, recipient=owner_signal.RECIPIENT):
         return (self._closed(db, topic["workspace_id"]) is None
                 and self._ask_waits(db, topic, message, recipient))
+
+    def record_machine_health(self, guard, runner_token, sample, sender_revision=None):
+        def action(db, now):
+            ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
+            if ownership != "running":
+                return {"status": ownership}, False
+            changed, alerts = machine_health.record(db, now, sample)
+            owner_signal.record_machine_alerts(db, alerts, now, db_path=self.path,
+                                               instance_id=self.instance_id, sender_revision=sender_revision)
+            return {"status": "recorded", "alert": bool(alerts)}, changed
+        return self._effect(guard, action, content_unchanged=True)
 
     def claim_owner_signal(self, guard, runner_token, sender_revision):
         revisions = (sender_revision if isinstance(sender_revision, dict)

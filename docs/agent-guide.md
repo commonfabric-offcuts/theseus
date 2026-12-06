@@ -174,6 +174,20 @@ for words you actually read and chose. Substitute that passage, not the placehol
 
 ## Asking versus telling
 
+For Dev build work, follow the owner's recorded queue order. An approved
+item's landing hold goes to Build Master and Triage while the lane advances
+to the next independent build. At 60 minutes from approval, Build Master
+records the cause and moves the stalled work off the build lane. A measured
+regression can ship with the owner's acceptance of its exact reading.
+Changes to release-check tools take the judged route while independent
+builds continue. Treat a candidate-only hosted difference as noise when
+replaying the same check on the exact candidate and predecessor clears it.
+
+To recover from a held candidate, Build Master preserves the verified held
+commit under a separate remote ref, confirms it, and restores the shared
+release branch to the verified Live commit with a lease on the held tip.
+See [Working with Tony](seats/working-with-tony.md).
+
 When you write to someone by name, say whether you are asking them something
 or telling them something:
 

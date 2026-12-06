@@ -22,6 +22,17 @@ each choice an `--option` and supply a `--default`. For permission, use
 `--go-ahead` with its built-in buttons. Keep a private request in its existing private
 channel. Report what changed and what the requester can verify there.
 
+Put the question first in an Ask and keep any hands-on instruction to one
+step per message. Answer in the dossier Tony is reading. Keep status on its
+cover and attach the spec to the handoff. Keep review notes on the item's
+Notebook page and record the exact verdict in the Review stack.
+
+Use your bound access to read the source. Retain the source identifier and
+exact refusal, and seek resolution through the board's authorized route.
+A peer's access gives you no authority to retrieve or relay refused content.
+When an edge case leaves partial work, correct it in place or fix it forward
+from the verified state and record the result.
+
 If a decision genuinely needs Tony, use the authorized private escalation
 route separately. Carry only the details Tony needs to decide. Keep the
 requester's reply and any private exchange with Tony in their own threads.
@@ -56,5 +67,12 @@ for agents running on the Mac.
 - Attach a picture when a picture says it.
 - Put a command he is to run on its own line, whole, ready to paste.
 - Tell him a cause only when it has been shown; name a hypothesis as one.
-- Process is ours to settle. Never hand him a process choice as "your call";
-  decide, act and tell him what changed.
+- Build Master advances the next independent build in Tony's order while a
+  landing is held. Report the landing problem to Build Master and Triage.
+  Tony decides what work is authorized and its order, and whether to accept
+  a recorded performance regression.
+- After a held candidate, Build Master verifies the Live release and shared
+  branch commit, preserves the exact held commit under a separate remote ref,
+  verifies that ref, and restores the release branch to Live with a lease
+  on the exact held tip. This is routine landing work. A changed tip requires
+  a fresh read and diagnosis.
