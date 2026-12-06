@@ -369,8 +369,10 @@ try {
       await readerWhat.locator('summary').click();
       await expectChoicesAboveChart(readerCover);
       await writeCover(stands, topic + '-reader-quote');
-      const readerBar = readerCover.locator('figure').first().locator('[data-release="191"]');
+      const readerBar = readerCover.locator('figure').first().locator('[data-release="191"][aria-description^="Live "]');
+      await readerBar.waitFor();
       await readerBar.focus();
+      assert.equal(await readerBar.evaluate(node => node === document.activeElement), true);
       await readerPage.keyboard.press('Enter');
       await readerPage.locator('#reader[open]').waitFor({ state: 'hidden' });
       const readerReply = readerPage.locator(`#reply-${root}-writing-body`);
