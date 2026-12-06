@@ -185,6 +185,16 @@ directory for inspection and use a fresh destination for the next attempt.
   run for the exact Dev control revision at the same time. Keep both runs
   with the candidate's evidence.
 
+## GitHub Checks
+
+- Keep draft and stacked PRs on scoped checks. Push drafts with `[skip ci]`
+  or the equivalent. Run full GitHub Checks only on a ready, unstacked PR
+  for a schema step or immediately before build-master freezes its exact head.
+- Run the schema test fixtures locally before starting the full run.
+- For a schema step, start Full Checks for the candidate and the comparison
+  run for the exact Dev control revision at the same time. Keep both runs
+  with the candidate's evidence.
+
 ## Schema changes
 
 Use the judged path. Rehearse the migration up and back down on a disposable

@@ -144,6 +144,15 @@ cell for one revision, then keep just the new value.
   that comparison, record it as hosted noise with both replay receipts and
   preserve the original hosted verdict.
 
+## GitHub Checks
+
+- Keep draft and stacked PRs on scoped checks. Push drafts with `[skip ci]`
+  or the equivalent. Run full GitHub Checks only on a ready, unstacked PR for
+  a schema step or immediately before freezing its exact head.
+- Run schema test fixtures locally first. For a schema candidate, start its
+  full run and the exact Dev control run together. See
+  [GitHub Checks in Landing on Dev](../landing-on-dev.md#github-checks).
+
 ## Keep the board light
 - Keep checks quick and meaningful. Add stronger checks only for a concrete,
   named risk. Don't repeat proofs of unchanged source.
