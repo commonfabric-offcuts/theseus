@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { seenRanges } from '../web/card-reading.mjs';
-import { ReadThrough } from '../web/read-through.mjs';
+import { ReadThrough, sightingArgs } from '../web/read-through.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 import { revisionOf } from '../web/message-edit-writing.mjs';
+import { SheetDossier, conversationReadThrough } from '../web/sheet-dossier.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const cut = (start, end) => { const a = app.indexOf(start), b = app.indexOf(end, a); assert.ok(a >= 0 && b > a); return app.slice(a, b); };
@@ -34,7 +35,7 @@ function fixture(count = 3) {
     $: () => list, entries: () => { walks++; return { *[Symbol.iterator]() { for (const entry of nodes) { visits++; yield entry; } } }; },
     messageEntries: entries, views: { messages: records, runOf: id => records.get(id)?.run ?? 'run',
       opened: seq => opened.push(seq), sighted: (...args) => sighted.push(args), windowRoots: new Set(), windowHints: new Map() },
-    newAbove: new Set(), paintNewAbove() {}, openedHere: id => opened.push(id), seenRanges, ReadThrough, revisionOf,
+    newAbove: new Set(), paintNewAbove() {}, openedHere: id => opened.push(id), seenRanges, ReadThrough, sightingArgs, revisionOf,
     crypto: { randomUUID: () => 'operation-' + ++operations }, api: { command: async envelope => {
       envelopes.push(envelope);
       const answer = await receipt;
@@ -44,7 +45,7 @@ function fixture(count = 3) {
       observe(entry) { this.targets.add(entry); } unobserve(entry) { this.targets.delete(entry); } disconnect() { this.targets.clear(); } },
     window: { addEventListener: (name, fn) => { events[name] = fn; } }, anchorWatch: null, live: null, unheard() {}, stackFeed: null, stopDays() {},
     windowEvictions: new Set(), coldArrivals: null, openedIds: new Set(), dropCardDocuments() {}, dropCardImages() {}, cardScroll: null,
-    cardIn: x => x, cardReplies: null, messageChanges: null, questionStates: null, visitNew: null,
+    cardIn: x => x, drawnRevision: face => face.revision, cardReplies: null, messageChanges: null, questionStates: null, visitNew: null,
     reader: null, messageEdit: null, forgetStackMessages() {}, anchorHold: null,
   };
   context.$ = id => id === 'main' ? main : list;
@@ -53,6 +54,7 @@ function fixture(count = 3) {
   function add(id, seq, extra = {}) {
     const item = { id, seq, topic_id: 't', author_id: 'outside', ...extra }; records.set(id, item);
     const entry = { dataset: { id, seq: String(seq) }, isConnected: true, top: 20, height: 100, hidden: false,
+      face: { revision: revisionOf(item) }, querySelector() { return this.face; },
       getBoundingClientRect() { geometry++; return this.hidden ? { top: 0, bottom: 0, height: 0 } : { top: this.top, bottom: this.top + this.height, height: this.height }; },
       remove() { this.isConnected = false; const index = nodes.indexOf(this); if (index >= 0) nodes.splice(index, 1); } };
     nodes.push(entry); actions.register(item, entry); return entry;
@@ -80,6 +82,19 @@ test('526 a Reader still showing earlier words does not report the newer loaded 
   await f.flush();
   assert.equal(f.envelopes.length, 0);
   f.context.registry.current.source.revision = 2;
+  f.actions.noteRead();
+  await f.flush();
+  assert.equal(f.envelopes.length, 1);
+  assert.equal(f.envelopes[0].args.seen_revisions.m1, 2);
+});
+
+test('526 a card awaiting repaint cannot report the newer revision', async () => {
+  const f = fixture(1), item = f.records.get('m1');
+  item.revision = 2;
+  f.half([f.nodes[0]]);
+  await f.flush();
+  assert.equal(f.envelopes.length, 0);
+  f.nodes[0].face.revision = 2;
   f.actions.noteRead();
   await f.flush();
   assert.equal(f.envelopes.length, 1);
@@ -242,4 +257,23 @@ test('1263 refused unrecorded report and an in-flight report preserve original o
   gate.resolve({ recorded: false, status: 'refused' }); await f.flush();
   f.receipt({ recorded: true, status: 'committed', result: { acknowledged: 0 } }); f.actions.noteRead(); await f.flush();
   assert.equal(f.envelopes.length, 2); assert.equal(f.context.readThrough.topics.get('t').confirmed.length, 1);
+});
+
+test('526 a visible Conversation sheet reply sends its displayed revision', async () => {
+  const commands = [];
+  const reading = conversationReadThrough({ command: async envelope => {
+    commands.push(envelope);
+    return { recorded: true, status: 'committed', result: { seen_revisions: envelope.args.seen_revisions } };
+  } }, { instance_id: 'fixture', authority: { authority_id: 'a', authority_epoch: 'e' } });
+  const box = (top, bottom) => ({ getBoundingClientRect: () => ({ top, bottom, height: bottom - top }) });
+  const sheet = { host: { hidden: false }, current: () => true, posted: { topicId: 'sheet-topic' },
+    window: { innerHeight: 800 }, document: { visibilityState: 'visible', hasFocus: () => true }, scroll: box(0, 250),
+    entries: new Map([
+      ['visible', { item: { id: 'visible', seq: 2, revision: 3 }, card: box(80, 180), mayRead: true }],
+      ['below', { item: { id: 'below', seq: 3, revision: 5 }, card: box(260, 360), mayRead: true }],
+    ]), seen: (topicId, item) => reading.seenMessage(topicId, item) };
+  SheetDossier.prototype.noteRead.call(sheet);
+  await new Promise(setImmediate);
+  assert.equal(commands.length, 1);
+  assert.deepEqual(commands[0].args, { from_seq: 2, seq: 2, seen_revisions: { visible: 3 } });
 });

@@ -37,10 +37,17 @@ function merge(ranges, [from, through, waiting = [], versions = null]) {
   return result.sort((a, b) => a[0] - b[0]);
 }
 const coverage = range => range[3] ? [...range[3].keys()].map(seq => [seq, seq]) : [range.slice(0, 2)];
+export const sightingArgs = (from, seq, versions) => ({
+  from_seq: from, seq,
+  seen_revisions: Object.fromEntries([...versions.values()].map(({ id, revision }) => [id, revision])),
+});
 export class ReadThrough {
   constructor({ send }) {
     this.send = send;
     this.topics = new Map();
+  }
+  seenMessage(topicId, { id, seq, revision }) {
+    return this.seen(topicId, seq, seq, [], new Map([[seq, { id, revision }]]));
   }
   seen(topicId, from, through, reopened = [], versions = null) {
     if (typeof topicId !== 'string' || !Number.isSafeInteger(from) || !Number.isSafeInteger(through) || from < 1 || from > through) return Promise.resolve(null);

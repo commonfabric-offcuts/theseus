@@ -320,8 +320,10 @@ reply, or a message between a stack and its new place, is never reported
 read. A browser sighting includes the exact revisions in that range. Core
 settles each matching delivery in the same transaction and reports the
 matched revisions. If an edit arrives first, the older sighting leaves the
-edited delivery unread. The CLI's explicit read-through can still settle a
-range selected by its operator.
+edited delivery unread. An already-open older browser can settle first
+revisions with its legacy range but must reload to report edited words.
+The CLI's explicit read-through and the rail's Mark read act can still
+settle the whole selected range.
 
 ## Images in a card (474)
 

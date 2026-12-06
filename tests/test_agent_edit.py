@@ -73,6 +73,11 @@ class AcceptanceCase(AgentEditCase):
         self.assertEqual(old["acknowledged"], 1)
         self.assertEqual(self.state("owner", message), "pending")
         self.assertEqual(self.state("owner", nearby), "acknowledged")
+        legacy = self.committed(self.command("topic.read_through", {
+            "from_seq": first, "seq": last,
+        }, target={"topic_id": "t1"}))
+        self.assertEqual(legacy["acknowledged"], 0)
+        self.assertEqual(self.state("owner", message), "pending")
         current = report({message: 2})
         self.assertEqual(current["seen_revisions"], {message: 2})
         self.assertEqual(current["acknowledged"], 1)

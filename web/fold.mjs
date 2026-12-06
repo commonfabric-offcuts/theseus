@@ -6,6 +6,7 @@
 import { paintAuthor } from './marks.mjs';
 import { linkWords } from './links.mjs';
 import { paintRemoval } from './message-removal.mjs';
+import { revisionOf } from './message-edit-writing.mjs';
 
 // A message that names no addressees is for everyone in the topic. Only a
 // person (kind 'human') has messages between others, as Core settles them only
@@ -57,11 +58,14 @@ export function show(fold, open) {
 // The card a list entry shows: a fold's card, or the entry itself.
 export const cardIn = entry => folds.get(entry)?.card ?? entry;
 
+export const foldedWordsRevision = entry => folds.get(entry)?.wordsRevision;
+
 // A fold's line says the message's latest words once it is edited (docs/message-edit.md).
 export function paintFoldWords(entry, item) {
   const fold = folds.get(entry);
   if (fold) {
     linkWords(fold.words, foldWords(item), { partial: cutShort(item) });
+    fold.wordsRevision = revisionOf(item);
     fold.words.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
     paintRemoval(fold.line, item, fold.line.ownerDocument);
   }

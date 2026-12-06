@@ -28,8 +28,10 @@ try {
     assert.equal(sent.status, 'committed', JSON.stringify(sent));
     const id = sent.result.message_id;
     const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme, reducedMotion: 'reduce' });
-    let releaseReport;
+    let releaseReport, releaseEditedReport;
+    const staleReadCase = label === '390-light' && process.argv.includes('--stale-read');
     const held = new Promise(resolve => { releaseReport = resolve; });
+    const editedHeld = new Promise(resolve => { releaseEditedReport = resolve; });
     const reports = [];
     try {
       if (colorScheme === 'light') await context.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
@@ -40,7 +42,8 @@ try {
         try { command = request.postDataJSON(); } catch {}
         if (command?.kind === 'topic.read_through' && command.target.topic_id === topic) {
           reports.push(command);
-          await held;
+          if (staleReadCase && command.args.seen_revisions?.[id] === 2) await editedHeld;
+          else await held;
         }
         await route.continue();
       });
@@ -48,6 +51,9 @@ try {
       const pageErrors = [];
       page.on('pageerror', error => pageErrors.push(error.message));
       page.setDefaultTimeout(12_000);
+      const sighting = staleReadCase ? page.waitForRequest(request =>
+        request.url() === origin + '/api/command' &&
+        request.postDataJSON()?.args?.seen_revisions?.[id] === 1) : null;
       await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
       const dossier = page.locator(`#messages .reply-stack[data-stack="${id}"]`);
@@ -60,13 +66,42 @@ try {
       await page.screenshot({ path: join(output, label + '-count.png') });
       await card.scrollIntoViewIfNeeded();
       await page.waitForFunction(() => document.hasFocus() && document.visibilityState === 'visible');
-      releaseReport();
+      if (sighting) {
+        const old = await sighting, report = old.postDataJSON();
+        // A second reader settles the first revision before the author edits.
+        const headers = await old.allHeaders();
+        const read = await context.request.post(origin + '/api/command', { headers,
+          data: { ...report, operation_id: topic + '-other-tab', args: { seq: sent.result.seq } } });
+        const otherTab = await read.json();
+        assert.equal(otherTab.status, 'committed', JSON.stringify(otherTab));
+        assert.equal(otherTab.result.acknowledged, 1);
+        const edit = await control({ method: 'agent_edit', operation_id: topic + '-edit',
+          sender: agent, message_id: id, body: 'The next connection is at 3 PM.' });
+        assert.equal(edit.status, 'committed', JSON.stringify(edit));
+        assert.equal(edit.result.unread_again, 1);
+        const response = page.waitForResponse(response =>
+          response.url() === origin + '/api/command' &&
+          response.request().postDataJSON()?.operation_id === report.operation_id);
+        releaseReport();
+        const answer = await (await response).json();
+        assert.deepEqual(answer.result.seen_revisions, {});
+        assert.equal(answer.result.acknowledged, 0);
+        const item = await control({ method: 'agent_view', actor, name: 'topic_messages',
+          args: { topic_id: topic, message_ids: [id] } });
+        assert.equal(item.items[0].unread, true, 'the edit is still pending in Core');
+        releaseEditedReport();
+      } else releaseReport();
       await badge.waitFor({ state: 'detached' });
+      if (sighting) {
+        assert.ok(reports.some(report => report.args.seen_revisions?.[id] === 2), 'painted revision reported without another gesture');
+        console.log(label + ': stale in-flight sighting left the edited delivery pending until the new words painted');
+      }
       assert.equal(await card.getAttribute('data-read'), null, 'seeing it keeps the visit look');
       assert.ok(reports.length, 'the existing on-screen report ran');
       assert.deepEqual(pageErrors, []);
       console.log(label + ': one count, confirmed on-screen read clears it, card appearance retained');
     } finally {
+      releaseEditedReport();
       releaseReport();
       await context.close();
     }

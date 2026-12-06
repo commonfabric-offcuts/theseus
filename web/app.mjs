@@ -73,7 +73,7 @@ import { OpeningView, UnfinishedOpenings } from './opening-view.mjs';
 import { openOpeningStore } from './opening-store.mjs';
 import { OutcomeCreation } from './creation.mjs';
 import { CreateOutcomeView, showUnfinished } from './creation-view.mjs';
-import { ReadThrough } from './read-through.mjs';
+import { ReadThrough, sightingArgs } from './read-through.mjs';
 import { Live, liveOffered, refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { railReadOrder } from './rail-read-order.mjs';
 import { Attention } from './attention.mjs';
@@ -91,7 +91,7 @@ import { HeadlessSeatControl } from './headless-seat.mjs';
 import { Marks, paintMarkButton, paintAuthor, marksWords, carriesOf, paintNoteCorner } from './marks.mjs';
 import { replyLine, paintReplyLine } from './replies.mjs';
 import { placeNewLine } from './unanswered.mjs';
-import { betweenOthers, foldCard, cardIn, paintFold, paintFoldWords, paintOwnNoteFold, opened } from './fold.mjs';
+import { betweenOthers, foldCard, cardIn, foldedWordsRevision, paintFold, paintFoldWords, paintOwnNoteFold, opened } from './fold.mjs';
 import { MessageEditWriting, messageEditStore, mayEdit, revisionOf, wasEdited } from './message-edit-writing.mjs';
 import { MessageEdit } from './message-edit.mjs';
 import { ownWithdrawnQuestion, withdrawalItem, paintWithdrawal, Withdrawals, learnWithdrawal } from './question-withdrawal.mjs';
@@ -158,7 +158,7 @@ import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { configureCoverActions, copyOfCover } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
-import { formatWords, redrawMessageWords } from './message-format.mjs';
+import { drawnRevision, formatWords, redrawMessageWords } from './message-format.mjs';
 import { TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
@@ -953,6 +953,10 @@ function noteRead() {
     if (!entry.isConnected || messageEntries.get(id) !== entry) { forgetReadEntry(entry); continue; }
     if (item?.topic_id !== topic.id || item.seq !== seq || entry.dataset.stackContext === 'true') continue;
     if ((halfShown.has(seq) || atMiddle.has(seq)) && onScreen(entry)) {
+      const card = cardIn(entry);
+      const revision = card !== entry && card.hidden ? foldedWordsRevision(entry)
+        : drawnRevision(card.querySelector(':scope > .message-preview'));
+      if (revision !== revisionOf(item)) continue;
       shown.add(seq);
       if (item.author_id !== bootstrap.actor) arrivals.add(id);
     }
@@ -2027,7 +2031,8 @@ function paintViews(kind, reactionId = null) {
   // A message edited, here or elsewhere: its card and the lines that read its words (docs/message-edit.md).
   if (kind === 'edited') {
     const revised = views.takeRevised(), edits = views.takeEdits();
-    keepListAnchor(() => repaintEdited(revised, edits), null, { revised, incoming: true }); return;
+    keepListAnchor(() => repaintEdited(revised, edits), null, { revised, incoming: true });
+    noteRead(); return;
   }
   // The person's own note or saved reply on a message, saved, emptied or sent here or elsewhere: its card's marks (item 127).
   if (kind === 'yours') { keepListAnchor(() => repaintYours(views.takeYours())); return; }
@@ -2822,12 +2827,13 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
   // never the dossier head that the click's capture listener focused.
   if (!afterCard?.isConnected || (document.activeElement !== card && document.activeElement !== afterCard)) return;
   card = select();
-  if (!card || !onScreen(card)) return;
+  if (!card || !onScreen(card) || drawnRevision(card.querySelector(':scope > .message-preview')) !== revision) return;
   const key = JSON.stringify([topicId, item.id, revision, authority]);
   let envelope = dossierNewReads.get(key);
   if (!envelope) {
     envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'topic.read_through',
-      target: { topic_id: topicId }, expected: { authority }, args: { from_seq: item.seq, seq: item.seq } };
+      target: { topic_id: topicId }, expected: { authority },
+      args: { from_seq: item.seq, seq: item.seq, seen_revisions: { [item.id]: revision } } };
     dossierNewReads.set(key, envelope);
   }
   const receipt = await api.command(envelope);
@@ -2837,6 +2843,7 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
   if (receipt?.recorded !== true || receipt.operation_id !== envelope.operation_id || receipt.status !== 'committed' ||
       receipt.result?.topic_id !== topicId || receipt.result.from_seq !== item.seq || receipt.result.seq !== item.seq)
     throw Error('Reading this message was not confirmed. Press New to try again.');
+  if (receipt.result.seen_revisions?.[item.id] !== revision) return;
   if (!same()) return;
   if (act) {
     const { envelope: clearing } = marks.envelope(act.messageId, false, act.revision);
@@ -4398,7 +4405,10 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     if (!item || !entry) continue;
     const card = cardIn(entry);
     const applyAfterPress = (release = false) => {
-      if (!retired) keepListAnchor(() => repaintEdited([id], edits, release), null, { revised: [id], incoming: true });
+      if (!retired) {
+        keepListAnchor(() => repaintEdited([id], edits, release), null, { revised: [id], incoming: true });
+        noteRead();
+      }
     };
     if (deferReleaseCard(card, item, () => applyAfterPress(true), {
       force: releaseUpdate,
@@ -4428,6 +4438,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
       cardScroll.forget(id);
       run(async () => {
         await cardScroll.showFull(card, item, () => reader.card === card && revisionOf(views.messages.get(id)) === revisionOf(item));
+        noteRead();
       });
     } else cardScroll?.forget(id, card);
     // An agent's edit of words the person had read makes the message new to them again (item 614): Core says so
@@ -5926,7 +5937,7 @@ async function initialize() {
       open: (...args) => openPencilResult(topic.workspace_id, ...args),
     },
     conversation: { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topic.id, title: () => here.title,
-      live: () => live, replyRegistry: () => registry, seen: (topicId, seq) => readThrough?.seen(topicId, seq, seq), actorName: displayActor, displayRules,
+      live: () => live, replyRegistry: () => registry, seen: (topicId, item) => readThrough?.seenMessage(topicId, item), actorName: displayActor, displayRules,
       ownsDraft: (p, editor) => registry?.ownsInlineDraft(p, editor),
       keepDraft: (p, editor) => registry?.keepInlineDraft(p, editor) },
     images: topicImages, imageBytes,
@@ -5955,7 +5966,7 @@ async function initialize() {
     cancelOpen: () => registry.cancelOpen(),
     noticeSurface: placeUpdateStatus,
     messageChanges: () => messageChanges, toggleMessageChanges,
-    sourceRedrawn: paintReaderThumb$,
+    sourceRedrawn: () => { paintReaderThumb$(); noteRead(); },
     cardSelection: card => menu?.passages.chosen(messageEntries.get(card.dataset.id)) ?? null,
     actorName: displayActor,
     observeActorHistory: source => rememberActorHistory(historicalActors, source),
@@ -6284,8 +6295,7 @@ async function initialize() {
     const { authority_id, authority_epoch } = bootstrap.authority;
     return api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'topic.read_through',
       target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } },
-      args: { from_seq: from, seq, seen_revisions: Object.fromEntries(
-        [...versions.values()].map(({ id, revision }) => [id, revision])) } }).then(receipt => {
+      args: sightingArgs(from, seq, versions) }).then(receipt => {
       if (receipt?.result?.acknowledged > 0) refreshOpeningUnread(receipt);
       return receipt;
     });
