@@ -456,6 +456,13 @@ estimate stays saved. Version 5 carries over first estimates from
 version 4. A refresh with the same forecast stays on the same cover
 revision.
 
+The day chart names the recipients of a pending pipeline Ask. A held item in
+Now appears above Up next without changing the Next count or forecast pace.
+The cover keeps the Ask reference alongside that chart revision. Only the
+named recipient with current read access gets a link to the Ask. The forecast
+uses the same open Ask records as Waiting on you, so a topic already counted
+there gains no extra count from appearing on the chart.
+
 New chart covers keep one plain release passage per history row after the
 `Release passages` line in the same fence. The chart and its passages come
 from the same snapshot and are trimmed together to fit the cover. Both plots

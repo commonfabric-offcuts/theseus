@@ -83,10 +83,41 @@ def go_ahead_flag(args):
     return value
 
 
+def reaction_row(db, actor, message_id, kind):
+    return db.execute("SELECT value,revision,at_ms FROM message_reactions WHERE actor_id=? AND message_id=? AND kind=?",
+                      (actor, message_id, kind)).fetchone()
+
+def answered_since(db, topic, actor, message):
+    """Read exact reply evidence and preserve the answer effect of older writing."""
+    from .questions import exact_reply_start
+    start = exact_reply_start(db)
+    decision = False
+    if message["go_ahead"]:
+        active = db.execute("SELECT kind FROM actors WHERE id=? AND enabled=1", (actor,)).fetchone()
+        if active is None:
+            raise Refusal("INVALID_ACTOR", "No active actor binding for this instance")
+        decision = active["kind"] == "human"
+    if decision:
+        answer = reaction_row(db, actor, message["id"], "answer")
+        if answer is not None and answer["value"] is not None:
+            return True
+    if db.execute("SELECT 1 FROM messages m INDEXED BY message_reply_links WHERE reply_to=? AND author_id=? "
+                  "AND seq<? AND (private_to IS NULL OR private_to=?) "
+                  "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
+                  "AND (m.seq<? OR NOT EXISTS (SELECT 1 FROM conversation_takes k WHERE k.item_id=m.reply_to "
+                  "AND k.kind='answer' AND k.ref=m.id AND k.part=1)) LIMIT 1",
+                  (message["id"], actor, start if decision else 9223372036854775807, message["author_id"], start)).fetchone():
+        return True
+    if is_conversation(topic) or message["seq"] >= start:
+        return False
+    linked = db.execute("SELECT 1 FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (message["id"], actor)).fetchone()
+    return not linked and db.execute(
+        "SELECT 1 FROM messages m INDEXED BY public_actor_writing WHERE topic_id=? AND seq>? AND seq<? AND author_id=? AND private_to IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) LIMIT 1",
+        (topic["id"], message["seq"], start, actor)).fetchone() is not None
+
 class Reactions:
-    def _reaction_row(self, db, actor, message_id, kind):
-        return db.execute("SELECT value,revision,at_ms FROM message_reactions WHERE actor_id=? AND message_id=? AND kind=?",
-                          (actor, message_id, kind)).fetchone()
+    _reaction_row = staticmethod(reaction_row)
 
     def _reacted_message(self, db, actor, target, *, with_revision=False):
         if set(target) != {"message_id"}:
@@ -249,29 +280,7 @@ class Reactions:
             affected.append({"kind": "topic", "id": topic["id"], "version": version})
         return ("yes" if answered else "up") if thumbed else None, affected
 
-    def _answered_since(self, db, topic, actor, message):
-        """Read exact reply evidence and preserve the answer effect of older writing."""
-        from .questions import exact_reply_start
-        start = exact_reply_start(db)
-        decision = message["go_ahead"] and self._actor(db, actor)["kind"] == "human"
-        if decision:
-            answer = self._reaction_row(db, actor, message["id"], "answer")
-            if answer is not None and answer["value"] is not None:
-                return True
-        if db.execute("SELECT 1 FROM messages m INDEXED BY message_reply_links WHERE reply_to=? AND author_id=? "
-                      "AND seq<? AND (private_to IS NULL OR private_to=?) "
-                      "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
-                      "AND (m.seq<? OR NOT EXISTS (SELECT 1 FROM conversation_takes k WHERE k.item_id=m.reply_to "
-                      "AND k.kind='answer' AND k.ref=m.id AND k.part=1)) LIMIT 1",
-                      (message["id"], actor, start if decision else 9223372036854775807, message["author_id"], start)).fetchone():
-            return True
-        if is_conversation(topic) or message["seq"] >= start:
-            return False
-        linked = db.execute("SELECT 1 FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (message["id"], actor)).fetchone()
-        return not linked and db.execute(
-            "SELECT 1 FROM messages m INDEXED BY public_actor_writing WHERE topic_id=? AND seq>? AND seq<? AND author_id=? AND private_to IS NULL "
-            "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) LIMIT 1",
-            (topic["id"], message["seq"], start, actor)).fetchone() is not None
+    _answered_since = staticmethod(answered_since)
 
     def _thumb_ask_topic(self, db, actor, message):
         """The topic whose wait a thumb by actor on message would answer, or None: the message is a plain

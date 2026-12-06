@@ -290,7 +290,7 @@ VIEWS = {
     "health_light": set(),
     "releases": {"cursor", "limit", "order", "before_deployed_ms"},
     "conversation": {"workspace_id"},
-    "pipeline": {"workspace_id", "section", "cursor", "limit", "shipment_ranges"},
+    "pipeline": {"workspace_id", "section", "cursor", "limit", "shipment_ranges", "waiting_now_limit"},
     "pipeline_events": {"workspace_id", "window", "cursor", "limit", "include_writing", "include_commands", "include_tool_usage", "include_lanes", "lane_after"},
     "pipeline_item": {"workspace_id", "number"},
     "pipeline_row": {"workspace_id"},

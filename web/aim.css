@@ -981,6 +981,7 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .release-day-next {
   margin:.65rem 0 0;padding:.3rem 0 0;border-top:1px solid var(--day-line);list-style:none;
 }
+.release-day-list-heading{margin:.5rem 0 0;font-size:.8rem}
 .release-day-row {display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,max-content);align-items:baseline;gap:.3rem .55rem;padding:.2rem 0;font-size:.8rem}
 .release-day-number {font:700 .8rem var(--mono,monospace)}
 .release-day-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

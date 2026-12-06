@@ -349,6 +349,7 @@ try {
       const timeZoneText = await page.evaluate(() => new Intl.DateTimeFormat('en-US',
         { timeZone: 'America/Chicago', timeZoneName: 'short' }).formatToParts(1800000000000)
         .find(part => part.type === 'timeZoneName').value);
+      await page.screenshot({ path: join(output, label + '-forecast-quote.png') });
       await sendQuote(forecastPassage, 'The saved day forecast stays quotable.', {
         coverWords: day, coverRevision: dayRevision, context: `Times shown in ${timeZoneText}.\n\n`,
       });
@@ -367,6 +368,14 @@ try {
       const readerWhat = readerCover.locator('.cover-structured-section');
       await readerWhat.locator('summary').click();
       await expectChoicesAboveChart(readerCover);
+      await writeCover(stands, topic + '-reader-quote');
+      const readerBar = readerCover.locator('figure').first().locator('[data-release="191"]');
+      await readerBar.focus();
+      await readerPage.keyboard.press('Enter');
+      await readerPage.locator('#reader[open]').waitFor({ state: 'hidden' });
+      const readerReply = readerPage.locator(`#reply-${root}-writing-body`);
+      await readerReply.waitFor();
+      assert.ok((await readerReply.inputValue()).startsWith('> ' + passage + '\n\nLive '));
       assert.equal(reads.includes('releases'), false);
       assert.deepEqual(faults, []);
       report.cases.push({ width, colorScheme, timeZone, localTime: localTime.local, pageScroll, quoteReplies });

@@ -19,13 +19,13 @@ a named reply counts because it is the owner's own reply to that message. Until 
 
 import json
 
-from .contract import Refusal, _identifier
+from .contract import READABLE, Refusal, _identifier
 from .message_edit import revision
 from .whispers import VISIBLE
 
 # What an empty cover stands at: the act's value before anyone wrote one, and after every field is cleared.
 EMPTY_COVER = {"stands": None, "waiting": [], "payload": None}
-FIELDS = ("stands", "waiting", "payload", "sections", "nature")
+FIELDS = ("stands", "waiting", "payload", "sections", "nature", "chart_asks")
 COVER_SECTIONS = ("why", "what", "how", "when", "who", "where", "settled", "log")
 COVER_KIND_GUIDANCE = {
     "Question": "Find an answer or gather facts.",
@@ -141,6 +141,22 @@ def written(args):
         fields["nature"] = cover_nature(args["nature"])
     if "stands" in args:
         fields["stands"] = _line(args["stands"], "Where it stands", STANDS_CHARS, required=False, keep_lines=True)
+    if "chart_asks" in args:
+        if not fields.get("stands"):
+            raise Refusal("INVALID_ARGUMENT", "Chart Ask references accompany a chart cover")
+        refs = args["chart_asks"]
+        if not isinstance(refs, list) or len(refs) > STANDS_CHARS // 40:
+            raise Refusal("INVALID_ARGUMENT", "Too many chart Ask references")
+        asks = {}
+        for ref in refs:
+            if (not isinstance(ref, dict) or set(ref) != {"number", "actor_id", "message_id"}
+                    or type(ref["number"]) is not int or not 0 < ref["number"] < 2**53):
+                raise Refusal("INVALID_ARGUMENT", "A chart Ask names an item, recipient and message")
+            key = (ref["number"], _identifier(ref["actor_id"], "actor_id"))
+            asks[key] = dict(ref, message_id=_identifier(ref["message_id"], "message_id"))
+        fields["chart_asks"] = [asks[key] for key in sorted(asks)]
+        if len(json.dumps(fields["chart_asks"])) > STANDS_CHARS:
+            raise Refusal("INVALID_ARGUMENT", "Too many chart Ask references")
     if "waiting" in args:
         fields["waiting"] = _waiting(args["waiting"])
     if "payload" in args:
@@ -177,6 +193,8 @@ def stored_value(raw):
 def changed_cover_fields(before, after):
     """Names of fields that differ after normalization, including individual sections."""
     changed = [key for key in ("stands", "waiting", "payload") if before.get(key, EMPTY_COVER[key]) != after.get(key, EMPTY_COVER[key])]
+    if "stands" not in changed and before.get("chart_asks") != after.get("chart_asks"):
+        changed.append("stands")
     old_birth, new_birth = before.get("birth", {}), after.get("birth", {})
     changed.extend(key for key in ("nature", "done_when") if old_birth.get(key) != new_birth.get(key))
     old_sections, new_sections = before.get("sections", {}), after.get("sections", {})
@@ -276,6 +294,24 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
             wait["answer_revision"] = answer[0] if answer else 0
     cover = {"stands": value["stands"], "waiting": waiting,
              "payload": dict(payload) if payload is not None else None, "by": by, "at_ms": at_ms, "owner": owner}
+    chart_asks, release_by_workspace = [], {}
+    for ref in () if archived else value.get("chart_asks", ()):
+        if ref["actor_id"] != actor:
+            continue
+        from .blocking import ASK_COLUMNS, ask_waits
+        from .pipeline import chart_ask_matches_item
+        source = db.execute(
+            "SELECT " + ASK_COLUMNS + ",t.kind AS topic_kind,t.workspace_id "
+            "FROM messages m JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
+            "WHERE m.id=:id AND m.intent='ask' AND m.private_to IS NULL AND t.archived=0 AND " + VISIBLE + " AND " + READABLE,
+            {"id": ref["message_id"], "actor": actor}).fetchone()
+        if source:
+            topic = {"id": source["topic_id"], "kind": source["topic_kind"], "workspace_id": source["workspace_id"]}
+            if (ask_waits(db, topic, source, actor)
+                    and chart_ask_matches_item(db, source["workspace_id"], source["id"], ref["number"], release_by_workspace)):
+                chart_asks.append({"number": ref["number"], "topic_id": source["topic_id"], "message_id": ref["message_id"]})
+    if chart_asks:
+        cover["chart_asks"] = chart_asks
     if payload is not None:
         cover["owner_name"] = owner_name or owner
         done = payload.get("done")
