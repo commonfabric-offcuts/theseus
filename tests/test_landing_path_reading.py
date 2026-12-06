@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -51,6 +52,33 @@ class LandingPathReadingCase(unittest.TestCase):
             altered = git("commit-tree", second + "^{tree}", "-p", first, "-p", second, "-m", "Omit first")
             with self.assertRaisesRegex(release_group.Refused, "changes the tree"):
                 release_group.verify_carry(repo, altered, base, sources)
+
+    def test_group_landing_rechecks_the_current_choice_and_exact_comparison_bytes(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            sources = [{"piece_id": "first"}, {"piece_id": "second"}]
+            spec = {"items": [4, 7], "source_piece_ids": ["first", "second"], "base": BASE,
+                    "source": CANDIDATE, "tree": "c" * 40, "wt": root}
+            comparison = {"status": "passed", "base_commit": BASE, "candidate_commit": CANDIDATE,
+                          "tree": spec["tree"], "sources": sources}
+            evidence = tool._json_bytes(comparison)
+            digest = hashlib.sha256(evidence).hexdigest()
+            path = folder / f"GROUP-COMPARISON-{digest}.json"
+            path.write_bytes(evidence)
+            offer = {"status": "ready", "plan_revision": 9, "message_id": "m-offer", "items": spec["items"],
+                     "source_piece_ids": spec["source_piece_ids"], "base": BASE, "head": CANDIDATE}
+            selected = {"option": "group", "status": "ready",
+                        "group": {"comparison_sha256": digest, "sources": sources}}
+            options = {"revision": 9, "selected": selected, "selected_offer": offer}
+            with patch.object(release_group, "verify_carry", return_value=spec["tree"]) as verify:
+                self.assertEqual(release_group.checked_group(folder, spec, options, require_message=True),
+                                 (dict(offer, comparison_sha256=digest), comparison))
+                verify.assert_called_once_with(folder, CANDIDATE, BASE, sources)
+            with self.assertRaisesRegex(release_group.Refused, "no longer offers"):
+                release_group.checked_group(folder, spec, dict(options, revision=10), require_message=True)
+            path.write_bytes(evidence + b" ")
+            with self.assertRaisesRegex(release_group.Refused, "differs from"):
+                release_group.checked_group(folder, spec, options, require_message=True)
 
     def test_a_refused_preflight_never_records_an_ordinary_path(self):
         args = tool.reading({"status": "refused", "count": "ordinary", "live_commit": BASE,

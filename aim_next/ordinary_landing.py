@@ -177,7 +177,8 @@ def group_offer(store, db, workspace, record, sources, cache):
     choice = record["selected"]
     group = record["group"]
     if (not choice or choice["option"] != "group" or choice["group"] != group
-            or group_status(group, sources, landing_live_base(db, cache), _now_ms()) != "ready"):
+            or group_status(group, sources, landing_live_base(db, cache), _now_ms()) != "ready"
+            or store._held(db, workspace["id"], "release", store._next_release(db))):
         return None
     recipient = _build_actor(db, workspace)
     if not recipient:
@@ -230,11 +231,11 @@ def combined_group_offer(store, db, workspace, release, members, transfer, cache
     if record["revision"] != transfer["plan_revision"]:
         return None
     sources = read_group_sources(store, db, workspace, transfer["sources"], cache, transferred=True)
+    if store._held(db, workspace["id"], "release", store._next_release(db)):
+        return {"status": "held", "reason": "a holding Ask"}
     offer = group_offer(store, db, workspace, record, sources, cache)
     if not offer or offer["key"] != transfer["key"] or offer["message_id"] != transfer["message_id"]:
         return None
-    if store._held(db, workspace["id"], "release", store._next_release(db)):
-        return {"status": "held", "reason": "a holding Ask"}
     return dict(offer, merge_commit=transfer["merge_commit"])
 
 

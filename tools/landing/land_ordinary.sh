@@ -1,5 +1,5 @@
 #!/bin/bash
-# land_ordinary.sh ITEM CARRY_WORKTREE
+# land_ordinary.sh ITEM CARRY_WORKTREE [GROUP_FOLDER]
 # The one way an ordinary piece lands, fail closed at every step, each step's real exit enforced by `step` (kit.sh),
 # each attempt's command/exit/output kept read-only under <folder>/attempts/<stamp>/ with phases.txt naming every
 # phase's exit or that it was not reached:
@@ -12,7 +12,7 @@
 # a publication that fails is finished by running publish.sh alone, with no test or deploy run again.
 set -u
 . "$(dirname "$0")/kit.sh"
-ITEM="$1"; W="$2"; LIVE=$(cfg live) || exit 2; POSTS=$(cfg posts) || exit 2; F="$(cfg work)/$ITEM-land"
+ITEM="$1"; W="$2"; LIVE=$(cfg live) || exit 2; POSTS=$(cfg posts) || exit 2; F="${3:-$(cfg work)/$ITEM-land}"
 # The deploy this landing makes replaces the live checkout's files under it, so the kit runs from the seat's clone.
 case "$K/" in "$LIVE"/*) echo "STOP: run the kit from your clone, not from the live checkout $LIVE"; exit 2;; esac
 [ -d "$F" ] || { echo "STOP: no landing folder $F"; exit 2; }

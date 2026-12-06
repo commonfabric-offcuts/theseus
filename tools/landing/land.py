@@ -26,8 +26,13 @@ WT = Path(SPEC['wt']); BASE = SPEC['base']; SOURCE = SPEC['source']; TREE = SPEC
 ITEMS = SPEC['items']; PIECE = SPEC['piece']; TOPIC = SPEC['topic']; RELEASE = SPEC['release']; REVIEW = SPEC['review']
 TITLE = SPEC['title']; FILES = SPEC['files']; KIND = SPEC.get('kind', 'ordinary'); JUDGMENT = SPEC.get('judgment')
 PREFLIGHT = '--preflight' in sys.argv
-PAIRED_ORDINARY = KIND == 'ordinary' and len(ITEMS) == 2
+GROUP_ORDINARY = 'source_piece_ids' in SPEC
+if GROUP_ORDINARY:
+    from landing_path_reading import Recorder
+    from release_group import checked_group, current_options, group_folder
+PAIRED_ORDINARY = KIND == 'ordinary' and len(ITEMS) == 2 and not GROUP_ORDINARY
 pair_offer_message = None
+group_offer = None
 
 def now(): return datetime.datetime.now().astimezone().isoformat()
 def save(name, data): (OUT/name).write_text(json.dumps(data, indent=2)+'\n')
@@ -55,10 +60,17 @@ def require_offer(observed):
     if refusal:
         raise RuntimeError(refusal)
 
+def read_group_offer():
+    return checked_group(OUT, SPEC, current_options(Recorder(SETTINGS)), require_message=True)
+
 def before_merge(attempt):
-    global pair_offer_message
+    global pair_offer_message, group_offer
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
     observed = item(receipt)
+    if GROUP_ORDINARY:
+        group_offer, comparison = read_group_offer()
+        save('GROUP-PREMERGE.json', {'offer': group_offer, 'comparison': comparison})
+        return group_offer, comparison
     require_offer(observed)
     carry_read = None
     if not REUSE_COMBINE and not (observed.get('piece') or {}).get('freeze') and 'carry_read' in SPEC:
@@ -86,8 +98,12 @@ try:
     assert git('rev-parse','HEAD') == SOURCE and git('rev-parse','HEAD^{tree}') == TREE
     assert not git('status','--porcelain')
     # The review was written of one head; the landing merges exactly that head, or live merged into it.
-    _refusal = decisions.carry_refusal(SPEC, git('rev-parse', SOURCE+'^@').split())
-    assert _refusal is None, _refusal
+    if GROUP_ORDINARY:
+        assert OUT == group_folder(LANDDIR, SPEC) and PIECE == SPEC['source_piece_ids'][0]
+        read_group_offer()
+    else:
+        _refusal = decisions.carry_refusal(SPEC, git('rev-parse', SOURCE+'^@').split())
+        assert _refusal is None, _refusal
     # The node comparison reads execution_changes only after the whole suite; a malformed entry refuses here instead.
     _refusal = execution_compare.entries_problem(SPEC.get('execution_changes') or [])
     assert _refusal is None, _refusal
@@ -142,7 +158,8 @@ try:
     ship=importlib.util.module_from_spec(spec);spec.loader.exec_module(ship)
     current=item('ITEM-PRELAND.json');assert (current.get('piece') or {}).get('id')==PIECE, current.get('piece')
     # The combine names the piece's own build topic; a SPEC naming any other topic is refused here, not after the deploy.
-    assert ((current.get('piece') or {}).get('topic') or {}).get('id')==TOPIC, ('SPEC topic is not the piece\'s build topic', TOPIC, ((current.get('piece') or {}).get('topic') or {}).get('id'))
+    if not GROUP_ORDINARY:
+        assert ((current.get('piece') or {}).get('topic') or {}).get('id')==TOPIC, ('SPEC topic is not the piece\'s build topic', TOPIC, ((current.get('piece') or {}).get('topic') or {}).get('id'))
     # A release piece fable has already combined is reused as it stands: its number, members, source commit and stage are
     # checked here, before any effect, and no ENTER-WAIT or second combine is attempted on it.
     release_piece_record=current.get('piece') or {}
@@ -155,7 +172,7 @@ try:
         assert sorted(int(i) for i in (release_piece_record.get('items') or []))==sorted(ITEMS), ('release piece items', release_piece_record.get('items'), ITEMS)
         # A release piece already moved to Checks by a deploy that did not land is reused there, not entered again.
         assert current['stage']['stage_id'] in ('combine','checks'), ('release piece stage', current['stage']['stage_id'])
-    if '--require-offer' in sys.argv or KIND == 'ordinary' and REUSE_COMBINE:
+    if not GROUP_ORDINARY and ('--require-offer' in sys.argv or KIND == 'ordinary' and REUSE_COMBINE):
         require_offer(current)
     # Even a keep preflight can lead to a runner stop. Visibility may normalize a resumed
     # supervisor, and the installed deploy tool can choose restart on a fresh policy read.
@@ -173,7 +190,7 @@ try:
     (OUT/'PRE-MERGE-MESSAGE.txt').write_text(TITLE+'\n\n'+(OUT/'MERGE-BODY.txt').read_text())
     pre=git('commit-tree',TREE,'-p',BASE,'-p',SOURCE,'-F',str(OUT/'PRE-MERGE-MESSAGE.txt')).strip()
     save('PRE-MERGE.json',{'candidate':pre,'tree':TREE,'parents':[BASE,SOURCE],'message':str(OUT/'PRE-MERGE-MESSAGE.txt')})
-    if '--record-landing-path' in sys.argv and not REUSE_COMBINE:
+    if '--record-landing-path' in sys.argv and not REUSE_COMBINE and not GROUP_ORDINARY:
         reading = subprocess.run([sys.executable, '-I', '-B', str(KIT/'landing_path_reading.py'),
                                   'record', PIECE, pre, '--repo', str(WT),
                                   *(arg for number in ITEMS for arg in ('--item', str(number)))],
@@ -198,9 +215,9 @@ try:
         turns,detail=ship.open_turns(); print('open hosted turns now:', turns, detail, flush=True); sys.exit(0)
     # A landing has one boundary wait, spent before the deploy where the runner is stopped; here the open turns are only read.
     if host_policy['kind']=='restart': print('open hosted turns before the backup:', *ship.open_turns(), flush=True)
-    if PIECE and not REUSE_COMBINE and current['stage']['stage_id']=='build':
+    if PIECE and not REUSE_COMBINE and not GROUP_ORDINARY and current['stage']['stage_id']=='build':
         assert stage('ENTER-REVIEW.json', ['enter-stage',PIECE,'review','--round','1','--left','passed','--note',REVIEW]), 'enter review refused'
-    if PIECE and not REUSE_COMBINE and item('ITEM-STAGE-CURRENT.json')['stage']['stage_id']!='wait':
+    if PIECE and not REUSE_COMBINE and not GROUP_ORDINARY and item('ITEM-STAGE-CURRENT.json')['stage']['stage_id']!='wait':
         assert stage('ENTER-WAIT.json', ['enter-stage',PIECE,'wait','--left','approved','--note',REVIEW]), 'enter wait refused'
     if PIECE and REUSE_COMBINE:
         assert item('ITEM-STAGE-CURRENT.json')['stage']['stage_id'] in ('combine','checks'), 'the release piece left Combine and Checks'
@@ -253,13 +270,19 @@ try:
     save('MERGED.json',pr)
     merge=pr['mergeCommit']['oid']
     items,commits=releases.shipped(run(releases.log_argv(WT,BASE,merge)));assert items==ITEMS,items
+    if GROUP_ORDINARY:
+        comparison = json.loads((OUT/'GROUP-PREMERGE.json').read_text())['comparison']
+        train_items = [{'item': source['number'], 'approved_head': source['frozen_head'],
+                        'review': source['audit']['message_id']} for source in comparison['sources']]
+    else:
+        train_items = [{'item':n,'approved_head':SOURCE,'review':REVIEW} for n in ITEMS]
     train_record = {'pr':PR,'merge_commit':merge,'merged_tree':TREE,'kind':KIND,
-         'items':[{'item':n,'approved_head':SOURCE,'review':REVIEW} for n in ITEMS],'hosted_run':None,'judgment':JUDGMENT}
+                    'items':train_items,'hosted_run':None,'judgment':JUDGMENT}
     if 'lookahead' in SPEC:
         train_record['lookahead'] = SPEC['lookahead']
     save('TRAIN.json', train_record)
     phase='combine'
-    if not PAIRED_ORDINARY:
+    if not (PAIRED_ORDINARY or GROUP_ORDINARY):
         stage('STAGE-NOTE.json', ['stage-note',PIECE,REVIEW]) if PIECE else save('STAGE-NOTE.json',{'skipped':'no piece'})
     if PIECE and REUSE_COMBINE:
         save('COMBINE.json',{'reused':PIECE,'release':RELEASE,'merge':merge})
@@ -268,16 +291,23 @@ try:
         release_piece=PIECE
     elif PIECE:
         extra = []
+        selected_pieces = PIECE
         if PAIRED_ORDINARY:
             # merge_pull already verified both parents and the exact carried tree.
             save('ORDINARY-MERGE.json', {'offer_message_id': pair_offer_message, 'parents': [BASE, SOURCE], 'merge_commit': merge})
             extra = ['--ordinary-merge', str(OUT/'ORDINARY-MERGE.json')]
-        assert stage('COMBINE.json', ['combine',WORKSPACE,'--release',str(RELEASE),'--pieces',PIECE,
+        if GROUP_ORDINARY:
+            save('ORDINARY-GROUP.json', {'offer_message_id': group_offer['message_id'], 'parents': [BASE, SOURCE],
+                                         'merge_commit': merge, 'plan_revision': group_offer['plan_revision']})
+            extra = ['--ordinary-group', str(OUT/'ORDINARY-GROUP.json')]
+            selected_pieces = ','.join(SPEC['source_piece_ids'])
+        assert stage('COMBINE.json', ['combine',WORKSPACE,'--release',str(RELEASE),'--pieces',selected_pieces,
                                      '--topic',TOPIC,'--commit',merge,*extra]), 'combine refused'
         current=item('COMBINE-READBACK.json')
         release_piece=current['piece']['id']
-        if PAIRED_ORDINARY:
-            refusal = decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, pair_offer_message)
+        if PAIRED_ORDINARY or GROUP_ORDINARY:
+            refusal = (decisions.ordinary_group_transfer_refusal(current, SPEC, merge, group_offer) if GROUP_ORDINARY
+                       else decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, pair_offer_message))
             if refusal:
                 raise RuntimeError(refusal)
             # The release owns this progress note. Changing the source here
@@ -295,11 +325,12 @@ try:
         host_policy=deployment.runner_policy(deploy_config,merge)
         save('RUNNER-POLICY-PREDEPLOY.json',host_policy)
         if host_policy['kind']=='restart': wait_boundary(INSTANCE, SETTINGS['seat'])
-        if PAIRED_ORDINARY:
+        if PAIRED_ORDINARY or GROUP_ORDINARY:
             current = item('ITEM-STAGE-PREDEPLOY.json')
-            refusal = decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, pair_offer_message)
+            refusal = (decisions.ordinary_group_transfer_refusal(current, SPEC, merge, group_offer) if GROUP_ORDINARY
+                       else decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, pair_offer_message))
             if refusal or (current.get('stage') or {}).get('stage_id') != 'checks':
-                raise RuntimeError(refusal or 'The audited pair left Checks before deploy')
+                raise RuntimeError(refusal or 'The release left Checks before deploy')
         phase='deploy';save('DEPLOY-START.json',{'at':now(),'release':RELEASE,'merge':merge,'source':SOURCE,'base':BASE,'tree':TREE})
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)

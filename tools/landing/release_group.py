@@ -45,10 +45,7 @@ def current_options(recorder):
     return options
 
 
-def compare(folder, receipts, fallback_at_ms):
-    settings = config.load()
-    recorder = Recorder(settings)
-    spec = json.loads((folder / "SPEC.json").read_text())
+def group_folder(work, spec):
     piece_ids = spec["source_piece_ids"]
     items = spec["items"]
     if (spec["kind"] != "ordinary" or not isinstance(piece_ids, list) or len(piece_ids) != 2
@@ -56,7 +53,67 @@ def compare(folder, receipts, fallback_at_ms):
             or not isinstance(items, list) or len(items) != 2
             or any(type(item) is not int or item < 1 for item in items) or items[0] == items[1]):
         raise Refused("A group specification names two independent ordinary pieces and their two ordered items")
-    if folder != Path(settings["work"]) / ("-".join(map(str, items)) + "-land"):
+    return Path(work).resolve() / ("-".join(map(str, items)) + "-land")
+
+
+def checked_group(folder, spec, options, *, require_message):
+    selected = options.get("selected") or {}
+    offer = options.get("selected_offer") or {}
+    group = selected.get("group") or {}
+    if (selected.get("option") != "group" or selected.get("status") != "ready"
+            or offer.get("status") != "ready" or offer.get("plan_revision") != options["revision"]
+            or (require_message and not offer.get("message_id"))
+            or (offer.get("items"), offer.get("source_piece_ids"), offer.get("base"), offer.get("head"))
+            != (spec["items"], spec["source_piece_ids"], spec["base"], spec["source"])):
+        raise Refused("The board no longer offers this exact group, carry, and live predecessor")
+    digest = group.get("comparison_sha256")
+    if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+        raise Refused("The chosen group has no combined comparison digest")
+    evidence = (folder / f"GROUP-COMPARISON-{digest}.json").read_bytes()
+    if hashlib.sha256(evidence).hexdigest() != digest:
+        raise Refused("The saved combined comparison differs from the chosen group")
+    comparison = json.loads(evidence)
+    if (comparison.get("status"), comparison.get("base_commit"), comparison.get("candidate_commit"),
+            comparison.get("tree"), comparison.get("sources")) != (
+            "passed", spec["base"], spec["source"], spec["tree"], group["sources"]):
+        raise Refused("The combined comparison needs both exact sources and the selected candidate tree")
+    verify_carry(Path(spec["wt"]), spec["source"], spec["base"], group["sources"])
+    return dict(offer, comparison_sha256=digest), comparison
+
+
+def run_suite(folder, receipts, carry, live):
+    output = subprocess.run(("/bin/bash", str(KIT / "node_suite_check.sh"), str(carry), str(live),
+                             str(receipts), str(folder / "SPEC.json")), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    words = output.stdout.decode("utf-8", errors="replace")
+    print(words, end="", flush=True)
+    return _result(output.returncode, words), hashlib.sha256(output.stdout).hexdigest()
+
+
+def compare_selected(settings, folder, receipts, spec):
+    if folder != group_folder(settings["work"], spec):
+        raise Refused("Use the landing folder named by both ordered items")
+    recorder = Recorder(settings)
+    options = current_options(recorder)
+    before, _ = checked_group(folder, spec, options, require_message=True)
+    live, carry = Path(settings["live"]), Path(spec["wt"])
+    if (_head(live), _head(carry)) != (spec["base"], spec["source"]):
+        raise Refused("The selected carry or live predecessor changed")
+    result, _ = run_suite(folder, receipts, carry, live)
+    if result["status"] != "passed" or (_head(live), _head(carry)) != (spec["base"], spec["source"]):
+        raise Refused("The combined Node comparison must pass on the same candidate and live predecessor")
+    after, _ = checked_group(folder, spec, current_options(recorder), require_message=True)
+    if after != before:
+        raise Refused("The selected group changed during the landing comparison")
+    return 0
+
+
+def compare(folder, receipts, fallback_at_ms):
+    settings = config.load()
+    recorder = Recorder(settings)
+    spec = json.loads((folder / "SPEC.json").read_text())
+    piece_ids = spec["source_piece_ids"]
+    items = spec["items"]
+    if folder != group_folder(settings["work"], spec):
         raise Refused("Use the landing folder named by both ordered items")
     current = current_options(recorder)
     live, carry = Path(settings["live"]), Path(spec["wt"])
@@ -69,15 +126,11 @@ def compare(folder, receipts, fallback_at_ms):
     tree = verify_carry(carry, candidate, base, sources)
     if spec["tree"] != tree:
         raise Refused("The group specification names a different tree")
-    output = subprocess.run(("/bin/bash", str(KIT / "node_suite_check.sh"), str(carry), str(live),
-                             str(receipts), str(folder / "SPEC.json")), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    words = output.stdout.decode("utf-8", errors="replace")
-    print(words, end="", flush=True)
-    comparison = _result(output.returncode, words)
+    comparison, node_digest = run_suite(folder, receipts, carry, live)
     if comparison["status"] != "passed" or (_head(live), _head(carry)) != (base, candidate):
         raise Refused("The combined Node comparison must pass on the same candidate and live predecessor")
     receipt = {"base_commit": base, "candidate_commit": candidate, "tree": tree, "sources": sources,
-               "node_output_sha256": hashlib.sha256(output.stdout).hexdigest(), **comparison}
+               "node_output_sha256": node_digest, **comparison}
     evidence = _json_bytes(receipt)
     digest = hashlib.sha256(evidence).hexdigest()
     _keep(folder / f"GROUP-COMPARISON-{digest}.json", evidence)
@@ -86,14 +139,36 @@ def compare(folder, receipts, fallback_at_ms):
     return recorder.group("pipeline.release_group_record", args, current["revision"])
 
 
+def offer(folder):
+    settings = config.load()
+    recorder = Recorder(settings)
+    spec = json.loads((folder / "SPEC.json").read_text())
+    if folder != group_folder(settings["work"], spec):
+        raise Refused("Use the landing folder named by both ordered items")
+    options = current_options(recorder)
+    checked_group(folder, spec, options, require_message=False)
+    if (_head(Path(settings["live"])), _head(Path(spec["wt"]))) != (spec["base"], spec["source"]):
+        raise Refused("The selected carry or live predecessor changed")
+    command = ["/usr/bin/python3", "-I", str(KIT / "land_detached.py"), str(folder)]
+    return recorder.group("pipeline.release_group_offer", {"topic_id": spec["topic"], "argv": command},
+                          options["revision"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folder", type=Path)
-    parser.add_argument("receipts", type=Path)
-    parser.add_argument("--fallback-at-ms", required=True, type=int)
+    verbs = parser.add_subparsers(dest="verb", required=True)
+    compare_args = verbs.add_parser("compare")
+    compare_args.add_argument("folder", type=Path)
+    compare_args.add_argument("receipts", type=Path)
+    compare_args.add_argument("--fallback-at-ms", required=True, type=int)
+    offer_args = verbs.add_parser("offer")
+    offer_args.add_argument("folder", type=Path)
     args = parser.parse_args()
     try:
-        print(json.dumps(compare(args.folder.resolve(), args.receipts.resolve(), args.fallback_at_ms)))
+        folder = args.folder.resolve()
+        result = (compare(folder, args.receipts.resolve(), args.fallback_at_ms) if args.verb == "compare"
+                  else offer(folder))
+        print(json.dumps(result))
     except (Refused, OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
         print(str(error), file=sys.stderr)
         return 2
