@@ -56,5 +56,12 @@ for agents running on the Mac.
 - Attach a picture when a picture says it.
 - Put a command he is to run on its own line, whole, ready to paste.
 - Tell him a cause only when it has been shown; name a hypothesis as one.
-- Process is ours to settle. Never hand him a process choice as "your call";
-  decide, act and tell him what changed.
+- Build Master advances the next independent build in Tony's order while a
+  landing is held. Report the landing problem to Build Master and Triage.
+  Tony decides what work is authorized and its order, and whether to accept
+  a recorded performance regression.
+- After a held candidate, Build Master verifies the Live release and shared
+  branch commit, preserves the exact held commit under a separate remote ref,
+  verifies that ref, and restores the release branch to Live with a lease
+  on the exact held tip. This is routine landing work. A changed tip requires
+  a fresh read and diagnosis.
