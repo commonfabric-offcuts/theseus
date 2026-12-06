@@ -715,6 +715,20 @@ export function inlineNodes(input, options = {}) {
   return line.draw(line.items, 0, m.text.length);
 }
 
+// The reply classifier needs the authored words with paired emphasis removed.
+// Leave other markup, including the literal contents of code spans, intact.
+export function withoutInlineEmphasis(text) {
+  if (!/[*_]/u.test(text)) return text;
+  const source = Mapped.of(text);
+  const marks = new Uint8Array(source.text.length);
+  for (const span of readInlineSpans(source)) {
+    if (span?.kind !== 'em' && span?.kind !== 'strong') continue;
+    marks.fill(1, span.start, span.inner[0]);
+    marks.fill(1, span.inner[1], span.end);
+  }
+  return source.text.split('').filter((_, index) => !marks[index]).join('');
+}
+
 export function firstSentenceEnd(text) {
   const ending = /[.!?]["'”’»›)\]}]*(?=\s|$)/u.exec(text);
   return ending ? ending.index + ending[0].length : null;

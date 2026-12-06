@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from . import delegation
 from . import reply_passages
 
@@ -426,6 +427,12 @@ class Conversation:
         left open from an earlier release, or a preparation it froze, says
         neither, and its writing still goes."""
         intent = snapshot.get("intent")
+        if intent == DEFAULT_REPLY:
+            if not snapshot.get("reply_to") or self._actor_kind(db, actor) != "human" or whispers.whispering(snapshot):
+                raise Refusal("INVALID_ARGUMENT", "Default reply intent belongs to a person's public reply")
+            if not snapshot["addressees"]:
+                return None
+            return reply_intent(snapshot["body"], snapshot["attachments"]) or "ask"
         # A whisper neither asks nor tells.
         if whispers.whispering(snapshot):
             return intent
@@ -456,12 +463,14 @@ class Conversation:
                 raise Refusal("INVALID_REPLY", "Reply context must belong to the destination topic")
         private = whispers.check_publish(db, actor, snapshot, parent)
         basis = reply_passages.validate(self, db, writer, snapshot)
+        intent = self._intent(db, actor, snapshot)
+        ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
+            snapshot["body"], snapshot["attachments"]) is None
         reply_passages.insert(snapshot, basis)
         divergence = (root_posts.check(db, actor, topic, snapshot)
                       if not internal_notice and self._actor(db, actor)["kind"] == "agent" else None)
         # In an outcome's conversation an agent answers only the items it answers (standing_conversation.py).
         self._conversation_check_publish(db, actor, topic, snapshot, snapshot.get("reply_to"), private)
-        intent = self._intent(db, actor, snapshot)
         self._check_unread_answers(db, actor, topic, snapshot, intent)
         if snapshot["addressees"] and intent is None and private is None:
             raise Refusal("INTENT_REQUIRED", INTENT_REQUIRED, recorded=False)
@@ -526,6 +535,8 @@ class Conversation:
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        if ambiguous:
+            db.execute("INSERT INTO metadata VALUES (?, '1')", (AMBIGUOUS + message_id,))
         if snapshot["attachments"]:
             self._refresh_file_tags(db, [item["id"] for item in snapshot["attachments"]], topics=[topic_id])
             if not counts:
@@ -603,7 +614,8 @@ class Conversation:
             waited = []
         elif topic["kind"] == "conversation":
             # A conversation keeps its items, what became of each, and its waits ask by ask.
-            waited = self._conversation_record(db, actor, topic, message_id, snapshot, intent, private, settles_ask=settles)
+            waited = self._conversation_record(db, actor, topic, message_id, snapshot, intent, private,
+                                               settles_ask=settles, ambiguous_reply=ambiguous)
         else:
             waited = []
             if settles:

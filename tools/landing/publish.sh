@@ -11,10 +11,10 @@ set -u
 . "$(dirname "$0")/kit.sh"
 ITEM="$1"; A="$2"; F=$(cd "$A/../.." && pwd -P); POSTS=$(cfg posts) || exit 2
 REL=$(spec "$F" release) || exit 2
-MODE=()
+EVIDENCE=(/usr/bin/python3 -I "$K/dossier_evidence.py" "$ITEM" "$POSTS/dossier-$ITEM.txt" "$A")
 if [ "${3:-}" = "--verified-group" ]; then
   /usr/bin/python3 -I "$K/release_group.py" verify-publication "$F" "$A" || exit 2
-  MODE=(--verified-group)
+  EVIDENCE+=(--verified-group)
 else
   [ "$(cat "$A/land.exit" 2>/dev/null)" = 0 ] || { echo "STOP: $A holds no successful deploy (land.exit); nothing to publish"; exit 2; }
 fi
@@ -26,8 +26,7 @@ if [ -n "$SECOND" ]; then
   PHASES="evidence dossier card card-$SECOND on-live cleanup"
 fi
 finish() { phases "$P" $PHASES; seal "$P"; echo "$1"; exit "$2"; }
-if [ -f "$POSTS/release-$REL.post.txt" ]; then EVIDENCE=(/usr/bin/grep "^Evidence:" "$POSTS/release-$REL.post.txt")
-else EVIDENCE=(/usr/bin/python3 -I "$K/dossier_evidence.py" "$ITEM" "$POSTS/dossier-$ITEM.txt" "$A" "${MODE[@]}"); fi
+if [ -f "$POSTS/release-$REL.post.txt" ]; then EVIDENCE=(/usr/bin/grep "^Evidence:" "$POSTS/release-$REL.post.txt"); fi
 step "$P" evidence "Evidence:" "${EVIDENCE[@]}" || finish "NOT PUBLISHED $ITEM: evidence; see $P" 3
 step "$P" dossier "posted" bash "$K/post_dossier.sh" "$REL" "$ITEM" || finish "NOT PUBLISHED $ITEM: dossier; see $P" 3
 step "$P" card "on the page:" /usr/bin/python3 -I "$K/cards_add.py" "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: card; see $P" 3
