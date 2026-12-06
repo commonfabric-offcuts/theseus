@@ -127,9 +127,22 @@ try {
       if (chartMode === 'calendar-day') {
         const date = await cover.locator('.release-chart-range').textContent();
         assert.equal(date, 'Saturday, December 5 · 5 releases');
+        const audit = await lead.locator('.release-chart-audit-caption').textContent();
+        assert.equal(audit, 'First pass: 4 of 5 releases today');
         for (const card of [gap, lead]) {
           assert.deepEqual(await card.locator('[data-release]').evaluateAll(points =>
             points.map(point => Number(point.dataset.release))), [11, 12, 13, 14, 15]);
+          const columns = await card.locator('.release-chart-scroll').evaluate(scroll => {
+            const left = scroll.getBoundingClientRect().left;
+            const releases = Array.from(scroll.querySelectorAll('[data-release]'));
+            return {
+              first: releases[0].getBoundingClientRect().left - left,
+              last: releases.at(-1).getBoundingClientRect().right - left,
+              width: scroll.clientWidth,
+            };
+          });
+          assert.ok(Math.abs(columns.first) < 1, `First release starts at ${columns.first}px`);
+          assert.ok(columns.last <= columns.width + 1, 'All five releases fit');
         }
         assert.equal(await cover.locator('.release-day-card').count(), 0);
         const first = gap.locator('[data-release="11"]');
@@ -143,7 +156,7 @@ try {
         await cover.screenshot({ path: join(output, `${width}-${colorScheme}-calendar-day.png`) });
         assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
         assert.deepEqual(pageErrors, []);
-        report.cases.push({ width, colorScheme, date, passage, firstCardMs, requests });
+        report.cases.push({ width, colorScheme, date, audit, passage, firstCardMs, requests });
         continue;
       }
       const releaseCount = chartMode.startsWith('forecast-sparse') ? 1 : 40;
@@ -293,7 +306,7 @@ try {
       } else if (chartMode === 'audit-partial') {
         const unknown = lead.locator('[data-release="154"]'), first = lead.locator('[data-release="155"]');
         assert.equal(await lead.locator('.release-chart-audit-caption').textContent(),
-          'First pass: 1 of 2 recent releases · 1 of 2 shown');
+          'First pass: 1 of 2 recent releases');
         assert.equal(await lead.locator('[data-release="152"] .release-chart-round-count').textContent(), '4');
         assert.equal(await unknown.locator('.chart-mark.hollow').count(), 1);
         assert.equal(await unknown.locator('.release-chart-round-count').count(), 0);

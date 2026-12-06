@@ -507,17 +507,20 @@ function openAtForecast(doc, frames, historyWidth, forecastWidth) {
   observer.observe(gap.scroller);
 }
 
-function auditCaption(doc, rounds) {
+function auditCaption(doc, rounds, dayScoped) {
   const caption = doc.createElement('span');
   caption.className = 'release-chart-audit-caption';
   const known = rounds.filter(round => round !== null);
-  const sample = rounds.slice(-10).filter(round => round !== null);
+  const sample = dayScoped ? known : rounds.slice(-10).filter(round => round !== null);
   const firstPass = values => values.filter(round => round === 1).length;
   const recent = doc.createElement('strong');
-  const sampleLabel = sample.length === 10 ? 'the last 10 releases' :
-    `${sample.length} recent ${sample.length === 1 ? 'release' : 'releases'}`;
+  const releaseWord = sample.length === 1 ? 'release' : 'releases';
+  const dayLabel = known.length < rounds.length ? 'today with audit history' : 'today';
+  const sampleLabel = dayScoped ? `${sample.length} ${releaseWord} ${dayLabel}` :
+    sample.length === 10 ? 'the last 10 releases' : `${sample.length} recent ${releaseWord}`;
   recent.textContent = `First pass: ${firstPass(sample)} of ${sampleLabel}`;
-  caption.append(recent, ` · ${firstPass(known)} of ${known.length} shown`);
+  caption.append(recent);
+  if (sample.length < known.length) caption.append(` · ${firstPass(known)} of ${known.length} shown`);
   return caption;
 }
 
@@ -794,6 +797,7 @@ export function releaseChart(source, doc, offset = null) {
   }
   const range = data.range;
   if (range) {
+    wrapper.classList.add('release-chart-calendar-day');
     const summary = doc.createElement('span');
     summary.className = 'release-chart-range muted';
     const date = new Intl.DateTimeFormat('en-US', {
@@ -847,7 +851,7 @@ export function releaseChart(source, doc, offset = null) {
     const heading = doc.createElement('figcaption');
     heading.textContent = title;
     const audit = rolling ? null : rounds;
-    if (audit) heading.append(auditCaption(doc, audit));
+    if (audit) heading.append(auditCaption(doc, audit, Boolean(range)));
     const chart = plot(doc, rows, labels, title, field, cap, rolling, audit, forecast);
     const plotBox = plotFrame(doc, chart, cap);
     frames.push(plotBox);

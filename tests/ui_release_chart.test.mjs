@@ -364,7 +364,7 @@ test('a partial audit history uses the available sample and an outlined unknown 
   const [first, unknown] = lead.querySelectorAll('g');
   const bar = stop => stop.querySelectorAll('rect').find(rect => rect.getAttribute('data-value') !== null);
   assert.equal(lead.querySelector('.release-chart-audit-caption').text,
-    'First pass: 1 of 1 recent release · 1 of 1 shown');
+    'First pass: 1 of 1 recent release');
   assert.equal(bar(first).getAttribute('class'), 'chart-mark s2');
   assert.equal(bar(unknown).getAttribute('class'), 'chart-mark hollow release-chart-unknown');
   assert.equal(bar(unknown).getAttribute('data-value'), '20');

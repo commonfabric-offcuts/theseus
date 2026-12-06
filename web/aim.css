@@ -994,6 +994,7 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .release-chart-scale{display:block}
 .release-chart-scroll{overflow-x:auto;min-width:0;direction:rtl}
 .release-chart-track{display:flex;width:max-content;align-items:start;direction:ltr}
+.release-chart-calendar-day .release-chart-track{min-width:100%}
 .release-chart-track>.chart{display:block;flex:none;width:auto;max-width:none}
 .release-chart-stop{cursor:pointer;outline:none;-webkit-tap-highlight-color:transparent}
 .release-chart-hit{fill:transparent;stroke:none}
