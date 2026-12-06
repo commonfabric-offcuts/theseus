@@ -11,10 +11,11 @@
 # summary does not add up, its result lines or plan do not match its counts, it ran a fraction of the suite, its summary and its failing identities disagree, node's return code disagrees with its
 # summary, or the carry's failure count rose without a named new failure.
 set -u
-if [ "${THESEUS_COMPARISON_WRAPPED:-}" != 1 ]; then
-  exec /usr/bin/python3 -I "$(dirname "$0")/../with_comparison.py" /bin/bash "$0" "$@"
-fi
 . "$(dirname "$0")/kit.sh"
+if [ "${THESEUS_COMPARISON_WRAPPED:-}" != 1 ]; then
+  instance=$(cfg instance) || exit 2
+  THESEUS_INSTANCE="$instance" exec /usr/bin/python3 -I "$K/../with_comparison.py" /bin/bash "$0" "$@"
+fi
 CARRY="$1"; LIVE="${2:-$(cfg live)}"
 SCRATCH=$(cfg scratch) || exit 2
 OUT="${3:-$SCRATCH/node-suite}"; SPEC="${4:-}"; mkdir -p "$OUT" || exit 2

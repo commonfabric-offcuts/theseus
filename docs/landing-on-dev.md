@@ -152,7 +152,9 @@ in place. The cleanup receipt lists any folder whose archive failed to verify,
 and cleanup continues with the other folders. Retire the old verify and
 evidence-move scripts after checking the landing kit’s receipts in use.
 
-Local lane runs and whole Node comparisons use an owned temporary directory.
+Local lane runs, whole Node comparisons and direct release Checks use an owned
+temporary directory. Landing comparisons use the instance selected in the
+landing config even when the caller leaves `THESEUS_INSTANCE` unset.
 The landing kit sweeps only this instance’s marked directory after publication,
 leaving recent or open paths in place. The receipt names removed paths and
 records available bytes before and after the sweep. Other applications’ temp

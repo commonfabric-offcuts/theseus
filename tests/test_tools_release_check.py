@@ -201,6 +201,38 @@ class FakeCheckout(unittest.TestCase):
 
 
 class ReleaseCheckRuns(FakeCheckout):
+    def test_direct_release_check_routes_test_children_to_owned_temp(self):
+        scratch = Path(self.tmp.name)
+        owned = scratch / "owned"
+        inherited = scratch / "inherited"
+        inherited.mkdir()
+        node = script(scratch / "temp-probe-node", """#!%s
+import json, os, sys
+if sys.argv[1] == "--version":
+    print("v26.0.0")
+else:
+    print("# temp", json.dumps([os.environ[name] for name in ("TMPDIR", "TMP", "TEMP")]))
+    print("# tests 1\\n# pass 1\\n# fail 0\\n# cancelled 0")
+""")
+        env = dict(os.environ, THESEUS_LOCK_DIR=str(scratch / "locks"),
+                   TMPDIR=str(inherited), TMP=str(inherited), TEMP=str(inherited))
+        env.pop("THESEUS_INSTANCE", None)
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(release_check.host_work, "TEST_TEMP", owned), \
+                mock.patch.object(release_check, "REPO", self.root), \
+                mock.patch.object(release_check, "chrome_path", return_value="/x" + release_check.CHROME_SUFFIX), \
+                mock.patch.object(release_check, "playwright_path", return_value="/stub/playwright-core"), \
+                redirect_stdout(io.StringIO()):
+            for attempt in range(2):
+                out = scratch / f"direct-{attempt}"
+                status = release_check.main(["--out", str(out), "--python", self.python,
+                                             "--node", node, "--only", "node-units"])
+                self.assertEqual(status, 0)
+                log = (out / "node-units.log").read_text()
+                self.assertIn("# temp " + json.dumps([str(owned)] * 3), log)
+                self.assertTrue((owned / ".theseus-test-temp-v1").is_file())
+                self.assertEqual(os.environ["TMPDIR"], str(inherited))
+
     def test_every_step_passing_writes_a_passed_summary_for_the_commit(self):
         summary = self.check()
         self.assertTrue(summary["passed"])
