@@ -161,6 +161,32 @@ wake); while none does, each agent with a route pin here and work waiting, as
 `why: "wakes_paused"`, so no agent is blamed for wakes that are not being sent.
 Proof: `tests/test_wake_health.py`.
 
+## When builders continue
+
+A graceful stop records when the runner itself interrupts a hosted turn. At
+startup, the host also reconciles open turns left by the previous runner
+against the pinned thread. An interrupted turn is eligible to resume on the
+new runner as soon as the thread is idle. The wake names the current Live
+release and the item's number and topic when the seat has bound work. A
+completed turn qualifies for the idle path after four quiet minutes if that
+builder still has work in Build or a recorded lane.
+
+The piece clock supplies the lane. For an unbound Build entry in first-steps,
+the queue's Build recipient can also resume an entry they started. The current
+piece's Review stage and open waits on Audit or Designer defer a builder wake.
+The builder can set a hold by explicitly setting the piece topic to Waiting
+with `aim-next state TOPIC waiting`. A note can record the reason. Setting the
+topic to Active clears that hold. An outgoing Ask to the outcome owner does
+not by itself defer a builder wake.
+
+The source turn's start attempt identifies the continuation. The runner can
+add it to an ordinary wake for pending deliveries or claim it on its own.
+Before starting, Core checks the binding, work and waits again. A durable
+native-start reservation keeps a lost response from starting a second wake
+until the original client identity has been reconciled. A confirmed hand
+consumes that source turn. Checks in `tests/test_builder_wake_494.py` exercise
+the scheduler, a lost start answer, and a full restart with two pinned seats.
+
 ## When the runner stops
 
 Core records how the runner ended, so a page can say so from facts rather than

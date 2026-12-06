@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from . import builder_wake
 from .contract import _json
 from .route_pins import RoutePinError
 from .runner import CLIENT_PREFIX, RunnerError, _text, _thread
@@ -70,7 +71,8 @@ class HostedPrompts:
             pending = state.get('pending')
             latest = db.execute('SELECT version,body FROM agent_prompt_versions WHERE actor_id=? ORDER BY version DESC LIMIT 1',
                                 (actor,)).fetchone()
-            if not pending and (latest is None or latest['version'] <= state.get('applied_version', 0)):
+            wake = builder_wake.selected_claim(db, actor, claim_token)
+            if not pending and not wake and (latest is None or latest['version'] <= state.get('applied_version', 0)):
                 return {'status': 'active' if observation and observation['active'] else 'current'}, False
             if observation is None:
                 reply = {'status': 'inspect'}
@@ -85,20 +87,32 @@ class HostedPrompts:
             repaired = False
             if pending:
                 if before != pending['previous_turn'] and pending['client_id'] in observation['clients']:
-                    state.update(applied_version=pending['version'], applied_turn=before)
+                    if pending['version'] is not None:
+                        state.update(applied_version=pending['version'], applied_turn=before)
+                    if 'wake_source' in pending:
+                        builder_wake.record_delivery(db, actor, pending['wake_source'])
                 elif before != pending['previous_turn'] or observation['settled_client'] != pending['client_id']:
                     return {'status': 'unconfirmed'}, False
                 del state['pending']
                 repaired = True
-            if observation['active'] or latest is None or latest['version'] <= state.get('applied_version', 0):
+            if wake and builder_wake.was_delivered(db, actor, wake['source']):
+                if repaired:
+                    _write(db, actor, thread, state)
+                return {'status': 'wake_recorded'}, repaired
+            version = latest['version'] if latest and latest['version'] > state.get('applied_version', 0) else None
+            if observation['active'] or (version is None and not wake):
                 if repaired:
                     _write(db, actor, thread, state)
                 return {'status': 'active' if observation['active'] else 'current'}, repaired
 
-            state['pending'] = {'client_id': CLIENT_PREFIX + attempt['id'], 'version': latest['version'],
+            state['pending'] = {'client_id': CLIENT_PREFIX + attempt['id'], 'version': version,
                                 'previous_turn': before, 'child': child_id}
+            if wake:
+                state['pending']['wake_source'] = wake['source']
             _write(db, actor, thread, state)
-            return {'status': 'prepared', 'version': latest['version'], 'body': latest['body']}, True
+            if version is None:
+                return {'status': 'reserved'}, True
+            return {'status': 'prepared', 'version': version, 'body': latest['body']}, True
 
         return self._effect(guard, action)
 
@@ -125,6 +139,7 @@ class HostedPrompts:
         state = _state(db, actor, thread)
         pending = state.get('pending')
         if pending is not None and pending['client_id'] == turn['client_id']:
-            state.update(applied_version=pending['version'], applied_turn=turn['turn_id'])
+            if pending['version'] is not None:
+                state.update(applied_version=pending['version'], applied_turn=turn['turn_id'])
             del state['pending']
             _write(db, actor, thread, state)

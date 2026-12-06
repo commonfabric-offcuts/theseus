@@ -5,7 +5,7 @@ import os
 import sqlite3
 import uuid
 
-from . import delivery, owner_signal, queue_wake
+from . import builder_wake, delivery, owner_signal, queue_wake
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
 from .database_contention import WriteHold
@@ -330,7 +330,12 @@ class Runner:
             end += LIMITS["edit_hold_ms"]
             due = end if due is None else min(due, end)
         if queue_started_ms is not None:
-            offer = queue_wake.offer(self, db, queue_started_ms, json.loads(routed or '[]'), now)
+            actors = json.loads(routed or '[]')
+            builds = builder_wake.offers(self, db, self._runner_state(db), actors, now)
+            ready = next((build for build in builds if not build["notice"]["with_deliveries"]), None)
+            if ready is not None:
+                due = ready["due"] if due is None else min(due, ready["due"])
+            offer = queue_wake.offer(self, db, queue_started_ms, actors, now)
             if offer is not None:
                 due = offer[0] if due is None else min(due, offer[0])
         return due
@@ -356,10 +361,19 @@ class Runner:
             rows = db.execute("SELECT * FROM recipient_schedule INDEXED BY sqlite_autoindex_recipient_schedule_1 WHERE recipient_id IN (SELECT value FROM json_each(?)) AND enabled=1 AND pending_count>0 AND next_due_ms<=? AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT ?", (routed, now, limit)).fetchall()
             queue_started = state["runner_started_ms"] if queue_hint else None
             queue_item = None
+            builds = (builder_wake.offers(self, db, state, json.loads(routed), now)
+                      if queue_started is not None else [])
+            ready_builds = {offer["actor"]: offer for offer in builds if offer["due"] <= now}
             if not rows and queue_started is not None:
-                offer = queue_wake.offer(self, db, queue_started, json.loads(routed), now)
-                if offer is not None and offer[0] <= now:
-                    _, queue_item, placement, actor = offer
+                ready = next((offer for offer in ready_builds.values() if not offer["notice"]["with_deliveries"]), None)
+                if ready is not None:
+                    actor = ready["actor"]
+                else:
+                    offer = queue_wake.offer(self, db, queue_started, json.loads(routed), now)
+                    actor = None
+                    if offer is not None and offer[0] <= now:
+                        _, queue_item, placement, actor = offer
+                if actor is not None:
                     self._ensure_recipient_schedule(db, actor)
                     rows = db.execute("SELECT * FROM recipient_schedule WHERE recipient_id=?", (actor,)).fetchall()
             claims, settled = [], False
@@ -393,6 +407,10 @@ class Runner:
                 if queue_item is not None:
                     queue_wake.record_claim(db, row["recipient_id"], queue_item, placement, attempt, claim, now)
                     claims[-1]["queue_item"] = queue_item
+                elif row["recipient_id"] in ready_builds:
+                    build = ready_builds[row["recipient_id"]]
+                    builder_wake.record_claim(db, build, attempt, claim, now)
+                    claims[-1]["builder_wake"] = build["notice"]
             due = self._next_due(db, now, routed, queue_started_ms=queue_started)
             return {"status": "ok", "claims": claims, "scanned": len(rows), "next_due_ms": due}, bool(claims) or settled or released
         return self._effect(guard, action)
@@ -536,6 +554,7 @@ class Runner:
                    (attempt["id"], attempt["recipient_id"], turn["thread_id"], turn["turn_id"], turn["mode"], turn["client_id"],
                     turn["announced_seq"], now, ended["final_status"] if ended else None, ended["error_code"] if ended else None,
                     now if ended else None))
+        builder_wake.record_hand(db, attempt["recipient_id"], attempt["claim_token"])
         self._recovery_handed(db, attempt, turn)
         self._record_hosted_prompt_hand(db, attempt['recipient_id'], turn)
         if not ended:
@@ -600,6 +619,8 @@ class Runner:
         db.execute("UPDATE hosted_turns SET final_status=?,error_code=?,finished_ms=? WHERE thread_id=? AND turn_id=? AND final_status IS NULL",
                    (status, error_code, now, thread_id, turn_id))
         queue_wake.record_turn_end(db, now, {row["recipient_id"] for row in rows})
+        builder_wake.record_turn_end(db, rows, now, status, error_code, observed,
+                                     self._runner_state(db)["runner_token"])
         if counts:
             # Usage is the turn's, so it lands once: on the first handed row.
             db.execute("UPDATE hosted_turns SET " + ",".join(key + "=?" for key in sorted(counts)) + " WHERE attempt_id=?",

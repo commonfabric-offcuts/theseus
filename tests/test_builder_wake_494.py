@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+import datetime
+import json
+
+import test_codex_host as native
+from test_queue_wake import BUILDER, QueueWakeFixture
+
+
+QUIET = 4 * 60 * 1000
+
+
+class BuilderWakeCase(QueueWakeFixture):
+    def setUp(self):
+        super().setUp()
+        self.assign(BUILDER, ["build"])
+        self.assign("auditor", ["audit"])
+        self.assign("designer", ["preview"])
+        opening = {"opening_id": "open-builder-work"}
+        self.committed(self.command("opening.save", dict(self.workspace, topic_id="t-queue", title="Builder fixture",
+                                   participants=[BUILDER, "auditor", "designer"], body="Begin the piece.", attachments=[]),
+                                    opening, {"opening_revision": 0}, actor=BUILDER))
+        self.committed(self.command("opening.publish", {}, opening, {"opening_revision": 1}, actor=BUILDER))
+        self.move_item(self.next, section="now")
+        pipeline = self.store.view("owner", "pipeline", self.workspace)["pipeline"]
+        self.committed(self.command("pipeline.stages_set", {
+            "stages": [{"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"}],
+        }, self.workspace, {"pipeline_revision": pipeline["version"]}))
+        anchor = self.committed(self.command("message.post", {
+            "body": "Assign the fixture's builder.", "intent": "tell", "addressees": [BUILDER],
+        }, {"topic_id": "t-queue"}))
+        self.piece = self.committed(self.command("pipeline.piece_start", {
+            "numbers": [self.next], "topic_id": "t-queue", "stage_id": "build", "size": "small",
+            "clock": {"lane": BUILDER, "work_class": "core", "forecasts": [],
+                      "source": {"kind": "message", "id": anchor["message_id"], "revision": 1}},
+        }, self.workspace))["piece_id"]
+        claim, = self.claims()
+        self.assertNotIn("builder_wake", claim)
+        self.hand(claim, "original")
+        self.clear_deliveries()
+
+    def schedule(self):
+        return self.store.runner_schedule([BUILDER], queue_hint=True)["next_due_ms"]
+
+    def ask(self, actor):
+        args = {"body": "Is the fixture ready?", "intent": "ask", "addressees": [actor]}
+        if actor == "owner":
+            args["ask_wait"] = {"root_id": None, "cover_revision": 0, "questions": [{
+                "actor_id": actor, "text": args["body"], "options": [], "default": None,
+                "reason": "This fixture requests a factual answer.",
+            }]}
+        self.committed(self.command("message.post", args, {"topic_id": "t-queue"}, actor=BUILDER))
+
+    def test_idle_wakes_once_after_four_minutes_even_with_an_owner_ask(self):
+        self.ask("owner")
+        self.end("original")
+        before = self.now
+        self.assertEqual(self.schedule(), before + QUIET)
+        self.assertEqual(self.claims(QUIET - 1), [])
+        claim, = self.claims(1)
+        self.assertEqual(claim["builder_wake"], {
+            "kind": "idle", "item": self.next, "topic": "t-queue", "release": None, "with_deliveries": False,
+        })
+        self.assertEqual(self.claims(), [])
+        self.hand(claim, "wake")
+        self.assertEqual(self.claims(), [])
+        self.end("wake")
+        after = self.now
+        self.assertEqual(self.schedule(), after + QUIET)
+        self.assertEqual(self.claims(QUIET - 1), [])
+        follow, = self.claims(1)
+        self.assertNotEqual(follow["attempt_id"], claim["attempt_id"])
+
+    def test_a_recorded_hold_survives_the_runner_and_is_not_guessed_from_prose(self):
+        self.committed(self.command("message.post", {"body": "Pretend this message is a hold."},
+                                    {"topic_id": "t-queue"}, actor=BUILDER))
+        self.end("original")
+        self.assertEqual(self.schedule(), self.now + QUIET)
+        self.state("waiting", note="The fixture's dependency has not finished.")
+        self.assertIsNone(self.schedule())
+        self.assertEqual(self.claims(QUIET), [])
+        self.assertIsNone(self.schedule())
+        self.state("active")
+        claim, = self.claims()
+        self.assertEqual(claim["builder_wake"]["kind"], "idle")
+
+    def state(self, state, **fields):
+        target = {"topic_id": "t-queue"}
+        topic = self.store.view(BUILDER, "topic", target)["topic"]
+        self.committed(self.command("topic.update", dict(fields, state=state), target,
+                                    {"topic_revision": topic["version"]}, actor=BUILDER))
+
+    def test_auditor_ask_prevents_a_wake_in_the_bound_piece(self):
+        self.ask("auditor")
+        self.end("original")
+        self.assertIsNone(self.schedule())
+        self.assertEqual(self.claims(QUIET), [])
+
+    def test_designer_wait_invalidates_a_claim_before_its_start(self):
+        self.end("original")
+        claim, = self.claims(QUIET)
+        self.state("waiting", waiting_on=["designer"])
+        result = self.store.begin_hosted_observation(self.guard, self.token, BUILDER,
+                                                     self.destination, claim["claim_token"], False)
+        self.assertEqual(result["status"], "stale")
+
+    def test_an_open_turn_reconciled_after_restart_is_due_immediately(self):
+        self.now += 31000
+        self.start_runner()
+        self.assertEqual(self.claims(), [])
+        self.end("original", status="lost")
+        deployed = datetime.datetime.fromtimestamp(self.now / 1000, datetime.timezone.utc).isoformat()
+        self.store.record_release({"release": 411, "commit": "a" * 40, "deployed_at": deployed,
+                                   "items": [999], "source": "backfill"})
+        claim, = self.claims()
+        self.assertEqual((claim["builder_wake"]["kind"], claim["builder_wake"]["release"]), ("restart", 411))
+        self.hand(claim, "resumed")
+        self.end("resumed")
+        self.assertEqual(self.claims(31000), [])
+        self.assertEqual(self.schedule(), self.now - 31000 + QUIET)
+
+    def test_restart_continuation_is_combined_with_pending_deliveries(self):
+        self.committed(self.command("message.post", {
+            "body": "New work for the interrupted builder.", "intent": "tell", "addressees": [BUILDER],
+        }, {"topic_id": "t-queue"}))
+        self.now += 31000
+        self.start_runner()
+        self.end("original", status="lost")
+        claim, = self.claims()
+        self.assertEqual(claim["builder_wake"]["kind"], "restart")
+        self.assertTrue(claim["builder_wake"]["with_deliveries"])
+        observed = self.store.begin_hosted_observation(self.guard, self.token, BUILDER,
+                                                       self.destination, claim["claim_token"], False)
+        self.assertEqual(observed["status"], "observed")
+        self.hand(claim, "resume-with-deliveries")
+        self.assertEqual(self.claims(), [])
+
+    def test_a_lost_start_answer_is_reconciled_before_another_builder_start(self):
+        self.end("original")
+        claim, = self.claims(QUIET)
+        child = self.store.record_hosted_child(self.guard, self.token, self.destination["codex_home"], 24123, "fixture-start")
+        thread = self.destination["thread_id"]
+
+        def prompt(wake, observation=None):
+            return self.store.hosted_prompt_for_start(self.guard, self.token, BUILDER, thread,
+                                                      wake["claim_token"], child["child_id"], observation)
+
+        self.assertEqual(prompt(claim)["status"], "inspect")
+        self.assertEqual(prompt(claim, {"turn_id": "original", "active": False,
+                                        "clients": [], "settled_client": None})["status"], "reserved")
+        # Keep the original runner lease while leaving the original claim unconfirmed.
+        self.now += 21000
+        replacement, = self.claims()
+        self.assertNotEqual(claim["attempt_id"], replacement["attempt_id"])
+        pending = prompt(replacement)
+        client = "theseus:" + claim["attempt_id"]
+        self.assertEqual(pending["pending_start"]["client_id"], client)
+        self.assertEqual(prompt(replacement, {"turn_id": "original", "active": False,
+                                              "clients": [], "settled_client": None})["status"], "unconfirmed")
+        reconciled = prompt(replacement, {"turn_id": "actual-start", "active": False,
+                                          "clients": [client], "settled_client": None})
+        self.assertEqual(reconciled["status"], "wake_recorded")
+        self.assertEqual(self.store.finish_wake(self.guard, self.token, replacement["claim_token"],
+                                                "unavailable")["status"], "settled")
+        self.assertIsNone(self.schedule())
+
+
+class TwoSeatBuilderRestartCase(native.HostCase):
+    turns = [{"hold": "interrupt"}, {"hold": "interrupt"}, {}, {}]
+    workspace = {"workspace_id": "first-steps"}
+
+    def prepare_builders(self):
+        other = "fixture-coder"
+        profile, _ = self.second_agent(other)
+        config = self.root / "second-builder.route.json"
+        second = self.provision(config, profile)
+        self.assertEqual(second["status"], "provisioned", second)
+        self.map.write_text(json.dumps({"v": 1, "routes": {native.AGENT: str(self.config), other: str(config)}}))
+        self.act("workspace.create", {"id": self.workspace["workspace_id"], "title": "Builder restart fixture",
+                                      "team": [native.AGENT, other]}, {})
+        self.act("pipeline.configure", {"enabled": True}, self.workspace, {"pipeline_revision": 0})
+        pipeline = self.store.view("lead", "pipeline", self.workspace)["pipeline"]
+        self.act("pipeline.stages_set", {"stages": [{"stage_id": "build", "name": "Build"}]},
+                 self.workspace, {"pipeline_revision": pipeline["version"]})
+        return {native.AGENT: self.thread, other: second["thread_id"]}
+
+    def start_piece(self, actor):
+        topic = "build-" + actor
+        opening = {"opening_id": "open-" + actor}
+        self.act_as(actor, "opening.save", dict(self.workspace, topic_id=topic, title="Work for a bound builder",
+                                                participants=[actor], body="A bound builder's work.", attachments=[]),
+                    opening, {"opening_revision": 0})
+        root = self.act_as(actor, "opening.publish", {}, opening, {"opening_revision": 1})
+        item = self.act("pipeline.item_add", {"title": "Finish the builder fixture", "section": "now",
+                                             "size": "small", "sources": [{"note": "Restart test"}]}, self.workspace)
+        self.act("pipeline.piece_start", {"numbers": [item["number"]], "topic_id": topic, "stage_id": "build",
+                 "clock": {"lane": actor, "work_class": "core", "forecasts": [],
+                           "source": {"kind": "message", "id": root["message_id"], "revision": 1}}}, self.workspace)
+        self.act("message.post", {"body": "Start a long turn.", "intent": "tell", "addressees": [actor]},
+                 {"topic_id": topic})
+        return item["number"]
+
+    def act_as(self, actor, kind, args, target, revision):
+        self.serial += 1
+        receipt = self.store.command(actor, {"v": 1, "instance_id": native.INSTANCE,
+            "operation_id": f"fixture-builder-{self.serial}", "kind": kind, "target": target,
+            "args": args, "expected": dict(revision, authority=self.pin)})
+        self.assertEqual(receipt["status"], "committed", receipt)
+        return receipt["result"]
+
+    def clear_builder_deliveries(self, actor):
+        for index, item in enumerate(self.store.view(actor, "deliveries", {})["items"]):
+            receipt = self.store.command(actor, {"v": 1, "instance_id": native.INSTANCE,
+                "operation_id": f"ack-before-restart-{index}", "kind": "delivery.ack",
+                "target": {"delivery_id": item["id"]}, "args": {}, "expected": {"authority": self.pin}})
+            self.assertEqual(receipt["status"], "committed", receipt)
+
+    def test_two_interrupted_seats_each_get_one_bound_wake_from_a_fresh_runner(self):
+        threads = self.prepare_builders()
+        runner = self.runner()
+        items = {}
+        for actor in threads:
+            items[actor] = self.start_piece(actor)
+            runner.event("host_dispatch", outcome="handed", mode="start", actor_id=actor)
+            self.clear_builder_deliveries(actor)
+        self.stopped_cleanly(runner)
+        self.assertEqual([(row["final_status"], row["error_code"]) for row in self.turns_rows()],
+                         [("interrupted", "runner_shutdown")] * 2)
+        deployed = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        self.store.record_release({"release": 411, "commit": "a" * 40, "deployed_at": deployed,
+                                   "items": [999], "source": "backfill"})
+
+        resumed = self.runner()
+        starts = [resumed.event("host_dispatch", outcome="handed", mode="start") for _ in threads]
+        self.assertEqual({event["actor_id"] for event in starts}, set(threads))
+        completed = sum(event.get("event") == "host_turn_end" and event.get("status") == "completed"
+                        for event in resumed.events)
+        for _ in range(len(threads) - completed):
+            resumed.event("host_turn_end", status="completed")
+        self.stopped_cleanly(resumed)
+
+        requests = [entry["in"]["params"] for entry in self.wire()
+                    if entry.get("in", {}).get("method") == "turn/start"]
+        self.assertEqual(len(requests), 4)
+        for actor, thread in threads.items():
+            first, recovery = [request for request in requests if request["threadId"] == thread]
+            self.assertNotEqual(first["clientUserMessageId"], recovery["clientUserMessageId"])
+            text = recovery["input"][0]["text"]
+            self.assertIn("runner restarted", text)
+            self.assertIn("Release 411", text)
+            self.assertIn(f"bound item {items[actor]}", text)
+            self.assertIn(f"aim-next read build-{actor}", text)

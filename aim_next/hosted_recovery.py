@@ -6,7 +6,7 @@ import json
 import sqlite3
 import uuid
 
-from . import delivery, queue_wake, route_pins
+from . import builder_wake, delivery, queue_wake, route_pins
 from .contract import Refusal, _identifier, _json, _revision
 
 
@@ -277,7 +277,8 @@ class HostedRecovery:
             claim = db.execute('SELECT recipient_id,claim_until_ms FROM recipient_schedule WHERE claim_token=?', (claim_token,)).fetchone()
             if not claim or claim['recipient_id'] != actor or claim['claim_until_ms'] <= now:
                 return {'status':'stale'}, False
-            if not queue_wake.still_current(self, db, actor, claim_token, now):
+            if (not queue_wake.still_current(self, db, actor, claim_token, now)
+                    or not builder_wake.still_current(self, db, actor, claim_token, now)):
                 return {'status':'stale'}, False
             context = self._recovery_context(db, actor, destination)
             if context is not None:

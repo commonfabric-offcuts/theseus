@@ -34,6 +34,7 @@ from .hosted_permissions import (permission_profile, validate_workspace, startup
 from .codex_broker import handshake_refusal
 from .profile import load_profile
 from .route_pins import HOSTED_KIND
+from .builder_wake import SHUTDOWN as RUNNER_SHUTDOWN
 from .runner import CLIENT_PREFIX
 
 
@@ -868,7 +869,7 @@ class Host:
         if work.thread.control_stopped:
             return self._settle(work, 'busy', None, 'operator_stopped')
         thread, config, notice = work.thread, work.thread.config, work.notice
-        if "queue_item" in work.claim and thread.status == "active":
+        if ("queue_item" in work.claim or "builder_wake" in work.claim) and thread.status == "active":
             return self._settle(work, "busy", None, "queue_turn_active")
         if (config.permission_mode != thread.applied_mode or
                 config.permission_mode == 'workspace' and (thread.bridge is None or not thread.proxy_verified)):
@@ -909,6 +910,10 @@ class Host:
                 context = dict(params.get('additionalContext') or {})
                 context['theseus.agent.prompt'] = {'kind': 'application', 'value': hosted_notice.saved_prompt(prompt)}
                 params['additionalContext'] = context
+            elif status == 'reserved':
+                work.prompt_child = child.child_id
+            elif status == 'wake_recorded':
+                return self._settle(work, 'unavailable', None, 'builder_wake_delivered')
             elif status != 'current':
                 raise HostFault('invalid_prompt_start')
             self._start(work, params)
@@ -1494,7 +1499,8 @@ class Host:
         if threads and child.child_id is not None:
             by_id = {thread.id: thread for thread in threads}
             for row in self.core("open_hosted_turns", sorted(by_id)).get("turns", []):
-                self._end_turn(by_id[row["thread_id"]], row["turn_id"], "lost", None)
+                self._end_turn(by_id[row["thread_id"]], row["turn_id"], "lost",
+                               RUNNER_SHUTDOWN if self.stopping else None)
         successors, child.successors = child.successors, []
         for thread in successors:
             self._attach(thread)
@@ -1548,6 +1554,8 @@ class Host:
                 thread.status = "idle"
             if turn["status"] in TURN_END:
                 code = error_code(turn.get("error")) if turn["status"] != "completed" else None
+                if turn["status"] == "interrupted" and self.stopping and turn_id in thread.interrupted:
+                    code = RUNNER_SHUTDOWN
                 thread.last_end = (turn_id, turn["status"], code)
                 thread.context_failures = thread.context_failures + 1 if code == "contextWindowExceeded" else 0
                 self._end_turn(thread, turn_id, turn["status"], code)

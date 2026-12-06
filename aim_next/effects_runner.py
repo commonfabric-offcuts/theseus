@@ -398,6 +398,10 @@ class EffectsLoop:
         if "queue_item" in claim:
             self.host.dispatch(claim, config, hosted_notice.queue_notice(claim["queue_item"], claim["captured_seq"]))
             return
+        builder = claim.get("builder_wake")
+        if builder is not None and not builder["with_deliveries"]:
+            self.host.dispatch(claim, config, hosted_notice.builder_notice(builder, claim["captured_seq"]))
+            return
         self._observe_pending(claim, wake_diagnostics.observation('reading', 0))
         try:
             items, complete = self._pending(config)
@@ -425,6 +429,8 @@ class EffectsLoop:
             if context.get("code") in work_context.BINDING_ERRORS:
                 raise LoopFault('route_binding_changed')
         notice = hosted_notice.notice(items,claim.get('handed_seq'),actor,claim['attempt_id'],complete,context)
+        if builder is not None:
+            notice = hosted_notice.builder_notice(builder, claim["captured_seq"], notice)
         if notice is None:
             return self._finish(claim,'unavailable',reason='nothing_pending' if complete else 'deliveries_unavailable')
         self.host.dispatch(claim,config,notice)
