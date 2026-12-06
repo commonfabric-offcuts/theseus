@@ -2903,6 +2903,79 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         except Exception as error:  # the failure under test: anything but going on
             self.fail("the deploy did not go on: %r" % error)
 
+    def pair(self, timings, baseline, *, tools=None):
+        at = "2026-11-07T05:00:00-08:00"
+        tools = tools or {"release-speed": "same harness"}
+
+        def step(values):
+            return {"name": speed_checks.STEP, "passed": True, "series": values}
+
+        return {"commit": SHA, "tools": tools, "started_at": at, "finished_at": at,
+                "steps": [step(timings)], "base": {"commit": HEAD, "tools": tools, "steps": [step(baseline)]}}
+
+    def test_release_speed_replays_once_and_only_a_repeat_of_the_same_timing_holds(self):
+        timing, other = speed_checks.definitions()[:2]
+        values = [100, 110, 120]
+        baseline = {timing["source"]: values, other["source"]: values}
+        first = self.pair({timing["source"]: [150, 160, 170], other["source"]: values}, baseline)
+        replay = self.pair({timing["source"]: values, other["source"]: [150, 160, 170]}, baseline)
+        view = dict(live_view(), checks=[timing, other], readings={})
+        host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
+        self.evidence.mkdir()
+        with mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
+                mock.patch.object(deploy.release_speed, "measure", side_effect=[first, replay]) as measure, \
+                mock.patch.object(deploy, "run", host):
+            self.planned(host)
+        self.assertEqual(measure.call_count, 2)
+        first_dir, replay_dir = [call.args[3] for call in measure.call_args_list]
+        self.assertEqual(replay_dir, first_dir / "confirmation")
+        comparison = json.loads((self.evidence / "02-checks.json").read_text())
+        self.assertEqual(comparison["worse"], [])
+        first_reading = comparison["run"]["readings"][0]
+        self.assertEqual(first_reading["detail"]["runs"], [150, 160, 170])
+        self.assertEqual(first_reading["detail"]["replay_runs"], values)
+        self.assertEqual(comparison["run"]["base"]["readings"][0]["detail"]["replay_runs"], values)
+
+    def test_release_speed_allows_matching_runtime_trees_and_records_why(self):
+        timing = speed_checks.definitions()[0]
+        first = self.pair({timing["source"]: [150, 160, 170]}, {timing["source"]: [100, 110, 120]})
+        view = dict(live_view(), checks=[timing], readings={})
+        host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
+        with mock.patch.object(deploy.release_speed, "runtime_trees", return_value={"web": HEAD}), \
+                mock.patch.object(deploy.release_speed, "measure", return_value=first) as measure, \
+                mock.patch.object(deploy, "run", host):
+            self.planned(host)
+        measure.assert_called_once()
+        gate = json.loads((self.evidence / "02-release.json").read_text())["record"]["measurements"]["speed_gate"]
+        self.assertEqual(gate, {"rule": speed_checks.MATCHING_TREES,
+                                "trees": {"live": {"web": HEAD}, "candidate": {"web": HEAD}}, "replayed": False})
+        reading = json.loads((self.evidence / "02-checks.json").read_text())["run"]["readings"][0]
+        self.assertEqual(reading["detail"]["runs"], [150, 160, 170])
+
+    def test_release_speed_ignores_small_gaps_on_changed_trees(self):
+        timing = speed_checks.definitions()[0]
+        live = {timing["source"]: [20, 22, 24]}
+        first = self.pair({timing["source"]: [25, 26, 27]}, live)
+        view = dict(live_view(), checks=[timing], readings={})
+        host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
+        with mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
+                mock.patch.object(deploy.release_speed, "measure", return_value=first) as measure, \
+                mock.patch.object(deploy, "run", host):
+            self.planned(host)
+        measure.assert_called_once()
+
+    def test_release_speed_refuses_if_the_confirmation_uses_different_tools(self):
+        timing = speed_checks.definitions()[0]
+        live, slow = {timing["source"]: [20, 22, 24]}, {timing["source"]: [35, 37, 39]}
+        first = self.pair(slow, live)
+        replay = self.pair(slow, live, tools={"release-speed": "other harness"})
+        view = dict(live_view(), checks=[timing], readings={})
+        self.evidence.mkdir()
+        with mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
+                mock.patch.object(deploy.release_speed, "measure", side_effect=[first, replay]):
+            with self.assertRaisesRegex(deploy.Refused, "different tools"):
+                deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, view)
+
     def test_a_speed_check_holds_a_train_before_anything_stops(self):
         check = speed_checks.definitions()[0]
         at = "2026-11-07T05:00:00-08:00"
@@ -2916,13 +2989,17 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
                 mock.patch.object(deploy, "admit", return_value={}), \
                 mock.patch.object(deploy, "run", host), \
                 mock.patch.object(deploy.os, "kill", side_effect=AssertionError("cannot stop any live process")), \
+                mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
                 mock.patch.object(deploy.release_speed, "measure", return_value=speed) as compare:
             with self.assertRaisesRegex(deploy.Refused, "got worse in every run"):
                 deploy.deploy(self.config, SHA, self.evidence, None, False, train={})
             self.assertEqual(compare.call_args.args[:3], (self.config.live, HEAD, SHA))
+            self.assertEqual(compare.call_count, 2)
         [run] = host.recorded_runs
         self.assertEqual(run["readings"][0]["value"], 160)
         self.assertEqual(run["base"]["readings"][0]["value"], 110)
+        self.assertEqual(run["readings"][0]["detail"]["runs"], [150, 160, 170])
+        self.assertEqual(run["readings"][0]["detail"]["replay_runs"], [150, 160, 170])
         self.assertEqual(host.wrote("stage-note"), [["stage-note", PIECE["id"], "Held: %s got worse." % check["name"]]])
         self.assertEqual(host.ran("merge") + host.wrote("enter-stage"), [])
 
@@ -2970,7 +3047,8 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
                 return subprocess.CompletedProcess(argv, 0, json.dumps(result), "")
             return host(argv, **kwargs)
 
-        with mock.patch.object(deploy.release_speed, "measure", side_effect=[first, retry]) as measure, \
+        with mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}] * 2), \
+                mock.patch.object(deploy.release_speed, "measure", side_effect=[first, first, retry, retry]) as measure, \
                 mock.patch.object(deploy, "tell_worse", side_effect=lambda config, sha, view, found, evidence:
                                   {row["check_id"]: "t1" for row in found}), \
                 mock.patch.object(deploy, "release_plan", side_effect=ReachedReleasePlan):
@@ -2978,7 +3056,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
             stopped = core.checks_view()["loop"]["candidate"]
             self.assertEqual(stopped["state"], "stopped")
             self.assertIn("pending owner acceptance", self.refused(run))
-            self.assertEqual(measure.call_count, 1, "a retry cannot measure away the hold")
+            self.assertEqual(measure.call_count, 2, "a retry cannot measure away the hold")
 
             args = {"run_id": stopped["run_id"], "why": "Accept this exact candidate"}
             target = {"workspace_id": "w1", "check_id": speed["check_id"]}

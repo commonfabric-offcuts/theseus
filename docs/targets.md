@@ -150,7 +150,16 @@ its reading in the newest release-check run at the live release's commit (never
 a reported run). A pass check is **failed** or has **fewer** cases. A measure is
 compared only with a base run made with the same tools; with none it is
 "not compared", which counts as fewer. With repeated runs, a measure is worse
-only when it is slower in every run. Two records cover a regression: an
+only when it is slower in every run. The paired release-speed gate retains
+its initial readings. If the measured application, web and tools trees
+match Live, timing or count differences in otherwise complete readings
+do not hold the candidate. On changed trees, a timing trips when every
+candidate sample exceeds every Live sample by more than both its check
+tolerance and the greater of 5 ms or 15% of the Live median. The gate
+repeats the pair once on the same harness and holds only timings that
+trip in both pairs. Read-count checks on changed trees use the original
+pair. Measurements keeps the first samples and any replay samples on
+both sides. Two records cover a regression: an
 allowance for fewer cases from a commit on, and the owner's word that one
 measure got worse at one run (accept-worse). Nothing else covers a failure.
 
