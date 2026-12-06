@@ -31,7 +31,10 @@ class SpeedGateCase(unittest.TestCase):
 
             agents = fixture["agent_activity"]
             self.assertEqual(len(agents), 8)
-            self.assertEqual(sum(profile[-1] for profile in release_speed_fixture.AGENTS), 7000)
+            plan = release_speed_fixture.activity_plan(quick=False)
+            self.assertEqual(plan["scale-triage"], {"commands": 50_000, "posts": 6500, "hosted_turns": 6000})
+            self.assertEqual(plan["scale-builder"], {"commands": 25_000, "posts": 7500, "hosted_turns": 3000})
+            self.assertEqual(agents, release_speed_fixture.activity_plan(quick=True))
             shares = [entry["posts"] / entry["commands"] for entry in agents.values()]
             self.assertEqual((min(shares), max(shares)), (.13, .74))
             team = {row["actor_id"]: row for row in fixture_view("workspace_team", workspace_id="w")["items"]}
@@ -42,6 +45,19 @@ class SpeedGateCase(unittest.TestCase):
             self.assertTrue(all(team[actor]["last_recorded_act"] for actor in agents))
             self.assertEqual(team["scale-triage"]["holds"]["deliveries"]["count"], 1)
             self.assertEqual(team["scale-reviewer"]["holds"]["deliveries"]["count"], 0)
+
+            set_aside = fixture["set_aside_dossiers"]
+            cases = set_aside["cases"]
+            self.assertEqual({(case["starred"], case["trigger"]) for case in cases},
+                             {(starred, trigger) for starred in (False, True) for trigger in (
+                                 "agent discussion", "cover change", "names reader", "answers reader", "unaddressed")})
+            positions = fixture_view("stack_positions", topic_id=set_aside["topic_id"],
+                                     message_ids=[case["root_id"] for case in cases])
+            saved = {row["message_id"]: row["stack_position"] for row in positions["items"]}
+            for case in cases:
+                position = saved[case["root_id"]]
+                self.assertEqual(position["aside_revision"], 1)
+                self.assertEqual(position["through"], case["through"])
 
             builder = "scale-builder"
             topic = f"{builder}-work"

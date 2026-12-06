@@ -685,12 +685,14 @@ The installed deploy guard owns the harness and its fixture sources.
 Each receives its own disposable database with at least 30,000 messages, 7,085
 dossiers and 14,800 Notebook pages. The measured topics have 6,235 and 1,458
 messages. The fixture adds 890 dossier stars and 2,752 Notebook stars through
-Core. Its Team has eight synthetic agents with uneven command volumes, post
-shares from 13% to 74%, and 7,000 hosted turn receipts across seven of the
-agents. Their work spans one to four topics each and includes pending and
-acknowledged deliveries. Three agents write Notebook pages and cover
+Core. Its Team has eight synthetic agents with post shares from 13% to 74%.
+The two busiest have 50,000 and 25,000 commands and 6,000 and 3,000 hosted
+turn receipts. Their work spans one to four topics each and includes pending
+and acknowledged deliveries. Three agents write Notebook pages and cover
 payloads, two publish attachments, and one builds two items in a recorded
-release.
+release. Ten archived or kept-starred dossiers exercise the reader’s return
+rules for agent discussion, cover changes, direct messages, answers and
+unaddressed messages. Five of those dossiers carry stars of their own.
 
 To repeat the Team-read baseline, run
 `/usr/bin/python3 -I tools/release_speed_fixture.py CHECKOUT NEW_FIXTURE_DIR`
