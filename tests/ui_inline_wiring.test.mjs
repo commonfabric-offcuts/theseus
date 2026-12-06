@@ -7754,6 +7754,23 @@ test('891 fold, Earlier and Only new cannot restore a hidden question while repl
   }
 });
 
+test('450 a refreshed topic keeps the Reader request but an observed Unsend fences its source', async () => {
+  const f = fixture(), opened = defer(), options = defer();
+  const ref = { kind: 'message', id: 'm450' }, source = { source_ref: ref };
+  f.reader.showAdmittedSource = () => assert.fail('only the source owner can choose when to show the body');
+  f.registry.open = (_ref, request) => { options.resolve(request); return opened.promise; };
+  const pending = f.openSource(ref, f.get('main'));
+  const request = await options.promise;
+  assert.equal(request.currentSource(source), true);
+  f.inject({ ...f, freshness: f.fresh, topic: { ...f.topic, title: 'New title after a poll' } });
+  assert.equal(request.currentSource(source), true);
+  f.views.removals = new Map([[ref.id, { kind: 'unsent' }]]);
+  assert.equal(request.currentSource(source), false);
+  assert.equal(request.currentSource(), true, 'a denial can still keep the private draft reachable');
+  opened.resolve(null);
+  await pending;
+});
+
 const sourcePosition891 = { root_id: 'q891', order_key: 100, order_tie: 1, at: { acts: 0, messages: 8 }, name: null, cover: null };
 test('448 a drawn outline jump keeps its stack and confirms uncertain targets with the anchored page', async () => {
   const root = 'root448', reply = 'reply448', position = { ...sourcePosition891, root_id: root };
