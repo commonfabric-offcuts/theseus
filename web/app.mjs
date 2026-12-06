@@ -5479,7 +5479,7 @@ async function initialize() {
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       trash: (root, row) => keptDossierAct(root, row, 'trash'),
       focusKept: root => {
-        const focus = feedOf().focusAfterDossier(root);
+        const focus = feedOf().focusAfterDossier(root, undefined, false);
         return () => { panes.things?.leave(); focus(); };
       },
       undo: atHeading => {

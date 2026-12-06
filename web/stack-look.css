@@ -167,7 +167,9 @@
   border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;background:var(--stack-folder);color:var(--stack-folder-ink);
   font-size:.78rem;font-weight:400;line-height:var(--stack-meta-lh);text-align:left;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .reply-stack:not(.only-new *) .stack-head-card:not(.stack-frame-head)>.stack-head{padding-left:calc(var(--stack-toggle-size) + 2 * var(--stack-toggle-inset))}
-.stack-frame-head .stack-name:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.stack-frame-head .stack-name:focus-visible,
+.stack-frame-head .stack-name[data-dossier-focus=keyboard]:focus{outline:2px solid var(--focus);outline-offset:1px}
+.reply-stack :is(.stack-toggle,.stack-name)[data-dossier-focus=pointer]:focus-visible{outline:none}
 /* One compact control beside the name replaces the repeated fold bars.
    It is a sibling of the head's message button, never a nested button. */
 .reply-stack:not(.only-new *)>.stack-toggle{position:absolute;z-index:1;left:var(--stack-toggle-inset);top:calc(-1 * var(--stack-tab-h) + var(--stack-toggle-inset));
