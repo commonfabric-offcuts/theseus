@@ -1206,6 +1206,9 @@ dialog.naming-sheet[open] input.name-filter{flex:none;width:100%;max-width:none;
 @media(pointer:coarse){.reply-stack .message-preview{-webkit-user-select:text;user-select:text}}
 /* The header: ↑ ↓ ⋯ ✕ as quiet marks, not boxes. */
 #reader-stepping{display:flex}
+/* Reserve the Reader's layout while the confirmed source is readable and its writing is still loading. */
+#reader[data-editor-pending] :is(.writing-pane,#reader-divider,#reader-star,#reader-aside,#reader-origin,#reader-menu,#reader-parent,#reader-stepping),
+#reader[data-editor-pending] .reading-pane>:not(#source-body){visibility:hidden}
 .reader-header>button,#reader-stepping>button{min-width:2.5rem;min-height:2.5rem;padding:0 .4rem;border-color:transparent;background:transparent;font-size:1.05rem;color:var(--ink)}
 .reader-header>button:hover,#reader-stepping>button:hover{background:var(--soft)}
 #reader-stepping>button:disabled{opacity:.3}
