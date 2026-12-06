@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import uuid
 
-from . import builder_wake, delivery, owner_signal, queue_wake
+from . import delivery, owner_signal, queue_wake
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
 from .database_contention import WriteHold
 from . import work
 from .wake_health import ANSWERING
 from .health import REASON
+from . import builder_wake
 from . import runner_faults
 from . import wake_diagnostics
 
@@ -298,14 +300,17 @@ class Runner:
             return {"status": "renewed", "lease_until_ms": until}, True
         return self._effect(guard, action)
 
-    def publish_queue_hosted_routes(self, guard, runner_token, recipients):
+    def publish_queue_hosted_routes(self, guard, runner_token, recipients, live_revision=None):
         """Record the host's installed routes for this acquisition only."""
+        if live_revision not in (None, "") and (
+                not isinstance(live_revision, str) or not re.fullmatch("[0-9a-f]{40}", live_revision)):
+            raise RunnerError("INVALID_ARGUMENT", "Use a full Live checkout revision")
         actors = json.loads(_routed(recipients))
         def action(db, now):
             ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
             if ownership != "running":
                 return {"status": ownership}, False
-            return {"status": "ok"}, queue_wake.record_hosted_routes(db, runner_token, actors)
+            return {"status": "ok"}, queue_wake.record_hosted_routes(db, runner_token, actors, live_revision)
         return self._effect(guard, action)
 
     def _execution_allowed(self, db):
@@ -315,6 +320,10 @@ class Runner:
         return "NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=recipient_schedule.recipient_id AND end_state IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM metadata WHERE key='hosted_control.v1:'||recipient_schedule.recipient_id AND NOT hosted_execution_allowed(value,recipient_schedule.recipient_id))"
 
     def _next_due(self, db, now, routed=None, *, queue_started_ms=None):
+        builds = []
+        if queue_started_ms is not None:
+            builds = builder_wake.offers(self, db, self._runner_state(db), json.loads(routed), now)
+            routed = builder_wake.routes_ready_for_release(routed, builds, now)
         if routed is None:
             row = db.execute("SELECT next_due_ms FROM recipient_schedule INDEXED BY due_recipients WHERE enabled=1 AND pending_count>0 AND next_due_ms IS NOT NULL AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT 1").fetchone()
         else:
@@ -332,7 +341,6 @@ class Runner:
             due = end if due is None else min(due, end)
         if queue_started_ms is not None:
             actors = json.loads(routed or '[]')
-            builds = builder_wake.offers(self, db, self._runner_state(db), actors, now)
             ready = next(iter(builds), None)
             if ready is not None:
                 due = ready["due"] if due is None else min(due, ready["due"])
@@ -357,20 +365,21 @@ class Runner:
             # A hold that has lapsed is released before anything is chosen (docs/message-edit.md): its work is pending
             # again and due now, so this same claim can hand it.
             released = self._release_lapsed(db, now) > 0
-            # Each routed recipient is one primary-key probe; people and agents
-            # without a route are never read, claimed or attempted here.
-            rows = db.execute("SELECT * FROM recipient_schedule INDEXED BY sqlite_autoindex_recipient_schedule_1 WHERE recipient_id IN (SELECT value FROM json_each(?)) AND enabled=1 AND pending_count>0 AND next_due_ms<=? AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT ?", (routed, now, limit)).fetchall()
             queue_started = state["runner_started_ms"] if queue_hint else None
             queue_item = None
             builds = (builder_wake.offers(self, db, state, json.loads(routed), now)
                       if queue_started is not None else [])
+            ready_routes = builder_wake.routes_ready_for_release(routed, builds, now)
+            # Each routed recipient is one primary-key probe; people and agents
+            # without a route are never read, claimed or attempted here.
+            rows = db.execute("SELECT * FROM recipient_schedule INDEXED BY sqlite_autoindex_recipient_schedule_1 WHERE recipient_id IN (SELECT value FROM json_each(?)) AND enabled=1 AND pending_count>0 AND next_due_ms<=? AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT ?", (ready_routes, now, limit)).fetchall()
             ready_builds = {offer["actor"]: offer for offer in builds if offer["due"] <= now}
             if not rows and queue_started is not None:
                 ready = next(iter(ready_builds.values()), None)
                 if ready is not None:
                     actor = ready["actor"]
                 else:
-                    offer = queue_wake.offer(self, db, queue_started, json.loads(routed), now)
+                    offer = queue_wake.offer(self, db, queue_started, json.loads(ready_routes), now)
                     actor = None
                     if offer is not None and offer[0] <= now:
                         _, queue_item, placement, actor = offer
@@ -480,7 +489,8 @@ class Runner:
                 due = now + delay
             db.execute("INSERT INTO wake_results VALUES (?,?,?)", (attempt["id"], outcome, now))
             # One attempt to reach the agent (health.py): an accepted notice with work waiting stays unanswered until it acts.
-            if not reconciled:
+            superseded = outcome == "unavailable" and reason == "builder_restart_pending"
+            if not (reconciled or superseded):
                 self._claim_settled(db, attempt["id"], outcome, now, reason, work=row["pending_count"], from_turn=from_turn)
             db.execute("UPDATE recipient_schedule SET claim_token=NULL,claim_until_ms=NULL,next_due_ms=?,retry_count=? WHERE recipient_id=?", (due, retry, row["recipient_id"]))
             if outcome == "accepted" and row["pending_count"]:

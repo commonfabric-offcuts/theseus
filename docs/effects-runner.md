@@ -166,8 +166,11 @@ Proof: `tests/test_wake_health.py`.
 A graceful stop records when the runner itself interrupts a hosted turn. At
 startup, the host also reconciles open turns left by the previous runner
 against the pinned thread. An interrupted turn is eligible to resume on the
-new runner as soon as the thread is idle. The wake names the current Live
-release and the item's number and topic when the seat has bound work. A
+new runner as soon as the thread is idle. The wake names the release and the
+item's number and topic when the seat has bound work. A deployment launches
+the runner before it writes the verified release record. A managed runner
+waits for the record of the Live checkout it started from. After 30 seconds
+it can resume interrupted work with no release number. A
 completed turn qualifies for the idle path after four quiet minutes if that
 builder still has work in Build or a recorded lane.
 

@@ -995,7 +995,8 @@ class Host:
                                 work.claim['claim_token'], capable, recovery_fingerprint(config))
         if observation.get('status') != 'observed':
             self._prompt_replied(work)
-            return self._settle(work, 'unavailable', None, 'observation_stale')
+            reason = 'builder_restart_pending' if observation.get('status') == 'restart_pending' else 'observation_stale'
+            return self._settle(work, 'unavailable', None, reason)
         # Sent on every start, so nothing depends on overrides persisting (P2).
         params.update(approvalPolicy="never")
         if config.permission_mode == 'full':

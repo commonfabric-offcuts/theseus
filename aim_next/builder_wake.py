@@ -11,6 +11,7 @@ from .piece_clock import PREFIX as CLOCK_PREFIX
 
 
 QUIET_MS = 4 * 60 * 1000
+RELEASE_RECORD_WAIT_MS = 30 * 1000
 SHUTDOWN = "runner_shutdown"
 TURN = "builder_wake_turn.v1:"
 CLAIM = "builder_wake_claim.v1:"
@@ -97,13 +98,29 @@ def _held(store, db, actor, work):
     return False
 
 
+def _startup_release(db, state):
+    routes = queue_wake._record(db, queue_wake.ROUTES_KEY)
+    revision = routes.get("live_revision")
+    if revision is None:
+        row = db.execute("SELECT number FROM releases ORDER BY number DESC LIMIT 1").fetchone()
+        return (row[0] if row else None), 0
+    if revision:
+        row = db.execute("SELECT number FROM releases WHERE commit_sha=?", (revision,)).fetchone()
+        if row is not None:
+            return row[0], 0
+    # The existing deploy tool launches the runner before recording its verified
+    # release. Give that write time to arrive. If verification never records it,
+    # resume the work without announcing a release number for an older commit.
+    return None, state["runner_started_ms"] + RELEASE_RECORD_WAIT_MS
+
+
 def offers(store, db, state, routed, now):
     actors = sorted(set(routed) & queue_wake._active_hosted_routes(store, db, now))
     if not actors:
         return []
     fallback_builder, _ = queue_wake.build_target(store, db, now)
     pieces = _work(db, actors, fallback_builder)
-    release = None
+    startup_release = None
     result = []
     for actor in actors:
         work = pieces.get(actor)
@@ -131,13 +148,16 @@ def offers(store, db, state, routed, now):
                 continue
             if store._closed(db, work["workspace_id"]) is not None or _held(store, db, actor, work):
                 continue
-        if kind == "restart" and release is None:
-            row = db.execute("SELECT number FROM releases ORDER BY number DESC LIMIT 1").fetchone()
-            release = row[0] if row else 0
         due = ended["at_ms"]
+        release, record_due = None, 0
         if kind == "idle":
             assignment_ms = work["bound_ms"] if work["bound_ms"] is not None else work["entered_ms"]
             due = max(due, assignment_ms) + QUIET_MS
+        else:
+            if startup_release is None:
+                startup_release = _startup_release(db, state)
+            release, record_due = startup_release
+            due = max(due, record_due)
         # A refused or expired dispatch did not necessarily start a turn.
         # Its exact native start is reconciled before another is sent.
         previous = queue_wake._record(db, CLAIM + actor)
@@ -147,12 +167,19 @@ def offers(store, db, state, routed, now):
             if finished is not None:
                 due = max(due, finished["finished_ms"] + delivery.REWAKE_MS)
         due = max(due, schedule["claim_until_ms"] or 0)
-        result.append(dict(actor=actor, due=due, source=ended["source"], piece=work["id"] if work else None,
+        result.append(dict(actor=actor, due=due, record_due=record_due, source=ended["source"], piece=work["id"] if work else None,
                            notice=dict(kind=kind, item=work["number"] if work else None,
                                        topic=work["topic_id"] if work else None,
-                                       release=(release or None) if kind == "restart" else None,
+                                       release=release,
                                        with_deliveries=bool(schedule["pending_count"]))))
     return sorted(result, key=lambda offer: (offer["due"], offer["actor"]))
+
+
+def routes_ready_for_release(routed, offers, now):
+    # Preserve the interrupted turn until its continuation can be handed.
+    # Ordinary deliveries to other seats still enter through the same query.
+    waiting = {offer["actor"] for offer in offers if offer["record_due"] > now}
+    return json.dumps([actor for actor in json.loads(routed) if actor not in waiting]) if waiting else routed
 
 
 def record_claim(db, offer, attempt, token, now):
@@ -164,14 +191,24 @@ def selected_claim(db, actor, token):
     return claim if claim and claim["token"] == token else None
 
 
-def still_current(store, db, actor, token, now):
+def start_status(store, db, actor, token, now):
     claim = selected_claim(db, actor, token)
     if not claim:
-        return True
+        ended = queue_wake._record(db, TURN + actor)
+        if not ended or ended["kind"] != "restart":
+            return "current"
+        # An inbox claim may have been taken before attachment reconciled
+        # the old runner's open turn. Give that newly known continuation
+        # the fresh start, with the original inbox work carried along.
+        return "restart_pending" if offers(store, db, store._runner_state(db), (actor,), now) else "current"
     state = store._runner_state(db)
     current = offers(store, db, state, (actor,), now)
-    return any(offer["source"] == claim["source"] and offer["piece"] == claim["piece"] and
-               offer["notice"] == claim["notice"] for offer in current)
+    # A verified release can arrive while native start is being prepared.
+    # Its number is notice copy, so it cannot invalidate this continuation.
+    work_fields = ("kind", "item", "topic", "with_deliveries")
+    matches = any(offer["source"] == claim["source"] and offer["piece"] == claim["piece"] and
+                  all(offer["notice"][key] == claim["notice"][key] for key in work_fields) for offer in current)
+    return "current" if matches else "stale"
 
 
 def was_delivered(db, actor, source):

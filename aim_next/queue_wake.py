@@ -55,8 +55,10 @@ def _active_hosted_routes(store, db, now):
     return set(snapshot["actors"])
 
 
-def record_hosted_routes(db, runner_token, actors):
+def record_hosted_routes(db, runner_token, actors, live_revision=None):
     snapshot = dict(runner_token=runner_token, actors=actors)
+    if live_revision is not None:
+        snapshot["live_revision"] = live_revision
     if _record(db, ROUTES_KEY) == snapshot:
         return False
     _save(db, ROUTES_KEY, snapshot)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -167,6 +168,32 @@ class BuilderWakeCase(QueueWakeFixture):
         self.assertEqual(self.claims(31000), [])
         self.assertEqual(self.schedule(), self.now - 31000 + QUIET)
 
+    def test_release_wait_preserves_other_deliveries_and_admits_a_fallback_claim(self):
+        self.now += 31000
+        self.start_runner()
+        self.end_after_reattach(observed=False)
+        published = self.store.publish_queue_hosted_routes(self.guard, self.token, self.hosted_routes, "b" * 40)
+        self.assertEqual(published["status"], "ok")
+        self.committed(self.command("message.post", {
+            "body": "Work for both seats.", "intent": "tell", "addressees": [BUILDER, "auditor"],
+        }, {"topic_id": "t-queue"}))
+        other, = self.claims(routed=[BUILDER, "auditor"])
+        self.assertEqual(other["recipient_id"], "auditor")
+        self.assertEqual(self.schedule(), self.now + 30000)
+        self.assertEqual(self.claims(29999), [])
+        claim, = self.claims(1)
+        self.assertIsNone(claim["builder_wake"]["release"])
+        self.assertTrue(claim["builder_wake"]["with_deliveries"])
+
+        deployed = datetime.datetime.fromtimestamp(self.now / 1000, datetime.timezone.utc).isoformat()
+        self.store.record_release({"release": 412, "commit": "b" * 40, "deployed_at": deployed,
+                                   "items": [], "source": "deploy"})
+        observed = self.store.begin_hosted_observation(self.guard, self.token, BUILDER,
+                                                       self.destination, claim["claim_token"], False)
+        self.assertEqual(observed["status"], "observed")
+        self.hand(claim, "once")
+        self.assertEqual(self.claims(), [])
+
     def test_restart_continuation_is_combined_with_pending_deliveries(self):
         self.committed(self.command("message.post", {
             "body": "New work for the interrupted builder.", "intent": "tell", "addressees": [BUILDER],
@@ -181,6 +208,29 @@ class BuilderWakeCase(QueueWakeFixture):
                                                        self.destination, claim["claim_token"], False)
         self.assertEqual(observed["status"], "observed")
         self.hand(claim, "resume-with-deliveries")
+        self.assertEqual(self.claims(), [])
+
+    def test_a_fresh_start_rechecks_a_cutoff_discovered_during_attach(self):
+        self.committed(self.command("message.post", {
+            "body": "Pending while the previous turn is still open.", "intent": "tell", "addressees": [BUILDER],
+        }, {"topic_id": "t-queue"}))
+        self.now += 31000
+        self.start_runner()
+        earlier, = self.claims()
+        self.assertNotIn("builder_wake", earlier)
+        self.end_after_reattach(observed=False)
+
+        observed = self.store.begin_hosted_observation(self.guard, self.token, BUILDER,
+                                                       self.destination, earlier["claim_token"], False)
+        self.assertEqual(observed["status"], "restart_pending")
+        failed = self.sql("SELECT failed_wakes FROM wake_facts WHERE recipient_id=?", (BUILDER,))
+        self.store.finish_wake(self.guard, self.token, earlier["claim_token"],
+                               "unavailable", reason="builder_restart_pending")
+        self.assertEqual(self.sql("SELECT failed_wakes FROM wake_facts WHERE recipient_id=?", (BUILDER,)), failed)
+        resume, = self.claims()
+        self.assertEqual(resume["builder_wake"]["kind"], "restart")
+        self.assertTrue(resume["builder_wake"]["with_deliveries"])
+        self.hand(resume, "resume-with-deliveries")
         self.assertEqual(self.claims(), [])
 
     def reserve_lost_start(self):
@@ -323,6 +373,26 @@ class TwoSeatBuilderRestartCase(native.HostCase):
             self.assertEqual(receipt["status"], "committed", receipt)
 
     def test_two_interrupted_seats_each_get_one_bound_wake_from_a_fresh_runner(self):
+        self.check_two_interrupted_seats()
+
+    def test_two_seats_wait_for_their_release_record_after_runner_start(self):
+        live = self.root / "live"
+        live.mkdir()
+        subprocess.run(["git", "init", "-q", str(live)], check=True, capture_output=True)
+        broker = live / "bin" / "aim-next-codex-broker"
+        broker.parent.mkdir()
+        broker.write_text("#!/bin/sh\nexit 1\n")
+        broker.chmod(0o700)
+
+        def commit(label):
+            git = ["git", "-C", str(live), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"]
+            subprocess.run(git + ["commit", "-qm", label, "--allow-empty"], check=True, capture_output=True)
+            return subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
+
+        prior, deployed = commit("prior release"), commit("deployed release")
+        self.check_two_interrupted_seats(broker=broker, prior=prior, deployed=deployed)
+
+    def check_two_interrupted_seats(self, *, broker=None, prior="a" * 40, deployed=None):
         threads = self.prepare_builders()
         runner = self.runner()
         items = {}
@@ -334,11 +404,23 @@ class TwoSeatBuilderRestartCase(native.HostCase):
         self.stopped_cleanly(runner)
         self.assertEqual([(row["final_status"], row["error_code"]) for row in self.turns_rows()],
                          [("interrupted", "runner_shutdown")] * 2)
-        deployed = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        self.store.record_release({"release": 411, "commit": "a" * 40, "deployed_at": deployed,
+        released_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        self.store.record_release({"release": 411, "commit": prior, "deployed_at": released_at,
                                    "items": [999], "source": "backfill"})
 
-        resumed = self.runner()
+        if broker is None:
+            resumed = self.runner()
+        else:
+            resumed = self.runner("--broker-executable", str(broker))
+            for _ in threads:
+                resumed.event("host_resume")
+            started, = self.sql("SELECT runner_started_ms FROM runner_state")[0]
+            schedule = self.store.runner_schedule(list(threads), queue_hint=True)
+            self.assertEqual(schedule["next_due_ms"], started + 30000)
+            self.assertEqual(len(self.turn_rpcs()), 2)
+            self.store.record_release({"release": 412, "commit": deployed, "previous": prior,
+                                       "deployed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                       "items": [], "source": "deploy"})
         starts = [resumed.event("host_dispatch", outcome="handed", mode="start") for _ in threads]
         self.assertEqual({event["actor_id"] for event in starts}, set(threads))
         completed = sum(event.get("event") == "host_turn_end" and event.get("status") == "completed"
@@ -355,7 +437,7 @@ class TwoSeatBuilderRestartCase(native.HostCase):
             self.assertNotEqual(first["clientUserMessageId"], recovery["clientUserMessageId"])
             text = recovery["input"][0]["text"]
             self.assertIn("runner restarted", text)
-            self.assertIn("Release 411", text)
+            self.assertIn(f"Live is Release {412 if broker else 411}", text)
             self.assertIn(f"bound item {items[actor]}", text)
             self.assertIn(f"aim-next read build-{actor}", text)
             if actor != native.AGENT:

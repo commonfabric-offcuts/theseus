@@ -277,9 +277,11 @@ class HostedRecovery:
             claim = db.execute('SELECT recipient_id,claim_until_ms FROM recipient_schedule WHERE claim_token=?', (claim_token,)).fetchone()
             if not claim or claim['recipient_id'] != actor or claim['claim_until_ms'] <= now:
                 return {'status':'stale'}, False
-            if (not queue_wake.still_current(self, db, actor, claim_token, now)
-                    or not builder_wake.still_current(self, db, actor, claim_token, now)):
+            if not queue_wake.still_current(self, db, actor, claim_token, now):
                 return {'status':'stale'}, False
+            start = builder_wake.start_status(self, db, actor, claim_token, now)
+            if start != 'current':
+                return {'status':start}, False
             context = self._recovery_context(db, actor, destination)
             if context is not None:
                 context['config_sha256'] = fingerprint
