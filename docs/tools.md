@@ -685,8 +685,24 @@ The installed deploy guard owns the harness and its fixture sources.
 Each receives its own disposable database with at least 30,000 messages, 7,085
 dossiers and 14,800 Notebook pages. The measured topics have 6,235 and 1,458
 messages. The fixture adds 890 dossier stars and 2,752 Notebook stars through
-Core. Every view has 25 ms of added delay. A second Reader open adds 80 ms to its
-editor-state read with the ordinary open as its control.
+Core. Its Team has eight synthetic agents with uneven command volumes, post
+shares from 13% to 74%, and 7,000 hosted turn receipts across seven of the
+agents. Their work spans one to four topics each and includes pending and
+acknowledged deliveries. Three agents write Notebook pages and cover
+payloads, two publish attachments, and one builds two items in a recorded
+release.
+
+To repeat the Team-read baseline, run
+`/usr/bin/python3 -I tools/release_speed_fixture.py CHECKOUT NEW_FIXTURE_DIR`
+and keep stdin open. The tool prints the fixture origin and its per-agent
+command and turn counts. Open `?team=w` on that origin as the fixture reader
+or read `workspace_team` for workspace `w`. Closing stdin stops the server.
+Use a new disposable directory for each run so the hosted receipts use that
+fixture's authority and path.
+
+In the paired browser check, every view has 25 ms of added delay. A second
+Reader open adds 80 ms to its editor-state read with the ordinary open as its
+control.
 
 Each measure has three samples per tree. Measurements shows the median and
 keeps the first and replay samples from both sides. When the application,

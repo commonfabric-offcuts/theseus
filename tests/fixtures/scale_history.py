@@ -61,6 +61,7 @@ def notes(randomizer, paragraphs):
 class History(Seed):
     target_topic = "target"
     target_last = False
+    team = ("reader", "worker")
 
     def __init__(self, root, shape=Shape()):
         self.shape = shape
@@ -69,7 +70,7 @@ class History(Seed):
         super().__init__(root, count=shape.target_messages)
 
     def populate(self):
-        self.command("workspace.create", {"id": "w", "title": "Synthetic field operations", "team": ["reader", "worker"]})
+        self.command("workspace.create", {"id": "w", "title": "Synthetic field operations", "team": list(self.team)})
         other = [f"field-{n:03}" for n in range(self.shape.topics - 1)]
         weights = [self.randomizer.randrange(1, 13) for _ in other]
         budget = self.shape.messages - self.shape.target_messages - len(other)
