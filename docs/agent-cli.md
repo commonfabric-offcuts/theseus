@@ -577,11 +577,12 @@ are absolute local times.
   piece's in the order its card names them, then the items not in a piece, in
   their placed order.
 - `item OUTCOME N` shows one item with its stages and events.
-- `item-edit OUTCOME N [--title T] [--size small|medium|large|none] [--group G] [--words FILE|-]`
+- `item-edit OUTCOME N [--title T] [--size small|medium|large|none] [--group G] [--needs N,M] [--words FILE|-]`
   lets any outcome member edit the supplied fields directly, then shows the
   item as read back. Supply at least one option. `--words` reads UTF-8 from
   a regular file or standard input (`-`); an empty file clears the words,
   `--group ''` clears the Candidate group and `--size none` clears the size.
+  `--needs N,M` sets item prerequisites. `--needs ''` clears them.
   Words keep their whitespace; Core keeps its existing text validation
   (at most 16,384 UTF-8 bytes for words), membership and shipped-item rules.
   The verb reads the current item revision before
@@ -596,7 +597,7 @@ are absolute local times.
 - `stages OUTCOME [--set FILE]` lists the stages, or replaces them from JSON
   and lists them as read back (`READ_BACK_UNCONFIRMED`, exit 1, when that
   read fails after the stages were recorded).
-- `add OUTCOME --title T [--size S] [--section S] [--group G] [--from MSG,...] [--note N] [--raised-by A] TEXT`
+- `add OUTCOME --title T [--size S] [--section S] [--group G] [--needs N,M] [--from MSG,...] [--note N] [--raised-by A] TEXT`
   adds an item; `add-source OUTCOME N --from MSG,...|--page ID|--note N` adds
   where it came from.
 - `move OUTCOME N --above M | --below M | --to SECTION [--note TEXT] | --undo EVENT [--underway] [--because MSG]`.
@@ -617,6 +618,10 @@ are absolute local times.
   work on items in a topic; `enter-stage PIECE STAGE [--round R] [--left approved|sent-back|passed|held] [--note N] [--ask MSG]`,
   `stage-note PIECE TEXT`, `combine OUTCOME --pieces P,... --topic T [--release N] [--commit SHA] [--ask MSG]`
   and `finish PIECE` move it along.
+  For the first item in Next with its prerequisites finished, use
+  `piece OUTCOME N --topic T --stage build --take-next --clock FILE`.
+  The same command moves it to Now and binds the free lane. `item` shows any
+  prerequisites that kept earlier items in Next.
 - `post --subject item:92,item:93` names the items a message is about; an ask
   about an item puts it in the asked person's "Waiting on you".
 - `post --asks A --blocks piece:P` (or `release:N`) names the piece or release
