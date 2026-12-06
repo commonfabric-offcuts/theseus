@@ -36,11 +36,13 @@ class KeptStarredDossiersCase(StackCase):
         self.archive(root)
         self.archive(archived)
         expected = {"open": 2, "archived": 1, "open_dossiers": 3}
-        for view in ("topic_dossiers", "topic_dossier_counts", "topic_open_dossiers", "dossier_archive"):
-            # The feed's stack positions share the same stars as its root selection.
+        for view, lookups in (("topic_dossiers", 1), ("topic_dossier_counts", 0),
+                              ("topic_open_dossiers", 1), ("dossier_archive", 1)):
+            # The feed shares the star lookup with its stack positions. The
+            # next counts read reuses the classified roots from that feed.
             with patch.object(stacks, "starred_in", wraps=stacks.starred_in) as stars:
                 answer = self.read(view)
-                self.assertEqual(stars.call_count, 1, view)
+                self.assertEqual(stars.call_count, lookups, view)
             if view != "dossier_archive":
                 self.assertEqual(answer["counts"], expected)
         rail = self.read("topic_open_dossiers")
