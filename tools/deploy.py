@@ -1096,7 +1096,7 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
     if trained is not None and 'admission' in trained:
         measured['train']['admission'] = trained['admission']
     if record_times is not None:
-        measured["speed_gate"] = written["speed_gate"]
+        measured["speed_gate"] = {key: written["speed_gate"][key] for key in ("rule", "replayed")}
     measured = dict(measured, **steps_beyond_policy(config, head))
     planned, before, commits, latest = release_plan(config, head, sha, measured, number, no_items, live_since, revert,
                                                    evidence=evidence.resolve())

@@ -85,10 +85,11 @@ The view adds `deployed_ms` (the same time in epoch milliseconds),
 ```
 
 When the deploy runs the paired speed check, `measurements.speed_gate`
-records the runtime tree and archive fingerprints and whether a second pair ran. A
-release with identical measured application, web and tools trees records
-that reason for passing the speed gate. Measurements keeps the samples
-from both pairs, and the deploy evidence retains the original reports.
+records the comparison rule and whether a second pair ran. A release with
+identical measured application, web and tools trees records that reason
+for passing the speed gate. Measurements keeps the samples from both
+pairs. The deploy evidence retains both fingerprints and the original
+reports.
 See [What got worse](targets.md#what-got-worse).
 
 Hosted Python jobs are partitions of one `python-units` step, not extra release

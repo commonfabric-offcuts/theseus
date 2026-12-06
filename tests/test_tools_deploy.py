@@ -2946,15 +2946,18 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         first = self.pair({timing["source"]: [150, 160, 170]}, {timing["source"]: [100, 110, 120]})
         view = dict(live_view(), checks=[timing], readings={})
         host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
-        with mock.patch.object(deploy.release_speed, "runtime_trees", return_value={"web": HEAD}), \
+        trees = dict.fromkeys(deploy.release_speed.RUNTIME_TREES, HEAD)
+        with mock.patch.object(deploy.release_speed, "runtime_trees", return_value=trees), \
                 mock.patch.object(deploy.release_speed, "measure", return_value=first) as measure, \
                 mock.patch.object(deploy, "run", host):
             self.planned(host)
         measure.assert_called_once()
-        gate = json.loads((self.evidence / "02-release.json").read_text())["record"]["measurements"]["speed_gate"]
-        self.assertEqual(gate, {"rule": speed_checks.MATCHING_TREES,
-                                "trees": {"live": {"web": HEAD}, "candidate": {"web": HEAD}},
-                                "archives": self.ARCHIVES, "replayed": False})
+        measured = json.loads((self.evidence / "02-release.json").read_text())["record"]["measurements"]
+        compacted = releases.compact_measurements(measured, self.evidence / "measurements.json")
+        self.assertEqual(compacted["speed_gate"], {"rule": speed_checks.MATCHING_TREES, "replayed": False})
+        evidence = json.loads((self.evidence / "02-speed.json").read_text())["gate"]
+        self.assertEqual(evidence["trees"], {"live": trees, "candidate": trees})
+        self.assertEqual(evidence["archives"], self.ARCHIVES)
         reading = json.loads((self.evidence / "02-checks.json").read_text())["run"]["readings"][0]
         self.assertEqual(reading["detail"]["runs"], [150, 160, 170])
 
