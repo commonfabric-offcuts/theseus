@@ -120,6 +120,13 @@ try {
 
       const recentId = await ask('recent', 'Who should send the checklist?', 'Let the reviewer send it');
       await pick(recentId, 'Let the reviewer send it');
+      await writeFile(clockFile, String(base + 961_000));
+      await page.clock.setFixedTime(new Date(base + 961_000));
+      await writeCover('recent-still-inline', 'The build is ready for review.');
+      await visit();
+      await chosen('Let the reviewer send it').waitFor();
+      assert.equal(await summary.locator('.cover-decision-count').textContent(), '2');
+      await cover.screenshot({ path: join(out, `${width}-cover-recent.png`), animations: 'disabled' });
       const countBefore = queries.length;
       await (width === 390 ? summary.tap() : summary.click());
       await rows.first().waitFor();
@@ -128,15 +135,37 @@ try {
       assert.equal(await rows.locator('button').count(), 0);
       assert.equal(await rows.locator('time').count(), 2);
       assert.equal(await rows.first().locator('.cover-decision-option').evaluate(node =>
-        node.scrollWidth <= node.clientWidth + 1), true, 'the short choice stays fully visible beside a long question');
+        node.scrollWidth <= node.clientWidth + 1), true, 'the short choice stays fully visible with a long question');
       assert.equal(await chosen('Let the reviewer send it').count(), 1);
-      assert.ok((await rows.evaluateAll(items => items.map(row => ({
-        height: row.getBoundingClientRect().height,
-        line: parseFloat(getComputedStyle(row).lineHeight),
-        scrollWidth: row.scrollWidth, width: row.clientWidth,
-      })))).every(row => row.height <= row.line + 5 && row.scrollWidth <= row.width + 1));
+      for (const layout of await rows.evaluateAll(items => items.map(row => {
+        const box = row.getBoundingClientRect();
+        const question = row.querySelector('.cover-decision-question').getBoundingClientRect();
+        const arrow = row.querySelector('.cover-decision-arrow').getBoundingClientRect();
+        const option = row.querySelector('.cover-decision-option').getBoundingClientRect();
+        const credit = row.querySelector('.cover-decision-credit').getBoundingClientRect();
+        return {
+          questionWidth: question.width, rowWidth: box.width,
+          questionBottom: question.bottom, optionTop: option.top,
+          arrowBottom: arrow.bottom, optionBottom: option.bottom, creditTop: credit.top, creditBottom: credit.bottom,
+          height: box.height, lineHeight: parseFloat(getComputedStyle(row).lineHeight),
+          scrollWidth: row.scrollWidth,
+        };
+      }))) {
+        assert.ok(layout.scrollWidth <= layout.rowWidth + 1, 'the decision stays within the cover');
+        assert.ok(Math.abs(layout.arrowBottom - layout.optionBottom) <= 1, 'the arrow and choice share a line');
+        assert.ok(layout.creditTop < layout.optionBottom && layout.creditBottom > layout.optionTop,
+          'the credit shares the choice line');
+        if (width === 390) {
+          assert.ok(layout.questionWidth >= layout.rowWidth - 1, 'the narrow question uses the full row');
+          assert.ok(layout.questionBottom <= layout.optionTop + 1, 'the choice starts on the second line');
+          assert.ok(layout.height <= layout.lineHeight * 2 + 8, 'the narrow decision fits two lines');
+        } else {
+          assert.ok(layout.height <= layout.lineHeight + 5, 'the wide decision fits one line');
+        }
+      }
       assert.equal(queries.slice(countBefore).includes('source'), false, 'disclosing history needs no source read');
       await decided.screenshot({ path: join(out, `${width}-open.png`), animations: 'disabled' });
+      await cover.screenshot({ path: join(out, `${width}-cover-open.png`), animations: 'disabled' });
       await visit();
       await rows.first().waitFor();
       assert.equal(await decided.evaluate(node => node.open), true, 'the reader’s open choice survives reload');
@@ -146,6 +175,23 @@ try {
       const answers = selection.answered_choices;
       const answer = answers.find(row => row.ask_id === latestId).answer;
       assert.ok(answers.some(row => row.ask_id === olderId) && answers.some(row => row.ask_id === recentId));
+      if (width === 390) {
+        await page.clock.setFixedTime(new Date(base + 3 * 86_400_000));
+        for (const narrowWidth of [390, 320]) {
+          await page.setViewportSize({ width: narrowWidth, height: 940 });
+          await visit();
+          const credit = rows.first().locator('.cover-decision-credit');
+          const time = credit.locator('time');
+          await time.waitFor();
+          assert.match(await time.textContent(), / [A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2}$/);
+          const fits = await credit.evaluate(node => {
+            const person = node.firstElementChild.getBoundingClientRect();
+            const time = node.lastElementChild.getBoundingClientRect();
+            return person.width > 0 && time.right <= node.getBoundingClientRect().right + 1;
+          });
+          assert.ok(fits, `a dated credit leaves room for the person at ${narrowWidth}px`);
+        }
+      }
       if (width === 1280) {
         const questionWords = rows.first().locator('.cover-decision-question');
         await questionWords.scrollIntoViewIfNeeded();
@@ -180,7 +226,7 @@ try {
         assert.equal(canonical.quotes[0].end, Array.from(excerpt).length);
       }
       report.push({ width, foldedDefault: true, savedOpen: true, recentInline: true, newestFirst: true,
-        compact: true, sentQuote: width === 1280 });
+        decisionLines: width === 390 ? 2 : 1, sentQuote: width === 1280 });
     } finally {
       await context.close();
     }

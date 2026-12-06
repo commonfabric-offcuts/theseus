@@ -396,7 +396,9 @@ refresh or an open reader's clock leaves the display in place. Older answers
 share a Decided disclosure, newest answer time first. It starts folded and
 uses the reader's saved disclosure preference. The folded row shows the
 count, the latest choice and its time. The open rows show the question,
-chosen option, person and time in one line each.
+chosen option, person and time on one line above 480 px. At 480 px or
+less the question has its own line, with the choice, person and time
+on the line below.
 
 The disclosure uses the cover's existing bounded choice history, which
 keeps the latest eight recorded answers by answer time. A

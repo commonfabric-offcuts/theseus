@@ -765,6 +765,24 @@
 .cover-decision-arrow{white-space:pre;flex:none}
 .cover-decision-credit{font:.75rem ui-monospace,SFMono-Regular,Consolas,monospace}
 .cover-decision-credit time,.cover-decided .cover-section-peek time{flex:none;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+@media(max-width:480px){
+  .cover-decision-row{
+    grid-template-columns:max-content minmax(0,1fr) fit-content(55%);
+    grid-template-rows:auto auto;gap:.1em .4em
+  }
+  .cover-decision-words{
+    display:grid;grid-area:1 / 1 / 3 / -1;
+    grid-template-columns:subgrid;grid-template-rows:subgrid
+  }
+  .cover-decision-question{grid-area:1 / 1 / 2 / -1}
+  .cover-decision-arrow{grid-area:2 / 1}
+  .cover-decision-option{grid-area:2 / 2;max-width:none}
+  .cover-decision-credit{grid-area:2 / 3;align-self:baseline}
+  .cover-decision-credit>.cover-decision-clip{min-width:3ch}
+  .cover-decision-credit time{
+    flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+  }
+}
 .cover-settled-credit{color:var(--muted);font-size:.8rem;margin-bottom:.3rem}
 .cover-settled-credit:empty{display:none}
 .cover-settled-paragraph,.cover-settled-item{display:grid;grid-template-columns:1rem minmax(0,1fr) max-content;
