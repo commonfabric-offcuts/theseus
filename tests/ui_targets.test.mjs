@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installDocument, buttons, named } from './targets-dom.mjs';
-import { OutcomeTargets, paintTopicTarget } from '../web/targets.mjs';
+import { MeasurementsPage, OutcomeTargets, paintTopicTarget } from '../web/targets.mjs';
 import { KIND_CHIPS, KIND_QUESTION, WRITE_KEYS, REACH_WHY_FIRST, askWords, kindWords } from '../web/targets-words.mjs';
 
 const drain = () => new Promise(resolve => setImmediate(resolve));
@@ -33,6 +33,47 @@ function page(t, answer, { topics = [], refuse = null } = {}) {
 
 const key = (field, name, more = {}) => field.dispatch('keydown', { key: name, shiftKey: false, isComposing: false, repeat: false, stopPropagation(){}, ...more });
 const type = (field, words) => { field.value = words; field.dispatch('input'); };
+
+test('Measurements gives the before, after, and signed disk change for each release', async t => {
+  const dom = installDocument(t);
+  const host = dom.host(), header = { eyebrow: dom.host(), title: dom.host(), description: dom.host() };
+  const latest = { release: 23, before_bytes: 48e9, after_bytes: 49.3e9, bytes: 1.3e9 };
+  const older = { release: 22, before_bytes: 50e9, after_bytes: 49e9, bytes: -1e9 };
+  const page = new MeasurementsPage({ host, header, workspace: 'w1', read: async (name, args) =>
+    name === 'outcome_checks' ? view() : { checks: [], 'disk-freed': args.cursor === 23
+      ? { readings: [older], next_cursor: null } : { readings: [latest], next_cursor: 23 } } });
+  await page.load();
+  assert.match(host.textContent, /Release 2348\.0 GB49\.3 GB\+1\.3 GB/);
+  await buttons(host).find(button => button.textContent === 'Older disk readings').onclick();
+  assert.match(host.textContent, /Release 2250\.0 GB49\.0 GB-1\.0 GB/);
+});
+
+test('an older disk page survives a live first-page refresh and preserves the newest release', async t => {
+  const dom = installDocument(t);
+  const host = dom.host(), header = { eyebrow: dom.host(), title: dom.host(), description: dom.host() };
+  const row = release => ({ release, before_bytes: 0, after_bytes: 0, bytes: 0 });
+  const readings = (release, next_cursor) => ({ checks: [], 'disk-freed': { readings: [row(release)], next_cursor } });
+  let release = 23, finish;
+  const older = new Promise(resolve => { finish = resolve; });
+  const page = new MeasurementsPage({ host, header, workspace: 'w1', read: async (name, args) =>
+    name === 'outcome_checks' ? view() : args.cursor === 23 ? older : args.cursor === 26
+      ? readings(25, null) : readings(release, release) });
+  await page.load();
+  const first = buttons(host).find(button => button.textContent === 'Older disk readings').onclick();
+  release = 24;
+  await page.load();
+  finish(readings(22, null));
+  await first;
+  assert.match(host.textContent, /Release 24/);
+  assert.match(host.textContent, /Release 22/);
+  await page.load();
+  assert.match(host.textContent, /Release 22/);
+  assert.equal(buttons(host).some(button => button.textContent === 'Older disk readings'), false);
+  release = 26;
+  await page.load();
+  await buttons(host).find(button => button.textContent === 'Older disk readings').onclick();
+  assert.match(host.textContent, /Release 26.*Release 25.*Release 24.*Release 23.*Release 22/);
+});
 
 test('the owner chooses the kind with two chips, one tap each, and the current one is pressed', async t => {
   const f = page(t, view());

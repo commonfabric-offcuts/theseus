@@ -735,7 +735,8 @@ Views:
   item names its recipients in `waiting_for` and pairs each recipient with
   their Ask in `waiting_asks`.
 - `pipeline_item {workspace_id, number}`: one item with every source, piece and
-  event.
+  event. Each release piece includes `source_piece_ids` from its own combine
+  fact.
 - `pipeline_row {workspace_id}`: the rail's row (title, how many asks wait on
   the reader, the newest work seen in a Now piece's topic), `you_own`, and
   `you_steer` (the owner or the coordinator, who may turn it on). The
