@@ -40,6 +40,7 @@ if [ "$#" -eq 3 ]; then
 fi
 PHASES="preflight-early node-suite preflight land"
 A=$(attempt "$F" "$W" "$LIVE") || { echo "STOP: cannot open a receipts folder under $F/attempts"; exit 2; }
+/usr/bin/python3 -I "$K/cleanup_released_work.py" --record-carry "$A" "$W" || { seal "$A"; exit 2; }
 # Keep the required folder in the array: Bash 3.2 treats empty arrays as unset under set -u.
 LAND_ARGS=("$F")
 [ "$#" -ne 3 ] || LAND_ARGS+=(--attempt "$A")
@@ -70,6 +71,4 @@ phases "$A" $PHASES; seal "$A"
 echo "LIVE $ITEM as release $(spec "$F" release) at $(git -C "$LIVE" rev-parse --short HEAD) $(date '+%-I:%M %p')"
 bash "$K/publish.sh" "$ITEM" "$A"; PRC=$?
 echo "LANDED $ITEM $(git -C "$LIVE" rev-parse --short HEAD) $(date '+%-I:%M %p') receipts $A"
-# The carry worktree is finished once the release is live; a plain remove refuses a dirty tree, which then stays.
-git -C "$(cfg clone)" worktree remove "$W" 2>&1 | tail -1; [ -d "$W" ] && echo "KEPT carry worktree $W" || echo "removed carry worktree $W"
 [ "$PRC" = 0 ] || { echo "NOT PUBLISHED: finish with: bash $K/publish.sh $ITEM $A"; exit 6; }
