@@ -31,6 +31,12 @@ Posts are not rules; only that page is.
   estimate in the item's topic before implementation.
 - Work in your own clone. Use the verified Live release or the approved
   predecessor named in Build Master's assignment and record that base commit.
+- Put changes to guarded release tools or the guarded speed test board in
+  their own items. When a product item needs the guarded change to work or
+  pass its checks, add the guarded item to the product item's prerequisites.
+  Pass the full list, including existing prerequisites, to
+  `item-edit OUTCOME ITEM --needs N[,M...]`. The guarded diff takes the judged route.
+  The product diff follows the landing path for its own paths.
 - Write the change with tests that exercise the behavior and fail without it.
   Follow AGENTS.md. Change the database schema only when the item says so, and
   say so up front, because a schema step lands differently.
