@@ -3,10 +3,13 @@ from __future__ import annotations
 """Read the reader's dossier order, counts and bounded list metadata."""
 
 import json
+from collections import OrderedDict
+from threading import Lock
 
 from .contract import Refusal, _identifier
 from .cover_values import display_cover_nature
 from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
+from .health import committed_health_light
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import mark, revision, withheld, words
 from .stacks import MEMBERS, StackRoots, _dossier_totals, current_acts, dossier_starred, topic_stars
@@ -18,6 +21,36 @@ from .whispers import VISIBLE
 PAGE_SIZE = 8
 REPLIES = 2
 OPEN_LIST_SIZE = 40
+_FRONT_PAGES = OrderedDict()
+_FRONT_PAGES_LOCK = Lock()
+_FRONT_PAGE_LIMIT = 64
+
+
+def _front_page_key(db, binding, actor, topic):
+    # Use the content stamp from this same SQLite snapshot. Read exposure,
+    # read-through, and open timing samples usually advance only the commit.
+    # The authority epoch also separates restored copies of a history.
+    metadata = dict(db.execute("SELECT key,value FROM metadata WHERE key IN ('commit_seq','health_light')"))
+    _, content = committed_health_light(metadata.get("health_light"), int(metadata["commit_seq"]))
+    if content is None:
+        return None
+    return binding["authority_id"], binding["authority_epoch"], actor, topic["id"], content
+
+
+def _get_front_page(cache_key):
+    with _FRONT_PAGES_LOCK:
+        page = _FRONT_PAGES.get(cache_key)
+        if page is not None:
+            _FRONT_PAGES.move_to_end(cache_key)
+        return page
+
+
+def _keep_front_page(cache_key, page):
+    with _FRONT_PAGES_LOCK:
+        _FRONT_PAGES[cache_key] = page
+        _FRONT_PAGES.move_to_end(cache_key)
+        if len(_FRONT_PAGES) > _FRONT_PAGE_LIMIT:
+            _FRONT_PAGES.popitem(last=False)
 
 
 def cursor_key(value):
@@ -50,8 +83,23 @@ def _archived(db, actor, root, through):
     return newest_other is None or newest_other <= through
 
 
-def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None, tag=None):
+def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,
+               tag=None, binding=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
+    cache_key = None
+    if (binding is not None and before is None and through is None and window is None
+            and tag is None and limit <= OPEN_LIST_SIZE):
+        cache_key = _front_page_key(db, binding, actor, topic)
+    if cache_key is not None:
+        cached = _get_front_page(cache_key)
+        if cached is not None:
+            open_rows, listed_rows, counts = cached
+            selected = []
+            if limit:
+                selected = ([dict(row, kept=kept) for row, kept in listed_rows[:limit + 1]]
+                            if include_kept else list(open_rows[:limit + 1]))
+            return selected, dict(counts), []
+
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
     parent_visible = VISIBLE.replace("m.", "parent.")
@@ -76,6 +124,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         " ORDER BY rank DESC,tie DESC,m.seq DESC", params)
     context = {} if context is None else context
     selected, open_count, archived, kept_count = [], 0, 0, 0
+    open_rows, listed_rows = [], []
     stars = None if topic["kind"] == "topic" else {}
     gaps, anchor, gap = [], None, None
     for row in rows:
@@ -94,8 +143,13 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                 archived += 1
                 continue
             kept_count += 1
-            if not include_kept:
-                continue
+        if cache_key is not None:
+            if in_feed and len(open_rows) <= OPEN_LIST_SIZE:
+                open_rows.append(row)
+            if len(listed_rows) <= OPEN_LIST_SIZE:
+                listed_rows.append((row, not in_feed))
+        if not in_feed and not include_kept:
+            continue
         position = key(row)
         if (limit and len(selected) <= limit and (before is None or position < before)
                 and (through is None or position >= through)):
@@ -121,6 +175,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     counts = {"open": open_count, "archived": archived}
     if kept_count:
         counts["open_dossiers"] = open_count + kept_count
+    if cache_key is not None:
+        _keep_front_page(cache_key, (tuple(open_rows), tuple(listed_rows), dict(counts)))
     return selected, counts, gaps
 
 

@@ -792,7 +792,7 @@ class Conversation:
         from .dossier_feed import page_roots, window_scope
         topic = self._topic(db, actor, args.get("topic_id"))
         window = window_scope(args["window"]) if "window" in args else None
-        _, counts, gaps = page_roots(db, actor, topic, window=window)
+        _, counts, gaps = page_roots(db, actor, topic, window=window, binding=self.binding)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         result = {"instance_id": self.instance_id, "topic_id": topic["id"], "counts": counts, "commit_seq": int(commit)}
         if window is not None:
@@ -805,7 +805,7 @@ class Conversation:
         limit = min(PAGE_SIZE, _page_size(args))
         context = {}
         roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
-                                     cursor_key(args.get("through")), context=context)
+                                     cursor_key(args.get("through")), context=context, binding=self.binding)
         members = recent_members(db, actor, topic["id"], roots[:limit])
         preview_ids = []
         for root, replies in members.items():
@@ -848,7 +848,7 @@ class Conversation:
             roots, counts = [], {"open": 0, "archived": 0}
         else:
             roots, counts, _ = page_roots(db, actor, topic, limit, before,
-                                         include_kept=True, context=context, tag=tag)
+                                         include_kept=True, context=context, tag=tag, binding=self.binding)
         stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots and topic["kind"] == "topic" else None
         items = open_list_items(db, actor, topic, roots[:limit], self._ask_waits, stars=stars)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
