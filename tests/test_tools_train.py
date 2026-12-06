@@ -209,7 +209,7 @@ class TrainCase(Repositories, deploys.DeployCase):
 
 
 class DeployGroup(TrainCase):
-    def group(self, claims, trailer):
+    def group(self, claims, trailer, *, candidate_message="Group carry"):
         self.git(self.work, "push", "-q", "--force", "origin", self.L + ":refs/heads/" + BRANCH)
         sources = []
         for lane, day, claim in zip(("first", "second"), (3, 2), claims):
@@ -220,9 +220,9 @@ class DeployGroup(TrainCase):
                 self.git(self.work, "commit", "-q", "-m", lane + "\n\n" + claim)
             sources.append(self.git(self.work, "rev-parse", "HEAD"))
         tree = self.git(self.work, "merge-tree", "--write-tree", *sources)
-        candidate = self.git(self.work, "commit-tree", tree, "-p", sources[0], "-p", sources[1], "-m", "Group carry")
+        candidate = self.git(self.work, "commit-tree", tree, "-p", sources[0], "-p", sources[1], "-m", candidate_message)
         merge = self.merge(candidate, trailer=trailer)
-        return merge, self.train(merge, sources)
+        return merge, self.train(merge, sources, ordinary_group=True)
 
     def test_group_uses_merge_order_on_two_predeployment_attempts(self):
         merge, train = self.group(("Pipeline: 481", "Pipeline: 482"), "Pipeline: 481, 482")
@@ -233,6 +233,7 @@ class DeployGroup(TrainCase):
                 self.trained(self.host(), train, merge, self.hub())
                 receipt = self.evidence_of("02-release")
                 self.assertEqual(receipt["record"]["items"], [481, 482])
+                self.assertEqual(receipt["record"]["measurements"]["train"]["group_head"], self.pull["head"]["sha"])
                 self.assertEqual([row["items"] for row in receipt["commits"] if row["items"]],
                                  [[482], [481], [481, 482]])
         self.assertEqual(self.git(self.live, "rev-parse", "HEAD"), self.L)
@@ -254,6 +255,20 @@ class DeployGroup(TrainCase):
                 self.assertNotIn("02-release", self.records())
                 self.assertEqual(self.kills, [])
 
+    def test_the_candidate_merge_cannot_supply_a_missing_source_claim(self):
+        merge, train = self.group(("Pipeline: 481", "Docs"), "Pipeline: 481, 482",
+                                  candidate_message="Group carry\n\nPipeline: 482")
+        with self.assertRaisesRegex(deploy.Refused, "missing approved items \\[482\\]"):
+            self.deployed(self.host(), train, merge, self.hub())
+        self.assertNotIn("02-release", self.records())
+        self.assertEqual(self.kills, [])
+
+    def test_an_ordinary_pair_can_still_name_its_items_in_the_final_merge(self):
+        merge, _ = self.group(("Pipeline: 481", "Docs"), "Pipeline: 481, 482")
+        candidate = self.pull["head"]["sha"]
+        self.trained(self.host(), self.train(merge, [candidate, candidate]), merge, self.hub())
+        self.assertEqual(self.evidence_of("02-release")["record"]["items"], [481, 482])
+
     def test_group_requires_the_live_parent_and_unchanged_candidate_tree(self):
         _, train = self.group(("Pipeline: 481", "Pipeline: 482"), "Pipeline: 481, 482")
         candidate = self.pull["head"]["sha"]
@@ -265,7 +280,8 @@ class DeployGroup(TrainCase):
                                  "-m", "Unapproved merge\n\nPipeline: 481, 482")
                 self.git(self.work, "push", "-q", "--force", "origin", f"{wrong}:refs/heads/{BRANCH}")
                 self.git(self.live, "fetch", "-q", "origin")
-                self.refused_train(self.train(wrong, heads), wrong, self.hub(pull=pulled(wrong, BRANCH, candidate)),
+                self.refused_train(self.train(wrong, heads, ordinary_group=True), wrong,
+                                   self.hub(pull=pulled(wrong, BRANCH, candidate)),
                                    "must join the live predecessor and the unchanged pull request tree")
 
 

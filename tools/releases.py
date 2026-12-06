@@ -219,8 +219,11 @@ def _identity(record, full):
     train = full.get("train")
     if isinstance(train, dict):
         _require(train.get("merge_commit") == record["commit"], "train head differs from release head")
-        _require(sorted(item["item"] for item in train["items"]) == sorted(record["items"]),
-                 "train items differ from shipped items")
+        items = [item["item"] for item in train["items"]]
+        if "group_head" in train:
+            _require(items == record["items"], "group items differ from the approved release order")
+        else:
+            _require(sorted(items) == sorted(record["items"]), "train items differ from shipped items")
     else:
         judged = full.get("judged_tree") or full.get("release_check") or {}
         _require(judged.get("commit") == record["commit"], "measurement head differs from release head")
@@ -299,7 +302,7 @@ def shipped(log_text):
     return _active_items(commits), commits
 
 
-def shipped_group(log_text, merge, approved):
+def shipped_group(log_text, merge, group_head, approved):
     """Read the verified group merge in approval order, with source claims checked separately."""
     expected = set(approved)
     if len(expected) < 2 or len(expected) != len(approved):
@@ -310,8 +313,11 @@ def shipped_group(log_text, merge, approved):
             or commits[-1]["items"] != approved or commits[-1]["reverts"]):
         raise Malformed("group merge %s must name exactly the approved Pipeline items %s in order, with no reverts"
                         % (merge, approved))
-    sources = commits[:-1]
-    unexpected = {item for commit in sources for item in commit["items"]} - expected
+    candidates = [commit for commit in commits[:-1] if commit["commit"] == group_head]
+    if len(candidates) != 1 or candidates[0]["reverts"]:
+        raise Malformed("group carry %s must be in the merge history and have no reverts" % group_head)
+    sources = [commit for commit in commits[:-1] if commit["commit"] != group_head]
+    unexpected = {item for commit in commits[:-1] for item in commit["items"]} - expected
     missing = expected - set(_active_items(sources))
     if unexpected or missing:
         raise Malformed("group source history has unexpected Pipeline items %s and missing approved items %s"
@@ -392,6 +398,8 @@ def train_measurements(train):
                                                   "items", "hosted_run", "judgment")}}
     if "base_move" in train:
         result["train"]["base_move"] = train["base_move"]
+    if "group_head" in train:
+        result["train"]["group_head"] = train["group_head"]
     if "scoped" in train:
         result["scoped"] = train["scoped"]
     return result

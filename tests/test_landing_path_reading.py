@@ -274,6 +274,8 @@ class LandingPathReadingCase(unittest.TestCase):
                                  {"merge": merge, "changed": False})
             recorder.group.assert_called_once_with("pipeline.release_group_merge_gate",
                 {"action": "clear", "message_id": "m-offer", "at_ms": 1000}, 9, identity=f"restored-group:{merge}")
+            recorder.reconcile_group.assert_called_once_with("pipeline.release_group_merge_gate",
+                {"action": "clear", "message_id": "m-offer", "at_ms": 1000}, 9, identity=f"restored-group:{merge}")
             saved = json.loads((folder / f"GROUP-RESTORED-{merge}.json").read_text())
             self.assertEqual(saved["refs"], {archive_ref: merge, release_ref: base})
             self.assertEqual(git(live, "rev-parse", "HEAD"), base)
@@ -496,6 +498,30 @@ class LandingPathReadingCase(unittest.TestCase):
             recorder._settle(pending, "operation", answer)
             self.assertEqual(json.loads(receipt.read_bytes()), answer)
             self.assertFalse(pending.exists())
+
+    def test_restored_group_retry_settles_only_the_recorded_original_clear(self):
+        with tempfile.TemporaryDirectory() as folder:
+            recorder = self.chart_recorder(folder)
+            recorder.binding.update(authority_id="authority", authority_epoch="epoch")
+            kind = "pipeline.release_group_merge_gate"
+            args = {"action": "clear", "message_id": "m-offer", "at_ms": 1000}
+            answer = {"status": "committed", "recorded": True, "result": {"changed": True, "merge_gate": None}}
+            with patch.object(recorder, "_send", side_effect=tool.Refused("first response lost")) as send, patch.object(
+                    recorder, "view", side_effect=({"status": "unknown"}, answer)) as view:
+                with self.assertRaisesRegex(tool.Refused, "first response lost"):
+                    recorder.group(kind, args, 9, identity="archive")
+                pending, = Path(folder).glob("*/pending.json")
+                operation = json.loads(pending.read_bytes())["command"]["operation_id"]
+                recorder.reconcile_group(kind, args, 9, identity="other")
+                view.assert_not_called()
+                recorder.reconcile_group(kind, args, 9, identity="archive")
+                self.assertTrue(pending.is_file())
+                recorder.reconcile_group(kind, args, 9, identity="archive")
+                view.assert_called_with("operation", {"operation_id": operation})
+                send.assert_called_once()
+            self.assertFalse(pending.exists())
+            self.assertEqual(json.loads(pending.with_name(operation + ".receipt.json").read_bytes()), answer)
+            self.assertEqual(len(list((Path(folder) / "chart").rglob("*.pending"))), 1)
 
     def test_approved_comparison_records_the_suite_outcome_for_the_carry_read_before_running(self):
         observation = dict(OBSERVATION, approval={"at_ms": 1, "seq": 2})

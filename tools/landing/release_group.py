@@ -170,19 +170,26 @@ def clear_restored_gate(folder, spec, recorder, archive_ref):
         raise Refused("The remote archive must name the merge and the release branch must name the predecessor")
     options = current_options(recorder)
     gate = options.get("merge_gate")
-    if not gate:
+    proof = folder / f"GROUP-RESTORED-{merge}.json"
+    seen = {"merge": merge, "parents": [spec["base"], spec["source"]], "tree": spec["tree"], "pr": pr,
+            "refs": {archive_ref: merge, release_ref: spec["base"]}, "live": latest[0]["commit"], "items": spec["items"]}
+    if not gate and not proof.exists():
         return {"merge": merge, "changed": False}
-    if (gate["message_id"], gate["base"], gate["by"], options["revision"]) != (
+    saved = json.loads(proof.read_text()) if not gate else None
+    if saved is not None and any(saved[key] != value for key, value in seen.items()):
+        raise Refused("The saved restored merge proof differs from the current evidence")
+    reservation, revision = (saved["gate"], saved["plan_revision"]) if saved is not None else (gate, options["revision"])
+    if (reservation["message_id"], reservation["base"], reservation["by"], revision) != (
             offer["message_id"], spec["base"], settings["seat"], offer["plan_revision"]):
         raise Refused("The pending group merge belongs to another offer or landing seat")
-    _keep(folder / f"GROUP-RESTORED-{merge}.json", _json_bytes({
-        "merge": merge, "parents": [spec["base"], spec["source"]], "tree": spec["tree"], "pr": pr,
-        "refs": {archive_ref: merge, release_ref: spec["base"]}, "live": latest[0]["commit"],
-        "items": spec["items"], "gate": gate, "plan_revision": options["revision"],
-    }))
-    result = recorder.group("pipeline.release_group_merge_gate",
-                            {"action": "clear", "message_id": gate["message_id"], "at_ms": gate["at_ms"]},
-                            options["revision"], identity=f"restored-group:{merge}")
+    command = "pipeline.release_group_merge_gate"
+    args = {"action": "clear", "message_id": reservation["message_id"], "at_ms": reservation["at_ms"]}
+    identity = f"restored-group:{merge}"
+    if not gate:
+        recorder.reconcile_group(command, args, revision, identity=identity)
+        return {"merge": merge, "changed": False}
+    _keep(proof, _json_bytes(dict(seen, gate=gate, plan_revision=revision)))
+    result = recorder.group(command, args, revision, identity=identity)
     return {"merge": merge, "changed": result["changed"]}
 
 

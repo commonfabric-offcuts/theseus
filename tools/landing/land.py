@@ -180,6 +180,8 @@ try:
         assert hashlib.sha256((Path(guard['checkout'])/relative).read_bytes()).hexdigest()==digest
     sys.path.insert(0,guard['checkout'])
     from tools import deploy as deployment, releases, train
+    if GROUP_ORDINARY and not callable(getattr(releases, 'shipped_group', None)):
+        raise RuntimeError('Install a release guard with approved group ordering before merging an ordinary group')
     admission_options = decisions.admission_options(KIND, deployment.admit, JUDGMENT, PR, SPEC.get('lookahead'))
     # LANDED ON READS (Tony, Nov 23 6:42), item 1182: the installed guard predates live's file classification, under which
     # live's PLANNING_PATHS (aim_next/judgment.py at BASE) are planning inputs, not deploy-tool files, and Core freezes a
@@ -250,6 +252,8 @@ try:
     (OUT/'PRE-MERGE-MESSAGE.txt').write_text(TITLE+'\n\n'+(OUT/'MERGE-BODY.txt').read_text())
     pre=group_resume_merge or git('commit-tree',TREE,'-p',BASE,'-p',SOURCE,'-F',str(OUT/'PRE-MERGE-MESSAGE.txt')).strip()
     save('PRE-MERGE.json',{'candidate':pre,'tree':TREE,'parents':[BASE,SOURCE],'message':str(OUT/'PRE-MERGE-MESSAGE.txt')})
+    if GROUP_ORDINARY:
+        releases.shipped_group(run(releases.log_argv(WT, BASE, pre)), pre, SOURCE, ITEMS)
     if '--record-landing-path' in sys.argv and not REUSE_COMBINE and not GROUP_ORDINARY:
         reading = subprocess.run([sys.executable, '-I', '-B', str(KIT/'landing_path_reading.py'),
                                   'record', PIECE, pre, '--repo', str(WT),
@@ -351,8 +355,8 @@ try:
             save('MERGED.json',pr)
         merge=pr['mergeCommit']['oid']
     log = run(releases.log_argv(WT, BASE, merge))
-    if GROUP_ORDINARY or PAIRED_ORDINARY:
-        items, _ = releases.shipped_group(log, merge, ITEMS)
+    if GROUP_ORDINARY:
+        items, _ = releases.shipped_group(log, merge, SOURCE, ITEMS)
     else:
         items, _ = releases.shipped(log)
     assert items == ITEMS, items
@@ -364,6 +368,8 @@ try:
         train_items = [{'item':n,'approved_head':SOURCE,'review':REVIEW} for n in ITEMS]
     train_record = {'pr':PR,'merge_commit':merge,'merged_tree':TREE,'kind':KIND,
                     'items':train_items,'hosted_run':None,'judgment':JUDGMENT}
+    if GROUP_ORDINARY:
+        train_record['ordinary_group'] = True
     if 'lookahead' in SPEC:
         train_record['lookahead'] = SPEC['lookahead']
     save('TRAIN.json', train_record)

@@ -568,12 +568,14 @@ Before it lists a process, the deploy reads each fact again, from the live check
 8. An `ordinary` train changes none of the deploy tool (`tools/deploy.py` and every `tools/` module it loads: `tools/release_check.py`, `tools/known_reds.py`, `tools/releases.py`, `tools/train.py`, `tools/checks.py`, the host-source policy `tools/runner_runtime.py`, GitHub's classifier `tools/ci_known_reds.py` with its input-read audit `tools/ci_input_reads.py`, which the known reds reuse, the release check's quarantine `tools/quarantine.py`, and the selection of the steps a small fix touches, `tools/steps_for.py`), the files that classifier requires to equal the event base (those modules and `tools/ci-input-reads.json`), the controller (`.github/`) or the service's data migrations (`aim_next/migrations.py`, where every schema step is a row of `STEPS`), read as the paths that differ between the live HEAD and the merge commit, so an earlier train merged but not deployed counts too. `tests/test_tools_train.py` reads the modules the deploy loads and the classifier's pinned files from the code itself, so one that starts being loaded is guarded or that test fails. The service's own modules (`aim_next/`, apart from its migrations) are what trains ship, and are not guarded. Such a train is `judged-first`. An ordinary train's `judgment` may be `null`; when it is given, each run and check must be completed and name the merge commit as its head.
 9. A `judged-first` train comes with its judgment: every listed run and check is completed and names one head, a parent of the merge commit whose tree is the merge commit's. Each conclusion is recorded as GitHub gives it, beside the audit that read it, whatever it is (train 1 merged with the App check red, on its audit).
 
-When an ordinary train ships several approved items, list them once each and
-in approval order. The first merge parent must be the Live predecessor and
-the merge must preserve the pull request head's tree. Release planning checks
-that the merge's Pipeline trailer matches that order and that the source
-history contains exactly those active item claims. The release record uses
-approval order even when Git lists the source claims in a different order.
+Set `"ordinary_group": true` when the ordinary train combines two independently
+approved pieces. List those items once each and in approval order. Before a
+new release, the first merge parent must be the Live predecessor and the
+merge must preserve the pull request head's tree. The pull request head must
+join the two approved sources in order. Release planning checks the original
+source claims independently of the group candidate and verifies the final
+merge's Pipeline trailer. The release record keeps approval order even when
+Git lists the source claims in a different order.
 
 `tools/base_move.py` validates an explicit version 4 `base_move` record when the live base has moved.
 It binds the PR head, tested merge, controller-produced App Verdict and audit records for every original red.
