@@ -665,7 +665,7 @@ export class InlineComposer {
     if (!editor.draft.addressees.includes(name)) {
       // Named writing defaults to Ask; adding names holds no private choice (whisper-choice.mjs).
       editor.edit({ addressees: [...editor.draft.addressees, name], ...(this.cardReply ?
-        naming(editor.draft, this.names(editor), this.kindOf, this.answering(editor, p)) : {}) });
+        naming(editor.draft, this.names(editor), this.kindOf, { answeringWhisper: Boolean(p.source?.whisper) }) : {}) });
       this.callbacks.edit(editor, p); this.paintRecipients(); this.paintChoice();
     }
     return true;
