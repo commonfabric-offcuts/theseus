@@ -1,6 +1,7 @@
 import { currentQuestionCover } from './question-state.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
 import { coverExampleControl } from './cover-example.mjs';
+import { drawCoverAsk } from './cover-ask.mjs';
 import { drawSettledEntries, refreshSettledCredit, settledParagraphParts } from './cover-settled.mjs';
 // A dossier's cover (item 624, docs/dossier-covers.md): first in the folder,
 // right under its tab and above its messages, saying where it stands, what
@@ -732,7 +733,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     return words;
   };
   sheet.setAttribute('role', 'note'); sheet.setAttribute('aria-label', 'Dossier cover');
-  const rows = new Map(), scope = JSON.stringify([ctx.viewer, ctx.topicId, ctx.rootId, ctx.readOnly]);
+  const rows = new Map(), scope = JSON.stringify([ctx.viewer, ctx.topicId, ctx.rootId, ctx.readOnly, ctx.privateRoot]);
   const kept = sheetRows.get(previous), sameScope = kept?.scope === scope;
   const preferred = new Map();
   const remember = (node, key) => { rows.set(node, JSON.stringify(key)); return node; };
@@ -955,27 +956,24 @@ export function coverSheet(doc, cover, context, previous = null) {
     const choices = choiceControls(doc, wait, ctx);
     if (choices) row.append(element(doc, 'span', 'cover-words', wait.text), choices);
   }
-  let footer = null;
+  let footer = null, askField = null;
   if (!ctx.readOnly) {
     const request = coverRequestLine(doc, cover, ctx);
     if (request) sheet.append(remember(request, ['request', coverKey(cover, context)]));
-    if (coverActions && ctx.rootId) {
+    if (ctx.privateRoot && coverActions?.privateReply && ctx.rootId) {
+      const button = element(doc, 'button', 'cover-answer', 'Reply privately');
+      button.type = 'button';
+      button.onclick = event => {
+        event.stopPropagation();
+        coverActions.privateReply(ctx.rootId, ctx.topicId, button, askQuote);
+      };
+      line('cover-ask', [askQuote]).append(button);
+    } else if (coverActions?.writeAsk && ctx.rootId) {
+      const row = line('cover-ask', true);
       const keeper = cover.writer ?? cover.by;
-      const prompt = keeper ? `Ask ${ctx.nameOf(keeper)} about this…` : 'Ask about this…';
-      const field = element(doc, 'button', 'cover-ask-field', prompt);
-      const button = element(doc, 'button', 'cover-answer', 'Ask');
-      const shortcut = element(doc, 'span', 'cover-ask-shortcut', '⌘↵');
-      shortcut.setAttribute('aria-hidden', 'true');
-      button.append(' ', shortcut);
-      for (const control of [field, button]) {
-        control.type = 'button';
-        control.onclick = event => {
-          event.stopPropagation();
-          coverActions.ask(ctx.rootId, ctx.topicId, control, sheetRows.get(control.closest('.dossier-cover'))?.askQuote);
-        };
-        control.onkeydown = event => event.stopPropagation();
-      }
-      line('cover-ask', [prompt]).append(field, button);
+      askField = kept?.scope === scope && kept.askField || drawCoverAsk(doc, row);
+      if (row !== askField.row) preferred.set(row, askField.row);
+      coverActions.writeAsk(askField, { id: ctx.rootId, topicId: ctx.topicId, keeper, quote: askQuote });
     }
     footer = coverFooter(doc, cover, ctx, sameScope ? kept.footer : null);
     const footerRow = sameScope ? element(doc, 'div', 'cover-footer') : footer.row;
@@ -1022,7 +1020,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices);
     refreshCoverChoiceSections(doc, previous, rowChoices ? coverChoiceSections(previous) : null);
     refreshSettledCredit(doc, previous, cover, ctx);
-    sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, readerWaits, waitBox, waitSections, askQuote });
+    sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, readerWaits, waitBox, waitSections, askField });
     return previous;
   }
   const waitSections = placeReaderWaits(doc, sheet, readerWaits, waitBox);
@@ -1030,7 +1028,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices);
   refreshCoverChoiceSections(doc, sheet, choiceSections);
   refreshSettledCredit(doc, sheet, cover, ctx);
-  sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, readerWaits, waitBox, waitSections, askQuote });
+  sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, readerWaits, waitBox, waitSections, askField });
   return sheet;
 }
 
@@ -1093,7 +1091,7 @@ export function coverPills(doc, cover, context) {
 export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover, context.topicId)) ? JSON.stringify([
   cover.stands, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
   cover.by, cover.at_ms, cover.owner, cover.owner_name, cover.accepted_by_name, cover.root_id, cover.revision,
-  cover.writer, cover.refresh, cover.refresh_revision, context.viewer, context.topicId, context.rootId, context.readOnly,
+  cover.writer, cover.refresh, cover.refresh_revision, context.viewer, context.topicId, context.rootId, context.readOnly, context.privateRoot,
 ]) : '');
 
 const pillRows = new WeakMap();

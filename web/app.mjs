@@ -16,6 +16,9 @@ import { reviewDifferences } from './review-differences.mjs';
 import { railDensity } from './rail-density.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { CardReplies } from './card-replies.mjs';
+import { CoverAsks } from './cover-ask.mjs';
+import { holdsWriting, noWriting, WRITING_FIELDS } from './editor.mjs';
+import { same } from './cleanup.mjs';
 import { replyTarget, paintReplyTarget, confirmReplyTarget } from './reply-target.mjs';
 import { MentionNotices } from './mention-notices.mjs';
 import { notebookDeleteUI } from './notebook-delete-ui.mjs';
@@ -3341,7 +3344,7 @@ async function replyToChoice(row, opener) {
 }
 // Reply and the first body click open a message's own composer. A second
 // click opens the Reader with that same registered writing.
-let holdCardReplyRestores = false;
+let holdCardReplyRestores = false, coverAsks;
 function syncCardReplies() {
   if (holdCardReplyRestores) return;
   cardReplies?.sync(feedMessages().values(), id => { const entry = messageEntries.get(id); return entry && opened(entry); });
@@ -3419,6 +3422,72 @@ async function askFromCover(id, topicId, button, quote, recipient) {
   if (!quote || !draft || draft.body || draft.quotes?.length || draft.attachments?.length ||
       (recipient && (draft.addressees?.length || draft.whisper))) return;
   if (composer.appendQuote(quote, presentation) && recipient) composer.addName(recipient);
+}
+
+function coverWritingAvailable(topicId) {
+  return !holdCardReplyRestores && !shell.peopleFenced && !topic?.archived && coverActionAvailable(topicId);
+}
+
+async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, direct }) {
+  const available = () => coverWritingAvailable(topicId);
+  const reachable = () => whisperPeople().members(topicId).some(person => person.id === keeper && !person.seat_ended);
+  if (!available()) return;
+  if (!quote || !keeper) throw Error('The cover’s keeper is unavailable.');
+  if (reader.dialog.open && opener.closest('#reader-cover')) {
+    await reader.close();
+    if (reader.dialog.open || !available()) return;
+  }
+  let entry = messageEntries.get(id);
+  let card = entry && opened(entry);
+  if (!card?.getClientRects().length) {
+    entry = stackFeed?.land(id) ?? entry;
+    card = entry && opened(entry);
+  }
+  if (!card?.isConnected) throw Error('The cover’s message is unavailable.');
+  const p = await cardReplies.open(id, card, { focus: false, coverOnly: true });
+  const composer = cardReplies.surface(p), editor = composer?.editor;
+  const held = () => available() && editor && registry.isCurrent(p, editor) && !p.sourceUnavailable &&
+    p.source?.topic_id === topicId && p.source?.source_ref?.id === id && !composer.state().readOnly;
+  if (!held()) throw Error('The reply composer is unavailable. Your Ask is kept on the cover.');
+  const whisper = p.source.whisper === true;
+  if (direct && whisper) throw Error('Open in composer to reply to this cover privately.');
+  const other = p.source.author === bootstrap.actor ? p.source.addressees?.[0] : p.source.author;
+  const recipients = whisper ? (other ? [other] : []) : reachable() ? [keeper] : [];
+  if (whisper && !recipients.length) throw Error('The other person in this whisper is unavailable.');
+  if (direct && !recipients.length) throw Error('The cover’s keeper is unavailable. Open in composer to change the recipient.');
+  const intent = whisper ? null : 'ask';
+  const quoted = `> ${quote.excerpt}\n\n${body}`;
+  const writing = { ...noWriting(), body: quoted, quotes: [quote], addressees: recipients, intent, whisper,
+    caret: { start: quoted.length, end: quoted.length, direction: 'none' } };
+  const draft = editor.draft;
+  const sameAsk = WRITING_FIELDS.every(field => field === 'caret' || same(draft[field], writing[field]));
+  const openComposer = () => replyInCard(id, card);
+  if (uploadWork(editor) || holdsWriting(draft) && !sameAsk) {
+    await openComposer();
+    throw Error('There is a reply already in the composer. Your Ask is kept on the cover.');
+  }
+  if (!sameAsk) editor.receive(writing);
+  const version = editor.localVersion;
+  const current = () => held() && editor.localVersion === version;
+  composer.drawEditor();
+  composer.paintRecipients(); composer.paintChoice();
+  await registry.persistLocal(editor);
+  // Even if the page leaves just after the cover's local copy goes away,
+  // the ordinary draft makes the reply discoverable on the next opening.
+  if (!current()) return;
+  const saved = await registry.flush(editor);
+  if (!current()) return;
+  if ((saved && saved.status !== 'committed') || editor.ackVersion < version || editor.journalError)
+    throw Error('The reply could not be kept in the composer. Your Ask is kept on the cover.');
+  return { current, finish: async () => {
+    if (!current()) return;
+    if (!direct) { await openComposer(); return; }
+    if (reachable()) await composer.send();
+    if (holdsWriting(editor.draft) && held()) {
+      registry.schedule(editor);
+      await openComposer();
+    }
+  } };
 }
 
 const rowChoiceSends = new Set();
@@ -5349,7 +5418,11 @@ async function initialize() {
   const asked = parseRoute(new URL(location.href));
   if (asked.kind === 'phone-check') { await phoneCheck({ api, bootstrap, topicId: asked.id }); document.body.dataset.ready = 'true'; return; }
   configureCoverAnswers(() => ({ reactions, changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
-  configureCoverActions({ accept: acceptCoverPayload, ask: (...args) => run(() => askFromCover(...args)),
+  coverAsks = new CoverAsks({ instanceId: bootstrap.instance_id, actor: bootstrap.actor, nameOf: displayActor, available: coverWritingAvailable, transfer: transferCoverAsk });
+  configureCoverActions({ accept: acceptCoverPayload, privateReply: (id, topicId, ...args) => run(() => {
+      if (coverWritingAvailable(topicId)) return askFromCover(id, topicId, ...args);
+    }),
+    writeAsk: (...args) => coverAsks.mount(...args),
     makeRule: (id, topicId, button, quote) => run(() => askFromCover(id, topicId, button, quote, 'tony-hands')),
     sendChoices: sendCoverChoices, useExample: bootstrap.actor_kind === 'human' ? useCoverAsExample : null });
   configureCoverRefresh(() => ({ api, bootstrap: { ...bootstrap, authority: registry?.runtime.current ?? bootstrap.authority },
@@ -5593,6 +5666,7 @@ async function initialize() {
       $('inline-composer').inert = false;
       $('messages').inert = false;
       $('things').inert = false;
+      coverAsks.useJournal(journal);
       syncCardReplies();
       noteRead();
       finishWritingArrival?.();
@@ -6146,7 +6220,7 @@ async function initialize() {
     !document.querySelector('dialog[open]:not(.notebook-docked)') && !document.querySelector('[role=menu]'),
     load: dossierPaging ? loadEarlierDossiers : loadOlderMessages, failed });
   window.addEventListener('beforeunload', () => marks.leave());
-  shell.guard(() => registry.hasUnprotectedWriting);
+  shell.guard(() => registry.hasUnprotectedWriting || coverAsks.unprotected);
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal?.close(); revokeMedia(); messageEdit?.writing.close(); });
   const linkedFeed = openingPeopleLink ? $('messages') : null;

@@ -429,3 +429,14 @@ contiguous authored range.
 The same root and stored cover revision identify a quote from `done_when`
 or `section.<key>` as from stands, a payload, or a wait. Coordinates count
 Unicode code points in the authored field, including its Markdown.
+
+## Ask the keeper
+
+The Ask field grows with the writing up to six lines. A draft belongs to its
+cover and remains on this device through reload and recovery. Ask or ⌘ Return
+sends the words as a reply, quoting the cover passage and asking its keeper.
+The sent reply appears in the record. After typing, Open in composer moves
+the draft and its quote into the reply composer to attach an image or change
+the recipient. If the composer already contains different writing, the
+cover keeps its Ask separately. A cover on a whisper offers Reply privately,
+which opens its private reply composer.

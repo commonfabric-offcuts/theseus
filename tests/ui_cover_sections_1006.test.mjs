@@ -413,25 +413,37 @@ test('Accept is available only to the owner of a proposed payload', () => {
   }
 });
 
-test('both Ask controls quote the first visible wait using its stored index', () => {
+test('the Ask field quotes the visible wait’s stored index and stays mounted on cover refresh', () => {
   const { doc, paint } = fixture();
   doc.getSelection = () => null;
   const excerpt = '🌱 Open the [draft](https://example.test/draft).';
   const waiting = [{ text: '\n  ' + excerpt + '\nMore words.' }, { text: 'Another visible wait.' }];
-  const calls = [];
-  configureCoverActions({ accept() {}, ask: (...args) => calls.push(args) });
+  const calls = [], privateReplies = [];
+  configureCoverActions({ writeAsk: (...args) => calls.push(args), privateReply: (...args) => privateReplies.push(args) });
   try {
-    const sheet = paint('', context, { waiting, quote_wait_indices: [2, 4] });
-    const [field, button] = sheet.querySelector('.cover-ask').children;
-    for (const control of [field, button]) control.onclick({ stopPropagation() {} });
-    const expected = {
-      source: { kind: 'cover', id: context.rootId, revision: cover.revision, part: 'wait.2' },
-      excerpt, section: 'Waiting', start: 3, end: 3 + Array.from(excerpt).length,
-    };
-    assert.deepEqual(calls, [
-      [context.rootId, context.topicId, field, expected],
-      [context.rootId, context.topicId, button, expected],
-    ]);
+    const input = { writer: 'keeper', waiting, quote_wait_indices: [2, 4] };
+    const sheet = paint('', context, input);
+    const field = sheet.querySelector('.cover-ask-field');
+    assert.equal(field.tagName, 'TEXTAREA');
+    const [controls, target] = calls[0];
+    assert.equal(controls.field, field);
+    assert.equal(controls.composer.hidden, true);
+    assert.deepEqual(target, {
+      id: context.rootId, topicId: context.topicId, keeper: 'keeper',
+      quote: { source: { kind: 'cover', id: context.rootId, revision: cover.revision, part: 'wait.2' },
+        excerpt, section: 'Waiting', start: 3, end: 3 + Array.from(excerpt).length },
+    });
+    const same = coverSheet(doc, { ...cover, ...input, revision: 2, writer: 'next-keeper' }, context, sheet);
+    assert.equal(same.querySelector('.cover-ask-field'), field);
+    assert.equal(calls[1][1].keeper, 'next-keeper');
+    assert.equal(calls[1][1].quote.source.revision, 2);
+    assert.equal(paint('', { ...context, readOnly: true }, input).querySelector('.cover-ask'), null);
+    const privateSheet = paint('', { ...context, privateRoot: true }, input);
+    assert.equal(privateSheet.querySelector('.cover-ask-field'), null);
+    const reply = privateSheet.querySelector('.cover-ask').children[0];
+    assert.equal(reply.textContent, 'Reply privately');
+    reply.onclick({ stopPropagation() {} });
+    assert.deepEqual(privateReplies, [[context.rootId, context.topicId, reply, target.quote]]);
   } finally {
     configureCoverActions(null);
   }
