@@ -42,8 +42,8 @@ let browser;
 try {
   servers.base = await fixture(base, 'base-fixture');
   servers.candidate = base === candidate ? servers.base : await fixture(candidate, 'candidate-fixture');
-  const shape = ({ messages, dossiers, topics, notebooks, stars, notebook_stars, large_messages, medium_messages }) =>
-    ({ messages, dossiers, topics, notebooks, stars, notebook_stars, large_messages, medium_messages });
+  const shape = ({ messages, dossiers, topics, notebooks, stars, notebook_stars, large_messages, medium_messages, agent_activity }) =>
+    ({ messages, dossiers, topics, notebooks, stars, notebook_stars, large_messages, medium_messages, agent_activity });
   report.fixture = shape(servers.base);
   assert.deepEqual(shape(servers.candidate), report.fixture);
   browser = await chromium.launch({ executablePath: chrome });
