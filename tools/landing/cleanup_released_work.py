@@ -62,14 +62,22 @@ def protected_paths(settings):
     return [Path(settings[key]).resolve() for key in ('live', 'clone', 'instance', 'posts', 'coordinator')]
 
 
-def read_specs(work, *, include_undeclared=False):
+def read_specs(work, *, include_undeclared=False, unreadable=None):
     specs = []
     for source in sorted(work.glob('*-land/SPEC.json')):
         if not re.fullmatch(r'[1-9][0-9]*(?:-[1-9][0-9]*)?-land', source.parent.name):
             continue
         if source.parent.is_symlink() or source.is_symlink():
             continue
-        spec = json.loads(source.read_text())
+        try:
+            spec = json.loads(source.read_text())
+            if not isinstance(spec, dict):
+                raise ValueError('Expected a landing specification object')
+        except (OSError, ValueError):
+            if unreadable is None:
+                raise
+            unreadable.append(source.parent)
+            continue
         if 'source_piece_ids' in spec:
             items = spec.get('items') or []
             if len(items) != 2 or source.parent.name != '-'.join(map(str, items)) + '-land':
@@ -320,6 +328,54 @@ def checkout_key(path, copy):
     return (path, copy['head'], copy['ref'], *copy['identity'])
 
 
+def checkout_claimed_elsewhere(claims, folder, path, copy):
+    keys = (checkout_key(path, copy), (path,), ())
+    return any(owner != folder for key in keys for owner in claims.get(key, ()))
+
+
+def spec_shipped(spec, by_release):
+    number, items = spec.get('release'), spec.get('items')
+    if (type(number) is not int or number < 1 or not isinstance(items, list) or not items
+            or any(type(item) is not int or item < 1 for item in items)):
+        return False
+    release = by_release.get(number)
+    return release is not None and set(items) <= set(release['items'])
+
+
+def carry_claims(settings, folder, spec):
+    name, head = spec.get('wt'), spec.get('source')
+    if not settings.get('worktrees') or not isinstance(name, str) or not isinstance(head, str):
+        return
+    path = Path(name)
+    if not path.is_dir() or path != path.resolve() or Path(settings['worktrees']).resolve() not in path.parents:
+        return
+    attempts = folder / 'attempts'
+    if attempts.is_symlink():
+        return
+    for receipt in attempts.glob('*/CARRY-WORK-COPY.json'):
+        if receipt.parent.is_symlink() or receipt.is_symlink():
+            continue
+        try:
+            with archive.regular_file(receipt) as data:
+                copy = json.loads(data.read(8193))
+            if not isinstance(copy, dict):
+                raise ValueError('Expected a carry checkout object')
+        except (OSError, ValueError):
+            yield (path,)
+            continue
+        if copy.get('path') == name and copy.get('head') == head:
+            yield checkout_key(path, copy) if has_checkout_identity(copy) else (path,)
+
+
+def ends_with_relative_path(path, relative):
+    if not isinstance(relative, str) or not relative:
+        return False
+    relative = Path(relative)
+    parts = relative.parts
+    return bool(parts and not relative.is_absolute() and '..' not in parts
+                and path.parts[-len(parts):] == parts)
+
+
 def describe_checkout(repository, path, name):
     registered = registered_worktrees(repository)
     head = registered.get(path)
@@ -372,7 +428,7 @@ def retire_carry(settings, attempt, verified_release, claims, retained):
         if (Path(settings['worktrees']).resolve() in path.parents and has_checkout_identity(copy)
                 and same_checkout(path, copy, registered_worktrees(repository))):
             reason = 'another declaration claims this carry checkout'
-            if not any(owner != folder for owner in claims.get(checkout_key(path, copy), ())):
+            if not checkout_claimed_elsewhere(claims, folder, path, copy):
                 reason = 'Git retained the dirty, locked or in-use carry checkout'
                 command(['git', '-C', repository, 'worktree', 'remove', str(path)])
                 print('removed carry worktree', path)
@@ -495,6 +551,8 @@ def clean_hosted(settings, recorder, areas, registered, by_release, keep, archiv
 
 
 def clean(settings, item, release, *, before_effects=None, attempt=None):
+    if attempt is not None:
+        attempt = attempt.resolve()
     live = Path(settings['live']).resolve(strict=True)
     work = Path(settings['work']).resolve(strict=True)
     cleanup_enabled = bool(settings.get('cleanup_root'))
@@ -505,8 +563,14 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
     if archive_root is not None and any(contains(directory, archive_root) or contains(archive_root, directory)
                                         for directory in [root, work, *protected]):
         raise ValueError('The archive drive overlaps a landing, source or instance directory')
-    specs = read_specs(work, include_undeclared=bool(archive_setting)) if cleanup_enabled or archive_setting else []
-    needed = {spec['release'] for _, spec in specs if type(spec.get('release')) is int} | {release}
+    unreadable = []
+    specs = (read_specs(work, include_undeclared=True,
+                        unreadable=None if cleanup_enabled or archive_setting else unreadable)
+             if cleanup_enabled or archive_setting or attempt is not None else [])
+    declared_specs = {folder for folder, spec in specs if archive_setting
+                      or cleanup_enabled and spec.get('cleanup') is not None}
+    needed = {spec['release'] for folder, spec in specs
+              if folder in declared_specs and type(spec.get('release')) is int} | {release}
     areas = hosted_work(settings)
     recorder = Recorder(settings) if areas else None
     ordered = releases(settings, needed, recorder=recorder)
@@ -526,8 +590,27 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
         before_effects(by_release[release]['commit'])
     keep = {row['release'] for row in ordered[:2]}
     declared = []
-    claimed_copies = {}
+    claimed_copies = {(): set(unreadable)}
+    retry_carry = None
+    if attempt is not None and not cleanup_enabled:
+        # A retired setting can leave relative declarations without their original root.
+        retry_spec = next((spec for folder, spec in specs if folder == attempt.parent.parent), {})
+        if isinstance(retry_spec.get('wt'), str):
+            retry_carry = Path(retry_spec['wt'])
     for folder, spec in specs:
+        shipped_spec = spec_shipped(spec, by_release)
+        if not shipped_spec:
+            for key in carry_claims(settings, folder, spec):
+                claimed_copies.setdefault(key, set()).add(folder)
+            if retry_carry is not None:
+                retired = retired_paths(folder)
+                for copy in (spec.get('cleanup') or {}).get('worktrees', []):
+                    name = copy.get('path')
+                    if name not in retired['worktrees'] and ends_with_relative_path(retry_carry, name):
+                        key = checkout_key(retry_carry, copy) if has_checkout_identity(copy) else (retry_carry,)
+                        claimed_copies.setdefault(key, set()).add(folder)
+        if folder not in declared_specs:
+            continue
         cleanup = (spec.get('cleanup') or {}) if cleanup_enabled else {}
         retired = retired_paths(folder)
         copies = [(copy, owned_path(root, copy['path'], [*protected, work]))
@@ -537,7 +620,10 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
         declared.append((folder, spec, copies, evidence, retired))
         for copy, path in copies:
             if has_checkout_identity(copy):
-                claimed_copies.setdefault(checkout_key(path, copy), []).append(folder)
+                claimed_copies.setdefault(checkout_key(path, copy), set()).add(folder)
+            elif not shipped_spec:
+                # An unshipped legacy declaration cannot distinguish occupants at its path.
+                claimed_copies.setdefault((path,), set()).add(folder)
     own_paths = {path for _, _, copies, _, _ in declared for _, path in copies}
     targets = sorted([*own_paths, *(path for _, _, _, evidence, _ in declared for _, path in evidence)])
     if any(contains(left, right) for left, right in zip(targets, targets[1:])):
@@ -560,7 +646,7 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
             seat_retained.append({'seat': seat, 'path': str(path), 'reason': 'no recorded piece owns this checkout'})
     for folder, spec, copies, evidence, retired in declared:
         number = spec.get('release')
-        if number not in by_release or not set(spec['items']) <= set(by_release[number]['items']):
+        if not spec_shipped(spec, by_release):
             seat_retained.extend({'seat': seat, 'path': str(path), 'reason': 'the recorded piece has not shipped'}
                                  for _, path in copies if path in registered)
             continue
@@ -572,7 +658,7 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
                     try:
                         if same_checkout(path, copy, registered):
                             reason = 'more than one declaration claims this checkout'
-                            if len(claimed_copies[checkout_key(path, copy)]) == 1:
+                            if not checkout_claimed_elsewhere(claimed_copies, folder, path, copy):
                                 reason = 'Git retained the dirty, locked or in-use checkout'
                                 command(['git', '-C', str(live), 'worktree', 'remove', str(path)])
                                 reason = None
@@ -688,18 +774,23 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == '--describe-copy':
         print(json.dumps(describe_copy(settings, sys.argv[2])))
         return
-    if len(sys.argv) == 4 and sys.argv[1] == '--record-carry':
-        record_carry(settings, Path(sys.argv[2]), sys.argv[3])
-        return
-    item, release = map(int, sys.argv[1:3])
-    attempt = Path(sys.argv[3]) if len(sys.argv) == 4 else None
-    root = Path(settings.get('cleanup_root') or settings['work']).resolve(strict=True)
-    ledger = root / '.released-work.jsonl'
-    descriptor = os.open(ledger, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, 'a', encoding='utf-8') as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        result = measure_cleanup(settings, item, release, root, attempt=attempt)
-        handle.write(json.dumps(result) + '\n')
+    # Carry recording and removal share this lock even when cleanup_root is unset.
+    work = Path(settings['work']).resolve(strict=True)
+    lock = os.open(work / '.released-work.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(lock, 'wb') as mutex:
+        fcntl.flock(mutex, fcntl.LOCK_EX)
+        if len(sys.argv) == 4 and sys.argv[1] == '--record-carry':
+            record_carry(settings, Path(sys.argv[2]), sys.argv[3])
+            return
+        item, release = map(int, sys.argv[1:3])
+        attempt = Path(sys.argv[3]) if len(sys.argv) == 4 else None
+        root = Path(settings.get('cleanup_root') or work).resolve(strict=True)
+        ledger = root / '.released-work.jsonl'
+        descriptor = os.open(ledger, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, 'a', encoding='utf-8') as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            result = measure_cleanup(settings, item, release, root, attempt=attempt)
+            handle.write(json.dumps(result) + '\n')
     print(json.dumps(result))
 
 

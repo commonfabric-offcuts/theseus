@@ -118,7 +118,9 @@ still present. List separate evidence directories in `cleanup.evidence`.
 The ordinary landing attempt records the carry checkout’s path, head, ref
 and directory identity before running its checks. Publication removes that
 copy after verification, including on a publication retry, while the
-recorded checkout still matches.
+recorded checkout still matches. Both removal paths retain a checkout when
+another unshipped landing has a legacy declaration at its path or a carry
+receipt that identifies the same checkout.
 
 The final publication step verifies the item’s release record through the
 bound CLI. It removes the declared clean checkouts, records their removal and

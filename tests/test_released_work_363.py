@@ -316,6 +316,47 @@ class ReleasedWork(unittest.TestCase):
         self.assertIn('more than one declaration claims this checkout',
                       [row['reason'] for row in receipt['retained_by_seat'] if row['path'] == str(tree)])
 
+    def test_landing_retains_checkout_also_claimed_by_an_unshipped_legacy_declaration(self):
+        old, tree, _ = self.item(34, 14)
+        new = self.work / '36-land'
+        new.mkdir()
+        legacy = {'path': tree.name, 'head': self.head}
+        (new / 'SPEC.json').write_text(json.dumps({
+            'release': 16, 'items': [36], 'cleanup': {'worktrees': [legacy], 'evidence': []},
+        }))
+        _, unrelated, _ = self.item(35, 15)
+        receipt = self.clean()
+        self.assertTrue(tree.is_dir())
+        self.assertFalse(unrelated.exists())
+        self.assertFalse((old / 'RETIRED-WORK.json').exists())
+        self.assertIn('more than one declaration claims this checkout',
+                      [row['reason'] for row in receipt['retained_by_seat'] if row['path'] == str(tree)])
+
+    def test_carry_recording_and_cleanup_share_the_landing_work_lock(self):
+        lock = self.work / '.released-work.lock'
+        flock = Mock(wraps=cleanup.fcntl.flock)
+
+        def locked(*args, **kwargs):
+            identity = lock.stat()
+            self.assertTrue(any(mode == cleanup.fcntl.LOCK_EX
+                                and os.path.samestat(os.fstat(handle.fileno()), identity)
+                                for (handle, mode), _ in flock.call_args_list))
+            return {}
+
+        with patch.object(cleanup.fcntl, 'flock', flock), patch.object(cleanup.config, 'load', return_value=self.settings):
+            with patch.object(sys, 'argv', ['cleanup', '--record-carry', 'attempt', 'carry']):
+                with patch.object(cleanup, 'record_carry', side_effect=locked) as record:
+                    cleanup.main()
+                    record.assert_called_once()
+            without_cleanup = dict(self.settings)
+            del without_cleanup['cleanup_root']
+            flock.reset_mock()
+            with patch.object(cleanup.config, 'load', return_value=without_cleanup):
+                with patch.object(sys, 'argv', ['cleanup', '34', '14']):
+                    with patch.object(cleanup, 'measure_cleanup', side_effect=locked) as sweep:
+                        cleanup.main()
+                        sweep.assert_called_once()
+
     def test_landing_retains_replaced_checkout_and_legacy_declaration(self):
         _, legacy, _ = self.item(32, 12, legacy=True)
         _, replaced, _ = self.item(34, 14)
@@ -586,6 +627,15 @@ class PublishedWork(kit_fixture.Seat):
         self.assertNotIn(str(carry), [row['path'] for row in result['retained_by_seat']])
 
     def test_publication_retry_retains_a_carry_claimed_by_a_new_landing(self):
+        self.assert_publication_retry_keeps_claimed_carry(carry_receipt=False)
+
+    def test_publication_retry_retains_a_checkout_claimed_by_another_carry_receipt(self):
+        self.assert_publication_retry_keeps_claimed_carry(carry_receipt=True)
+
+    def test_publication_retry_retains_legacy_claim_after_cleanup_opt_out(self):
+        self.assert_publication_retry_keeps_claimed_carry(carry_receipt=False, opt_out=True)
+
+    def assert_publication_retry_keeps_claimed_carry(self, *, carry_receipt, opt_out=False):
         attempt, _, carry = self.published_carry_fixture()
         recorded = self.run_kit('cleanup_released_work.py', '--record-carry', attempt, carry)
         self.assertEqual(recorded.returncode, 0, recorded.stdout + recorded.stderr)
@@ -598,12 +648,31 @@ class PublishedWork(kit_fixture.Seat):
         new = self.folder('1301')
         spec_path = new / 'SPEC.json'
         spec = json.loads(spec_path.read_text())
-        spec.update(release=10, cleanup={'worktrees': [cleanup.describe_copy(self.settings, carry.name)], 'evidence': []})
+        copy = cleanup.describe_copy(self.settings, carry.name)
+        spec['release'] = 10
+        if carry_receipt:
+            spec.update(wt=str(carry), source=copy['head'])
+            spec.pop('cleanup', None)
+        else:
+            if opt_out:
+                copy = {'path': copy['path'], 'head': copy['head']}
+            spec['cleanup'] = {'worktrees': [copy], 'evidence': []}
         spec_path.write_text(json.dumps(spec))
+        if carry_receipt:
+            new_attempt = new / 'attempts' / 'newer'
+            new_attempt.mkdir(parents=True)
+            recorded = self.run_kit('cleanup_released_work.py', '--record-carry', new_attempt, carry)
+            self.assertEqual(recorded.returncode, 0, recorded.stdout + recorded.stderr)
+        ledger_root = carry.parent
+        if opt_out:
+            del self.settings['cleanup_root']
+            self.write_config()
+            ledger_root = Path(self.settings['work'])
+            attempt = Path(os.path.relpath(attempt))
         again = self.run_kit('publish.sh', '1300', attempt)
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertTrue(carry.is_dir())
-        result = json.loads((carry.parent / '.released-work.jsonl').read_text().splitlines()[-1])
+        result = json.loads(self.wait_for_landing_file(ledger_root / '.released-work.jsonl').splitlines()[-1])
         self.assertIn({'seat': 'tester', 'path': str(carry), 'reason': 'another declaration claims this carry checkout'},
                       result['retained_by_seat'])
 
