@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from aim_next.profile import write_profile
 from aim_next.owner_signal_transport import sender_settings
@@ -152,6 +153,32 @@ class InstanceLoginCase(unittest.TestCase):
         self.assertEqual(wrapper.read_bytes(), original)
         self.assertFalse((other / "owner-signal.json").exists())
 
+    def test_login_uses_the_current_port_only_after_the_recorded_listener_is_gone(self):
+        old = deploy.load_config(self.deploy_config)._replace(port=8765)
+        current = old._replace(port=8766)
+        directory = self.instance / "run-server-01"
+        directory.mkdir()
+        self.private_json(directory / "launch.json", {"argv": deploy.server_argv(old)})
+        commands = [
+            " ".join(deploy.server_argv(old)),
+            f"/usr/bin/python3 bin/aim-next-server --profile {old.server_profile} --port {old.port}",
+            f"bin/aim-next-server --port {old.port} --profile={old.server_profile}",
+        ]
+        for command in commands:
+            with self.subTest(command=command), mock.patch.object(
+                    deploy, "processes", return_value=[(111, 1, command)]), mock.patch.object(
+                    setup_instance, "_start") as start:
+                with self.assertRaisesRegex(deploy.Refused, "different local listener"):
+                    setup_instance._server(current, "revision", None)
+                start.assert_not_called()
+        unrelated = (111, 1, " ".join(deploy.server_argv(old._replace(server_profile=self.runner))))
+        for rows in ([], [unrelated]):
+            with self.subTest(rows=rows), mock.patch.object(
+                    deploy, "processes", return_value=rows), mock.patch.object(
+                    setup_instance, "_start", return_value=222) as start:
+                self.assertEqual(setup_instance._server(current, "revision", None), 222)
+            self.assertEqual(start.call_args.args[:4], (current, "revision", "server", deploy.server_argv(current)))
+
     @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("THESEUS_TEST_LAUNCHD") == "1",
                          "use the explicit isolated macOS launchd trial")
     def test_real_login_jobs_start_once_and_leave_a_deploy_stop_alone(self):
@@ -187,6 +214,7 @@ class InstanceLoginCase(unittest.TestCase):
         self.addCleanup(stop_services)
         self.addCleanup(unload)
         health = self.instance / "login/health.json"
+        first_launch = self.instance / "run-server-01/launch.json"
         for expected_runs in (1, 2):
             for path, _ in jobs:
                 launchctl("bootstrap", domain, str(path))
@@ -197,6 +225,22 @@ class InstanceLoginCase(unittest.TestCase):
             binding = plistlib.loads(jobs[0][0].read_bytes())["ProgramArguments"][-1]
             observed = setup_instance.boot(self.deploy_config, "runner", binding)
             self.assertEqual({observed["server_pid"], observed["runner_pid"]}, initial)
+            if expected_runs == 1:
+                first_record = first_launch.read_bytes()
+                with socket.socket() as sock:
+                    sock.bind(("127.0.0.1", 0))
+                    self.config["port"] = sock.getsockname()[1]
+                self.private_json(self.deploy_config, self.config)
+                for kind in ("server", "runner"):
+                    with self.subTest(kind=kind), self.assertRaisesRegex(deploy.Refused, "different local listener"):
+                        setup_instance.boot(self.deploy_config, kind, binding)
+                self.assertEqual(set(owned_pids()), initial)
+                self.assertEqual(len(list(self.instance.glob("run-server-*"))), 1)
+            else:
+                launch = self.instance / "run-server-02/launch.json"
+                self.assertEqual(json.loads(launch.read_text())["argv"], deploy.server_argv(
+                    deploy.load_config(self.deploy_config)))
+                self.assertEqual(first_launch.read_bytes(), first_record)
             stop_services()
             time.sleep(1)
             self.assertEqual(list(owned_pids()), [])

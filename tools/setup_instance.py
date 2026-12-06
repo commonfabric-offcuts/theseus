@@ -300,10 +300,34 @@ def _start(config, revision, kind, argv, ready, *, source=None):
     return process.pid
 
 
+def _stale_server_port(config, rows, record):
+    try:
+        launch = json.loads((record / "launch.json").read_text())
+    except (OSError, ValueError):
+        return False
+    prior = launch.get("argv") if isinstance(launch, dict) else None
+    local = deploy.local_server_argv(config)
+    if not (isinstance(prior, list) and all(isinstance(part, str) for part in prior)
+            and len(prior) >= len(local) and prior[1:len(local) - 1] == local[1:-1]):
+        return False
+    old_port = prior[len(local) - 1]
+    if not (re.fullmatch(r"[0-9]{1,5}", old_port) and 0 < int(old_port) < 65536 and old_port != local[-1]):
+        return False
+    # Detect the managed server and the documented manual launch, including
+    # when the interpreter rendered by ps or the option order differs.
+    listener = re.compile(r"(?:^|[ /])aim-next-server (?:.* )?--profile[ =]"
+                          + re.escape(str(config.server_profile)) + r"(?: |$)")
+    return not any(listener.search(command) for _, _, command in rows)
+
+
 def _server(config, revision, profile):
     argv = deploy.server_argv(config)
     rows = deploy.processes()
-    pids = deploy.running_servers(config, rows) if _runs(config, "server") else deploy.find(rows, argv[1:])
+    records = _runs(config, "server")
+    if records and not _stale_server_port(config, rows, records[-1]):
+        pids = deploy.running_servers(config, rows)
+    else:
+        pids = deploy.find(rows, argv[1:])
     if pids:
         return _recorded_process(config, "server", pids)
     return _start(config, revision, "server", argv, lambda event: event.get("status") == "ready"

@@ -741,7 +741,9 @@ The jobs read the current deploy configuration and pin the selected instance
 and service actors. Reinstall after an authority change. The server uses the
 deploy tool's listener settings. The runner uses its recorded source when
 there is a source pin. Both services use the deploy tool's run records. The
-jobs share the landing lock so startup waits for a deployment already in
+login jobs use the current port after the previous bound server has stopped
+and refuse startup while a conflicting bound server is running. The jobs
+share the landing lock so startup waits for a deployment already in
 progress. Launchd has no KeepAlive policy for either job, so it leaves an
 intentional stop alone. Within its own run the runner supervisor retains
 its usual recovery behavior. A saved pause still needs deliberate operator
