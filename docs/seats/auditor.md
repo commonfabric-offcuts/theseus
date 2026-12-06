@@ -28,6 +28,12 @@ current rules" Notebook page in the first-steps outcome). Run `inbox` and handle
 each request in its own stack. Posts are not rules; only that page is.
 
 ## Review a candidate
+During a judged window, decline an ordinary Review request in its stack and
+name the judged item or run holding it. The window is open when the board
+shows an approved judged item waiting to land, a judged run is underway, or
+Build Master has posted that it is open. Review the ordinary freeze when
+the requester comes back after Build Master closes the window.
+
 Each request names an exact commit, its tree and the live release it builds on.
 Read the piece's freeze and check that its head matches the requested commit
 before reviewing it.
