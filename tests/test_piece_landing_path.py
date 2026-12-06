@@ -491,6 +491,7 @@ class LandingPathCase(PipelineCase):
         admit = {"action": "admit", "message_id": offer}
         gate = self.committed(self.command("pipeline.release_group_merge_gate", admit, target, expected,
                                            actor="agent-a"))["merge_gate"]
+        self.assertTrue(self.item(self.number)["release_merge_pending"])
         self.rejected(self.command("pipeline.release_plan_choose", single, target, expected), "RELEASE_OPEN")
         with patch("aim_next.pipeline._now_ms", return_value=group["fallback_at_ms"]):
             self.rejected(self.command("pipeline.release_group_merge_gate", admit, target, expected, actor="agent-a"),
@@ -500,6 +501,7 @@ class LandingPathCase(PipelineCase):
                                        actor="agent-a"), "RELEASE_PLAN_STALE")
             self.committed(self.command("pipeline.release_group_merge_gate", clear, target, expected, actor="agent-a"))
             options = self.release_plan_options()
+            self.assertNotIn("release_merge_pending", self.item(self.number))
             self.assertEqual(options["selected"]["status"], "fallback_time_passed")
             self.assertEqual(options["single"]["token"], single["token"])
             self.committed(self.command("pipeline.release_plan_choose", single, target, expected))

@@ -68,6 +68,10 @@ def require_offer(observed):
 def read_group_offer():
     return checked_group(OUT, SPEC, current_options(Recorder(SETTINGS)), require_message=True)
 
+def require_free_group_gate(observed):
+    if observed.get('release_merge_pending'):
+        raise RuntimeError('Confirm the admitted group merge before another landing can merge')
+
 def before_merge(attempt):
     global pair_offer_message, group_offer
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
@@ -93,6 +97,7 @@ def before_merge(attempt):
                                     identity=f'{attempt_dir}:refused-retry')
             raise
         return group_offer, comparison
+    require_free_group_gate(observed)
     require_offer(observed)
     carry_read = None
     if not REUSE_COMBINE and not (observed.get('piece') or {}).get('freeze') and 'carry_read' in SPEC:
@@ -207,6 +212,8 @@ try:
     spec=importlib.util.spec_from_file_location('ship_warp',SHIP)
     ship=importlib.util.module_from_spec(spec);spec.loader.exec_module(ship)
     current=item('ITEM-PRELAND.json')
+    if not GROUP_ORDINARY:
+        require_free_group_gate(current)
     release_piece_record=current.get('piece') or {}
     REUSE_COMBINE=release_piece_record.get('kind')=='release'
     if not (GROUP_ORDINARY and REUSE_COMBINE and group_resume_merge):

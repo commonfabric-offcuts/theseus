@@ -1964,6 +1964,9 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             if waiting_for:
                 item["waiting_for"] = waiting_for
         if full:
+            if pipeline["ships_in_releases"] and current_merge_gate(
+                    read_plan(db, workspace["id"]), landing_live_base(db, cache)):
+                item["release_merge_pending"] = True
             item["events"] = [self._event_view(db, actor, event)
                               for event in db.execute("SELECT * FROM pipeline_events WHERE workspace_id=? AND number=? ORDER BY seq",
                                                       (workspace["id"], number))]
