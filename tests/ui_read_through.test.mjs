@@ -61,6 +61,31 @@ test('ranges seen during a request coalesce, one request per topic at a time', a
   assert.equal(f.most(), 2, 'never two requests at once for one topic');
 });
 
+test('an edited delivery is reported again at the same sequence, even during the earlier report', async () => {
+  const f = fixture();
+  const first = f.reads.seen('t1', 4, 6);
+  await settle();
+  const revised = f.reads.seen('t1', 5, 5, [5]);
+  assert.equal(await f.reads.seen('t1', 5, 5), null, 'the revised range is already queued');
+  f.answers[0].resolve({ status: 'committed', recorded: true });
+  await first;
+  await settle();
+  assert.deepEqual(f.calls, [['t1', 4, 6], ['t1', 5, 5]]);
+  f.answers[1].resolve({ status: 'rejected', recorded: true });
+  await revised;
+  const later = f.reads.seen('t1', 5, 5);
+  await settle();
+  assert.deepEqual(f.calls.at(-1), ['t1', 5, 5]);
+  f.answers[2].resolve({ status: 'committed', recorded: true });
+  await later;
+  assert.equal(await f.reads.seen('t1', 4, 6), null, 'the new receipt restores the range');
+  const editedAgain = f.reads.seen('t1', 5, 5, [5]);
+  await settle();
+  assert.equal(f.calls.length, 4, 'another edit reopens an already confirmed range');
+  f.answers[3].resolve({ status: 'committed', recorded: true });
+  await editedAgain;
+});
+
 // Each call answers with the receipt of the report that carries its range, so
 // the page can tell what its own sighting settled (TopicViews.sighted): null
 // only when the call reported nothing new, and UNKNOWN when the report failed,

@@ -74,7 +74,7 @@ test('526 one dossier count follows confirmed sighting while the card keeps its 
   const views = new TopicViews({ instanceId: 'fixture', topicId: root.topic_id, reader: viewer });
   for (const message of [s.head, ...s.replies]) views.messages.set(message.id, message);
   const unread = message => !readNow(message, { viewer });
-  const state = { renaming: null, checking: new Map(), headerUnread: message => unread(message) && !views.dossierRead(message) };
+  const state = { renaming: null, checking: new Map(), headerUnread: message => views.unreadForDossier(message, false) };
   const paint = () => paintHead(card, s, { state, open: true, unread, nameOf: id => id, doc });
   paint();
   assert.equal(card.querySelector('.stack-fresh').textContent, ' · 2 for you');
@@ -83,11 +83,15 @@ test('526 one dossier count follows confirmed sighting while the card keeps its 
   const receipt = { status: 'committed', recorded: true, result: { topic_id: root.topic_id, from_seq: 10, seq: 40 } };
   assert.deepEqual(views.confirmDossierReading(reading, { ...receipt, recorded: false }), []);
   s.replies[0].revision = 2;
+  s.replies[0].replied = { id: 'old-reply' };
+  assert.equal(unread(s.replies[0]), false, 'the prior reply still governs the card appearance');
   assert.deepEqual(views.confirmDossierReading(reading, receipt), [root.id]);
   paint();
   assert.equal(card.querySelector('.stack-fresh').textContent, ' · 1 for you');
   assert.equal(unread(s.head), true, 'seeing the head does not change its visit look');
-  assert.deepEqual(views.confirmDossierReading(views.dossierReading(30, 30, [middle.id]), receipt), [middle.id]);
+  const revisedReading = views.dossierReading(30, 30, [middle.id]);
+  assert.deepEqual(revisedReading.reopened, [30]);
+  assert.deepEqual(views.confirmDossierReading(revisedReading, receipt), [middle.id]);
   paint();
   assert.equal(card.querySelector('.stack-new-action'), null);
 });

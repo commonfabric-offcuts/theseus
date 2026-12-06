@@ -11,6 +11,10 @@
 // UNKNOWN when the report failed or answered nothing, since a lost answer is
 // no proof that Core did not record the report.
 const covers = (range, from, through) => range[0] <= from && through <= range[1];
+function withoutSequence(ranges, seq) {
+  return ranges.flatMap(range => !covers(range, seq, seq) ? [range]
+    : [[range[0], seq - 1], [seq + 1, range[1]]].filter(([from, through]) => from <= through));
+}
 export const UNKNOWN = Object.freeze({ recorded: false, status: 'unknown' });
 // Merges a range into sorted ranges; a wanted range's third element holds
 // the callers waiting on its receipt, which a merge joins.
@@ -28,12 +32,19 @@ export class ReadThrough {
     this.send = send;
     this.topics = new Map();
   }
-  seen(topicId, from, through) {
+  seen(topicId, from, through, reopened = []) {
     if (typeof topicId !== 'string' || !Number.isSafeInteger(from) || !Number.isSafeInteger(through) || from < 1 || from > through) return Promise.resolve(null);
     let state = this.topics.get(topicId);
     if (!state) { state = { confirmed: [], wanted: [], flight: null }; this.topics.set(topicId, state); }
-    const known = [...state.confirmed, ...state.wanted, state.flight].reduce((all, range) => range ? merge(all, range.slice(0, 2)) : all, []);
-    if (known.some(range => covers(range, from, through))) return Promise.resolve(null);
+    // An edited delivery can become unread at the same sequence. Its old
+    // in-flight report must not certify the revised words or mask their retry.
+    for (const seq of reopened) {
+      state.confirmed = withoutSequence(state.confirmed, seq);
+      if (state.flight && covers(state.flight, seq, seq)) state.flightReopened.add(seq);
+    }
+    const flight = [...(state.flightReopened ?? [])].reduce(withoutSequence, state.flight ? [state.flight] : []);
+    const known = [...state.confirmed, ...state.wanted, ...flight].reduce((all, range) => merge(all, range.slice(0, 2)), []);
+    if (!reopened.length && known.some(range => covers(range, from, through))) return Promise.resolve(null);
     const receipt = new Promise(resolve => { state.wanted = merge(state.wanted, [from, through, [resolve]]); });
     this.flush(topicId, state);
     return receipt;
@@ -41,10 +52,15 @@ export class ReadThrough {
   flush(topicId, state) {
     if (state.flight || !state.wanted.length) return;
     const range = state.flight = state.wanted.shift();
+    const reopened = state.flightReopened = new Set();
     Promise.resolve().then(() => this.send(topicId, range[0], range[1]))
       .then(receipt => receipt ?? UNKNOWN, () => UNKNOWN)
       .then(receipt => {
-        if (receipt?.recorded === true) state.confirmed = merge(state.confirmed, range.slice(0, 2));
+        if (receipt?.recorded === true && receipt.status !== 'rejected') {
+          const settled = [...reopened].reduce(withoutSequence, [range.slice(0, 2)]);
+          state.confirmed = settled.reduce(merge, state.confirmed);
+        }
+        state.flightReopened = null;
         state.flight = null; this.flush(topicId, state);
         for (const resolve of range[2]) resolve(receipt);
       });

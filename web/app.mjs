@@ -912,11 +912,28 @@ function readingAllowed() {
 }
 function noteRead() {
   if (!readingAllowed()) return;
+  const reportVisibleReading = (from, through, visible) => {
+    const sourceViews = views;
+    const captured = topic.kind === 'topic' ? sourceViews.dossierReading(from, through, visible) : null;
+    const report = captured?.reopened.length ? readThrough.seen(topic.id, from, through, captured.reopened)
+      : readThrough.seen(topic.id, from, through);
+    if (captured?.revisions.size) {
+      const epoch = listAccessEpoch;
+      report.then(receipt => {
+        if (views !== sourceViews || epoch !== listAccessEpoch || retired || registry?.disposed || topicUnavailable) return;
+        const ids = sourceViews.confirmDossierReading(captured, receipt);
+        if (ids.length) feedOf().updateReading(ids);
+      });
+    }
+    return report;
+  };
   const source = registry.current?.source;
   if (source) {
     if (registry.current.sourceUnavailable || source.source_ref.kind !== 'message' || source.topic_id !== topic.id) return;
     views.opened(source.seq);
-    if (source.author !== bootstrap.actor) { readThrough.seen(topic.id, source.seq, source.seq); openedHere(source.source_ref.id); }
+    if (source.author !== bootstrap.actor) {
+      reportVisibleReading(source.seq, source.seq, [source.source_ref.id]); openedHere(source.source_ref.id);
+    }
     return;
   }
   if (!laidOut || $('messages').dataset?.openingLink) return;
@@ -931,17 +948,8 @@ function noteRead() {
     }
   }
   if (!shown.size) return;
-  const sourceViews = views, epoch = listAccessEpoch;
-  for (const [from, through] of seenRanges([...views.messages.values()], seq => shown.has(seq), id => views.runOf(id), bootstrap.actor)) {
-    const captured = topic.kind === 'topic' ? sourceViews.dossierReading(from, through, arrivals) : null;
-    const report = readThrough.seen(topic.id, from, through);
-    sourceViews.sighted(from, through, report);
-    if (captured?.revisions.size) report.then(receipt => {
-      if (views !== sourceViews || epoch !== listAccessEpoch || retired || registry?.disposed || topicUnavailable) return;
-      const ids = sourceViews.confirmDossierReading(captured, receipt);
-      if (ids.length) feedOf().updateReading(ids);
-    });
-  }
+  for (const [from, through] of seenRanges([...views.messages.values()], seq => shown.has(seq), id => views.runOf(id), bootstrap.actor))
+    views.sighted(from, through, reportVisibleReading(from, through, arrivals));
   let changed = false;
   for (const id of arrivals) changed = newAbove.delete(id) || changed;
   if (changed) paintNewAbove();
@@ -2582,8 +2590,7 @@ function clearVisitNew(id) {
   if (visitNew?.clear(id)) queueReadingPaint(id);
 }
 const cardRead = item => readNow(item, { viewer: bootstrap.actor, marked: marks?.state(item.id)?.marked === true, opened: openedIds.has(item.id) });
-const dossierForYou = item => !cardRead(item) && (marks?.state(item.id)?.marked === true ||
-  !views?.dossierRead(item));
+const dossierForYou = item => views?.unreadForDossier(item, marks?.state(item.id)?.marked === true);
 // Each loaded card's read look, agent talk, reply arrow and the dots on the
 // reader's own message while it waits for a reply, as they now stand.
 function paintCardReading(id = null, messages = views?.messages) {
@@ -2797,6 +2804,7 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
   }
   if (!same()) return;
   const keepSelection = document.activeElement === card;
+  views.confirmDossierReading?.({ from: item.seq, through: item.seq, revisions: new Map([[item.id, revision]]) }, receipt);
   openedHere(item.id); paintReadChanges([item.id]);
   // Re-acquire after the receipt redraw, without stealing a later focus.
   if (keepSelection) select();
