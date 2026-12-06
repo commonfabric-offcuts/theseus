@@ -50,7 +50,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
           assert.equal((await readLink(p)).red, true);
           await p.evaluate(`document.querySelector('details[data-key="owner-signal"]').open = true`);
           const opened = line(await readPage(p), 'owner-signal');
-          assert.match(opened.details.join(' '), /up to an hour.*everything it said is on the board/);
+          assert.match(opened.details.join(' '), /up to an hour.*check the board for the question or current Health/);
           await p.evaluate(`(() => {
             document.querySelector('details[data-key="owner-signal"]').open = false;
             document.querySelector('details[data-key="owner-signal:fixture-signal-person"]').open = true;
