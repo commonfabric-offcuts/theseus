@@ -391,12 +391,14 @@ is present as a time only when it is later than the expected finish.
 number, title, external wait, hold reason, saved first time and elapsed
 late minutes. An open person wait, a hands-on item or a recorded hosted
 evidence wait takes the place of a new time. An item that gets a time keeps
-it in `first_predictions` until it ships. Each pending timestamp lists
+it in `day_predictions` until it ships. Each pending timestamp lists
 its item numbers and inclusive ranges. Late minutes measure time past
 that first time at refresh, even if the item has since acquired a wait.
 The writer clears shipments found while reading the history and asks the
 Next read to check the remaining item numbers against recorded shipments.
-Version 6 carries forward saved pending times from versions 4 and 5.
+The first refresh of a fence that lacks `day_predictions` stamps times
+from the current day pace. Saved revisions keep their original forecasts.
+When the finish moves earlier, a kept time can still follow it.
 The cover line uses the local time of the chart writer.
 
 On refresh, the chart reads the deploy's `06-migrate.json` in the release's

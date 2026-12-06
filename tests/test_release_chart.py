@@ -81,27 +81,43 @@ class ReleaseChartTest(unittest.TestCase):
     def test_day_first_time_survives_a_hold_and_leaves_when_shipped(self):
         now = 1_800_000_000_000
 
-        def day(now, queue, records):
+        def day(now, queue, records, shipped_count):
             return {'version': 6, 'releases': records, 'day': {'at_ms': now, 'items_left': len(queue),
-                    'shipped_items': 12, 'pace_per_hour': 2.0, 'recent_releases': [], 'up_next': queue}}
+                    'shipped_items': shipped_count, 'pace_per_hour': shipped_count / 6,
+                    'recent_releases': [], 'up_next': queue}}
 
         def history(number, item, at):
             return {'release': number, 'deployed_ms': at, 'median_10_minutes': 20,
                     'items': [{'number': item, 'title': f'Item {item}'}]}
 
-        def refresh(words, stamp, queue, records, **options):
-            result = update_stands(words, day(stamp, queue, records), **options)
+        def refresh(words, stamp, queue, records, *, shipped_count=12, **options):
+            result = update_stands(words, day(stamp, queue, records, shipped_count), **options)
             return result, json.loads(result.splitlines()[3])
 
         row = {'number': 2, 'title': 'Open sooner', 'wait': None, 'hold': None}
         records = [history(1, 1, now - MINUTE_MS)]
+        inherited = [[now + 600 * MINUTE_MS, [2]]]
         legacy = release_chart._chart_fence({'version': 5, 'releases': records, 'projected': [],
-                                            'first_predictions': [[now + 30 * MINUTE_MS, [2]]],
+                                            'first_predictions': inherited,
                                             'release_predictions': {}})
         first, data = refresh(legacy, now, [row], records)
+        legacy_day = dict(data)
+        legacy_day['first_predictions'] = inherited
+        del legacy_day['day_predictions']
+        legacy_day['day'] = dict(legacy_day['day'], up_next=[
+            dict(legacy_day['day']['up_next'][0], first_ms=inherited[0][0])])
+        _, refreshed_day = refresh(release_chart._chart_fence(legacy_day), now, [row], records)
+        self.assertEqual(refreshed_day, data)
         self.assertIsNone(data['day']['slow_ms'])
         self.assertNotIn('likely by', first)
         self.assertEqual(data['day']['up_next'][0]['first_ms'], now + 30 * MINUTE_MS)
+        self.assertEqual(data['day_predictions'], [[now + 30 * MINUTE_MS, [2]]])
+        self.assertNotIn('first_predictions', data)
+        new_row = dict(row, number=3, title='New follow-up')
+        _, faster = refresh(first, now + MINUTE_MS, [row, new_row], records, shipped_count=120)
+        self.assertEqual(faster['day']['up_next'][0]['first_ms'], now + 30 * MINUTE_MS)
+        self.assertGreater(faster['day']['up_next'][0]['first_ms'], faster['day']['expected_ms'])
+        self.assertEqual(faster['day']['up_next'][1]['first_ms'], faster['day']['expected_ms'])
         same, _ = refresh(first, now + 4 * MINUTE_MS, [row], records, advance_anchor=False)
         self.assertEqual(same, first)
         waiting = dict(row, hold='audit round 2')
@@ -111,7 +127,7 @@ class ReleaseChartTest(unittest.TestCase):
         self.assertEqual(data['day']['up_next'][0]['first_ms'], now + 30 * MINUTE_MS)
         self.assertEqual(data['day']['up_next'][0]['late_minutes'], 43)
         _, data = refresh(later, now + 74 * MINUTE_MS, [], records + [history(2, 2, now + 74 * MINUTE_MS)])
-        self.assertEqual(data['first_predictions'], [])
+        self.assertEqual(data['day_predictions'], [])
 
     def test_chart_classifies_only_the_migration_receipt_for_each_release(self):
         with TemporaryDirectory() as output:
@@ -626,12 +642,12 @@ class ReleaseChartCLITest(ReaderCase):
 
         releases(1, 1)
         first = refresh(1)
-        self.assertEqual([group[1] for group in first['first_predictions']], [[ships], [stays]])
+        self.assertEqual([group[1] for group in first['day_predictions']], [[ships], [stays]])
         releases(2, 25)
         latest = refresh(721)
         self.assertEqual([row['release'] for row in latest['releases']], list(range(14, 26)))
         self.assertNotIn(2, [row[0] for row in latest['day']['recent_releases']])
-        self.assertEqual(latest['first_predictions'], [first['first_predictions'][1]])
+        self.assertEqual(latest['day_predictions'], [first['day_predictions'][1]])
         self.assertEqual(latest['day']['up_next'][0]['number'], stays)
 
     def test_landing_recorder_refreshes_a_real_cover_once_per_trigger(self):
@@ -672,7 +688,7 @@ class ReleaseChartCLITest(ReaderCase):
         self.assertEqual(projection['version'], 6)
         self.assertEqual([row['number'] for row in projection['day']['up_next']], [1, 2])
         self.assertIsNone(projection['day']['expected_ms'])
-        self.assertEqual(projection['first_predictions'], [])
+        self.assertEqual(projection['day_predictions'], [])
         settle(1)
         settle(2)
         self.assertTrue(recorder.refresh_chart())
@@ -750,7 +766,7 @@ class ReleaseChartCLITest(ReaderCase):
         self.assertEqual(stored['version'], 6)
         self.assertEqual(stored['day']['at_ms'], first_snapshot)
         self.assertEqual(stored['day']['expected_ms'], first_snapshot + PACE_WINDOW_MS)
-        self.assertEqual(stored['first_predictions'], [[first_snapshot + PACE_WINDOW_MS, [upcoming]]])
+        self.assertEqual(stored['day_predictions'], [[first_snapshot + PACE_WINDOW_MS, [upcoming]]])
         self.assertEqual(stored['day']['up_next'], [
             {'number': upcoming, 'title': 'Write  the follow-up', 'wait': None, 'hold': None,
              'first_ms': first_snapshot + PACE_WINDOW_MS, 'late_minutes': None}])
@@ -777,7 +793,7 @@ class ReleaseChartCLITest(ReaderCase):
         stored = json.loads(refreshed['stands'].splitlines()[5])
         self.assertEqual(stored['day']['at_ms'], next_snapshot)
         self.assertEqual([row['number'] for row in stored['day']['up_next']], [upcoming, later])
-        self.assertEqual(stored['first_predictions'],
+        self.assertEqual(stored['day_predictions'],
                          [[first_snapshot + PACE_WINDOW_MS, [upcoming]], [next_snapshot + 2 * PACE_WINDOW_MS, [later]]])
 
         for options in ((), ('--nature', 'Tracking')):
