@@ -313,6 +313,7 @@ class Landing(Seat):
             "elif 'item' in sys.argv:\n"
             "    stage = 'checks' if combined.exists() else 'wait'\n"
             "    print(json.dumps({'item': {'piece': {'id': 'p', 'topic': {'id': 't'}}, "
+            "'release_merge_pending': bool(os.environ.get('FIXTURE_PENDING_GROUP')), "
             "'stage': {'stage_id': stage}}}))\n"
             "elif 'combine' in sys.argv:\n"
             "    combined.touch()\n"
@@ -461,6 +462,12 @@ class Landing(Seat):
         resumed = self.run_kit('normalize_runner.py', '--check')
         self.assertEqual(resumed.returncode, 3, resumed.stdout + resumed.stderr)
         self.assertEqual(json.loads(resumed.stdout)['state'], 'RESUMED')
+        self.env['FIXTURE_PENDING_GROUP'] = '1'
+        blocked = self.run_kit('land.py', folder, '--preflight')
+        del self.env['FIXTURE_PENDING_GROUP']
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn('Confirm the admitted group merge before another landing can merge', blocked.stdout)
+        self.assertFalse((folder / 'PRE-MERGE.json').exists())
         for policy in ('keep', 'restart'):
             with self.subTest(policy=policy):
                 self.env['FIXTURE_RUNNER_POLICY'] = policy

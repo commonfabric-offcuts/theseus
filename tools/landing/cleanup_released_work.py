@@ -60,11 +60,17 @@ def owned_path(root, relative, protected):
 def read_specs(work):
     specs = []
     for source in sorted(work.glob('*-land/SPEC.json')):
-        if not re.fullmatch(r'[1-9][0-9]*-land', source.parent.name):
+        if not re.fullmatch(r'[1-9][0-9]*(?:-[1-9][0-9]*)?-land', source.parent.name):
             continue
         if source.parent.is_symlink() or source.is_symlink():
             continue
         spec = json.loads(source.read_text())
+        if 'source_piece_ids' in spec:
+            items = spec.get('items') or []
+            if len(items) != 2 or source.parent.name != '-'.join(map(str, items)) + '-land':
+                continue
+        elif source.parent.name.count('-') != 1:
+            continue
         if spec.get('cleanup') is not None:
             specs.append((source.parent, spec))
     return specs

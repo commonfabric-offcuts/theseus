@@ -1666,15 +1666,25 @@ def main():
                         if kind in ("pipeline.configure", "pipeline.stages_set"):
                             current = store().view(sender, "pipeline", {"workspace_id": workspace, "limit": 1})["pipeline"]
                             expected = {"pipeline_revision": current["version"] if current else 0}
+                        elif kind in ("pipeline.release_group_record", "pipeline.release_group_offer", "pipeline.release_group_merge_gate"):
+                            current = store().view(sender, "pipeline", {"workspace_id": workspace, "section": "now", "limit": 1})
+                            expected = {"release_plan_revision": current["facts"]["release_options"]["revision"]}
                         elif "number" in target:
                             expected = {"item_revision": store().view(sender, "pipeline_item", target)["item"]["version"]}
                         elif "piece_id" in target:
-                            [piece] = [piece for piece in store().view(sender, "pipeline", {"workspace_id": workspace, "section": "now"})["pieces"]
-                                       if piece["id"] == target["piece_id"]]
+                            current = store().view(sender, "pipeline", {"workspace_id": workspace, "section": "now"})
+                            open_pieces = current["pieces"] + ([current["release_piece"]] if current["release_piece"] else [])
+                            [piece] = [piece for piece in open_pieces if piece["id"] == target["piece_id"]]
                             expected = {"piece_revision": piece["version"]}
                         else:
                             expected = {}
-                        answer = command(kind, operation, args, target, expected, sender=sender, refusable=request.get("refusable", False))
+                        if "at_ms" in request:
+                            # The isolated test clock supplies historical stage durations to the real pipeline commands.
+                            from unittest.mock import patch
+                            with patch("aim_next.pipeline._now_ms", return_value=request["at_ms"]):
+                                answer = command(kind, operation, args, target, expected, sender=sender)
+                        else:
+                            answer = command(kind, operation, args, target, expected, sender=sender, refusable=request.get("refusable", False))
                     elif freshness and request["method"] == "targets":
                         # Someone acts on an outcome's target, checks or kind as their CLI does
                         # (docs/targets.md), as the person, w1's owner, fenced on the revision

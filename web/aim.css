@@ -536,6 +536,9 @@ a.pl-title:hover{text-decoration:underline}
 .pl-banner{margin:0 0 1.2rem;padding:.8rem 1rem;border:1px solid var(--line);border-radius:.75rem;background:var(--panel)}
 .pl-banner strong{display:block}
 @media(max-width:760px){.pl-meta,.pl-desc,.pl-stagebox,.pl-landing-path,.pl-note{margin-left:0}.pl-row .pl-meta{margin-left:0}.pl-item{padding:.75rem .8rem}}
+.pl-release-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:.6rem}
+.pl-release-options .pl-item{margin:0}.pl-release-options .pl-title{margin-top:0}
+.pl-release-options .pl-release-chosen{border-color:var(--accent)}.pl-release-chosen strong.pl-meta{color:var(--accent)}
 .pl-release-items{list-style:none;padding:0}.pl-release-items li{margin:.15rem 0}.pl-release-items .pl-num{display:inline-block;min-width:1.8rem;color:var(--ink)}
 
 /* Where this came from: the messages an item grew from, as plain linked words. */
