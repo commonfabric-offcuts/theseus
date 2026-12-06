@@ -562,7 +562,9 @@ class Conversation:
         covered += self._link_ask_cover(db, actor, topic, message_id, linked)
         # Positions are part of publication, not a browser observation (item 731).
         from .dossier_order import published
-        positioned = {"id": message_id, "topic_id": topic_id, "seq": sequence, "author_id": actor, "private_to": private}
+        answers = parent["author_id"] if parent else None
+        positioned = {"id": message_id, "topic_id": topic_id, "seq": sequence, "author_id": actor, "private_to": private,
+                      "addressees": snapshot["addressees"], "answers": answers}
         published(db, set(self._message_readers(db, positioned, actor)) | set(audience), positioned)
         db.executemany("INSERT INTO message_addressees VALUES (?,?,?)", [(topic_id, recipient, sequence) for recipient in snapshot["addressees"]])
         # The first post of a release that holds item 475 says where its waiting dots begin (stacks.py).
@@ -591,7 +593,6 @@ class Conversation:
         # named nor the author of the message it answers: their delivery is
         # recorded settled, so it counts nowhere and holds no New line. An
         # agent's deliveries are its work, queued as ever.
-        answers = parent["author_id"] if parent else None
         for recipient, reasons in audience.items():
             between = bool(snapshot["addressees"]) and "addressed" not in reasons and recipient != answers
             settled = recipient in settled_for or record_only and "addressed" not in reasons or between and self._actor(db, recipient)["kind"] == "human"

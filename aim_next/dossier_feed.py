@@ -12,7 +12,7 @@ from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .health import committed_health_light
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import mark, revision, withheld, words
-from .stacks import MEMBERS, StackRoots, _dossier_totals, current_acts, dossier_starred, topic_stars
+from .stacks import ARCHIVE_RETURN, MEMBERS, StackRoots, _dossier_totals, current_acts, dossier_starred, human_reader, topic_stars
 from .topic_preview import opening
 from .topic_reading import unread_groups
 from .whispers import VISIBLE
@@ -76,10 +76,50 @@ def window_scope(value):
     return {_identifier(root, "root_id") for root in roots}, cursor_key(value["through"])
 
 
-def _archived(db, actor, root, through):
+def _archive_window(db, actor, topic, context):
+    if "archive_window" not in context:
+        # Resolve a shared recent window once. If it reaches the saved
+        # boundary, earlier members cannot reopen any of those dossiers.
+        limit = 64
+        rows = db.execute(
+            "SELECT m.id,m.seq,(" + ARCHIVE_RETURN + ") AS returns "
+            "FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE +
+            " ORDER BY m.seq DESC LIMIT :limit",
+            {"actor": actor, "topic": topic, "through": 0, "limit": limit}).fetchall()
+        roots = context.setdefault("roots", StackRoots(db, actor))
+        latest, returns = {}, {}
+        floor = rows[-1]["seq"] if len(rows) == limit else 0
+        try:
+            roots.prefetch(row["id"] for row in rows)
+            for row in rows:
+                root = roots.root(row["id"])
+                latest.setdefault(root, row["seq"])
+                if row["returns"]:
+                    returns.setdefault(root, row["seq"])
+            context["archive_window"] = (floor, latest, returns)
+        except Refusal as error:
+            if error.code != "STACK_CHANGED":
+                raise
+            # The exact visible member walk handles an irregular topic tip.
+            context["archive_window"] = None
+    return context["archive_window"]
+
+
+def _archived(db, actor, topic, root, through, context):
     if through is None:
         return False
-    _, newest_other, _ = _dossier_totals(db, actor, root)
+    human = human_reader(db, actor, context)
+    window = _archive_window(db, actor, topic, context) if human else None
+    if window is not None:
+        floor, latest_by_root, returns_by_root = window
+        returned = returns_by_root.get(root, 0)
+        if through >= floor or returned > through:
+            if root in latest_by_root:
+                context.setdefault("dossiers", {})[root] = (latest_by_root[root], returned or None)
+            return returned <= through
+    latest, newest_other, _ = _dossier_totals(db, actor, root, return_after=through if human else None)
+    if human:
+        context.setdefault("dossiers", {})[root] = (latest, newest_other)
     return newest_other is None or newest_other <= through
 
 
@@ -128,7 +168,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     stars = None if topic["kind"] == "topic" else {}
     gaps, anchor, gap = [], None, None
     for row in rows:
-        in_feed = not _archived(db, actor, row["id"], row["through"])
+        in_feed = not _archived(db, actor, topic["id"], row["id"], row["through"], context)
         if in_feed:
             open_count += 1
         else:
@@ -215,11 +255,13 @@ def recent_members(db, actor, topic_id, roots):
     return replies
 
 
-def _row_members(db, actor, topic, root, groups, *, read_stars):
+def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=None):
     # The recursive arms seek the dossier's visible replies and joins. Each
     # fact then probes that member's own delivery, mark, star or addressee key.
+    returns = ARCHIVE_RETURN if return_after is not None else "m.author_id<>:actor"
     return db.execute(MEMBERS + """
         SELECT m.id,m.seq,m.topic_id,m.author_id,m.sent_ms,m.intent,m.addressees,m.private_to,m.go_ahead,
+          (""" + returns + """) AS returns,
           CASE WHEN m.author_id<>:actor THEN (
             SELECT count(*) FROM deliveries d INDEXED BY ordinary_message_delivery
             WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL
@@ -241,7 +283,8 @@ def _row_members(db, actor, topic, root, groups, *, read_stars):
           ) AS asked
         FROM members p CROSS JOIN messages m ON m.id=p.id
         WHERE m.topic_id=:topic AND """ + VISIBLE,
-        {"root": root, "actor": actor, "topic": topic["id"], "groups": groups, "read_stars": read_stars})
+        {"root": root, "actor": actor, "topic": topic["id"], "groups": groups, "read_stars": read_stars,
+         "through": return_after})
 
 
 def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=False, stars=None):
@@ -250,6 +293,7 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
         return []
     groups = json.dumps(unread_groups(db, actor, topic["id"]))
     acts = current_acts(db, actor, ids, source_items=False)
+    human = include_archive_state and human_reader(db, actor, {})
     first = {row["id"]: row for row in db.execute(
         "SELECT m.id," + revision("m") + " AS revision,"
         " CASE WHEN r.kind='retracted' THEN '' ELSE " + words("m", chars=1024, plain=True) + " END AS first_line"
@@ -267,15 +311,17 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
         if not title and not hidden:
             line = next((text for part in source["first_line"].splitlines() if (text := opening(part)[0])), "")
             title = mark(root, source["revision"], line)
+        through = current.get("aside")
+        return_after = through if human and not current.get("trashed") else None
         unread = newest_other = 0
         waits = False
         starred = stars is not None and root in stars
-        for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None):
+        for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None, return_after=return_after):
             unread += member["pending"] + member["marked"]
             starred = starred or bool(member["starred"])
             if not waits and member["asked"] and not withheld(member["id"]):
                 waits = ask_waits(db, topic, member, actor)
-            if include_archive_state and member["author_id"] != actor:
+            if include_archive_state and member["returns"]:
                 newest_other = max(newest_other, member["seq"])
         kind = display_cover_nature(current.get("cover_nature")) if not hidden else None
         stage = None
@@ -296,7 +342,6 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
         item = {"root_id": root, "title": title or "Untitled dossier", "unread": unread,
                 "waits": waits, "starred": starred, "kind": kind, "stage": stage}
         if include_archive_state:
-            through = current.get("aside")
             below = through is not None and newest_other <= through
             kept = below and starred and topic["kind"] == "topic"
             item["archived"] = below and not kept
