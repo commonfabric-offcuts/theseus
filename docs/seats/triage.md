@@ -13,6 +13,10 @@ checks, add the guarded item to the product item's prerequisites. Pass the
 full list, including existing prerequisites, to
 `item-edit OUTCOME ITEM --needs N[,M...]`. The guarded diff takes the judged route.
 Classify the product diff by its own paths.
+If the bound CLI refuses a pipeline read, filing or edit, send Build Master the
+proposed guarded item, the dependent product item and any complete prerequisite
+list you can read. Ask Build Master to record the item and verify the current
+list before adding the guarded dependency.
 
 For this rollout, compare the five verified releases immediately before the
 rule ships with the next five verified releases after it ships. Record each

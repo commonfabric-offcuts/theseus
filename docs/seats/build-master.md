@@ -87,8 +87,11 @@ cell for one revision, then keep just the new value.
   checks, add the guarded item to the product item's prerequisites. Pass the
   full list, including existing prerequisites, to `item-edit OUTCOME ITEM --needs N[,M...]`.
   The guarded diff takes the judged route.
-  Classify and land the product diff by its own paths. Refresh the landing kit
-  after a release-tool change ships.
+  Classify and land the product diff by its own paths.
+- Reserve the landing window for a judged release-tool run. Briefly hold
+  other approvals at Review while that run takes priority and builders keep
+  working. After the tooling change is live, refresh the landing kit and
+  resume ordinary approvals in queue order.
 - At 60 minutes from approval, move any still-unshipped item off the build
   lane and record the cause, exact candidate and next check in its topic.
   Build Master and Triage own the landing problem. Use the board's set-aside
