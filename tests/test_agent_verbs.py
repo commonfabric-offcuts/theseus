@@ -48,7 +48,7 @@ class AgentVerbCase(test_agent_cli.AgentCLIBase):
 
 
 class PostAndOutboxCase(AgentVerbCase):
-    def test_tell_with_a_choice_is_refused_before_saving_or_uploading(self):
+    def test_tell_with_a_choice_prompts_before_saving_or_uploading(self):
         root = self.opening["id"]
         before = self.latest()
         options = "| Option | Effect |\n| --- | --- |\n| A | Ship now |\n| B | Wait |"
@@ -61,8 +61,8 @@ class PostAndOutboxCase(AgentVerbCase):
                 code, out, _ = self.run_cli("--json", *command, "--tells", "owner", "--attach", "/missing", body)
                 self.assertEqual(code, 2)
                 error = json.loads(out.splitlines()[-1])["error"]
-                self.assertEqual(error["code"], "DECISION_NEEDS_ASK")
-                for flag in ("--asks", "--option", "--default", "--no-decision"):
+                self.assertEqual(error["code"], "CONFIRM_TELL_INTENT")
+                for flag in ("--decide", "--option", "--default", "--no-decision"):
                     self.assertIn(flag, error["message"])
         self.assertEqual(self.saved(), [])
         self.assertEqual(self.latest(), before)
@@ -70,9 +70,9 @@ class PostAndOutboxCase(AgentVerbCase):
     def test_corrected_decision_ask_records_the_cover_wait_with_options(self):
         root = self.opening["id"]
         question = "When should we ship?"
-        code, out, err = self.run_cli("reply", root, "--quote", "Opening message", "--asks", "owner",
-                                      "--option", "Ship today", "--option", "Wait for review", "--default", "Wait for review",
-                                      question + "\n\nThe timing is your call.")
+        code, out, err = self.run_cli("reply", root, "--quote", "Opening message", "--decide", "owner",
+                                      "--option", "Ship both fixes", "--option", "Wait for review", "--default", "Wait for review",
+                                      question + "\n\nBoth fixes are ready. What happens after review?")
         self.assertEqual(code, 0, err)
         ask = self.latest()[0]
         cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
@@ -80,17 +80,52 @@ class PostAndOutboxCase(AgentVerbCase):
         self.assertEqual(wait["ask_id"], ask)
         self.assertEqual(wait["actor_id"], "owner")
         self.assertEqual(wait["text"], question)
-        self.assertEqual(wait["options"], ["Ship today", "Wait for review"])
+        self.assertEqual(wait["options"], ["Ship both fixes", "Wait for review"])
         self.assertEqual(wait["default"], "Wait for review")
+        answer = self.envelope("message.choose", {"message_id": ask}, {"ordinal": 0},
+                               {"message_revision": 1}, op="decision-answer")
+        self.committed(self.store.command("owner", answer))
+        settled = self.store.view("owner", "dossier_cover", {"message_id": root})
+        self.assertEqual((settled["cover"] or {}).get("waiting", []), [])
+        source = self.store.view("owner", "source", {"source_ref": {"kind": "message", "id": ask}})
+        self.assertEqual(source["question"]["choice_rows"][0]["answer"]["option"], "Ship both fixes")
+
+    def test_decide_go_ahead_keeps_the_permission_path_and_default(self):
+        root = self.opening["id"]
+        code, _, err = self.run_cli("reply", root, "--quote", "Opening message", "--decide", "owner",
+                                    "--go-ahead", "--default", "Keep the release on hold", "May I ship?")
+        self.assertEqual(code, 0, err)
+        ask = self.latest()[0]
+        source = self.store.view("owner", "source", {"source_ref": {"kind": "message", "id": ask}})
+        self.assertTrue(source["go_ahead"])
+        [wait] = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]["waiting"]
+        self.assertEqual((wait["ask_id"], wait["default"]), (ask, "Keep the release on hold"))
+
+    def test_decide_requires_a_person_question_choices_and_default(self):
+        cases = (
+            (("--decide", "owner", "--option", "Ship"), "When should we ship?", "DECISION_DETAILS_REQUIRED"),
+            (("--decide", "owner", "--default", "Wait"), "When should we ship?", "DECISION_DETAILS_REQUIRED"),
+            (("--decide", "owner", "--option", "Ship", "--default", "Wait"), "Ship.\n\nIs that clear?", "DECISION_QUESTION_REQUIRED"),
+            (("--decide", "agent-b", "--option", "Ship", "--default", "Wait"), "When should we ship?", "INVALID_ARGUMENT"),
+        )
+        for flags, body, expected in cases:
+            with self.subTest(flags=flags, body=body):
+                code, out, _ = self.run_cli("--json", "post", "t1", *flags, body)
+                self.assertEqual(code, 2)
+                self.assertEqual(json.loads(out.splitlines()[-1])["error"]["code"], expected)
+        self.assertEqual(self.saved(), [])
 
     def test_tell_exception_and_saved_retry_leave_outgoing_text_unchanged(self):
         body = "The log originally said: the timing is yours. The launch already happened."
         kwargs = ("reply", self.opening["id"], "--quote", "Opening message", "--tells", "owner", "--operation", "saved-info")
-        code, _, err = self.run_cli(*kwargs, "--no-decision", "Reporting a past decision", body)
+        confirmed = (*kwargs, "--no-decision", "Reporting a past decision", body)
+        code, _, err = self.run_cli(*confirmed)
         self.assertEqual(code, 0, err)
         sent = self.latest()
         self.assertEqual(sent[3], "> Opening message\n\n" + body)
-        code, _, err = self.run_cli(*kwargs, body)
+        operation = self.store.view("agent-a", "operation", {"operation_id": "saved-info"})
+        self.assertEqual(operation["result"]["no_decision"], "Reporting a past decision")
+        code, _, err = self.run_cli(*confirmed)
         self.assertEqual(code, 0, err)
         self.assertEqual(self.latest(), sent)
         code, out, _ = self.run_cli("--json", "post", "t1", "--tells", "owner", "--no-decision", "  ", body)

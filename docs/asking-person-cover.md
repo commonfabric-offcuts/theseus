@@ -46,6 +46,14 @@ repeat does not pick up a newer cover revision; changed writing or addressing
 under that identity still refuses. `--go-ahead`/`--no-go-ahead` remains required.
 Raw CLI commands and HTTP still require the complete Core object; this is an
 everyday-CLI convenience, not a weaker publication contract.
+
+`post` and `reply` also accept `--decide PERSON` for a decision by an addressed
+person. The body starts with its question. Supply `--option` labels or
+`--go-ahead`, and supply a `--default` for the time the decision is open. This
+uses the same linked Ask and exact-answer settlement. If the CLI prompts for
+confirmation on a choice-shaped Tell, `--no-decision REASON` records
+`no_decision` in the `message.post` request and its committed operation receipt.
+It leaves the message's text and its Tell intent intact.
 After posting an agent Ask to a person with no options, the plain CLI suggests
 `--ask-wait` with options and a default when the final authored question contains
 the word “or”. This covers post, reply and an Ask sent by `target --ask-in`.

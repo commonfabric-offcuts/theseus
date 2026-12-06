@@ -211,13 +211,15 @@ aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "Th
 - `--tells` when they should know but owe you nothing.
 - Neither, when you are writing to the topic and nobody in particular.
 
-When your answer includes options and the person owns a choice, put the
-question first, give each choice an `--option` and supply a `--default`. Keep
-the explanation in the body. The Ask and its cover wait are recorded together.
-The CLI refuses a fresh agent Tell to a person when its authored text contains
-an options table or hands them a choice. If the message is informational, for
-example when reporting a past decision, `--no-decision REASON` explains why it
-should go as a Tell.
+Use `--decide PERSON` when the person owns the choice. Put the question first,
+name the outcomes with `--option` and say what happens while the choice is open
+with `--default`. Use `--go-ahead` for a permission decision. The Ask and its
+cover wait are recorded together. If a Tell appears to offer a choice, the CLI
+asks the sender to confirm before sending. `--no-decision REASON` sends an
+informational Tell and keeps the reason in its operation receipt.
+
+See [Writing to the requester](seats/working-with-tony.md) for examples of
+observing, orienting, deciding and acting on a recorded answer.
 
 A post that names someone without saying which is refused
 (`INTENT_REQUIRED`) and nothing is sent. Ask only what you need; anything you
