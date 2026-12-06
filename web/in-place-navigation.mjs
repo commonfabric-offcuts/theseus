@@ -360,6 +360,18 @@ export class Shell {
       if (!this.up) { let resolve; const promise = new Promise(done => { resolve = done; }); this.up = { promise, resolve }; }
       await this.up.promise;
     }
+    const handles = this.handles;
+    // The unread badge must follow a confirmed read even if the other rail
+    // has a background read waiting on the same lane as draft recovery.
+    // The API still gives the list read its usual foreground turn.
+    if (name === 'workspace_topics' && readClass === 'foreground' && handles?.prioritizeTopicList?.() &&
+        args.workspace_id === handles.workspaceId) {
+      const wanted = () => this.handles === handles && current();
+      return repeatBusyRead(() => {
+        if (!wanted()) throw new Superseded();
+        return this.read(name, args, readClass);
+      }, wanted, () => new Superseded());
+    }
     return repeatBusyRead(() => this.inTurn(() => { if (!current()) throw new Superseded(); return this.read(name, args, readClass); }), current, () => new Superseded());
   }
   // The run names its own place anew as it starts (a message's link becomes
