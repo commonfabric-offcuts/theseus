@@ -161,6 +161,8 @@ class Removal:
         from .delivery import _now_ms
         now = _now_ms()
         readers = self._message_readers(db, message, actor)
+        if kind == 'unsent':
+            affected_waits = self._cover_wait_roots(db, [message['id']])
         db.execute('INSERT INTO message_removals VALUES (?,?,?,?,?)', (message['id'], kind, actor, now, envelope['operation_id']))
         joined = [row[0] for row in db.execute(
             "SELECT a.message_id FROM message_acts a INDEXED BY stack_joins "
@@ -168,6 +170,9 @@ class Removal:
             "AND a.revision=(SELECT max(b.revision) FROM message_acts b "
             "WHERE b.message_id=a.message_id AND b.kind='join' AND b.owner='')", (message["id"],))]
         self._refresh_dossier_tags(db, [message["id"], *joined], unsent=message["id"] if kind == "unsent" else None)
+        if kind == 'unsent':
+            affected_waits.update(self._cover_wait_roots(db, joined))
+            self._refresh_cover_wait_roots(db, affected_waits)
         # Stop all versions and held rows; releasing an edit cannot revive them.
         for row in db.execute("SELECT d.*,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id WHERE d.message_id=? AND d.state IN ('pending','held')", (message['id'],)).fetchall():
             if row['state'] == 'pending' and row['active']:

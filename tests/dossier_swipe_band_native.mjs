@@ -13,13 +13,23 @@ const { control, exit } = fixtureControl(fixture);
 let browser;
 
 try {
-  const { origin, agent } = await control({ method: 'ready' });
+  const { origin, agent, actor } = await control({ method: 'ready' });
   const topic_id = 'swipe-band-check';
   await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Field notes' }] });
   const posted = await control({ method: 'agent_message', topic_id, sender: agent, source: 'topic',
     operation_id: 'swipe-band-check-post', body: 'Weather log', join: true, read: true,
     divergence_reason: 'An independent fixture dossier.' });
   assert.equal(posted.status, 'committed', JSON.stringify(posted));
+  const cover = await control({ method: 'stack_act', topic_id, sender: agent, kind: 'stack.cover',
+    operation_id: 'swipe-band-check-cover', message_id: posted.result.message_id, args: { nature: 'Tracking', stands: 'Weather log is ready.' } });
+  assert.equal(cover.status, 'committed', JSON.stringify(cover));
+  const reply = await control({ method: 'agent_message', topic_id, sender: agent, source: 'topic',
+    operation_id: 'swipe-band-check-reply', body: 'The 8 a.m. reading is in the log.', read: true,
+    reply_to: posted.result.message_id, join: true, reply_without_quote: 'Fixture reply.' });
+  assert.equal(reply.status, 'committed', JSON.stringify(reply));
+  const folded = await control({ method: 'stack_act', topic_id, sender: actor,
+    kind: 'stack.level', operation_id: 'swipe-band-check-folded', message_id: posted.result.message_id, args: { level: 'folded' } });
+  assert.equal(folded.status, 'committed', JSON.stringify(folded));
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
     const phone = width === 390;
@@ -29,6 +39,79 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin + '/?topic=' + topic_id);
     await page.locator('body[data-ready=true]').waitFor();
+    const dossier = page.locator(`#messages > .reply-stack[data-dossier="${posted.result.message_id}"]`);
+    if (phone) {
+      await dossier.locator(':scope > .dossier-cover').waitFor();
+      await dossier.locator('.stack-record-toggle').waitFor();
+      const reduced = await dossier.evaluate(async section => {
+        const { feedDossierSwipe } = await import('/feed-dossier-swipe.mjs');
+        const cover = section.querySelector(':scope > .dossier-cover');
+        const record = section.querySelector('.stack-record-toggle');
+        const positions = () => [section, cover, record].map(node => {
+          const { x, y } = node.getBoundingClientRect();
+          return [x, y];
+        });
+        const before = positions();
+        const first = feedDossierSwipe(section, false, () => true);
+        first.move(64, false);
+        first.end();
+        const cleared = section.querySelector('.feed-dossier-swipe-band') === null;
+        const next = feedDossierSwipe(section, false, () => true);
+        next.move(80, true);
+        const after = positions();
+        const caught = section.querySelector('.feed-dossier-swipe-band')?.hasAttribute('data-ready');
+        const flight = next.release();
+        return { cleared, caught, before, after, flight: Boolean(flight),
+          remaining: section.querySelectorAll('.feed-dossier-swipe-band').length };
+      });
+      const { before, after, ...state } = reduced;
+      assert.deepEqual(after, before, 'the folder, Cover and Record hold still');
+      assert.deepEqual(state, { cleared: true, caught: true, flight: false, remaining: 0 },
+        'reduced motion clears a short drag, shows the next well, and archives without a flight');
+    }
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const handoff = await dossier.evaluate(async section => {
+      const { feedDossierSwipe } = await import('/feed-dossier-swipe.mjs');
+      const box = node => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return { x, y, width, height };
+      };
+      const draw = node => ({
+        tab: box(node.querySelector('.stack-head-card > .stack-head')),
+        cover: box(node.querySelector(':scope > .dossier-cover')),
+        record: box(node.querySelector('.stack-record-toggle')),
+      });
+      const rest = draw(section);
+      const drag = feedDossierSwipe(section, false, () => true);
+      drag.move(80, true);
+      const before = draw(section);
+      const well = box(section.querySelector('.feed-dossier-swipe-band'));
+      const departure = drag.release();
+      const cleanup = departure.start(() => {});
+      try {
+        const layer = document.querySelector('.feed-dossier-swipe-flight');
+        const ghost = layer.querySelector(':scope > .reply-stack');
+        const [motion] = ghost.getAnimations();
+        motion.pause();
+        motion.currentTime = 0;
+        const first = draw(ghost);
+        const flightWell = box(layer.querySelector('.feed-dossier-swipe-band'));
+        motion.currentTime = departure.duration / 2;
+        const middle = draw(ghost);
+        motion.currentTime = departure.duration;
+        const end = draw(ghost);
+        return { rest, before, first, middle, end, well, flightWell };
+      } finally {
+        cleanup();
+      }
+    });
+    assert.deepEqual(handoff.first, handoff.before, 'the tab, cover and Record keep their positions in the first flight frame');
+    assert.deepEqual(handoff.flightWell, handoff.well, 'the well keeps its footprint in the first flight frame');
+    assert.ok(handoff.middle.cover.x > handoff.first.cover.x, 'the cover slides with the dossier');
+    const tabOffset = frame => frame.tab.x - frame.cover.x;
+    assert.ok(tabOffset(handoff.middle) < tabOffset(handoff.first), 'the tab offset closes during departure');
+    assert.equal(tabOffset(handoff.end), tabOffset(handoff.rest), 'the tab and cover finish together');
+    if (phone) await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.locator('#open-dossiers-count').click();
     const popup = page.locator('#open-dossiers-popup');
     const row = popup.locator(`[data-open-dossier="${posted.result.message_id}"]`);

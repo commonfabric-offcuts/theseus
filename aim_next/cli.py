@@ -36,6 +36,7 @@ class UsageError(ValueError):
     pass
 
 
+from .ask_cover import LINKED_WAIT_TEXT_CHARS
 from .cli_outcome import PipelineVerbs, _words as held_words, register as register_pipeline
 from .cli_clock import ClockVerbs, register as register_clock
 from .cli_targets import WORDS as TARGET_WORDS, TargetVerbs, register as register_targets
@@ -196,7 +197,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| post TOPIC [--asks A,B | --tells A,B] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
          "| thumb MESSAGE [--off] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
-         "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--stands TEXT | --release-chart OUTCOME [--release-chart-on-change]] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
+         "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--nature TEXT] [--stands TEXT | --release-chart OUTCOME [--release-chart-on-change]] [--now TEXT] [--next TEXT] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
          "[--why TEXT] [--what TEXT] [--how TEXT] [--when TEXT] [--who TEXT] [--where TEXT] [--settled TEXT] [--log TEXT] "
          "[--payload TEXT --from MESSAGE [--link URL] [--kind answer|decision|preview|page|release] [--done-by MESSAGE]] [--no-payload] "
          "| start OUTCOME --title TITLE [--with A,B] [--from MESSAGE [--seen T1,T2]] [--operation ID] [--attach FILE]... TEXT|- "
@@ -512,6 +513,35 @@ def _names(value):
 
 def _ask_line(line):
     return re.sub(r"^(?:@[\w.-]+[,:]?(?:\s+|$))+", "", line.strip()).strip()
+
+
+_ASK_QUESTION_END = re.compile(r"""\?[*_"'”’»›)\]}]*(?:\([^\s()]+\)[*_]*)?(?=\s|$)""")
+
+
+def _ask_wait_text(body):
+    # Consecutive authored lines belong to the same paragraph. Quoted lines
+    # and addressing-only lines do not contribute words to the wait.
+    paragraphs, lines = [], []
+    first = None
+    for raw in body.splitlines() + [""]:
+        line = _ask_line(raw)
+        if line and not line.startswith(">"):
+            first = first or line
+            lines.append(line)
+        elif lines:
+            paragraphs.append(" ".join(lines))
+            lines.clear()
+
+    limit = LINKED_WAIT_TEXT_CHARS
+    for text in reversed(paragraphs):
+        endings = list(_ASK_QUESTION_END.finditer(text))
+        if endings:
+            if len(text) <= limit:
+                return text
+            end = endings[-1].end()
+            return text[:limit - 1] + "…" if end < limit else "…" + text[end - limit + 1:end]
+    text = first or "Please respond to this message."
+    return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
 _TIME_CONTINUATION = re.compile(
@@ -1773,12 +1803,14 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if options.reply_to and not self.out.as_json and (operation is None or
                 not (self.outbox() / (operation + ".request.json")).exists()):
             self.post_edit_hint({"topic_id": options.topic, "reply_to": options.reply_to})
+        sending_at = time.time_ns() // 1_000_000
         result = self.command("message.post", {"topic_id": options.topic}, args, operation=operation)
         held = result.get("blocks")
         self.out.plain("posted %s in %s (%s deliveries queued)%s" % (result["message_id"], result["topic"]["id"], result["delivery"]["queued"],
                                                                      "; it holds %s %s until it is answered" % (held["kind"], held["ref"]) if held else ""))
         if options.reply_to:
             self.namer_hint(result["message_id"])
+        self.post_cover_hint(result["message_id"], args["body"], sending_at)
         self.post_edit_hint({"message_id": result["message_id"]})
 
     def choice_advisory(self, body, ask_wait):
@@ -1883,18 +1915,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if args.get("reply_to"):
             cover = self.view("dossier_cover", {"message_id": args["reply_to"]})
             root, revision = cover["root_id"], cover["cover_revision"]
-        first, question = None, None
-        for line in args["body"].splitlines():
-            # Agent replies often lead with @names and a quote of the person.
-            # Use the agent's own words, not that addressing or quoted writing.
-            line = _ask_line(line)
-            if line and not line.startswith(">"):
-                if first is None:
-                    first = line
-                if line.endswith("?"):
-                    question = line
-        text = question or first or "Please respond to this message."
-        text = text if len(text) <= 300 else text[:299] + "…"
+        text = _ask_wait_text(args["body"])
         options, default = self.options.option, self.options.default
         reason = None
         if not options and default is None:
@@ -1910,7 +1931,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
     def namer_hint(self, message_id):
         """After posting, offer the shared first-cover or naming act that the current read permits."""
         try:
-            found = self.store.view(self.actor, "stack_namer", {"message_id": message_id})
+            found = self.store.view(self.actor, "stack_namer", {"message_id": message_id, "include_examples": True})
         except (StoreError, OSError):
             found = {"error": {"code": "UNREAD", "retryable": True}}
         error = found.get("error")

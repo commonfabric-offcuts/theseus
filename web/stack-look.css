@@ -465,18 +465,45 @@
   border:0;border-radius:var(--stack-r-sheet);background:transparent;color:var(--stack-folder-ink);font-size:.82rem;font-weight:600;text-align:left;cursor:pointer}
 .stack-earlier::before{content:"";flex:none;width:.4rem;height:.4rem;margin-right:.6rem;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg)}
 :is(.stack-unread-disclosure,.stack-record-toggle)[aria-expanded=true]::before{transform:rotate(45deg)}
-.stack-record-toggle{width:100%;margin-bottom:0}
-.stack-cover-revision{display:flex;flex-wrap:nowrap;align-items:baseline;gap:.2rem .45rem;padding:.3rem .55rem;
+.stack-record-toggle{width:100%;height:2.75rem;margin-bottom:0}
+.stack-record-preview:not([hidden]){
+  display:flex;align-items:baseline;gap:.45rem;min-width:0;font-weight:400;white-space:nowrap
+}
+.stack-record-preview .folded-author{flex:0 1 auto;min-width:0;max-inline-size:40%;overflow:hidden;text-overflow:ellipsis}
+.stack-record-preview .folded-words{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.stack-record-preview[data-unread=true]::before{
+  content:"";order:-2;align-self:center;flex:none;width:.4rem;height:.4rem;border-radius:50%;background:var(--accent)
+}
+.stack-record-preview[data-color=agent] .folded-author::before{
+  background:color-mix(in srgb,var(--agent-tag) 50%,var(--ink))
+}
+:is(.stack-cover-revision:not(:has(>.stack-cover-revision-summary)),.stack-cover-revision-summary){display:flex;flex-wrap:nowrap;align-items:baseline;gap:.2rem .45rem;padding:.3rem .55rem;
   color:var(--muted);font-size:.86rem;min-width:0}
+.stack-cover-revision-summary{cursor:pointer;border:0;background:transparent;border-radius:.25rem;width:100%;text-align:start;font-family:inherit}
+.stack-cover-revision-summary:hover,.stack-cover-revision-summary[aria-expanded=true]{background:var(--row-hover)}
+.stack-cover-revision-summary:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.stack-cover-revision-detail{padding:.3rem .55rem .55rem 1.3rem;color:var(--muted);min-width:0;overflow-wrap:anywhere}
+.stack-cover-change + .stack-cover-change{margin-block-start:.45rem}
+.stack-cover-change h4{margin:0 0 .12rem;font-size:.85rem;font-variant:small-caps;color:var(--muted)}
+.stack-cover-change del,.stack-cover-change-current{display:block}
+.stack-cover-change :is(.md-table-wrap,.md-table){width:100%}
+.stack-cover-change .md-table{table-layout:fixed}
+.stack-cover-change .md-cell{width:auto;max-width:100%;overflow-wrap:anywhere}
+.stack-cover-change del tbody .md-cell{text-decoration:line-through}
+.stack-cover-change-current{color:var(--ink)}
+.stack-cover-change :is(del,.stack-cover-change-current)>p{margin:.1rem 0}
 .stack-cover-revision-mark{flex:none;color:var(--warn);font-size:.72em}
 .stack-cover-revision-copy{display:flex;align-items:baseline;gap:.45rem;flex:1;min-width:0}
 .stack-cover-revision-label,.stack-cover-revision-note{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .stack-cover-revision-copy:has(>.stack-cover-revision-note)>.stack-cover-revision-label{flex-shrink:0;max-inline-size:80%}
 .stack-cover-revision-note{flex:1;color:var(--ink)}
-.stack-cover-revision time{flex:none}
+.stack-cover-revision time,.stack-cover-revision-count{flex:none}
+.stack-cover-revision-group time{max-inline-size:55%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stack-cover-revision-member{margin-inline-start:.8rem}
+.stack-cover-revision-member[hidden]{display:none}
 .stack-record-time{order:-1;flex:none;font-size:.73rem;font-variant-numeric:tabular-nums}
 .message-card[data-folded=true]>.stack-record-row>.folded-author{flex:none;max-inline-size:40%}
-.stack-record-row .folded-author::before{content:"";display:inline-block;width:.42rem;height:.42rem;
+:is(.stack-record-row,.stack-record-preview) .folded-author::before{content:"";display:inline-block;width:.42rem;height:.42rem;
   border-radius:50%;margin-inline-end:.4rem;background:var(--stack-folded-ink)}
 .message-card:is(.agent-card,.person-card) .stack-record-row .folded-author::before{
   background:color-mix(in srgb, var(--agent-tag) 50%, var(--ink))}
@@ -618,6 +645,12 @@
 .cover-note{display:block;color:var(--muted);font-size:.8rem}
 .cover-src{color:var(--muted);font-size:.74rem;font-variant-numeric:tabular-nums;opacity:.85;white-space:nowrap}
 .cover-words>.words-link{overflow-wrap:anywhere}
+.cover-wait-lead,.cover-wait-question{display:block}
+.cover-wait-lead{line-height:1.45}
+.cover-wait-lead:not([data-expanded]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.cover-wait-more{-webkit-tap-highlight-color:transparent}
+.cover-wait-more:not([hidden]){display:block}
+@media(hover:none){.cover-wait-more:hover{background:transparent}}
 .row-pills{display:flex;flex-wrap:wrap;gap:.3rem;margin:.1rem 0 .3rem}
 .row-pill{display:inline-flex;align-items:center;gap:.28rem;max-width:100%;padding:0 .5rem 0 .4rem;border:1px solid var(--line);border-radius:1rem;
   color:var(--muted);font-size:.74rem;font-weight:600;line-height:1.35rem;white-space:nowrap;vertical-align:middle}
@@ -625,26 +658,36 @@
 .row-pill .pill-words{overflow:hidden;text-overflow:ellipsis}
 .row-pill[data-state=done],.row-pill[data-state=done] svg{color:var(--accent)}
 .row-pill[data-state=waiting]{color:var(--warn)}
-.cover-wait>a.topic-state,a.pill-waits{text-decoration:none}
+.cover-wait>a.topic-state,a.pill-waits,a.cover-wait-met{text-decoration:none}
 /* A Waiting tap can move its opener behind the Reader before the browser
    drops its touch overlay. Keep that rectangle out of the reading pane. */
 :is(.cover-wait>a.topic-state,a.pill-waits,#topic-description a.topic-state,.state-question,.ol-waiting){
   -webkit-tap-highlight-color:transparent
 }
-.cover-wait>a.topic-state:hover,a.pill-waits:hover{text-decoration:underline}
+.cover-wait>a.topic-state:hover,a.pill-waits:hover,a.cover-wait-met:hover{text-decoration:underline}
+.cover-wait[data-wait-met=true]>.cover-words{color:var(--muted);text-decoration:line-through}
+.cover-wait[data-wait-met=true]>:is(.cover-note,.cover-pending-detail){display:none}
 .only-new .dossier-cover,.reply-stack[data-compact=true]>.dossier-cover,.message-card[data-folded=true]>.row-pills{display:none}
 
 /* Structured covers share the same reading order on the feed and in Reader. */
 .dossier-cover[data-cover-layout]{overflow-wrap:anywhere}
 .dossier-cover[data-cover-layout]>.cover-line{grid-column:1 / -1}
-.cover-footer{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr);
-  align-items:center;gap:0 .55rem;color:var(--muted);font-size:.85rem}
-.cover-footer-meta{grid-column:2;display:flex;align-items:center;justify-content:flex-end;gap:.35rem;min-width:0}
+.cover-footer{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;
+  gap:0 .55rem;color:var(--muted);font-size:.85rem}
+.cover-footer-meta{display:flex;align-items:center;justify-content:flex-end;gap:.35rem;
+  margin-inline-start:auto;min-width:0;max-width:100%}
+.cover-footer-links,.cover-example{display:flex;align-items:center;flex-wrap:wrap;gap:0 .45rem;min-width:0}
+.cover-example>span:empty{display:none}
+.cover-example-button{min-height:2rem;padding:0;border:0;border-radius:.25rem;background:transparent;
+  color:var(--muted);font:inherit;cursor:pointer;white-space:nowrap;text-decoration:underline;text-underline-offset:2px}
+.cover-example-button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.cover-example-button:disabled{cursor:wait}
+@media(max-width:760px),(pointer:coarse){.cover-example-button{min-height:44px}}
 .cover-footer-meta:empty{display:none}
 .cover-footer-meta>.cover-revision-line{min-width:0;font-size:inherit;text-align:end}
 .cover-footer-meta>.cover-refresh{flex-direction:row-reverse;flex-wrap:nowrap;min-width:2rem;max-width:100%;text-align:end}
 .cover-footer-meta .cover-refresh-status{min-width:0}
-.cover-footer:has(>.cover-help[open])>.cover-help{grid-column:1 / -1}
+.cover-footer-links:has(>.cover-help[open]){flex-basis:100%}
 .cover-help{margin:0}
 .cover-help>.cover-section-heading{align-items:center;width:fit-content;min-height:2rem;padding:0 .28rem;
   border-radius:.25rem;-webkit-tap-highlight-color:transparent}
@@ -660,8 +703,7 @@
 .cover-help p{margin:.35rem 0 0}
 .cover-help .cover-help-prompt{margin-top:.65rem;font-size:.78rem;font-weight:600}
 @media(max-width:760px),(pointer:coarse){
-  .cover-footer{grid-template-columns:minmax(0,1fr)}
-  .cover-footer-meta{grid-column:1;justify-content:space-between}
+  .cover-footer-meta{flex-basis:100%;justify-content:space-between}
   .cover-footer-meta>.cover-revision-line,.cover-footer-meta>.cover-refresh{text-align:start}
   .cover-footer-meta>.cover-revision-line{padding-inline-start:.28rem}
   .cover-footer-meta>.cover-refresh{min-width:44px;margin-inline-start:auto}
@@ -702,11 +744,30 @@
 .cover-section-label{flex:none;font-weight:600}
 .cover-section-peek{min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cover-structured-section[open] .cover-section-peek{display:none}
+.cover-section-heading>.cover-choice-count{flex:none;color:var(--accent);font-size:.75rem}
+.cover-section[open]>.cover-section-heading>.cover-choice-count,
+.cover-section:not([open])>.cover-section-heading:has(>.cover-choice-count)>:is(.cover-section-count,.cover-section-peek){display:none}
+#reader-cover[open]:has(.cover-row-choice-actions:not([hidden])){
+  max-block-size:75%;overflow-y:auto;overscroll-behavior-y:contain;scroll-padding-block:.5rem
+}
 .cover-structured-section>.cover-section-body{padding:0 .22rem .3rem}
+.cover-settled-credit{color:var(--muted);font-size:.8rem;margin-bottom:.3rem}
+.cover-settled-credit:empty{display:none}
+.cover-settled-paragraph,.cover-settled-item{display:grid;grid-template-columns:1rem minmax(0,1fr) max-content;
+  align-items:start;gap:.35rem}
+.cover-settled-paragraph::before,.cover-settled-item>.md-marker::before{content:"✓";color:var(--ink);font-size:.9rem}
+.cover-settled-item>.md-marker{font-size:0}
+.cover-settled-rule{border:0;background:none;color:var(--muted);font:inherit;font-size:.8rem;
+  text-decoration:underline;text-underline-offset:.13em;cursor:pointer;padding:0 .15rem;min-height:1.55rem}
+.cover-settled-rule:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+@media(max-width:760px),(pointer:coarse){
+  .cover-settled-paragraph,.cover-settled-item{grid-template-columns:1rem minmax(0,1fr)}
+  .cover-settled-rule{grid-column:2;justify-self:start;min-height:44px;margin-block:-.65rem;
+    display:flex;align-items:flex-start;padding-block-start:.35rem}}
 
-/* The cover uses a dark rail panel in both themes. The release chart keeps its
-   existing colours, surface and type. */
-.dossier-cover:not(:has(.dev-release-charts)) {
+/* Covers use the dark rail panel in both themes. */
+.dossier-cover,
+.reply-stack > .dossier-cover {
   color-scheme: dark;
   --panel: #090b0b;
   --ink: #e6ecea;
@@ -724,10 +785,21 @@
   box-shadow: none;
   font-variant-numeric: tabular-nums;
 }
-#reader-cover > .dossier-cover:not(:has(.dev-release-charts)) {
+#reader-cover > .dossier-cover {
   margin: 0 .35rem .35rem;
   padding: .6rem .7rem;
   border-radius: .4rem;
+}
+.dossier-cover .dev-release-charts {
+  --panel: #111616;
+  --chart-ink: #b3c2bf;
+  --chart-grid: #2c3936;
+}
+.dossier-cover :is(.release-chart-forecast-label, .release-chart-forecast-stamp) {
+  fill: #e8c67f;
+}
+.dossier-cover .release-chart-forecast-prefix {
+  color: #e8c67f;
 }
 .dossier-cover:not(:has(.dev-release-charts)) .cover-header {
   padding-block-end: .5rem;
@@ -744,6 +816,45 @@
 }
 @media (max-width:640px) {
   .dossier-cover:not(:has(.dev-release-charts)) .cover-stands:not(.formatted) { font-size: 16px; }
+}
+.cover-heading[data-cover-fold] .cover-stands { display: block; }
+[data-cover-stands-title], .cover-stands-body { display: block; }
+[data-cover-stands-title] {
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+@media (max-width:640px) {
+  [data-cover-stands-title] { font-size: 16px; }
+}
+.cover-stands-body {
+  color: color-mix(in srgb, var(--ink) 85%, var(--panel));
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.cover-heading[data-cover-fold]:not([data-cover-expanded]) :is([data-cover-stands-title], .cover-stands-body),
+.cover-heading[data-cover-fold]:not([data-cover-expanded]) .cover-stands:not(:has([data-cover-stands-title])) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.cover-heading[data-cover-fold]:not([data-cover-expanded]) .cover-stands-body {
+  -webkit-line-clamp: var(--cover-lines, 3);
+}
+.cover-heading[data-cover-fold]:not([data-cover-expanded]) [data-cover-tail-hidden] { display: none; }
+.cover-stands-more {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.cover-stands-more:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width:640px), (pointer:coarse) {
+  .cover-stands-more { min-height: 44px; }
 }
 .dossier-cover:not(:has(.dev-release-charts)) :is(.cover-section-label, .cover-items-count, .cover-section-heading > .md-heading) {
   font-variant-caps: all-small-caps;
@@ -762,7 +873,19 @@
 .dossier-cover:not(:has(.dev-release-charts)) button.primary {
   color: var(--on-accent);
 }
+#reader-cover > .dossier-cover {
+  --lit-field: inherit;
+  --pointer-lit-field: inherit;
+}
 .dossier-cover *::highlight(cover-lit-passage) { background-color:var(--pointer-lit-field,var(--lit-field)); color:var(--light-words,#fff); }
+.dossier-cover .cover-light-row {
+  background-color: var(--pointer-lit-field,var(--lit-field));
+  color: var(--light-words,#fff);
+  border-radius: 0;
+  outline: 1px solid var(--muted);
+  outline-offset: -1px;
+}
+.dossier-cover .cover-light-row .md-cell { color: inherit; }
 #reader-cover-line>.reader-cover-status{color:var(--muted);flex:none}
 #reader-cover[open] #reader-cover-line>.reader-cover-status{display:none}
 .stack-cover-preview{display:flex;align-items:center;flex:1 1 0;min-width:0;gap:.45rem;color:var(--stack-folder-ink)}
@@ -861,7 +984,7 @@
   letter-spacing: .09em;
 }
 .cover-slot-wait { position: relative; }
-.cover-slot-wait::before {
+.cover-slot-wait:not(:has(>.cover-wait[data-wait-met=true]))::before {
   position: absolute;
   inset-block: .2rem;
   inset-inline-start: 0;
@@ -1078,16 +1201,38 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   .starred-fold-feedback > button { min-width: 44px; min-height: 44px; }
 }
 
-/* The phone title follows the finger, opening a band at its original edge. */
+/* The tab follows the finger over a well sized to the tab at rest. */
 @property --feed-swipe-x{syntax:"<length>";inherits:true;initial-value:0px}
 #messages>.reply-stack .stack-head{touch-action:pan-y pinch-zoom}
 #messages:has(>[data-feed-dossier-swipe]){overflow-x:clip;overflow-clip-margin:4px}
-.reply-stack[data-feed-dossier-swipe]{translate:var(--feed-swipe-x) 0}
-.reply-stack>.feed-dossier-swipe-band{inset:calc(-1 * var(--stack-tab-h)) auto 0 calc(-1 * var(--feed-swipe-x));
-  width:var(--feed-swipe-x);overflow:hidden;border-radius:var(--stack-r-tab) 0 0 var(--stack-r)}
-.dossier-swipe-band.feed-dossier-swipe-band{box-sizing:border-box;align-items:flex-start;
+.reply-stack[data-feed-dossier-swipe] :is(.stack-head-card>.stack-head,.stack-toggle){translate:var(--feed-swipe-x) 0}
+.reply-stack[data-feed-dossier-swipe] .stack-head-card>.stack-head{background:var(--stack-folder)}
+.dossier-swipe-band.feed-dossier-swipe-band{inset:auto;overflow:hidden;border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;
+  box-shadow:inset 0 1px 4px color-mix(in srgb,var(--ink) 20%,transparent);box-sizing:border-box;align-items:flex-start;
   padding:.55rem 0 .55rem 3px;gap:2px;font-size:.75rem;white-space:nowrap}
 .feed-dossier-swipe-band>svg{width:13px;flex:none}
 .feed-dossier-swipe-flight{position:fixed;inset:0;pointer-events:none;overflow:clip;z-index:25}
 .feed-dossier-swipe-flight>.reply-stack{position:absolute;margin:0;box-sizing:border-box}
-.feed-dossier-swipe-flight>.feed-dossier-swipe-band{border-radius:var(--stack-r-tab) var(--stack-r-tab) var(--stack-r) var(--stack-r)}
+
+.reply-stack > .dossier-cover:has(.dev-release-charts) {
+  max-height: none;
+  overflow-y: visible;
+}
+.cover-reader-waits {
+  display: block;
+  margin-block: .35rem;
+}
+.cover-stands.formatted .md-block + .cover-reader-waits:empty + .md-block {
+  margin-top: .45rem;
+}
+.cover-reader-waits:empty,
+.cover-section[open] > summary > .cover-wait-peek {
+  display: none;
+}
+.cover-wait-peek {
+  color: var(--warn);
+  white-space: nowrap;
+}
+.cover-chart-words {
+  display: block;
+}

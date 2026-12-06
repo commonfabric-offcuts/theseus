@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { coverSheet, coverKey } from '../web/dossier-cover.mjs';
-import { formatNodes } from '../web/message-format.mjs';
+import { formatNodes, sourcePosition } from '../web/message-format.mjs';
 
 const context = { viewer:'reader', nameOf:x=>x, topicId:'topic', rootId:'root' };
 const cover = { owner:'reader', stands:'', waiting:[], revision:7, by:'writer', at_ms:1795230000000 };
@@ -30,7 +30,8 @@ test('963 plain LF, blank lines and literal angle brackets retain their original
   const doc=fixture();
   for(const stands of ['Plain standing words','First\nSecond','First\n\nSecond','Keep <literal> & "words"']) {
     const sheet=coverSheet(doc,{...cover,stands},context),words=sheet.querySelector('.cover-stands');
-    assert.equal(words.textContent,stands);assert.equal(words.children.length,0);
+    assert.equal(words.text, stands);
+    assert.equal(words.children.filter(child => child.nodeType !== 3).length, 0);
     assert.equal(words.className,'cover-words cover-stands');
   }
 });
@@ -42,6 +43,36 @@ test('963 inline-only marks and escapes follow message formatting and unsafe HTM
     assert.equal(words.querySelectorAll('script').length,0);
   }
 });
+test('470 a sentence boundary inside bold keeps the formatting and both source positions',()=>{
+  const doc=fixture(),stands='👋 **First sentence. Second sentence** with `code`.';
+  const words=coverSheet(doc,{...cover,stands},context).querySelector('.cover-stands');
+  const title=words.children[0],body=words.querySelector('.cover-stands-body');
+  assert.equal(title.text,'👋 First sentence.');
+  assert.equal(title.querySelector('strong').text,'First sentence.');
+  assert.equal(body.querySelector('strong').text,' Second sentence');
+  assert.equal(body.querySelector('code').text,'code');
+  assert.equal(sourcePosition(title.querySelector('strong').children[0],15,true,false),stands.indexOf(' Second'));
+  assert.equal(sourcePosition(body.querySelector('strong').children[0],1,false,false),stands.indexOf('Second'));
+});
+for (const [stands, heading, rawExcerpt] of [
+  ['Checks passed.\nThe release is next.', 'Checks passed.', 'passed.\nThe release'],
+  ['**Checks passed.**\nThe release is next.', 'Checks passed.', 'passed.**\nThe release'],
+  ['The note says “Checks passed.” The release is next.', 'The note says “Checks passed.”', 'passed.” The release'],
+]) {
+  test(`470 separates and quotes the sentence ending in ${JSON.stringify(rawExcerpt)}`,()=>{
+    const doc=fixture();
+    doc.getSelection=()=>null;
+    const words=coverSheet(doc,{...cover,stands},context).querySelector('.cover-stands');
+    const title=words.children[0],body=words.querySelector('.cover-stands-body');
+    const first=title.querySelector('strong')?.children[0] ?? title.children[0];
+    const last=body.children.at(-1);
+    assert.equal(title.text,heading);
+    assert.equal(body.text.trimStart(),'The release is next.');
+    const start=sourcePosition(first,first.data.indexOf('passed'));
+    const end=sourcePosition(last,last.data.indexOf('release')+'release'.length,true);
+    assert.equal(stands.slice(start,end),rawExcerpt);
+  });
+}
 test('963 complete HTML fences keep their existing sandbox and surrounding literal words',()=>{
   const doc=fixture(),stands='Before **literal**\n\n```html\n<button>Run</button>\n```\n\nAfter';
   const words=coverSheet(doc,{...cover,stands},context).querySelector('.cover-stands');

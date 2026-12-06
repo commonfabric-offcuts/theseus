@@ -278,9 +278,12 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
                     "JOIN workspaces w ON w.id=t.workspace_id LEFT JOIN actors a ON a.id=w.owner_id WHERE t.id=?",
                     (row["topic_id"],)).fetchone()
             owner = owners[row["topic_id"]]
-            acts["cover"] = cover_values.shown(db, actor, cover_values.stored_value(row["value"]), row["actor_id"],
+            value = cover_values.stored_value(row["value"])
+            acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
                                                row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
                                                owner_name=owner["owner_name"])
+            if acts["cover"] is None and (nature := value.get("birth", {}).get("nature")):
+                acts["cover_nature"] = nature
             if source_items:
                 from .ask_choice_views import cover_answers
                 answers = cover_answers(db, actor, row["message_id"])
@@ -990,11 +993,16 @@ class Stacks:
             # An archive boundary and its order can change independently.
             # Bind positional Undo to the actual rank left by this act.
             value = {**value, "order_after": dossier_order.rank(db, actor, topic, root)}
+        if kind == "join":
+            affected_waits = self._cover_wait_roots(db, [message["id"]])
         version = db.execute("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) VALUES (?,?,?,?,?,?,?,?,?)",
                              (kind, message["id"], message["topic_id"], message["seq"], owner, actor,
                               json.dumps(value, separators=(",", ":"), ensure_ascii=False), _now_ms(), revision)).lastrowid
         if kind == "cover":
             self._index_cover_wait(db, message, value)
+        if kind == "join":
+            affected_waits.update(self._cover_wait_roots(db, [message["id"]]))
+            self._refresh_cover_wait_roots(db, affected_waits)
         if kind == "place":
             dossier_order.placed(db, actor, message, value)
         if not tell:
@@ -1072,10 +1080,13 @@ class Stacks:
         result = {"instance_id": self.instance_id, "message_id": message["id"], "topic_id": message["topic_id"], "root_id": root,
                   "name": acts["name"], "name_revision": acts["name_revision"], "namer": namer, "why": why}
         if (message["id"] != root and message["author_id"] == actor and message["reply_to"]
-                and message["private_to"] is None and "birth" not in (acts["cover"] or {})
-                and self._closed(db, topic["workspace_id"]) is None and first_public_agent_reply(db, root) == message["id"]):
+                and message["private_to"] is None and self._closed(db, topic["workspace_id"]) is None
+                and first_public_agent_reply(db, root) == message["id"]
+                and "reply_id" not in (self._act_value(db, root, "cover", "") or {}).get("birth", {})):
             result["birth_it"] = {"root_id": root, "reply_id": message["id"], "name_revision": acts["name_revision"],
                                   "cover_revision": acts["cover_revision"], "can_name": namer == actor}
+            if args.get("include_examples"):
+                result["birth_it"]["examples"] = self._birth_examples(db, actor, topic["workspace_id"], root)
         return result
 
     def _name_it(self, db, recipient, message_id):

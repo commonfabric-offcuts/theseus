@@ -43,7 +43,7 @@ async function seed() {
 
 async function ask(facts, key, root, goAhead, recipient) {
   const cover = await facts.command('stack.cover', key + '-cover', { message_id: root },
-    { stands: 'The route review is ready.', waiting: [] }, { cover_revision: 0 });
+    { nature: 'Decision', stands: 'The route review is ready.', waiting: [] }, { cover_revision: 0 });
   assert.equal(cover.status, 'committed');
   const words = goAhead ? goAheadText : questionText;
   const result = await control({ method: 'agent_message', operation_id: key + '-ask', topic_id: facts.topic, whole_topic: true,

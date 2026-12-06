@@ -310,15 +310,15 @@ export class Uploads {
         ready_descriptor: null, association: null });
     }
   }
-  async validateRetained() {
+  async validateRetained(readOptions) {
     if (this.editor.uploadOpaque) return;
     this.importRetained();
-    for (const e of this.current().filter(e => e.origin === 'retained-ref' && !e.ready_descriptor && !e.local_error)) await this.checkRetained(e, { passive: true });
+    for (const e of this.current().filter(e => e.origin === 'retained-ref' && !e.ready_descriptor && !e.local_error)) await this.checkRetained(e, { passive: true, readOptions });
   }
-  async checkRetained(e, { passive = false } = {}) {
+  async checkRetained(e, { passive = false, readOptions } = {}) {
     const version = e.version;
     let result;
-    try { result = await this.api.view('media', { media_id: e.retained_ref.id }); }
+    try { result = await this.api.view('media', { media_id: e.retained_ref.id }, readOptions); }
     catch (error) { if (!passive) throw error; }
     const valid = result?.instance_id === this.editor.context.instanceId && result.media_id === e.retained_ref.id &&
       result.state === 'ready' && result.media_revision === 2 && typeof result.name === 'string' && typeof result.content_type === 'string' &&

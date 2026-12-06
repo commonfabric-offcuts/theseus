@@ -255,6 +255,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   const p = { surface: 'inline', initialized: true, topic, mode: 'reply', editors: { reply: editor } };
   const uploads = { current: () => [], running: new Map(), status: () => 'Ready' };
   const registry = { cards: new Map(), inline: p, current: null, sessions: new Map([[editor.key, { editor, underWay: () => false }]]), disposed: false,
+    useJournal: EditorRegistry.prototype.useJournal,
     get interactive() { return this.current ?? this.inline; },
     isCurrent(p) { return !!p && this.interactive === p; }, isSourceCurrent(p) { return !!p && this.current?.source === p.source; },
     cancelSave(e) { events.push(['cancel', e.key]); }, schedule(e) { events.push(['schedule', e.key]); }, resumeHeld() { events.push(['resume-held']); return Promise.resolve(); },
@@ -551,17 +552,38 @@ test('inline startup failure disables ownerless input but paints lists, enables 
   assert.equal(f.get('inline-retry').hidden, true);
   assert.equal(f.events.filter(e => e[0] === 'registry').length, 1); assert.equal(f.events.filter(e => e[0] === 'journal').length, 1);
 });
-test('the rail\'s reads begin after the primary composer is initialized, and a topic page reads no list of outcomes and no outcome Notebook',async()=>{
+test('the rail\'s reads begin before the primary composer is initialized, and a topic page reads no list of outcomes and no outcome Notebook',async()=>{
   const f=fixture(),order=[],read=f.api.view;
   f.api.view=async(name,args)=>{order.push(name==='memory_items'?name+':'+args.owner_scope?.kind:name);return read(name,args);};
   f.registry.initializeInline=async()=>{order.push('composer');f.registry.inline=f.p;return f.p;};
   await f.initialize();await new Promise(resolve=>setImmediate(resolve));
   assert.ok(order.includes('workspace_topics'));
-  assert.ok(order.indexOf('composer')<order.indexOf('workspace_topics'));
+  assert.ok(order.indexOf('workspace_topics')<order.indexOf('composer'));
   assert.equal(order.includes('workspaces'),false,'inside an outcome the rail shows only that outcome');
   // Item 464: the side rail lists no Notebook; the right rail reads the outcome's when it shows it (things-rail.mjs).
   assert.equal(order.includes('memory_items:workspace'),false,'the page reads no outcome Notebook for the side rail');
   assert.deepEqual(f.get('outcome-references-list').children,[],'and lists none');
+});
+test('a reconnected topic unlocks the feed after the composer recovers', async () => {
+  const f = fixture();
+  f.registry.inline = null;
+  let attempts = 0;
+  f.registry.initializeInline = async () => {
+    if (!attempts++) throw new AttemptError('The first editor read could not reach Theseus');
+    f.registry.inline = f.p;
+    f.owners().inline.show(f.p);
+    return f.p;
+  };
+  await f.initialize();
+  assert.equal(f.get('messages').inert, true);
+  assert.equal(f.get('inline-writing-body').disabled, true);
+  apiExports.answered();
+  await drain();
+  assert.equal(attempts, 2);
+  assert.equal(f.get('messages').inert, false);
+  assert.equal(f.get('things').inert, false);
+  assert.equal(f.get('messages').getAttribute('aria-busy'), null);
+  assert.equal(f.get('inline-writing-body').value, 'kept');
 });
 test('a recheck replaces only the rechecked rows the page lists, at once, and only for an editor the registry still holds',async()=>{
   const f=fixture(),applied=[],validation=new Promise(()=>{});let holds=true;
@@ -4758,12 +4780,14 @@ async function reviewRun(seed, tally, steps = 30) {
   let registry;
   const made = defer();
   const f = fixture('https://fixture/?topic=t1', {
-    EditorRegistry: class { constructor(options) { registry = new EditorRegistry({ ...options, api: core.api, bootstrap: BOOT, journal, pendingPageSize: 2,
+    openJournal: async () => journal,
+    EditorRegistry: class { constructor(options) { registry = new EditorRegistry({ ...options, api: core.api, bootstrap: BOOT, pendingPageSize: 2,
       timers: { setTimeout: () => 0, clearTimeout() {}, now: () => 0 } }); made.resolve(); return registry; } },
     Reader: class { constructor(callbacks) { reader.callbacks = callbacks; return reader; } },
   });
   reader.host = f.get('pending-submissions');
   // The page's own HTML hides the composer until it loads or fails.
+  f.api.bootstrap = async () => structuredClone(BOOT);
   f.get('inline-composer').hidden = true;
   const started = f.initialize();
   const trail = [], replaced = [];
@@ -5657,7 +5681,13 @@ function startup880(t, { answers = {}, journalError = null, prerequisites = fals
       sourceClickable: typeof entryIn(f, 'm880')?.onclick, memoryClickable: typeof f.get('memory-items').querySelector('[data-id=n880]')?.onclick,
       ready: f.get('body').dataset.ready };
   };
-  return { f, names, asked, gates, opened, started, release, releaseAll, unpublished, page, closes: () => closes, settled: () => settled };
+  const staged = () => {
+    assert.deepEqual(page(), { ...expected880, ready: undefined });
+    assert.equal(f.get('messages').inert, true);
+    assert.equal(f.get('inline-composer').inert, true);
+    assert.equal(f.registry.journal, undefined);
+  };
+  return { f, names, asked, gates, opened, started, release, releaseAll, unpublished, staged, page, closes: () => closes, settled: () => settled };
 }
 const expected880 = { title: 'Fixture', messages: [['m880', 'Message words 880']], memory: [['n880', 'Notebook 880', 'Notebook words 880', 2]],
   messageText: 'Message words 880', memoryText: '', sourceClickable: 'function', memoryClickable: 'undefined', ready: 'true' };
@@ -5678,17 +5708,21 @@ test('880 all four startup reads are already asked while messages are held, with
   s.release('topic_messages'); assert.equal((await s.started).ok, true); await drain();
   assert.deepEqual(s.page(), expected880); assert.equal(s.closes(), 0, 'successful startup keeps its journal');
   assert.equal(s.f.events.filter(e => e[0] === 'registry').length, 1);
-  assert.equal(s.f.registry.options.journal === s.opened, true, 'the startup owner adopts this exact journal');
+  assert.equal(s.f.registry.journal, s.opened, 'the startup owner adopts this exact journal');
   assert.deepEqual(s.asked.map(x => x.name).sort(), ['colors', 'journal', 'memory_items', 'topic_messages'], 'no extra startup read was introduced');
 });
 
 const permutations880 = values => values.length ? values.flatMap((value, index) => permutations880(values.filter((_, at) => at !== index)).map(rest => [value, ...rest])) : [[]];
 for (const order of permutations880(['topic_messages', 'memory_items', 'colors', 'journal'])) {
-  test('880 release order ' + order.join(' > ') + ' paints the same page without early sources', async t => {
+  test('880 release order ' + order.join(' > ') + ' stages the admitted page with writing fenced', async t => {
     const s = startup880(t); await drain(); s.unpublished();
     for (const [index, name] of order.entries()) {
       s.release(name); await drain();
-      if (index < order.length - 1) { assert.equal(s.settled(), false); s.unpublished(); }
+      if (index < order.length - 1) {
+        assert.equal(s.settled(), false);
+        if (index === order.length - 2 && order.at(-1) === 'journal') s.staged();
+        else s.unpublished();
+      }
     }
     assert.equal((await s.started).ok, true); await drain(); assert.deepEqual(s.page(), expected880);
     assert.equal(s.closes(), 0); assert.equal(s.f.events.filter(e => e[0] === 'registry').length, 1);
@@ -5709,10 +5743,14 @@ for (const name of ['topic_messages', 'memory_items']) for (const failure of ['r
   });
 }
 
-test('880 rejected journal refuses startup; rejected colors keep their existing fallback', async t => {
+test('880 rejected journal leaves the admitted feed visible with writing fenced', async t => {
   const error = Error('Device journal refused880'), failed = startup880(t, { journalError: error });
   failed.releaseAll(); const result = await failed.started;
-  assert.equal(result.ok, false); assert.equal(result.error, error); failed.unpublished();
+  assert.equal(result.ok, true);
+  assert.deepEqual(failed.page(), expected880);
+  assert.equal(failed.f.get('messages').inert, true);
+  assert.equal(failed.f.get('inline-writing-body').disabled, true);
+  assert.match(failed.f.get('inline-notice').textContent, /Device journal refused880/);
   const colorFailure = startup880(t, { answers: { colors: Error('Color read refused880') } });
   colorFailure.releaseAll(); assert.equal((await colorFailure.started).ok, true); await drain();
   assert.deepEqual(colorFailure.page(), expected880); assert.equal(colorFailure.closes(), 0);
@@ -5756,11 +5794,13 @@ test('886 all independent topic reads start before any answer, after topic and b
   assert.deepEqual(s.page(), expected880); assert.equal(s.asked.length, 7, 'no duplicate color or other startup request');
 });
 for (const held of ['workspace', 'wakes', 'workspace_members', 'topic_messages', 'memory_items', 'colors', 'journal']) {
-  test('886 held ' + held + ' does not stop sibling reads or admit early sources', async t => {
+  test('886 held ' + held + ' does not stop sibling reads', async t => {
     const s = startup886(t); await drain();
     assert.equal(s.asked.length, 7);
     for (const name of s.names) if (name !== held) s.release(name);
-    await drain(); assert.equal(s.settled(), false); s.unpublished();
+    await drain(); assert.equal(s.settled(), false);
+    if (held === 'journal') s.staged();
+    else s.unpublished();
     s.release(held); assert.equal((await s.started).ok, true); await drain();
     assert.deepEqual(s.page(), expected880); assert.equal(s.closes(), 0);
   });

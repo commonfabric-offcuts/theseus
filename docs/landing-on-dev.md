@@ -111,10 +111,11 @@ choose `restart` when it reads the policy again. Read-only preflight can
 report the policy from an attached process. Both ordinary and judged
 landings take the landing lock.
 
-Keep other Build work paused while the landing worker runs. Continue the
-queue after the exit receipt, the live release record and runner health
-agree. On a redone turn, find the worker's `landing-*.log` and `.exit`
-receipt in the landing folder before starting another attempt.
+Keep independent Build work moving while the landing worker runs. Run any
+step that needs the landing lock through lane admission. Before starting
+another landing, confirm that the exit receipt, Live release record and
+runner health agree. On a redone turn, read the existing worker's
+`landing-*.log` and `.exit` receipt before starting another attempt.
 
 The fresh-backup rehearsal checks a stack position on the newest dossier
 root the landing seat can read. `rehearsal_topic` limits that search to one
@@ -281,6 +282,14 @@ required command fails or its completion receipt is absent. Read the exact
 phase and exit receipt before correcting the cause. If a later phase fails,
 read the live and publication records to identify the point from which to
 resume. Keep the original attempt intact.
+
+When a candidate is held after merge, compare the recorded held commit with
+the GitHub release tip and the verified Live release with the local Live
+checkout. Preserve the held commit under its own remote ref and read it back.
+Restore the release branch to verified Live with a lease on the exact held
+tip. If either tip has moved, stop the restore and read the new state. Return
+the corrected item through exact-head review and the release gates
+for its classification.
 
 ## Production-scale rehearsal
 

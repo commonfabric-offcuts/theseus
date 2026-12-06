@@ -34,7 +34,7 @@ try {
     ids.push(reply.message_id);
   }
   const stands = 'A long cover for this dossier. '.repeat(1000).slice(0, 28319).replace(/ $/, 'a');
-  await commit({ method: 'stack_act', kind: 'stack.cover', message_id: root, args: { stands } });
+  await commit({ method: 'stack_act', kind: 'stack.cover', message_id: root, args: { nature: 'Tracking', stands } });
   assert.equal((await view('topic_messages', { message_ids: ids })).error?.code, 'VIEW_TOO_LARGE');
 
   browser = await launcher.launch({ executablePath: engine === 'chromium' ? process.env.AIM_CHROME : process.env.AIM_WEBKIT });

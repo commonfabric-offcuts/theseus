@@ -2,6 +2,8 @@ import { inheritSourceSpan, markSourceDecoration } from './message-format.mjs';
 
 const tables = new WeakMap();
 
+export const coverRowChoiceCount = node => tables.get(node)?.rows.length ?? 0;
+
 const element = (doc, tag, className) => {
   const node = doc.createElement(tag);
   node.className = className;

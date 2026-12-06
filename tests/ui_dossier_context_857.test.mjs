@@ -26,14 +26,14 @@ import { gather, rowsOf, shown } from '../web/stack-order.mjs';
 const message=(seq,reply_to=null,extra={})=>({id:'m'+seq,seq,topic_id:'t',author_id:'human',body:'Message '+seq,reply_to,acts:{},...extra});
 const sample=()=>[message(1),message(2,'m1'),message(3,'m2'),message(4,'m1'),message(5,'m1')];
 const visible=rows=>rows.filter(r=>r.kind==='reply').map(r=>[r.item.id,r.folded]);
-function fixture(items=sample(), unreadIds=['m3']) {
+function fixture(items=sample(), unreadIds=['m3'], on={}) {
  const doc=miniDocument();withReaderArchive(doc);
  const list=doc.createElement('div');list.root=true;
  const messages=new Map(items.map(x=>[x.id,x])),cards=new Map();let unread=new Set(unreadIds),acts=0;
  for(const item of items){const card=doc.createElement('button');card.className='message-card';card.dataset.id=item.id;card.dataset.seq=String(item.seq);
  const author=doc.createElement('span');author.className='message-author';author.textContent=item.author_id;
  const body=doc.createElement('span');body.className='message-preview';body.textContent=item.body;card.append(author,body);list.append(card);cards.set(item.id,card);}
- const draw=()=>arrangeStacks(list,messages,{doc,viewer:'reader',unread:x=>unread.has(x.id),on:{unfold:()=>{acts++;}}});
+ const draw=()=>arrangeStacks(list,messages,{doc,viewer:'reader',unread:x=>unread.has(x.id),on:{unfold:()=>{acts++;},...on}});
  const state=stackState(list);state.again=draw;
  return {doc,list,messages,cards,state,draw,read:()=>unread.clear(),acts:()=>acts};
 }
@@ -178,6 +178,35 @@ test('429 the closed cover leads to a chronologically folded record that peeks w
  assert.equal(newest.hidden, true);
  record.onclick();
  assert.equal(newest.dataset.folded, 'true');
+});
+
+test('468 an arrival updates the closed Record preview in place and opening lands on that message',()=>{
+ const items=sample();
+ items[0].acts.cover={stands:'Field notes are ready to check.'};
+ for(const item of items) item.sent_ms=1796400000000+item.seq;
+ const focused=[];
+ const f=fixture(items,['m4'],{focusRecordMessage:id=>focused.push(id)});
+ f.state.levels.set('m1','folded');
+ f.draw();
+ const section=f.state.sections.get('m1');
+ const button=section.querySelector('.stack-record-toggle');
+ const preview=button.querySelector('.stack-record-preview');
+ assert.equal(preview.querySelector('.folded-words').textContent,'Message 5');
+ assert.equal(preview.dataset.unread,'false');
+ const unreadCount=section.querySelector('.stack-fresh');
+ assert.equal(unreadCount.textContent,' · 1 new');
+ assert.equal(unreadCount.getAttribute('aria-label'),'Open and read the newest new message');
+ f.messages.set('m4',{...items[3],seq:6,sent_ms:1796400000006,body:'A new field note'});
+ f.draw();
+ assert.equal(section.querySelector('.stack-record-preview'),preview);
+ assert.equal(preview.querySelector('.folded-words').textContent,'A new field note');
+ assert.equal(preview.querySelector('.stack-record-time').dataset.ms,'1796400000006');
+ assert.equal(preview.dataset.unread,'true');
+ assert.equal(focused.length,0,'an arrival does not navigate');
+ button.onclick();
+ assert.deepEqual(focused,['m4']);
+ assert.equal(preview.hidden,true);
+ assert.equal(drawn(f.list,'m4'),true);
 });
 
 test('429 a first cover keeps the on-screen newest reply whole until Record is closed again', () => {

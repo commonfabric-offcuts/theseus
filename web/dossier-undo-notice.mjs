@@ -25,7 +25,7 @@ export function dossierUndoNotice(doc, words, undo, label = 'Undo ⌘Z', dossier
   notice.className = 'release-toast kept-dossier-toast';
   const status = doc.createElement('span');
   status.setAttribute('role', 'status');
-  dossierNoticeWords(status, words, dossierTitle);
+  dossierNoticeWords(status, words, dossierTitle ?? (undo && label === 'Undo ⌘Z' ? '' : undefined));
   notice.append(status);
   if (undo) {
     const button = doc.createElement('button');
@@ -37,3 +37,19 @@ export function dossierUndoNotice(doc, words, undo, label = 'Undo ⌘Z', dossier
   return notice;
 }
 
+export function showDossierUndo(doc, words, undo, title, label = 'Undo ⌘Z') {
+  if (!doc?.body) return;
+  const modal = doc.querySelector('dialog:modal');
+  const host = modal ?? doc.body;
+  const dismiss = () => {
+    clearTimeout(timer);
+    notice.remove();
+  };
+  const notice = dossierUndoNotice(doc, words, () => { dismiss(); undo(); }, label, title);
+  const timer = setTimeout(dismiss, DOSSIER_UNDO_MS);
+  host.append(notice);
+  modal?.addEventListener('close', () => {
+    if (notice.parentNode === modal) doc.body.append(notice);
+  }, { once: true });
+  return dismiss;
+}

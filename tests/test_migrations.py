@@ -3543,7 +3543,7 @@ class CoverStepCase(MigrationCase):
         self.assertEqual(schema(self.path), fresh_schema(self.temp.name), "tables, indexes and triggers match a fresh instance")
         self.assertEqual(current_legacy_rows(self.path), stored, "every row is kept, sqlite_sequence's place for the acts included")
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
-        covered = self.cover(message, {"stands": "Kept across the step"})
+        covered = self.cover(message, {"nature": "Tracking", "stands": "Kept across the step"})
         self.assertEqual((covered["cover_revision"], covered["acts_version"]), (1, 4), "the next act's id follows the gone one")
         acts = self.store.view("owner", "topic_messages", {"topic_id": "t1", "direction": "before", "limit": 50})["items"]
         mine = next(item["acts"] for item in acts if item["id"] == message)
@@ -3562,7 +3562,7 @@ class CoverStepCase(MigrationCase):
         message = self.acted()
         self.upgrade()
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
-        self.cover(message, {"stands": "Written"})
+        self.cover(message, {"nature": "Tracking", "stands": "Written"})
         self.cover(message, {"stands": None}, revision=1)
         before = self.unchanged()
         with self.assertRaises(MigrationError) as raised:
@@ -3857,7 +3857,7 @@ class TopicPositionStepCase(unittest.TestCase):
         self.topic("t2")
         self.assertEqual(self.command("outline.order_set", {"ids": ["t1", "t2"]}, {"workspace_id": "w1"}, {"order_revision": 0})["status"], "committed")
         self.assertEqual(self.command("message.post", {"body": "Latest in the oldest"}, {"topic_id": "t1"})["status"], "committed")
-        self.assertEqual(self.command("stack.cover", {"stands": "Kept through topic placement"},
+        self.assertEqual(self.command("stack.cover", {"nature": "Tracking", "stands": "Kept through topic placement"},
                                       {"message_id": self.sql("SELECT id FROM messages WHERE topic_id='t1' ORDER BY seq LIMIT 1")[0][0]}, {"cover_revision": 0})["status"], "committed")
         step_back_by_hand(self.path, "46")
         self.assertEqual(schema(self.path), frozen(SCHEMA_46), "the exact train35 schema")

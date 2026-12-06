@@ -129,6 +129,7 @@ def register(verb):
     combine.add_argument("--pieces", required=True)
     combine.add_argument("--topic", required=True)
     combine.add_argument("--commit")
+    combine.add_argument("--ordinary-merge")
     combine.add_argument("--ask")
     verb("finish").add_argument("piece")
 
@@ -410,6 +411,8 @@ class PipelineVerbs:
             args["release_number"] = options.release
         if options.commit:
             args["commit_sha"] = options.commit
+        if options.ordinary_merge:
+            args["ordinary_merge"] = json.loads(Path(options.ordinary_merge).read_text(encoding="utf-8"))
         if options.ask:
             args["ask_message_id"] = options.ask
         result = self.command("pipeline.combine", {"workspace_id": options.outcome}, args)

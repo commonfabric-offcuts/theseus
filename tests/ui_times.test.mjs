@@ -3,7 +3,7 @@
 // time painted before midnight changes its words at midnight.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clock, dayStart, nextDayStart, datedTime, shownTime, timeNode, repaintTimes, watchDays } from '../web/times.mjs';
+import { clock, dayStart, nextDayStart, datedTime, shownTime, timeNode, paintTimeRange, repaintTimes, watchDays } from '../web/times.mjs';
 
 // One zone with daylight saving, whatever the machine's: 8 March 2026 has 23
 // hours there and 1 November 2026 has 25.
@@ -81,6 +81,25 @@ test('a shown time is a <time> whose words follow the day and whose title keeps 
   clock.now = () => at(2026, 10, 7, 0, 0);
   repaintTimes(doc);
   assert.equal(node.textContent, '4:40 PM Thu Nov 5');
+});
+
+test('a cover time range shares a day and period when possible', t => {
+  const now = clock.now; t.after(() => { clock.now = now; });
+  const { doc } = page(), node = doc.createElement('time');
+  doc.body.append(node);
+  clock.now = () => at(2026, 10, 5, 14);
+  paintTimeRange(node, at(2026, 10, 5, 7, 1), at(2026, 10, 5, 7, 54));
+  assert.equal(node.textContent, '7:01–7:54 AM');
+  assert.equal(node.title, '7:01 AM Thu Nov 5 – 7:54 AM Thu Nov 5');
+  clock.now = () => at(2026, 10, 6, 0);
+  repaintTimes(doc);
+  assert.equal(node.textContent, 'Yesterday 7:01–7:54 AM');
+  paintTimeRange(node, at(2026, 10, 5, 11, 59), at(2026, 10, 5, 12));
+  assert.equal(node.textContent, 'Yesterday 11:59 AM–12:00 PM');
+  paintTimeRange(node, at(2026, 10, 5, 23, 59), at(2026, 10, 6, 0));
+  assert.equal(node.textContent, 'Yesterday 11:59 PM – 12:00 AM');
+  paintTimeRange(node, at(2026, 10, 6, 0), at(2026, 10, 6, 0, 0, 1));
+  assert.equal(node.textContent, '12:00 AM');
 });
 
 test('a time painted before midnight changes its words at midnight, by one timer set for that instant', t => {

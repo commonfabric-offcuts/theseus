@@ -310,9 +310,11 @@ authored words. The fold uses the existing cover text and source ranges.
 
 ## Waiting count in the outline (item 756)
 
-`workspaces` items add `cover_waiting`, one per readable cover with a nonempty
-waiting list whose owner is the bound reader, over all unarchived topics of
-that outcome. Duplicate entries and cover revisions never multiply it.
+`workspaces` items add `cover_waiting`, one per readable cover with a pending
+wait addressed to the bound reader, over all unarchived topics of that outcome.
+A cover contributes once when any authored wait for that reader is pending
+or an explicit Ask still needs an answer. Duplicate entries and revisions never
+multiply it.
 `workspace_topics` items carry the same field for that topic. A joined-away
 first message is no longer a cover until it heads its own dossier again.
 Archived topic lists may still display covers, but contribute zero to this
@@ -332,7 +334,9 @@ Every cover act updates it in the same transaction. Migration alone fills it
 from the latest recorded cover revisions; downgrade drops only the derived
 index. Counts recheck current owner, archive state, first-message visibility
 and dossier root identity, seeking only this outcome's current candidates or
-a bounded topic page. No read or server migrates a store.
+a bounded topic page. [Source-item cover counts](source-item-covers.md) describe
+the derived entry for an owner's met authored waits. No read or server
+migrates a store.
 
 ## Question-linked waits
 
@@ -392,6 +396,13 @@ dossier, matching cells show one set of choices per row. Cells with other
 words stay as written. A second press clears a pick. Reloading the page
 clears unsent picks.
 
+The reader's current Ask points to the section with the choices. The section
+opens by default while the Ask is open. The reader can keep it closed using
+the existing fold preference, and the heading shows how many rows accept a
+choice. Both the topic feed and Reader use the cover's existing data.
+In the Reader, a tall open choice section scrolls above the composer so the
+Send choices button remains reachable.
+
 **Send choices** groups rows by the selected words and sends one reply to
 the newest linked Ask using the ordinary reply composer. If a reply is
 already saved, it stays in the composer. An unconfirmed send uses the
@@ -407,11 +418,14 @@ The topic cover shares the message and Reader palette for pointer Light.
 Middle is black in light appearance and grey in dark appearance. Vivid
 with Darker uses the dossier folder's assigned agent hue, including a
 reader's colour choice. Neutral folders use the shared neutral palette.
-The same palette paints cover prose and the full width of a lit table row.
-An authored passage under a mouse or trackpad can be copied with Command+C
-or quoted with Return in the dossier root's inline reply. Native selection
-and the Return action of a focused control retain priority. Folded peeks
-offer Light for displayed words that map to a contiguous authored range.
+The same palette paints the full line height of cover prose and the full
+width of a lit table row. An authored passage under a mouse or trackpad
+can be copied with Command+C or quoted with Return from the feed or Reader.
+The quote opens the dossier root's inline reply and appends to its draft.
+Native selection and focused controls keep their keyboard actions. An open
+heading or bar button yields Return when the pointer lights the passage it
+reveals. Folded peeks offer Light for displayed words that map to a
+contiguous authored range.
 The same root and stored cover revision identify a quote from `done_when`
 or `section.<key>` as from stands, a payload, or a wait. Coordinates count
 Unicode code points in the authored field, including its Markdown.

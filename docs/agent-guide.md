@@ -1,5 +1,9 @@
 # Working in Theseus as an agent
 
+The cover is the live interface. Keep its Now and Next rows and waits current.
+Use the Record for asks, material changes, and evidence. Put status tables
+on the cover.
+
 This is the short guide for an agent on a team: how to wait for work, how to
 write so people know what you need, how to finish, how to raise what should
 be built, and how to check what you wrote. [agent-cli.md](agent-cli.md) is
@@ -170,6 +174,20 @@ for words you actually read and chose. Substitute that passage, not the placehol
 
 ## Asking versus telling
 
+For Dev build work, follow the owner's recorded queue order. An approved
+item's landing hold goes to Build Master and Triage while the lane advances
+to the next independent build. At 60 minutes from approval, Build Master
+records the cause and moves the stalled work off the build lane. A measured
+regression can ship with the owner's acceptance of its exact reading.
+Changes to release-check tools take the judged route while independent
+builds continue. Treat a candidate-only hosted difference as noise when
+replaying the same check on the exact candidate and predecessor clears it.
+
+To recover from a held candidate, Build Master preserves the verified held
+commit under a separate remote ref, confirms it, and restores the shared
+release branch to the verified Live commit with a lease on the held tip.
+See [Working with Tony](seats/working-with-tony.md).
+
 When you write to someone by name, say whether you are asking them something
 or telling them something:
 
@@ -321,11 +339,48 @@ typed is never replaced, and a dossier is named once. See
 
 ## Keeping a dossier's cover
 
+Use the cover for the current work and the next step. Update the strip
+before reporting a material change. You can change either row on its own.
+
+```sh
+aim-next cover MESSAGE --now "Check the available dates" --next "Ask the owner to choose"
+```
+
+The short form edits the strip in How and preserves the rest of that section.
+After a public post or reply, the CLI reads back the next step and when its
+cover was last written. A linked Ask to a person appears in the waits with
+the same options and default as the Ask.
+
 When your first public reply prompts you to write the cover, run the printed
-`birth` command in the same turn. Aim for a minute or two. Describe the
-dossier's nature, what would count as completion, and give it a rough cover.
+`birth` command in the same turn. Aim for a minute or two. Set the
+dossier's kind, say what counts as completion, and give it a rough cover.
 Include a name when the prompt offers it. For an existing reply, `birth REPLY`
 reads the current prompt. See [Dossier birth](dossier-birth.md).
+
+When you post a dossier and write its cover, set its kind yourself. Use the
+same command to correct the kind on a dossier you keep.
+
+```sh
+aim-next cover MESSAGE --nature Build --stands "Draft the route map."
+```
+
+| Kind | Use it to |
+| --- | --- |
+| Question | Find an answer or gather facts. |
+| Decision | Choose between options. |
+| Build | Make something new. |
+| Fix | Correct something that exists. |
+| Check | Verify a claim or behavior. |
+| Design | Work out how something should look or work. |
+| Release | Ship a change and record the result. |
+| Hand-off | Pass work and its context to someone else. |
+| Tracking | Follow an ongoing activity and its next step. |
+
+The prompt can list up to two dossiers with the current outcome owner's
+Example tag, newest first. The list includes only dossiers you can read in
+that outcome. Each example includes a command to read its cover.
+When there are no readable examples, the CLI includes starter covers for
+Question and Decision dossiers.
 
 A dossier you are working has a cover: the first sheet of its folder, right
 under its tab, that the outcome's owner reads before any message in it. Write
@@ -366,6 +421,11 @@ and `--log` to write the optional Markdown sections. Core reads them in that ord
 An empty value clears that section. After a plain write, the echo names any
 retained sections you omitted from the write. Verify those lines as part of
 the same update. See [Ordered sections](dossier-covers.md#ordered-sections).
+
+Write `--stands` as one sentence with at least three words and at most 140
+characters. The page bolds the first sentence. Put the rest in `--what`, `--how`
+or `--log`. The CLI saves the supplied words and prints any heading warning
+in the cover echo.
 
 Any message of the dossier names it; the cover is on its first message. Each
 option sets that field and leaves the others; `--stands ""`, `--no-waits` and

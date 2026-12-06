@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { copyOfCover, coverKey, coverPreview, coverSheet, coverSummary } from '../web/dossier-cover.mjs';
+import { DOSSIER_KINDS } from '../web/dossier-kind.mjs';
+import { makeDossierListRow, paintDossierListRow } from '../web/dossier-list-row.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const context = { viewer: 'owner', nameOf: id => id === 'builder' ? 'Builder' : 'Tony', topicId: 't', rootId: 'm' };
@@ -14,6 +18,25 @@ const sheet = cover => {
   doc.createElement = tag => Object.assign(create(tag), { style: { setProperty() {} } });
   return coverSheet(doc, cover, context);
 };
+
+test('Core and the page list the same kinds and render only approved labels', () => {
+  const kinds = execFileSync('/usr/bin/python3', ['-B', '-c',
+    'import json; from aim_next.cover_values import COVER_NATURES; print(json.dumps(COVER_NATURES))'],
+  { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8' });
+  assert.deepEqual(DOSSIER_KINDS, JSON.parse(kinds));
+  const docs = miniDocument();
+  const labels = [...DOSSIER_KINDS.map(kind => [kind, kind]), ['feature', 'Build'], ['Research', 'Question'],
+    ['Needs someone to check the chart.', null], ['Other', null], [undefined, null]];
+  for (const [nature, label] of labels) {
+    const cover = { ...base, birth: { nature } };
+    assert.deepEqual(find(sheet(cover), 'cover-nature').map(node => node.text), label ? [label] : []);
+    assert.deepEqual(find(coverPreview(docs, cover, context), 'cover-nature').map(node => node.text), label ? [label] : []);
+    const controls = makeDossierListRow(docs, 'button');
+    paintDossierListRow(controls, { title: 'Test card', kind: nature, stage: 'Open' });
+    assert.equal(controls.detail.textContent, label ? label + ' · Open' : 'Open');
+    assert.equal(cover.birth.nature, nature);
+  }
+});
 
 test('the shared cover puts payload first, folds ordered authored fields, and keeps the words and the delivery link', () => {
   const cover = { ...base, owner_name: 'Tony', sections: fields, payload: proposal };
