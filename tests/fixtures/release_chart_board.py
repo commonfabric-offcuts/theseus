@@ -52,6 +52,7 @@ class ChartBoard(Seed):
                                 {'workspace_id': 'w'}, {'pipeline_revision': 0})
         self.command('pipeline.stages_set', {'stages': [{'stage_id': 'build', 'name': 'Build'}]},
                      {'workspace_id': 'w'}, {'pipeline_revision': pipeline['pipeline_revision']})
+        now = int(datetime(2026, 12, 5, 9, tzinfo=timezone.utc).timestamp() * 1000)
         self.waiting_asks = []
         for index, (title, recipients) in enumerate((
                 ('Check the phone', ['reader']), ('Confirm the draft', ['worker']),
@@ -64,8 +65,9 @@ class ChartBoard(Seed):
             question = f'Is it time to {title.lower()}?'
             args = {'body': question, 'intent': 'ask', 'addressees': recipients}
             if section == 'now':
-                piece = self.command('pipeline.piece_start', {'numbers': [item['number']], 'topic_id': topic,
-                                     'stage_id': 'build'}, {'workspace_id': 'w'})
+                with patch('aim_next.pipeline._now_ms', return_value=now - 52 * 60_000):
+                    piece = self.command('pipeline.piece_start', {'numbers': [item['number']], 'topic_id': topic,
+                                         'stage_id': 'build'}, {'workspace_id': 'w'})
                 args['blocks'] = {'kind': 'piece', 'ref': piece['piece_id']}
             else:
                 args['subjects'] = [{'kind': 'item', 'ref': item['number']}]
@@ -74,7 +76,6 @@ class ChartBoard(Seed):
         for number in (1, 2):
             self.store.record_release({'release': number, 'commit': f'{number:040x}', 'items': [],
                                        'source': 'backfill', 'deployed_at': f'2026-12-05T08:{15 * number}:00+00:00'})
-        now = int(datetime(2026, 12, 5, 9, tzinfo=timezone.utc).timestamp() * 1000)
         with patch.dict('os.environ', {'TZ': 'UTC'}), patch('aim_next.release_chart._now_ms', return_value=now):
             data = snapshot(self.view, 'w', version=6, release_day='2026-12-05')
         return {'nature': 'Tracking', 'stands': update_stands('', data), 'chart_asks': data['chart_asks']}, data
