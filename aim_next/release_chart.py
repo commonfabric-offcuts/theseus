@@ -36,6 +36,7 @@ FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 LANGUAGE = 'theseus-chart'
 PASSAGES = '\nRelease passages\n'
 PROJECTED_PASSAGES = '\nProjected passages\n'
+DAY_FORECAST_PASSAGES = '\nDay forecast passages\n'
 WAIT_WORDS = {
     None: 'ready to land',
     'landing_path': 'landing path not checked yet, so estimated as judged',
@@ -297,9 +298,15 @@ def _projected_passage(row):
 
 def _chart_fence(data):
     words = _chart_json(data)
+    day = data.get('day') if data['version'] == 6 else None
+    window = data.get('range')
+    day_visible = day and day.get('time_zone') and (
+        not window or window['start_ms'] <= day['at_ms'] < window['end_ms'])
     if data['version'] in (4, 5, 6) and data['releases']:
         predictions = data.get('release_predictions', {})
         words += PASSAGES + '\n'.join(_release_passage(row, predictions.get(str(row['release']))) for row in data['releases'])
+    if day_visible:
+        words += DAY_FORECAST_PASSAGES + '\n'.join(_day_forecast_passages(day))
     if data['version'] == 5 and data['projected']:
         words += PROJECTED_PASSAGES + '\n'.join(map(_projected_passage, data['projected']))
     return '```theseus-chart\n' + words + '\n```'
@@ -560,7 +567,7 @@ def _parts(stands):
 def _previous_chart(fence):
     try:
         payload = '\n'.join(fence.splitlines()[1:-1])
-        chart = json.loads(payload.partition(PASSAGES)[0])
+        chart = json.loads(payload.partition(PASSAGES)[0].partition(DAY_FORECAST_PASSAGES)[0])
     except (ValueError, RecursionError):
         return {}
     return chart if isinstance(chart, dict) and chart.get('version') in (3, 4, 5, 6) else {}
@@ -774,6 +781,34 @@ def _day_summary(day, zone):
             line += f", likely by {_finish_time(slow, zone)}"
         line += '.'
     return line
+
+
+def _day_forecast_passages(day):
+    zone = ZoneInfo(day['time_zone'])
+    stamped = datetime.fromtimestamp(day['at_ms'] / 1000, zone)
+
+    def clock(stamp, *, day_name=False):
+        local = datetime.fromtimestamp(stamp / 1000, zone)
+        words = f"{local.hour % 12 or 12}:{local:%M %p}"
+        return f"{words} {local:%a}" if day_name or local.date() != stamped.date() else words
+
+    context = f" (forecast at {clock(day['at_ms'], day_name=True)})"
+    yield _day_summary(day, zone).rstrip('.') + context
+    for item in day['up_next']:
+        title = ' '.join(item['title'].split())
+        if len(title) > 150:
+            title = title[:149].rstrip() + '…'
+        words = f"#{item['number']} · {title}"
+        first = item['first_ms']
+        if item['late_minutes'] is not None and first is not None:
+            words += f" · {item['late_minutes']} min past its {clock(first)} time"
+            if item['hold']:
+                words += f" · held: {item['hold']}"
+        elif item['wait']:
+            words += f" · waits: {item['wait']}"
+        elif first is not None:
+            words += f" · ~{clock(first)}"
+        yield words + context
 
 
 def _day_stands(before, day, zone):
