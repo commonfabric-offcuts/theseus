@@ -373,14 +373,16 @@ class Runner:
             ready_routes = builder_wake.routes_ready_for_release(routed, builds, now)
             ready_builds = {offer["actor"]: offer for offer in builds if offer["due"] <= now}
             restart = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "restart"), None)
+            ship = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "ship"), None)
+            wake_first = restart or ship
             # Each routed recipient is one primary-key probe; people and agents
             # without a route are never read, claimed or attempted here. A
-            # sustained inbox at another seat must not starve a restart.
+            # sustained inbox at another seat must not starve a restart or ship.
             rows = []
-            if restart is None:
+            if wake_first is None:
                 rows = db.execute("SELECT * FROM recipient_schedule INDEXED BY sqlite_autoindex_recipient_schedule_1 WHERE recipient_id IN (SELECT value FROM json_each(?)) AND enabled=1 AND pending_count>0 AND next_due_ms<=? AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT ?", (ready_routes, now, limit)).fetchall()
             if not rows and queue_started is not None:
-                ready = restart or next(iter(ready_builds.values()), None)
+                ready = wake_first or next(iter(ready_builds.values()), None)
                 if ready is not None:
                     actor = ready["actor"]
                 else:

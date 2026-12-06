@@ -18,6 +18,8 @@ TURN = "builder_wake_turn.v1:"
 CLAIM = "builder_wake_claim.v1:"
 DELIVERED = "builder_wake_delivered.v1:"
 SUPERSEDED = "builder_wake_superseded.v1:"
+SHIP = "builder_wake_ship.v1:"
+SHIP_HANDED = "builder_wake_ship_handed.v1:"
 
 
 def record_turn_end(db, rows, now, status, error_code, observed, runner_token):
@@ -130,6 +132,91 @@ def _unrouted_restarts(db, state, routes):
             yield dict(lane=actor, source=ended["source"], reason=reason)
 
 
+def record_ship(db, workspace, release, pieces):
+    """Retain the ship and its explicitly bound lanes in the release write."""
+    number = str(release["release"])
+    lanes = set()
+    for piece in pieces:
+        clock = queue_wake._record(db, CLOCK_PREFIX + piece)
+        if clock and clock["lane"] is not None:
+            lanes.add(clock["lane"])
+    for lane in sorted(lanes):
+        pending = queue_wake._record(db, SHIP + lane) or {}
+        ship = pending.setdefault(number, {"at_ms": release["recorded_ms"], "workspaces": []})
+        if workspace not in ship["workspaces"]:
+            ship["workspaces"].append(workspace)
+        queue_wake._save(db, SHIP + lane, pending)
+
+
+def lane_taken(db, workspace, lane):
+    pending = queue_wake._record(db, SHIP + lane)
+    if not pending:
+        return
+    remaining = {number: dict(ship, workspaces=[scope for scope in ship["workspaces"] if scope != workspace])
+                 for number, ship in pending.items()}
+    queue_wake._save(db, SHIP + lane, {number: ship for number, ship in remaining.items() if ship["workspaces"]})
+
+
+def _ship_source(number):
+    return f"ship-{number}"
+
+
+def _ship_number(source):
+    if isinstance(source, str) and source.startswith("ship-") and source[5:].isascii() and source[5:].isdecimal():
+        return int(source[5:])
+    return None
+
+
+def _ship_offer(store, db, actor):
+    pending = queue_wake._record(db, SHIP + actor)
+    if not pending:
+        return None
+    try:
+        thread = store._hosted_thread(db, actor)
+    except RoutePinError:
+        return None
+    schedule, _ = queue_wake._availability(store, db, actor, allow_pending=True, thread=thread)
+    if schedule is None:
+        return None
+    workspaces = {workspace for ship in pending.values() for workspace in ship["workspaces"]}
+    ready = set()
+    for workspace in sorted(workspaces):
+        try:
+            scope = store._workspace(db, actor, workspace)
+            stage = store._stage(db, workspace, "build")
+        except Refusal:
+            continue
+        if stage["scope"] != "piece":
+            continue
+        if not (store._steers(scope, actor) or store._can_take_own_lane(db, actor, workspace)):
+            continue
+        pipeline = store._pipeline_row(db, workspace)
+        if not pipeline or not pipeline["enabled"] or store._closed(db, workspace) is not None:
+            continue
+        if store._build_lane_piece(db, workspace, actor) is not None:
+            continue
+        releases = queue_wake._shipped(store, db) if pipeline["ships_in_releases"] else {}
+        item, _ = store._next_startable(db, pipeline, releases)
+        if item is not None:
+            ready.add(workspace)
+    previous = queue_wake._record(db, CLAIM + actor)
+    for number, ship in sorted(pending.items(), key=lambda entry: (entry[1]["at_ms"], int(entry[0]))):
+        eligible = sorted(ready.intersection(ship["workspaces"]))
+        if not eligible:
+            continue
+        source = _ship_source(number)
+        due = max(ship["at_ms"], schedule["claim_until_ms"] or 0)
+        if previous and previous["source"] == source:
+            finished = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
+                                  (previous["attempt"],)).fetchone()
+            if finished is not None:
+                due = max(due, finished["finished_ms"] + delivery.REWAKE_MS)
+        return dict(actor=actor, due=due, record_due=0, source=source, piece=None,
+                    notice=dict(kind="ship", item=None, topic=None, workspace=eligible[0],
+                                release=int(number), with_deliveries=bool(schedule["pending_count"])))
+    return None
+
+
 def offers(store, db, state, routed, now, *, restart_skips=None):
     published = queue_wake._active_hosted_routes(store, db, now)
     actors = set(routed) & published
@@ -214,7 +301,15 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
                                        topic=work["topic_id"] if work else None,
                                        release=release,
                                        with_deliveries=bool(schedule["pending_count"]))))
-    return sorted(result, key=lambda offer: (offer["due"], offer["actor"]))
+    selected = {offer["actor"]: offer for offer in result}
+    for actor in sorted(actors):
+        existing = selected.get(actor)
+        if existing is not None and existing["notice"]["kind"] == "restart":
+            continue
+        ship = _ship_offer(store, db, actor)
+        if ship is not None:
+            selected[actor] = ship
+    return sorted(selected.values(), key=lambda offer: (offer["due"], offer["actor"]))
 
 
 def routes_ready_for_release(routed, offers, now):
@@ -247,13 +342,19 @@ def start_status(store, db, actor, token, now):
     current = offers(store, db, state, (actor,), now)
     # A verified release can arrive while native start is being prepared.
     # Its number is notice copy, so it cannot invalidate this continuation.
-    work_fields = ("kind", "item", "topic", "with_deliveries")
+    # New inbox traffic still has its own due delivery. It cannot invalidate
+    # a ship wake that already captured the current release and queue scope.
+    work_fields = (("kind", "workspace") if claim["notice"]["kind"] == "ship"
+                   else ("kind", "item", "topic", "with_deliveries"))
     matches = any(offer["source"] == claim["source"] and offer["piece"] == claim["piece"] and
-                  all(offer["notice"][key] == claim["notice"][key] for key in work_fields) for offer in current)
+                  all(offer["notice"].get(key) == claim["notice"].get(key) for key in work_fields) for offer in current)
     return "current" if matches else "stale"
 
 
 def was_delivered(db, actor, source):
+    number = _ship_number(source)
+    if number is not None:
+        return queue_wake._record(db, SHIP_HANDED + actor) == number
     return queue_wake._record(db, DELIVERED + actor) == source
 
 
@@ -271,6 +372,16 @@ def consume_superseded(db, actor, token):
 
 
 def record_delivery(db, actor, source):
+    number = _ship_number(source)
+    if number is not None:
+        # Only the newest hand is needed for the current claim or native
+        # reservation. A hand removes that exact release from pending, and
+        # the immutable release write can never enqueue it again.
+        queue_wake._save(db, SHIP_HANDED + actor, number)
+        pending = queue_wake._record(db, SHIP + actor)
+        if pending and pending.pop(str(number), None) is not None:
+            queue_wake._save(db, SHIP + actor, pending)
+        return
     previous = queue_wake._record(db, CLAIM + actor)
     if previous and previous["source"] == source:
         queue_wake._save(db, DELIVERED + actor, source)

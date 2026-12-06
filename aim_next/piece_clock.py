@@ -7,6 +7,7 @@ import json
 import re
 
 from . import delegation
+from .agent_roles import role_holders
 from .contract import Refusal, StoreError, _identifier, _json
 from .delivery import _now_ms
 
@@ -179,7 +180,7 @@ class PieceClock:
             raise Refusal("CLOCK_CAPACITY", "At most256 pending named forecasts; no retained forecast was removed")
         put(db, DUE, sorted(queue, key=lambda r: (r["due_ms"], r["piece_id"], r["forecast_id"])))
 
-    def _clock_event(self, db, actor, piece, workspace, state, args, operation_id, at_build=False):
+    def _clock_event(self, db, actor, piece, workspace, state, args, operation_id, at_build=False, own_take=False):
         args = dict(args)
         kind = args.get("kind")
         schemas = {
@@ -196,7 +197,7 @@ class PieceClock:
             raise Refusal("INVALID_ARGUMENT", "Name one supported clock event with its own fields")
         now = _now_ms()
         if kind in ("lane", "release"):
-            if not self._steers(workspace, actor):
+            if not (kind == "lane" and own_take) and not self._steers(workspace, actor):
                 raise Refusal("FORBIDDEN", "Only the outcome owner or coordinator binds lanes or reconciles releases")
         elif actor != state["lane"] and not self._steers(workspace, actor):
             raise Refusal("FORBIDDEN", "Only the bound lane, owner or coordinator records this piece's clock")
@@ -215,14 +216,18 @@ class PieceClock:
             self._workspace(db, lane, workspace["id"])
             if args.get("work_class") not in CLASSES:
                 raise Refusal("INVALID_ARGUMENT", "The work class is page, core or database")
-            entry = db.execute("SELECT max(seq) FROM pipeline_stage_entries WHERE piece_id=?",
-                               (piece["id"],)).fetchone()[0]
+            entry = db.execute("SELECT seq,stage_id,left_ms FROM pipeline_stage_entries WHERE piece_id=? "
+                               "ORDER BY seq DESC LIMIT 1", (piece["id"],)).fetchone()
             # Starting and binding in one act counts for that entry. A later
             # hand-off takes effect at the next recorded entry or decision.
-            starts = (entry or 0) + int(not at_build)
+            starts = (entry["seq"] if entry else 0) + int(not at_build)
             event.update(lane=lane, from_entry=starts)
-            state["lanes"].append(dict(event, previous=state["lane"], work_class=args["work_class"]))
+            previous = state["lane"]
+            state["lanes"].append(dict(event, previous=previous, work_class=args["work_class"]))
             state["lane"], state["work_class"] = lane, args["work_class"]
+            if lane != previous and entry and entry["stage_id"] == "build" and entry["left_ms"] is None:
+                from .builder_wake import lane_taken
+                lane_taken(db, workspace["id"], lane)
         elif kind == "segment":
             identity = _identifier(args.get("id"), "segment id")
             if any(r["id"] == identity for r in state["segments"]):
@@ -333,6 +338,29 @@ class PieceClock:
         event = self._clock_event(db, actor, piece, workspace, state, envelope["args"], envelope["operation_id"])
         return {"piece_id": piece["id"], "clock_revision": state["revision"], "event": event, "record": state}, []
 
+    def _build_lane_piece(self, db, workspace_id, lane):
+        return db.execute(
+            "SELECT p.id FROM pipeline_stage_entries e INDEXED BY open_entries JOIN pipeline_pieces p ON p.id=e.piece_id "
+            "JOIN metadata c ON c.key=?||p.id WHERE e.workspace_id=? AND e.stage_id='build' AND e.left_ms IS NULL "
+            "AND p.kind='piece' AND CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END=? LIMIT 1",
+            (PREFIX, workspace_id, lane)).fetchone()
+
+    def _can_take_own_lane(self, db, actor, workspace_id):
+        seat = self._actor(db, actor)
+        if seat["kind"] != "agent" or not seat["enabled"]:
+            return False
+        if actor in role_holders(db, workspace_id, "build"):
+            return True
+        if db.execute("SELECT 1 FROM agent_role_versions WHERE actor_id=? LIMIT 1", (actor,)).fetchone():
+            return False
+        # A coordinator's recorded lane binding can already establish a
+        # builder in an outcome that has no Build role configured for them.
+        return db.execute(
+            "SELECT 1 FROM pipeline_pieces p JOIN metadata c ON c.key=?||p.id "
+            "WHERE p.workspace_id=? AND p.kind='piece' "
+            "AND CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END=? LIMIT 1",
+            (PREFIX, workspace_id, actor)).fetchone() is not None
+
     def _advance_for_lane(self, db, actor, workspace, args, clock):
         numbers = args.get("numbers")
         if (not isinstance(numbers, list) or len(numbers) != 1 or type(numbers[0]) is not int
@@ -340,12 +368,9 @@ class PieceClock:
             raise Refusal("INVALID_ARGUMENT", "Taking the next independent item starts one item in Build")
         lane = _identifier(clock["lane"], "lane")
         self._workspace(db, lane, workspace["id"])
-        for row in db.execute(
-                "SELECT p.id FROM pipeline_stage_entries e JOIN pipeline_pieces p ON p.id=e.piece_id "
-                "WHERE e.workspace_id=? AND e.stage_id='build' AND e.left_ms IS NULL AND p.kind='piece'",
-                (workspace["id"],)):
-            if self._clock_state(db, row["id"])["lane"] == lane:
-                raise Refusal("LANE_BUSY", f"{lane} is already bound to Build piece {row['id']}")
+        occupied = self._build_lane_piece(db, workspace["id"], lane)
+        if occupied is not None:
+            raise Refusal("LANE_BUSY", f"{lane} is already bound to Build piece {occupied['id']}")
         pipeline = self._pipeline_on(db, workspace["id"])
         releases = self._shipped_numbers(db) if pipeline["ships_in_releases"] else {}
         item, skipped = self._next_startable(db, pipeline, releases)
@@ -373,16 +398,19 @@ class PieceClock:
             if take_next:
                 raise Refusal("INVALID_ARGUMENT", "Taking the next independent item requires a lane binding")
             return super()._command_pipeline_piece_start(db, actor, reduced)
-        workspace = self._steerer(db, actor, envelope["target"].get("workspace_id"))
+        workspace = self._workspace(db, actor, envelope["target"].get("workspace_id"))
         if not isinstance(clock, dict) or set(clock) != {"lane", "work_class", "source", "forecasts"} or not isinstance(clock["forecasts"], list) or len(clock["forecasts"]) > 8:
             raise Refusal("INVALID_ARGUMENT", "An initial clock names lane, class, assignment source and at most8 forecasts")
+        own_take = not self._steers(workspace, actor)
+        if own_take and (not take_next or clock["lane"] != actor or not self._can_take_own_lane(db, actor, workspace["id"])):
+            raise Refusal("FORBIDDEN", "Only a builder taking its own lane, the owner, or the coordinator may bind this lane")
         advance = self._advance_for_lane(db, actor, workspace, args, clock) if take_next else None
         result, affected = super()._command_pipeline_piece_start(db, actor, reduced)
         piece, _ = self._piece(db, actor, result["piece_id"])
         state = empty(piece["id"])
         self._clock_event(db, actor, piece, workspace, state,
                           {"kind": "lane", "lane": clock["lane"], "work_class": clock["work_class"], "source": clock["source"]},
-                          envelope["operation_id"], at_build=True)
+                          envelope["operation_id"], at_build=True, own_take=own_take)
         for forecast in clock["forecasts"]:
             if not isinstance(forecast, dict) or forecast.get("kind") != "forecast":
                 raise Refusal("INVALID_ARGUMENT", "Initial forecasts are typed forecast events")
