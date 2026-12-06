@@ -992,6 +992,7 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .release-day-overdue {color:var(--day-warning)}
 .release-day-late {grid-template-columns:auto minmax(0,1fr)}
 .release-day-late .release-day-status {grid-column:2;overflow-wrap:anywhere}
+.release-day-late .release-day-wait {display:inline-block}
 .dev-release-charts .chart-card{min-width:0;grid-template-columns:minmax(0,1fr)}
 .dev-release-charts figcaption{font-size:.9rem;font-weight:650}
 .release-chart-frame{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start}

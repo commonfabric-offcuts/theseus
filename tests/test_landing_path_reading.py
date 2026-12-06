@@ -212,8 +212,12 @@ class LandingPathReadingCase(unittest.TestCase):
                 publication = folder / "publish-original"
                 publication.mkdir()
                 (publication / "published-release").write_text("14\n")
+                run.return_value = subprocess.CompletedProcess([], 3)
+                self.assertEqual(release_group.publish_recorded(folder), 6)
+                self.assertEqual(run.call_count, 2)
+                (publication / "postpublication-complete").write_text("14\n")
                 self.assertEqual(release_group.publish_recorded(folder), 0)
-                self.assertEqual(run.call_count, 1)
+                self.assertEqual(run.call_count, 2)
 
     def test_a_refused_preflight_never_records_an_ordinary_path(self):
         args = tool.reading({"status": "refused", "count": "ordinary", "live_commit": BASE,

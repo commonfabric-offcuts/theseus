@@ -516,6 +516,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             args = envelope.get('args')
             if isinstance(args, dict) and set(args) == {'seat_file'} and args['seat_file'] is True:
                 return self._import_seat_prompt(actor, envelope)
+        if isinstance(envelope, dict) and envelope.get("kind") == "pipeline.day_cover_refresh":
+            args = envelope.get("args")
+            if isinstance(args, dict) and args.get("chart") is True:
+                return self._refresh_day_cover_with_chart(actor, envelope)
         return self._execute_command(actor, envelope)
 
     def _execute_command(self, actor, envelope, preflight=None, effect=None):
