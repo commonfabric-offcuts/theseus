@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dossierRows, dossierTitle, OutlineDossiers, OutlineStarPages } from '../web/outline-dossiers.mjs';
+import { TopicOpeningTiming } from '../web/action-timing.mjs';
+import { Api } from '../web/api.mjs';
+import { Shell } from '../web/in-place-navigation.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const star = (n, id, name='') => ({star:n,topic_id:'t',dossier:{id,name,body:'**First words**\nMore'}});
@@ -133,6 +136,100 @@ test('scrolling a star page away while it waits for transport quietly defers it'
   } });
   assert.equal(await pages.first(handles, 'stars', 't', () => visible), null);
 });
+
+for (const pendingAtDeadline of [null, 'queued', 'in flight']) {
+  const result = pendingAtDeadline ? `is unavailable while the batch is ${pendingAtDeadline}` : 'counts the batch once after it settles';
+  test(`456 opening star timing ${result} behind a held rail read`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let clock = 0;
+    const advance = ms => { clock += ms; t.mock.timers.tick(ms); };
+    const opening = new TopicOpeningTiming('switch', {
+      clock: () => clock, perf: null, Observer: null, later: callback => callback(), paint: callback => callback(),
+    });
+    const railRead = Promise.withResolvers(), starRead = Promise.withResolvers();
+    const batchQueued = Promise.withResolvers(), batchDispatched = Promise.withResolvers();
+    const requests = [], reports = [];
+    const api = new Api('fixture-token', async (_url, options) => {
+      const { name } = JSON.parse(options.body);
+      requests.push(name);
+      if (name === 'workspace_topics') {
+        await railRead.promise;
+        return Response.json({ instance_id: 'instance', items: [] });
+      }
+      assert.equal(name, 'outline_star_pages');
+      batchDispatched.resolve();
+      await starRead.promise;
+      return Response.json({ instance_id: 'instance', items: [{
+        topic_id: 't', stars: { instance_id: 'instance', items: [], next_cursor: null },
+      }], next_cursor: null });
+    });
+    api.openingTiming = opening;
+    const shell = new Shell({ doc: null, win: null });
+    shell.page = {};
+    shell.ready({
+      api, initialRoute: { kind: 'topic', id: 't' },
+      bootstrap: {
+        instance_id: 'instance', read_formats: { outline_star_pages: ['outline-star-pages-v1'] },
+        transport: { read_admission: { version: 1, header: 'X-AIM-Read-Class',
+          foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 },
+          background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 },
+        } },
+      },
+      view: (name, args, readClass) => api.view(name, args, { readClass }),
+    }, { deferNavigation: true });
+    const { subject, state } = fixture();
+    Object.assign(subject.outline, { handles: shell.handles, read(name, args, lane, current) {
+      assert.equal(lane, 'background');
+      const queued = shell.view(name, args, lane, current);
+      batchQueued.resolve();
+      return queued;
+    } });
+    subject.outline.starPages = new OutlineStarPages(subject.outline);
+    Object.assign(state, { visible: true, inViewport: true });
+
+    const ordinary = shell.view('workspace_topics', { workspace_id: 'w' }, 'background');
+    advance(50);
+    opening.burstAnswered();
+    advance(10);
+    opening.cardsShown();
+    advance(40);
+    opening.finish({ topicId: 't', messageCount: 1, build: 'fixture', current: () => true,
+      starsStarted: Promise.resolve(true), send: report => reports.push(report) });
+    const stars = subject.load(state);
+    await Promise.resolve(); // OutlineDossiers gives its batch to OutlineStarPages.
+    advance(1);
+    await batchQueued.promise;
+    advance(399);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(requests, ['workspace_topics'], 'the batch is waiting behind the ordinary rail request');
+    assert.equal(reports.length, 0, 'the quiet window cannot close while the deferred batch is queued');
+
+    if (pendingAtDeadline !== 'queued') {
+      railRead.resolve();
+      await ordinary;
+      await batchDispatched.promise;
+    }
+    if (!pendingAtDeadline) {
+      starRead.resolve();
+      await stars;
+      advance(350);
+    } else {
+      advance(1100); // The 1,500 ms deadline is measured from writing ready.
+    }
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].star_reads, pendingAtDeadline ? null : 1);
+    assert.equal(reports[0].ready_ms, 100, 'reporting later keeps the original ready endpoint');
+    assert.equal(reports[0].first_card_ms, 60);
+    railRead.resolve();
+    starRead.resolve();
+    await stars;
+    assert.deepEqual(requests, ['workspace_topics', 'outline_star_pages']);
+    assert.equal(reports.length, 1, 'a late batch does not send a second report');
+  });
+}
 
 for (const pages of [false, true]) {
   const view = pages ? 'memory_stars' : 'stars';
