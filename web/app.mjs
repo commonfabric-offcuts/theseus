@@ -6231,7 +6231,8 @@ async function initialize() {
   document.addEventListener('visibilitychange', notePageRead);
   window.addEventListener('focus', notePageRead);
   topicNavigation = new TopicNavigation({ registry, current: route,
-    navigateTarget: (target, still, title, started) => { marks.leave(); if (!shell.go(target, still, title, started)) shell.leave(routeHref(target)); } });
+    navigateTarget: (target, still, title, started, confirm) =>
+      navigateDestination(target, still, title, started, confirm, () => marks.leave()) });
   const place = dossierPaging ? dossierPlace() : null;
   const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
   holdCardReplyRestores = true;
@@ -6822,9 +6823,22 @@ function topicName(id) {
   return topicNames.get(id);
 }
 nameTopicsWith(topicName);
+function navigateDestination(target, still, title, started, confirm, depart) {
+  if (!confirm) depart?.();
+  if (shell.go(target, still, title, started, confirm && { check: confirm, depart })) return true;
+  const load = () => { shell.leave(routeHref(target)); return true; };
+  if (!confirm) return load();
+  if (!still()) return false;
+  return confirm(undefined, still).then(confirmed => {
+    if (!confirmed || !still()) return false;
+    depart?.();
+    return load();
+  });
+}
 // from: the link pressed, which takes the focus back when the Reader closes.
 async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false } = {}) {
   const landing = ++landingSerial;
+  let confirm;
   // Here the shared sheet reads the page by id through Core itself. Resolving
   // its label first must not replace this local opening or lose its opener.
   // Authored URL queries still confirm existence/access before opening. An
@@ -6835,20 +6849,29 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   if (!localPage && !notebookQuote && (writtenQuery || target.page) && (target.kind === 'topic' || target.page || target.kind === 'cards')) {
     const original = target;
     topicNavigation?.cancelPending();
-    try {
-      target = await resolveTopicLink(target, { read: (name, args) => api.view(name, args, { readClass: 'foreground' }),
-        instanceId: bootstrap.instance_id, workspaceId: topic?.workspace_id ?? shell.handles?.workspaceId ?? pageHereOutcome,
-        ownerScope: linkOwnerScope?.(), current: () => !retired && landing === landingSerial, confirm: true, currentTopicId: topic?.id });
-      if (!target || retired || landing !== landingSerial) return false;
-    } catch (error) {
-      if (retired || landing !== landingSerial) return false;
-      if (!['TOPIC_NAME_UNKNOWN', 'TOPIC_NAME_AMBIGUOUS', 'LINK_DESTINATION_UNAVAILABLE', 'LINK_DESTINATION_UNCONFIRMED'].includes(error.code)) target = original;
-      else {
+    const resolve = async (snapshot, wanted = () => true) => {
+      const current = () => !retired && landing === landingSerial && wanted();
+      if (!current()) return null;
+      try {
+        const resolved = await resolveTopicLink(original, { read: (name, args) => api.view(name, args, { readClass: 'foreground' }),
+          instanceId: bootstrap.instance_id, workspaceId: topic?.workspace_id ?? shell.handles?.workspaceId ?? pageHereOutcome,
+          ownerScope: linkOwnerScope?.(), current, confirm: true, currentTopicId: topic?.id,
+          confirmOpening: snapshot ? () => snapshot : undefined });
+        return current() ? resolved : null;
+      } catch (error) {
+        if (!current()) return null;
+        if (!['TOPIC_NAME_UNKNOWN', 'TOPIC_NAME_AMBIGUOUS', 'LINK_DESTINATION_UNAVAILABLE', 'LINK_DESTINATION_UNCONFIRMED'].includes(error.code)) return original;
         if (notebookSheet?.showing && notebookSheet.current) notebookSheet.current.say(error.message, 'attention');
         else if (linkNotice) linkNotice(error.message);
         else stayedWhy(error);
-        return false;
+        return null;
       }
+    };
+    if (writtenQuery && topicNavigation && Object.keys(target).length === 2 && openingTopic(target) && target.id !== topic?.id) {
+      confirm = resolve;
+    } else {
+      target = await resolve();
+      if (!target) return false;
     }
   }
   // A link to a message in the open topic opens it in the Reader, here.
@@ -6885,7 +6908,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   // A page whose start failed has no navigation; leave it for the destination.
   if (!topicNavigation) { shell.leave(routeHref(target)); return; }
   const notice=$('topic-navigation-status');showLine(notice,'');
-  const pending=topicNavigation.openTarget(target,title),serial=topicNavigation.serial;
+  const pending=topicNavigation.openTarget(target,title,confirm),serial=topicNavigation.serial;
   // A press on a rail row whose move went nowhere (the place being read, or a
   // move the guard refused) lands as a move does (in-place-navigation.mjs).
   try { const moved = await pending; if (!moved) shell.stayed(); return moved; }
@@ -6965,7 +6988,7 @@ async function initializeOutcomePage(route) {
   drawFeed(false,'topic-pending','inline-composer');
   $('outcome-page').hidden=false;
   topicNavigation=new TopicNavigation({current:route,registry:()=>outcomePencil?.registry,sending:()=>outcomePencil?.sending,
-    navigateTarget:(target,still,title,started)=>{if(!shell.go(target,still,title,started))shell.leave(routeHref(target));}});
+    navigateTarget:navigateDestination});
   if(route.kind==='root') {
     // What waits on the reader, every outcome's, heads the Outcomes home only (item 86):
     // an outcome's own page says its questions once, in "Where it stands".

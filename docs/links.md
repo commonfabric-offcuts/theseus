@@ -79,6 +79,10 @@ addresses and non-web schemes stay words. Dossier cover stands and an item
 record's description admit these explicit links too, keeping other text and
 formatting marks literal. Notebook Text remains a writing field; rendered
 Notebook words in the Reader, Cards and sheets follow the same link rules.
+When a plain authored topic ID can open in place, the fenced topic opening
+confirms its destination and supplies the opening page after the writing
+guards clear. A refusal stays at the link. If the opening read cannot provide a confirmed snapshot, the
+scoped topic check still confirms the destination.
 
 A topic name in such a route is compared without regard to case against
 complete titles in the current outcome first, then the reader's other
