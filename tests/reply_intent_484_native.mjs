@@ -18,9 +18,12 @@ try {
     { width: 390, theme: 'dark', words: "ah, that's prob it", choice: 'Tell', intent: 'tell' },
     { width: 1280, theme: 'light', words: 'that was very helpful', choice: 'Tell', intent: 'tell' },
     { width: 1280, theme: 'dark', words: 'The note for the south window', choice: 'Ask', intent: 'ask' },
+    { width: 390, theme: 'dark', variant: 'emphasis', words: '**Thanks!**', choice: 'Tell', intent: 'tell' },
+    { width: 1280, theme: 'light', variant: 'emphasis', words: '**Check the release notes**', choice: 'Ask', intent: 'ask', waitAfterAck: true },
   ];
-  for (const { width, theme, words, choice, intent } of examples) {
-    const parent = await control({ method: 'agent_message', operation_id: `reply-intent-source-${width}-${theme}`,
+  for (const { width, theme, variant, words, choice, intent, waitAfterAck = false } of examples) {
+    const key = [width, theme, variant].filter(Boolean).join('-');
+    const parent = await control({ method: 'agent_message', operation_id: `reply-intent-source-${key}`,
       sender: agent, body: `An update on the field notes (${theme}).`, whole_topic: true,
       post_args: { addressees: [actor], intent: 'tell', divergence_reason: 'Independent fixture source' } });
     assert.equal(parent.status, 'committed');
@@ -44,7 +47,7 @@ try {
       await page.locator('#reader-composer[data-compose=writing]').waitFor();
       const send = page.locator('#send-reply');
       await page.waitForFunction(expected => document.querySelector('#send-reply .send-word')?.textContent === expected, choice);
-      await page.screenshot({ path: join(output, `${width}-${theme}-${choice.toLowerCase()}.png`), animations: 'disabled' });
+      await page.screenshot({ path: join(output, `${key}-${choice.toLowerCase()}.png`), animations: 'disabled' });
       const response = page.waitForResponse(r => {
         const request = r.request();
         return request.method() === 'POST' && new URL(request.url()).pathname === '/api/command' &&
@@ -64,13 +67,13 @@ try {
       assert.equal(kept.body.trim(), words);
       if (intent === 'ask') {
         assert.deepEqual(kept.question.waiting_on, [agent]);
-        const ack = await control({ method: 'agent_read_and_ack', operation_id: 'reply-intent-ambiguous-ack',
+        const ack = await control({ method: 'agent_read_and_ack', operation_id: `reply-intent-ack-${key}`,
           sender: agent, message_id: messageId });
         assert.ok(ack.result.acknowledged);
-        assert.deepEqual((await source()).question.waiting_on, []);
+        assert.deepEqual((await source()).question.waiting_on, waitAfterAck ? [agent] : []);
       } else assert.equal(kept.question, null);
       assert.deepEqual(pageErrors, []);
-      cases.push({ width, theme, choice, intent, openingReads });
+      cases.push({ width, theme, choice, intent, variant, waitAfterAck, openingReads });
     } finally {
       await page.close();
     }

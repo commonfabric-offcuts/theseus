@@ -20,6 +20,8 @@ export const DEFAULT_REPLY = 'reply_default';
 
 // Keep in step with the positive acknowledgement rule in aim_next/reply_intent.py.
 const acknowledgement = /^(?:thank(?:s| you)(?: (?:very much|so much|a lot|again|for (?:the (?:update|help|explanation)|checking|looking into (?:this|that))))?|(?:this|that) (?:is|was) (?:(?:very|really|super) )?helpful|(?:(?:ah|oh)[,! ]+)?that['’]s (?:probably |prob )?it|i think (?:this|that) is (?:already )?resolved(?: below)?|got it|that makes sense|sounds good|i see|i agree|agreed|ok(?:ay)?|understood|👍|🙏|🙌)[.! ]*$/u;
+const starEmphasis = /(?<![\\*])(\*{1,3})([^\s*](?:[^*]*?[^\s\\*])?)\1(?!\*)/gu;
+const underscoreEmphasis = /(?<![a-z0-9\\_])(_{1,3})([^\s_](?:[^_]*?[^\s\\_])?)\1(?![a-z0-9_])/gu;
 function infersReply(draft, names, kindOf, options) {
   const untouched = draft.intent === DEFAULT_REPLY || draft.intent == null && draft.whisper == null;
   return options.replyDefault && untouched && names.length > 0 && names.every(name => kindOf(name) === 'agent');
@@ -27,7 +29,8 @@ function infersReply(draft, names, kindOf, options) {
 
 function acknowledges(draft) {
   const words = (draft.body ?? '').split(/\r?\n/u).filter(line => !line.trimStart().startsWith('>'))
-    .join(' ').trim().toLowerCase().replace(/\s+/gu, ' ').replace(/^(?:@[a-z0-9_.-]+[ ,:;]+)+/u, '');
+    .join(' ').trim().toLowerCase().replace(/\s+/gu, ' ').replace(/^(?:@[a-z0-9_.-]+[ ,:;]+)+/u, '')
+    .replace(starEmphasis, '$2').replace(underscoreEmphasis, '$2');
   return !draft.attachments?.length && acknowledgement.test(words);
 }
 

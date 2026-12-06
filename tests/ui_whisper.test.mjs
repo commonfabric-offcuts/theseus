@@ -19,6 +19,20 @@ const KINDS = { fable: 'agent', 'aim-ux': 'agent', warp: 'agent', cynthia: 'huma
 const kindOf = name => KINDS[name];
 const EVERYONE = ['aim-ux', 'fable', 'warp'];
 
+test('the same-topic reply choice reads emphasis in authored words', () => {
+  const names = ['fable'];
+  const options = { replyDefault: true };
+  for (const body of ['Thanks!', '**Thanks!**', '*Thanks!*', '__Thanks!__', '_Thanks!_', '***Thanks!***',
+    '**_Thanks!_**', '> **Do you have questions?**\n\n**Thanks!**']) {
+    assert.equal(choiceOf({ body }, names, kindOf, options).choice, 'tell', body);
+    assert.equal(sending({ body }, names, kindOf, options).intent, 'reply_default', body);
+  }
+  for (const body of ['Check the release notes', '**Check the release notes**', '> **Thanks!**',
+    '`**Thanks!**`', '** Thanks! **', '**Thanks!*']) {
+    assert.equal(choiceOf({ body }, names, kindOf, options).choice, 'ask', body);
+  }
+});
+
 function painted(t) {
   const previous = globalThis.document, document = miniDocument();
   globalThis.document = document;

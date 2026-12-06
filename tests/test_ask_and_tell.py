@@ -123,7 +123,8 @@ class AskOrTellCase(fixtures.ReaderCase):
         return self.source({"kind": "message", "id": message_id})["question"]
 
     def test_two_reported_acknowledgements_are_replies_and_still_reach_the_agent(self):
-        for words in ("ah, that's prob it", "that was very helpful", "i think this is resolved below", "Thanks for the update!"):
+        for words in ("ah, that's prob it", "that was very helpful", "i think this is resolved below", "Thanks for the update!",
+                      "**Thanks!**", "*Thanks!*", "__Thanks!__", "_Thanks!_", "***Thanks!***", "**_Thanks!_**"):
             with self.subTest(words=words):
                 parent = self.committed(self.post({"body": "Earlier update. Any questions?"}))["message_id"]
                 sent = self.send("> Earlier update. Any questions?\n\n" + words,
@@ -207,6 +208,18 @@ class AskOrTellCase(fixtures.ReaderCase):
             self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": message_id},
                                         expected={"thumb_revision": 0}, actor="agent-a"))
             self.assertEqual(self.question(message_id)["waiting_on"], ["agent-a"])
+
+    def test_emphasized_requests_stay_open_after_delivery_acknowledgement(self):
+        for words in ("Check the release notes", "**Check the release notes**", "*Check* the release notes",
+                      "__Check__ the release notes", "_Check_ the release notes",
+                      "**_Check_ the release notes**"):
+            with self.subTest(words=words):
+                message_id = self.person_reply("> **Thanks!**\n\n" + words)
+                delivery = next(item for item in self.store.view("agent-a", "deliveries", {"limit": 100})["items"]
+                                if item["message_id"] == message_id)
+                self.assertEqual(delivery["message"]["intent"], "ask")
+                self.committed(self.command("delivery.ack", {}, target={"delivery_id": delivery["id"]}, actor="agent-a"))
+                self.assertEqual(self.question(message_id)["waiting_on"], ["agent-a"])
 
     def test_a_person_posting_to_someone_without_ask_or_tell_tells_them(self):
         # Asking or telling is a choice agents make; a person's message to
