@@ -1455,6 +1455,14 @@ for (const kind of ['pointermove', 'pointerup']) document.addEventListener(kind,
 document.addEventListener('pointercancel', () => { editBodyClick = null; }, true);
 document.addEventListener('keydown', () => { editBodyClick = null; }, true);
 document.addEventListener('click', event => {
+  const teamLink = event.target.closest?.('[data-topic-team]');
+  if (teamLink && topic && !retired && !event.defaultPrevented && event.button === 0 &&
+      !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+    const member = teamLink.dataset.topicTeam;
+    event.preventDefault();
+    run(() => openDestination({ kind: 'team', id: topic.workspace_id, ...(member ? { member } : {}) }, teamLink.textContent));
+    return;
+  }
   const first = editBodyClick, choice = editClickMatches(event);
   editBodyClick = null;
   if (!choice) return;
@@ -2903,6 +2911,23 @@ function participantName(person, label = person.name || person.actor_id) {
   if (name.textContent !== label) name.textContent = label;
   name.title = person.seat_ended ? 'seat ended' : `Change ${label}'s color`;
   name.className = 'pill-name';
+  return name;
+}
+const topicTeamNames = new Map();
+function topicTeamName(person, label) {
+  // Topic participants can belong to another outcome. Use the members the
+  // page already reads for addressing before offering a Team destination.
+  if (!outcomeMembers) return null;
+  if (!outcomeMembers.some(member => member.actor_id === person.actor_id)) return participantName(person, label);
+  let name = topicTeamNames.get(person.actor_id);
+  if (!name) {
+    name = node('button', label, 'pill-name');
+    name.type = 'button';
+    name.dataset.topicTeam = person.actor_id;
+    topicTeamNames.set(person.actor_id, name);
+  }
+  if (name.textContent !== label) name.textContent = label;
+  name.title = person.seat_ended ? 'seat ended' : '';
   return name;
 }
 // Each person in the topic is one pill in their colour: the reader's own is
@@ -5868,7 +5893,10 @@ async function initialize() {
     throw error;
   }
   openTiming?.burstAnswered();
+  const teamLink = $('topic-team-link');
+  teamLink.href = routeHref({ kind: 'team', id: topic.workspace_id });
   const paintWorkspace = workspace => {
+    teamLink.setAttribute('aria-label', `Open ${workspace?.title || result.outcome_target?.workspace_title || topic.workspace_id} Team page`);
     if (!workspace) { $('workspace-name').textContent = topic.workspace_id; return; }
     $('workspace-name').hidden=false;$('workspace-name').textContent = workspace.title;enableNewTopic(workspace.id);here.title = workspace.title;
     // A reached, archived or completed outcome's messages are kept to read: none offers Edit. Read in the background; Core
@@ -5899,7 +5927,7 @@ async function initialize() {
   participantsPanel = new PeoplePanel({ host: $('participants'), label: 'Add someone to this topic', dismissible: true,
     candidates: () => outcomeMembers ? outcomeMembers.filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })) : directoryPeople,
     opened: () => { refreshMembers(); refreshDirectory(); },
-    add: id => setParticipation(id, true), remove: id => setParticipation(id, false), named: participantName, light: wakeLight, pill: participantPill,
+    add: id => setParticipation(id, true), remove: id => setParticipation(id, false), named: topicTeamName, light: wakeLight, pill: participantPill,
     read: async () => (await readTopic()).participants });
   // The joined wake/member reads inform the topic's participants and who
   // can receive a message. An unreadable member list retains its fallback.
@@ -7438,7 +7466,7 @@ async function initializeTeamPage(route) {
   const host = $('team-page');
   host.hidden = false;
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
-  const page = new TeamPage({ host, workspace: route.id, current: () => !retired, backHost: $('workspace-name'), color: colorShown,
+  const page = new TeamPage({ host, workspace: route.id, member: route.member, current: () => !retired, backHost: $('workspace-name'), color: colorShown,
     read: (name, args) => pipelineView(name, args), reload: () => teamRefresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
       { actor_id, present: true }, { workspace_revision }, operation) });
