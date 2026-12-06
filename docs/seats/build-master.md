@@ -67,7 +67,9 @@ cell for one revision, then keep just the new value.
   checks outside a hosted seat workspace. Report observed slot waits from the
   lock directory's `run-slot-waits.jsonl` to the reported `test-slot-wait`
   measure in Build Measurements. Keep the seat and start time with the
-  duration and identify abandoned waits.
+  duration and identify abandoned waits. After each landing, report complete
+  rows in append order and advance the saved cursor only after confirming each
+  report. Keep the original report inputs and reuse them on retry.
 - Before freezing, search for every other caller, consumer and entry path of
   what you changed, and say in the review ask what each does now. Then do
   the changed action twice in a row.
