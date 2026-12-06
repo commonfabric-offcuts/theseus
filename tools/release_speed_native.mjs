@@ -115,7 +115,25 @@ async function settledStars(page, since, expected) {
     row.started >= since && starViews.includes(row.name)).length, { since, starViews });
 }
 
+async function revealTopicFold(area) {
+  if (await area.getAttribute('data-topic-fold') === null ||
+      await area.getAttribute('data-topic-revealed') !== null ||
+      await area.getAttribute('data-topic-keys') !== null) return;
+  const projected = await area.getAttribute('data-topic-current') !== null;
+  const peek = area.locator(projected ? 'a[data-topic-id][aria-current="page"]' : 'a[data-rail-fold="peek"]');
+  await peek.hover();
+  await area.locator('xpath=self::*[@data-topic-revealed]').waitFor();
+}
+
 async function action(page, kind, id, button, { topic = null } = {}) {
+  if (kind === 'jump' || kind === 'switch') {
+    const clipped = await button.evaluate(node => {
+      const list = node.closest('.ol-topic-list');
+      return list?.parentElement.matches('.ol-own[data-topic-fold]:not([data-topic-keys],[data-topic-revealed])') &&
+        node.getBoundingClientRect().bottom > list.getBoundingClientRect().bottom;
+    });
+    if (clipped) await revealTopicFold(button.locator('xpath=ancestor::div[contains(@class,"ol-own")][1]'));
+  }
   await button.evaluate(node => node.scrollIntoView({ block: 'center' }));
   await page.evaluate(({ kind, id, topic }) => {
     window.speedTrace.action = { kind, id, topic }; window.speedTrace.endpoint = null;

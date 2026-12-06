@@ -9,6 +9,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
+from random import Random
 import sqlite3
 import sys
 import threading
@@ -120,11 +121,17 @@ def main():
 
         def populate(self):
             super().populate()
+            roots = [row["id"] for row in self.ledger if row["reply_to"] is None]
+            self.notebook_additions = 0
+            agent_topics = self.agents()
+            probe_start = len(self.ledger)
+            # Give the switch destination a position on the rail's first topic page.
             self.history(MEDIUM_TOPIC, 81 if args.quick else 1457)
             self.medium = self.post(MEDIUM_TOPIC, "Speed fixture comparison destination")
             self.resident = self.post(self.target_topic, "Speed fixture resident dossier")
             self.link = self.post(self.target_topic, f"[Open the comparison topic](?topic={MEDIUM_TOPIC})")
-            roots = [r["id"] for r in self.ledger if r["reply_to"] is None and r["id"] != self.resident]
+            roots.extend(row["id"] for row in self.ledger[probe_start:]
+                         if row["reply_to"] is None and row["id"] != self.resident)
             # Spread the stars over the whole outline, including the busy topic's latest root.
             for n in range(stars - 1):
                 self.command("message.star", {"starred": True},
@@ -134,13 +141,13 @@ def main():
             for n in range(pages):
                 self.command("memory.star", {"starred": True}, {"item_id": "scale-page-%d" % n},
                              {"star_revision": 0}, actor="reader")
-            self.notebook_additions = 0
-            hosted_history(self, self.agents(), args.quick)
+            hosted_history(self, agent_topics, args.quick)
             self.dossiers = sum(r["reply_to"] is None for r in self.ledger)
 
         def agents(self):
             earlier = self.ledger[:]
             topics = {}
+            randomizer = Random(self.shape.random_seed + 1)
             for index, (actor, name, breadth, volume, percent, _) in enumerate(AGENTS):
                 topic = f"{actor}-work"
                 root = self.topic(topic, actor=actor if actor == "scale-builder" else "owner")
@@ -160,7 +167,7 @@ def main():
                 for n in range(commands):
                     if (n + 1) * posts // commands > posted:
                         work = work_topics[posted // 4 % breadth]
-                        body = notes(self.randomizer, (1, 2, 4)[posted % 3])
+                        body = notes(randomizer, (1, 2, 4)[posted % 3])
                         if posted % 4 == 0:
                             parents[work] = self.post(work, body, actor=actor,
                                                       divergence_reason="This note starts a separate field observation.")
@@ -199,7 +206,7 @@ def main():
                                  target, {"cover_revision": revision}, actor=actor)
                     for page in range(index + 2):
                         self.command("memory.create", {"title": f"{name} notes {page + 1}",
-                                                       "body": notes(self.randomizer, 4),
+                                                       "body": notes(randomizer, 4),
                                                        "attachments": attachment, "references": []},
                                      {"item_id": f"{actor}-page-{page}", "owner_scope": {"kind": "topic", "id": topic}},
                                      {"item_revision": 0}, actor=actor)
