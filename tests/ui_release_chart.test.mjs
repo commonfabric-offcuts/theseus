@@ -428,11 +428,22 @@ test('the day chart caption handles absent and partial audit history', async t =
     return coverSheet(chartDocument(), { stands: fence(chart), waiting: [] }, { nameOf: id => id })
       .querySelector('.release-chart-audit-caption').text;
   };
-  await t.test('releases without audit history explain the empty sample', () => {
+  await t.test('today’s releases without audit history explain the empty sample', context => {
+    context.mock.method(Date, 'now', () => range.end_ms - 1);
     assert.equal(caption([null, null]), "No audit history for today's releases yet");
   });
-  await t.test('releases with audit history keep their first-pass count', () => {
+  await t.test('today’s releases with audit history keep their first-pass count', context => {
+    context.mock.method(Date, 'now', () => range.end_ms - 1);
     assert.equal(caption([1, null]), 'First pass: 1 of 1 release today with audit history');
+  });
+  await t.test('a finished day with no audit history refers to its releases', context => {
+    context.mock.method(Date, 'now', () => range.end_ms);
+    assert.equal(caption([null, null]), 'No audit history for these releases');
+  });
+  await t.test('a finished day’s first-pass counts refer to that day', context => {
+    context.mock.method(Date, 'now', () => range.end_ms);
+    assert.equal(caption([1, null]), 'First pass: 1 of 1 release that day with audit history');
+    assert.equal(caption([1, 2]), 'First pass: 1 of 2 releases that day');
   });
 });
 
