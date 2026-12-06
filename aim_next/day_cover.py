@@ -151,19 +151,25 @@ class DayCover:
         pipeline, _, releases, _, pieces, _, _ = self._pipeline_context(db, selection["registered_by"], workspace)
         item, _ = self._next_startable(db, pipeline, releases)
         next_step = _item(item["number"], item["title"]) if item else None
+        active = {}
         for piece in pieces:
-            number = next((number for number in piece["items"] if number not in releases), None)
-            if piece["stage"] and number is not None:
-                stage = " ".join(piece["stage"]["name"].split())
+            if not piece["stage"]:
+                continue
+            stage = " ".join(piece["stage"]["name"].split())
+            wait = WAIT_WORDS.get(piece.get("forecast", {}).get("waiting_on"))
+            for number in piece["items"]:
+                if number in releases or number in active:
+                    continue
                 words = [_item(number, piece["titles"].get(str(number))), stage]
-                wait = piece.get("forecast", {}).get("waiting_on")
-                if wait in WAIT_WORDS and wait is not None:
-                    words.append(WAIT_WORDS[wait])
-                return " · ".join(words), next_step
+                if wait:
+                    words.append(wait)
+                active[number] = " · ".join(words)
+        if active:
+            return list(active.values()), next_step
         unstarted = next(self._unshipped_section_items(db, pipeline, "now", releases), None)
         if unstarted:
-            return _item(unstarted["number"], unstarted["title"]) + " · Waiting to start", next_step
-        return None, next_step
+            return [_item(unstarted["number"], unstarted["title"]) + " · Waiting to start"], next_step
+        return [], next_step
 
     def _write_day_cover(self, db, message, status, steps=None, *, chart=None, chart_actor=None):
         root = message["id"]
@@ -227,12 +233,12 @@ class DayCover:
         return workspace, release, selection, message
 
     def _day_cover_live_words(self, db, workspace, release, selection):
-        now_step, next_step = self._day_cover_forecast(db, workspace, selection)
+        now_steps, next_step = self._day_cover_forecast(db, workspace, selection)
         last_gap = selection.get("last_gap")
         # A delayed landing refresh updates the forecast and keeps a later gap observation.
         newer_status = last_gap and last_gap[0] == release["number"] and last_gap[2]
         status = None if newer_status else f"Release {release['number']} is Live."
-        return status, (now_step or "No work is active", next_step or "No startable item in Next")
+        return status, (" • ".join(now_steps) or "No work is active", next_step or "No startable item in Next")
 
     def _day_chart_revision(self, db, workspace, root):
         pipeline = self._pipeline_row(db, workspace["id"])
@@ -345,7 +351,8 @@ class DayCover:
         gap = self._release_gap(db, workspace_id, now - release["deployed_ms"])
         if gap is None:
             return
-        now_step, next_step = self._day_cover_forecast(db, workspace, selection)
+        now_steps, next_step = self._day_cover_forecast(db, workspace, selection)
+        now_step = next(iter(now_steps), None)
         status = f"{gap}. {now_step or (next_step and 'Next up · ' + next_step) or 'Waiting for startable work'}."
         written = True
         try:

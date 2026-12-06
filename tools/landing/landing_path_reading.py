@@ -208,11 +208,14 @@ class Recorder:
         with self._write_slot("day-cover:" + target["workspace_id"], target=target,
                               continue_after_refusal=True) as pending:
             release = {key: latest[key] for key in ("release", "commit")}
-            args = dict(release, chart=True) if not self.settings.get("release_chart_cover") else release
+            chart_cover = self.settings.get("release_chart_cover")
             for attempt in range(2):
                 selection = self.view("pipeline_day_cover", target)
                 if selection.get("refresh_due") != release:
                     return
+                args = dict(release)
+                if not chart_cover or chart_cover != selection.get("message_id"):
+                    args["chart"] = True
                 try:
                     # Recover lost answers in the write slot before preparing a new refresh.
                     return self._write(pending, "pipeline.day_cover_refresh", None, args, target=target,
