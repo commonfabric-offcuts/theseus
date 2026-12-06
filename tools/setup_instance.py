@@ -1,0 +1,337 @@
+#!/usr/bin/python3 -I
+from __future__ import annotations
+
+"""Install one Dev instance's macOS login and operator files."""
+
+import argparse
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import urlsplit
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from aim_next.contract import StoreError
+from aim_next.owner_signal_transport import DEFAULT_RECIPIENT
+from aim_next.profile import ProfileError, load_profile
+from tools import deploy, owner_signal_sender, runner_runtime
+
+
+LOGIN_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+START_TIMEOUT = 30
+require = deploy.require
+
+
+def _binding(profile):
+    return profile.instance_id, str(profile.db_path), profile.binding
+
+
+def _bound_profiles(config):
+    require(config.instance.resolve() == config.instance and config.instance.is_dir(),
+            "use a canonical, existing instance directory")
+    directory = config.instance.stat()
+    require(directory.st_uid == os.getuid() and not directory.st_mode & 0o022,
+            "the instance directory must be owned and protected from other writers")
+    server = load_profile(config.server_profile)
+    runner = load_profile(config.runner_profile)
+    require(server.db_path == config.instance / "data.sqlite3" and _binding(server) == _binding(runner),
+            "the deploy profiles must bind the same database in the selected instance")
+    return server, runner
+
+
+def _binding_digest(server, runner):
+    pin = (_binding(server), server.actor_id, runner.actor_id)
+    return hashlib.sha256(json.dumps(pin, sort_keys=True).encode()).hexdigest()
+
+
+def _json_bytes(value):
+    return (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
+
+
+def _existing(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022,
+            "an installed file must be an owned regular file protected from other writers")
+    return info
+
+
+def _write(path, data, mode):
+    current = _existing(path)
+    if current and stat.S_IMODE(current.st_mode) == mode and path.read_bytes() == data:
+        return
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            stream.write(data)
+            stream.flush()
+            os.fchmod(stream.fileno(), mode)
+            os.fsync(stream.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def _login_directory(config):
+    folder = config.instance / "login"
+    if folder.exists() or folder.is_symlink():
+        info = folder.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+                "the login directory must be private and owned by the instance operator")
+    return folder
+
+
+def _signal_files(config, profile, signal_private, origin):
+    board_origin = origin or config.tailnet_origin
+    url = urlsplit(board_origin or "")
+    require(url.scheme == "https" and url.hostname and url.path in ("", "/")
+            and not (url.query or url.fragment or url.username is not None)
+            and url.geturl() == board_origin and len(board_origin) <= 160, "give Signal the board's HTTPS origin")
+    settings = owner_signal_sender.private_settings(signal_private)
+    folder = _login_directory(config)
+    script = folder / "owner-signal-send"
+    destination = config.instance / "owner-signal.json"
+    old = json.loads(destination.read_text()) if _existing(destination) else {}
+    require(isinstance(old, dict) and (not old or old.get("instance_id") == profile.instance_id)
+            and set(old) <= {"instance_id", "origin", "script", "recipients"},
+            "the existing Signal configuration belongs to a different instance or is invalid")
+    result = dict(old, instance_id=profile.instance_id, origin=board_origin, script=str(script))
+    if "recipients" in result:
+        require(isinstance(result["recipients"], dict), "the existing Signal recipient map is invalid")
+        if DEFAULT_RECIPIENT in result["recipients"]:
+            entry = result["recipients"][DEFAULT_RECIPIENT]
+            require(isinstance(entry, dict) and type(entry.get("ask_text")) is bool,
+                    "the existing owner Signal recipient is invalid")
+            result["recipients"][DEFAULT_RECIPIENT] = {"script": str(script), "ask_text": entry["ask_text"]}
+    return [(folder / owner_signal_sender.PRIVATE_NAME, _json_bytes(settings), 0o600),
+            (script, Path(owner_signal_sender.__file__).read_bytes(), 0o700),
+            (destination, _json_bytes(result), 0o600)]
+
+
+def _seat_wrappers(config, server, profiles, folder):
+    files, names = [], set()
+    for path in profiles:
+        require(path.is_absolute(), "use absolute seat profile paths")
+        seat = load_profile(path)
+        require(_binding(seat) == _binding(server), "a seat profile binds another instance")
+        name = "aim-next-" + seat.actor_id
+        require(re.fullmatch(r"aim-next-[A-Za-z0-9][A-Za-z0-9_.-]*", name)
+                and name.casefold() not in names, "seat wrapper names must be distinct, safe actor names")
+        names.add(name.casefold())
+        command = shlex.join([config.python, "-I", str(config.live / "bin/aim-next"), "--profile", str(path)])
+        script = ("#!/bin/sh\n"
+                  "value=no\n"
+                  "for argument in \"$@\"; do\n"
+                  "  if [ \"$value\" = yes ]; then value=no; continue; fi\n"
+                  "  case \"$argument\" in\n"
+                  "    --json|--outbox=*) ;;\n"
+                  "    --outbox) value=yes ;;\n"
+                  "    -*) printf '%s\\n' 'This wrapper uses its installed seat binding.' >&2; exit 2 ;;\n"
+                  "    *) break ;;\n"
+                  "  esac\n"
+                  "done\n"
+                  f"exec {command} \"$@\"\n")
+        files.append((folder / name, script.encode(), 0o700))
+    return files
+
+
+def install(config_path, launch_agents, signal_private, signal_origin, seat_profiles, wrappers):
+    config = deploy.load_config(config_path)
+    server, runner = _bound_profiles(config)
+    require(all(path.is_absolute() for path in (config_path, launch_agents, signal_private, wrappers)),
+            "use absolute setup paths")
+    files = _signal_files(config, server, signal_private, signal_origin)
+    files.extend(_seat_wrappers(config, server, seat_profiles, wrappers))
+    label = "org.commonfabric.theseus." + hashlib.sha256(str(config.instance).encode()).hexdigest()[:20]
+    digest = _binding_digest(server, runner)
+    for kind in ("server", "runner"):
+        job = label + "." + kind
+        logfile = config.instance / "login" / (kind + ".log")
+        args = [config.python, "-I", str(config.live / "tools/lane_lock.py"), "run",
+                "--label", job, "--", config.python, "-I", str(config.live / "tools/setup_instance.py"),
+                "--config", str(config_path), "boot", kind, "--binding", digest]
+        files.append((launch_agents / (job + ".plist"), plistlib.dumps({
+            "Label": job, "ProgramArguments": args, "RunAtLoad": True, "KeepAlive": False,
+            "EnvironmentVariables": {"PATH": LOGIN_PATH}, "WorkingDirectory": str(config.live),
+            "StandardOutPath": str(logfile), "StandardErrorPath": str(logfile),
+        }), 0o600))
+    # Inspect every destination before publishing any of the plan.
+    for path, _, _ in files:
+        _existing(path)
+    for path, data, mode in files:
+        _write(path, data, mode)
+    return [str(path) for path, _, _ in files]
+
+
+def _runs(config, kind):
+    return sorted((path for path in config.instance.glob("run-" + kind + "-*")
+                   if path.name.rsplit("-", 1)[-1].isdigit()),
+                  key=lambda path: int(path.name.rsplit("-", 1)[-1]))
+
+
+def _recorded_process(config, kind, pids):
+    records = _runs(config, kind)
+    require(len(pids) == 1 and records, "an unrecorded or duplicate service is running")
+    pid = pids[0]
+    require(deploy.recorded(config, kind) == pid, "the service PID differs from the deploy record")
+    receipt = records[-1] / "pid.json"
+    if receipt.is_file():
+        recorded = json.loads(receipt.read_text()).get("identity")
+        require(not recorded or recorded == deploy.identity(pid), "the service start identity changed")
+    return pid
+
+
+def _await_ready(process, directory, predicate):
+    deadline = time.monotonic() + START_TIMEOUT
+    with (directory / "stdout.log").open(encoding="utf-8") as stream:
+        while time.monotonic() < deadline:
+            offset = stream.tell()
+            line = stream.readline()
+            if line.endswith("\n"):
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict) and predicate(event) and process.poll() is None:
+                    return
+            else:
+                stream.seek(offset)
+            require(process.poll() is None, "service exited before it became ready; inspect its run logs")
+            time.sleep(0.1)
+    raise deploy.Refused("service did not become ready; inspect its run logs")
+
+
+def _start(config, revision, kind, argv, ready, *, source=None):
+    records = _runs(config, kind)
+    number = int(records[-1].name.rsplit("-", 1)[-1]) + 1 if records else 1
+    directory = config.instance / ("run-%s-%02d" % (kind, number))
+    process = deploy.start(config, revision, argv, directory, {"reason": "macOS login"}, source=source)
+    try:
+        _await_ready(process, directory, ready)
+    except BaseException:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+        raise
+    return process.pid
+
+
+def _server(config, revision, profile):
+    argv = deploy.server_argv(config)
+    rows = deploy.processes()
+    pids = deploy.running_servers(config, rows) if _runs(config, "server") else deploy.find(rows, argv[1:])
+    if pids:
+        return _recorded_process(config, "server", pids)
+    return _start(config, revision, "server", argv, lambda event: event.get("status") == "ready"
+                  and event.get("instance_id") == profile.instance_id and event.get("actor") == profile.actor_id)
+
+
+def _runner(config, revision, profile):
+    source = runner_runtime.latest(config)
+    argv = deploy.supervisor_argv(config, source)
+    rows = deploy.processes()
+    supervisors = deploy.find(rows, argv[1:])
+    children = [pid for pid, parent, _ in rows if parent in supervisors]
+    bare = deploy.find(rows, ["/bin/aim-next-runner", *deploy.runner_argv(config, source)[3:]])
+    pids = supervisors + [pid for pid in bare if pid not in children]
+    store = profile.store()
+    if pids:
+        pid = _recorded_process(config, "runner", pids)
+        state = store.runner_status()
+        require(state.get("state") == "running" and state.get("lease_expired") is False
+                and (state.get("holder") or {}).get("runner_pid") in [pid, *children],
+                "the recorded runner does not hold the current lease")
+        return pid
+    deadline = time.monotonic() + 125
+    while True:
+        state = store.runner_status()
+        require(state.get("state") != "paused", "the runner is paused and needs an operator's recorded resume")
+        if state.get("state") != "running" or state.get("lease_expired"):
+            break
+        require(time.monotonic() < deadline, "the earlier runner lease did not expire")
+        time.sleep(0.25)
+    if source is None:
+        source = runner_runtime.prepare(config, revision)
+        argv = deploy.supervisor_argv(config, source)
+    return _start(config, revision, "runner", argv, lambda event: event.get("event") == "acquired", source=source)
+
+
+def boot(config_path, kind, expected_binding):
+    config = deploy.load_config(config_path)
+    server, runner = _bound_profiles(config)
+    require(_binding_digest(server, runner) == expected_binding, "the login job binds a different instance or authority")
+    folder = _login_directory(config)
+    fd = os.open(folder / "start.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
+    with os.fdopen(fd, "rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        git = ["git", "-C", str(config.live)]
+        status = deploy.run(git + ["status", "--porcelain", "--untracked-files=no"])
+        head = deploy.run(git + ["rev-parse", "HEAD"])
+        revision = head.stdout.strip()
+        require(status.returncode == 0 and not status.stdout and head.returncode == 0
+                and re.fullmatch(r"[a-f0-9]{40}", revision), "login needs a clean live checkout")
+        server_pid = _server(config, revision, server)
+        local = http.client.HTTPConnection("127.0.0.1", config.port, timeout=5)
+        try:
+            local.request("GET", "/")
+            require(local.getresponse().status == 200, "the local listener did not pass its startup probe")
+        finally:
+            local.close()
+        result = {"server_pid": server_pid, "revision": revision}
+        if kind == "runner":
+            result["runner_pid"] = _runner(config, revision, runner)
+            health = deploy.run([config.python, "-I", str(config.live / "bin/aim-next"), "--profile",
+                                 str(config.server_profile), "--json", "health"], timeout=20)
+            require(health.returncode == 0, "the bound Health read failed")
+            value = json.loads(health.stdout)
+            require(value.get("instance_id") == server.instance_id, "Health reported a different instance")
+            _write(folder / "health.json", _json_bytes(value), 0o600)
+            result["health"] = str(folder / "health.json")
+        return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", required=True, type=Path)
+    commands = parser.add_subparsers(dest="action", required=True)
+    setup = commands.add_parser("install")
+    setup.add_argument("--launch-agents", type=Path, default=Path.home() / "Library/LaunchAgents")
+    setup.add_argument("--signal-private", required=True, type=Path)
+    setup.add_argument("--signal-origin")
+    setup.add_argument("--seat", action="append", default=[], type=Path)
+    setup.add_argument("--wrappers", type=Path, default=Path.home() / ".local/bin")
+    start = commands.add_parser("boot")
+    start.add_argument("kind", choices=("server", "runner"))
+    start.add_argument("--binding", required=True)
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "install":
+            result = {"installed": install(args.config, args.launch_agents, args.signal_private,
+                                           args.signal_origin, args.seat, args.wrappers)}
+        else:
+            result = boot(args.config, args.kind, args.binding)
+    except (OSError, ValueError, ProfileError, StoreError, deploy.Refused, runner_runtime.Refused,
+            subprocess.TimeoutExpired, http.client.HTTPException) as error:
+        print("Instance login setup: %s" % error, file=sys.stderr)
+        return 2
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
