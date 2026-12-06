@@ -58,6 +58,28 @@ class AskChoiceViewsCase(fixtures.ReaderCase):
                                     expected={"thumb_revision": 1}))
         self.assertTrue(self.item("owner", thumb)["question"]["choice_rows"][0]["can_choose"])
 
+    def test_answer_only_cover_keeps_the_timestamp_of_the_final_linked_wait(self):
+        root = self.opening["id"]
+        self.participation("other-reader", True)
+        older = self.ask(parent=root)
+        recent = self.ask(parent=root, people=("other-reader",))
+        first = self.choose_reply(older)
+        delivered = next(item for item in self.store.view("agent-a", "deliveries", {})["items"]
+                         if item["message_id"] == first)
+        self.committed(self.command("delivery.ack", target={"delivery_id": delivered["id"]}, actor="agent-a"))
+        at_ms = self.item("owner", first)["sent_ms"] + 600_000
+        with patch("aim_next.stacks._now_ms", return_value=at_ms), patch("aim_next.conversation._now_ms", return_value=at_ms):
+            final = self.committed(self.choose(recent, actor="other-reader"))["choice"]["reply_id"]
+
+        dossier = self.cover(root)
+        root_acts = self.item("owner", root)["acts"]
+        reply_position = self.item("owner", final)["stack_position"]
+        for projection in (dossier, root_acts, reply_position):
+            self.assertIsNone(projection["cover"])
+            self.assertEqual(projection["answered_choices_at_ms"], at_ms)
+            self.assertEqual([row["answer"]["reply_id"] for row in projection["answered_choices"]],
+                             [final, first])
+
     def test_held_and_retracted_choice_cannot_be_read_by_agent(self):
         ask = self.ask()
         reply = self.choose_reply(ask)

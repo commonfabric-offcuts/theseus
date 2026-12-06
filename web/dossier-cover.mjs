@@ -1,4 +1,4 @@
-import { currentQuestionCover } from './question-state.mjs';
+import { coverWithChoices, currentQuestionCover } from './question-state.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
 import { coverExampleControl } from './cover-example.mjs';
 import { drawCoverAsk } from './cover-ask.mjs';
@@ -159,9 +159,7 @@ function coverHeader(doc, cover, view, context) {
 
 // The cover a message carries, or null: only a dossier's first message carries one.
 export function coverOf(item) {
-  const { cover, answered_choices } = item?.acts ?? {};
-  const available = answered_choices?.length ? { ...(cover ?? { waiting: [] }), answered_choices } : cover;
-  return currentQuestionCover(available ?? null, item?.topic_id);
+  return currentQuestionCover(coverWithChoices(item?.acts), item?.topic_id);
 }
 
 // Who a cover's line names, as the reader reads it: "you" for the reader.

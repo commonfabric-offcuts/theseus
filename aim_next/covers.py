@@ -414,7 +414,7 @@ class Covers:
         root = StackRoots(db, actor).root(message["id"])
         acts = current_acts(db, actor, [root]).get(root, EMPTY)
         return {"instance_id": self.instance_id, "message_id": message["id"], "topic_id": message["topic_id"], "root_id": root,
-                **({"answered_choices": acts["answered_choices"]} if "answered_choices" in acts else {}),
+                **{field: acts[field] for field in ("answered_choices", "answered_choices_at_ms") if field in acts},
                 **({"nature": acts["cover_nature"]} if "cover_nature" in acts else {}),
                 "cover": acts["cover"], "cover_revision": acts["cover_revision"], "owner": self._cover_owner(db, message["topic_id"]),
                 "refresh": acts.get("cover_refresh"), "refresh_revision": acts.get("cover_refresh_revision", 0)}

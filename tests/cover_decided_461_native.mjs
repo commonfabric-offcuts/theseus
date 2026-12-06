@@ -56,13 +56,13 @@ try {
       sender: agent, message_id: root, args: { stands, nature: 'Build',
         sections: { when: '| Step | State |\n| --- | --- |\n| Build | done |\n| Review | now |\n| Land | next |' } },
     });
-    const ask = async (key, text, choice) => {
-      const cover = await view('dossier_cover', { message_id: root });
+    const ask = async (key, text, choice, askRoot = root, askTopic = topic) => {
+      const cover = await view('dossier_cover', { message_id: askRoot });
       return (await commit({
-        method: 'agent_message', operation_id: topic + '-ask-' + key, sender: agent, topic_id: topic,
-        whole_topic: true, body: text, post_args: { reply_to: root, intent: 'ask', addressees: [actor],
+        method: 'agent_message', operation_id: askTopic + '-ask-' + key, sender: agent, topic_id: askTopic,
+        whole_topic: true, body: text, post_args: { reply_to: askRoot, intent: 'ask', addressees: [actor],
           reply_without_quote: 'The choice concerns the whole build path.',
-          ask_wait: { root_id: root, cover_revision: cover.cover_revision, questions: [{
+          ask_wait: { root_id: askRoot, cover_revision: cover.cover_revision, questions: [{
             actor_id: actor, text, options: ['Leave it as is', choice], default: 'Leave it as is', reason: null,
           }] } },
       })).message_id;
@@ -84,11 +84,11 @@ try {
     const summary = decided.locator('summary');
     const rows = decided.locator('.cover-decision-row');
     const chosen = text => cover.locator('.cover-wait .ask-choice-chip[data-result=chosen]').filter({ hasText: text });
-    const pick = async (askId, text) => {
-      const button = cover.getByRole('button', { name: text, exact: true });
+    const pick = async (askId, text, choiceCover = cover, choiceRoot = root) => {
+      const button = choiceCover.getByRole('button', { name: text, exact: true });
       await (width === 390 ? button.tap() : button.click());
-      await chosen(text).waitFor();
-      const answered = await view('dossier_cover', { message_id: root });
+      await choiceCover.locator('.cover-wait .ask-choice-chip[data-result=chosen]').filter({ hasText: text }).waitFor();
+      const answered = await view('dossier_cover', { message_id: choiceRoot });
       const selected = answered.answered_choices.find(item => item.ask_id === askId);
       await commit({ method: 'agent_read_and_ack', sender: agent, message_id: selected.answer.reply_id,
         operation_id: topic + '-ack-' + askId });
@@ -224,9 +224,45 @@ try {
         assert.ok(Array.isArray(canonical.quotes), JSON.stringify(canonical));
         assert.equal(canonical.quotes[0].source.part, `decision.${answer.reply_id}`);
         assert.equal(canonical.quotes[0].end, Array.from(excerpt).length);
+
       }
+      await page.setViewportSize({ width, height: 940 });
+      const answerOnlyStart = base + 1_000_000;
+      await writeFile(clockFile, String(answerOnlyStart));
+      const answerOnlyTopic = topic + '-answers';
+      await control({ method: 'navigation_topics', topics: [{ id: answerOnlyTopic, title: 'Choice-only cover' }] });
+      const { message_id: answerOnlyRoot } = await commit({
+        method: 'agent_message', operation_id: topic + '-answer-only-root', sender: agent, topic_id: answerOnlyTopic,
+        join: true, source: 'topic', addressees: [actor], intent: 'tell', body: 'A cover with choices only.',
+        divergence_reason: 'Open a fixture for a cover with linked waits only.',
+      });
+      const answerOnly = page.locator(`#messages .reply-stack[data-stack="${answerOnlyRoot}"] > .dossier-cover`);
+      const visitAnswerOnly = async () => {
+        await page.goto(origin + '/?topic=' + answerOnlyTopic);
+        await page.locator('body[data-ready=true]').waitFor();
+        await answerOnly.waitFor();
+      };
+      const firstId = await ask('answer-only-first', 'Where do the notes go?', 'In the Notebook', answerOnlyRoot, answerOnlyTopic);
+      await visitAnswerOnly();
+      await pick(firstId, 'In the Notebook', answerOnly, answerOnlyRoot);
+      const finalId = await ask('answer-only-final', 'When do we check again?', 'After the build', answerOnlyRoot, answerOnlyTopic);
+      await visitAnswerOnly();
+      assert.equal(await answerOnly.locator('.cover-decided').count(), 0);
+      const answerOnlyEnd = answerOnlyStart + 600_000;
+      await writeFile(clockFile, String(answerOnlyEnd));
+      await page.clock.setFixedTime(new Date(answerOnlyEnd));
+      await pick(finalId, 'After the build', answerOnly, answerOnlyRoot);
+      await visitAnswerOnly();
+      const folded = answerOnly.locator('.cover-decided summary');
+      await folded.waitFor();
+      assert.equal(await folded.locator('.cover-decision-count').textContent(), '1');
+      assert.equal(await folded.locator('.cover-decision-clip').textContent(), 'In the Notebook');
+      const inline = answerOnly.locator('.cover-wait .ask-choice-chip[data-result=chosen]');
+      assert.equal(await inline.count(), 1);
+      assert.match(await inline.textContent(), /After the build/);
+      await answerOnly.screenshot({ path: join(out, `${width}-answer-only.png`), animations: 'disabled' });
       report.push({ width, foldedDefault: true, savedOpen: true, recentInline: true, newestFirst: true,
-        decisionLines: width === 390 ? 2 : 1, sentQuote: width === 1280 });
+        decisionLines: width === 390 ? 2 : 1, answerOnly: true, sentQuote: width === 1280 });
     } finally {
       await context.close();
     }

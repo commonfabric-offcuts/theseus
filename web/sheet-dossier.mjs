@@ -407,6 +407,7 @@ export class SheetDossier {
       }
       const signature = JSON.stringify([item.author_id, item.writer_id, item.sent_ms, item.body, item.revision, item.preview, item.reply_basis, item.struck,
         item.withheld, item.removal, item.attachments?.length, item.acts?.cover, item.acts?.answered_choices,
+        item.acts?.answered_choices_at_ms,
         item.intent, item.withdrawal, item.question, item.go_ahead,
         item.reactions?.answers, item.reactions?.answer_revision]);
       const awaitingReply = item.awaiting_reply === true && !item.withheld;
