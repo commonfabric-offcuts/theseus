@@ -178,7 +178,7 @@ try {
   await pipeline('release_group_merge_gate', workspace,
     { action: 'admit', message_id: offered.selected_offer.message_id }, agent);
   await display(390, 'light', 'merge-admitted', async (_page, block) => {
-    assert.ok(await block.getByText(/Cleared to merge/).isVisible());
+    assert.ok(await block.getByText(/Cleared to merge\. It goes live once the landing check passes\./).isVisible());
     assert.equal(await block.getByRole('button').count(), 0);
     assert.ok(await block.getByRole('link', { name: 'Open the landing offer' }).isVisible());
   });

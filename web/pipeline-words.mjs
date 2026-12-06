@@ -336,7 +336,7 @@ export function releaseChoiceWords(choice, reader) {
   const who = choice.by === reader ? 'You' : sentenceName(choice.by);
   const status = {
     ready: 'Ready for landing.',
-    merge_admitted: 'Cleared to merge. The landing worker is confirming the result.',
+    merge_admitted: 'Cleared to merge. It goes live once the landing check passes.',
     predecessor_changed: 'Dev advanced. Recheck against the live release.',
     source_changed: 'A source approval or its evidence changed.',
     group_changed: 'The checked group changed.',
