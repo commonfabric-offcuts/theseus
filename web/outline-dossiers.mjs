@@ -302,14 +302,11 @@ export class OutlineDossiers {
       state.parent?.getClientRects?.().length !== 0 &&
       this.outline.doc?.visibilityState !== 'hidden' && handles.topicReadAllowed?.() !== false;
     state.box.setAttribute('aria-busy','true');
-    const name = this.pageStars ? 'memory_stars' : 'stars';
-    // A load can wait in the outline batcher or the shared rail queue before
-    // Api sees it. Keep it pending from here. Api still counts the fetches.
-    const starFinished = handles.api?.openingTiming?.starRequest?.(name);
     // Defer the read to a microtask so busy is set before sync can run again.
     const reading = state.busy = Promise.resolve().then(async () => {
       let accepted = false;
       try {
+        const name = this.pageStars ? 'memory_stars' : 'stars';
         const readPage = async cursor => {
           if (!current()) return null;
           const batch = !more && cursor === null && !scoped && !state.error &&
@@ -395,7 +392,8 @@ export class OutlineDossiers {
       }
       return accepted;
     });
-    if (starFinished) void reading.then(starFinished, starFinished);
+    // A load can wait in the batcher or rail queue before Api sees it.
+    handles.api?.openingTiming?.trackStarWork(reading);
     return state.busy;
   }
   paint(state) {

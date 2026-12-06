@@ -311,7 +311,16 @@ export class TopicOpeningTiming {
   }
 
   starRequest(view) {
-    if (this.starsDone || !openingStarViews.has(view)) return;
+    if (openingStarViews.has(view)) return this.beginStarWork();
+  }
+
+  trackStarWork(work) {
+    const finished = this.beginStarWork();
+    if (finished) void work.then(finished, finished);
+  }
+
+  beginStarWork() {
+    if (this.starsDone) return;
     this.pendingStars++;
     this.starActivity?.();
     return () => {

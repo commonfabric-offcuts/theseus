@@ -6096,7 +6096,12 @@ async function initialize() {
   const pipeline = pipelineSection(topic.workspace_id, false, paintReaderMark); pipelineRow = pipeline.row;
   outcomeScope = new OutcomeScope({ workspaceId: topic.workspace_id, kind: 'topic', rail: document.querySelector('.rail'), home: $('outcomes-home'),
     attention, open: openDestination, sections: [pipeline,
-      { name: 'topics', node: $('topic-navigation'), load: () => topicRail.load() }] });
+      { name: 'topics', node: $('topic-navigation'), load: () => {
+        const topics = topicRail.load();
+        // The outline delegates its current outcome's topic list to this owner.
+        if (shell.outline) openTiming?.trackStarWork(topics);
+        return topics;
+      } }] });
   placeBrand(document.querySelector('.rail'));
   // The open topic's marks are the person's own, read by the person's scope
   // and paged; the open Reader's button follows them. The New line follows

@@ -515,9 +515,10 @@ the four wait medians. The release targets apply to cold opens and switches.
 The slowest wait is shown against the writing-ready budget. Newer reports
 separately count requests for `stars`, `memory_stars` and `outline_star_pages`,
 including background requests. The recorder finishes the count after 350 ms of
-quiet once deferred stars start. A load waiting in the outline batcher or rail
-queue counts as pending. If the work does not settle within 1,500 ms of writing
-ready, the count is unavailable. Waiting for the count does not delay writing ready.
+quiet once deferred stars start. The first outline topic lists and star loads
+waiting in the batcher or rail queue count as pending. If the work does not
+settle within 1,500 ms of writing ready, the count is unavailable. Waiting for
+the count does not delay writing ready.
 Medians use available readings. An open without a first card contributes neither
 card nor ready time. Missing waits and old reports without the separate star
 count are unavailable. The row names the biggest proportional miss and shows how many
