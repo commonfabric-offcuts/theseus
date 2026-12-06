@@ -660,6 +660,46 @@ class PipelineForecastCase(PipelineCase):
         self.assertEqual([row['number'] for row in chart['day']['held_now']], [held])
         self.assertEqual(chart['chart_asks'], [{'number': held, 'actor_id': 'owner', 'message_id': ask}])
 
+    def test_saved_chart_keeps_the_open_ask_link_only_on_items_still_in_the_piece(self):
+        self.stages({'stage_id': 'build', 'name': 'Build'})
+        dropped = self.add('Check the phone', section='now', size='small')
+        remaining = self.add('Check the tablet', section='now', size='small')
+        self.build_topic('held-piece')
+        piece = self.committed(self.command('pipeline.piece_start',
+                               {'numbers': [dropped, remaining], 'topic_id': 'held-piece', 'stage_id': 'build'},
+                               {'workspace_id': 'w1'}))['piece_id']
+        ask = self.post('Are both screens ready?', intent='ask', addressees=['owner'],
+                        blocks={'kind': 'piece', 'ref': piece},
+                        ask_wait={'root_id': None, 'cover_revision': 0, 'questions': [
+                            {'actor_id': 'owner', 'text': 'Are both screens ready?', 'options': ['Ready', 'Later'],
+                             'default': 'Later', 'reason': None}]})
+        root = self.build_topic('day-chart')['id']
+        profile = Path(self.temp.name) / 'chart-ask.profile.json'
+        write_profile(profile, str(self.path.resolve()), 'test-instance', 'agent-a', binding=self.binding)
+        out, err = io.StringIO(), io.StringIO()
+        code = cli.main(['--profile', str(profile), 'cover', root, '--release-chart', 'w1',
+                         '--release-chart-on-change'], stdout=out, stderr=err)
+        self.assertEqual(code, 0, out.getvalue() + err.getvalue())
+
+        dropped_ref = {'number': dropped, 'topic_id': 't1', 'message_id': ask}
+        remaining_ref = dict(dropped_ref, number=remaining)
+        saved = self.store.view('owner', 'dossier_cover', {'message_id': root})
+        self.assertCountEqual(saved['cover']['chart_asks'], [dropped_ref, remaining_ref])
+        payload = json.loads(next(line for line in saved['cover']['stands'].splitlines() if line.startswith('{')))
+        self.assertEqual({row['number']: row['waiting_for'] for row in payload['day']['held_now']},
+                         {dropped: ['owner'], remaining: ['owner']})
+
+        self.committed(self.move(dropped, section='dropped', underway_confirmed=True))
+        self.assertEqual(self.item(remaining)['piece']['id'], piece)
+        attention = self.store.view('owner', 'attention', {})
+        self.assertEqual(attention['waiting_on_me'], 1)
+        self.assertEqual(attention['latest_waiting'][0]['ask']['message_id'], ask)
+
+        after = self.store.view('owner', 'dossier_cover', {'message_id': root})
+        self.assertEqual(after['cover_revision'], saved['cover_revision'])
+        self.assertEqual(after['cover']['stands'], saved['cover']['stands'])
+        self.assertEqual(after['cover']['chart_asks'], [remaining_ref])
+
     def test_chart_takes_hands_on_and_person_holds_from_the_pipeline(self):
         hands_on = self.add('Check a phone', size='small', hands_on=True)
         build = self.add('Make a code change', size='small')

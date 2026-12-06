@@ -257,8 +257,10 @@ class Covers:
         if not seen:
             raise Refusal("DONE_BY_OWNER", DONE_REFUSED)
 
-    def _chart_ask_ref(self, db, actor, ref):
+    def _chart_ask_ref(self, db, actor, ref, release_by_workspace):
         """Check the chart writer's source, the open wait and its item association."""
+        from .pipeline import chart_ask_matches_item
+
         try:
             source = self._message_access(db, actor, ref["message_id"])
         except Refusal:
@@ -270,23 +272,8 @@ class Covers:
                          (source["id"],)).fetchone()
         workspace = ask["workspace_id"]
         topic = {"id": ask["topic_id"], "kind": ask["topic_kind"], "workspace_id": workspace}
-        if not ask_waits(db, topic, ask, ref["actor_id"]):
-            return False
-        if db.execute("SELECT 1 FROM message_subjects WHERE message_id=? AND kind='item' AND ref=?",
-                      (ask["id"], str(ref["number"]))).fetchone():
-            return True
-        block = db.execute("SELECT kind,ref FROM message_blocks WHERE message_id=?", (ask["id"],)).fetchone()
-        if block is None:
-            return False
-        piece_id = block["ref"]
-        if block["kind"] == "release":
-            release = self._the_release(db, workspace)
-            if release is None or str(release["release_number"]) != block["ref"]:
-                return False
-            piece_id = release["id"]
-        return self._open_entry(db, piece_id) is not None and db.execute(
-            "SELECT 1 FROM pipeline_piece_members WHERE piece_id=? AND number=? AND left_ms IS NULL",
-            (piece_id, ref["number"])).fetchone() is not None
+        return (ask_waits(db, topic, ask, ref["actor_id"])
+                and chart_ask_matches_item(db, workspace, ask["id"], ref["number"], release_by_workspace))
 
     def _record_cover(self, db, actor, message, before, value, revision, note=None, *, tell=True):
         entry = {"changed_fields": changed_cover_fields(before, value)}
@@ -370,7 +357,9 @@ class Covers:
         section_patch = fields.pop("sections", None)
         nature = fields.pop("nature", None)
         if "chart_asks" in fields:
-            fields["chart_asks"] = [ref for ref in fields["chart_asks"] if self._chart_ask_ref(db, actor, ref)]
+            release_by_workspace = {}
+            fields["chart_asks"] = [ref for ref in fields["chart_asks"]
+                                    if self._chart_ask_ref(db, actor, ref, release_by_workspace)]
         value = dict(before, **fields)
         if "stands" in fields and not fields.get("chart_asks"):
             value.pop("chart_asks", None)

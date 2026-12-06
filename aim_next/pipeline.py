@@ -235,6 +235,47 @@ def _loads(text, default):
     return json.loads(text) if text else default
 
 
+def next_release(db):
+    """The number the next release ships as: one past the last a release record names (1 before any). A number is spent
+    only when a deploy records it, so a release piece that ended or was emptied never held one."""
+    return db.execute("SELECT coalesce(max(number),0)+1 FROM releases").fetchone()[0]
+
+
+def open_release(db, workspace_id):
+    """THE RELEASE (3.4): the outcome's open release piece, with its open entry, and as its release_number the number it
+    ships as (next_release); None without one. A release piece is open until the event that ends it closes its entry
+    (every item gone from it, or its own record written: the derived state, which _settle writes), so nothing here reads records or
+    settings: combine makes one only while there is none, and configure keeps the pipeline on and shipping in releases
+    while there is one. Every reader and writer of "the release" asks here."""
+    row = db.execute("SELECT p.*,e.stage_id,e.round,e.progress,e.entered_ms FROM pipeline_stage_entries e INDEXED BY open_entries "
+                     "JOIN pipeline_pieces p ON p.id=e.piece_id WHERE e.workspace_id=? AND e.left_ms IS NULL AND p.kind='release' "
+                     "ORDER BY p.rowid LIMIT 1", (workspace_id,)).fetchone()
+    return dict(row, release_number=next_release(db)) if row else None
+
+
+def chart_ask_matches_item(db, workspace_id, message_id, number, release_by_workspace):
+    """A chart Ask names the item directly or holds its current open piece."""
+    if db.execute("SELECT 1 FROM message_subjects WHERE message_id=? AND kind='item' AND ref=?",
+                  (message_id, str(number))).fetchone():
+        return True
+    block = db.execute("SELECT kind,ref FROM message_blocks WHERE message_id=?", (message_id,)).fetchone()
+    if block is None:
+        return False
+    piece_id = block["ref"]
+    if block["kind"] == "release":
+        if workspace_id not in release_by_workspace:
+            release_by_workspace[workspace_id] = open_release(db, workspace_id)
+        release = release_by_workspace[workspace_id]
+        if release is None or str(release["release_number"]) != block["ref"]:
+            return False
+        piece_id = release["id"]
+    return db.execute(
+        "SELECT 1 FROM pipeline_piece_members m JOIN pipeline_stage_entries e INDEXED BY open_entries "
+        "ON e.workspace_id=m.workspace_id AND e.piece_id=m.piece_id "
+        "WHERE m.piece_id=? AND m.number=? AND m.left_ms IS NULL AND e.left_ms IS NULL",
+        (piece_id, number)).fetchone() is not None
+
+
 class Pipeline(PieceFreezes, PieceLandingPaths):
     """Store mixin: pipeline commands (4.1), the `pipeline`, `pipeline_item` and `pipeline_row` views (5.1)."""
 
@@ -368,21 +409,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             skipped.append({"number": item["number"], "unfinished_needs": unfinished})
         return None, skipped
 
-    def _next_release(self, db):
-        """The number the next release ships as: one past the last a release record names (1 before any). A number is spent
-        only when a deploy records it, so a release piece that ended or was emptied never held one."""
-        return db.execute("SELECT coalesce(max(number),0)+1 FROM releases").fetchone()[0]
-
-    def _the_release(self, db, workspace_id):
-        """THE RELEASE (3.4): the outcome's open release piece, with its open entry, and as its release_number the number it
-        ships as (_next_release); None without one. A release piece is open until the event that ends it closes its entry
-        (every item gone from it, or its own record written: the derived state, which _settle writes), so nothing here reads records or
-        settings: combine makes one only while there is none, and configure keeps the pipeline on and shipping in releases
-        while there is one. Every reader and writer of "the release" asks here."""
-        row = db.execute("SELECT p.*,e.stage_id,e.round,e.progress,e.entered_ms FROM pipeline_stage_entries e INDEXED BY open_entries "
-                         "JOIN pipeline_pieces p ON p.id=e.piece_id WHERE e.workspace_id=? AND e.left_ms IS NULL AND p.kind='release' "
-                         "ORDER BY p.rowid LIMIT 1", (workspace_id,)).fetchone()
-        return dict(row, release_number=self._next_release(db)) if row else None
+    _next_release = staticmethod(next_release)
+    _the_release = staticmethod(open_release)
 
     def _fact(self, db, workspace_id, kind, ms, by, payload):
         """Appends one fact to the outcome's log (pipeline_facts): what derive() reads, in the order it happened."""

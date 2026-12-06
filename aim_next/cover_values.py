@@ -294,11 +294,12 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
             wait["answer_revision"] = answer[0] if answer else 0
     cover = {"stands": value["stands"], "waiting": waiting,
              "payload": dict(payload) if payload is not None else None, "by": by, "at_ms": at_ms, "owner": owner}
-    chart_asks = []
+    chart_asks, release_by_workspace = [], {}
     for ref in () if archived else value.get("chart_asks", ()):
         if ref["actor_id"] != actor:
             continue
         from .blocking import ASK_COLUMNS, ask_waits
+        from .pipeline import chart_ask_matches_item
         source = db.execute(
             "SELECT " + ASK_COLUMNS + ",t.kind AS topic_kind,t.workspace_id "
             "FROM messages m JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
@@ -306,7 +307,8 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
             {"id": ref["message_id"], "actor": actor}).fetchone()
         if source:
             topic = {"id": source["topic_id"], "kind": source["topic_kind"], "workspace_id": source["workspace_id"]}
-            if ask_waits(db, topic, source, actor):
+            if (ask_waits(db, topic, source, actor)
+                    and chart_ask_matches_item(db, source["workspace_id"], source["id"], ref["number"], release_by_workspace)):
                 chart_asks.append({"number": ref["number"], "topic_id": source["topic_id"], "message_id": ref["message_id"]})
     if chart_asks:
         cover["chart_asks"] = chart_asks
