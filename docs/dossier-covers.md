@@ -54,6 +54,8 @@ loads revisions strictly before it and `limit` sets the page size up to
 40. Readers can choose to load the earlier revisions via `next_cursor`.
 Only readers of the dossier can read its revisions. The Record shows them
 under a single folded **Cover changes** heading at the top of the Record.
+The folded heading gives the loaded count, time range and writers. A plus
+after the count means earlier changes are available.
 Opening the heading shows the dated changes grouped by writer. The reader’s
 choice stays with the dossier for the visit. The heading uses the revision
 list already fetched by the Record. Earlier pages and individual change

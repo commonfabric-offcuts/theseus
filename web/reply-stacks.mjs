@@ -29,7 +29,7 @@ import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, rehe
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { paintRemoval } from './message-removal.mjs';
-import { shownTime, timeNode } from './times.mjs';
+import { paintTimeRange, shownTime, timeNode } from './times.mjs';
 import { coordinationStack } from './coordination-stacks.mjs';
 import { carriesNode, carriesOf } from './marks.mjs';
 import { coverKey, coverSheet, paintCoverPills } from './dossier-cover.mjs';
@@ -1293,16 +1293,33 @@ function coverRevisionLine(section, stack, item, { doc, state }) {
   });
 }
 
-function coverChangesDisclosure(section, stack, panel, { doc, state }) {
+function coverChangesDisclosure(section, stack, panel, history, writers, { doc, state }) {
   const button = line(section, 'cover-changes', () => {
     const node = element(doc, 'button', 'stack-earlier stack-cover-changes');
     node.type = 'button';
-    node.textContent = 'Cover changes';
+    node.setAttribute('aria-label', 'Cover changes');
     node.setAttribute('aria-controls', panel.id);
+    const mark = element(doc, 'span', 'stack-cover-revision-mark', '◆');
+    mark.setAttribute('aria-hidden', 'true');
+    const label = element(doc, 'span', 'stack-cover-changes-label');
+    label.append(mark, element(doc, 'span', null, 'Cover changes'));
+    const summary = element(doc, 'span', 'stack-cover-changes-summary');
+    summary.append(element(doc, 'span', 'stack-cover-changes-count'), doc.createElement('time'),
+      element(doc, 'span', 'stack-cover-changes-writers'));
+    node.append(label, summary);
     return node;
   });
+  const summary = button.lastElementChild, [count, range, names] = summary.children;
+  const earlier = history.cursor !== null;
+  detailText(count, `${history.items.length}${earlier ? '+' : ''}`);
+  paintTimeRange(range, history.items[0].at_ms, history.items.at(-1).at_ms);
+  const authors = writers.join(', ');
+  detailText(names, authors);
+  button.setAttribute('aria-description',
+    `${history.items.length}${earlier ? ' or more' : ''} cover changes, ${range.title}, ${authors}`);
   const show = open => {
     button.setAttribute('aria-expanded', String(open));
+    summary.hidden = open;
     panel.hidden = !open;
   };
   show(state.coverChangesOpen.has(stack.id));
@@ -1317,18 +1334,20 @@ function coverChangesDisclosure(section, stack, panel, { doc, state }) {
 }
 
 function coverRevisionGroups(section, stack, revisions, context) {
-  const { doc, nameOf } = context, groups = new Map(), rows = [];
+  const { doc, nameOf } = context, groups = new Map(), rows = [], writers = [];
   for (const item of revisions) {
     if (!groups.has(item.by)) groups.set(item.by, []);
     groups.get(item.by).push(item);
   }
   for (const [writer, items] of groups) {
     const name = line(section, `cover-writer:${writer}`, () => element(doc, 'h3', 'stack-cover-writer'));
-    detailText(name, nameOf(writer));
+    const author = nameOf(writer);
+    detailText(name, author);
+    writers.push(author);
     rows.push(name);
     for (const item of items) rows.push(coverRevisionLine(section, stack, item, context));
   }
-  return rows;
+  return { rows, writers };
 }
 
 function paintStack(section, stack, byId, context) {
@@ -1489,7 +1508,7 @@ function paintStack(section, stack, byId, context) {
   const history = p.coverHistory, previousHistoryControl = p.lines.get('earlier-cover-revisions');
   const hasHistoryControl = history && (history.failed || history.cursor !== null || history.loading && previousHistoryControl);
   const historyFocus = previousHistoryControl && previousHistoryControl === doc.activeElement && !hasHistoryControl;
-  const coverRows = coverRevisionGroups(section, stack, history?.items ?? [], context);
+  const { rows: coverRows, writers } = coverRevisionGroups(section, stack, history?.items ?? [], context);
   if (hasHistoryControl) {
     const more = line(section, 'earlier-cover-revisions', () => {
       const button = element(doc, 'button', 'stack-earlier stack-cover-history-control');
@@ -1517,7 +1536,7 @@ function paintStack(section, stack, byId, context) {
   }
   if (recordToggle && p.coverChanges) recordToggle.setAttribute('aria-controls', `${p.replies.id} ${p.coverChanges.id}`);
   const coverDisclosure = history?.items.length
-    ? coverChangesDisclosure(section, stack, p.coverChanges, context) : null;
+    ? coverChangesDisclosure(section, stack, p.coverChanges, history, writers, context) : null;
   if (p.coverChanges && !coverDisclosure) p.coverChanges.hidden = false;
   if (earlierReplies && (drawnOpen || single || record)) {
     const button = line(section, 'earlier-replies', () => {

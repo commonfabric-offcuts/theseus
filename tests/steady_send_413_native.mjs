@@ -118,9 +118,9 @@ async function seedCoverRevisions(topic) {
 
 async function seedCoverRevisionReplyPage(topic) {
   const { root } = await seedRecordRetention(topic);
-  const write = (note, sender = facts.agent) => committed({ method: 'stack_act', kind: 'stack.cover', sender,
-    message_id: root, operation_id: topic + '-' + note, args: { nature: 'Tracking', note } });
-  const first = await write('Marked the crossing.');
+  const write = (note, sender = facts.agent, extra = {}) => committed({ method: 'stack_act', kind: 'stack.cover', sender,
+    message_id: root, operation_id: topic + '-' + note, args: { nature: 'Tracking', note, ...extra } });
+  const first = await write('Marked the crossing.', facts.agent, { stands: 'The routes and trail markers are ready to review.' });
   const boundary = await message(topic, 'older-boundary', { sender: trailLead, join: true, read: true, reply_to: root,
     reply_without_quote: 'Fixture reply.', body: 'Use the crossing past the old mill.' });
   const second = await write('Added the return route.', trailLead);
@@ -489,6 +489,7 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     assert.equal(await changes.getAttribute('aria-expanded'), 'true', 'closing and reopening the Record preserves the choice');
     await press(changes);
     assert.equal(await changes.getAttribute('aria-expanded'), 'false');
+    assert.equal(await changes.locator('.stack-cover-changes-count').textContent(), '2+');
     assert.equal(Number(await revisionLines.last().getAttribute('data-cover-revision')), latestGrouped.cover_revision);
     assert.equal(await revisionLines.filter({ visible: true }).count(), 0);
     assert.equal(historyReads().length, 2);
@@ -533,6 +534,7 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     assert.equal(historyReads().length, 4);
     assert.equal(historyReads().at(-1).args.cursor, revised.cover_revision);
     assert.equal(await revisionLines.count(), 5);
+    assert.equal(await changes.locator('.stack-cover-changes-count').textContent(), '5');
     if (width !== 390) assert.equal(await changes.evaluate(node => document.activeElement === node), true);
     if (previewDir) {
       const engine = page.context().browser().browserType().name();
@@ -581,11 +583,21 @@ async function recordCoverRevisionReplyPageCase(page, topic, { root, first, boun
   assert.equal(await changes.getAttribute('aria-expanded'), 'false');
   assert.equal(await panel.isVisible(), false);
   assert.equal(await changes.evaluate(node => node.previousElementSibling.classList.contains('stack-record-toggle')), true);
+  assert.equal(await changes.locator('.stack-cover-changes-count').textContent(), '5');
+  assert.ok(await changes.locator('time').getAttribute('datetime'));
+  assert.equal(await changes.locator('.stack-cover-changes-writers').textContent(),
+    (await panel.locator('.stack-cover-writer').allTextContents()).join(', '));
   assert.equal(await card(page, boundary.message_id).count(), 0);
   assert.equal(reads('topic_messages').filter(read => read.args.dossier_id === root).length, 0);
   assert.equal(reads('dossier_cover_revisions').length, 1);
 
   await press(changes);
+  if (width === 390) {
+    assert.deepEqual(await changes.evaluate(node => {
+      const style = getComputedStyle(node);
+      return [style.backgroundColor, style.webkitTapHighlightColor];
+    }), ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
+  }
   if (width !== 390) {
     assert.equal(await changes.evaluate(node => document.activeElement === node), true);
     await changes.evaluate(node => { node.style.outline = 'none'; });
@@ -622,9 +634,13 @@ async function recordCoverRevisionReplyPageCase(page, topic, { root, first, boun
   if (previewDir) {
     for (const theme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme: theme });
-      await changes.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 225));
+      await section.locator(':scope > .dossier-cover').evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 115));
       await frames(page);
       await page.screenshot({ path: join(previewDir, `cover-changes-${width}-${theme}.png`), animations: 'disabled' });
+      await press(changes);
+      await frames(page);
+      await page.screenshot({ path: join(previewDir, `cover-changes-folded-${width}-${theme}.png`), animations: 'disabled' });
+      await press(changes);
     }
   }
 }
