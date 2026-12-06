@@ -48,7 +48,7 @@ class ReleasedWork(unittest.TestCase):
     def git(self, *args, repository=None):
         return subprocess.check_output(['git', '-C', str(repository or self.live), *args], text=True)
 
-    def item(self, item, release, *, dirty=False, tree_name=None):
+    def item(self, item, release, *, dirty=False, tree_name=None, legacy=False):
         folder = self.work / ('%d-land' % item)
         (folder / 'attempts' / 'first').mkdir(parents=True)
         (folder / 'attempts' / 'first' / 'node.out').touch()
@@ -62,9 +62,8 @@ class ReleasedWork(unittest.TestCase):
         self.git('worktree', 'add', '--quiet', '--detach', str(tree), self.head)
         if dirty:
             (tree / 'unfinished.txt').touch()
-        spec = {'release': release, 'items': [item], 'cleanup': {
-            'worktrees': [{'path': tree.name, 'head': self.head}], 'evidence': [evidence.name],
-        }}
+        copy = {'path': tree.name, 'head': self.head} if legacy else cleanup.describe_copy(self.settings, tree.name)
+        spec = {'release': release, 'items': [item], 'cleanup': {'worktrees': [copy], 'evidence': [evidence.name]}}
         (folder / 'SPEC.json').write_text(json.dumps(spec))
         return folder, tree, evidence
 
@@ -273,6 +272,34 @@ class ReleasedWork(unittest.TestCase):
         retired = json.loads((old / 'RETIRED-WORK.json').read_text())
         self.assertEqual(retired['worktrees'], [tree.name])
 
+    def test_landing_retains_a_locked_copy_reused_at_the_same_commit(self):
+        folder, tree, _ = self.item(34, 14)
+        self.git('worktree', 'lock', str(tree))
+        first = self.clean()
+        self.assertIn(str(tree), first['retained'])
+        self.assertTrue(any('locked' in row['reason'] for row in first['retained_by_seat']))
+
+        self.git('worktree', 'unlock', str(tree))
+        self.git('switch', '-c', 'new-work', repository=tree)
+        self.assertEqual(self.git('rev-parse', 'HEAD', repository=tree).strip(), self.head)
+        second = self.clean()
+        self.assertTrue(tree.is_dir())
+        self.assertIn({'seat': 'landing seat', 'path': str(tree), 'reason': 'the checkout has changed'},
+                      second['retained_by_seat'])
+        self.assertFalse((folder / 'RETIRED-WORK.json').exists())
+
+    def test_landing_retains_replaced_checkout_and_legacy_declaration(self):
+        _, legacy, _ = self.item(32, 12, legacy=True)
+        _, replaced, _ = self.item(34, 14)
+        moved = replaced.with_name('other-copy')
+        self.git('worktree', 'move', str(replaced), str(moved))
+        self.git('worktree', 'add', '--quiet', '--detach', str(replaced), self.head)
+        receipt = self.clean()
+        reasons = {row['path']: row['reason'] for row in receipt['retained_by_seat']}
+        self.assertEqual(reasons[str(legacy)], 'the declaration has no saved checkout identity')
+        self.assertEqual(reasons[str(replaced)], 'the checkout has changed')
+        self.assertTrue(all(copy.is_dir() for copy in (legacy, replaced, moved)))
+
     def test_archives_declared_and_automatic_evidence_with_checksums(self):
         folder, _, declared = self.item(32, 12)
         payload = b'old landing proof\n'
@@ -423,8 +450,10 @@ class PublishedWork(kit_fixture.Seat):
         evidence.mkdir()
         folder = self.folder()
         spec = json.loads((folder / 'SPEC.json').read_text())
+        described = self.run_kit('cleanup_released_work.py', '--describe-copy', checkout.name)
+        self.assertEqual(described.returncode, 0, described.stdout + described.stderr)
         spec.update(release=9, cleanup={
-            'worktrees': [{'path': checkout.name, 'head': head}], 'evidence': [evidence.name],
+            'worktrees': [json.loads(described.stdout)], 'evidence': [evidence.name],
         })
         (folder / 'SPEC.json').write_text(json.dumps(spec))
         attempt = folder / 'attempts' / '1'

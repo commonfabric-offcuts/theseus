@@ -58,6 +58,10 @@ def owned_path(root, relative, protected):
     return target
 
 
+def protected_paths(settings):
+    return [Path(settings[key]).resolve() for key in ('live', 'clone', 'instance', 'posts', 'coordinator')]
+
+
 def read_specs(work, *, include_undeclared=False):
     specs = []
     for source in sorted(work.glob('*-land/SPEC.json')):
@@ -287,10 +291,46 @@ def same_copy(path, copy):
     return stat.S_ISDIR(info.st_mode) and [info.st_dev, info.st_ino] == copy['identity']
 
 
-def same_checkout_ref(path, copy):
+def checkout_ref(path):
     ref = subprocess.run(['git', '-C', str(path), 'symbolic-ref', '--quiet', 'HEAD'], capture_output=True, text=True)
-    return ((ref.returncode == 1 and copy['ref'] is None)
-            or (ref.returncode == 0 and ref.stdout.strip() == copy['ref']))
+    if ref.returncode == 1:
+        return None
+    ref.check_returncode()
+    return ref.stdout.strip()
+
+
+def has_checkout_identity(copy):
+    identity = copy.get('identity')
+    head, ref = copy.get('head'), copy.get('ref', '')
+    return (isinstance(head, str) and re.fullmatch(r'[0-9a-f]{40}', head) is not None
+            and isinstance(identity, list) and len(identity) == 2
+            and all(type(value) is int and value >= 0 for value in identity)
+            and (ref is None or isinstance(ref, str) and ref.startswith('refs/heads/')))
+
+
+def same_checkout(path, copy, registered):
+    return (path == path.resolve(strict=True) and same_copy(path, copy)
+            and registered.get(path) == copy['head']
+            and not any(path in other.parents for other in registered)
+            and command(['git', '-C', str(path), 'rev-parse', 'HEAD']).strip() == copy['head']
+            and checkout_ref(path) == copy['ref'])
+
+
+def describe_copy(settings, relative):
+    if not settings.get('cleanup_root'):
+        raise ValueError('Set the landing seat cleanup_root before declaring work copies')
+    root = Path(settings['cleanup_root']).resolve(strict=True)
+    work = Path(settings['work']).resolve(strict=True)
+    path = owned_path(root, relative, [*protected_paths(settings), work])
+    registered = registered_worktrees(settings['live'])
+    head = registered.get(path)
+    if head is None:
+        raise ValueError('Declare a worktree registered in the landing repository')
+    info = path.lstat()
+    copy = {'path': relative, 'head': head, 'ref': checkout_ref(path), 'identity': [info.st_dev, info.st_ino]}
+    if not has_checkout_identity(copy) or not same_checkout(path, copy, registered):
+        raise ValueError('The worktree changed while recording its checkout identity')
+    return copy
 
 
 def held_evidence(work, record, entry):
@@ -376,11 +416,7 @@ def clean_hosted(settings, recorder, areas, registered, by_release, keep, archiv
                     _, copy = valid[-1]
                     reason = 'the checkout has changed'
                     try:
-                        if (path == path.resolve(strict=True) and same_copy(path, copy)
-                                and registered[path] == copy['head']
-                                and not any(path in other.parents for other in registered)
-                                and command(['git', '-C', str(path), 'rev-parse', 'HEAD']).strip() == copy['head']
-                                and same_checkout_ref(path, copy)):
+                        if same_checkout(path, copy, registered):
                             reason = 'Git retained the dirty, locked or in-use checkout'
                             command(['git', '-C', live, 'worktree', 'remove', str(path)])
                             print('removed worktree', path)
@@ -413,7 +449,7 @@ def clean(settings, item, release, *, before_effects=None):
     work = Path(settings['work']).resolve(strict=True)
     cleanup_enabled = bool(settings.get('cleanup_root'))
     root = Path(settings.get('cleanup_root') or work).resolve(strict=True)
-    protected = [Path(settings[key]).resolve() for key in ('live', 'clone', 'instance', 'posts', 'coordinator')]
+    protected = protected_paths(settings)
     archive_setting = settings.get('archive_root')
     archive_root = archive.available_root(archive_setting) if archive_setting else None
     if archive_root is not None and any(contains(directory, archive_root) or contains(archive_root, directory)
@@ -474,15 +510,19 @@ def clean(settings, item, release, *, before_effects=None):
             continue
         for copy, path in copies:
             if path.exists():
-                if registered.get(path) != copy['head']:
+                reason = 'the declaration has no saved checkout identity'
+                if has_checkout_identity(copy):
+                    reason = 'the checkout has changed'
+                    try:
+                        if same_checkout(path, copy, registered):
+                            reason = 'Git retained the dirty, locked or in-use checkout'
+                            command(['git', '-C', str(live), 'worktree', 'remove', str(path)])
+                            reason = None
+                    except (OSError, subprocess.CalledProcessError):
+                        pass
+                if reason:
                     retained.append(str(path))
-                    seat_retained.append({'seat': seat, 'path': str(path), 'reason': 'the checkout has changed'})
-                    continue
-                try:
-                    command(['git', '-C', str(live), 'worktree', 'remove', str(path)])
-                except subprocess.CalledProcessError:
-                    retained.append(str(path))
-                    seat_retained.append({'seat': seat, 'path': str(path), 'reason': 'Git retained the dirty, locked or in-use checkout'})
+                    seat_retained.append({'seat': seat, 'path': str(path), 'reason': reason})
                     continue
                 print('removed worktree', path)
             retire(folder, retired, 'worktrees', copy['path'])
@@ -586,6 +626,9 @@ def measure_cleanup(settings, item, release, root):
 
 def main():
     settings = config.load()
+    if len(sys.argv) == 3 and sys.argv[1] == '--describe-copy':
+        print(json.dumps(describe_copy(settings, sys.argv[2])))
+        return
     item, release = map(int, sys.argv[1:])
     root = Path(settings.get('cleanup_root') or settings['work']).resolve(strict=True)
     ledger = root / '.released-work.jsonl'

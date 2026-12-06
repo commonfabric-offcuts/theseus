@@ -107,10 +107,15 @@ historical evidence.
 
 Set `cleanup_root` to the build-master seat’s work directory. In each
 `SPEC.json`, declare the seat’s own source and control checkout paths with
-their registered heads in `cleanup.worktrees`. Entries have `path` and
-`head` fields. List any separate evidence directories in `cleanup.evidence`.
-Paths are relative to that seat’s work directory. The landing kit already
-removes its carry checkout after publication.
+their checkout evidence in `cleanup.worktrees`. While setting up the landing,
+run `/usr/bin/python3 -I tools/landing/cleanup_released_work.py --describe-copy PATH`
+for each copy and put the resulting JSON object in the list. Use a path
+relative to the seat’s work directory. The entry binds the path, head, Git
+ref and directory identity; a detached checkout has a null ref. Keep this
+initial record when retrying a landing. Entries from older specifications
+with only a path and head stay in the retained-work list when the copy is
+still present. List separate evidence directories in `cleanup.evidence`.
+The landing kit removes its carry checkout after publication.
 
 The final publication step verifies the item’s release record through the
 bound CLI. It removes the declared clean checkouts, records their removal and
