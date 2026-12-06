@@ -146,7 +146,9 @@ try {
           assert.ok(await cover.getByRole('heading', { name: title, exact: true }).isVisible(),
             `${title} has a visible heading`);
         }
-        assert.equal(await cover.getByRole('list', { name: 'Waiting now' }).locator('.release-day-number').textContent(), '#1');
+        const waiting = cover.getByRole('list', { name: 'Waiting now' });
+        assert.equal(await waiting.locator('.release-day-number').textContent(), '#1');
+        assert.match(await waiting.locator('.release-day-overdue').textContent(), /^7 min past its .* time$/);
         assert.deepEqual(await cover.getByRole('list', { name: 'Up next' }).locator('.release-day-number').allTextContents(), ['#2', '#3']);
         assert.equal(await cover.locator('.release-day-heading').textContent(), 'Next · 2 items');
         const rows = cover.locator('.release-day-next .release-day-row');

@@ -647,19 +647,29 @@ class PipelineForecastCase(PipelineCase):
         held = self.add('Ship the phone check', section='now', size='small')
         queued = self.add('Build the next change', size='small')
         self.build_topic('held-piece')
-        piece = self.committed(self.command('pipeline.piece_start',
-                               {'numbers': [held], 'topic_id': 'held-piece', 'stage_id': 'build'},
-                               {'workspace_id': 'w1'}))['piece_id']
+        started = 1_800_000_000_000
+        deadline = started + 45 * MINUTE_MS
+        with patch('aim_next.pipeline._now_ms', return_value=started):
+            piece = self.committed(self.command('pipeline.piece_start',
+                                   {'numbers': [held], 'topic_id': 'held-piece', 'stage_id': 'build'},
+                                   {'workspace_id': 'w1'}))['piece_id']
         ask = self.post('Is the phone check done?', topic='held-piece', intent='ask', addressees=['owner'],
                         blocks={'kind': 'piece', 'ref': piece},
                         ask_wait={'root_id': None, 'cover_revision': 0, 'questions': [
                             {'actor_id': 'owner', 'text': 'Is the phone check done?', 'options': ['Yes', 'Later'],
                              'default': 'Later', 'reason': None}]})
-        chart = snapshot(lambda name, args: self.store.view('agent-a', name, args), 'w1', version=6)
-        self.assertEqual(chart['day']['items_left'], 1)
-        self.assertEqual([row['number'] for row in chart['day']['up_next']], [queued])
-        self.assertEqual([row['number'] for row in chart['day']['held_now']], [held])
-        self.assertEqual(chart['chart_asks'], [{'number': held, 'actor_id': 'owner', 'message_id': ask}])
+        def view(name, args):
+            return self.store.view('agent-a', name, args)
+
+        for minutes, late in ((-1, None), (7, 7), (7, 7)):
+            with patch('aim_next.release_chart._now_ms', return_value=deadline + minutes * MINUTE_MS):
+                chart = snapshot(view, 'w1', version=6)
+                saved = json.loads(update_stands('', chart).splitlines()[3])
+            self.assertEqual(saved['day']['items_left'], 1)
+            self.assertEqual([row['number'] for row in saved['day']['up_next']], [queued])
+            waiting, = saved['day']['held_now']
+            self.assertEqual((waiting['number'], waiting['first_ms'], waiting['late_minutes']), (held, deadline, late))
+            self.assertEqual(chart['chart_asks'], [{'number': held, 'actor_id': 'owner', 'message_id': ask}])
 
     def test_saved_chart_keeps_the_open_ask_link_only_on_items_still_in_the_piece(self):
         self.stages({'stage_id': 'build', 'name': 'Build'})

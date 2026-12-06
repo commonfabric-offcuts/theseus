@@ -493,8 +493,11 @@ def _day_snapshot(view, workspace, now, releases, recent, pending, shipped, wind
     for item in page.get('waiting_now', ()):
         names = item['waiting_for']
         wait = ', '.join(names)
+        first = item.get('chart_first_live_ms')
+        if not _timestamp(first):
+            first = None
         held.append({'number': item['number'], 'title': item['title'], 'waiting_for': names,
-                     'wait': wait, 'hold': wait, 'first_ms': None, 'late_minutes': None})
+                     'wait': wait, 'hold': wait, 'first_ms': first, 'late_minutes': _past_due_minutes(first, now)})
         asks.extend(dict(ask, number=item['number']) for ask in item.get('waiting_asks', ()))
     count = 0
     for item in _pipeline_items(view, args, page):
@@ -571,6 +574,10 @@ def _previous_chart(fence):
 
 def _timestamp(value):
     return type(value) is int and 0 <= value <= MAX_DATE_MS
+
+
+def _past_due_minutes(first, now):
+    return (now - first) // MINUTE_MS if first is not None and now > first else None
 
 
 def _item_number(value):
@@ -725,9 +732,7 @@ def _day_at(chart, previous, at, zone):
                 added.append((number, number, first))
             else:
                 first = None
-        late = ((day['at_ms'] - first) // MINUTE_MS
-                if first is not None and day['at_ms'] > first else None)
-        rows.append(dict(item, first_ms=first, late_minutes=late))
+        rows.append(dict(item, first_ms=first, late_minutes=_past_due_minutes(first, day['at_ms'])))
     data = dict(chart, day_predictions=_prediction_groups(pending + added),
                 day=dict(day, at_ms=at, expected_ms=expected, slow_ms=slow, up_next=rows,
                           time_zone=getattr(zone, 'key', 'UTC')))

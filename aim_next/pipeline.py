@@ -2179,6 +2179,9 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                 if not names:
                     continue
                 waiting = {"number": number, "title": title, "waiting_for": names, "waiting_asks": refs}
+                if forecast_at is not None and pipeline["ships_in_releases"]:
+                    waiting["chart_first_live_ms"] = self._chart_first_live(db, workspace["id"], number,
+                                                                          at_ms=forecast_at)
                 encoded = len(_json(waiting).encode("utf-8")) + 1
                 if size + encoded > LIMITS["summary_utf8_bytes"]:
                     break

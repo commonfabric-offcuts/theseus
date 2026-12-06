@@ -153,7 +153,8 @@ function validDay(day) {
       Array.isArray(row[2]) && row[2].every(id)) &&
     Array.isArray(day.up_next) && day.up_next.length === Math.min(day.items_left, UP_NEXT_COUNT) && day.up_next.every(item) &&
     (!hasHeld || (Array.isArray(day.held_now) && day.held_now.length <= UP_NEXT_COUNT &&
-      day.held_now.every(row => item(row) && row.waiting_for && row.wait && row.first_ms === null && row.late_minutes === null)));
+      day.held_now.every(row => item(row) && row.waiting_for && row.wait &&
+        (row.first_ms !== null || row.late_minutes === null))));
 }
 
 export function parseReleaseChart(source) {

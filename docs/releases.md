@@ -476,6 +476,9 @@ revision.
 
 The day chart names the recipients of a pending pipeline Ask. A held item in
 Now appears above Up next without changing the Next count or forecast pace.
+Its saved Build-entry deadline comes from the same bounded pipeline read
+as the recipient. Once the deadline passes, Waiting now shows the whole
+minutes past it alongside the Ask link.
 The cover keeps the Ask reference alongside that chart revision. Only the
 named recipient with current read access gets a link to the Ask. The forecast
 uses the same open Ask records as Waiting on you, so a topic already counted
