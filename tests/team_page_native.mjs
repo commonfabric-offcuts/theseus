@@ -37,8 +37,18 @@ try {
     await page.locator('body[data-ready=true]').waitFor();
     const fromTopic = page.getByRole('link', { name: 'Open Release work Team page', exact: true });
     const memberPill = page.locator('#participants').getByRole('button', { name: 'Builder', exact: true });
+    const visitorPill = page.locator('#participants').getByRole('button', { name: 'Visiting agent', exact: true });
     await fromTopic.waitFor();
     await memberPill.waitFor();
+    await visitorPill.waitFor();
+    assert.equal(await visitorPill.getAttribute('data-topic-team'), null);
+    assert.equal(await visitorPill.getAttribute('aria-haspopup'), 'dialog');
+    await follow(visitorPill);
+    const colorPicker = page.locator('.color-picker');
+    await colorPicker.waitFor();
+    assert.match(page.url(), /\?topic=t1$/);
+    await page.keyboard.press('Escape');
+    await colorPicker.waitFor({ state: 'hidden' });
     assert.equal(reads.filter(name => name === 'workspace_team').length, 0);
     if (width === 390) {
       assert.ok((await fromTopic.boundingBox()).height >= 44);

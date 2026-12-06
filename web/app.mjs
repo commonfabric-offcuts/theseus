@@ -2845,6 +2845,10 @@ function participantName(person, label = person.name || person.actor_id) {
 }
 const topicTeamNames = new Map();
 function topicTeamName(person, label) {
+  // Topic participants can belong to another outcome. Use the members the
+  // page already reads for addressing before offering a Team destination.
+  if (!outcomeMembers) return null;
+  if (!outcomeMembers.some(member => member.actor_id === person.actor_id)) return participantName(person, label);
   let name = topicTeamNames.get(person.actor_id);
   if (!name) {
     name = node('button', label, 'pill-name');

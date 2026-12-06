@@ -3485,6 +3485,8 @@ test('the reader\'s agent colors are read with the page, in the foreground, so t
 test('the topic participants’ names target their Team cards and retain their pill colors', async () => {
   const opened = [];
   const f = fixture(undefined, { openColorPicker: options => { opened.push(options); return {}; } });
+  pickerApi(f);
+  f.pickers.members.push({ actor_id: 'fable', kind: 'agent', enabled: true });
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
@@ -3495,11 +3497,12 @@ test('the topic participants’ names target their Team cards and retain their p
   const names = chips.map(chip => chip.children[0]);
   assert.deepEqual(names.map(n => n.textContent), ['dan', 'fable', 'fixture-person']);
   assert.deepEqual(names.map(name => name.type), ['button', 'button', 'button']);
-  assert.deepEqual(names.map(name => name.dataset.topicTeam), ['dan', 'fable', 'fixture-person']);
+  assert.deepEqual(names.map(name => name.dataset.topicTeam), [undefined, 'fable', 'fixture-person']);
   // Each person is one pill in their colour: an agent's as the reader sees it,
   // the reader's own black, another person's the plain one.
   assert.deepEqual(chips.map(chip => chip.className), ['person-pill', 'person-pill agent-green', 'person-pill own-pill'], 'in the agent\'s color');
-  assert.ok(names.every(name => name['aria-haspopup'] == null && !name.onclick));
+  assert.equal(names[0]['aria-haspopup'], 'dialog');
+  assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && !name.onclick));
   assert.deepEqual(opened, []);
   f.paintViews('topic');
   const repainted = f.get('participants').children[0].children.map(chip => chip.children[0]);
