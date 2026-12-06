@@ -78,6 +78,21 @@ ANNOUNCED_KEY = "health_announced"
 DUE_KEY = "health_due"
 # What is red, kept by every settling with the commit it is true at: {"red": [...], "seq": N}.
 LIGHT_KEY = "health_light"
+
+
+def committed_health_light(text, seq):
+    """Validate the kept light and optional browser content stamp for this commit."""
+    try:
+        value = json.loads(text) if isinstance(text, str) else None
+    except ValueError:
+        return None, None
+    if (not isinstance(value, dict) or type(value.get("seq")) is not int or value["seq"] != seq
+            or not isinstance(value.get("red"), list) or not all(isinstance(key, str) for key in value["red"])):
+        return None, None
+    content = value.get("browser_content")
+    return {"red": value["red"], "seq": seq}, content if type(content) is int and 0 <= content <= seq else None
+
+
 # How long a runner may be absent with no recorded fault before the team is
 # told: as long as the longest lease a runner may hold (runner.py bounds
 # lease_ms to 120 s). A deploy's stop is followed by the next runner within
