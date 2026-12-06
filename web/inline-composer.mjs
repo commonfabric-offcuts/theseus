@@ -584,12 +584,13 @@ export class InlineComposer {
     this.$('save-state').textContent = 'Writing is disabled until this composer can load.';
     this.$('retry').textContent = 'Retry composer'; this.$('retry').hidden = false;
   }
-  appendQuote(quote, p) {
+  appendQuote(quote, p, chartWords) {
     const editor = this.editor;
     if (!this.cardReply || this.presentation !== p || !this.admits(p, editor) || this.state().readOnly) return false;
     const body = editor.draft.body;
     const gap = !body || body.endsWith('\n\n') ? '' : body.endsWith('\n') ? '\n' : '\n\n';
-    const block = quote.excerpt.split('\n').map(line => '> ' + line).join('\n');
+    // Display the chart time inside the Markdown quote and keep the saved span as its anchor.
+    const block = (chartWords ?? quote.excerpt).split('\n').map(line => '> ' + line).join('\n');
     const next = `${body}${gap}${block}\n\n`;
     editor.edit({ body: next, quotes: [...editor.draft.quotes, quote],
       caret: { start: next.length, end: next.length, direction: 'none' } });

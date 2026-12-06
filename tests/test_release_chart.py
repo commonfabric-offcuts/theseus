@@ -60,6 +60,10 @@ class ReleaseChartTest(unittest.TestCase):
         stored = json.loads(words.splitlines()[3])
         self.assertIsNone(stored['day']['expected_ms'])
         self.assertIsNone(stored['day']['up_next'][0]['first_ms'])
+        forecast = words.split(release_chart.DAY_FORECAST_PASSAGES, 1)[1].splitlines()
+        self.assertRegex(forecast[0], r'^Next: 1 item left · No finish estimate yet \(forecast at .*\)$')
+        self.assertRegex(forecast[1], r'^#1 · First item \(forecast at .*\)$')
+        self.assertEqual(release_chart._previous_chart(release_chart._parts(words)[1]), stored)
 
     def test_day_snapshot_uses_the_full_six_hours_and_keeps_twelve_quotable_releases(self):
         now = 1_800_000_000_000
