@@ -198,7 +198,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| post TOPIC [--asks A,B | --tells A,B] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
          "| thumb MESSAGE [--off] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
-         "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--nature TEXT] [--stands TEXT | --release-chart OUTCOME [--release-chart-on-change]] [--now TEXT] [--next TEXT] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
+         "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--nature TEXT] [--stands TEXT | --release-chart OUTCOME [--release-chart-since YYYY-MM-DD] [--release-chart-on-change]] [--now TEXT] [--next TEXT] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
          "[--why TEXT] [--what TEXT] [--how TEXT] [--when TEXT] [--who TEXT] [--where TEXT] [--settled TEXT] [--log TEXT] "
          "[--payload TEXT --from MESSAGE [--link URL] [--kind answer|decision|preview|page|release] [--done-by MESSAGE]] [--no-payload] "
          "| start OUTCOME --title TITLE [--with A,B] [--from MESSAGE [--seen T1,T2]] [--operation ID] [--attach FILE]... TEXT|- "
@@ -730,11 +730,14 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
 
     # Reads -----------------------------------------------------------------
 
-    def view(self, name, args, project=None):
+    def view(self, name, args, project=None, *, allow_missing=False):
         result = self.store.view(self.actor, name, args)
-        if result.get("error"):
+        error = result.get("error")
+        if error:
+            if allow_missing and error["code"] == "NOT_FOUND":
+                return result
             self.out.raw(result)
-            self.fail(result["error"])
+            self.fail(error)
         if project is not None:
             result = project(result)
         self.out.raw(result)

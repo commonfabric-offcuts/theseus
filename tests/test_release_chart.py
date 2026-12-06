@@ -22,6 +22,32 @@ from tools.landing.landing_path_reading import Recorder
 
 
 class ReleaseChartTest(unittest.TestCase):
+    def test_scoped_chart_retires_its_generated_forecast_at_midnight(self):
+        start = int(datetime(2026, 12, 5, tzinfo=timezone.utc).timestamp() * 1000)
+        end = start + 86_400_000
+        window = {'date': '2026-12-05', 'time_zone': 'UTC', 'start_ms': start, 'end_ms': end}
+
+        def chart(at):
+            return {'version': 6, 'range': window, 'releases': [], 'day': {
+                'at_ms': at, 'items_left': 0, 'shipped_items': 0, 'pace_per_hour': 0,
+                'recent_releases': [], 'up_next': [],
+            }}
+
+        prose = 'Keep the day’s field notes.'
+        active = update_stands(prose, chart(end - 1000))
+        self.assertTrue(active.startswith('Next: '))
+        archived = update_stands(active, chart(end), advance_anchor=False)
+        self.assertTrue(archived.startswith(prose + '\n\n```theseus-chart\n'))
+        projection = json.loads(archived.split('```theseus-chart\n', 1)[1].splitlines()[0])
+        self.assertEqual(projection['day']['at_ms'], end)
+        self.assertEqual(projection['range'], window)
+        self.assertEqual(update_stands(archived, chart(end + 1000), advance_anchor=False), archived)
+        manual = update_stands('Next: Call Kelly.', chart(end))
+        self.assertTrue(manual.startswith('Next: Call Kelly.\n'))
+        invalid = dict(window, end_ms=end + 86_400_000)
+        with self.assertRaisesRegex(ValueError, 'saved chart day'):
+            release_chart._calendar_range(None, {'version': 6, 'range': invalid})
+
     def test_day_cover_can_show_a_queue_before_its_first_release(self):
         def view(name, args):
             if name == 'releases':
@@ -623,6 +649,64 @@ class PipelineForecastCase(PipelineCase):
 
 
 class ReleaseChartCLITest(ReaderCase):
+    def test_one_day_uses_local_midnights_and_keeps_ten_older_releases_for_the_median(self):
+        root = self.opening['id']
+        self.committed(self.command('pipeline.configure', {'enabled': True},
+                                    {'workspace_id': 'w1'}, {'pipeline_revision': 0}))
+        # Los Angeles moves back an hour on November 1.
+        start = datetime(2026, 11, 1, 7, tzinfo=timezone.utc)
+        end = datetime(2026, 11, 2, 8, tzinfo=timezone.utc)
+        times = [start - timedelta(minutes=9 * n) for n in range(10, 0, -1)]
+        times += [start + timedelta(minutes=15 * n) for n in range(45)]
+        times += [end - timedelta(milliseconds=1), end, end + timedelta(hours=2)]
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.row_factory = sqlite3.Row
+            for number, deployed in enumerate(times, 1):
+                items = [777] if number == 11 else []
+                write_release(db, {'release': number, 'commit': f'{number:040x}', 'items': items, 'source': 'backfill',
+                                   'deployed_at': deployed.isoformat()}, 1)
+        profile = Path(self.temp.name) / 'chart-profile.json'
+        write_profile(profile, str(self.path.resolve()), 'test-instance', 'owner', binding=self.binding)
+
+        def refresh(zone, *options, now=None):
+            out, err = io.StringIO(), io.StringIO()
+            with patch.dict(os.environ, {'TZ': zone}), patch('aim_next.release_chart._now_ms',
+                                                             return_value=now or int(end.timestamp() * 1000) + 100):
+                code = cli.main(['--profile', str(profile), 'cover', root, '--release-chart', 'w1', *options],
+                                stdout=out, stderr=err)
+            self.assertEqual(code, 0, out.getvalue() + err.getvalue())
+            stands = self.store.view('owner', 'dossier_cover', {'message_id': root})['cover']['stands']
+            return json.loads(stands.split('```theseus-chart\n', 1)[1].splitlines()[0])
+
+        ordinary = refresh('America/Los_Angeles')
+        self.assertEqual(len(ordinary['releases']), 12)
+        self.assertNotIn('range', ordinary)
+        scoped = refresh('America/Los_Angeles', '--release-chart-since', '2026-11-01')
+        self.assertEqual(scoped['range'], {'date': '2026-11-01', 'time_zone': 'America/Los_Angeles',
+                                           'start_ms': int(start.timestamp() * 1000), 'end_ms': int(end.timestamp() * 1000)})
+        self.assertEqual([row['release'] for row in scoped['releases']], list(range(11, 57)))
+        self.assertEqual(scoped['releases'][0]['median_10_minutes'], 9)
+        self.assertEqual(scoped['releases'][0]['items'], [
+            {'number': 777, 'title': 'Title unavailable', 'first_build_ms': None, 'review_rounds': None},
+        ])
+        self.assertTrue(all(scoped['range']['start_ms'] <= row[1] < scoped['range']['end_ms']
+                            for row in scoped['day']['recent_releases']))
+        refreshed = refresh('UTC')
+        self.assertEqual(refreshed['range'], scoped['range'])
+        self.assertEqual(refreshed['releases'], scoped['releases'])
+        trimmed = update_stands('Keep this prose.', scoped, limit=2600)
+        saved = json.loads(trimmed.split('```theseus-chart\n', 1)[1].splitlines()[0])
+        self.assertLessEqual(len(trimmed), 2600)
+        self.assertEqual(saved['range'], scoped['range'])
+        self.assertLess(len(saved['releases']), len(scoped['releases']))
+        quoted = trimmed.split('\nRelease passages\n', 1)[1].splitlines()[:-1]
+        self.assertEqual([int(line.split()[1]) for line in quoted], [row['release'] for row in saved['releases']])
+        active = refresh('UTC', now=int(start.timestamp() * 1000) + 30 * MINUTE_MS)
+        self.assertEqual([row['release'] for row in active['releases']], [11, 12, 13])
+        self.assertEqual(active['day']['pace_per_hour'], 2)
+        empty = refresh('America/Los_Angeles', '--release-chart-since', '2026-10-29')
+        self.assertEqual(empty['releases'], [])
+
     def test_refresh_clears_a_saved_time_after_the_shipment_leaves_both_windows(self):
         root = self.opening['id']
         self.committed(self.command('pipeline.configure', {'enabled': True, 'ships_in_releases': True},

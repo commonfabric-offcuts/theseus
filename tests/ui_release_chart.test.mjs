@@ -135,6 +135,31 @@ test('the finish card shows the saved pace, release dots, waits and growing late
   assert.equal(plots(later).length, 2);
 });
 
+test('a saved chart date labels and limits the plotted history', () => {
+  const start = Date.UTC(2026, 11, 5, 8);
+  const range = { date: '2026-12-05', time_zone: 'America/Los_Angeles', start_ms: start,
+    end_ms: start + 24 * 60 * 60_000 };
+  const rows = Array.from({ length: 42 }, (_, index) => row(index + 1, {
+    deployed_ms: start + index * 60_000,
+  }));
+  const data = { ...snapshot(rows), version: 6, range, day_predictions: [],
+    day: { at_ms: range.end_ms, items_left: 0, shipped_items: 0, pace_per_hour: 0, time_zone: 'America/Los_Angeles',
+      recent_releases: [], expected_ms: null, slow_ms: null, up_next: [] } };
+  const paint = chart => coverSheet(chartDocument(), { stands: fence(chart), waiting: [] }, { nameOf: id => id });
+  const cover = paint(data);
+  assert.equal(cover.querySelector('.release-chart-range').text, 'Saturday, December 5 · 42 releases');
+  assert.equal(cover.querySelectorAll('.release-chart-stop').length, 84);
+  assert.equal(cover.querySelector('.release-day-card'), null);
+  assert.equal(paint({ ...data, releases: [] }).querySelector('.release-chart-range').text,
+    'Saturday, December 5 · 0 releases');
+  assert.equal(parseReleaseChart(JSON.stringify({ ...data, releases: [row(1, { deployed_ms: range.end_ms })] })), null);
+  assert.equal(parseReleaseChart(JSON.stringify({ ...data, range: { ...range, time_zone: 'Invalid/Zone' } })), null);
+  assert.equal(parseReleaseChart(JSON.stringify({ ...data, range: { ...range, end_ms: range.end_ms + 60_000 } })), null);
+  const active = { ...data, releases: rows.slice(0, 1),
+    day: { ...data.day, at_ms: start + 30 * 60_000 } };
+  assert.match(paint(active).querySelector('.release-day-pace').text, /since midnight/);
+});
+
 test('the gap chart distinguishes schema changes and neutral evidence and accepts older snapshots', () => {
   const data = snapshot([row(1, { schema_step: true }), row(2, { schema_step: false }), row(3)]);
   assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);

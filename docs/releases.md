@@ -205,7 +205,9 @@ record without a number on an instance with none is refused with
   `order: "number"` sorts by descending release number. The chart snapshot uses
   `order: "deployment"` to sort by descending deployment time, with descending
   release number for ties. In either order, `next_cursor` is the last release
-  number on the page. Pass the same order when continuing a page sequence.
+  number on the page. With deployment order, `before_deployed_ms` is an
+  exclusive UTC millisecond bound. Pass the same order and bound when
+  continuing a page sequence.
   Every enabled member of the instance can read the view over `/api/view`.
 - `bin/aim-next --profile P releases [--limit N]` prints one line per release,
   newest first; with `--json` it prints each page the view returned.
@@ -377,6 +379,19 @@ The `cover --release-chart` command writes version 6 of the
 It keeps the newest 12 releases and their quotable passages. It reads ten
 earlier releases for the rolling median. Saved fences in versions 1 to 5
 still draw with their original history and forecast.
+
+Use `cover MESSAGE --release-chart OUTCOME --release-chart-since YYYY-MM-DD`
+to show the releases on one local calendar date. The version 6 snapshot
+saves the date, the writer's named time zone and both midnight bounds in
+`range`. The upper bound excludes the next day even across a daylight
+saving transition. A refresh without a date keeps a saved range. Ten
+earlier releases seed the first rolling median. The cover budget still
+trims the oldest plotted releases and their passages together. The chart
+labels the saved date and counts the plotted releases.
+The live finish card is shown when the snapshot time falls in the saved range.
+For the first six hours of that day its pace and timeline start at midnight.
+When an older deployment references an item absent from the pipeline, its
+release remains in the chart with the item number and an unavailable title.
 
 The `day` object contains the snapshot time (`at_ms`), the unshipped
 Next count, the shipped item count and the pace per hour over the preceding

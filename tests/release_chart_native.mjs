@@ -8,7 +8,7 @@ import { once } from 'node:events';
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
   ['legacy', 'schema', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short',
-    'forecast-waits', 'forecast-person'].includes(chartMode));
+    'forecast-waits', 'forecast-person', 'calendar-day'].includes(chartMode));
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale, chartMode]);
@@ -124,6 +124,28 @@ try {
       const cards = cover.locator('figure');
       assert.equal(await cards.count(), 2);
       const gap = cards.first(), lead = cards.nth(1);
+      if (chartMode === 'calendar-day') {
+        const date = await cover.locator('.release-chart-range').textContent();
+        assert.equal(date, 'Saturday, December 5 · 5 releases');
+        for (const card of [gap, lead]) {
+          assert.deepEqual(await card.locator('[data-release]').evaluateAll(points =>
+            points.map(point => Number(point.dataset.release))), [11, 12, 13, 14, 15]);
+        }
+        assert.equal(await cover.locator('.release-day-card').count(), 0);
+        const first = gap.locator('[data-release="11"]');
+        if (phone) await first.tap();
+        else await first.hover();
+        await gap.locator('.chart-readout').filter({ hasText: 'Release 11' }).waitFor();
+        const passage = await gap.locator('.chart-readout').textContent();
+        assert.match(passage, /Since previous release 5 min/);
+        const median = gap.locator('.release-chart-median');
+        assert.match(await median.getAttribute('d'), /^M22 111\.33/);
+        await cover.screenshot({ path: join(output, `${width}-${colorScheme}-calendar-day.png`) });
+        assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
+        assert.deepEqual(pageErrors, []);
+        report.cases.push({ width, colorScheme, date, passage, firstCardMs, requests });
+        continue;
+      }
       const releaseCount = chartMode.startsWith('forecast-sparse') ? 1 : 40;
       for (const card of [gap, lead]) assert.equal(await card.locator('[data-release]').count(), releaseCount);
       if (chartMode === 'schema') {

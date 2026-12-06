@@ -7,16 +7,47 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 
-from aim_next.release_chart import update_stands
+from aim_next.release_chart import snapshot, update_stands
 from fixtures.scale_1250 import Seed
 from tools.scale_1250 import served
+
+
+def calendar_day_snapshot():
+    from datetime import datetime, timezone
+    from unittest.mock import patch
+
+    start = int(datetime(2026, 12, 5, 8, tzinfo=timezone.utc).timestamp() * 1000)
+    end = start + 86_400_000
+    minutes = (-90, -80, -70, -60, -50, -40, -30, -20, -10, -5, 0, 30, 75, 180, 540)
+    stamps = [start + minute * 60_000 for minute in minutes]
+    records = [{'release': number, 'deployed_ms': stamp, 'items': [number]}
+               for number, stamp in enumerate(stamps + [end], 1)]
+
+    def view(name, args):
+        if name == 'releases':
+            rows = [row for row in reversed(records) if row['deployed_ms'] < args['before_deployed_ms']]
+            return {'items': rows, 'next_cursor': None}
+        if name == 'pipeline_item':
+            number = args['number']
+            build = stamps[number - 1] - (number - 7) * 10 * 60_000
+            return {'item': {'title': f"Verified change {number}", 'pieces': [
+                {'kind': 'piece', 'started': {'ms': build}, 'stages_so_far': [
+                    {'stage_id': 'build', 'entered_ms': build},
+                    {'stage_id': 'review', 'round': 2 if number == 14 else 1},
+                ]},
+            ]}}
+        assert name == 'pipeline'
+        return {'items': [], 'next_cursor': None}
+
+    with patch.dict('os.environ', {'TZ': 'America/Los_Angeles'}), patch('aim_next.release_chart._now_ms', return_value=end):
+        return snapshot(view, 'w', version=6, release_day='2026-12-05')
 
 
 class ChartBoard(Seed):
     def populate(self):
         self.command('workspace.create', {'id': 'w', 'title': 'Release charts', 'team': ['reader', 'worker']})
         self.first = self.topic('target')
-        intro = '' if DATA['version'] == 3 else 'Dev delivery across the last 40 releases.'
+        intro = '' if DATA['version'] == 3 or mode == 'calendar-day' else 'Dev delivery across the last 40 releases.'
         self.command('stack.cover', {'nature': 'Tracking', 'stands': update_stands(intro, DATA)},
                      {'message_id': self.first}, {'cover_revision': 0})
         self.topic('surrounding')
@@ -90,6 +121,8 @@ if mode == 'forecast-person-overflow':
                                  items=[{'number': 211, 'title': 'Build the next change', 'size': 'small'}])
 if mode in ('forecast-sparse', 'forecast-sparse-short'):
     DATA['releases'] = DATA['releases'][-1:]
+if mode == 'calendar-day':
+    DATA = calendar_day_snapshot()
 count = 3000 if scale == 'large' else 2
 fixture = ChartBoard(output, dossiers=count)
 with served(fixture.root) as facts:
