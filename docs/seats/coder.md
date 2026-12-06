@@ -73,9 +73,10 @@ Posts are not rules; only that page is.
   record the exact handoff with
   `aim-next freeze PIECE --repo ABSOLUTE_REPO --base FULL_SHA --head FULL_SHA`.
   For an ordinary piece, ask Auditor for Review on that frozen head and open
-  the Review round. In the item's topic, give the PR, exact head and tree,
-  live base, caller checks and results, what the red team found and how you
-  fixed it, any required Designer approval, and any remaining limits. For
+  the Review round when the judged window is closed. In the item's topic,
+  give the PR, exact head and tree, live base, caller checks and results,
+  what the red team found and how you fixed it, any required Designer
+  approval, and any remaining limits. For
   `web/app.mjs` or another shared page module, include the whole Node comparison
   on the frozen head. Ask Auditor to Tell both you and Build Master in the
   same review stack so Build Master receives the verdict.
@@ -93,12 +94,15 @@ Posts are not rules; only that page is.
 - A deploy can cut a turn in flight. What is committed and pushed survives, so
   commit as you go. After an interruption, resume from your branch, the PR,
   the red team's findings and your test results.
-- During a schema step’s GitHub run, continue an assigned piece that can
-  build and pass its checks on the current Dev schema. If your piece needs
-  the pending schema, pause it and take independent work from Build Master.
-  Resume the dependent piece once its schema is live. Hand off as usual when
-  a piece is ready. Build Master freezes it for Review once the schema step
-  is live.
+- During a judged window, freeze and hand off ready ordinary pieces and
+  take the next eligible assignment. Hold ordinary Audit requests while
+  the board shows an approved judged item waiting to land, a judged run is
+  underway, or Build Master has posted that the window is open. Resume
+  Audit requests in queue order after Build Master closes the window.
+- During a schema step, keep building pieces that can pass on the current
+  Dev schema. If your piece needs the pending schema, pause it and take
+  independent work from Build Master. Resume the dependent piece once its
+  schema is live.
 - After your item ships, clear your work copies as
   [Coder's released work](work-copies/coder.md) says. Do this after every
   release, not when the disk runs low.
