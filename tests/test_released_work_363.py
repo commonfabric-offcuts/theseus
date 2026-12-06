@@ -552,9 +552,9 @@ class PublishedWork(kit_fixture.Seat):
         self.assertEqual(record['disk-freed']['release'], 9)
         self.assertTrue(checkout.exists())
 
-    def test_verified_publication_retry_removes_only_the_recorded_carry(self):
+    def published_carry_fixture(self):
         folder, attempt, checkout, _, seat_work = self.published_fixture()
-        self.settings['clone'] = self.settings['live']
+        self.settings.update(clone=self.settings['live'], worktrees=str(seat_work))
         self.write_config()
         spec_path = folder / 'SPEC.json'
         spec = json.loads(spec_path.read_text())
@@ -563,6 +563,10 @@ class PublishedWork(kit_fixture.Seat):
         head = subprocess.check_output(['git', '-C', repository, 'rev-parse', 'HEAD'], text=True).strip()
         subprocess.run(['git', '-C', repository, 'worktree', 'add', '-q', '--detach', str(carry), head], check=True)
         spec_path.write_text(json.dumps(dict(spec, wt=str(carry), source=head)))
+        return attempt, checkout, carry
+
+    def test_verified_publication_retry_removes_only_the_recorded_carry(self):
+        attempt, checkout, carry = self.published_carry_fixture()
         refused = self.run_kit('cleanup_released_work.py', '--record-carry', attempt, checkout)
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn('must name the worktree in SPEC.json', refused.stderr)
@@ -578,6 +582,30 @@ class PublishedWork(kit_fixture.Seat):
         passed = self.run_kit('publish.sh', '1300', attempt)
         self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
         self.assertFalse(carry.exists())
+        result = json.loads((carry.parent / '.released-work.jsonl').read_text())
+        self.assertNotIn(str(carry), [row['path'] for row in result['retained_by_seat']])
+
+    def test_publication_retry_retains_a_carry_claimed_by_a_new_landing(self):
+        attempt, _, carry = self.published_carry_fixture()
+        recorded = self.run_kit('cleanup_released_work.py', '--record-carry', attempt, carry)
+        self.assertEqual(recorded.returncode, 0, recorded.stdout + recorded.stderr)
+        repo = ['git', '-C', self.settings['live']]
+        subprocess.run([*repo, 'worktree', 'lock', str(carry)], check=True)
+        first = self.run_kit('publish.sh', '1300', attempt)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertTrue(carry.is_dir())
+        subprocess.run([*repo, 'worktree', 'unlock', str(carry)], check=True)
+        new = self.folder('1301')
+        spec_path = new / 'SPEC.json'
+        spec = json.loads(spec_path.read_text())
+        spec.update(release=10, cleanup={'worktrees': [cleanup.describe_copy(self.settings, carry.name)], 'evidence': []})
+        spec_path.write_text(json.dumps(spec))
+        again = self.run_kit('publish.sh', '1300', attempt)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertTrue(carry.is_dir())
+        result = json.loads((carry.parent / '.released-work.jsonl').read_text().splitlines()[-1])
+        self.assertIn({'seat': 'tester', 'path': str(carry), 'reason': 'another declaration claims this carry checkout'},
+                      result['retained_by_seat'])
 
     def test_measurement_only_does_not_retire_a_legacy_landing_after_opt_out(self):
         folder, attempt, checkout, evidence, _ = self.published_fixture(releases_ahead=((11, 1302), (10, 1301)))

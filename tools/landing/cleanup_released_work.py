@@ -316,6 +316,10 @@ def same_checkout(path, copy, registered):
             and checkout_ref(path) == copy['ref'])
 
 
+def checkout_key(path, copy):
+    return (path, copy['head'], copy['ref'], *copy['identity'])
+
+
 def describe_checkout(repository, path, name):
     registered = registered_worktrees(repository)
     head = registered.get(path)
@@ -342,34 +346,41 @@ def record_carry(settings, attempt, supplied):
     path = Path(spec['wt'])
     if Path(supplied).resolve() != path or path.resolve(strict=True) != path:
         raise ValueError('The carry argument must name the worktree in SPEC.json')
+    if Path(settings['worktrees']).resolve() not in path.parents:
+        raise ValueError('The carry worktree must belong to the landing seat')
     copy = describe_checkout(settings['clone'], path, str(path))
     if copy['head'] != spec['source']:
         raise ValueError('The carry checkout must still be at the source commit in SPEC.json')
     _atomic_write(attempt / 'CARRY-WORK-COPY.json', _json_bytes(copy))
 
 
-def retire_carry(settings, attempt, verified_release, retained):
+def retire_carry(settings, attempt, verified_release, claims, retained):
     receipt = attempt / 'CARRY-WORK-COPY.json'
     if not receipt.exists() and not receipt.is_symlink():
         return
-    spec = json.loads((attempt.parent.parent / 'SPEC.json').read_text())
+    folder = attempt.parent.parent
+    spec = json.loads((folder / 'SPEC.json').read_text())
     with archive.regular_file(receipt) as data:
         copy = json.load(data)
     if (spec['wt'], spec['source'], spec['release']) != (copy['path'], copy['head'], verified_release):
         raise ValueError('The carry receipt does not match the verified landing specification')
     repository, path = settings['clone'], Path(copy['path'])
     if not path.exists() and not path.is_symlink():
-        return
+        return path
     reason = 'the carry checkout has changed'
     try:
-        if has_checkout_identity(copy) and same_checkout(path, copy, registered_worktrees(repository)):
-            reason = 'Git retained the dirty, locked or in-use carry checkout'
-            command(['git', '-C', repository, 'worktree', 'remove', str(path)])
-            print('removed carry worktree', path)
-            return
+        if (Path(settings['worktrees']).resolve() in path.parents and has_checkout_identity(copy)
+                and same_checkout(path, copy, registered_worktrees(repository))):
+            reason = 'another declaration claims this carry checkout'
+            if not any(owner != folder for owner in claims.get(checkout_key(path, copy), ())):
+                reason = 'Git retained the dirty, locked or in-use carry checkout'
+                command(['git', '-C', repository, 'worktree', 'remove', str(path)])
+                print('removed carry worktree', path)
+                return path
     except (OSError, subprocess.CalledProcessError):
         pass
     retained.append({'seat': settings.get('seat', 'landing seat'), 'path': str(path), 'reason': reason})
+    return path
 
 
 def held_evidence(work, record, entry):
@@ -526,8 +537,7 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
         declared.append((folder, spec, copies, evidence, retired))
         for copy, path in copies:
             if has_checkout_identity(copy):
-                key = (path, copy['head'], copy['ref'], *copy['identity'])
-                claimed_copies[key] = claimed_copies.get(key, 0) + 1
+                claimed_copies.setdefault(checkout_key(path, copy), []).append(folder)
     own_paths = {path for _, _, copies, _, _ in declared for _, path in copies}
     targets = sorted([*own_paths, *(path for _, _, _, evidence, _ in declared for _, path in evidence)])
     if any(contains(left, right) for left, right in zip(targets, targets[1:])):
@@ -542,11 +552,11 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
     archive_skips = []
     seat_retained = (clean_hosted(settings, recorder, areas, registered, by_release,
                                   keep | {release}, archive_root, archived, archive_skips) if areas else [])
-    if attempt is not None:
-        retire_carry(settings, attempt, release, seat_retained)
+    carry_path = retire_carry(settings, attempt, release, claimed_copies, seat_retained) if attempt is not None else None
     seat = settings.get('seat', 'landing seat')
     for path in sorted(registered):
-        if root in path.parents and path not in own_paths and not any(area in path.parents for area in areas):
+        if (path != carry_path and root in path.parents and path not in own_paths
+                and not any(area in path.parents for area in areas)):
             seat_retained.append({'seat': seat, 'path': str(path), 'reason': 'no recorded piece owns this checkout'})
     for folder, spec, copies, evidence, retired in declared:
         number = spec.get('release')
@@ -561,9 +571,8 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
                     reason = 'the checkout has changed'
                     try:
                         if same_checkout(path, copy, registered):
-                            key = (path, copy['head'], copy['ref'], *copy['identity'])
                             reason = 'more than one declaration claims this checkout'
-                            if claimed_copies[key] == 1:
+                            if len(claimed_copies[checkout_key(path, copy)]) == 1:
                                 reason = 'Git retained the dirty, locked or in-use checkout'
                                 command(['git', '-C', str(live), 'worktree', 'remove', str(path)])
                                 reason = None
