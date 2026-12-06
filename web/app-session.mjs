@@ -449,27 +449,33 @@ export class EditorRegistry {
     const ownsOpen = source => current() && (!previewsSource || same(this.runtime.current, sourceAuthority)) &&
       (!source || currentSource(source));
     const confirmed = source => !source?.error && source?.instance_id === this.bootstrap.instance_id && same(source.source_ref, sourceRef);
-    const showSource = async source => {
-      if (!previewsSource || !ownsOpen(source) || !confirmed(source) || source.topic_id !== topicId ||
-          source.withheld || source.removal) return source;
-      // The Reader replaces the topic's writing even while its own writing
-      // is loading. Keep the outgoing copy before drawing the source.
-      this.leaving = token;
-      await this.keepBeforeStep(this.interactive);
-      if (ownsOpen(source)) discardPreview = previewSource(source, token);
-      return source;
-    };
     const [sourceAnswer, state] = await repeatBusyRead(async () => {
       foreground ??= this.cleanup.foreground();
+      let active = true;
       try {
-        return await foreground.read(options => pairedReads([
-          this.api.view('source', sourceRef, { ...options, timing }).then(showSource),
-          this.api.view('editor_state', { source_ref: sourceRef, topic_id: topicId ?? null, limit: this.pendingPageSize, unsent: true }, { ...options, timing }),
-        ]));
+        return await foreground.read(options => {
+          const ownsPreview = source => active && !options.signal?.aborted && this.pendingOpen === token && ownsOpen(source);
+          const showSource = async source => {
+            if (!previewsSource || !ownsPreview(source) || !confirmed(source) || source.topic_id !== topicId ||
+                source.withheld || source.removal) return source;
+            // Keep outgoing writing before drawing. A foreground deadline can
+            // end this attempt while the read or the local keep is still pending.
+            this.leaving = token;
+            await this.keepBeforeStep(this.interactive);
+            if (ownsPreview(source)) discardPreview = previewSource(source, token);
+            return source;
+          };
+          return pairedReads([
+            this.api.view('source', sourceRef, { ...options, timing }).then(showSource),
+            this.api.view('editor_state', { source_ref: sourceRef, topic_id: topicId ?? null, limit: this.pendingPageSize, unsent: true }, { ...options, timing }),
+          ]);
+        });
       } catch (error) {
         discardPreview?.(); discardPreview = null;
         foreground.release(); foreground = null;
         throw error;
+      } finally {
+        active = false;
       }
     }, current);
     // A message the person may not read, such as a whisper they are not in, is
