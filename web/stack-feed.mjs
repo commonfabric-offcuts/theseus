@@ -896,6 +896,7 @@ export class StackFeed {
       const latest = this.rootOf(stack)?.position;
       const settled = (this.messages().get(item.id) ?? this.standIns.get(item.id) ?? item).acts;
       if (!latest?.below || latest.trashed || settled?.star_revision !== result.star_revision || stillKept(latest, result.acts_version)) return;
+      if (this.dossierInFeed(position.root_id)) return;
       const saved = { ...item, acts: { ...item.acts, starred: false, star_revision: result.star_revision } };
       this.showUnstarUndo(title, () => {
         this.confirmedAct('message.star', saved, { starred: true })
@@ -903,6 +904,10 @@ export class StackFeed {
         return false;
       });
     } });
+  }
+  dossierInFeed(root) {
+    const state = this.state, view = shownView(state);
+    return state.stacks.some(stack => dossierOf(stack) === root && !state.below.has(stack.id) && !view.hidden(stack));
   }
   showUnstarUndo(title, restore) {
     const undo = this.remember(() => { dismiss?.(); return restore(); }, { kind: 'kept-dossier' });
@@ -923,7 +928,8 @@ export class StackFeed {
       const position = positionOf(stack), source = { ...item, id: position.root_id, stack_position: position };
       if (this.keepArchivedStarred && position.below) {
         const restore = await this.removeDossierStars(source, () => !this.gone);
-        if (restore && !this.gone && this.rootOf(stack)?.position.below && !this.state.starred.has(position.root_id)) {
+        if (restore && !this.gone && this.rootOf(stack)?.position.below &&
+            !this.state.starred.has(position.root_id) && !this.dossierInFeed(position.root_id)) {
           this.showUnstarUndo(this.dossierName(position.root_id) || messagePreview(stack.head) || 'Dossier', restore);
         }
       } else {

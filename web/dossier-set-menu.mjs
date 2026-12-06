@@ -453,16 +453,16 @@ export class DossierSetMenu {
     const { undo } = entry;
     if (entry.used) return;
     if (action === 'stack.aside' || action === 'stack.trash' || action === 'unstar-kept') {
-      if (moved === 0) {
+      if (moved === 0 && action !== 'unstar-kept') {
         if (this.notice && this.notice === retryNotice) {
           this.notice.remove();
           this.notice = null;
         }
         return;
       }
-      const who = moved === 1 && count === 1 && undoTitle ? `“${undoTitle}”` : dossierCount(moved);
+      const who = count === 1 && undoTitle ? `“${undoTitle}”` : dossierCount(moved || count);
       const words = action === 'stack.trash' ? `Moved ${who} to Trash` :
-        action === 'unstar-kept' ? `Unstarred and archived ${who}` : `Archived ${who}`;
+        action === 'unstar-kept' ? `Unstarred${moved ? ' and archived' : ''} ${who}` : `Archived ${who}`;
       this.message(words, undo && { label: 'Undo', act: undo }, undoTitle ?? '');
       entry.notice = this.notice;
       return;
@@ -611,7 +611,7 @@ export class DossierSetMenu {
         moved = changes.filter(({ message_id, acts }) => {
           const position = positions?.get(message_id);
           if (position?.below !== true || position.trashed || position.starred.length) return false;
-          if (action === 'unstar-kept') return operation.keptRoots.has(message_id);
+          if (action === 'unstar-kept') return operation.keptRoots.has(message_id) && !handles.dossierInFeed?.(message_id);
           const revision = acts?.[0]?.after_revision;
           return Number.isSafeInteger(revision) && position.aside_revision === revision;
         }).length;
