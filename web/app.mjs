@@ -2651,6 +2651,31 @@ function drawnStarredRoot(id) {
     entry.isConnected && list.contains(section) && !list.hidden &&
     !stackState(list).waiting.size && drawn(list, id);
 }
+// A confirmed message source can supply the anchor for an explicit reply
+// as well as a navigation. Loading its page leaves the open Reader in place.
+async function loadAnchoredMessagePage(id, { dossier = false, source = null, current, windowReadStart }) {
+  const foreground = registry.cleanup.foreground();
+  try {
+    let cursor = Number.MAX_SAFE_INTEGER, args = { topic_id: topic.id, limit: 30 };
+    if (dossier) args.dossier_id = id;
+    else {
+      source ??= checkedView(await foreground.read(options => api.view('source', { kind: 'message', id }, options)), bootstrap.instance_id);
+      if (!current()) return false;
+      if (source.source_ref?.kind !== 'message' || source.source_ref.id !== id || source.topic_id !== topic.id ||
+          !Number.isSafeInteger(source.seq) || source.seq < 1) throw Error('This message could not be found in this topic.');
+      cursor = source.seq + 1;
+      args = { ...args, audience: 'all', direction: 'before', cursor };
+    }
+    const page = checkedView(await foreground.read(options => api.view('topic_messages', args, options)), bootstrap.instance_id);
+    if (!current()) return false;
+    if (dossier && (!Array.isArray(page.items) || !page.items.some(item => item.id === id) || page.items.length > args.limit ||
+        page.items.some(item => item.stack_position?.root_id !== id))) throw Error('This dossier could not be confirmed.');
+    windowTargets.add(id);
+    try { return views.messagesPage(page, { anchored: true, cursor, windowReadStart, sparse: dossier }); }
+    finally { windowTargets.delete(id); }
+  } finally { foreground.release(); }
+}
+
 async function landOnMessage(id, serial = ++landingSerial, current = () => true, dossier = false, exact = false,
   waiting = false, drawnStarredDossier = null) {
   const landingTopic = topic.id, landingViews = views;
@@ -2664,26 +2689,7 @@ async function landOnMessage(id, serial = ++landingSerial, current = () => true,
   if (local && ownWithdrawnQuestion(local, bootstrap.actor)) return Boolean(await openExact());
   const reuseDrawn = dossier && typeof drawnStarredDossier === 'function' && drawnStarredDossier() && drawnStarredRoot(id);
   if ((dossier && !reuseDrawn) || !(views.messages.has(id) || local && stackFeed.entryFor(id))) {
-    const foreground = registry.cleanup.foreground();
-    try {
-      let cursor = Number.MAX_SAFE_INTEGER, args = { topic_id: topic.id, limit: 30 };
-      if (dossier) args.dossier_id = id;
-      else {
-        const source = checkedView(await foreground.read(options => api.view('source', { kind: 'message', id }, options)), bootstrap.instance_id);
-        if (!mine()) return false;
-        if (source.source_ref?.kind !== 'message' || source.source_ref.id !== id || source.topic_id !== topic.id ||
-            !Number.isSafeInteger(source.seq) || source.seq < 1) throw Error('This message could not be found in this topic.');
-        cursor = source.seq + 1;
-        args = { ...args, audience: 'all', direction: 'before', cursor };
-      }
-      const page = checkedView(await foreground.read(options => api.view('topic_messages', args, options)), bootstrap.instance_id);
-      if (!mine()) return false;
-      if (dossier && (!Array.isArray(page.items) || !page.items.some(item => item.id === id) || page.items.length > args.limit ||
-          page.items.some(item => item.stack_position?.root_id !== id))) throw Error('This dossier could not be confirmed.');
-      windowTargets.add(id);
-      try { if (!views.messagesPage(page, { anchored: true, cursor, windowReadStart, sparse: dossier })) return false; }
-      finally { windowTargets.delete(id); }
-    } finally { foreground.release(); }
+    if (!await loadAnchoredMessagePage(id, { dossier, current: mine, windowReadStart })) return false;
   }
   if (!mine()) return false;
   // A loaded same-topic target can land during the rail's tap handler,
@@ -3476,14 +3482,42 @@ function coverWritingAvailable(topicId) {
   return !holdCardReplyRestores && !shell.peopleFenced && !topic?.archived && coverActionAvailable(topicId);
 }
 
+function publicCoverRoot(root, id, topicId) {
+  const source = root?.source;
+  if (!source || root.sourceUnavailable || root.availabilityUnconfirmed || !root.destinationAvailable ||
+      source.source_ref?.kind !== 'message' || source.source_ref.id !== id || source.topic_id !== topicId ||
+      typeof source.whisper !== 'boolean' || source.withheld || source.removal || source.withdrawal)
+    throw Error('The cover’s message is unavailable. Your Ask is kept on the cover.');
+  if (source.whisper === true) throw Error('This cover belongs to a whisper. Your Ask is kept on the cover.');
+  return source;
+}
+
 async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, direct }) {
   const available = () => coverWritingAvailable(topicId);
   const reachable = () => whisperPeople().members(topicId).some(person => person.id === keeper && !person.seat_ended);
   if (!available()) return;
   if (!quote || !keeper) throw Error('The cover’s keeper is unavailable.');
-  if (reader.dialog.open && opener.closest('#reader-cover')) {
-    await reader.close();
-    if (reader.dialog.open || !available()) return;
+  const fromReader = reader.dialog.open && opener.closest('#reader-cover') ? reader.presentation : null;
+  let root, readerCurrent;
+  if (fromReader) {
+    const access = listAccessEpoch, start = views.windowKnowledge;
+    readerCurrent = () => available() && listAccessEpoch === access && reader.dialog.open &&
+      reader.presentation === fromReader && registry.isCurrent(fromReader) && opener.isConnected;
+    const cached = registry.cards.get(id);
+    root = await registry.initializeCard({ kind: 'message', id }, topic);
+    if (!readerCurrent()) return;
+    if (root && root === cached) await retryCard(root);
+    if (!readerCurrent()) return;
+    const source = publicCoverRoot(root, id, topicId);
+    if (!messageEntries.get(id)?.isConnected) {
+      const request = ++windowReadSerial;
+      const loading = () => request === windowReadSerial && readerCurrent();
+      if (!await loadAnchoredMessagePage(id, { source, current: loading, windowReadStart: start })) {
+        if (!readerCurrent()) return;
+        throw Error('The cover’s message is unavailable. Your Ask is kept on the cover.');
+      }
+    }
+    if (!readerCurrent()) return;
   }
   let entry = messageEntries.get(id);
   let card = entry && opened(entry);
@@ -3491,14 +3525,21 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, dire
     entry = stackFeed?.land(id) ?? entry;
     card = entry && opened(entry);
   }
-  if (!card?.isConnected) throw Error('The cover’s message is unavailable.');
+  if (!card?.isConnected) throw Error('The cover’s message is unavailable. Your Ask is kept on the cover.');
+  if (fromReader) {
+    if (!readerCurrent()) return;
+    publicCoverRoot(root, id, topicId);
+    if (direct && !reachable()) throw Error('The cover’s keeper is unavailable. Open in composer to change the recipient.');
+    await reader.close();
+    if (reader.dialog.open || !available()) return;
+  }
   const p = await cardReplies.open(id, card, { focus: false, coverOnly: true });
   const composer = cardReplies.surface(p), editor = composer?.editor;
   const held = () => available() && editor && registry.isCurrent(p, editor) && !p.sourceUnavailable &&
     p.source?.topic_id === topicId && p.source?.source_ref?.id === id && !composer.state().readOnly;
   if (!held()) throw Error('The reply composer is unavailable. Your Ask is kept on the cover.');
   const whisper = p.source.whisper === true;
-  if (direct && whisper) throw Error('Open in composer to reply to this cover privately.');
+  if ((fromReader || direct) && whisper) throw Error('This cover belongs to a whisper. Your Ask is kept on the cover.');
   const other = p.source.author === bootstrap.actor ? p.source.addressees?.[0] : p.source.author;
   const recipients = whisper ? (other ? [other] : []) : reachable() ? [keeper] : [];
   if (whisper && !recipients.length) throw Error('The other person in this whisper is unavailable.');
