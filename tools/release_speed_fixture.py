@@ -12,6 +12,7 @@ from pathlib import Path
 from random import Random
 import sqlite3
 import sys
+from tempfile import TemporaryDirectory
 import threading
 import time
 from uuid import UUID
@@ -104,13 +105,23 @@ def agent_activity(path, plan):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path)
-    parser.add_argument("fixture", type=Path)
+    parser.add_argument("fixture", type=Path, nargs="?", help="Explicit directory for a fixture another tool will use")
     parser.add_argument("--quick", action="store_true", help="Exercise the fixture without recording a release reading")
     parser.add_argument("--seed-only", action="store_true")
     args = parser.parse_args()
     checkout = args.checkout.resolve(strict=True)
-    root = args.fixture.resolve()
     sys.path[:0] = [str(checkout), str(HARNESS / "tests")]
+    if args.fixture is not None:
+        return run_fixture(checkout, args.fixture.resolve(), args)
+    if args.seed_only:
+        parser.error("--seed-only requires a fixture directory for the caller to use")
+    from aim_next import host_work
+    with host_work.test_environment() as (env, _), \
+            TemporaryDirectory(prefix="release-speed-fixture-", dir=env["TMPDIR"]) as scratch:
+        return run_fixture(checkout, Path(scratch) / "fixture", args)
+
+
+def run_fixture(checkout, root, args):
     from aim_next import Store, store as core
     from aim_next.server import create_server
     from fixtures.scale_1250 import Seed, open_seed

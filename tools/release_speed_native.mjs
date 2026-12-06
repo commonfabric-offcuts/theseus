@@ -11,9 +11,12 @@ const [chrome, playwright, evidence, base, candidate, quick] = process.argv.slic
 const { chromium } = await import(pathToFileURL(join(playwright, 'index.mjs')));
 const starViews = ['stars', 'memory_stars', 'outline_star_pages'];
 const repetitions = quick ? 1 : 3;
+const tempLease = process.env.AIM_SPEED_TEMP_LEASE;
+if (tempLease !== undefined) assert.match(tempLease, /^(?:[3-9]|[1-9]\d+)$/);
+const fixtureStdio = ['pipe', 'pipe', 'pipe', ...(tempLease === undefined ? [] : [Number(tempLease)])];
 
 async function fixture(checkout, name) {
-  const child = spawn('/usr/bin/python3', ['-B', fixtureScript, checkout, join(evidence, name), ...(quick ? ['--quick'] : [])]);
+  const child = spawn('/usr/bin/python3', ['-B', fixtureScript, checkout, join(evidence, name), ...(quick ? ['--quick'] : [])], { stdio: fixtureStdio });
   const stopped = once(child, 'close');
   child.stderr.pipe(process.stderr, { end: false });
   const lines = createInterface({ input: child.stdout });
@@ -228,10 +231,12 @@ try {
     }
   }
 } finally {
-  try { await browser?.close(); }
+  let browserClosed = false;
+  try { await browser?.close(); browserClosed = true; }
   finally {
     const closed = await Promise.allSettled([...new Set(Object.values(servers))].map(value => value.close()));
     await writeFile(join(evidence, 'speed.json'), JSON.stringify(report, null, 2) + '\n');
     for (const result of closed) if (result.status === 'rejected') throw result.reason;
+    if (browserClosed) await writeFile(join(evidence, 'closed'), '1\n');
   }
 }

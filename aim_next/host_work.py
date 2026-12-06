@@ -71,8 +71,9 @@ def test_temp(create=True, *, instance=None):
 
 
 @contextmanager
-def test_environment():
-    instance = os.environ.get("THESEUS_INSTANCE")
+def test_environment(*, instance=None):
+    if instance is None:
+        instance = os.environ.get("THESEUS_INSTANCE")
     _, lease = temp_scope(instance)
     with lock(lease, fcntl.LOCK_SH) as descriptor:
         root = test_temp(instance=instance)

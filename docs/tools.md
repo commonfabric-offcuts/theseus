@@ -692,7 +692,14 @@ The release speed measures in Theseus Build use the usual outcome checks and
 owner acceptance. Before stopping any process, deploy archives the live and
 candidate Git trees and runs both on the same Chrome for Testing installation.
 The installed deploy guard owns the harness and its fixture sources.
-Each receives its own disposable database with at least 30,000 messages, 7,085
+The pair keeps its disposable databases in the selected instance's owned test
+temporary directory. The test lease protects an active pair from the sweep.
+When the browser and fixtures close, the scratch databases are removed and
+the logs and timing receipt stay with the evidence. If the pair is cut short
+while a fixture is still writing, the sweep can remove it after the lease and
+open handles are gone.
+
+Each side receives a database with at least 30,000 messages, 7,085
 dossiers and 14,800 Notebook pages. The measured topics have 6,235 and 1,458
 messages. The fixture adds 890 dossier stars and 2,752 Notebook stars through
 Core. Its Team has eight synthetic agents with post shares from 13% to 74%.
@@ -705,12 +712,13 @@ rules for agent discussion, cover changes, direct messages, answers and
 unaddressed messages. Five of those dossiers carry stars of their own.
 
 To repeat the Team-read baseline, run
-`/usr/bin/python3 -I tools/release_speed_fixture.py CHECKOUT NEW_FIXTURE_DIR`
+`/usr/bin/python3 -I tools/release_speed_fixture.py CHECKOUT`
 and keep stdin open. The tool prints the fixture origin and its per-agent
 command and turn counts. Open `?team=w` on that origin as the fixture reader
-or read `workspace_team` for workspace `w`. Closing stdin stops the server.
-Use a new disposable directory for each run so the hosted receipts use that
-fixture's authority and path.
+or read `workspace_team` for workspace `w`. Closing stdin stops the server
+and removes the fixture from owned test temp. A caller that needs a seed
+after the command exits supplies `NEW_FIXTURE_DIR --seed-only` and removes
+that directory after recording its results.
 
 In the paired browser check, every view has 25 ms of added delay. A second
 Reader open adds 80 ms to its editor-state read with the ordinary open as its

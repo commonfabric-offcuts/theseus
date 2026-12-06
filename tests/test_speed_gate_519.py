@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
+import os
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from aim_next import speed_checks
+from aim_next import host_work, speed_checks
 from fixtures.scale_1250 import open_seed
 from tools import release_speed, release_speed_fixture
 
@@ -78,6 +80,65 @@ class SpeedGateCase(unittest.TestCase):
                 item = fixture_view("pipeline_item", workspace_id="w", number=number)["item"]
                 [piece] = [piece for piece in item["pieces"] if piece["kind"] == "piece"]
                 self.assertEqual((item["glyph"], piece["started"]["by"]), ("shipped", builder))
+
+    def test_speed_comparison_puts_disposable_data_in_the_selected_instance_temp(self):
+        with TemporaryDirectory(prefix="speed-owned-") as directory:
+            root = Path(directory)
+            playwright = root / "playwright"
+            playwright.mkdir()
+            (playwright / "package.json").write_text('{"version":"fixture"}')
+            receipt = {"version": "fixture"}
+
+            for returncode in (0, 1, -9, None):
+                with self.subTest(returncode=returncode):
+                    evidence = root / str(returncode)
+                    instance = root / ("selected-%s" % returncode)
+
+                    def browser(argv, **options):
+                        scratch = Path(argv[4]).parent
+                        expected, _ = host_work.temp_scope(instance)
+                        self.assertEqual(scratch.parent, expected)
+                        self.assertEqual({options["env"][name] for name in ("TMPDIR", "TMP", "TEMP")}, {str(expected)})
+                        self.assertEqual(options["pass_fds"], (int(options["env"]["AIM_SPEED_TEMP_LEASE"]),))
+                        self.assertEqual(host_work.sweep_test_temp(instance)["status"], "in use")
+                        browser_path = Path(argv[4])
+                        browser_path.mkdir()
+                        (browser_path / "instance.sqlite3").write_bytes(b"disposable")
+                        (browser_path / "speed.json").write_text(json.dumps(receipt))
+                        options["stdout"].write("browser record\n")
+                        if returncode in (0, 1):
+                            (browser_path / "closed").write_text("1\n")
+                        if returncode is None:
+                            raise subprocess.TimeoutExpired(argv, options["timeout"])
+                        return subprocess.CompletedProcess(argv, returncode)
+
+                    with patch.dict(os.environ, {"THESEUS_LOCK_DIR": str(root / "locks")}), \
+                            patch.object(host_work, "TEST_TEMP", root / "owned"), \
+                            patch.object(release_speed.release_check, "chrome_path", return_value="chrome"), \
+                            patch.object(release_speed.release_check, "playwright_path", return_value=str(playwright)), \
+                            patch.object(release_speed, "archive", return_value="archive"), \
+                            patch.object(release_speed, "steps", return_value={"base": {}, "candidate": {}}), \
+                            patch.object(release_speed.subprocess, "check_output", return_value="node"), \
+                            patch.object(release_speed.subprocess, "run", side_effect=browser):
+                        os.environ.pop("THESEUS_INSTANCE", None)
+                        if returncode is None:
+                            with self.assertRaises(subprocess.TimeoutExpired):
+                                release_speed.measure(root, "base", "candidate", evidence, node="node", instance=instance)
+                        elif returncode:
+                            with self.assertRaisesRegex(ValueError, "browser check failed"):
+                                release_speed.measure(root, "base", "candidate", evidence, node="node", instance=instance)
+                        else:
+                            result = release_speed.measure(root, "base", "candidate", evidence, node="node", instance=instance)
+                            self.assertEqual(result["commit"], "candidate")
+                        owned, _ = host_work.temp_scope(instance)
+                        leftovers = [path for path in owned.iterdir() if path.name != host_work.OWNER_FILE]
+                        if returncode in (-9, None):
+                            self.assertEqual(len(leftovers), 1)
+                            self.assertTrue((leftovers[0] / "browser/instance.sqlite3").is_file())
+                        else:
+                            self.assertEqual(leftovers, [])
+                    self.assertEqual(json.loads((evidence / "speed.json").read_text()), receipt)
+                    self.assertEqual((evidence / "browser.log").read_text(), "browser record\n")
 
     def test_timing_floor_uses_separated_samples_and_the_live_median(self):
         timing = speed_checks.definitions()[0]

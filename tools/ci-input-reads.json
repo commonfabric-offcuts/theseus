@@ -5390,6 +5390,16 @@
       "scope": "generated/system/product"
     }
   },
+  "tests/test_speed_gate_519.py": {
+    "a43a49d03452657cb5583c2b041df471cf82d6d2245ec4e37c360e581a5c4a9b": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "85e4b607a33ae264f78785c7a5a2427b4c63daddbd15e3ad9b825ec8efa49082": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    }
+  },
   "tests/test_static_cache_904.py": {
     "5d8d24f269986a98678e899ed883c558c18e36947a3177de9b9538860861b003": {
       "inputs": [],
