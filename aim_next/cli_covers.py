@@ -264,7 +264,7 @@ class CoverVerbs:
             if not current_nature:
                 args.setdefault("nature", "Tracking")
             try:
-                chart = snapshot(self.view, self.options.release_chart, version=5)
+                chart = snapshot(self.view, self.options.release_chart, version=6, previous_stands=stands)
                 updated = update_stands(stands, chart, advance_anchor=not self.options.release_chart_on_change)
             except ValueError as error:
                 self.refuse("INVALID_ARGUMENT", str(error))

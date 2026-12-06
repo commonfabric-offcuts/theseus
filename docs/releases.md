@@ -372,12 +372,32 @@ recovery. This correction adds no deployment/recovery bypass or new CLI verb.
 
 ## Release chart predictions
 
-The `cover --release-chart` command writes version 5 of the
-`theseus-chart` fence. It carries forward the first projected live time
-for each item using the previous fence. Each pending prediction timestamp
-lists its item numbers and inclusive ranges. Once a release ships,
-its history row uses the latest of its members’ first predictions, when
-available. Charts still display fences in versions 1 to 4.
+The `cover --release-chart` command writes version 6 of the
+`theseus-chart` fence and sets the cover's first line from that snapshot.
+It keeps the newest 12 releases and their quotable passages. It reads ten
+earlier releases for the rolling median. Saved fences in versions 1 to 5
+still draw with their original history and forecast.
+
+The `day` object contains the snapshot time (`at_ms`), the unshipped
+Next count, the shipped item count and the pace per hour over the preceding
+six hours. Its `recent_releases` triples carry the release number,
+deployment time and item numbers for the timeline over those six hours.
+The expected finish is now plus the Next count divided by the pace.
+`expected_ms` is null until the six-hour window includes a shipped item.
+`slow_ms` is now plus the Next count times the latest rolling median and
+is present as a time only when it is later than the expected finish.
+
+`up_next` follows the first four queue positions. Its rows carry the item
+number, title, external wait, hold reason, saved first time and elapsed
+late minutes. An open person wait, a hands-on item or a recorded hosted
+evidence wait takes the place of a new time. An item that gets a time keeps
+it in `first_predictions` until it ships. Each pending timestamp lists
+its item numbers and inclusive ranges. Late minutes measure time past
+that first time at refresh, even if the item has since acquired a wait.
+The writer clears shipments found while reading the history and asks the
+Next read to check the remaining item numbers against recorded shipments.
+Version 6 carries forward saved pending times from versions 4 and 5.
+The cover line uses the local time of the chart writer.
 
 On refresh, the chart reads the deploy's `06-migrate.json` in the release's
 recorded evidence directory when its `02-release.json` names the same release
@@ -404,7 +424,7 @@ An already combined ordinary release reports a later Audit or Ask hold.
 A judged release in Combine or Checks reports its hosted evidence wait.
 The version 4 chart keeps its existing fields.
 
-The version 5 forecast uses separate ordinary and judged medians for
+Saved version 5 forecasts use separate ordinary and judged medians for
 the approved Review visit and the interval from approval to live. It
 reads recent release records and their source pieces. Build keeps its
 size estimate until Review, and a landing waits for both its remaining
@@ -424,9 +444,9 @@ its readout, or tap the release and choose Quote. The reply keeps the saved
 cover revision and the exact selected source words. Localized times appear
 below the passage. Earlier chart fences without saved passages still display.
 
-Projected rows have corresponding saved passages in the `Projected passages`
-section. Their wait is the same in both charts and in a quote. The browser
-places its local forecast time in the readout, between the item and the wait.
+Saved projected rows have passages in the `Projected passages` section.
+Their wait is the same in both charts and in a quote. The browser places
+its local forecast time in the readout, between the item and the wait.
 
 When the landing kit's `release_chart_cover` names an existing release chart,
 it refreshes that cover after a release and after it records a landing path,
@@ -435,6 +455,8 @@ pipeline. The kit queues the changed receipts, updates the cover in one
 process at a time, and skips settled receipts. It recovers a lost chart
 answer from the saved request. The kit uses `--release-chart-on-change`
 so a new reading that leaves the forecast unchanged keeps the current
-ETA and cover revision. Calling `cover --release-chart` directly can
-advance the ETA without changing the saved first prediction. An unreadable
+ETA and cover revision. Aging a release out of the six-hour window or
+increasing an item's late minutes can change that reading. Calling
+`cover --release-chart` directly advances the snapshot time without
+changing a saved first prediction. An unreadable
 or refused refresh reports the reason in the landing output.

@@ -2,7 +2,9 @@ import { literalTextAt } from './message-format.mjs';
 
 const NS = 'http://www.w3.org/2000/svg';
 const MAX_RELEASES = 40;
+const DAY_RELEASES = 12;
 const MAX_PROJECTED = 10;
+const UP_NEXT_COUNT = 4;
 const MAX_SOURCE = 32000;
 const PASSAGES = /\r?\nRelease passages\r?\n/;
 const PROJECTED_PASSAGES = /\r?\nProjected passages\r?\n/;
@@ -72,8 +74,7 @@ function projectTimes(rows, lastTime, snapshotTime, version) {
 }
 
 function validPredictions(data) {
-  if (!Array.isArray(data.first_predictions) || !data.release_predictions ||
-      Array.isArray(data.release_predictions) || typeof data.release_predictions !== 'object') return false;
+  if (!Array.isArray(data.first_predictions)) return false;
   const spans = [];
   let lastTime = -1;
   for (const group of data.first_predictions) {
@@ -86,9 +87,32 @@ function validPredictions(data) {
   }
   spans.sort((a, b) => a[0] - b[0]);
   if (!spans.every(([start], index) => index === 0 || spans[index - 1][1] < start)) return false;
+  if (data.version === 6) return true;
+  if (!data.release_predictions || Array.isArray(data.release_predictions) ||
+      typeof data.release_predictions !== 'object') return false;
   const releases = Object.entries(data.release_predictions);
   return releases.length <= MAX_RELEASES && releases.every(([number, time]) =>
     id(Number(number)) && String(Number(number)) === number && timestamp(time));
+}
+
+function validDay(day) {
+  const optionalTime = value => value === null || timestamp(value);
+  const optionalWords = value => value === null || typeof value === 'string' && value.trim();
+  const count = value => Number.isSafeInteger(value) && value >= 0;
+  return objectWith(day, ['at_ms', 'items_left', 'shipped_items', 'pace_per_hour',
+    'recent_releases', 'up_next', 'expected_ms', 'slow_ms']) &&
+    timestamp(day.at_ms) && count(day.items_left) && count(day.shipped_items) &&
+    Number.isFinite(day.pace_per_hour) && day.pace_per_hour >= 0 &&
+    optionalTime(day.expected_ms) && optionalTime(day.slow_ms) &&
+    (day.slow_ms === null || day.expected_ms !== null && day.slow_ms > day.expected_ms) &&
+    Array.isArray(day.recent_releases) && day.recent_releases.every(row =>
+      Array.isArray(row) && row.length === 3 && id(row[0]) && timestamp(row[1]) &&
+      Array.isArray(row[2]) && row[2].every(id)) &&
+    Array.isArray(day.up_next) && day.up_next.length === Math.min(day.items_left, UP_NEXT_COUNT) &&
+    day.up_next.every(row => objectWith(row, ['number', 'title', 'wait', 'hold',
+      'first_ms', 'late_minutes']) && id(row.number) && titleText(row.title) &&
+      optionalWords(row.wait) && optionalWords(row.hold) &&
+      optionalTime(row.first_ms) && (row.late_minutes === null || count(row.late_minutes)));
 }
 
 export function parseReleaseChart(source) {
@@ -96,16 +120,18 @@ export function parseReleaseChart(source) {
   let data;
   try { data = JSON.parse(source.split(PASSAGES, 1)[0]); } catch { return null; }
   const fields = ['version', 'kind', 'gap_cap_minutes', 'lead_cap_minutes', 'releases'];
-  if (data?.version >= 3) fields.push('projected_at_ms', 'projected');
-  if (data?.version >= 4) fields.push('first_predictions', 'release_predictions');
+  if (data?.version >= 3 && data.version <= 5) fields.push('projected_at_ms', 'projected');
+  if (data?.version === 4 || data?.version === 5) fields.push('first_predictions', 'release_predictions');
+  if (data?.version === 6) fields.push('day', 'first_predictions');
   if (data?.version === 5 && Object.hasOwn(data, 'more_waiting')) {
     if (data.more_waiting !== true) return null;
     fields.push('more_waiting');
   }
   if (!objectWith(data, fields) ||
-      ![1, 2, 3, 4, 5].includes(data.version) || data.kind !== 'dev_releases' || !positive(data.gap_cap_minutes) ||
+      ![1, 2, 3, 4, 5, 6].includes(data.version) || data.kind !== 'dev_releases' || !positive(data.gap_cap_minutes) ||
       !positive(data.lead_cap_minutes) || !Array.isArray(data.releases) ||
-      !data.releases.length || data.releases.length > MAX_RELEASES) return null;
+      (data.version !== 6 && !data.releases.length) ||
+      data.releases.length > (data.version === 6 ? DAY_RELEASES : MAX_RELEASES)) return null;
   const releases = new Set();
   const itemFields = ['number', 'title', 'first_build_ms'];
   if (data.version >= 2) itemFields.push('review_rounds');
@@ -125,12 +151,13 @@ export function parseReleaseChart(source) {
     releases.add(row.release);
     lastTime = row.deployed_ms;
   }
-  if (data.version >= 3) {
+  if (data.version >= 3 && data.version <= 5) {
     if (!timestamp(data.projected_at_ms) || !Array.isArray(data.projected) || data.projected.length > MAX_PROJECTED ||
         !data.projected.every(row => validProjectedRow(row, data.version))) return null;
     if (!projectTimes(data.projected, lastTime, data.projected_at_ms, data.version).every(timestamp)) return null;
   }
   if (data.version >= 4 && !validPredictions(data)) return null;
+  if (data.version === 6 && !validDay(data.day)) return null;
   return data;
 }
 
