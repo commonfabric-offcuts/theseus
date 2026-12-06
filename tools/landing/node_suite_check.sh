@@ -12,6 +12,10 @@
 # summary, or the carry's failure count rose without a named new failure.
 set -u
 . "$(dirname "$0")/kit.sh"
+if [ "${THESEUS_COMPARISON_WRAPPED:-}" != 1 ]; then
+  instance=$(cfg instance) || exit 2
+  THESEUS_INSTANCE="$instance" exec /usr/bin/python3 -I "$K/../with_comparison.py" /bin/bash "$0" "$@"
+fi
 CARRY="$1"; LIVE="${2:-$(cfg live)}"
 SCRATCH=$(cfg scratch) || exit 2
 OUT="${3:-$SCRATCH/node-suite}"; SPEC="${4:-}"; mkdir -p "$OUT" || exit 2

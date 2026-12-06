@@ -36,6 +36,13 @@ class Seat(unittest.TestCase):
         self.kit = self.root / 'clone' / 'tools' / 'landing'
         shutil.copytree(KIT, self.kit, ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copy(ROOT / 'tools' / 'lane_lock.py', self.kit.parent / 'lane_lock.py')
+        shutil.copy(ROOT / 'tools' / 'with_comparison.py', self.kit.parent / 'with_comparison.py')
+        package = self.kit.parents[1] / 'aim_next'
+        package.mkdir()
+        (package / '__init__.py').touch()
+        host_work = (ROOT / 'aim_next' / 'host_work.py').read_text()
+        test_temp = self.root / 'owned-test-temp'
+        (package / 'host_work.py').write_text(host_work + f'\nTEST_TEMP = Path({str(test_temp)!r})\n')
         self.settings = {key: str(self.root / key) for key in config.KEYS}
         self.settings.update({'guard': 'guard.json', 'seat': 'tester', 'workspace': 'w', 'dossier_tells': 'tony',
                               'cards_note': 'n-1', 'releases_topic': 't-1', 'remote': 'r', 'repo': 'o/r', 'release_branch': 'b'})
@@ -801,6 +808,19 @@ class NodeSuite(Seat):
         out = self.check(*self.trees('true'))
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn('every case that passed on live runs on the carry', out.stdout)
+
+    def test_comparison_uses_the_temp_root_for_the_instance_from_landing_config(self):
+        self.assertNotIn('THESEUS_INSTANCE', self.env)
+        carry, live = self.trees('true')
+        key = hashlib.sha256(os.fsencode(os.path.realpath(self.settings['instance']))).hexdigest()[:12]
+        owned = self.root / f'owned-test-temp-{key}'
+        for _ in range(2):
+            out = self.check(carry, live)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertTrue((owned / '.theseus-test-temp-v1').is_file())
+            binding = (self.root / 'out' / 'binding.txt').read_text()
+            self.assertIn(f'TMPDIR={owned}', binding)
+        self.assertFalse((self.root / 'owned-test-temp').exists())
 
     def test_an_edit_to_the_test_file_does_not_excuse_a_skip(self):
         out = self.check(*self.trees('false', self.SUITE + '// the carry edits this file\n'))

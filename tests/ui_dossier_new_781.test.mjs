@@ -8,6 +8,8 @@ import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 import { readNow } from '../web/card-reading.mjs';
 import { Marks } from '../web/marks.mjs';
 import { VisitNew } from '../web/visit-new.mjs';
+import { TopicViews } from '../web/topic-views.mjs';
+import { revisionOf } from '../web/message-edit-writing.mjs';
 
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const file = new URL('../web/reply-stacks.mjs', import.meta.url);
@@ -65,6 +67,97 @@ test('781 real header renderer derives count from unread messages and removes it
   unread.add(root.id); paint(); assert.equal(card.querySelector('.stack-new').textContent, 'New');
 });
 
+test('526 one dossier count follows confirmed sighting while the card keeps its visit look', () => {
+  const doc = miniDocument(); doc.getElementById = () => null;
+  const card = doc.createElement('button'), s = stack(), viewer = 'fixture-reader';
+  s.replies[1].unread = false; // Core settled this agent-to-agent delivery on send.
+  s.replies[2].author_id = viewer;
+  const views = new TopicViews({ instanceId: 'fixture', topicId: root.topic_id, reader: viewer });
+  for (const message of [s.head, ...s.replies]) views.messages.set(message.id, message);
+  const unread = message => !readNow(message, { viewer });
+  const state = { renaming: null, checking: new Map(), headerUnread: message => views.unreadForDossier(message, false) };
+  const paint = () => paintHead(card, s, { state, open: true, unread, nameOf: id => id, doc });
+  paint();
+  assert.equal(card.querySelector('.stack-fresh').textContent, ' · 2 for you');
+  assert.equal(card.querySelectorAll('.stack-new-action').length, 1);
+  const reading = views.dossierReading(10, 30, [root.id, middle.id, oldest.id]);
+  const receipt = { status: 'committed', recorded: true, result: { topic_id: root.topic_id, from_seq: 10, seq: 40 } };
+  assert.deepEqual(views.confirmDossierReading(reading, { ...receipt, recorded: false }), []);
+  s.replies[0].revision = 2;
+  s.replies[0].replied = { id: 'old-reply' };
+  assert.equal(unread(s.replies[0]), false, 'the prior reply still governs the card appearance');
+  assert.deepEqual(views.confirmDossierReading(reading, receipt), [root.id]);
+  paint();
+  assert.equal(card.querySelector('.stack-fresh').textContent, ' · 1 for you');
+  assert.equal(unread(s.head), true, 'seeing the head does not change its visit look');
+  const revisedReading = views.dossierReading(30, 30, [middle.id]);
+  assert.deepEqual(revisedReading.reopened, [30]);
+  assert.deepEqual(views.confirmDossierReading(revisedReading, receipt), [middle.id]);
+  paint();
+  assert.equal(card.querySelector('.stack-new-action'), null);
+});
+
+test('526 only a recorded thumbs-up settlement clears the matching header revision', async () => {
+  const viewer = 'fixture-reader';
+  const views = new TopicViews({ instanceId: 'fixture', topicId: root.topic_id, reader: viewer });
+  const painted = [], item = { ...middle, revision: 2 };
+  views.messages.set(item.id, item);
+  let receipt = { status: 'committed', recorded: true, result: {
+    message_id: item.id, topic_id: root.topic_id, thumbed: true, settled: true,
+  } };
+  let duringThumb = () => {};
+  const bindings = { views, stackFeed: { say() {}, updateReading: ids => painted.push(...ids) },
+    topic: { kind: 'topic' }, listAccessEpoch: 1, revisionOf, clearVisitNew() {},
+    beginTiming() {}, commitReload: null, reactions: { thumb: async () => { duringThumb(); return receipt; } },
+  };
+  const source = app.slice(app.indexOf('async function thumbMessage('), app.indexOf('function paintReaderThumb$()'));
+  const thumb = new Function(...Object.keys(bindings), source + '\nreturn thumbMessage;')(...Object.values(bindings));
+  receipt.recorded = false;
+  await thumb(item, true);
+  assert.equal(views.unreadForDossier(item, false), true);
+  receipt.recorded = true;
+  duringThumb = () => views.messages.set(item.id, { ...item, revision: 3 });
+  await thumb(item, true);
+  const revised = views.messages.get(item.id);
+  assert.equal(views.unreadForDossier(revised, false), true);
+  duringThumb = () => {};
+  await thumb(revised, true);
+  assert.equal(views.unreadForDossier(revised, false), false);
+  assert.deepEqual(painted, [item.id]);
+});
+
+test('526 a reply settles the matching delivery and an older reply cannot clear an edit', () => {
+  const viewer = 'fixture-reader';
+  const views = new TopicViews({ instanceId: 'fixture', topicId: root.topic_id, reader: viewer });
+  const reply = { author_id: viewer, reply_to: middle.id, sent_ms: 10 };
+  views.messages.set(middle.id, middle);
+  views.learnDossierReply(reply);
+  assert.equal(views.unreadForDossier(middle, false), false);
+  const revised = { ...middle, revision: 2, edited_ms: 20 };
+  views.messages.set(middle.id, revised);
+  views.learnDossierReply(reply);
+  assert.equal(views.unreadForDossier(revised, false), true);
+  views.learnDossierReply({ ...reply, sent_ms: 21 });
+  assert.equal(views.unreadForDossier(revised, false), false);
+});
+
+test('526 a cover receipt clears its exact delivery even when the Record opens during the read', () => {
+  const views = new TopicViews({ instanceId: 'fixture', topicId: root.topic_id, reader: 'fixture-reader' });
+  const receipt = { status: 'committed', recorded: true, result: {
+    topic_id: root.topic_id, from_seq: middle.seq, seq: middle.seq,
+  } };
+  const capture = () => views.dossierReading(middle.seq, middle.seq, [], { id: middle.id, revision: 1 });
+  const admitted = capture();
+  views.messages.set(middle.id, middle);
+  assert.deepEqual(views.confirmDossierReading(admitted, receipt), [middle.id]);
+  assert.equal(views.unreadForDossier(middle, false), false);
+  views.messages.delete(middle.id);
+  const later = capture();
+  assert.deepEqual(views.confirmDossierReading(later, receipt), []);
+  assert.equal(views.unreadForDossier(middle, false), false);
+  assert.equal(views.unreadForDossier({ ...middle, revision: 2 }, false), true);
+});
+
 function appFixture({ headNew = false, failure = false, marked = false, short = false, waiting = false } = {}) {
   const s = stack(); s.head.unread = headNew; if (short) s.replies = [{ ...oldest, unread: false }];
   const messages = new Map([s.head, ...s.replies].map(each => [each.id, each]));
@@ -73,7 +166,7 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   const doc = { visibilityState: 'visible', hasFocus: () => true, addEventListener() {} }, openedIds = new Set(), sent = [], shown = [], focuses = [], focusCalls = [], lights = [], reveals = [];
   let serial = 0, fail = failure, epoch = 1, blockWhole = null, wholeWait = null, afterSend = null, afterRepaint = null, repaints = 0;
   const makeEntry = id => {
-    const card = { dataset: { id }, isConnected: true };
+    const card = { dataset: { id }, isConnected: true, querySelector: () => ({ revision: revisionOf(messages.get(id)) }) };
     card.focus = () => {
       focusCalls.push(id);
       // A browser does not move focus or emit another focus event when the
@@ -91,7 +184,7 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
     if (fail) return { recorded: false, operation_id: envelope.operation_id, status: 'unknown' };
     return { recorded: true, operation_id: envelope.operation_id, status: 'committed', result: envelope.kind === 'message.mark'
       ? { message_id: envelope.target.message_id, mark_revision: envelope.expected.mark_revision + 1, topic_id: 'fixture-topic' }
-      : { topic_id: 'fixture-topic', from_seq: envelope.args.from_seq, seq: envelope.args.seq } };
+      : { topic_id: 'fixture-topic', from_seq: envelope.args.from_seq, seq: envelope.args.seq, seen_revisions: envelope.args.seen_revisions } };
   } };
   const marks = new Marks({ api, instanceId: 'fixture', authority: () => ({ authority_id: 'a', authority_epoch: 'e' }), doc, win: {}, id: () => 'mark-' + ++serial });
   if (marked) marks.learn(short ? root.id : newest.id, 1);
@@ -104,7 +197,7 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
     entries: () => [...entries.values()], reveal: (entry, options) => reveals.push([entry.dataset.id, options]), opened: entry => entry,
     cardScroll: { showFull: async (card, message) => { shown.push([card.dataset.id, message.body]); if (wholeWait) await wholeWait; return true; } },
     revealSelection() {}, menu: { light: entry => lights.push(entry.dataset.id) }, document: doc, onScreen: () => true, marks, api, bootstrap: { instance_id: 'fixture' },
-    crypto: { randomUUID: () => 'read-' + ++serial }, revisionOf: each => each.revision ?? 1,
+    crypto: { randomUUID: () => 'read-' + ++serial }, revisionOf, drawnRevision: face => face.revision,
     openedHere: id => { visitNew.clear(id); openedIds.add(id); }, stackMessages: () => { repaints++; afterRepaint?.(); },
     // This controller fixture observes the render request;1265 executes the
     // actual affected-dossier painter separately, with real stack owners.
@@ -135,7 +228,8 @@ test('781 app consumes three replies one by one via exact Core range, never open
     await f.openDossierNew(f.s, {});
     assert.equal(f.focuses.at(-1), id); assert.equal(f.openedIds.has(id), true);
   }
-  assert.deepEqual(f.sent.map(e => [e.kind, e.target, e.args]), [40, 30, 20].map(seq => ['topic.read_through', { topic_id: 'fixture-topic' }, { from_seq: seq, seq }]));
+  assert.deepEqual(f.sent.map(e => [e.kind, e.target, e.args]), [newest, middle, oldest].map(({ id, seq }) =>
+    ['topic.read_through', { topic_id: 'fixture-topic' }, { from_seq: seq, seq, seen_revisions: { [id]: 1 } }]));
   assert.deepEqual(f.shown.map(each => each[0]), [newest.id, middle.id, oldest.id]);
   assert.deepEqual(f.reveals.map(each => each[1]), Array(3).fill({ full: true, open: true }));
   assert.deepEqual(f.s.replies.map(each => each.id), [middle.id, newest.id, oldest.id]);
@@ -169,7 +263,7 @@ test('865 repeated selection calls keep one focus transition while lighting the 
   assert.deepEqual(f.lights, [root.id, root.id, root.id]);
   assert.deepEqual(f.focuses, [root.id], 'three calls to one already-focused node move focus only once');
   assert.equal(f.doc.activeElement, f.entry(root.id));
-  assert.deepEqual(f.sent.map(envelope => envelope.args), [{ from_seq: root.seq, seq: root.seq }]);
+  assert.deepEqual(f.sent.map(envelope => envelope.args), [{ from_seq: root.seq, seq: root.seq, seen_revisions: { [root.id]: 1 } }]);
   assert.deepEqual(f.writing, f.beforeWriting);
 });
 
@@ -286,7 +380,7 @@ test('833 New selects an already-read live arrival and clears its visit mark onl
   assert.deepEqual(f.sent[1], retry, 'unknown result retries the same exact operation');
   assert.equal(f.focuses.at(-1), newest.id);
   assert.equal(f.visitNew.has(newest.id), false);
-  assert.deepEqual(f.sent[1].args, { from_seq: newest.seq, seq: newest.seq });
+  assert.deepEqual(f.sent[1].args, { from_seq: newest.seq, seq: newest.seq, seen_revisions: { [newest.id]: 1 } });
 });
 
 // A waiting arrival is already recorded and connected, but absent from the
