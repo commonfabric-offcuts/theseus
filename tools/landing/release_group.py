@@ -263,14 +263,17 @@ def publish_recorded(folder):
     result = verified_release(folder, settings, spec)
     if result is None:
         return 3
-    published = any(path.read_text().strip() == str(spec["release"])
-                    for path in folder.glob("publish-*/published-release"))
-    if published:
+    complete = any(path.is_file() and not path.parent.is_symlink() and not path.is_symlink()
+                   and path.read_text().strip() == str(spec["release"])
+                   for path in folder.glob("publish-*/postpublication-complete"))
+    if complete:
         print(f"Release {spec['release']} is already live and published.")
         return 0
     print(f"Release {spec['release']} is already verified live. Resuming publication from {result['attempt']}.", flush=True)
-    return subprocess.run(("/bin/bash", str(KIT / "publish.sh"), str(spec["items"][0]), str(result["attempt"]),
-                           "--verified-group"), check=False).returncode
+    status = subprocess.run(("/bin/bash", str(KIT / "publish.sh"), str(spec["items"][0]), str(result["attempt"]),
+                             "--verified-group"), check=False).returncode
+    # Exit 3 is reserved for a group without a verified release to resume.
+    return 6 if status else 0
 
 
 def main():

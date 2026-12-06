@@ -17,10 +17,12 @@ counts for:
 A whisper never asks, so it never makes a topic wait on anyone.
 
 A message with someone named starts as Ask, so it waits on them until they
-answer (item 848). With nobody named it stays Send to the topic. The person's
-explicit Tell or Whisper choice wins. Nothing goes private by default except
-a reply to a whisper, to the one agent in it, which starts as a whisper and
-continues the private exchange; the person can still choose Tell.
+answer (item 848). A person's reply to an agent in the same topic starts as
+Tell when its words are a clear acknowledgement. The agent receives it like
+any addressed reply. The person's explicit Ask, Tell or Whisper choice
+wins. With nobody named the button says Send. A reply to a whisper, to the
+one agent in it, starts as a whisper and continues the private exchange.
+The person can still choose Tell.
 
 ## Writing
 

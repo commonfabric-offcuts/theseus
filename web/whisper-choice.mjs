@@ -1,6 +1,7 @@
 // How a message is sent: Whisper, Tell or Ask (docs/whispers.md), and the
 // line above Send that says in words who will see it.
 import { authorTimeAnchor, detailText } from './card-detail-dom.mjs';
+import { parseBlocks, withoutInlineEmphasis } from './message-format.mjs';
 //
 // The draft holds the person's own choice: `whisper` true when they chose
 // Whisper (or held it while a second name made it a Tell), false when they
@@ -15,6 +16,28 @@ const node = (tag, text, className) => {
   if (className) el.className = className;
   return el;
 };
+
+export const DEFAULT_REPLY = 'reply_default';
+
+// Keep in step with the positive acknowledgement rule in aim_next/reply_intent.py.
+const acknowledgement = /^(?:thank(?:s| you)(?: (?:very much|so much|a lot|again|for (?:the (?:update|help|explanation)|checking|looking into (?:this|that))))?|(?:this|that) (?:is|was) (?:(?:very|really|super) )?helpful|(?:(?:ah|oh)[,! ]+)?that['’]s (?:probably |prob )?it|i think (?:this|that) is (?:already )?resolved(?: below)?|got it|that makes sense|sounds good|i see|i agree|agreed|ok(?:ay)?|understood|👍|🙏|🙌)[.! ]*$/u;
+function infersReply(draft, names, kindOf, options) {
+  const untouched = draft.intent === DEFAULT_REPLY || draft.intent == null && draft.whisper == null;
+  return options.replyDefault && untouched && names.length > 0 && names.every(name => kindOf(name) === 'agent');
+}
+
+function acknowledges(draft) {
+  const body = draft.body ?? '';
+  const parts = /[*_]/u.test(body)
+    ? parseBlocks(body).filter(block => block.kind !== 'quote').map(({ kind, start, end }) => {
+      const written = body.slice(start, end);
+      return kind === 'code' ? written : withoutInlineEmphasis(written);
+    })
+    : body.split(/\r\n|[\r\n]/u).filter(line => !/^ {0,3}>/u.test(line));
+  const words = parts.join(' ').toLowerCase().replace(/[\p{Zs}\t\n\f\r]+/gu, ' ')
+    .replace(/^ +| +$/gu, '').replace(/^(?:@[a-z0-9_.-]+[ ,:;]+)+/u, '');
+  return !draft.attachments?.length && acknowledgement.test(words);
+}
 
 const CHOICES = [['ask', 'Ask'], ['tell', 'Tell'], ['whisper', 'Whisper']];
 const WORDS = Object.fromEntries(CHOICES);
@@ -43,6 +66,9 @@ export function defaultChoice(names, kindOf, { answeringWhisper = false } = {}) 
 // whisper to a Tell (switched), which taking that name away undoes.
 export function choiceOf(draft, names, kindOf, options = {}) {
   if (!names.length) return { choice: 'tell', switched: false };
+  if (!options.answeringWhisper && infersReply(draft, names, kindOf, options)) {
+    return { choice: acknowledges(draft) ? 'tell' : 'ask', switched: false };
+  }
   if (draft.intent === 'ask') return { choice: 'ask', switched: false };
   if (draft.whisper === true) {
     if (canWhisper(names, kindOf)) return { choice: 'whisper', switched: false };
@@ -73,7 +99,8 @@ export const unnamed = { whisper: null, intent: null };
 export function sending(draft, names, kindOf, options = {}) {
   const { choice } = choiceOf(draft, names, kindOf, options);
   if (choice === 'whisper') return { whisper: true, intent: null };
-  return { whisper: false, intent: names.length ? choice : null };
+  const inferred = !options.answeringWhisper && infersReply(draft, names, kindOf, options);
+  return { whisper: false, intent: inferred ? DEFAULT_REPLY : names.length ? choice : null };
 }
 
 // [who, what always shows, what a phone leaves out to keep Send in view]
@@ -144,14 +171,14 @@ export function sendWord(state, names) {
 // chips (the composer's who panel puts it first).
 // place: where the writing is posted when that is not the topic being read (audienceWords).
 // to: the quiet line that says who it goes to (toWords), when the composer has one.
-export function paintChoice(row, { draft, names, kindOf, everyone, send, field, chip = null, lineHost = null, readOnly = false, answeringWhisper = false,
+export function paintChoice(row, { draft, names, kindOf, everyone, send, field, chip = null, lineHost = null, readOnly = false, answeringWhisper = false, replyDefault = false,
   place = null, to = null, onChoose, nameOf = id => id }) {
   if (!row.querySelector('.intent-choice')) {
     const group = node('div', undefined, 'intent-choice');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'How this is sent');
     for (const [value, words] of CHOICES) {
       const chip = node('button', undefined, 'choice-chip'); chip.type = 'button'; chip.dataset.intent = value;
-      chip.onclick = () => { if (chip.getAttribute('aria-pressed') !== 'true') row.choose?.(value); };
+      chip.onclick = () => { if (chip.getAttribute('aria-pressed') !== 'true' || row.infersReply) row.choose?.(value); };
       chip.append(words);
       group.append(chip);
     }
@@ -168,7 +195,8 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     if (lineHost) { row.replaceChildren(group); lineHost.replaceChildren(line); } else row.replaceChildren(group, line);
   }
   row.choose = onChoose;
-  const state = choiceOf(draft, names, kindOf, { answeringWhisper });
+  row.infersReply = !answeringWhisper && infersReply(draft, names, kindOf, { replyDefault });
+  const state = choiceOf(draft, names, kindOf, { answeringWhisper, replyDefault });
   for (const chip of row.querySelectorAll('button[data-intent]')) {
     const value = chip.dataset.intent;
     const why = value === 'whisper' && !canWhisper(names, kindOf) ? (names.length > 1 ? WHISPER_TO_ONE : WHISPER_NEEDS_ONE)

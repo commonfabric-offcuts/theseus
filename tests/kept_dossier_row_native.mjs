@@ -18,8 +18,9 @@ try {
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
     const phone = width === 390, topic_id = `kept-row-${width}`, label = `${width}-${colorScheme}`;
-    const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme,
+    const context = await browser.newContext({ viewport: { width, height: 860 }, colorScheme,
       hasTouch: phone, isMobile: phone, reducedMotion: phone ? 'reduce' : 'no-preference' });
+    const page = await context.newPage();
     const errors = [], writes = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('request', request => {
@@ -44,6 +45,15 @@ try {
     const reply = await post('Check the crossing this morning.', { reply_to: kept.message_id,
       reply_without_quote: 'Additional field detail.' });
     const ordinary = await post('Weather log');
+    await act(ordinary.message_id, 'stack.name', { name: 'Weather log' });
+    await act(ordinary.message_id, 'message.star', { starred: true });
+    await post('A clear morning.', { reply_to: ordinary.message_id, reply_without_quote: 'A fixture update.' });
+    const revealed = await post('Check the western trail');
+    await act(revealed.message_id, 'stack.name', { name: 'Western trail' });
+    await act(revealed.message_id, 'message.star', { starred: true });
+    const trailReply = await post('The path is open.', { reply_to: revealed.message_id,
+      reply_without_quote: 'A fixture update.' });
+    await act(revealed.message_id, 'stack.aside', { through: trailReply.seq, clear_new: true });
     const retracted = await post('Previous crossing report', { sender: actor });
     const retractedReply = await post('The report remains available in this reply.', { reply_to: retracted.message_id,
       reply_without_quote: 'The report was replaced.' });
@@ -137,9 +147,60 @@ try {
     const received = await (await broughtBack).json();
     assert.equal(received.status, 'committed', JSON.stringify(received));
     assert.equal(writes.filter(request => request.kind === 'stack.aside').at(-1).target.message_id, retracted.message_id);
+
+    const sectionFor = (dossier, tab = page) => tab.locator(`#messages .reply-stack[data-stack="${dossier.message_id}"]`);
+    const position = async dossier => (await control({ method: 'agent_view', actor, name: 'topic_messages',
+      args: { topic_id, message_ids: [dossier.message_id] } })).items[0].stack_position;
+    const unstarHeader = async dossier => {
+      const section = sectionFor(dossier);
+      await section.waitFor();
+      const saved = await position(dossier);
+      const index = () => section.evaluate(el => [...el.parentElement.children].indexOf(el));
+      const before = await index();
+      const star = section.locator('.stack-star');
+      const [response] = await Promise.all([page.waitForResponse(response => {
+        if (new URL(response.url()).pathname !== '/api/command') return false;
+        const command = response.request().postDataJSON();
+        return command.kind === 'message.star' && command.target.message_id === dossier.message_id;
+      }), press(star.and(section.getByRole('button', { name: 'Unstar', exact: true })))]);
+      const result = await response.json();
+      assert.equal(result.status, 'committed', JSON.stringify(result));
+      assert.equal(result.result.starred, false);
+      await star.and(section.getByRole('button', { name: 'Star for me', exact: true })).waitFor();
+      await page.locator('#stack-said').filter({ hasText: 'Star taken off' }).waitFor({ state: 'attached' });
+      assert.equal(await index(), before, 'the dossier stays at the same feed position');
+      assert.equal(await toast.count(), 0, 'a dossier still in the feed does not announce Archive');
+      const after = await position(dossier);
+      assert.equal(after.aside_revision, saved.aside_revision);
+      assert.equal(after.below, saved.below);
+    };
+    await page.keyboard.press('Escape');
+    await unstarHeader(ordinary);
+    await sectionFor(revealed).waitFor({ state: 'hidden' });
+    if (phone) await press(page.locator('#rail-open'));
+    const disclosure = page.getByRole('button', { name: 'Open topics in Isolated wiring', exact: true });
+    if (await disclosure.isVisible()) await press(disclosure);
+    await press(page.locator(`#outline .ol-dossier[data-dossier-id="${revealed.message_id}"]`));
+    await unstarHeader(revealed);
+    await press(sectionFor(revealed).locator('.stack-star'));
+    await page.locator('#stack-said').filter({ hasText: 'Starred, for you only' }).waitFor({ state: 'attached' });
+    await press(page.locator('#open-dossiers-count'));
+    const revealedRow = popup.locator(`button[data-open-dossier="${revealed.message_id}"][data-kept]`);
+    await revealedRow.press('Shift+F10');
+    await press(menu.getByRole('menuitem', { name: 'Unstar' }));
+    await toast.getByRole('status', { name: 'Unstarred “Western trail”' }).waitFor();
+    await sectionFor(revealed).waitFor();
+    await snap('revealed-unstarred');
+    const fresh = await context.newPage();
+    fresh.on('pageerror', error => errors.push(error.message));
+    await fresh.goto(`${origin}/?topic=${topic_id}`);
+    await fresh.locator('body[data-ready=true]').waitFor();
+    await sectionFor(ordinary, fresh).waitFor();
+    await sectionFor(revealed, fresh).waitFor({ state: 'hidden' });
+    await fresh.close();
     assert.deepEqual(errors, []);
-    await page.close();
-    console.log(`${engine} ${label}: kept detail, flash, exact menu, multi-star Unstar, and one Undo passed.`);
+    await context.close();
+    console.log(`${engine} ${label}: kept row, multi-star Undo, and Unstar in the feed and after an archive reveal passed.`);
   }
 } finally {
   await browser?.close();

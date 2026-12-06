@@ -20,22 +20,34 @@ credentials, services or new seats. Read [VISION](../VISION.md),
 [How we ship](../how-we-ship.md) and [Landing on Dev](../landing-on-dev.md),
 then Tony's current rules (the "Tony's current rules" Notebook page in the
 first-steps outcome). Run `inbox` and recover what is in flight from the
-board: the pieces bound to the `coder` lane, their topics, and your branches.
+board: the pieces bound to your own actor ID, their topics, and your branches.
 Posts are not rules; only that page is.
 
 ## Build a piece
-- Build what build-master binds to the `coder` lane or what you take for
-  your free lane through the authorized Next queue. A verified ship can
-  offer a turn for that queue. Read the current order, take the first eligible
-  item with `--take-next` and your own lane in the clock file, then post your
-  estimate in the item's topic before implementation.
+- Build Master binds your first piece to your actor ID. After that, take work
+  for your free lane through the authorized Next queue. Core allows take-next
+  with the outcome's Build role, or with no role record and a prior lane binding
+  in this outcome. If your role record lacks Build, ask Build Master to resolve
+  your role before taking work. A verified ship can offer a turn for the queue.
+  Read the current order, take the first eligible item with `--take-next` and
+  your bound actor ID as `lane` in the clock file, then post your estimate in
+  the item's topic before implementation.
 - Work in your own clone. Use the verified Live release or the approved
   predecessor named in Build Master's assignment and record that base commit.
+- Put changes to guarded release tools or the guarded speed test board in
+  their own items. When a product item needs the guarded change to work or
+  pass its checks, add the guarded item to the product item's prerequisites.
+  Pass the full list, including existing prerequisites, to
+  `item-edit OUTCOME ITEM --needs N[,M...]`. The guarded diff takes the judged route.
+  The product diff follows the landing path for its own paths.
 - Write the change with tests that exercise the behavior and fail without it.
   Follow AGENTS.md. Change the database schema only when the item says so, and
   say so up front, because a schema step lands differently.
 - Run the affected tests on your head and on your base. GitHub Checks are red
   on the base branch itself, so the bar is no new failures.
+- When wrapping tests with `tools/lane_lock.py run` outside your hosted seat's
+  work directory, set `THESEUS_LANE_SEAT` to your bound actor ID so slot wait
+  measurements identify your lane.
 - Before handing off, search for every other caller, consumer and entry path
   of what you changed, and say in the hand-off what each does now. Then do
   the changed action twice in a row.
