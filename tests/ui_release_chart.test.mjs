@@ -52,7 +52,7 @@ test('the day snapshot draws both past plots and keeps the saved release quote',
   const at = deployed + 60000;
   const passage = 'Release 1 · Since previous release 25 min · #9 Open sooner';
   const data = { ...snapshot(), version: 6, day_predictions: [],
-    day: { at_ms: at, items_left: 1, shipped_items: 0, pace_per_hour: 0,
+    day: { at_ms: at, items_left: 1, shipped_items: 0, pace_per_hour: 0, time_zone: 'UTC',
       recent_releases: [[1, at, []]], expected_ms: null, slow_ms: null,
       up_next: [{ number: 10, title: 'Check a phone', wait: 'Tony', hold: 'Tony',
         first_ms: null, late_minutes: null }] } };
@@ -64,6 +64,7 @@ test('the day snapshot draws both past plots and keeps the saved release quote',
     { ...data, first_predictions: [] },
     { ...data, day: { ...data.day, slow_ms: at, expected_ms: at } },
     { ...data, day: { ...data.day, items_left: 2 } },
+    { ...data, day: { ...data.day, time_zone: 'Invalid/Zone' } },
     { ...data, releases: Array.from({ length: 13 }, (_, n) => row(n + 1)) },
   ]) assert.equal(parseReleaseChart(JSON.stringify(broken)), null);
   const doc = chartDocument();
@@ -78,11 +79,17 @@ test('the day snapshot draws both past plots and keeps the saved release quote',
   }
   assert.equal(cover.querySelector('[data-projected]'), null);
   const { day_predictions, ...legacyDay } = data;
-  const oldDay = { ...legacyDay, first_predictions: day_predictions };
+  const { time_zone, ...oldFields } = legacyDay.day;
+  const oldDay = { ...legacyDay, day: oldFields, first_predictions: day_predictions };
   assert.deepEqual(parseReleaseChart(JSON.stringify(oldDay)), oldDay);
   const oldDayCover = coverSheet(doc, { stands: stands.replace(JSON.stringify(data), JSON.stringify(oldDay)),
     revision: 4, root_id: 'root', waiting: [] }, options);
   assert.equal(plots(oldDayCover).length, 2);
+  assert.equal(oldDayCover.querySelector('.release-day-card'), null);
+  const unzoned = { ...data, day: oldFields };
+  const unzonedCover = coverSheet(doc, { stands: fence(unzoned), waiting: [] }, options);
+  assert.equal(plots(unzonedCover).length, 2);
+  assert.equal(unzonedCover.querySelector('.release-day-card'), null);
   const older = { ...snapshot(Array.from({ length: 40 }, (_, n) => row(n + 1))), version: 5,
     projected_at_ms: at, projected: [], first_predictions: [], release_predictions: {} };
   const oldCover = coverSheet(doc, { stands: fence(older), waiting: [] }, options);
@@ -90,12 +97,12 @@ test('the day snapshot draws both past plots and keeps the saved release quote',
 });
 
 test('the finish card shows the saved pace, release dots, waits and growing late times', () => {
-  const at = new Date(2026, 11, 5, 22, 30).getTime();
+  const at = Date.UTC(2026, 11, 6, 6, 30);
   const hour = 60 * 60000;
   const expected = at + 3 * hour;
   const late = { number: 3, title: 'Review a long item with a title that needs room',
     first_ms: at - 42 * 60000, late_minutes: 42, hold: 'audit round 2', wait: null };
-  const day = { at_ms: at, items_left: 7, shipped_items: 14, pace_per_hour: 14 / 6,
+  const day = { at_ms: at, items_left: 7, shipped_items: 14, pace_per_hour: 14 / 6, time_zone: 'America/Los_Angeles',
     recent_releases: [[3, at - hour, [1, 2]]], expected_ms: expected, slow_ms: at + 5 * hour,
     up_next: [late, { number: 4, title: 'Use a phone', first_ms: null, late_minutes: null, hold: null, wait: 'your iPhone' },
       { number: 5, title: 'Ship it', first_ms: expected, late_minutes: null, hold: null, wait: null },
@@ -103,8 +110,8 @@ test('the finish card shows the saved pace, release dots, waits and growing late
   const data = { ...snapshot(), version: 6, day_predictions: [], day };
   const paint = input => coverSheet(chartDocument(), { stands: fence(input), waiting: [] }, { nameOf: id => id });
   const cover = paint(data);
-  assert.match(cover.querySelector('.release-day-expected').text, /Sun/);
-  assert.match(cover.querySelector('.release-day-slow').text, /likely by.*Sun/);
+  assert.equal(cover.querySelector('.release-day-expected').text, '1:30 AM Sun');
+  assert.equal(cover.querySelector('.release-day-slow').text, 'likely by 3:30 AM Sun');
   assert.match(cover.querySelector('.release-day-pace').text, /14 items shipped in 1 release/);
   assert.equal(cover.querySelector('.release-day-more').text, '+3 more in Next');
   assert.equal(cover.querySelector('.release-day-wait').text, 'waits: your iPhone');

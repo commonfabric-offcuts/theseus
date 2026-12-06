@@ -5,11 +5,12 @@ import os
 import re
 import stat
 from bisect import bisect_left, bisect_right
-from datetime import datetime
+from datetime import datetime, timezone
 from itertools import islice
 from math import floor
 from pathlib import Path
 from statistics import median
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .cover_values import STANDS_CHARS
 from .delivery import _now_ms
@@ -623,7 +624,7 @@ def _keep_predictions(chart, previous):
     return dict(chart, first_predictions=_prediction_groups(pending), release_predictions=released)
 
 
-def _day_at(chart, previous, at):
+def _day_at(chart, previous, at, zone):
     day = chart['day']
     count, shipped_count = day['items_left'], day['shipped_items']
     expected = at + round(count * PACE_WINDOW_MS / shipped_count) if shipped_count else None
@@ -653,26 +654,43 @@ def _day_at(chart, previous, at):
                 if first is not None and day['at_ms'] > first else None)
         rows.append(dict(item, first_ms=first, late_minutes=late))
     data = dict(chart, day_predictions=_prediction_groups(pending + added),
-                day=dict(day, at_ms=at, expected_ms=expected, slow_ms=slow, up_next=rows))
+                day=dict(day, at_ms=at, expected_ms=expected, slow_ms=slow, up_next=rows,
+                          time_zone=getattr(zone, 'key', 'UTC')))
     data.pop('recorded_shipments', None)
     return data
 
 
-def _finish_time(stamp):
-    local = datetime.fromtimestamp(stamp / 1000)
+def _day_zone():
+    # Use the writer's named time zone on both the cover and the timeline.
+    selected = os.environ.get('TZ', '').lstrip(':')
+    if not selected:
+        selected = str(Path('/etc/localtime').resolve())
+    if selected.startswith('/'):
+        selected = selected.partition('/zoneinfo/')[2]
+    if selected:
+        try:
+            return ZoneInfo(selected)
+        except (ValueError, ZoneInfoNotFoundError):
+            pass
+    # A copied zone file or a POSIX rule has no IANA name that the browser can use.
+    return timezone.utc
+
+
+def _finish_time(stamp, zone):
+    local = datetime.fromtimestamp(stamp / 1000, zone)
     return f"{local.hour % 12 or 12}:{local:%M %p %A}"
 
 
-def _day_stands(before, day):
+def _day_stands(before, day, zone):
     count = day['items_left']
     line = f"Next: {count} {'item' if count == 1 else 'items'} left"
     expected, slow = day['expected_ms'], day['slow_ms']
     if expected is None:
         line += ' · No finish estimate yet'
     else:
-        line += f", done about {_finish_time(expected)} at {day['pace_per_hour']:.1f} items an hour"
+        line += f", done about {_finish_time(expected, zone)} at {day['pace_per_hour']:.1f} items an hour"
         if slow is not None:
-            line += f", likely by {_finish_time(slow)}"
+            line += f", likely by {_finish_time(slow, zone)}"
         line += '.'
     if before.startswith('Next: '):
         _, newline, rest = before.partition('\n')
@@ -688,18 +706,19 @@ def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True):
         chart = _keep_predictions(chart, previous if previous.get('version') in (4, 5) else {})
     old_day = None
     if chart['version'] == 6:
+        zone = _day_zone()
         previous_day = previous.get('day')
         previous_at = previous_day.get('at_ms') if isinstance(previous_day, dict) else None
         if not advance_anchor and _timestamp(previous_at):
-            old_day = _day_at(chart, previous, previous_at)
-        chart = _day_at(chart, previous, chart['day']['at_ms'])
-        before = _day_stands(before, chart['day'])
+            old_day = _day_at(chart, previous, previous_at, zone)
+        chart = _day_at(chart, previous, chart['day']['at_ms'], zone)
+        before = _day_stands(before, chart['day'], zone)
     for drop in range(max(1, len(chart['releases']))):
         data = dict(chart, releases=chart['releases'][drop:])
         words = before + _chart_fence(data) + after
         if len(words) <= limit:
             if old_day and len(stands) <= limit:
-                old_words = (_day_stands(before, old_day['day'])
+                old_words = (_day_stands(before, old_day['day'], zone)
                              + _chart_fence(dict(old_day, releases=data['releases'])) + after)
                 if old_words == stands:
                     return stands
