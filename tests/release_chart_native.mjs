@@ -158,6 +158,8 @@ try {
         const [first, , shared] = facts.waiting_asks;
         const target = ask => '?' + new URLSearchParams({ topic: ask.topic, message: ask.message });
         assert.equal(await labels.first().getAttribute('href'), target(first));
+        assert.equal(await labels.first().evaluate(chip => chip.getClientRects().length), 1,
+          'the overdue row keeps the recipient link in one box');
         assert.equal(await labels.last().getAttribute('href'), target(shared));
         assert.ok(!requests.includes('releases') && requests.filter(name => name === 'pipeline').length <= 1,
           JSON.stringify(requests));
