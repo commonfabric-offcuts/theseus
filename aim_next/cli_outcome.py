@@ -8,7 +8,9 @@ calls to add their arguments. Times are absolute local times.
 
 import json
 from pathlib import Path
+import subprocess
 import time
+from . import work_copies
 from .judgment import source_diff, source_test_bodies
 
 # What an excerpt or line of a held message shows in place of its words (docs/message-edit.md): its author has it open
@@ -110,6 +112,8 @@ def register(verb):
     freeze.add_argument("--repo", required=True)
     freeze.add_argument("--base", required=True)
     freeze.add_argument("--head", required=True)
+    freeze.add_argument("--work-copy", action="append", default=[])
+    freeze.add_argument("--keep-evidence", action="append", default=[])
     move_piece = verb("move-piece")
     move_piece.add_argument("piece")
     move_piece.add_argument("--topic", required=True)
@@ -386,9 +390,24 @@ class PipelineVerbs:
             test_sources = source_test_bodies(options.repo, options.head, files)
         except ValueError as error:
             self.refuse('INVALID_ARGUMENT', str(error))
+        prepared = None
+        try:
+            seat_dir = (self.profile.outbox_path.resolve().parent if options.broker else
+                        Path(options.profile).resolve().parent if options.profile else None)
+            prepared = work_copies.prepare_source(self.profile.db_path.parent, self.binding, observed["workspace_id"],
+                                                 options.piece, options.repo, options.head, options.work_copy,
+                                                 options.keep_evidence, seat_dir=seat_dir)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            if options.work_copy or options.keep_evidence:
+                self.refuse('INVALID_ARGUMENT', str(error))
+            self.out.plain(f'Could not record this hosted work copy: {error}')
         result = self.command('pipeline.freeze', {'piece_id': options.piece},
             {'base_commit': options.base, 'head_commit': options.head, 'files': files, 'test_sources': test_sources},
             {'piece_revision': observed['piece_revision']})
+        try:
+            work_copies.save_source(prepared, result['freeze']['piece_revision'])
+        except (OSError, ValueError, KeyError) as error:
+            self.out.plain(f'The source is frozen. Could not record its hosted work copies: {error}')
         self.out.plain('froze %s at %s · %s' % (options.piece, options.head,
             'judged' if result['freeze']['judged'] else 'ordinary'))
 

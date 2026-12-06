@@ -313,6 +313,7 @@ class Landing(Seat):
         (self.kit / 'post_dossier.sh').write_text("printf 'posted fixture\\n'\n")
         (self.kit / 'cards_add.py').write_text("print('on the page: fixture')\n")
         (self.kit / 'verify_published_release.py').write_text("print('verified published release fixture')\n")
+        (self.kit / 'cleanup_released_work.py').write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
         posts = Path(self.settings['posts'])
         dossier = posts / 'dossier-1300.txt'
         for draft in (dossier, posts / 'card-1300.md', posts / 'card-1301.md'):
@@ -323,6 +324,8 @@ class Landing(Seat):
         for group in (False, True):
             with self.subTest(group=group):
                 folder = self.folder('1300-1301' if group else '1300')
+                specification = folder / 'SPEC.json'
+                specification.write_text(json.dumps(dict(json.loads(specification.read_text()), release=9)))
                 (folder / 'MERGE-BODY.txt').write_text('Fixture merge body\n')
                 argv = ['/bin/bash', str(self.kit / 'land_ordinary.sh'), '1300', str(worktree)]
                 if group:
@@ -336,6 +339,7 @@ class Landing(Seat):
                 self.assertEqual(land_args, [str(folder)] + (['--attempt', str(attempt)] if group else []))
                 expected = ['1300', str(dossier), str(attempt)]
                 self.assertEqual(evidence_args, expected)
+                self.assertEqual(json.loads((publication / 'cleanup.out').read_text()), ['1300', '9', str(attempt)])
                 if group:
                     publication.rename(folder / 'initial-publication')
                     out = subprocess.run(

@@ -96,6 +96,44 @@ class PostAndOutboxCase(AgentVerbCase):
         source = self.store.view("owner", "source", {"source_ref": {"kind": "message", "id": ask}})
         self.assertEqual(source["question"]["choice_rows"][0]["answer"]["option"], "Ship both fixes")
 
+    def test_reading_a_cover_decision_leaves_both_waits_and_each_answer_is_exact(self):
+        root = self.opening["id"]
+        self.participation("agent-b", True)
+
+        def decide(agent, words):
+            code, _, err = self.run_cli("reply", root, "--quote", "Opening message", "--decide", "owner",
+                                        "--option", "Tuesday", "--option", "Wednesday", "--default", "Tuesday",
+                                        words, actor=agent)
+            self.assertEqual(code, 0, err)
+            return self.latest()[:2]
+
+        def waits():
+            cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+            return {wait["ask_id"] for wait in (cover or {}).get("waiting", [])}
+
+        def unread():
+            page = self.store.view("owner", "topic_messages", {"topic_id": "t1", "limit": 20})
+            return {item["id"] for item in page["items"] if item["unread"]}
+
+        earlier, _ = decide("agent-a", "When should the volunteers arrive?")
+        decision, seq = decide("agent-b", "When should the doors open?")
+        self.assertEqual(waits(), {earlier, decision})
+        self.assertEqual(unread() & {earlier, decision}, {earlier, decision})
+        self.committed(self.command("topic.read_through", {"from_seq": seq, "seq": seq},
+                                    target={"topic_id": "t1"}))
+        self.assertEqual(unread() & {earlier, decision}, {earlier})
+        self.assertEqual(waits(), {earlier, decision})
+        self.committed(self.command("message.post", {"body": "A note about the original topic.", "reply_to": root},
+                                    target={"topic_id": "t1"}))
+        self.assertEqual(waits(), {earlier, decision})
+        self.committed(self.command("message.choose", {"ordinal": 0}, target={"message_id": decision},
+                                    expected={"message_revision": 1}))
+        self.assertEqual(waits(), {earlier})
+        self.committed(self.command("message.post", {"body": "Wednesday works for our volunteers.",
+                                    "reply_to": earlier, "addressees": ["agent-a"], "intent": "tell"},
+                                    target={"topic_id": "t1"}))
+        self.assertEqual(waits(), set())
+
     def test_decide_keeps_the_whole_question_with_literal_question_marks(self):
         root = self.opening["id"]
         for question in ("Should we file item No. 518 as a Fix or a Build?",

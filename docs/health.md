@@ -388,6 +388,10 @@ returns:
 | `machine` | Current `load` (1, 5 and 15 minute averages) and `cpus`, each `null` when unavailable. The runner sample adds `sample_ms`, `sample_stale`, `disk_free_bytes`, `disk_drop_gb_per_min`, `power_source` (`ac`, `battery` or `null`) `battery_percent`, and `charging`. Unavailable values are `null`. `disk_floor_bytes` and `battery_floor_percent` give the thresholds. `refresh_in_ms` gives the quiet Health page a refresh interval |
 | `schema_version`, `read_ms`, `commit_seq` | the database version, when the view was read, and the commit it was read at |
 
+The disk row's `machine.disk_history` holds up to 120 successful samples from
+the last two hours, each `[sample_ms, free_bytes]`. The Health trend leaves a
+gap when the runner misses more than three minutes of samples.
+
 Over HTTP the server adds `server: {started_ms, pid, live_feed}`, the one line
 Core cannot know.
 
