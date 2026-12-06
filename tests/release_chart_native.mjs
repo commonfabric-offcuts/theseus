@@ -181,6 +181,8 @@ try {
         await gap.locator('.chart-readout').filter({ hasText: 'Release 11' }).waitFor();
         const passage = await gap.locator('.chart-readout').textContent();
         assert.match(passage, /Since previous release 5 min/);
+        assert.doesNotMatch(passage, /forecast|\bmin late\b/i);
+        assert.equal(await cover.locator('.release-chart-prediction-tick, .release-chart-prediction-key').count(), 0);
         const median = gap.locator('.release-chart-median');
         assert.match(await median.getAttribute('d'), /^M22 111\.33/);
         await cover.screenshot({ path: join(output, `${width}-${colorScheme}-calendar-day.png`) });

@@ -36,6 +36,7 @@ from .whispers import actor_kind, private_source_refused
 from .message_edit import held_refusal, is_held, words as message_words, withheld
 from .removal import value as removal_value
 from .piece_freeze import PieceFreezes
+from .release_chart import MAX_DATE_MS, UP_NEXT_COUNT
 from .piece_landing_path import PieceLandingPaths, UNCHECKED_FORECAST, forecast_wait
 from .ordinary_landing import (combined_group_offer, combined_offer, group_offer, landing_live_base,
                                offer_state, read_group_sources, tell_offer)
@@ -2159,6 +2160,10 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         section = args.get("section", "now")
         if section not in SECTIONS + ("dropped", "shipped"):
             raise Refusal("INVALID_ARGUMENT", "section is now, next, later, candidates, dropped or shipped")
+        forecast_at = args.get("chart_forecast_at_ms")
+        if "chart_forecast_at_ms" in args and (
+                section != "next" or type(forecast_at) is not int or not 0 <= forecast_at <= MAX_DATE_MS):
+            raise Refusal("INVALID_ARGUMENT", "Chart forecasts name a timestamp on the Next pipeline")
         offset = args.get("cursor", 0)
         limit = _page_size(args)
         if "waiting_now_limit" in args:
@@ -2197,6 +2202,14 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                 break
             items.append(item)
             size += encoded
+        if forecast_at is not None and offset < UP_NEXT_COUNT:
+            upcoming = items[:UP_NEXT_COUNT - offset]
+            allowances = self._typical_build_to_live(db, workspace["id"], {item["size"] for item in upcoming}, forecast_at)
+            for item in upcoming:
+                item["chart_build_allowance_ms"] = allowances[item["size"]]
+                if pipeline["ships_in_releases"]:
+                    item["chart_first_live_ms"] = self._chart_first_live(db, workspace["id"], item["number"],
+                                                                       at_ms=forecast_at)
         answer["items"] = items
         answer["next_cursor"] = offset + len(items) if offset + len(items) < len(rows) else None
         return answer
