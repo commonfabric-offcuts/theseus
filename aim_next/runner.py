@@ -319,10 +319,11 @@ class Runner:
         db.create_function("hosted_execution_allowed", 2, self._hosted_execution_allowed)
         return "NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=recipient_schedule.recipient_id AND end_state IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM metadata WHERE key='hosted_control.v1:'||recipient_schedule.recipient_id AND NOT hosted_execution_allowed(value,recipient_schedule.recipient_id))"
 
-    def _next_due(self, db, now, routed=None, *, queue_started_ms=None):
+    def _next_due(self, db, now, routed=None, *, queue_started_ms=None, restart_skips=None):
         builds = []
         if queue_started_ms is not None:
-            builds = builder_wake.offers(self, db, self._runner_state(db), json.loads(routed), now)
+            builds = builder_wake.offers(self, db, self._runner_state(db), json.loads(routed), now,
+                                         restart_skips=restart_skips)
             routed = builder_wake.routes_ready_for_release(routed, builds, now)
         if routed is None:
             row = db.execute("SELECT next_due_ms FROM recipient_schedule INDEXED BY due_recipients WHERE enabled=1 AND pending_count>0 AND next_due_ms IS NOT NULL AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT 1").fetchone()
@@ -370,12 +371,16 @@ class Runner:
             builds = (builder_wake.offers(self, db, state, json.loads(routed), now)
                       if queue_started is not None else [])
             ready_routes = builder_wake.routes_ready_for_release(routed, builds, now)
-            # Each routed recipient is one primary-key probe; people and agents
-            # without a route are never read, claimed or attempted here.
-            rows = db.execute("SELECT * FROM recipient_schedule INDEXED BY sqlite_autoindex_recipient_schedule_1 WHERE recipient_id IN (SELECT value FROM json_each(?)) AND enabled=1 AND pending_count>0 AND next_due_ms<=? AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT ?", (ready_routes, now, limit)).fetchall()
             ready_builds = {offer["actor"]: offer for offer in builds if offer["due"] <= now}
+            restart = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "restart"), None)
+            # Each routed recipient is one primary-key probe; people and agents
+            # without a route are never read, claimed or attempted here. A
+            # sustained inbox at another seat must not starve a restart.
+            rows = []
+            if restart is None:
+                rows = db.execute("SELECT * FROM recipient_schedule INDEXED BY sqlite_autoindex_recipient_schedule_1 WHERE recipient_id IN (SELECT value FROM json_each(?)) AND enabled=1 AND pending_count>0 AND next_due_ms<=? AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT ?", (ready_routes, now, limit)).fetchall()
             if not rows and queue_started is not None:
-                ready = next(iter(ready_builds.values()), None)
+                ready = restart or next(iter(ready_builds.values()), None)
                 if ready is not None:
                     actor = ready["actor"]
                 else:
@@ -420,7 +425,10 @@ class Runner:
                 elif row["recipient_id"] in ready_builds:
                     build = ready_builds[row["recipient_id"]]
                     builder_wake.record_claim(db, build, attempt, claim, now)
-                    claims[-1]["builder_wake"] = build["notice"]
+                    notice = build["notice"]
+                    if notice["kind"] == "restart":
+                        notice = dict(notice, source=build["source"])
+                    claims[-1]["builder_wake"] = notice
             due = self._next_due(db, now, routed, queue_started_ms=queue_started)
             return {"status": "ok", "claims": claims, "scanned": len(rows), "next_due_ms": due}, bool(claims) or settled or released
         return self._effect(guard, action)
@@ -966,13 +974,17 @@ class Runner:
                     state = self._runner_state(db)
                     queue_started = state["runner_started_ms"] if queue_hint else None
                     now = delivery._now_ms()
+                    restart_skips = [] if queue_hint else None
                     result = {"instance_id": self.instance_id, "state": state["state"],
                               "version": state["version"], "lease_until_ms": state["lease_until_ms"],
-                              "next_due_ms": self._next_due(db, now, routed, queue_started_ms=queue_started),
+                              "next_due_ms": self._next_due(db, now, routed, queue_started_ms=queue_started,
+                                                           restart_skips=restart_skips),
                               "hosted_seats": self._seat_schedule(db),
                               "hosted_controls": {agent: self._hosted_control_read(db, agent) for agent in json.loads(routed)}}
                     if state["reason_code"] is not None:
                         result["reason_code"] = state["reason_code"]
+                    if restart_skips:
+                        result["restart_skips"] = restart_skips
                     revisions = (signal_sender_revisions if signal_sender_revisions is not None
                                  else {owner_signal.RECIPIENT: signal_sender_revision})
                     senders = owner_signal.matching_senders(self.path, self.instance_id, revisions)

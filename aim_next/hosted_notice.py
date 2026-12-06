@@ -45,17 +45,20 @@ def queue_notice(number, announced_seq):
 
 
 
-def builder_notice(wake, announced_seq, deliveries=None):
+def builder_notice(wake, announced_seq, deliveries=None, *, lane=None):
     if wake["kind"] == "restart":
         why = "The Theseus runner restarted and the previous turn was interrupted."
         if wake["release"] is not None:
             why += f" Live is Release {wake['release']}."
+        if lane is not None and SAFE_ID.fullmatch(lane):
+            why += f" Your seat is in lane {lane}."
     else:
         why = "Theseus woke this builder after its previous turn ended and the lane had work to continue."
     task = "Continue the interrupted work using your bound inbox."
     if wake["item"] is not None:
         topic = wake["topic"]
-        task = f"Continue your bound item {wake['item']}."
+        task = (f"You have bound item {wake['item']}." if wake["kind"] == "restart"
+                else f"Continue your bound item {wake['item']}.")
         if isinstance(topic, str) and SAFE_ID.fullmatch(topic):
             task += f" Read its topic with aim-next read {topic}."
     lead = {"type": "text", "text": why + " " + task, "text_elements": []}

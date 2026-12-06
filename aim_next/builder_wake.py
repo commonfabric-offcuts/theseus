@@ -8,6 +8,7 @@ from . import delivery, queue_wake
 from .agent_roles import role_holders
 from .contract import Refusal
 from .piece_clock import PREFIX as CLOCK_PREFIX
+from .route_pins import RoutePinError
 
 
 QUIET_MS = 4 * 60 * 1000
@@ -115,50 +116,87 @@ def _startup_release(db, state):
     return None, state["runner_started_ms"] + RELEASE_RECORD_WAIT_MS
 
 
-def offers(store, db, state, routed, now):
-    actors = sorted(set(routed) & queue_wake._active_hosted_routes(store, db, now))
-    if not actors:
+def _unrouted_restarts(db, state, routes):
+    # Each actor has just its latest turn marker. Include seats missing from
+    # the new route map so their interruptions have an observable decision.
+    rows = db.execute("SELECT substr(key,?),value FROM metadata WHERE key GLOB ?",
+                      (len(TURN) + 1, TURN + "*"))
+    for actor, value in rows:
+        if actor in routes:
+            continue
+        ended = json.loads(value)
+        if ended["kind"] == "restart" and ended["runner"] != state["runner_token"]:
+            reason = "already_woken" if was_delivered(db, actor, ended["source"]) else "no_hosted_route"
+            yield dict(lane=actor, source=ended["source"], reason=reason)
+
+
+def offers(store, db, state, routed, now, *, restart_skips=None):
+    published = queue_wake._active_hosted_routes(store, db, now)
+    actors = set(routed) & published
+    if not actors and not (published and restart_skips is not None):
         return []
+    startup = None
+    if restart_skips is not None:
+        for skipped in _unrouted_restarts(db, state, actors):
+            if startup is None:
+                startup = _startup_release(db, state)
+            restart_skips.append(dict(skipped, release=startup[0]))
     fallback_builder, _ = queue_wake.build_target(store, db, now)
     pieces = _work(db, actors, fallback_builder)
-    startup_release = None
     result = []
-    for actor in actors:
+    for actor in sorted(actors):
         work = pieces.get(actor)
         ended = queue_wake._record(db, TURN + actor)
-        if (not ended and work is None) or not queue_wake._has_hosted_route(store, db, actor):
+        if not ended and work is None:
             continue
-        schedule = queue_wake._available(store, db, actor, allow_pending=True)
-        if schedule is None:
-            continue
-        thread = store._hosted_thread(db, actor)
+        try:
+            thread = store._hosted_thread(db, actor)
+        except RoutePinError:
+            thread = None
         if ended is None and work is not None:
             ended = _before_upgrade(db, actor, thread)
-        if not ended or ended["thread"] != thread or not ended["kind"]:
+        if not ended or not ended["kind"]:
             continue
         kind = ended["kind"]
-        if (kind == "idle" and work is None or
-                kind == "restart" and ended["runner"] == state["runner_token"]):
+        restart = kind == "restart"
+        if restart and ended["runner"] == state["runner_token"]:
             continue
+        if not restart and work is None:
+            continue
+        if restart and startup is None:
+            startup = _startup_release(db, state)
+        release, record_due = startup if restart else (None, 0)
+
         if was_delivered(db, actor, ended["source"]):
+            schedule, reason = None, "already_woken"
+        elif thread is None:
+            schedule, reason = None, "no_hosted_pin"
+        elif thread != ended["thread"]:
+            schedule, reason = None, "thread_changed"
+        else:
+            schedule, reason = queue_wake._availability(store, db, actor, allow_pending=True, thread=thread)
+        if schedule is None:
+            if restart and restart_skips is not None:
+                restart_skips.append(dict(lane=actor, source=ended["source"], release=release, reason=reason))
             continue
+
         if work is not None:
             try:
                 store._topic(db, actor, work["topic_id"])
             except Refusal:
-                continue
-            if store._closed(db, work["workspace_id"]) is not None or _held(store, db, actor, work):
-                continue
+                work = None
+            if work is not None and store._closed(db, work["workspace_id"]) is not None:
+                work = None
+        # Piece workflow gates the idle reminder. It never gates recovering a
+        # seated turn, even while a release is closing the bound piece.
+        if not restart and (work is None or _held(store, db, actor, work)):
+            continue
         due = ended["at_ms"]
-        release, record_due = None, 0
-        if kind == "idle":
+        if restart:
+            due = max(due, record_due)
+        else:
             assignment_ms = work["bound_ms"] if work["bound_ms"] is not None else work["entered_ms"]
             due = max(due, assignment_ms) + QUIET_MS
-        else:
-            if startup_release is None:
-                startup_release = _startup_release(db, state)
-            release, record_due = startup_release
-            due = max(due, record_due)
         # A refused or expired dispatch did not necessarily start a turn.
         # Its exact native start is reconciled before another is sent.
         previous = queue_wake._record(db, CLAIM + actor)
@@ -168,7 +206,10 @@ def offers(store, db, state, routed, now):
             if finished is not None:
                 due = max(due, finished["finished_ms"] + delivery.REWAKE_MS)
         due = max(due, schedule["claim_until_ms"] or 0)
-        result.append(dict(actor=actor, due=due, record_due=record_due, source=ended["source"], piece=work["id"] if work else None,
+        if restart and restart_skips is not None and record_due > now:
+            restart_skips.append(dict(lane=actor, source=ended["source"], release=release, reason="awaiting_release"))
+        result.append(dict(actor=actor, due=due, record_due=record_due,
+                           source=ended["source"], piece=work["id"] if work else None,
                            notice=dict(kind=kind, item=work["number"] if work else None,
                                        topic=work["topic_id"] if work else None,
                                        release=release,

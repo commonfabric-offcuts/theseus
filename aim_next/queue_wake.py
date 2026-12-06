@@ -130,24 +130,38 @@ def _candidate(store, db, actor, legacy):
 
 
 def _available(store, db, actor, *, allow_pending=False):
+    thread = store._hosted_thread(db, actor)
+    schedule, _ = _availability(store, db, actor, allow_pending=allow_pending, thread=thread)
+    return schedule
+
+
+def _availability(store, db, actor, *, allow_pending, thread):
     schedule = db.execute(
-        "SELECT s.claim_token,s.claim_until_ms,coalesce(s.pending_count,0) AS pending_count "
+        "SELECT s.claim_token,s.claim_until_ms,coalesce(s.pending_count,0) AS pending_count, "
+        "EXISTS (SELECT 1 FROM hosted_seats h WHERE h.agent_id=a.id AND h.end_state IS NOT NULL) AS ending "
         "FROM actors a LEFT JOIN recipient_schedule s ON s.recipient_id=a.id "
         "WHERE a.id=? AND a.kind='agent' AND a.enabled=1 AND coalesce(s.enabled,1)=1 "
-        "AND (? OR coalesce(s.pending_count,0)=0) "
-        "AND NOT EXISTS (SELECT 1 FROM hosted_seats h WHERE h.agent_id=a.id AND h.end_state IS NOT NULL)",
-        (actor, allow_pending),
+        "AND (? OR coalesce(s.pending_count,0)=0)", (actor, allow_pending),
     ).fetchone()
+    if schedule is None:
+        return None, "schedule_unavailable"
+    if schedule["ending"]:
+        return None, "seat_ending"
     control = store._hosted_control_read(db, actor) or {"desired": "running"}
-    if schedule is None or control["desired"] != "running" or control.get("ending"):
-        return None
-    thread = store._hosted_thread(db, actor)
-    if thread is None or db.execute(
+    if control.get("fault"):
+        return None, control["fault"].lower()
+    if control.get("ending"):
+        return None, "seat_ending"
+    if control["desired"] != "running":
+        return None, "operator_stopped"
+    if thread is None:
+        return None, "no_hosted_pin"
+    if db.execute(
         "SELECT 1 FROM hosted_turns INDEXED BY hosted_turns_open WHERE thread_id=? AND final_status IS NULL LIMIT 1",
         (thread,),
     ).fetchone():
-        return None
-    return schedule
+        return None, "turn_active"
+    return schedule, None
 
 
 def offer(store, db, started_ms, routed, now):
