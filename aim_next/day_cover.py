@@ -8,14 +8,13 @@ from .contract import Refusal, _json
 from .cover_echo import has_cover_steps, write_cover_steps
 from .cover_values import STANDS_CHARS, has_cover_words, stored_value
 from .health import HEALTH_ACTOR, MINUTE_MS, RELEASE_GAP_MS
-from .release_chart import WAIT_WORDS, _schema_step, snapshot, update_stands
+from .release_chart import RELEASE_STATUS, WAIT_WORDS, _schema_step, snapshot, update_stands
 from .releases import COMMIT, DEPLOYMENT_ORDER
 from .stacks import StackRoots
 
 
 GAP_INTERVAL_MS = 20 * MINUTE_MS
 EDIT_GRACE_MS = 15 * MINUTE_MS
-STATUS = "Release status: "
 
 
 def _key(workspace_id):
@@ -42,10 +41,10 @@ def _status_line(stands, status):
     position = index
     while position < len(lines) and not lines[position].strip():
         position += 1
-    if position < len(lines) and lines[position].startswith(STATUS):
-        lines[position] = STATUS + status
+    if position < len(lines) and lines[position].startswith(RELEASE_STATUS):
+        lines[position] = RELEASE_STATUS + status
     else:
-        lines.insert(index, STATUS + status)
+        lines.insert(index, RELEASE_STATUS + status)
     return "\n".join(lines)
 
 
@@ -297,7 +296,7 @@ class DayCover:
                     if step is not None:
                         row["schema_step"] = step
                 try:
-                    words = update_stands(stands, chart, advance_anchor=False)
+                    words = update_stands(stands, chart, advance_anchor=False, preserve_authored_next=True)
                     asks = chart.get("chart_asks", [])
                 except ValueError as failed:
                     error = str(failed)

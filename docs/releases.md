@@ -538,8 +538,9 @@ in Core’s pipeline order. Next names the first startable item. The
 registered cover receives the release chart even when the kit has a
 separate `release_chart_cover`. If both settings name the same cover,
 the configured chart refresh supplies its chart. The forecast stays
-first, with the release status following it. A replay of the same
-deployment leaves the cover as it is.
+first, with the release status following it. An authored Next note
+stays with the cover prose. A replay of the same deployment leaves
+the cover as it is.
 The landing caller receives the result of the refresh without needing
 access to the dossier. A chart with an explicit calendar range keeps that
 range. Registration takes effect on the next deployment or qualifying gap.

@@ -236,6 +236,24 @@ class DayCoverCase(PipelineCase):
             self.assertIn(f"Release status: Release {release} is Live.", registered["stands"])
             self.assertIn({"key": "why", "text": "Keep the reason"}, registered["sections"])
 
+    def test_day_chart_keeps_an_authored_next_note_below_the_forecast_and_status(self):
+        configured = self.root
+        self.open_private_day_cover()
+        self.committed(self.bind(self.root))
+        self.add("Queued work")
+        note = "Next: Call the reviewer after lunch"
+        self.write_cover(nature="Tracking", stands=note + "\n\nKeep the day's notes.")
+        recorder = self.recorder("owner", release_chart_cover=configured)
+
+        for release in (1, 2):
+            self.deploy(release, minutes=release)
+            self.assertTrue(recorder.refresh_chart(release=True))
+            stands = self.cover()["cover"]["stands"]
+            lines = [line for line in stands.splitlines() if line]
+            self.assertTrue(lines[0].startswith("Next: 1 item left"))
+            self.assertEqual(lines[1:4], [f"Release status: Release {release} is Live.", note, "Keep the day's notes."])
+            self.assertEqual(stands.count(note), 1)
+
     def test_now_lists_active_pipeline_members_and_next_skips_a_blocked_item(self):
         self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"},
                     {"stage_id": "wait", "name": "Wait to combine"})
