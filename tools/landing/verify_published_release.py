@@ -18,6 +18,7 @@ from cleanup_released_work import releases  # noqa: E402
 from aim_next.ordinary_landing import VERDICT  # noqa: E402
 from github_commands import CommandFailed, read_command  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
+from release_group import verify_premerge_packet  # noqa: E402
 from released_evidence_archive import regular_file, sync_directory  # noqa: E402
 
 SHA = re.compile(r'[0-9a-f]{40}')
@@ -166,7 +167,8 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record):
         if 'source_piece_ids' not in spec:
             require(clean_merge(base, original) == tree, 'The carry changes more than the approved source')
             return
-        sources = read_json(folder / 'GROUP-PREMERGE.json')['comparison']['sources']
+        packet = read_json(folder / 'GROUP-PREMERGE.json')
+        sources = packet['comparison']['sources']
         require([(member['number'], member['frozen_head']) for member in sources]
                 == [(row['item'], row['approved_head']) for row in rows] and len(sources) == 2,
                 'The saved group comparison differs from the approved sources')
@@ -180,6 +182,7 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record):
             except subprocess.CalledProcessError as error:
                 if error.returncode != 1:
                     raise
+                verify_premerge_packet(packet, spec)
                 check_reviewed_resolution(live, recorder, record, spec, rows, row, member)
             else:
                 require(ref(live, member['carry'] + '^{tree}') == expected,

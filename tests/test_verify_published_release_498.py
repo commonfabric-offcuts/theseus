@@ -195,7 +195,11 @@ class VerifyPublishedRelease(unittest.TestCase):
                    {'number': 499, 'frozen_head': second, 'carry': second}]
         spec = {'base': base, 'source': source, 'tree': tree, 'source_piece_ids': ['a', 'b']}
         record = {'measurements': {'train': {'kind': 'ordinary', 'group_head': source, 'items': rows}}}
-        self.write(self.work / 'GROUP-PREMERGE.json', {'comparison': {'sources': sources}})
+        comparison = {'status': 'passed', 'base_commit': base, 'candidate_commit': source,
+                      'tree': tree, 'sources': sources}
+        digest = hashlib.sha256(verification._json_bytes(comparison)).hexdigest()
+        packet = {'comparison': comparison, 'offer': {'comparison_sha256': digest}}
+        self.write(self.work / 'GROUP-PREMERGE.json', packet)
         review = {'author_kind': 'agent', 'revision': 2,
                   'body': f'> Reviewed the carry.\n\n(codex) ship — item 498, round 1 at {carry}\n'}
         recorded_review = Mock()
@@ -206,6 +210,12 @@ class VerifyPublishedRelease(unittest.TestCase):
         review['revision'] = 3
         with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
             verification.check_approved_tree(self.live, self.work, spec, rows, frozen, recorded_review, record)
+        sources[0]['audit']['revision'] = 3
+        self.write(self.work / 'GROUP-PREMERGE.json', packet)
+        with self.assertRaisesRegex(verification.Refused, 'saved group comparison no longer matches'):
+            verification.check_approved_tree(self.live, self.work, spec, rows, frozen, recorded_review, record)
+        sources[0]['audit']['revision'] = 2
+        self.write(self.work / 'GROUP-PREMERGE.json', packet)
         review['revision'] = 2
         review['body'] = f'(codex) ship — item 498, round 1 at {frozen}\n'
         with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
