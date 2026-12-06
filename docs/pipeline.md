@@ -730,6 +730,10 @@ Views:
   appear in release records, independent of which section or page is shown.
   The chart writer uses the same Next read to check saved times for items
   whose shipment is older than the chart history.
+  On the first Next page, `waiting_now_limit` also returns up to that many
+  unshipped items in open pieces with readable Ask waits as `waiting_now`. A waiting
+  item names its recipients in `waiting_for` and pairs each recipient with
+  their Ask in `waiting_asks`.
 - `pipeline_item {workspace_id, number}`: one item with every source, piece and
   event.
 - `pipeline_row {workspace_id}`: the rail's row (title, how many asks wait on

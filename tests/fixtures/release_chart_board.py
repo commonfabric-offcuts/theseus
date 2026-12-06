@@ -44,11 +44,49 @@ def calendar_day_snapshot():
 
 
 class ChartBoard(Seed):
+    def day_waits(self):
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+
+        pipeline = self.command('pipeline.configure', {'enabled': True, 'ships_in_releases': True},
+                                {'workspace_id': 'w'}, {'pipeline_revision': 0})
+        self.command('pipeline.stages_set', {'stages': [{'stage_id': 'build', 'name': 'Build'}]},
+                     {'workspace_id': 'w'}, {'pipeline_revision': pipeline['pipeline_revision']})
+        self.waiting_asks = []
+        for index, (title, recipients) in enumerate((
+                ('Check the phone', ['reader']), ('Confirm the draft', ['worker']),
+                ('Choose the landing window', ['reader', 'worker'])), 1):
+            topic = f'waiting-{index}'
+            section = 'now' if index == 1 else 'next'
+            self.topic(topic, actor='worker' if section == 'now' else 'owner')
+            item = self.command('pipeline.item_add', {'title': title, 'section': section, 'size': 'small',
+                                'sources': [{'note': 'Fixture waiting item'}]}, {'workspace_id': 'w'})
+            question = f'Is it time to {title.lower()}?'
+            args = {'body': question, 'intent': 'ask', 'addressees': recipients}
+            if section == 'now':
+                piece = self.command('pipeline.piece_start', {'numbers': [item['number']], 'topic_id': topic,
+                                     'stage_id': 'build'}, {'workspace_id': 'w'})
+                args['blocks'] = {'kind': 'piece', 'ref': piece['piece_id']}
+            else:
+                args['subjects'] = [{'kind': 'item', 'ref': item['number']}]
+            result = self.command('message.post', args, {'topic_id': topic})
+            self.waiting_asks.append({'topic': topic, 'message': result['message_id'], 'question': question})
+        for number in (1, 2):
+            self.store.record_release({'release': number, 'commit': f'{number:040x}', 'items': [],
+                                       'source': 'backfill', 'deployed_at': f'2026-12-05T08:{15 * number}:00+00:00'})
+        now = int(datetime(2026, 12, 5, 9, tzinfo=timezone.utc).timestamp() * 1000)
+        with patch.dict('os.environ', {'TZ': 'UTC'}), patch('aim_next.release_chart._now_ms', return_value=now):
+            data = snapshot(self.view, 'w', version=6, release_day='2026-12-05')
+        return {'nature': 'Tracking', 'stands': update_stands('', data), 'chart_asks': data['chart_asks']}, data
+
     def populate(self):
         self.command('workspace.create', {'id': 'w', 'title': 'Release charts', 'team': ['reader', 'worker']})
         self.first = self.topic('target')
         intro = '' if DATA['version'] == 3 or mode == 'calendar-day' else 'Dev delivery across the last 40 releases.'
-        self.command('stack.cover', {'nature': 'Tracking', 'stands': update_stands(intro, DATA)},
+        cover, data = self.day_waits() if mode == 'day-waiting' else (
+            {'nature': 'Tracking', 'stands': update_stands(intro, DATA)}, DATA)
+        self.release_count = len(data['releases'])
+        self.command('stack.cover', cover,
                      {'message_id': self.first}, {'cover_revision': 0})
         self.topic('surrounding')
         for index in range(self.dossiers):
@@ -128,5 +166,5 @@ fixture = ChartBoard(output, dossiers=count)
 with served(fixture.root) as facts:
     print(json.dumps({'origin': facts['origin'], 'root': fixture.first,
                       'unrelated_dossiers': count, 'unrelated_pages': count,
-                      'release_count': len(DATA['releases'])}), flush=True)
+                      'release_count': fixture.release_count, 'waiting_asks': getattr(fixture, 'waiting_asks', None)}), flush=True)
     sys.stdin.read()

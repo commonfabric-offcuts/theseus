@@ -235,6 +235,47 @@ def _loads(text, default):
     return json.loads(text) if text else default
 
 
+def next_release(db):
+    """The number the next release ships as: one past the last a release record names (1 before any). A number is spent
+    only when a deploy records it, so a release piece that ended or was emptied never held one."""
+    return db.execute("SELECT coalesce(max(number),0)+1 FROM releases").fetchone()[0]
+
+
+def open_release(db, workspace_id):
+    """THE RELEASE (3.4): the outcome's open release piece, with its open entry, and as its release_number the number it
+    ships as (next_release); None without one. A release piece is open until the event that ends it closes its entry
+    (every item gone from it, or its own record written: the derived state, which _settle writes), so nothing here reads records or
+    settings: combine makes one only while there is none, and configure keeps the pipeline on and shipping in releases
+    while there is one. Every reader and writer of "the release" asks here."""
+    row = db.execute("SELECT p.*,e.stage_id,e.round,e.progress,e.entered_ms FROM pipeline_stage_entries e INDEXED BY open_entries "
+                     "JOIN pipeline_pieces p ON p.id=e.piece_id WHERE e.workspace_id=? AND e.left_ms IS NULL AND p.kind='release' "
+                     "ORDER BY p.rowid LIMIT 1", (workspace_id,)).fetchone()
+    return dict(row, release_number=next_release(db)) if row else None
+
+
+def chart_ask_matches_item(db, workspace_id, message_id, number, release_by_workspace):
+    """A chart Ask names the item directly or holds its current open piece."""
+    if db.execute("SELECT 1 FROM message_subjects WHERE message_id=? AND kind='item' AND ref=?",
+                  (message_id, str(number))).fetchone():
+        return True
+    block = db.execute("SELECT kind,ref FROM message_blocks WHERE message_id=?", (message_id,)).fetchone()
+    if block is None:
+        return False
+    piece_id = block["ref"]
+    if block["kind"] == "release":
+        if workspace_id not in release_by_workspace:
+            release_by_workspace[workspace_id] = open_release(db, workspace_id)
+        release = release_by_workspace[workspace_id]
+        if release is None or str(release["release_number"]) != block["ref"]:
+            return False
+        piece_id = release["id"]
+    return db.execute(
+        "SELECT 1 FROM pipeline_piece_members m JOIN pipeline_stage_entries e INDEXED BY open_entries "
+        "ON e.workspace_id=m.workspace_id AND e.piece_id=m.piece_id "
+        "WHERE m.piece_id=? AND m.number=? AND m.left_ms IS NULL AND e.left_ms IS NULL",
+        (piece_id, number)).fetchone() is not None
+
+
 class Pipeline(PieceFreezes, PieceLandingPaths):
     """Store mixin: pipeline commands (4.1), the `pipeline`, `pipeline_item` and `pipeline_row` views (5.1)."""
 
@@ -368,21 +409,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             skipped.append({"number": item["number"], "unfinished_needs": unfinished})
         return None, skipped
 
-    def _next_release(self, db):
-        """The number the next release ships as: one past the last a release record names (1 before any). A number is spent
-        only when a deploy records it, so a release piece that ended or was emptied never held one."""
-        return db.execute("SELECT coalesce(max(number),0)+1 FROM releases").fetchone()[0]
-
-    def _the_release(self, db, workspace_id):
-        """THE RELEASE (3.4): the outcome's open release piece, with its open entry, and as its release_number the number it
-        ships as (_next_release); None without one. A release piece is open until the event that ends it closes its entry
-        (every item gone from it, or its own record written: the derived state, which _settle writes), so nothing here reads records or
-        settings: combine makes one only while there is none, and configure keeps the pipeline on and shipping in releases
-        while there is one. Every reader and writer of "the release" asks here."""
-        row = db.execute("SELECT p.*,e.stage_id,e.round,e.progress,e.entered_ms FROM pipeline_stage_entries e INDEXED BY open_entries "
-                         "JOIN pipeline_pieces p ON p.id=e.piece_id WHERE e.workspace_id=? AND e.left_ms IS NULL AND p.kind='release' "
-                         "ORDER BY p.rowid LIMIT 1", (workspace_id,)).fetchone()
-        return dict(row, release_number=self._next_release(db)) if row else None
+    _next_release = staticmethod(next_release)
+    _the_release = staticmethod(open_release)
 
     def _fact(self, db, workspace_id, kind, ms, by, payload):
         """Appends one fact to the outcome's log (pipeline_facts): what derive() reads, in the order it happened."""
@@ -1914,37 +1942,49 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                 view["payload"] = dict(payload, because_message_id=None)
         return view
 
-    def _forecast_people_waits(self, db, actor, workspace_id, number, piece, cache):
-        if "forecast_people" not in cache:
-            cache["forecast_people"] = dict(db.execute(
-                "SELECT id,name FROM actors WHERE kind='human' AND enabled=1"))
-        people = cache["forecast_people"]
-        waiting = set()
-        subjects = db.execute(
-            "SELECT " + ASK_COLUMNS + ",t.kind AS topic_kind,t.workspace_id AS topic_workspace FROM message_subjects s "
-            "JOIN messages m ON m.id=s.message_id JOIN topics t ON t.id=m.topic_id "
-            "WHERE s.workspace_id=? AND s.kind='item' AND s.ref=? AND m.intent='ask' AND m.private_to IS NULL",
-            (workspace_id, str(number)))
-        for message in subjects:
-            topic = {"id": message["topic_id"], "kind": message["topic_kind"], "workspace_id": message["topic_workspace"]}
-            recipients = people.keys() & json.loads(message["addressees"])
-            if recipients and not withheld(message["id"]):
-                try:
-                    self._message_access(db, actor, message["id"])
-                except Refusal:
-                    continue
-                waiting.update(member for member in recipients if self._ask_waits(db, topic, message, member))
+    def _forecast_waits(self, db, actor, workspace_id, number, piece, cache):
+        people = cache.setdefault("forecast_people", {})
+
+        def enabled(recipients):
+            missing = sorted(recipients - people.keys())
+            if missing:
+                marks = ",".join("?" * len(missing))
+                found = dict(db.execute(f"SELECT id,name FROM actors WHERE id IN ({marks}) AND enabled=1", missing))
+                people.update((member, found.get(member)) for member in missing)
+            return (member for member in recipients if people[member] is not None)
+
+        waiting = {}
         for ask in (piece or {}).get("held", ()):
-            recipients = people.keys() & ask["waiting_on"]
-            if not recipients or ask["withheld"]:
+            if ask["withheld"]:
                 continue
             try:
                 message = self._message_access(db, actor, ask["message_id"])
             except Refusal:
                 continue
             if message["private_to"] is None:
-                waiting.update(recipients)
-        return sorted({name for member in waiting if (name := " ".join(people[member].split())[:100])})
+                for member in enabled(set(ask["waiting_on"]) - waiting.keys()):
+                    waiting.setdefault(member, message["id"])
+        subjects = db.execute(
+            "SELECT " + ASK_COLUMNS + ",t.kind AS topic_kind,t.workspace_id AS topic_workspace FROM message_subjects s "
+            "JOIN messages m ON m.id=s.message_id JOIN topics t ON t.id=m.topic_id "
+            "WHERE s.workspace_id=? AND s.kind='item' AND s.ref=? AND m.intent='ask' AND m.private_to IS NULL "
+            "ORDER BY m.seq DESC",
+            (workspace_id, str(number)))
+        for message in subjects:
+            topic = {"id": message["topic_id"], "kind": message["topic_kind"], "workspace_id": message["topic_workspace"]}
+            recipients = set(json.loads(message["addressees"])) - waiting.keys()
+            if recipients and not withheld(message["id"]):
+                try:
+                    self._message_access(db, actor, message["id"])
+                except Refusal:
+                    continue
+                for member in enabled(recipients):
+                    if self._ask_waits(db, topic, message, member):
+                        waiting[member] = message["id"]
+        named = sorted((" ".join(people[member].split())[:100] or member, member, ask)
+                       for member, ask in waiting.items())
+        return ([name for name, _, _ in named],
+                [{"actor_id": member, "message_id": ask} for _, member, ask in named])
 
     def _item_view(self, db, actor, workspace, pipeline, row, releases, asks, pieces, cache, full=False):
         number = row["number"]
@@ -1972,9 +2012,10 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             item["hands_on"] = True
         if pipeline["ships_in_releases"] and not shipped and row["section"] in ("now", "next"):
             item["forecast"] = dict(piece["forecast"] if piece else UNCHECKED_FORECAST)
-            waiting_for = self._forecast_people_waits(db, actor, workspace["id"], number, piece, cache)
+            waiting_for, waiting_asks = self._forecast_waits(db, actor, workspace["id"], number, piece, cache)
             if waiting_for:
                 item["waiting_for"] = waiting_for
+                item["waiting_asks"] = waiting_asks
         if full:
             if pipeline["ships_in_releases"] and current_merge_gate(
                     read_plan(db, workspace["id"]), landing_live_base(db, cache)):
@@ -2120,6 +2161,27 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             raise Refusal("INVALID_ARGUMENT", "section is now, next, later, candidates, dropped or shipped")
         offset = args.get("cursor", 0)
         limit = _page_size(args)
+        if "waiting_now_limit" in args:
+            amount = args["waiting_now_limit"]
+            if section != "next" or offset != 0 or type(amount) is not int or not 1 <= amount <= LIMITS["page_max"]:
+                raise Refusal("INVALID_ARGUMENT", "waiting_now_limit bounds waiting items on the first Next page")
+            waiting_now = []
+            for number, piece in by_item.items():
+                title = piece["titles"].get(str(number))
+                if not title or number in releases:
+                    continue
+                names, refs = self._forecast_waits(db, actor, workspace["id"], number, piece, cache)
+                if not names:
+                    continue
+                waiting = {"number": number, "title": title, "waiting_for": names, "waiting_asks": refs}
+                encoded = len(_json(waiting).encode("utf-8")) + 1
+                if size + encoded > LIMITS["summary_utf8_bytes"]:
+                    break
+                waiting_now.append(waiting)
+                size += encoded
+                if len(waiting_now) == amount:
+                    break
+            answer["waiting_now"] = waiting_now
         if section == "now":
             answer.update(self._pipeline_head(db, actor, workspace, pipeline, stages, releases, asks, pieces, cache))
         answer["counts"] = {name: count for name, count in db.execute(

@@ -276,11 +276,14 @@ class CoverVerbs:
                 updated = update_stands(stands, chart, advance_anchor=not self.options.release_chart_on_change)
             except ValueError as error:
                 self.refuse("INVALID_ARGUMENT", str(error))
-            if updated == stands and args.get("nature", current_nature) == current_nature:
+            asks = chart.get("chart_asks", [])
+            if updated == stands and not asks and args.get("nature", current_nature) == current_nature:
                 self.out.plain("no change to the cover of the dossier of %s" % found["root_id"])
                 return
-            if updated != stands:
+            if updated != stands or asks:
                 args["stands"] = updated
+                if asks:
+                    args["chart_asks"] = asks
         if not args:
             if found.get("refresh"):
                 refresh = found["refresh"]

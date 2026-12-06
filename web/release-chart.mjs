@@ -1,4 +1,6 @@
 import { literalTextAt } from './message-format.mjs';
+import { linkNode } from './links.mjs';
+import { routeHref } from './topic-navigation.mjs';
 
 const NS = 'http://www.w3.org/2000/svg';
 const MAX_RELEASES = 40;
@@ -45,15 +47,17 @@ const titleText = value => typeof value === 'string' && value.trim() && [...valu
 const itemSize = value => value === null || ['small', 'medium', 'large'].includes(value);
 const numberOrRun = value => id(value) || Array.isArray(value) && value.length === 2 &&
   value.every(id) && value[0] < value[1];
+const waitingNames = names => Array.isArray(names) && names.length > 0 &&
+  names.every(name => typeof name === 'string' && name.trim() && [...name].length <= 100);
+const waitingLabel = names => `on ${names.length > 1 ? names.length : names[0].trim().split(/\s/u, 1)[0]}`;
+const askRoute = ref => ({ kind: 'topic', id: ref.topic_id, message: ref.message_id });
 
 function validProjectedRow(row, version) {
   if (!Number.isFinite(row?.gap_minutes) || row.gap_minutes < 0) return false;
   const fields = version === 5 ? ['gap_minutes', 'waiting_on'] : ['gap_minutes'];
   if (version === 5 && !waitWords.has(row.waiting_on)) return false;
   if (version === 5 && Object.hasOwn(row, 'waiting_for')) {
-    if (row.waiting_on !== 'holding_ask' || row.gap_minutes !== 0 || !Array.isArray(row.waiting_for) ||
-        !row.waiting_for.length || !row.waiting_for.every(name => typeof name === 'string' &&
-          name.trim() && [...name].length <= 100)) return false;
+    if (row.waiting_on !== 'holding_ask' || row.gap_minutes !== 0 || !waitingNames(row.waiting_for)) return false;
     fields.push('waiting_for');
   }
   if (objectWith(row, ['items', ...fields])) {
@@ -125,8 +129,15 @@ function validDay(day) {
   const optionalTime = value => value === null || timestamp(value);
   const optionalWords = value => value === null || typeof value === 'string' && value.trim();
   const count = value => Number.isSafeInteger(value) && value >= 0;
+  const item = row => objectWith(row, ['number', 'title', 'wait', 'hold',
+    'first_ms', 'late_minutes', ...(row?.waiting_for === undefined ? [] : ['waiting_for'])]) &&
+    (row.waiting_for === undefined || waitingNames(row.waiting_for)) && id(row.number) && titleText(row.title) &&
+    optionalWords(row.wait) && optionalWords(row.hold) &&
+    optionalTime(row.first_ms) && (row.late_minutes === null || count(row.late_minutes));
   const fields = ['at_ms', 'items_left', 'shipped_items', 'pace_per_hour',
     'recent_releases', 'up_next', 'expected_ms', 'slow_ms'];
+  const hasHeld = day && Object.hasOwn(day, 'held_now');
+  if (hasHeld) fields.push('held_now');
   if (day && Object.hasOwn(day, 'time_zone')) {
     if (!validDayZone(day.time_zone)) return false;
     fields.push('time_zone');
@@ -140,11 +151,9 @@ function validDay(day) {
     Array.isArray(day.recent_releases) && day.recent_releases.every(row =>
       Array.isArray(row) && row.length === 3 && id(row[0]) && timestamp(row[1]) &&
       Array.isArray(row[2]) && row[2].every(id)) &&
-    Array.isArray(day.up_next) && day.up_next.length === Math.min(day.items_left, UP_NEXT_COUNT) &&
-    day.up_next.every(row => objectWith(row, ['number', 'title', 'wait', 'hold',
-      'first_ms', 'late_minutes']) && id(row.number) && titleText(row.title) &&
-      optionalWords(row.wait) && optionalWords(row.hold) &&
-      optionalTime(row.first_ms) && (row.late_minutes === null || count(row.late_minutes)));
+    Array.isArray(day.up_next) && day.up_next.length === Math.min(day.items_left, UP_NEXT_COUNT) && day.up_next.every(item) &&
+    (!hasHeld || (Array.isArray(day.held_now) && day.held_now.length <= UP_NEXT_COUNT &&
+      day.held_now.every(row => item(row) && row.waiting_for && row.wait && row.first_ms === null && row.late_minutes === null)));
 }
 
 export function parseReleaseChart(source) {
@@ -349,8 +358,9 @@ function trackMark(doc, chart, readout, { passages, button, times, time, forecas
   chart.addEventListener('keydown', event => {
     const target = mark(event.target);
     if (!target || event.key !== 'Enter' && event.key !== ' ') return;
-    event.preventDefault();
     event.stopPropagation();
+    if (target.localName === 'a') return;
+    event.preventDefault();
     hovered = null;
     chosen = target;
     show();
@@ -416,8 +426,10 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
       const x = cx(rows.length + index);
       const first = row.item_numbers?.[0] ?? row.items[0].number;
       const number = Array.isArray(first) ? first[0] : first;
-      const point = svg(doc, 'g', { class: 'release-chart-stop', 'data-projected': index,
-        role: 'button', tabindex: 0, 'aria-label': forecast.labels[index] });
+      const ref = row.waiting_for && forecast.asks.get(number);
+      const point = svg(doc, ref ? 'a' : 'g', { class: 'release-chart-stop', 'data-projected': index,
+        role: ref ? 'link' : 'button', tabindex: 0, 'aria-label': forecast.labels[index],
+        ...(ref ? { href: routeHref(askRoute(ref)) } : {}) });
       point.append(svg(doc, 'rect', { class: 'release-chart-hit', x: x - SLOT / 2, y: TOP, width: SLOT, height: height - TOP }));
       if (rolling && !row.waiting_for) {
         const level = Math.min(BOTTOM - 1, y(row.gap_minutes));
@@ -427,10 +439,11 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
           class: 'release-chart-forecast-label', x, y: TOP - 5, 'text-anchor': 'middle'
         }, minutes.format(row.gap_minutes)));
       }
+      const label = row.waiting_for ? waitingLabel(row.waiting_for) : `~${axisTime(forecast.times[index])}`;
+      const fit = row.waiting_for && [...label].length > 8 ? { textLength: SLOT - 4, lengthAdjust: 'spacingAndGlyphs' } : {};
       point.append(svg(doc, 'text', { class: 'release-chart-forecast-label', x, y: BOTTOM + 13, 'text-anchor': 'middle' },
         `#${number}`),
-      svg(doc, 'text', { class: 'release-chart-forecast-label', x, y: BOTTOM + 26, 'text-anchor': 'middle' },
-        row.waiting_for ? 'Waiting' : `~${axisTime(forecast.times[index])}`));
+      svg(doc, 'text', { class: 'release-chart-forecast-label', x, y: BOTTOM + 26, 'text-anchor': 'middle', ...fit }, label));
       chart.append(point);
     });
     chart.append(svg(doc, 'line', { class: 'release-chart-forecast-boundary', x1: boundary, x2: boundary, y1: 0, y2: height,
@@ -721,7 +734,22 @@ function dayTimeline(doc, day, labels, start, historyWindow) {
   return frame;
 }
 
-function dayCard(doc, day, range) {
+function dayWait(doc, item, ref) {
+  const names = item.waiting_for;
+  if (names && ref) {
+    const link = linkNode(doc, waitingLabel(names), { route: askRoute(ref), written: true });
+    link.classList.add('release-day-wait');
+    link.setAttribute('aria-label', `Open Ask for item ${item.number} · Waiting on ${names.join(', ')}`);
+    return link;
+  }
+  const note = doc.createElement('span');
+  note.className = 'release-day-wait';
+  note.textContent = names ? waitingLabel(names) : `waits: ${item.wait}`;
+  if (names) note.title = `Waiting on ${names.join(', ')}`;
+  return note;
+}
+
+function dayCard(doc, day, range, asks) {
   const labels = dayLabels(day.time_zone);
   const text = (tag, className, words) => {
     const node = doc.createElement(tag);
@@ -754,11 +782,7 @@ function dayCard(doc, day, range) {
     `At ${day.pace_per_hour.toFixed(1)} items an hour: ${day.shipped_items} ${day.shipped_items === 1 ? 'item' : 'items'} shipped in ${released} ${released === 1 ? 'release' : 'releases'} ${history}.` :
     (sinceMidnight ? 'No items shipped since midnight.' : 'No items shipped in the last 6 hours.'));
   card.append(head, finish, pace, dayTimeline(doc, day, labels, start, sinceMidnight ? 'since midnight' : '6 h'));
-  if (!day.up_next.length) return card;
-  const list = doc.createElement('ul');
-  list.className = 'release-day-next';
-  list.setAttribute('aria-label', 'Up next');
-  for (const item of day.up_next) {
+  const nextRow = item => {
     const row = doc.createElement('li');
     row.className = 'release-day-row';
     const number = text('span', 'release-day-number', `#${item.number}`);
@@ -770,22 +794,38 @@ function dayCard(doc, day, range) {
       const status = text('span', 'release-day-status', '');
       status.append(text('span', 'release-day-overdue',
         `${item.late_minutes} min past its ${labels.time(item.first_ms, day.at_ms)} time`));
-      if (item.hold) status.append(` · held: ${item.hold}`);
+      if (item.waiting_for) status.append(' · ', dayWait(doc, item, asks.get(item.number)));
+      else if (item.hold) status.append(` · held: ${item.hold}`);
       row.append(status);
     } else if (item.wait) {
-      row.append(text('span', 'release-day-wait', `waits: ${item.wait}`));
+      row.append(dayWait(doc, item, asks.get(item.number)));
     } else if (item.first_ms !== null) {
       row.append(text('span', 'release-day-status', `~${labels.time(item.first_ms, day.at_ms)}`));
     }
-    list.append(row);
+    return row;
+  };
+  if (day.held_now?.length) {
+    card.append(text('h4', 'release-day-list-heading', 'Waiting now'));
+    const held = doc.createElement('ul');
+    held.className = 'release-day-next';
+    held.setAttribute('aria-label', 'Waiting now');
+    held.append(...day.held_now.map(nextRow));
+    card.append(held);
   }
-  card.append(list);
+  if (day.up_next.length) {
+    if (day.held_now?.length) card.append(text('h4', 'release-day-list-heading', 'Up next'));
+    const list = doc.createElement('ul');
+    list.className = 'release-day-next';
+    list.setAttribute('aria-label', 'Up next');
+    list.append(...day.up_next.map(nextRow));
+    card.append(list);
+  }
   const more = day.items_left - day.up_next.length;
   if (more > 0) card.append(text('p', 'release-day-more', `+${more} more in Next`));
   return card;
 }
 
-export function releaseChart(source, doc, offset = null) {
+export function releaseChart(source, doc, offset = null, askRefs = []) {
   const data = parseReleaseChart(source);
   const wrapper = doc.createElement('span');
   wrapper.className = 'dev-release-charts';
@@ -795,6 +835,7 @@ export function releaseChart(source, doc, offset = null) {
     wrapper.textContent = 'This Dev release chart has invalid data.';
     return wrapper;
   }
+  const asks = new Map(askRefs.map(ref => [ref.number, ref]));
   const range = data.range;
   if (range) {
     wrapper.classList.add('release-chart-calendar-day');
@@ -809,7 +850,7 @@ export function releaseChart(source, doc, offset = null) {
   }
   if (data.version === 6 && data.day.time_zone &&
       (!range || (data.day.at_ms >= range.start_ms && data.day.at_ms < range.end_ms))) {
-    wrapper.append(dayCard(doc, data.day, range));
+    wrapper.append(dayCard(doc, data.day, range, asks));
   }
   if (range && !data.releases.length) return wrapper;
   const rows = data.releases.map(row => ({ ...row, prediction_ms: data.release_predictions?.[row.release] }));
@@ -831,7 +872,7 @@ export function releaseChart(source, doc, offset = null) {
   let forecast = null;
   if (data.projected?.length) {
     const times = projectTimes(data.projected, data.releases.at(-1).deployed_ms, data.projected_at_ms, data.version);
-    forecast = { rows: data.projected, times, snapshotTime: data.projected_at_ms,
+    forecast = { rows: data.projected, times, asks, snapshotTime: data.projected_at_ms,
       labels: data.projected.map((row, index) => projectedLabel(row, times[index])) };
     const summary = doc.createElement('span');
     summary.className = 'release-chart-projection-summary';
