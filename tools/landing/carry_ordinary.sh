@@ -31,6 +31,8 @@ github_fetch "$RB" || { echo "STOP: cannot fetch release branch $RB"; exit 2; }
 [ "$(git rev-parse FETCH_HEAD)" = "$LIVE" ] || { echo "STOP: $RB is $(git rev-parse FETCH_HEAD | cut -c1-8), not $LIVE"; exit 2; }
 SAVED=$(spec "$F" carry 2>/dev/null)
 SAVED_TREE=$(spec "$F" tree 2>/dev/null)
+REUSED=no
+STARTUP_RECEIPT=
 if [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$(spec "$F" base 2>/dev/null)" = "$LIVE" ] &&
    [ "$(spec "$F" source 2>/dev/null)" = "$SAVED" ] &&
    [ -n "$SAVED_TREE" ] && [ "$(git rev-parse --verify "${SAVED}^{tree}" 2>/dev/null)" = "$SAVED_TREE" ] &&
@@ -39,15 +41,24 @@ if [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$(spec "$F" base 2>/dev/null)" = "$LIV
   [ -d "$W" ] || git worktree add -q --detach "$W" "$SAVED"
   cd "$W" && [ -z "$(git status --porcelain)" ] && git checkout -q --detach "$SAVED" ||
     { echo "STOP: cannot restore the verified carry $SAVED in $W"; exit 2; }
+  REUSED=yes
   echo "Reusing carry $SAVED on the same approved head and live base"
 else
   [ -d "$W" ] || git worktree add -q --detach "$W" "$HEAD"
   cd "$W" && git checkout -q --detach "$HEAD" && git reset -q --hard "$HEAD" || { echo "STOP: cannot check out $HEAD in $W"; exit 2; }
   git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" merge -q --no-edit -m "Carry $ITEM onto live" "$LIVE" > "$F/carry-merge.out" 2>&1; MERGE=$?
-  C=$(git status --short | /usr/bin/grep -E "^(UU|AA|DU|UD)" | awk '{print $2}')
+  C=$(git diff --name-only --diff-filter=U --)
   [ "$MERGE" = 0 ] || [ -n "$C" ] || { echo "STOP: merging live into $HEAD failed with no conflict (git exit $MERGE); see $F/carry-merge.out"; exit 3; }
   if [ -n "$C" ]; then
-    if [ -n "${RESOLVER:-}" ]; then
+    if [ "$C" = web/startup-modules.json.gz ] && [ -z "${RESOLVER:-}" ] && [ "$(spec "$F" kind)" = ordinary ]; then
+      STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" prepare "$HEAD" "$LIVE") ||
+        { git merge --abort; exit 3; }
+      git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" commit -q -m "Carry $ITEM onto live" ||
+        { echo "STOP: commit after archive regeneration failed"; git merge --abort; exit 3; }
+      STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" seal "$HEAD" "$LIVE" "$(git rev-parse HEAD)" "$STARTUP_RECEIPT") ||
+        exit 3
+      echo "Regenerated and checked the startup archive on $LIVE"
+    elif [ -n "${RESOLVER:-}" ]; then
       for f in $C; do /usr/bin/python3 -I "$RESOLVER" "$f" || { echo "UNRESOLVED $f"; git merge --abort; exit 3; }; git add "$f"; done
       git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" commit -q -m "Carry $ITEM onto live" || { echo "STOP: commit after resolution failed"; git merge --abort; exit 3; }
       echo "resolved: $(echo $C | tr '\n' ' ') with $RESOLVER"
@@ -60,12 +71,26 @@ NEW=$(git rev-parse HEAD); echo "carry $NEW parents $(git log -1 --format=%p)"; 
 git push -q "$REMOTE" "${NEW}:refs/heads/$BR" > "$F/carry-push.out" 2>&1; PUSH=$?
 [ "$PUSH" = 0 ] || { /usr/bin/grep -vE "^remote:|^$" "$F/carry-push.out" | head -3; echo "STOP: the push of $NEW to $BR was refused (git exit $PUSH); SPEC.json is unchanged"; exit 4; }
 # land.py refuses unless SPEC files equals the number of paths the carry changes against live.
-/usr/bin/python3 -I - "$F/SPEC.json" "$NEW" "$(git rev-parse HEAD^{tree})" "$LIVE" "$PR" "$(git diff --name-only "$LIVE" HEAD | wc -l | tr -d ' ')" <<'PY'
+/usr/bin/python3 -I - "$F/SPEC.json" "$NEW" "$(git rev-parse HEAD^{tree})" "$LIVE" "$PR" "$(git diff --name-only "$LIVE" HEAD | wc -l | tr -d ' ')" "$REUSED" "$STARTUP_RECEIPT" <<'PY'
 import json, os, re, subprocess, sys
+from tempfile import NamedTemporaryFile
 p, src, tree, base, pr, files = sys.argv[1:7]; d = json.load(open(p))
 d.update({'source': src, 'tree': tree, 'base': base, 'carry': src, 'files': int(files)})
+reused, startup = sys.argv[7:9]
+if startup:
+    d['startup_archive'] = json.loads(startup)
+elif reused != 'yes':
+    d.pop('startup_archive', None)
 if pr: d['pr'] = int(pr)
-open(p, 'w').write(json.dumps(d, indent=1) + '\n')
+with NamedTemporaryFile(mode='w', dir=os.path.dirname(p), prefix='carry-spec-', delete=False) as draft:
+    try:
+        draft.write(json.dumps(d, indent=1) + '\n')
+        draft.flush()
+        os.fsync(draft.fileno())
+        os.replace(draft.name, p)
+    finally:
+        if os.path.exists(draft.name):
+            os.unlink(draft.name)
 print('SPEC:', 'source', src[:8], 'base', base[:8], 'release', d['release'], 'pr', d['pr'], 'piece', d['piece'])
 body = os.path.join(os.path.dirname(p), 'MERGE-BODY.txt')
 want = 'Pipeline: ' + ', '.join(str(i) for i in d['items'])

@@ -1,6 +1,7 @@
 """The landing kit's decisions (1196): each step's refusals and passes, driven through the real scripts where they are
 scripts, against a copy of the kit and a seat config in a scratch folder. Nothing here reaches a board, a clone or a
 deploy."""
+import gzip
 import hashlib
 import json
 import os
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -676,6 +678,118 @@ class Carry(Seat):
         self.assertEqual(git(self.root / 'remote.git', 'rev-parse', 'refs/heads/piece-carry'), saved['source'])
         self.assertEqual((self.landing / 'preflight-reads').read_text().splitlines(), ['no', 'yes'])
         self.assertTrue((self.landing / 'compared').exists())
+
+    def archive_conflict(self, *, source_conflict=False, good_bundle=True):
+        repo = self.root / 'work'
+        git(repo, 'switch', '-qc', 'archive-base', git(repo, 'merge-base', self.head, self.live))
+        web, tools = repo / 'web', repo / 'tools/web-bundle'
+        web.mkdir()
+        tools.mkdir(parents=True)
+        (web / 'app.mjs').write_text('original\n')
+        archive = web / 'startup-modules.json.gz'
+        archive.write_bytes(gzip.compress(b'original', mtime=0))
+        (tools / 'bundle.mjs').write_text(
+            "import gzip, hashlib, json, sys\n"
+            "from pathlib import Path\n"
+            "web = Path('../../web')\n"
+            "archive = web / 'startup-modules.json.gz'\n"
+            "source = hashlib.sha256(b''.join(p.read_bytes() for p in sorted(web.glob('*.mjs')))).hexdigest()\n"
+            "content = gzip.compress(json.dumps({'source': source}).encode(), mtime=0)\n"
+            "if '--check' in sys.argv:\n"
+            f"    assert {good_bundle!r} and archive.read_bytes() == content, 'fixture bundle check failed'\n"
+            "else:\n"
+            "    archive.write_bytes(content)\n")
+        git(repo, 'add', '.')
+        git(repo, 'commit', '-qm', 'archive ancestor')
+        common = git(repo, 'rev-parse', 'HEAD')
+        for branch, module in (('archive-piece', 'piece.mjs'), ('archive-live', 'live.mjs')):
+            git(repo, 'switch', '-qc', branch, common)
+            (web / ('app.mjs' if source_conflict else module)).write_text(branch + '\n')
+            archive.write_bytes(gzip.compress(branch.encode(), mtime=0))
+            git(repo, 'add', '.')
+            git(repo, 'commit', '-qm', branch)
+            git(repo, 'push', '-q', self.settings['remote'], branch)
+        self.head = git(repo, 'rev-parse', 'archive-piece')
+        self.live = git(repo, 'rev-parse', 'archive-live')
+        self.settings['release_branch'] = 'archive-live'
+        self.write_config()
+        path = self.landing / 'SPEC.json'
+        spec = json.loads(path.read_text())
+        spec.update(kind='ordinary', approved_head=self.head, review_head=self.head, pr=4)
+        path.write_text(json.dumps(spec))
+        binaries = self.root / 'bundle-bin'
+        binaries.mkdir()
+        for name, script in (
+                ('npm', '#!/bin/sh\ntest "$1" = ci && test "$2" = --ignore-scripts\n'),
+                ('node', '#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' "$@"\n')):
+            executable = binaries / name
+            executable.write_text(script)
+            executable.chmod(0o700)
+        self.env['PATH'] = str(binaries) + os.pathsep + self.env['PATH']
+        (self.kit / 'land.py').write_text(
+            "import json, sys\nfrom pathlib import Path\n"
+            "sys.path.insert(0, str(Path(__file__).resolve().parent))\n"
+            "from startup_archive_carry import verify\n"
+            "spec = json.loads((Path(sys.argv[1]) / 'SPEC.json').read_text())\n"
+            "assert spec['review_head'] == spec['approved_head'] and spec['source'] != spec['review_head']\n"
+            "verify(Path(spec['wt']), spec['approved_head'], spec['base'], spec['source'], spec['startup_archive'])\n"
+            "print('PREFLIGHT OK')\n")
+        (self.kit / 'compare_ordinary.py').write_text("print('no new Node failure')\n")
+        return path
+
+    def test_sole_archive_conflict_carries_the_original_review_and_reuses_the_receipt(self):
+        path = self.archive_conflict()
+        argv = ('carry_ordinary.sh', '1300', self.head, self.live, 'archive-carry')
+        first = self.run_kit(*argv)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertIn('Regenerated and checked', first.stdout)
+        carried = json.loads(path.read_text())
+        repo = Path(carried['wt'])
+        self.assertEqual((carried['approved_head'], carried['review_head']), (self.head, self.head))
+        self.assertEqual(git(repo, 'rev-parse', 'HEAD^1', 'HEAD^2').splitlines(), [self.head, self.live])
+        self.assertEqual(carried['startup_archive']['archive_sha256'],
+                         hashlib.sha256((repo / 'web/startup-modules.json.gz').read_bytes()).hexdigest())
+        self.assertEqual(carried['startup_archive']['modules_sha256'],
+                         hashlib.sha256(b'original\narchive-live\narchive-piece\n').hexdigest())
+        self.assertEqual(carried['startup_archive']['bundler_tree'],
+                         git(repo, 'rev-parse', self.live + ':tools/web-bundle'))
+        second = self.run_kit(*argv)
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertIn('Reusing carry ' + carried['source'], second.stdout)
+        self.assertEqual(json.loads(path.read_text()), carried)
+
+        from tools.landing.verify_published_release import check_approved_tree
+        with patch.dict(os.environ, PATH=self.env['PATH']):
+            receipt = check_approved_tree(repo, self.landing, carried, [], self.head)
+            self.assertEqual(receipt, carried['startup_archive'])
+            wrong_receipt = dict(carried, startup_archive=dict(receipt, archive_sha256='0' * 64))
+            with self.assertRaisesRegex(ValueError, 'differs from the carry receipt'):
+                check_approved_tree(repo, self.landing, wrong_receipt, [], self.head)
+
+            (repo / 'web/app.mjs').write_text('unapproved source\n')
+            git(repo, 'add', 'web/app.mjs')
+            git(repo, 'commit', '-q', '--amend', '--no-edit')
+            tampered = dict(carried, source=git(repo, 'rev-parse', 'HEAD'))
+            with self.assertRaisesRegex(ValueError, 'changes source outside'):
+                check_approved_tree(repo, self.landing, tampered, [], self.head)
+
+    def test_archive_and_source_conflict_stays_on_the_review_path(self):
+        path = self.archive_conflict(source_conflict=True)
+        before = path.read_bytes()
+        result = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'archive-carry')
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn('CONFLICT: web/app.mjs web/startup-modules.json.gz', result.stdout)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_a_failed_bundle_check_refuses_without_publishing_a_carry(self):
+        path = self.archive_conflict(good_bundle=False)
+        before = path.read_bytes()
+        result = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'archive-carry')
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn('fixture bundle check failed', result.stderr)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(git(Path(json.loads(before)['wt']), 'status', '--porcelain'), '')
+        self.assertEqual(git(self.root / 'remote.git', 'for-each-ref', 'refs/heads/archive-carry'), '')
 
 
 class Execution(Seat):

@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
+import startup_archive_carry  # noqa: E402
 from cleanup_released_work import releases  # noqa: E402
 from github_commands import CommandFailed, read_command  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
@@ -132,6 +133,10 @@ def check_activation(live, base, merge):
 
 def check_approved_tree(live, folder, spec, rows, original):
     base, source, tree = spec['base'], spec['source'], spec['tree']
+    if 'startup_archive' in spec:
+        require('source_piece_ids' not in spec and spec.get('kind', 'ordinary') == 'ordinary'
+                and spec.get('approved_head') == original, 'The startup archive receipt needs its original ordinary carry')
+        return startup_archive_carry.verify(live, original, base, source, spec['startup_archive'])
     objects = git(live, 'rev-parse', '--path-format=absolute', '--git-path', 'objects').decode().strip()
     # merge-tree writes only to this disposable object store.
     with tempfile.TemporaryDirectory(prefix='release-verification-') as scratch:
@@ -193,7 +198,7 @@ def verify(settings, folder, item, release):
     for head in dict.fromkeys(approved):
         require(isinstance(head, str) and SHA.fullmatch(head), 'The train has no exact approved head')
         git(live, 'merge-base', '--is-ancestor', head, merge)
-    check_approved_tree(live, folder, spec, rows, original)
+    startup_archive = check_approved_tree(live, folder, spec, rows, original)
 
     deployment = read_json(evidence / '10-verify.json')
     require((deployment.get('root_status'), deployment.get('cli_exit'), deployment.get('server_alive'),
@@ -211,10 +216,13 @@ def verify(settings, folder, item, release):
         git(live, 'merge-base', '--is-ancestor', merge, observed_live)
         runtime = {'observed': 'original deployment', 'deployed_at': deployment['deployed_at'],
                    'runner': {'live': True}, 'root_status': deployment['root_status']}
-    return {'release': release, 'items': items, 'commit': merge, 'tree': tree, 'source': source,
-            'activation': check_activation(live, base, merge),
-            'approved_heads': list(dict.fromkeys(approved)), 'runtime': runtime,
-            'instance_id': recorder.binding['instance_id']}
+    result = {'release': release, 'items': items, 'commit': merge, 'tree': tree, 'source': source,
+              'activation': check_activation(live, base, merge),
+              'approved_heads': list(dict.fromkeys(approved)), 'runtime': runtime,
+              'instance_id': recorder.binding['instance_id']}
+    if startup_archive is not None:
+        result['startup_archive'] = startup_archive
+    return result
 
 
 def main(argv):
