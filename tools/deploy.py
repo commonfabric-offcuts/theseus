@@ -530,12 +530,20 @@ def went_live(config, latest, head, live_since):
     return found + [(head, live_since)]
 
 
-def shipped_between(config, older, newer):
+def shipped_between(config, older, newer, *, group=None):
     """(items, commits) the Pipeline trailers name from older to newer."""
-    log = run(releases.log_argv(config.live, older, newer))
-    require(log.returncode == 0, "the commits from %s to %s could not be read: %s" % (older, newer, log.stderr))
+    def read_log(tip, *, topo_order=False):
+        log = run(releases.log_argv(config.live, older, tip, topo_order=topo_order))
+        require(log.returncode == 0, "the commits from %s to %s could not be read: %s" % (older, tip, log.stderr))
+        return log.stdout
+
+    log = read_log(newer)
     try:
-        return releases.shipped(log.stdout)
+        if group is not None:
+            group_head, carries, approved_items = group
+            carry_logs = [read_log(carry, topo_order=True) for carry in carries]
+            return releases.shipped_group(log, newer, group_head, approved_items, carry_logs)
+        return releases.shipped(log)
     except releases.Malformed as error:
         raise Refused(str(error))
 
@@ -621,7 +629,8 @@ def live_head(config):
     return head.stdout.strip()
 
 
-def release_plan(config, head, sha, measured, number, no_items, live_since=None, flagged=(), evidence=None):
+def release_plan(config, head, sha, measured, number, no_items, live_since=None, flagged=(), evidence=None,
+                 *, group=None):
     """The records this deploy writes once the release is verified: (this release's, those before it, its commits, latest).
 
     Everything is read now, before anything stops, and each record is checked
@@ -635,7 +644,8 @@ def release_plan(config, head, sha, measured, number, no_items, live_since=None,
     flagged: items --revert names, each reverted in the range by a commit made before a revert carried its
     `Train-Item: Revert N` trailer; like a trailer's revert, the release does not ship them and the record says so."""
     restart = sha == head
-    items, commits = shipped_between(config, head, sha) if not restart else ([], [])
+    require(group is None or not flagged, "a verified group cannot change its approved items with --revert")
+    items, commits = shipped_between(config, head, sha, group=group) if not restart else ([], [])
     require(not set(flagged) - set(items), "--revert names %s, which no commit from %s to %s ships (a Pipeline trailer it "
             "has not reverted by trailer)" % (sorted(set(flagged) - set(items)), head[:12], sha[:12]))
     items = [item for item in items if item not in flagged]
@@ -1098,8 +1108,10 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
     if record_times is not None:
         measured["speed_gate"] = {key: written["speed_gate"][key] for key in ("rule", "replayed")}
     measured = dict(measured, **steps_beyond_policy(config, head))
+    group = ((trained["group_head"], trained["group_carries"], [item["item"] for item in trained["items"]])
+             if trained and "group_head" in trained else None)
     planned, before, commits, latest = release_plan(config, head, sha, measured, number, no_items, live_since, revert,
-                                                   evidence=evidence.resolve())
+                                                   evidence=evidence.resolve(), group=group)
     if trained is not None and "base_move" in trained:
         require(latest is not None and latest["commit"] == head
                 and latest["release"] == trained["base_move"]["live_release"],
