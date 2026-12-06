@@ -913,9 +913,9 @@ function readingAllowed() {
 }
 function noteRead() {
   if (!readingAllowed()) return;
-  const reportVisibleReading = (from, through, visible) => {
+  const reportVisibleReading = (from, through, visible, cover = null) => {
     const sourceViews = views;
-    const captured = topic.kind === 'topic' ? sourceViews.dossierReading(from, through, visible) : null;
+    const captured = topic.kind === 'topic' ? sourceViews.dossierReading(from, through, visible, cover) : null;
     const report = captured?.reopened.length ? readThrough.seen(topic.id, from, through, captured.reopened)
       : readThrough.seen(topic.id, from, through);
     if (captured?.revisions.size) {
@@ -962,7 +962,7 @@ function noteRead() {
     if (!onScreen(row)) continue;
     if (!item) {
       // This cover can show an older decision beyond the loaded Record window.
-      views.sighted(seq, seq, reportVisibleReading(seq, seq, []));
+      views.sighted(seq, seq, reportVisibleReading(seq, seq, [], { id, revision: Number(askRevision) }));
       continue;
     }
     shown.add(seq);

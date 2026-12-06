@@ -141,6 +141,23 @@ test('526 a reply settles the matching delivery and an older reply cannot clear 
   assert.equal(views.unreadForDossier(revised, false), false);
 });
 
+test('526 a cover receipt clears its exact delivery even when the Record opens during the read', () => {
+  const views = new TopicViews({ instanceId: 'fixture', topicId: root.topic_id, reader: 'fixture-reader' });
+  const receipt = { status: 'committed', recorded: true, result: {
+    topic_id: root.topic_id, from_seq: middle.seq, seq: middle.seq,
+  } };
+  const capture = () => views.dossierReading(middle.seq, middle.seq, [], { id: middle.id, revision: 1 });
+  const admitted = capture();
+  views.messages.set(middle.id, middle);
+  assert.deepEqual(views.confirmDossierReading(admitted, receipt), [middle.id]);
+  assert.equal(views.unreadForDossier(middle, false), false);
+  views.messages.delete(middle.id);
+  const later = capture();
+  assert.deepEqual(views.confirmDossierReading(later, receipt), []);
+  assert.equal(views.unreadForDossier(middle, false), false);
+  assert.equal(views.unreadForDossier({ ...middle, revision: 2 }, false), true);
+});
+
 function appFixture({ headNew = false, failure = false, marked = false, short = false, waiting = false } = {}) {
   const s = stack(); s.head.unread = headNew; if (short) s.replies = [{ ...oldest, unread: false }];
   const messages = new Map([s.head, ...s.replies].map(each => [each.id, each]));

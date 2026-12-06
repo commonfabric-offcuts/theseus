@@ -500,7 +500,7 @@ export class TopicViews {
   }
   // A read-through receipt can cover several coalesced ranges. Only the
   // versions present at the actual sighting can leave the header count.
-  dossierReading(from, through, visible) {
+  dossierReading(from, through, visible, cover = null) {
     const revisions = new Map(), reopened = [];
     for (const id of visible) {
       const item = this.messages.get(id);
@@ -510,15 +510,18 @@ export class TopicViews {
       this.dossierSightings.set(id, revision);
       revisions.set(id, revision);
     }
-    return { from, through, revisions, reopened };
+    if (cover) revisions.set(cover.id, cover.revision);
+    return { from, through, revisions, reopened, cover };
   }
-  confirmDossierReading({ from, through, revisions }, receipt) {
+  confirmDossierReading({ from, through, revisions, cover }, receipt) {
     const result = receipt?.result;
     if (receipt?.recorded !== true || receipt.status !== 'committed' || result?.topic_id !== this.topicId ||
         !integer(result.from_seq) || !integer(result.seq) || result.from_seq > from || result.seq < through) return [];
     const changed = [];
     for (const [id, revision] of revisions) {
-      if (this.settleDossierMessage(id, revision)) changed.push(id);
+      // A Record page in flight may admit the cover's message after this receipt.
+      if (id === cover?.id && !this.messages.has(id)) this.dossierSeen.set(id, revision);
+      else if (this.settleDossierMessage(id, revision)) changed.push(id);
     }
     return changed;
   }
