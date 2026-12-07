@@ -169,6 +169,13 @@ Already hidden or archived dossiers keep their existing aside. Hiding
 keeps the stars, unread state and waits. A newer eligible message by
 someone else puts the dossier back in the feed.
 
+Alternatively, the only argument is `quiet: true`. Core selects from the
+entire topic's current feed using the reader's unread deliveries, marks,
+Ask and cover waits. A dossier with any New or a wait on the reader stays
+in the feed. The 100-root limit applies to the named form. A quiet hide
+and its Undo each commit as one operation even when more than 100
+dossiers are affected.
+
 The receipt has the `stack.batch` change shape, with `act: "stack.aside"`
 and `hidden` equal to the number taken out of the feed. If none changed,
 the receipt has `hidden: 0` and makes no dossier changes.

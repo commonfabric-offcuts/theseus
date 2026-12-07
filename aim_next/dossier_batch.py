@@ -17,6 +17,9 @@ TRASH_MEMBERS = dossier_members(
 )
 
 
+HIDE_MEMBERS = dossier_members("SELECT value,value FROM json_each(:roots)", carried=("root",))
+
+
 def _integer(value, name, minimum=0):
     if type(value) is not int or not minimum <= value < 2**63:
         raise Refusal("INVALID_ARGUMENT", "Invalid %s" % name)
@@ -221,14 +224,47 @@ class DossierBatch:
 
     def _command_stack_hide(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"topic_id"} or set(args) != {"root_ids"}:
-            raise Refusal("INVALID_ARGUMENT", "Name one topic and its dossier roots")
+        if set(target) != {"topic_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name one topic")
         topic_id = _identifier(target["topic_id"], "topic_id")
         topic = self._topic(db, actor, topic_id)
         if topic["kind"] != "topic":
             raise Refusal("INVALID_ARGUMENT", "Hide quiet belongs to Open dossiers in a topic")
 
-        named = args["root_ids"]
+        from .dossier_feed import quiet_roots
+
+        if set(args) == {"quiet"} and args["quiet"] is True:
+            messages, unchanged = quiet_roots(db, actor, topic, self._ask_waits), []
+        elif set(args) == {"root_ids"}:
+            messages, unchanged = self._named_hide_roots(db, actor, topic, args["root_ids"])
+        else:
+            raise Refusal("INVALID_ARGUMENT", "Choose quiet dossiers or name their roots")
+
+        plans = []
+        if messages:
+            # Use the same canonical membership as an ordinary aside. One walk
+            # for the selected roots supplies each dossier's exact boundary.
+            latest_by_root = dict(db.execute(
+                HIDE_MEMBERS + " SELECT p.root,max(m.seq) FROM members p CROSS JOIN messages m ON m.id=p.id GROUP BY p.root",
+                {"actor": actor, "roots": json.dumps([message["id"] for message in messages])}))
+            for message in messages:
+                root = message["id"]
+                prior, revision = _snapshot(db, actor, root, "aside")
+                delta = _delta(message, "stack.aside", prior, revision)
+                delta["previous_order"] = dossier_order.stored_rank(db, actor, topic_id, root)
+                plans.append((root, [(message, delta, {"through": latest_by_root[root], "keep": True})]))
+
+        result = {"topic_id": topic_id, "act": "stack.aside", "hidden": len(plans), "changed": bool(plans),
+                  "unchanged": unchanged, "changes": []}
+        if not plans:
+            return result, []
+        version = None
+        for root, [(message, delta, value)] in plans:
+            version = self._write_batch_act(db, actor, topic, message, delta, value, version)
+            result["changes"].append({"message_id": root, "acts": [delta]})
+        return self._publish_dossier_batch(db, actor, topic_id, plans, version, result)
+
+    def _named_hide_roots(self, db, actor, topic, named):
         limit = LIMITS["dossier_batch_targets"]
         if not isinstance(named, list) or not 1 <= len(named) <= limit:
             raise Refusal("INVALID_ARGUMENT", "Choose 1 to %d dossiers in one topic" % limit)
@@ -240,7 +276,7 @@ class DossierBatch:
 
         roots = StackRoots(db, actor)
         context = {"roots": roots}
-        refused, unchanged, plans = [], [], []
+        refused, unchanged, messages = [], [], []
         for root in named:
             try:
                 message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
@@ -248,28 +284,16 @@ class DossierBatch:
                     raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
                 if (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
                     raise Refusal("DOSSIER_UNAVAILABLE", "This dossier is in Trash")
-                prior, revision = _snapshot(db, actor, root, "aside")
-                if _archived(db, actor, topic_id, root, prior["through"], context):
+                prior, _ = _snapshot(db, actor, root, "aside")
+                if _archived(db, actor, topic["id"], root, prior["through"], context):
                     unchanged.append(root)
-                    continue
-                latest, _, _ = _dossier_totals(db, actor, root)
-                delta = _delta(message, "stack.aside", prior, revision)
-                delta["previous_order"] = dossier_order.stored_rank(db, actor, topic_id, root)
-                plans.append((root, [(message, delta, {"through": latest, "keep": True})]))
+                else:
+                    messages.append(message)
             except Refusal as error:
                 refused.append(_target_refusal({"message_id": root}, error))
         if refused:
             _batch_refusal(refused)
-
-        result = {"topic_id": topic_id, "act": "stack.aside", "hidden": len(plans), "changed": bool(plans),
-                  "unchanged": unchanged, "changes": []}
-        if not plans:
-            return result, []
-        version = None
-        for root, [(message, delta, value)] in plans:
-            version = self._write_batch_act(db, actor, topic, message, delta, value, version)
-            result["changes"].append({"message_id": root, "acts": [delta]})
-        return self._publish_dossier_batch(db, actor, topic_id, plans, version, result)
+        return messages, unchanged
 
     def _publish_dossier_batch(self, db, actor, topic_id, plans, version, result):
         changed_roots = [root for root, _ in plans]

@@ -98,3 +98,61 @@ class HideQuietCase(StackCase):
         self.assertEqual(order(), returned_order)
         self.assertFalse(self.rail()[still_hidden].get("kept"))
         self.assertIsNone(self.acts(returned)["aside"])
+
+    def hide_quiet(self):
+        return self.command("stack.hide", {"quiet": True}, {"topic_id": "t1"})
+
+    def test_quiet_selection_matches_open_dossier_metadata(self):
+        quiet = self.post("Quiet and starred", actor="owner")
+        kept = self.post("Already hidden", actor="owner")
+        archive = self.post("Already archived", actor="owner")
+        marked = self.post("A dossier with a local mark", actor="owner")
+        marked_reply = self.post("Locally marked reply", reply_to=marked)
+        asked = self.post("A dossier with a question", actor="owner")
+        self.post("May we proceed?", reply_to=asked, addressees=["owner"], intent="ask", go_ahead=True)
+        cover_wait = self.post("Waiting on the reader from the cover")
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (cover_wait,))[0][0]
+        self.committed(self.command("topic.read_through", {"seq": through}, {"topic_id": "t1"}))
+        self.committed(self.star(quiet))
+        self.committed(self.hide(kept))
+        self.committed(self.command("stack.aside", {"through": through}, {"message_id": archive},
+                                    {"aside_revision": 0}))
+        self.committed(self.command("message.mark", {"marked": True}, {"message_id": marked_reply},
+                                    {"mark_revision": 0}))
+        self.committed(self.command("stack.cover", {
+            "waiting": [{"text": "Choose a date", "default": "Friday"}],
+        }, {"message_id": cover_wait}, {"cover_revision": self.acts(cover_wait)["cover_revision"]}, actor="agent-a"))
+        busy = self.post("Unread by delivery")
+
+        before = self.rail()
+        self.assertTrue(before[quiet]["starred"])
+        self.assertTrue(before[kept]["kept"])
+        self.assertNotIn(archive, before)
+        self.assertGreater(before[marked]["unread"], 0)
+        self.assertGreater(before[busy]["unread"], 0)
+        self.assertEqual(before[asked]["unread"], 0)
+        self.assertTrue(before[asked]["waits"])
+        self.assertEqual(before[cover_wait]["unread"], 0)
+        self.assertTrue(before[cover_wait]["waits"])
+        wanted = {root for root, row in before.items()
+                  if not row["unread"] and not row["waits"] and not row.get("kept")}
+        self.assertIn(quiet, wanted)
+        receipt = self.hide_quiet()
+        result = self.committed(receipt)
+        self.assertEqual(result["hidden"], len(wanted))
+        self.assertEqual({row["message_id"] for row in result["changes"]}, wanted)
+        self.assertEqual({root for root, row in self.rail().items() if row.get("kept")}, wanted | {kept})
+        self.assertEqual(self.committed(self.hide_quiet())["hidden"], 0)
+        self.committed(self.undo(receipt))
+        self.assertEqual(self.rail(), before)
+
+    def test_back_to_feed_clears_the_hide_with_the_existing_aside_command(self):
+        root = self.post("A quiet dossier")
+        self.committed(self.hide(root))
+        self.assertTrue(self.rail()[root]["kept"])
+        self.committed(self.command("stack.aside", {"through": None}, {"message_id": root},
+                                    {"aside_revision": 1}))
+        self.assertFalse(self.rail()[root].get("kept"))
+        acts = self.acts(root)
+        self.assertFalse(acts.get("aside_keep"))
+        self.assertIsNone(acts["aside"])

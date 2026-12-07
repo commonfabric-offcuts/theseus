@@ -60,7 +60,7 @@ from .delivery import _now_ms
 from .whispers import VISIBLE, visible
 from .message_edit import current_words, words, words_at, withheld
 from .topic_reading import message_key, unread_groups
-from .marks import MARKED
+from .marks import MARKED_BY_MESSAGE
 from . import cover_values, dossier_order
 
 
@@ -618,8 +618,8 @@ def _dossier(db, actor, root, *, archive_roots=None):
     return row[0], row[1]
 
 
-def starred_unread(db, actor, topic_id, roots, wanted):
-    """Unread counts/first messages for the requested starred dossiers (1163).
+def dossier_unread_for_roots(db, actor, topic_id, roots, wanted):
+    """Unread counts and first messages for the requested dossier roots.
 
     Read this topic's eligible pending deliveries and marks, not its message
     history. The existing group/mark rules and canonical roots own membership;
@@ -642,6 +642,7 @@ def starred_unread(db, actor, topic_id, roots, wanted):
                 "SELECT m.id,m.seq,m.sent_ms FROM deliveries d INDEXED BY pending_group_topic_deliveries "
                 "CROSS JOIN messages m ON m.id=d.message_id "
                 "WHERE d.group_id=:group AND d.topic_id=:topic AND d.state='pending' "
+                "AND d.recipient_id=:actor AND d.answer_id IS NULL "
                 "AND m.author_id<>:actor AND " + VISIBLE + " AND NOT EXISTS "
                 "(SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent')",
                 {"group": group, "topic": topic_id, "actor": actor}):
@@ -650,7 +651,7 @@ def starred_unread(db, actor, topic_id, roots, wanted):
             "SELECT m.id,m.seq,m.sent_ms FROM message_marks k INDEXED BY reader_marks "
             "CROSS JOIN messages m ON m.id=k.message_id CROSS JOIN topics t ON t.id=k.topic_id "
             "CROSS JOIN workspaces w ON w.id=t.workspace_id "
-            "WHERE k.actor_id=:actor AND k.topic_id=:topic AND " + MARKED + " AND " + VISIBLE +
+            "WHERE k.actor_id=:actor AND k.topic_id=:topic AND " + MARKED_BY_MESSAGE + " AND " + VISIBLE +
             " AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent')",
             {"actor": actor, "topic": topic_id}):
         count(row)
@@ -1424,7 +1425,7 @@ class Stacks:
         roots = StackRoots(db, actor)
         if message["topic_id"] != topic["id"] or roots.root(root) != root:
             raise Refusal("INVALID_ARGUMENT", "Name the first message of a dossier in this topic")
-        unread = starred_unread(db, actor, topic["id"], roots, {root})[root]["oldest_unread"]
+        unread = dossier_unread_for_roots(db, actor, topic["id"], roots, {root})[root]["oldest_unread"]
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "root_id": root, "oldest_unread": unread}
 
     def _view_stars(self, db, actor, args):
@@ -1454,7 +1455,7 @@ class Stacks:
                     dossiers[root] = {"id": root, "name": name["text"] if name else "", "body": first["preview"], "removal": value(db, root), "withheld": withheld(root),
                                       "attachments": [] if withheld(root) else [{"name": a.get("name", "a file")} for a in json.loads(first["attachments"])]}
                 dossiers[row["id"]] = dossiers[root]
-            unread = starred_unread(db, actor, topic["id"], roots, {dossier["id"] for dossier in dossiers.values()})
+            unread = dossier_unread_for_roots(db, actor, topic["id"], roots, {dossier["id"] for dossier in dossiers.values()})
             for dossier in dossiers.values():
                 dossier.update(unread[dossier["id"]])
         return _bounded_page({"instance_id": self.instance_id}, rows, limit, lambda row: dict({

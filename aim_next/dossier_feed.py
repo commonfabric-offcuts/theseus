@@ -6,13 +6,18 @@ import json
 from collections import OrderedDict
 from threading import Lock
 
+from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
 from .contract import Refusal, _identifier
+from .delivery import _now_ms
 from .cover_values import display_cover_nature
 from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .health import committed_health_light
 from .marks import MARKED_BY_MESSAGE
-from .message_edit import mark, revision, withheld, words
-from .stacks import ARCHIVE_RETURN, MEMBERS, StackRoots, _dossier_totals, current_acts, dossier_starred, human_reader, topic_stars
+from .message_edit import held_ids, mark, revision, withheld, words
+from .stacks import (
+    ARCHIVE_RETURN, MEMBERS, StackRoots, _dossier_totals, current_acts, dossier_starred,
+    dossier_unread_for_roots, human_reader, topic_stars,
+)
 from .topic_preview import opening
 from .topic_reading import unread_groups
 from .whispers import VISIBLE
@@ -123,6 +128,31 @@ def _archived(db, actor, topic, root, through, context):
     return newest_other is None or newest_other <= through
 
 
+def _topic_root_rows(db, actor, topic, tag=None):
+    # An effective parent can be a joined message or a reply target. A cross-topic,
+    # invisible or unsent parent ends the walk, just as StackRoots.root does.
+    parent_visible = VISIBLE.replace("m.", "parent.")
+    params = {"actor": actor, "topic": topic["id"]}
+    source, narrowed = "messages m INDEXED BY topic_messages", ""
+    if tag is not None:
+        source, narrowed = TAGGED_ROOTS_SOURCE, TAGGED_ROOTS_SCOPE
+        params["workspace"], params["tag"] = tag
+    return db.execute(
+        "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
+        " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true') FROM message_acts a"
+        "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside"
+        " FROM " + source +
+        " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
+        " WHERE m.topic_id=:topic AND " + VISIBLE + narrowed +
+        " AND NOT EXISTS (SELECT 1 FROM messages parent"
+        "  WHERE parent.id=coalesce(nullif((SELECT json_extract(a.value,'$.into') FROM message_acts a"
+        "   WHERE a.message_id=m.id AND a.kind='join' AND a.owner='' ORDER BY a.revision DESC LIMIT 1),''),m.reply_to)"
+        "  AND parent.topic_id=:topic AND " + parent_visible + ")"
+        " AND coalesce((SELECT json_extract(a.value,'$.trashed') FROM message_acts a"
+        "  WHERE a.message_id=m.id AND a.kind='trash' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1),0)=0"
+        " ORDER BY rank DESC,tie DESC,m.seq DESC", params)
+
+
 def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,
                tag=None, binding=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
@@ -140,28 +170,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                             if include_kept else list(open_rows[:limit + 1]))
             return selected, dict(counts), []
 
-    # An effective parent can be a joined message or a reply target. A cross-topic,
-    # invisible or unsent parent ends the walk, just as StackRoots.root does.
-    parent_visible = VISIBLE.replace("m.", "parent.")
-    params = {"actor": actor, "topic": topic["id"]}
-    source, narrowed = "messages m INDEXED BY topic_messages", ""
-    if tag is not None:
-        source, narrowed = TAGGED_ROOTS_SOURCE, TAGGED_ROOTS_SCOPE
-        params["workspace"], params["tag"] = tag
-    rows = db.execute(
-        "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
-        " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true') FROM message_acts a"
-        "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside"
-        " FROM " + source +
-        " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
-        " WHERE m.topic_id=:topic AND " + VISIBLE + narrowed +
-        " AND NOT EXISTS (SELECT 1 FROM messages parent"
-        "  WHERE parent.id=coalesce(nullif((SELECT json_extract(a.value,'$.into') FROM message_acts a"
-        "   WHERE a.message_id=m.id AND a.kind='join' AND a.owner='' ORDER BY a.revision DESC LIMIT 1),''),m.reply_to)"
-        "  AND parent.topic_id=:topic AND " + parent_visible + ")"
-        " AND coalesce((SELECT json_extract(a.value,'$.trashed') FROM message_acts a"
-        "  WHERE a.message_id=m.id AND a.kind='trash' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1),0)=0"
-        " ORDER BY rank DESC,tie DESC,m.seq DESC", params)
+    rows = _topic_root_rows(db, actor, topic, tag)
     context = {} if context is None else context
     selected, open_count, archived, kept_count = [], 0, 0, 0
     open_rows, listed_rows = [], []
@@ -221,6 +230,50 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     if cache_key is not None:
         _keep_front_page(cache_key, (tuple(open_rows), tuple(listed_rows), dict(counts)))
     return selected, counts, gaps
+
+
+def quiet_roots(db, actor, topic, ask_waits):
+    """Select feed roots with zero New and no wait using the existing reader facts."""
+    ancestry = StackRoots(db, actor)
+    context = {"roots": ancestry}
+    candidates = {}
+    topic_id = topic["id"]
+    for row in _topic_root_rows(db, actor, topic):
+        boundary = json.loads(row["aside"])[0] if row["aside"] is not None else None
+        if not _archived(db, actor, topic_id, row["id"], boundary, context):
+            candidates[row["id"]] = {"id": row["id"], "topic_id": topic_id, "seq": row["seq"]}
+
+    for root, state in dossier_unread_for_roots(db, actor, topic_id, ancestry, candidates).items():
+        if state["unread"]:
+            del candidates[root]
+    if not candidates:
+        return []
+
+    held = set() if human_reader(db, actor, context) else held_ids(db, _now_ms())
+    if db.execute("SELECT 1 FROM topic_waiting WHERE topic_id=? AND actor_id=? AND " + WAITS_FROM_AN_ASK,
+                  (topic_id, actor)).fetchone():
+        asks = db.execute(
+            "SELECT " + ASK_COLUMNS + " FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
+            "WHERE a.topic_id=:topic AND a.actor_id=:actor AND m.intent='ask' AND " + VISIBLE,
+            {"topic": topic_id, "actor": actor}).fetchall()
+        ancestry.prefetch(row["id"] for row in asks)
+        for ask in asks:
+            root = ancestry.root(ask["id"])
+            if root in candidates and ask["id"] not in held and ask_waits(db, topic, ask, actor):
+                del candidates[root]
+
+    covered = [root for (root,) in db.execute(
+        "SELECT message_id FROM cover_waiting WHERE topic_id=?", (topic_id,))
+        if root in candidates and root not in held]
+    for root, acts in current_acts(db, actor, covered, source_items=False).items():
+        cover = acts.get("cover")
+        if cover and _cover_waits_on(cover, actor):
+            del candidates[root]
+    return list(candidates.values())
+
+
+def _cover_waits_on(cover, actor):
+    return any((wait.get("actor_id") or cover.get("owner")) == actor for wait in cover.get("waiting", []))
 
 
 def recent_members(db, actor, topic_id, roots):
@@ -330,8 +383,7 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
         stage = None
         if cover and not hidden:
             waiting = cover.get("waiting", [])
-            on_you = any((wait.get("actor_id") or cover.get("owner")) == actor for wait in waiting)
-            waits = waits or on_you
+            waits = waits or _cover_waits_on(cover, actor)
             kind = display_cover_nature((cover.get("birth") or {}).get("nature", kind))
             payload = cover.get("payload")
             if waits:
