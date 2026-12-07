@@ -150,6 +150,19 @@ class MailWatcherTest(unittest.TestCase):
         password.chmod(0o600)
         self.assertEqual(watcher.read_password(password), 'abcdefghijklmnop')
 
+    def test_binding_retries_with_capped_backoff_and_stops_on_refusal(self):
+        profile = self.state.parent / 'mail.json'
+        profile.touch(mode=0o600)
+        busy = subprocess.CompletedProcess([], 75, stdout='', stderr='DATABASE_BUSY')
+        refused = subprocess.CompletedProcess([], 2, stdout='{}')
+        with patch.object(watcher.Publisher, 'call', side_effect=[busy] * 7 + [refused]) as call:
+            with patch.object(watcher.time, 'sleep') as sleep:
+                with self.assertRaisesRegex(watcher.SetupError, 'dedicated mail actor profile'):
+                    watcher.Publisher('cli', profile, self.state.parent, 'mail-fixture', 'kalyan')
+        self.assertEqual(call.call_count, 8)
+        self.assertEqual([attempt.args for attempt in call.call_args_list], [(['binding'],)] * 8)
+        self.assertEqual([delay.args[0] for delay in sleep.call_args_list], [1, 2, 4, 8, 16, 30, 30])
+
     def test_launch_agent_keeps_credentials_out_of_the_plist(self):
         root = self.state.parent.resolve()
         password = root / 'app-password'
@@ -270,7 +283,20 @@ class MailCoreTest(unittest.TestCase):
             self.assertEqual(opened.returncode, 0, opened.stderr)
             outbox = root / 'outbox'
             outbox.mkdir(mode=0o700)
-            publish = watcher.Publisher(cli, mail, outbox, topic, 'kalyan')
+            real_call = watcher.Publisher.call
+            binding_attempts = []
+
+            def startup_attempt(publisher, arguments, body=None):
+                if arguments == ['binding']:
+                    binding_attempts.append(publisher.command[:])
+                    if len(binding_attempts) == 1:
+                        return subprocess.CompletedProcess([], 75, stdout='', stderr='DATABASE_BUSY')
+                return real_call(publisher, arguments, body)
+
+            with patch.object(watcher.Publisher, 'call', startup_attempt), patch.object(watcher.time, 'sleep') as sleep:
+                publish = watcher.Publisher(cli, mail, outbox, topic, 'kalyan')
+            self.assertEqual(binding_attempts, [publish.command, publish.command])
+            sleep.assert_called_once_with(1)
             publish('mail-fixture-op', 'Fixture mail body')
             publish('mail-fixture-op', 'A retry must use the saved body')
             items = core.view('kalyan', 'deliveries', {})['items']

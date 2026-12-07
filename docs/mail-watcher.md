@@ -1,6 +1,6 @@
 # Mail watcher for Kalyan
 
-The Mac operator provisions a dedicated `mail` agent actor without a hosted seat and an owner-only profile bound to the target instance. Add that actor and Kalyan to the Mail topic in Kalyan’s outcome. The watcher validates that the profile belongs to `mail` before opening the inbox. The topic ID and Kalyan’s actor ID are explicit launch arguments.
+The Mac operator provisions a dedicated `mail` agent actor without a hosted seat and an owner-only profile bound to the target instance. Add that actor and Kalyan to the Mail topic in Kalyan’s outcome. The watcher validates that the profile belongs to `mail` before opening the inbox. If Core is temporarily unavailable at startup, it retries the same profile with delays capped at 30 seconds. A rejected binding stops the watcher. The topic ID and Kalyan’s actor ID are explicit launch arguments.
 
 Keep the Gmail app password at `~/.config/theseus-mail-watcher/app-password` with mode `0600` in a `0700` directory. The watcher accepts the groups as pasted and removes whitespace. It refuses a missing, symlinked or group-readable password file before connecting. The LaunchAgent and its logs contain no credential. Its private state directory holds the cursor, one pending mail preview, and the CLI outbox.
 

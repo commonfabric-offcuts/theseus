@@ -29,6 +29,8 @@ PRIVATE_DIR = Path.home() / '.config' / 'theseus-mail-watcher'
 TEXT_LIMIT = 16 * 1024
 MESSAGE_LIMIT = 64 * 1024 * 1024
 IDLE_SECONDS = 12
+BINDING_RETRY_MAX_SECONDS = 30
+CLI_TEMPORARY_FAILURE = 75
 
 
 class SetupError(Exception):
@@ -201,9 +203,19 @@ class Publisher:
         require_private(profile)
         self.command = ['/usr/bin/python3', '-I', str(cli), '--profile', str(profile)]
         self.outbox, self.topic, self.recipient = outbox, topic, recipient
-        completed = self.call(['binding'])
-        binding = self.response(completed).get('binding', {})
-        if completed.returncode or binding.get('actor_id') != 'mail' or not binding.get('instance_id'):
+        delay = 1
+        while True:
+            try:
+                completed = self.call(['binding'])
+            except DeliveryUnavailable:
+                completed = None
+            if completed is not None and completed.returncode != CLI_TEMPORARY_FAILURE:
+                break
+            print('Core is temporarily unavailable. Retrying the mail actor binding.', file=sys.stderr, flush=True)
+            time.sleep(delay)
+            delay = min(delay * 2, BINDING_RETRY_MAX_SECONDS)
+        binding = self.response(completed).get('binding') if completed.returncode == 0 else None
+        if not isinstance(binding, dict) or binding.get('actor_id') != 'mail' or not binding.get('instance_id'):
             raise SetupError('Use a dedicated mail actor profile for this watcher.')
         self.instance = binding['instance_id']
 
@@ -217,9 +229,10 @@ class Publisher:
     @staticmethod
     def response(completed):
         try:
-            return json.loads(completed.stdout)
+            response = json.loads(completed.stdout)
         except ValueError:
             return {}
+        return response if isinstance(response, dict) else {}
 
     def __call__(self, operation, body):
         saved = self.outbox / f'{operation}.request.json'
@@ -358,9 +371,6 @@ def main(argv=None):
             watch(args, publish, password)
     except (OSError, UnicodeError, SetupError) as error:
         print(str(error) if isinstance(error, SetupError) else 'Mail watcher could not open its required private files.', file=sys.stderr)
-        return 2
-    except DeliveryUnavailable:
-        print('Mail watcher could not confirm its mail actor binding.', file=sys.stderr)
         return 2
 
 
