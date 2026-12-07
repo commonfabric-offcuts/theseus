@@ -3505,16 +3505,19 @@ function thumbFromReader(closeOnGive = true, expected = null) {
 }
 // Reader answers (including linked Waiting-on cover choices) use the normal
 // close/save owner after Core records success. A late answer owns only the
-// presentation captured at its press, never a Reader opened meanwhile (889).
-async function closeReaderAfterAnswer(presentation, receipt) {
-  if (receipt?.status !== 'committed') return;
-  const choiceMessage = ['message.choose', 'message.answer'].includes(receipt.kind) ? receipt.result?.message_id : null;
-  return closeReaderAfterAction(presentation, choiceMessage);
+// presentation and reading gesture captured at the press.
+function readerAnswerCompletion(presentation) {
+  const gesture = readingGesture;
+  return receipt => {
+    if (receipt?.status !== 'committed' || gesture !== readingGesture) return;
+    const messageId = ['message.choose', 'message.answer'].includes(receipt.kind) ? receipt.result?.message_id : null;
+    return closeReaderAfterAction(presentation, { messageId, current: () => gesture === readingGesture });
+  };
 }
-async function closeReaderAfterAction(presentation, choiceMessage = null) {
+async function closeReaderAfterAction(presentation, answer) {
   if (!registry.isCurrent(presentation) ||
       reader.presentation !== presentation || !reader.dialog.open) return;
-  return reader.close('close', choiceMessage);
+  return reader.close('close', answer);
 }
 // A swipe waits for the same personal fold the feed uses. Only its recorded
 // answer may close this presentation; the normal close owner keeps writing.
@@ -3537,11 +3540,12 @@ async function foldReaderMessage(source) {
 async function answerFromReader(item, choice) {
   const presentation = registry.current, current = readerItem();
   if (!reactions || !item || current?.id !== item.id || !mayAnswer(current, bootstrap.actor, bootstrap.actor_kind)) return;
+  const complete = readerAnswerCompletion(presentation);
   try {
     const pending = reactions.answer({ ...current, revision: revisionOf(item) }, choice);
     paintReaderThumb$();
     const receipt = await pending;
-    await closeReaderAfterAnswer(presentation, receipt);
+    await complete(receipt);
   } catch (error) { if (registry.isCurrent(presentation)) reader.notice(error); }
   finally { paintReaderThumb$(); }
 }
@@ -6118,12 +6122,12 @@ async function initialize() {
     settled: (editor, item) => timingCall(item && registry.sessions.get(editor.key)?.timingFor?.(item), 'endpoint', 'composer_settled'),
     pending: handoffReaderSend,
     sent: (p, result, current) => cardReplies?.readerSent(p, result, current),
-    close: async (_sessions, reason, choiceMessage) => {
+    close: async (_sessions, reason, answer) => {
       const p = reader.presentation;
       try {
-        if (!await registry.close(p, { explicit: true })) return false;
-        if (choiceMessage && !registry.current && !registry.pendingOpen && !topicUnavailable) {
-          landOn(choiceMessage, { full: true })?.focus({ preventScroll: true });
+        if (!await registry.close(p, { explicit: true, current: answer?.current })) return false;
+        if (answer?.messageId && answer.current() && !registry.current && !registry.pendingOpen && !topicUnavailable) {
+          landOn(answer.messageId, { full: true })?.focus({ preventScroll: true });
         }
         if (reason === 'parent' && !p.sourceUnavailable && p.source.source_ref.kind === 'message' && p.source.topic_id === topic.id) {
           const source = p.source, id = source.source_ref.id, accessEpoch = listAccessEpoch;
@@ -6168,7 +6172,7 @@ async function initialize() {
       try { await resolutions.resolve(id); }
       finally { if (registry.current?.source?.source_ref?.id === id) reader.paintOrigin(registry.current.source); }
     }),
-    answered: closeReaderAfterAnswer,
+    answerCompletion: readerAnswerCompletion,
     foldMessage: foldReaderMessage,
     starredFoldDrag: source => source && source === readerMessage() ? stackFeed?.starredDrag(readerFeedItem(), reader) : null,
     clearStarredFold: () => stackFeed?.starredFoldFeedback?.clear(),

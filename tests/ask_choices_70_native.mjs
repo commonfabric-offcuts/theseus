@@ -159,8 +159,32 @@ try {
           (await inCover.locator('button:enabled').count()) === 3, 'The reopened Ask did not regain all choices on both surfaces');
         assert.equal(await page.locator('#messages [data-id="' + result.reopened.replyId + '"]').count(), 0);
         assert.equal(await reader.isVisible(), true, 'an already unsent choice keeps the Reader open');
-        await press(inReader.getByRole('button', { name: /Use the north entrance/ }));
-        await reader.waitFor({ state: 'hidden' });
+
+        let releaseAnswer;
+        const heldAnswer = new Promise(resolve => { releaseAnswer = resolve; });
+        await page.route('**/api/command', async route => {
+          if (!exactChoice(route.request().postDataJSON())) return route.fallback();
+          await heldAnswer;
+          return route.continue();
+        });
+        const field = page.locator('#writing-body');
+        const writing = 'I started writing while the answer was sending.';
+        try {
+          await press(inReader.getByRole('button', { name: /Use the north entrance/ }));
+          await inReader.getByRole('button', { name: /sending/ }).waitFor();
+          await press(field);
+          await page.keyboard.type(writing);
+          assert.equal(await field.inputValue(), writing);
+        } finally { releaseAnswer(); }
+        const chip = inReader.locator('[data-result=chosen]');
+        await chip.waitFor({ state: 'attached' });
+        // Let the accepted answer's close and local draft save finish on the old head.
+        await page.waitForTimeout(300);
+        assert.equal(await reader.isVisible(), true, 'a newer writing gesture keeps the Reader open after the choice is drawn');
+        assert.equal(await field.evaluate(node => node === document.activeElement), true);
+        assert.equal(await field.inputValue(), writing);
+        assert.equal(await chip.innerText(), '✓ ' + choices[0]);
+        result.writingSurvivedChoice = true;
         const chosen = (await api.view('source', { kind: 'message', id: askId })).question.choice_rows[0].answer;
         assert.equal(chosen.option, choices[0]);
         assert.notEqual(chosen.reply_id, result.reopened.replyId);
