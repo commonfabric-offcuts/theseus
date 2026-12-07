@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import sqlite3
 import sys
-import tempfile
 import tarfile
 import threading
 import time
@@ -21,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from item_674_runtime import runtime as item674_runtime
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aim_next import Store, initialize
+from aim_next.host_work import owned_scratch_directory
 from aim_next import server as server_module
 from aim_next.server import create_server, RequestError
 from aim_next.stacks import KINDS as STACK_KINDS, current_acts
@@ -347,7 +347,7 @@ def main():
     observation_path = (sys.argv[sys.argv.index("--teardown-observations") + 1]
                         if "--teardown-observations" in sys.argv else None)
     cleanup = FixtureCleanup(observation_path)
-    with cleanup, tempfile.TemporaryDirectory(prefix="aim-ux-http-") as directory:
+    with cleanup, owned_scratch_directory(prefix="aim-ux-http-") as directory:
         root = Path(directory).resolve()
         path = root / "instance.sqlite3"
         instance, actor = "ux-http-fixture", "fixture-person"
@@ -1176,6 +1176,12 @@ def main():
                         revision = store().view(request["sender"], "reactions", {"message_id": request["message_id"]})["reactions"]["thumb_revision"]
                         answer = command("message.thumb", request["operation_id"], {"thumbed": request.get("thumbed", True)},
                                          {"message_id": request["message_id"]}, {"thumb_revision": revision}, sender=request["sender"])
+                    elif freshness and request["method"] == "archive_for":
+                        sender, request_id = request["sender"], request["request_id"]
+                        source = store().view(sender, "source", {"source_ref": {"kind": "message", "id": request_id}})
+                        answer = command("stack.archive_for", request["operation_id"], {"request_id": request_id},
+                                         {"message_id": request["root"], "reader_id": actor},
+                                         {"request_revision": source["revision"]}, sender=sender, refusable=True)
                     elif freshness and request["method"] == "stack_act":
                         # A star, a stack's short name, a join, a place or a dossier's cover, as another person or
                         # an agent makes it through Core (docs/reply-stacks.md, docs/dossier-covers.md), fenced on

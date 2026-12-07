@@ -190,7 +190,7 @@ def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, no
             report = json.loads(receipt.read_text())
         finally:
             if cleanup:
-                shutil.rmtree(scratch)
+                host_work.remove_owned_scratch(scratch)
     measured = steps(report)
     tools = {"release-speed": harness, "speed-chrome": report["version"],
              "speed-node": subprocess.check_output([node, "--version"], text=True).strip(),

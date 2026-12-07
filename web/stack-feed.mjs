@@ -1510,7 +1510,7 @@ export class StackFeed {
     const item = this.messages().get(root) ?? this.standIns.get(root);
     // A stand-in also holds the revisions its join and place are fenced on (item 550): a dossier's first message is
     // joined and placed by it.
-    item.acts = laterActs(item.acts, { aside: position.through, aside_revision: position.aside_revision,
+    item.acts = laterActs(item.acts, { aside: position.through, aside_revision: position.aside_revision, archived_by: position.archived_by,
       ...('level_revision' in position ? { level: position.level, level_revision: position.level_revision } : {}),
       ...('name_revision' in position ? { name: position.name, name_revision: position.name_revision } : {}),
       ...(!this.messages().has(root) && 'join_revision' in position ? { join_revision: position.join_revision } : {}),
@@ -1654,7 +1654,7 @@ export class StackFeed {
     if (this.list.inert) return null;
     if (!this.shelf && !this.list.ownerDocument.getElementById('things')) return null;
     // Brought back from the shelf, the dossier keeps the keys, as the feed's own Bring back does.
-    this.shelf ??= new ArchiveShelf({ doc: this.list.ownerDocument, unread: this.unread, afterRead: () => this.press.over(),
+    this.shelf ??= new ArchiveShelf({ doc: this.list.ownerDocument, unread: this.unread, nameOf: this.nameOf, afterRead: () => this.press.over(),
       readTags: this.archiveTopic && this.readNamed && this.tagSwitches ? async cursor => {
         const topicId = this.archiveTopic;
         const page = checkedView(await this.readNamed('dossier_topic_tags', {

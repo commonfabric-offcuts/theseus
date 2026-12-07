@@ -2,7 +2,8 @@ from __future__ import annotations
 
 """Coordinate host disk readings and the temporary space used by test tools."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+import errno
 import fcntl
 import hashlib
 import os
@@ -11,6 +12,7 @@ import pwd
 import shutil
 import stat
 import subprocess
+import tempfile
 import time
 
 
@@ -80,6 +82,43 @@ def test_environment(*, instance=None):
     with lock(lease, fcntl.LOCK_SH) as descriptor:
         root = test_temp(instance=instance)
         yield dict(os.environ, TMPDIR=str(root), TMP=str(root), TEMP=str(root)), (descriptor,)
+
+
+def remove_owned_scratch(path):
+    """Remove a private disposable tree, tolerating one Finder write per directory."""
+    def retry_metadata(remove, directory, info):
+        error = info[1]
+        if remove is not os.rmdir or getattr(error, "errno", None) != errno.ENOTEMPTY:
+            raise error
+        descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            with os.scandir(descriptor) as scan:
+                entries = list(scan)
+            for entry in entries:
+                finder = entry.name == ".DS_Store" or entry.name.startswith("._")
+                if not finder or not entry.is_file(follow_symlinks=False):
+                    raise error
+            for entry in entries:
+                with suppress(FileNotFoundError):
+                    os.unlink(entry.name, dir_fd=descriptor)
+        finally:
+            os.close(descriptor)
+        os.rmdir(directory)
+
+    shutil.rmtree(path, onerror=retry_metadata)
+
+
+@contextmanager
+def owned_scratch_directory(*, prefix, dir=None):
+    path = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    try:
+        yield path
+    finally:
+        try:
+            remove_owned_scratch(path)
+        except FileNotFoundError as error:
+            if error.filename != path:
+                raise
 
 
 def has_open_files(path):
