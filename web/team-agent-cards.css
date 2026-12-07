@@ -205,6 +205,9 @@
 .agent-card-gear:focus-visible, .agent-card-all:focus-visible { color: var(--ink); }
 .agent-card-all-sheet { max-width: min(460px, 100%); }
 
+@media (width > 43rem) {
+  .agent-card-all-sheet { height: fit-content; }
+}
 @media (hover: hover) {
   .agent-card-topic-link:hover { background: var(--soft); }
   .agent-card-topic-link:hover .agent-card-topic-title { text-decoration: underline; }

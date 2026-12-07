@@ -336,7 +336,7 @@ export class TeamCardViews {
     const list = element(doc, 'ul', 'agent-card-topic-list');
     const status = element(doc, 'p', 'agent-card-empty');
     status.setAttribute('role', 'status');
-    const more = element(doc, 'button', 'quiet', 'More');
+    const more = element(doc, 'button', 'quiet', 'Earlier topics');
     more.type = 'button';
     more.hidden = true;
     content.append(list, status, more);
@@ -352,6 +352,7 @@ export class TeamCardViews {
     dialog.showModal();
     let cursor;
     const load = async () => {
+      const earlier = Boolean(cursor);
       more.disabled = true;
       status.textContent = 'Reading topics…';
       try {
@@ -367,8 +368,13 @@ export class TeamCardViews {
           const cardButton = this.nodes.get(actor)?.all;
           if (cardButton) cardButton.textContent = `All ${result.topic_count} ›`;
         }
-        status.textContent = cursor === null && !list.childElementCount ? 'No topics recorded' : '';
-        more.textContent = 'More';
+        status.textContent = '';
+        if (earlier && !result.items.length) {
+          status.textContent = cursor === null ? 'No earlier topics' : 'No earlier topics in this part of history';
+        } else if (cursor === null && !list.childElementCount) {
+          status.textContent = 'No topics recorded';
+        }
+        more.textContent = 'Earlier topics';
         more.hidden = cursor === null;
         if (more.hidden && doc.activeElement === more) close.focus();
       } catch (error) {
