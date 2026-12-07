@@ -4,9 +4,10 @@ import unittest
 from unittest.mock import patch
 
 from aim_next import Store
+from aim_next.contract import LIMITS, _json
+from aim_next.message_edit import plain
 from aim_next.operation_records import record_operation
-from aim_next.team import (CARD_HISTORY_OPERATIONS, CARD_HISTORY_POSTS, CARD_HISTORY_WINDOW,
-                           CARD_PREVIEW_FLOOR, CARD_PREVIEW_RANGE, CARD_WINDOW_MS, RECENT_CARD_TOPICS)
+from aim_next.team import CARD_TOPIC_ROWS, CARD_WINDOW_MS
 import test_store as store_fixture
 import test_tool_core as tool_fixture
 import test_workspace_team_278 as team_fixture
@@ -111,44 +112,67 @@ class CardReadCase(unittest.TestCase):
         denied = self.store.view("owner", "workspace_team_cards", {"workspace_id": "hidden-outcome", "actor_ids": ["agent-a"]})
         self.assertEqual(denied["error"]["code"], "FORBIDDEN")
 
-    def test_query_uses_actor_operation_window_and_message_key(self):
-        scope = {"actor": "owner", "member": "agent-a", "since": 0, "now": NOW,
-                 "offset": CARD_HISTORY_WINDOW - 1, "floor_ms": NOW - 1, "floor_order": 10}
-        floor = "\n".join(row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + CARD_PREVIEW_FLOOR, scope))
-        plan = self.sql("EXPLAIN QUERY PLAN " + RECENT_CARD_TOPICS.format(position=CARD_PREVIEW_RANGE), scope)
+    def test_topic_pages_probe_public_author_posts_by_readable_topic(self):
+        scope = {"actor": "owner", "member": "agent-a", "since": 0, "now": NOW, "count": 4, "excluded": "[]",
+                 "through": 1000, "before_timed": True, "before_ms": NOW - 1, "before_order": 900}
+        plan = self.sql("EXPLAIN QUERY PLAN " + CARD_TOPIC_ROWS, scope)
         details = "\n".join(row[-1] for row in plan)
-        self.assertIn("USING COVERING INDEX operations_actor_recorded (actor_id=? AND recorded_ms>? AND recorded_ms<?)", floor)
-        self.assertIn("USING INDEX operations_actor_recorded (actor_id=? AND recorded_ms>? AND recorded_ms<?)", details)
-        self.assertIn("USING INDEX sqlite_autoindex_messages_2 (author_id=? AND operation_id=?)", details)
-        self.assertNotIn("SCAN m", details.replace("SCAN member", ""))
+        self.assertIn("USING COVERING INDEX actor_workspaces (actor_id=?)", details)
+        self.assertIn("USING COVERING INDEX participant_topics (actor_id=?)", details)
+        self.assertIn("USING INDEX public_actor_writing (topic_id=? AND author_id=?)", details)
+        self.assertIn("USING INDEX sqlite_autoindex_operations_1 (actor_id=? AND id=?)", details)
+        self.assertNotIn("SCAN m", details)
         self.assertNotIn("SCAN o", details)
-        self.assertNotIn("hosted_turns", details)
-        self.assertNotIn("TEMP B-TREE", details)
-        tied = RECENT_CARD_TOPICS.format(position="o.recorded_ms=:floor_ms AND o.rowid>=:floor_order")
-        details = "\n".join(row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + tied, scope))
-        self.assertIn("operations_actor_recorded (actor_id=? AND recorded_ms=? AND rowid>?)", details)
-        self.assertNotIn("TEMP B-TREE", details)
 
-    def test_preview_caps_a_tied_window_and_all_topics_reaches_the_older_results(self):
+    def test_preview_counts_topics_instead_of_actions(self):
         self.create_topic()
         self.topic("second")
-        self.topic("outside-preview")
-        self.post("outside-preview", NOW - 1)
+        self.topic("third")
+        third = self.post("third", NOW - 1)
         second = self.post("second", NOW - 1)
         with sqlite3.connect(str(self.path)) as db:
-            for n in range(CARD_HISTORY_WINDOW - 2):
+            for n in range(300):
                 record_operation(db, "agent-a", f"fixture-activity-{n}", "fixture",
                                  "topic.read_through", {}, NOW - 1)
         latest = self.post("t1", NOW)
         cards = self.view("workspace_team_cards", {"actor_ids": ["agent-a"]})["items"]
         self.assertEqual([row["post"]["id"] for row in cards[0]["topics"]],
-                         [latest["message_id"], second["message_id"]])
+                         [latest["message_id"], second["message_id"], third["message_id"]])
 
-        request = {"actor_id": "agent-a"}
+        request = {"actor_id": "agent-a", "limit": 2}
         first = self.view("workspace_team_card_topics", request)
         self.assertEqual([row["topic_id"] for row in first["items"]], ["t1", "second"])
         rest = self.view("workspace_team_card_topics", dict(request, cursor=first["next_cursor"]))
-        self.assertEqual([row["topic_id"] for row in rest["items"]], ["outside-preview"])
+        self.assertEqual([row["topic_id"] for row in rest["items"]], ["third"])
+        self.assertIsNone(rest["next_cursor"])
+
+    def test_private_activity_does_not_displace_readable_topics(self):
+        self.create_topic()
+        self.topic("older")
+        self.store.register_actor("limited", "human", "Limited reader")
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "limited", "present": True},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+        older = self.post("older", NOW - 500)
+        shared = self.post("t1", NOW - 400, "Shared post")
+        hidden = self.private_workspace()
+        for i in range(300):
+            self.post(hidden, NOW - 300 + i, "A private outcome's post")
+
+        def read(name, **args):
+            with patch("aim_next.team._now_ms", return_value=NOW):
+                return self.store.view("limited", name, {"workspace_id": "w1", **args})
+
+        card = read("workspace_team_cards", actor_ids=["agent-a"])["items"][0]
+        self.assertEqual([item["post"]["id"] for item in card["topics"]],
+                         [shared["message_id"], older["message_id"]])
+        first = read("workspace_team_card_topics", actor_id="agent-a", limit=1)
+        self.assertEqual([item["topic_id"] for item in first["items"]], ["t1"])
+        self.assertIsNotNone(first["next_cursor"])
+        second = read("workspace_team_card_topics", actor_id="agent-a", limit=1, cursor=first["next_cursor"])
+        self.assertEqual([item["topic_id"] for item in second["items"]], ["older"])
+        self.assertIsNone(second["next_cursor"])
+        self.assertNotIn(hidden, json.dumps([card, first, second]))
 
     def test_tool_record_publication_is_a_card_topic(self):
         self.workspace()
@@ -159,6 +183,41 @@ class CardReadCase(unittest.TestCase):
                                                    {"workspace_id": "w1"}, actor="agent-a"))
         topics = self.view("workspace_team_cards", {"actor_ids": ["agent-a"]})["items"][0]["topics"]
         self.assertEqual([item["topic_id"] for item in topics], [recorded["run"]["topic"]["topic_id"]])
+
+    def test_agent_creator_can_still_read_its_former_outcome_conversation(self):
+        self.workspace()
+        workspace_id = "started-by-reader"
+        created = self.committed(self.command("workspace.create", {
+            "id": workspace_id, "title": "Created by the reader", "team": ["agent-a", "owner"],
+        }, actor="agent-b"))
+        topic = created["conversation_id"]
+        posted = self.post(topic, NOW - 1)
+        target = {"workspace_id": workspace_id}
+        version = self.store.view("agent-b", "workspace", target)["workspace"]["version"]
+        handed = self.committed(self.command("workspace.owner_set", {"owner_id": "owner"}, target,
+                                             {"workspace_revision": version}, actor="agent-b"))
+        self.committed(self.command("workspace.member_set", {"actor_id": "agent-b", "present": False}, target,
+                                    {"workspace_revision": handed["version"]}))
+        self.assertEqual(self.sql("SELECT active FROM topic_participants WHERE topic_id=? AND actor_id='agent-b'",
+                                  (topic,)), [])
+        self.assertEqual(self.store.view("agent-b", "topic", {"topic_id": topic})["topic"]["id"], topic)
+
+        with patch("aim_next.team._now_ms", return_value=NOW):
+            card = self.store.view("agent-b", "workspace_team_cards", {"workspace_id": "w1", "actor_ids": ["agent-a"]})
+        self.assertEqual([item["post"]["id"] for item in card["items"][0]["topics"]], [posted["message_id"]])
+
+    def test_history_byte_limit_includes_opaque_cursor(self):
+        self.create_topic()
+        self.topic("older")
+        self.post("older", NOW - 2)
+        self.post("t1", NOW - 1)
+        args = {"actor_id": "agent-a", "limit": 1}
+        view = "workspace_team_card_topics"
+        page = self.view(view, args)
+        self.assertIsNotNone(page["next_cursor"])
+        size = len(_json(plain(page)).encode("utf-8"))
+        with patch.dict(LIMITS, summary_utf8_bytes=size - 1):
+            self.assertEqual(self.view(view, args)["error"]["code"], "VIEW_TOO_LARGE")
 
     def test_history_and_preview_agree_when_the_recorded_clock_moves_back(self):
         self.create_topic()
@@ -173,29 +232,38 @@ class CardReadCase(unittest.TestCase):
         page = self.view("workspace_team_card_topics", {"actor_id": "agent-a", "cursor": history["next_cursor"]})
         self.assertEqual([item["topic_id"] for item in page["items"]], ["t2"])
 
-    def test_history_can_continue_across_empty_windows_and_checks_the_reader_each_time(self):
+    def test_history_bookmark_cannot_be_reused_by_another_reader(self):
         self.create_topic()
         self.topic("older")
         self.post("older", NOW - 4)
         self.post("t1", NOW - 3)
-        hidden = self.private_workspace()
-        self.post(hidden, NOW - 2, "Hidden title and body")
-        self.post(hidden, NOW - 1, "Another hidden publication")
         name = "workspace_team_card_topics"
-        scope = {"actor_id": "agent-a"}
-        with patch("aim_next.team.CARD_HISTORY_WINDOW", 2):
-            first = self.view(name, scope)
-            self.assertEqual(first["items"], [])
-            self.assertIsNotNone(first["next_cursor"])
-            self.assertNotIn(hidden, json.dumps(first))
-            cross_actor = self.view(name, {"actor_id": "agent-b", "cursor": first["next_cursor"]})
-            self.assertEqual(cross_actor["error"]["code"], "RESYNC_REQUIRED")
-            second = self.view(name, dict(scope, cursor=first["next_cursor"]))
-            self.assertEqual([item["topic_id"] for item in second["items"]], ["t1", "older"])
-            if second["next_cursor"] is not None:
-                last = self.view(name, dict(scope, cursor=second["next_cursor"]))
-                self.assertEqual(last["items"], [])
-                self.assertIsNone(last["next_cursor"])
+        scope = {"workspace_id": "w1", "actor_id": "agent-a", "limit": 1}
+        first = self.view(name, scope)
+        self.assertEqual([row["topic_id"] for row in first["items"]], ["t1"])
+        continuation = dict(scope, cursor=first["next_cursor"])
+        refused = self.store.view("agent-b", name, continuation)
+        self.assertEqual(refused["error"]["code"], "RESYNC_REQUIRED")
+
+    def test_history_rechecks_readability_after_access_changes(self):
+        self.create_topic()
+        self.topic("older")
+        hidden = self.private_workspace(team=["owner"])
+        self.post("older", NOW - 3)
+        self.post(hidden, NOW - 2, "Shared until access changes")
+        self.post("t1", NOW - 1)
+        version = self.store.view("agent-a", "workspace", {"workspace_id": "hidden-outcome"})["workspace"]["version"]
+        view = "workspace_team_card_topics"
+        scope = {"actor_id": "agent-a", "limit": 1}
+        first = self.view(view, scope)
+        self.assertEqual([row["topic_id"] for row in first["items"]], ["t1"])
+
+        self.committed(self.command("workspace.member_set", {"actor_id": "owner", "present": False},
+                                    {"workspace_id": "hidden-outcome"}, {"workspace_revision": version}, actor="agent-a"))
+        second = self.view(view, dict(scope, cursor=first["next_cursor"]))
+        self.assertEqual([row["topic_id"] for row in second["items"]], ["older"])
+        self.assertIsNone(second["next_cursor"])
+        self.assertNotIn(hidden, json.dumps(second))
 
     def test_history_resumes_in_the_same_millisecond_and_finishes_untimed_posts(self):
         self.create_topic()
@@ -212,14 +280,13 @@ class CardReadCase(unittest.TestCase):
         self.post("t1", NOW - 2, "An older duplicate")
         scope = {"actor_id": "agent-a", "limit": 1}
         items, pages = [], []
-        with patch("aim_next.team.CARD_HISTORY_WINDOW", 2):
-            for _ in range(6):
-                page = self.view("workspace_team_card_topics", scope)
-                items.extend(row["post"]["id"] for row in page["items"])
-                pages.append(page)
-                if page["next_cursor"] is None:
-                    break
-                scope["cursor"] = page["next_cursor"]
+        for _ in range(3):
+            page = self.view("workspace_team_card_topics", scope)
+            items.extend(row["post"]["id"] for row in page["items"])
+            pages.append(page)
+            if page["next_cursor"] is None:
+                break
+            scope["cursor"] = page["next_cursor"]
         self.assertEqual(len(items), 3)
         self.assertEqual([items[0], items[-1]], [newest["message_id"], legacy["message_id"]])
         self.assertIsNone(pages[-1]["next_cursor"])
@@ -245,29 +312,14 @@ class CardReadCase(unittest.TestCase):
             refused = self.view(name, dict(scope, cursor=expired))
             self.assertEqual(refused["error"]["code"], "RESYNC_REQUIRED")
 
-    def test_history_finishes_early_when_a_small_catalog_has_no_unseen_topics(self):
+    def test_history_finishes_with_one_topic_and_multiple_posts(self):
         self.create_topic()
         self.topic("unrelated")
         for offset in range(4):
             self.post("t1", NOW - offset)
-        with patch("aim_next.team.CARD_HISTORY_WINDOW", 2):
-            page = self.view("workspace_team_card_topics", {"actor_id": "agent-a"})
+        page = self.view("workspace_team_card_topics", {"actor_id": "agent-a"})
         self.assertEqual([row["topic_id"] for row in page["items"]], ["t1"])
         self.assertIsNone(page["next_cursor"])
-
-    def test_history_plans_seek_the_operation_range_and_probe_messages_by_key(self):
-        self.create_topic()
-        scope = {"actor": "owner", "member": "agent-a", "limit": 257,
-                 "before_ms": NOW - 2, "before_order": 900, "orders": "[1,2]"}
-        for position in ("o.recorded_ms IS NOT NULL", "o.recorded_ms<:before_ms",
-                         "o.recorded_ms=:before_ms AND o.rowid<:before_order",
-                         "o.recorded_ms IS NULL AND o.rowid<:before_order"):
-            plan = "\n".join(row[-1] for row in self.sql(
-                "EXPLAIN QUERY PLAN " + CARD_HISTORY_OPERATIONS.format(position=position), scope))
-            self.assertIn("operations_actor_recorded (actor_id=? AND recorded_ms", plan)
-            self.assertNotIn("TEMP B-TREE", plan)
-        plan = "\n".join(row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + CARD_HISTORY_POSTS, scope))
-        self.assertIn("sqlite_autoindex_messages_2 (author_id=? AND operation_id=?)", plan)
 
     def test_card_team_only_shows_an_opening_for_one_visible_waiting_ask(self):
         self.create_topic()

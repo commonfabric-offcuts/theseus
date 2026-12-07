@@ -2,7 +2,6 @@ from __future__ import annotations
 
 """Reader-scoped calendar and local day detail for Team agent cards."""
 
-from bisect import bisect_right
 from contextlib import closing
 from datetime import date, datetime, time, timedelta
 from itertools import chain
@@ -35,6 +34,19 @@ TIMED_POSTS = """
       AND o.actor_id=:member AND o.recorded_ms>=:since AND o.recorded_ms<:until
       AND o.kind IN """ + PUBLICATION_KINDS
 
+DAY_START = "CAST(json_extract(day.value,'$[0]') AS INTEGER)"
+DAY_END = "CAST(json_extract(day.value,'$[1]') AS INTEGER)"
+
+TIMED_DAY_COUNTS = f"""
+    SELECT day.key AS day_index,(
+      SELECT count(*) FROM operations o INDEXED BY operations_actor_recorded
+""" + OPERATION_POST + READABLE_POST + f"""
+      AND o.actor_id=:member AND o.recorded_ms>={DAY_START} AND o.recorded_ms<{DAY_END}
+      AND o.kind IN {PUBLICATION_KINDS}
+    ) AS posts
+    FROM json_each(:days) day
+"""
+
 TIMED_POST_BOUND = """
     SELECT o.rowid FROM operations o INDEXED BY operations_recorded
 """ + OPERATION_POST + """
@@ -60,6 +72,17 @@ LEGACY_POSTS = """
       AND m.sent_ms>=:since AND m.sent_ms<:until
       AND o.recorded_ms IS NULL
       AND (o.kind IS NULL OR o.kind IN """ + PUBLICATION_KINDS + ")"
+
+LEGACY_DAY_COUNTS = """
+    WITH legacy AS (
+""" + LEGACY_POSTS + f"""
+    )
+    SELECT legacy.author_id,day.key AS day_index,count(*) AS posts
+    FROM legacy
+    CROSS JOIN json_each(:days) day
+      ON legacy.posted_ms>={DAY_START} AND legacy.posted_ms<{DAY_END}
+    GROUP BY legacy.author_id,day.key
+"""
 
 
 def day_start_ms(day, zone):
@@ -102,8 +125,8 @@ def timed_posts(db, actor, member, since, until):
         yield from rows
 
 
-def legacy_posts(db, actor, members, since, until):
-    """Read the fixed pre-timestamp region once for the requested Team members."""
+def legacy_post_scope(db, actor, members, since, until):
+    """Fence the fixed pre-timestamp region for the requested Team members."""
     legacy_start = max(since, RECORDS_BEGIN_MS)
     legacy_end = min(until, TIMED_RECORDS_BEGIN_MS)
     if legacy_start >= legacy_end:
@@ -114,7 +137,13 @@ def legacy_posts(db, actor, members, since, until):
     else:
         # A migrated board may still have only legacy publications.
         before_seq = db.execute("SELECT coalesce(max(seq),0)+1 FROM messages").fetchone()[0]
-    scope = dict(actor=actor, members=_json(members), since=legacy_start, until=legacy_end, before_seq=before_seq)
+    return dict(actor=actor, members=_json(members), since=legacy_start, until=legacy_end, before_seq=before_seq)
+
+
+def legacy_posts(db, actor, members, since, until):
+    scope = legacy_post_scope(db, actor, members, since, until)
+    if scope is None:
+        return
     with closing(db.execute(LEGACY_POSTS, scope)) as rows:
         yield from rows
 
@@ -136,13 +165,17 @@ class TeamCalendar:
         boundaries = [day_start_ms(day, zone) for day in days]
         since = max(boundaries[0], RECORDS_BEGIN_MS)
         until = min(boundaries[-1], now + 1)
+        windows = _json([(max(left, since), min(right, until)) for left, right in zip(boundaries, boundaries[1:])])
         counts = {identity: [0] * CALENDAR_DAYS for identity in actor_ids}
         items = []
-        for identity in actor_ids:
-            for post in timed_posts(db, actor, identity, since, until):
-                counts[identity][bisect_right(boundaries, post["posted_ms"]) - 1] += 1
-        for post in legacy_posts(db, actor, actor_ids, since, until):
-            counts[post["author_id"]][bisect_right(boundaries, post["posted_ms"]) - 1] += 1
+        if since < until:
+            for identity in actor_ids:
+                for day_index, posts in db.execute(TIMED_DAY_COUNTS, dict(actor=actor, member=identity, days=windows)):
+                    counts[identity][day_index] = posts
+            legacy = legacy_post_scope(db, actor, actor_ids, since, until)
+            if legacy is not None:
+                for member, day_index, posts in db.execute(LEGACY_DAY_COUNTS, dict(legacy, days=windows)):
+                    counts[member][day_index] += posts
         for identity in actor_ids:
             items.append({"actor_id": identity, "days": [
                 {"date": day.isoformat(), "post_count": count} for day, count in zip(days, counts[identity])

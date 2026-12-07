@@ -24,7 +24,7 @@ const behind = () => Object.assign(Error('The requested version is not available
 // characters, as Core cuts it (aim_next/conversation.py, reply_to_excerpt).
 const excerptOf = body => Array.from(body).slice(0, 120).join('');
 const terminalFields = item => {
-  if (item.removal) Object.assign(item, { removal_action: null, go_ahead: false, blocks: null, no_answer: false, awaiting_reply: false, no_agent_notified: false });
+  if (item.removal) Object.assign(item, { removal_action: null, go_ahead: false, blocks: null, no_answer: false, awaiting_reply: false, awaiting_ask_reply: false, no_agent_notified: false });
 };
 // What else on the page holds messages' words (the conversation's own items,
 // keyed by id) follows each edited message: its later revision, and the line

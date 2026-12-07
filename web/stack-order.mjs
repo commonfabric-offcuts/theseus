@@ -769,7 +769,7 @@ export class DossierHeads {
       const removal = this.removals?.get(id) ?? record.item.removal;
       if (removal?.kind === 'unsent') continue;
       if (removal) Object.assign(record.item, { removal, removal_action: null, go_ahead: false,
-        blocks: null, no_answer: false, awaiting_reply: false, no_agent_notified: false });
+        blocks: null, no_answer: false, awaiting_reply: false, awaiting_ask_reply: false, no_agent_notified: false });
       result.set(id, record.item);
     }
     return result;

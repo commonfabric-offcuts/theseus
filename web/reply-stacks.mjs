@@ -1,7 +1,6 @@
 import { dossierArchiveLabel } from './stack-menu-items.mjs';
 import { messageWriter, paintByline } from './message-attribution.mjs';
 import { detailText, detailChildren } from './card-detail-dom.mjs';
-import { keepOnEscape } from './keep-on-escape.mjs';
 // Replies gathered into stacks (docs/reply-stacks.md). A message and every
 // loaded reply to it, and to those replies, read as one stack, with any stack
 // someone joined to it: the message it starts with on top as its head, one
@@ -29,6 +28,7 @@ import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, rehe
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { placeInlineReplyMarker } from './message-format.mjs';
+import { waitingDots } from './outcome-conversation.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { paintTimeRange, shownTime, timeNode } from './times.mjs';
 import { coordinationStack } from './coordination-stacks.mjs';
@@ -520,9 +520,8 @@ export function foldedClick(list, entry, event) {
   return true;
 }
 
-// A click on a stack's head row: a press on its name or ✎ renames it, on
-// "Hide the full message" hides it; anywhere else on the row shows the full
-// message, or hides it again. The row is the dossier's title whether its first
+// A click on a stack's head row outside the title and pencil shows or hides
+// its full message. The row is the dossier's title whether its first
 // message is folded or not (item 471). Answers whether the click was the
 // row's; a click on the full message, its folded row included, is not, and
 // does what it does on any card: so too on a head a folded stack shows whole
@@ -532,7 +531,7 @@ export function headClick(list, entry, event) {
   if (!found?.head || !found.section || !found.stack.replies.length) return false;
   const { stack } = found, act = event?.target?.closest?.('.stack-act')?.dataset.stackAct;
   if (act === 'new') { state.on?.newest?.(stack, event.target.closest('.stack-new-action')); return true; }
-  if (act === 'rename') { state.on?.rename?.(stack); return true; }
+  if (act === 'rename' || event?.target?.closest?.('.stack-name')) return true;
   // The first message drawn as an earlier one's row, under the tab: a press
   // there shows it whole, for this visit (item 476); the tab acts as before.
   if (state.earlierRows.has(stack.id) && onEarlierRow(entry, event?.target)) { state.whole.add(stack.id); state.again(); return true; }
@@ -899,7 +898,11 @@ function placeReplyMarker(entry) {
   }
 }
 
-function latestAnswerForReader(stack, cover, viewer) {
+function answerQuestionTime(answer, messages) {
+  return messages.get(answer?.reply_to)?.sent_ms ?? answer?.reply_to_sent_ms;
+}
+
+function latestAnswerForReader(stack, cover, viewer, messages) {
   const waits = [...(cover?.waiting ?? []), ...(cover?.answered_choices ?? [])];
   const coverMessages = new Set(waits.flatMap(wait => [wait.ask_id, wait.message_id]));
   return stack.replies.reduce((latest, item) => {
@@ -909,8 +912,51 @@ function latestAnswerForReader(stack, cover, viewer) {
         item.withheld || item.removal || item.withdrawal || item.reply_to_withheld ||
         item.reply_to_withdrawn || item.reply_to_removal || coverMessages.has(item.id) ||
         item.intent === 'ask' && !item.whisper && item.addressees?.includes(viewer)) return latest;
-    return latest && latest.seq >= item.seq ? latest : item;
+    if (!latest) return item;
+    const currentQuestionAt = answerQuestionTime(item, messages);
+    const latestQuestionAt = answerQuestionTime(latest, messages);
+    if (currentQuestionAt != null && latestQuestionAt != null && currentQuestionAt !== latestQuestionAt) {
+      return currentQuestionAt > latestQuestionAt ? item : latest;
+    }
+    return latest.seq >= item.seq ? latest : item;
   }, null);
+}
+
+function latestPendingQuestion(stack, viewer, answer, messages) {
+  const answeredQuestion = messages.get(answer?.reply_to);
+  const answeredQuestionAt = answerQuestionTime(answer, messages);
+  return [stack.head, ...stack.replies].reduce((latest, item) => {
+    if (item.author_id !== viewer || item.intent !== 'ask' || item.awaiting_ask_reply !== true ||
+        item.withheld || item.removal || item.withdrawal || !item.addressees?.length ||
+        item.seq <= (latest?.seq ?? 0)) return latest;
+    if (answeredQuestion ? item.seq <= answeredQuestion.seq
+      : answeredQuestionAt != null ? item.sent_ms < answeredQuestionAt
+      : answer && item.seq <= answer.seq) return latest;
+    return item;
+  }, null);
+}
+
+function answerQuestionRow(doc) {
+  const row = element(doc, 'div', 'stack-answer-question');
+  row.append(element(doc, 'strong', '', 'You asked:'), element(doc, 'span'));
+  return row;
+}
+
+function paintPendingQuestion(section, pending, { nameOf, doc }) {
+  if (!pending) return null;
+  const words = messagePreview(pending);
+  if (!words) return null;
+  const pair = line(section, `pending-question:${pending.id}`, () => {
+    const row = element(doc, 'div', 'stack-answer-pair stack-pending-question');
+    const waiting = element(doc, 'div', 'stack-answer-waiting');
+    waiting.append(element(doc, 'span', 'stack-pending-recipients'), waitingDots(doc, 'Waiting for a reply'));
+    row.append(answerQuestionRow(doc), waiting);
+    return row;
+  });
+  const [question, waiting] = pair.children;
+  detailText(question.children[1], words);
+  detailText(waiting.children[0], pending.addressees.map(nameOf).join(', '));
+  return pair;
 }
 
 function paintAnswerPair(section, answer, { state, messages, nameOf, doc }) {
@@ -922,13 +968,11 @@ function paintAnswerPair(section, answer, { state, messages, nameOf, doc }) {
   if (!questionWords || !answerWords) return null;
   const pair = line(section, `answer-pair:${answer.id}`, () => {
     const row = element(doc, 'div', 'stack-answer-pair');
-    const question = element(doc, 'div', 'stack-answer-question');
-    question.append(element(doc, 'strong', '', 'You asked:'), element(doc, 'span'));
     const reply = element(doc, 'button', 'stack-answer-reply');
     reply.type = 'button';
     reply.append(element(doc, 'strong', 'stack-answer-label'), element(doc, 'span', 'stack-answer-author'),
       element(doc, 'span', 'stack-answer-words'));
-    row.append(question, reply);
+    row.append(answerQuestionRow(doc), reply);
     return row;
   });
   const [question, reply] = pair.children;
@@ -1008,29 +1052,61 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
     const span = element(doc, 'span', `stack-act ${className}`, text); span.dataset.stackAct = name;
     if (title) span.title = title; return span;
   };
-  const name = piece('name', () => act('rename', 'stack-name'));
+  const name = piece('name', () => element(doc, 'span', 'stack-name'));
   detailText(name, head.name);
   name.classList.toggle('retracted-words', original && !head.typed && stack.head.removal?.kind === 'retracted');
-  name.title = head.typed ? `Named by ${nameOf(head.typed.by)}${head.mintedBy ? ' when the first reply landed' : ''} for everyone here. Click to rename.` : 'Click to give it a short name everyone here sees';
-  if (separate) {
-    name.setAttribute('role', 'button'); name.tabIndex = -1;
-    name.setAttribute('aria-label', `Rename dossier: ${head.name}`);
-    const rename = event => {
-      if (!current(name)) return;
-      event.preventDefault(); event.stopPropagation(); state.on?.rename?.(stack);
-    };
-    row.onclick = rename;
-    name.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') rename(event); };
-  } else {
-    row.onclick = null; name.onkeydown = null;
-    name.removeAttribute('role'); name.removeAttribute('aria-label'); name.removeAttribute('tabindex');
-  }
+  name.title = head.typed ? `Named by ${nameOf(head.typed.by)}${head.mintedBy ? ' when the first reply landed' : ''} for everyone here. Double-click to rename.` : 'Double-click to give it a short name everyone here sees';
+  if (separate) name.tabIndex = -1;
+  else name.removeAttribute('tabindex');
+  const rename = event => {
+    event.stopPropagation();
+    if (!current(event.currentTarget) || state.renaming === stack.id) return;
+    event.preventDefault();
+    state.on?.rename?.(stack);
+  };
+  // A single click leaves text selection to the browser and never reaches
+  // the head row's fold or the message card's Reply.
+  name.onpointerdown = event => {
+    const last = state.lastTitleTap;
+    state.lastTitleTap = null;
+    state.titleTouch = event.pointerType === 'touch' && event.isPrimary
+      ? { name, pointer: event.pointerId, x: event.clientX, y: event.clientY, last } : null;
+  };
+  name.onpointerup = event => {
+    const touch = state.titleTouch;
+    if (touch?.name !== name || touch.pointer !== event.pointerId) return;
+    if (Math.hypot(event.clientX - touch.x, event.clientY - touch.y) > 12) state.titleTouch = null;
+    else touch.at = event.timeStamp;
+  };
+  name.onpointercancel = () => { state.titleTouch = null; };
+  name.onclick = event => {
+    event.stopPropagation();
+    const touch = state.titleTouch;
+    state.titleTouch = null;
+    if (touch?.name !== name || touch.at === undefined || event.detail === 0 || event.timeStamp - touch.at > 400) return;
+    // WebKit delivers the taps but no dblclick. Only an accepted click
+    // completes a tap, and the next press consumes it even if it becomes a swipe.
+    const { last, at, x, y } = touch;
+    if (last?.name === name && at - last.at <= 350 && Math.hypot(x - last.x, y - last.y) <= 24) {
+      rename(event);
+      return;
+    }
+    const tap = { name, at, x, y };
+    state.lastTitleTap = tap;
+    doc.addEventListener('pointerdown', next => {
+      if (state.lastTitleTap !== tap) return;
+      if (next.pointerType !== 'touch' || !next.isPrimary || !name.contains(next.target)) state.lastTitleTap = null;
+    }, { capture: true, passive: true, once: true });
+  };
+  name.ondblclick = rename;
   const pen = piece('pen', () => {
-    const node = act('rename', 'stack-pen', '', 'Rename'); node.setAttribute('aria-hidden', 'true');
+    const node = element(doc, 'button', 'stack-act stack-pen'); node.type = 'button';
+    node.dataset.stackAct = 'rename'; node.title = 'Rename'; node.setAttribute('aria-label', 'Rename dossier');
     const pencil = doc.getElementById('new-message')?.querySelector('svg')?.cloneNode(true);
     if (pencil) node.append(pencil);
     return node;
   });
+  pen.onclick = rename;
   const meta = piece('meta', () => element(doc, 'span', 'stack-meta'));
   const count = piece('count', () => element(doc, 'span', 'stack-count'));
   detailText(count, `${head.count} ${replies(head.count)}${moreReplies ? ' shown' : ''}`);
@@ -1293,9 +1369,9 @@ function renameField(section, stack, head, { state, doc }) {
   const p = parts.get(section);
   if (state.renaming !== stack.id) { p.rename?.remove(); p.rename = null; return null; }
   if (p.rename) return p.rename;
-  const field = element(doc, 'div', 'stack-rename'), input = element(doc, 'input', 'stack-rename-input'), hint = element(doc, 'span', 'stack-rename-hint', 'Return or Esc saves');
+  const field = element(doc, 'div', 'stack-rename'), input = element(doc, 'input', 'stack-rename-input'), hint = element(doc, 'span', 'stack-rename-hint', 'Return saves · Esc cancels');
   input.type = 'text'; input.value = head.name; input.maxLength = 200;
-  input.setAttribute('aria-label', 'Short name for this stack, for everyone here; empty Escape keeps its name, empty Return gives back its first line');
+  input.setAttribute('aria-label', 'Short name for this dossier, for everyone here; empty Return gives back its first line');
   // edited: the person typed in it, so what it saves is theirs, though it
   // read the same when it opened (item 470).
   let done = false, saving = false, edited = false;
@@ -1313,8 +1389,9 @@ function renameField(section, stack, head, { state, doc }) {
   };
   input.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229) return;
-    if (keepOnEscape(event, { value: input.value, save: () => finish(true), close: () => finish(false) })) return;
-    if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); finish(true); }
+    if (event.key !== 'Enter' && event.key !== 'Escape') return;
+    event.preventDefault(); event.stopPropagation();
+    if (!event.repeat) finish(event.key === 'Enter');
   });
   input.addEventListener('blur', () => finish(true));
   field.append(input, hint);
@@ -1665,14 +1742,18 @@ function paintStack(section, stack, byId, context) {
   }
   const earlierReplies = state.on?.earlierReplies?.(stack.dossier);
   const discloseNew = level === 'folded' && !state.only && record === null;
-  const answer = record === false && state.headerUnread ? latestAnswerForReader(stack, cover, state.viewer) : null;
-  const answerPair = paintAnswerPair(section, answer, context);
+  const answer = record === false && state.headerUnread ? latestAnswerForReader(stack, cover, state.viewer, context.messages) : null;
+  const pending = record === false && state.headerUnread && !state.only
+    ? latestPendingQuestion(stack, state.viewer, answer, context.messages) : null;
+  const pendingPair = paintPendingQuestion(section, pending, context);
+  const answerPair = pendingPair ? null : paintAnswerPair(section, answer, context);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? byId.get(answer.id) : null;
   const openDecisions = new Set((cover?.waiting ?? [])
     .filter(wait => !wait.met && (wait.go_ahead || wait.options?.length)).map(wait => wait.ask_id));
   const newestRecord = record === false && !state.only
     ? [stack.head, ...stack.replies].reduce((latest, item) => {
-      if (openDecisions.has(item.id) || answerPair && (item.id === answer.id || item.id === answer.reply_to)) return latest;
+      if (openDecisions.has(item.id) || pendingPair && item.id === pending.id ||
+          answerPair && (item.id === answer.id || item.id === answer.reply_to)) return latest;
       return latest && latest.seq >= item.seq ? latest : item;
     }, null) : null;
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: open && !separate, state, unread, nameOf, doc, separate,
@@ -1875,6 +1956,7 @@ function paintStack(section, stack, byId, context) {
   let previous = headVisible ? head : null;
   const withEchoes = [];
   for (const entry of desired) {
+    if (pendingPair && entry.dataset.id === pending.id) entry.hidden = true;
     if (entry.dataset.id) {
       const echo = paintReplyEcho(section, entry, previous, context, !entry.hidden && !state.recordRows.has(entry.dataset.id), echoParents);
       if (echo) withEchoes.push(echo);
@@ -1884,7 +1966,7 @@ function paintStack(section, stack, byId, context) {
   }
   const editEchoes = level === 'open' && !state.only ? paintEditEchoes(section, stack, context) : [];
   withEchoes.push(...editEchoes);
-  const used = new Set([...withEchoes, ...coverRows, headEcho, recordToggle, coverDisclosure, answerPair]);
+  const used = new Set([...withEchoes, ...coverRows, headEcho, recordToggle, coverDisclosure, answerPair, pendingPair]);
   for (const [key, node] of p.lines) if (!used.has(node)) { node.remove(); p.lines.delete(key); }
   if (p.coverChanges) reconcile(p.coverChanges, coverRows, moved);
   reconcile(p.replies, withEchoes, moved);
@@ -1943,7 +2025,8 @@ function paintStack(section, stack, byId, context) {
     ...(coverDisclosure ? [coverDisclosure] : []), ...(coverRows.length ? [p.coverChanges] : []),
     ...(p.requestLine ? [p.requestLine] : []), ...(headEcho ? [headEcho] : []), head,
     ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []),
-    ...(rename ? [rename] : [...(separate ? [] : [p.toggle]), p.tools]), p.replies, ...(stack.placed !== null ? [p.placed] : [])], moved);
+    ...(rename ? [rename] : [...(separate ? [] : [p.toggle]), p.tools]), p.replies,
+    ...(pendingPair ? [pendingPair] : []), ...(stack.placed !== null ? [p.placed] : [])], moved);
   if (!separate) p.header.remove();
   if (separate || rename) p.toggle.remove();
   if (rename) p.tools.remove();
