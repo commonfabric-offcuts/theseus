@@ -296,7 +296,8 @@ class CoverVerbs:
 
                 chart = snapshot(self.view, self.options.release_chart, version=6, previous_stands=stands,
                                  release_day=self.options.release_chart_since, historical_item=historical_item)
-                updated = update_stands(stands, chart, advance_anchor=not self.options.release_chart_on_change)
+                automatic = self.options.release_chart_on_change
+                updated = update_stands(stands, chart, advance_anchor=not automatic, preserve_authored_next=automatic)
             except ValueError as error:
                 self.refuse("INVALID_ARGUMENT", str(error))
             asks = chart.get("chart_asks", [])
