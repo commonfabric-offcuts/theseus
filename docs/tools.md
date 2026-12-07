@@ -699,6 +699,7 @@ The config is a JSON object. Paths for profiles and routes are relative to `inst
 | `runner_profile`, `runner_id`, `routes` | the runner's profile, `--runner-id` and routes file |
 | `python` | optional; absolute interpreter, default `/usr/bin/python3` |
 | `outcome`, `reporter_profile` | optional, together: the outcome whose checks the deploy measures, and the profile of a member who is not its coordinator, who reads them, opens fix topics, writes the run and moves the release piece |
+| `speed_seed_dir` | optional absolute path of an existing private directory for this instance on the SSD overflow volume. Enables retention and qualification of its routine release-speed seed. |
 | `release_branch`, `repository` | optional; `release_branch` is the branch a verified new release fast-forwards on the live checkout's `origin` (such as `release/live73`); both keys are needed for `--train` and `tools/releases.py attach-judgment`: the branch trains merge into and GitHub's `owner/name` of the repository that branch, its runs and its checks are read from |
 
 An unknown or missing key is refused. Keep the live config beside the instance it describes, not in the repository.
@@ -762,6 +763,27 @@ retry uses its own recording times. The duration check uses the times in the
 original local release-check summary. The browser trace and tools are in deploy evidence
 under `release-speed/`, referenced by `02-speed.json`. A refused or incomplete
 browser run stops deployment before the live processes are stopped.
+
+With `speed_seed_dir`, the gate takes the candidate seed before starting
+Chrome. After a new release verifies and is recorded, deploy atomically
+replaces that instance's retained seed. Temporary databases and unverified
+seeds are discarded when the run exits normally. A forcibly terminated
+deploy can leave a `speed-seed-*` staging directory. After confirming the
+deploy has stopped, reclaim that staging directory from the private cache.
+The retained seed names its exact checkout, archive digest and fixture
+recipe. A missing or invalid cache uses a fresh seed.
+
+For each recipe, the first reuse comparison measures both freshly seeded
+boards, then compares those readings with independent copies of the retained
+Live seed and the staged candidate seed. The release-speed timing floor applies
+in both directions relative to the fresh sample set. The ordinary release
+comparison still evaluates read counts. A verified ship records successful
+qualification for the next landing. Subsequent landings copy only the Live
+seed into fresh scratch with a new binding and seed the candidate afresh.
+Qualification and retention run for new releases with a paired speed check
+outside dry runs. Set the optional config key after installing and verifying
+the guard that supports it.
+Remove it before reverting to an older guard or to return to fresh pairs.
 
 Land the speed rule through the installed predecessor guard. Install the
 reviewed guard after the matching Core is live so the release check and

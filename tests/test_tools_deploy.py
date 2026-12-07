@@ -3279,6 +3279,74 @@ class OutcomeChecksWithTheRelease(Restarting):
         self.assertEqual(len([argv for argv in host.calls if "--live" in argv]), 1, "nothing is read or written once the release is live")
         self.assertNotIn("12-checks", self.records())
 
+    def speed_seed_release(self, root_status):
+        self.stubs(root=root_status)
+        cache = Path(self.tmp.name) / "ssd"
+        cache.mkdir()
+        self.config = self.config._replace(speed_seed_dir=str(cache))
+        retained = cache / deploy.release_speed_seed.LATEST
+        retained.write_bytes(b"previous verified seed")
+        key = {"commit": SHA, "archive": "a" * 64, "recipe": "b" * 64}
+        detail = {"candidate_key": key, "boards": {"candidate": {"capture_ms": 4}}, "saved_ms": 48000}
+        host = ChecksHost(self.config, checks=[(json.dumps(live_view()) + "\n", 0)])
+
+        def summary(config, sha, head, evidence, path, view, *, seeds):
+            board = seeds.staging / "unmeasured"
+            board.mkdir()
+            for name in deploy.release_speed_seed.FILES:
+                (board / name).write_text(name)
+            seeds.save(board, key, 53000)
+            written = json.loads(path.read_text())
+            written["speed_gate"] = {"rule": speed_checks.CONFIRM_TIMINGS, "replayed": False}
+            written["speed_seed"] = detail
+            return written, path, (written["started_at"], written["finished_at"])
+
+        publish = deploy.release_speed_seed.Seeds.publish
+
+        def after_verification(seeds, *args):
+            self.assertEqual(retained.read_bytes(), b"previous verified seed")
+            self.assertTrue(json.loads((self.evidence / "10-verify.json").read_text())["deployed_at"])
+            self.assertEqual(json.loads((self.evidence / "11-release.json").read_text())["writes"][-1]["exit"], 0)
+            return publish(seeds, *args)
+
+        with mock.patch.object(deploy, "outcome_summary", summary), \
+                mock.patch.object(deploy.release_speed_seed.Seeds, "publish", after_verification):
+            if root_status == 200:
+                self.completed(host)
+            else:
+                with self.assertRaisesRegex(deploy.Refused, "did not verify"):
+                    self.run_deploy(host)
+
+        self.assertEqual(list(cache.glob("speed-seed-*")), [])
+        return retained, detail
+
+    def test_a_verified_release_retains_the_seed_and_records_saved_time(self):
+        retained, detail = self.speed_seed_release(200)
+        self.assertNotEqual(retained.read_bytes(), b"previous verified seed")
+        receipt = json.loads((self.evidence / "release-20.json").read_text())
+        self.assertEqual(receipt["measurements"]["speed_seed"], detail)
+        self.assertIn("12-speed-seed", self.records())
+
+    def test_a_failed_verification_keeps_the_previous_seed(self):
+        retained, _ = self.speed_seed_release(503)
+        self.assertEqual(retained.read_bytes(), b"previous verified seed")
+        self.assertFalse((self.evidence / "release-20.json").exists())
+
+    def test_a_local_summary_cannot_supply_speed_seed_publication_metadata(self):
+        cache = Path(self.tmp.name) / "ssd"
+        cache.mkdir()
+        self.config = self.config._replace(speed_seed_dir=str(cache))
+        written = json.loads(self.summary.read_text())
+        written["speed_seed"] = {"boards": {"candidate": {"capture_ms": 1}}}
+        self.summary.write_text(json.dumps(written))
+        host = ChecksHost(self.config, checks=[(json.dumps(live_view()) + "\n", 0)])
+        with mock.patch.object(deploy.release_speed_seed.Seeds, "publish",
+                               side_effect=AssertionError("This deploy made no speed pair")):
+            self.completed(host)
+        receipt = json.loads((self.evidence / "release-20.json").read_text())
+        self.assertNotIn("speed_seed", receipt["measurements"])
+        self.assertEqual(list(cache.iterdir()), [])
+
 
 class TheDeployAgainstAStore(DeployAgainstStoreCases, test_agent_cli.AgentCLIBase):
     """Keep the existing suite's selection and known-failure identities."""
