@@ -233,7 +233,10 @@
   color: inherit;
   text-decoration: none;
 }
-.agent-output-grid a.file-tile:is(:hover, :focus-visible) { border-color: var(--muted); }
+.agent-output-grid a.file-tile, .agent-card-output-sheet a, .agent-output-releases a {
+  -webkit-tap-highlight-color: transparent;
+}
+.agent-output-grid a.file-tile:focus-visible { border-color: var(--muted); }
 .agent-output-grid .file-kind { display: flex; align-items: center; gap: .25rem; font-size: .62rem; font-weight: 600; }
 .agent-output-grid .file-kind svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
 .agent-output-grid .file-name {
@@ -249,10 +252,14 @@
 .agent-output-empty { position: absolute; inset: .5rem 0 auto; }
 .agent-output-release-slot { min-height: 1.55rem; }
 .agent-output-releases { font-size: .75rem; }
-.agent-output-releases a { color: inherit; }
+.agent-output-releases a { color: var(--muted); text-decoration: underline; }
 .agent-card-output-sheet { max-width: min(460px, 100%); }
 .agent-card-output-sheet a:focus-visible { outline: 2px solid #78b8ff; outline-offset: 2px; }
 
+@media (hover: hover) {
+  .agent-output-grid a.file-tile:hover { border-color: var(--muted); }
+  .agent-output-releases a:hover { color: var(--ink); }
+}
 @media (any-pointer: coarse) {
   .agent-card-gear, .agent-card-all { min-width: 44px; min-height: 44px; }
 }
