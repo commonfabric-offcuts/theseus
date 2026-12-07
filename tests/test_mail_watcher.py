@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from email.message import EmailMessage
+import fcntl
 import hashlib
 import imaplib
 import json
@@ -115,6 +116,30 @@ class MailWatcherTest(unittest.TestCase):
             self.catch_up()
         self.assertEqual(len(self.delivered), 1)
 
+    def test_bad_mail_posts_placeholders_and_keeps_delivering(self):
+        self.catch_up()
+        for uid in (21, 22, 23):
+            self.inbox.mail[uid] = email_with_attachment()
+        real_preview = watcher.message_text(self.inbox.mail[23])
+        with patch.object(watcher, 'message_text', side_effect=[
+                ValueError('private header'), RecursionError('private content'), real_preview]):
+            self.catch_up()
+        self.assertEqual(self.delivered['mail-fixture-7-21'], 'Email UID 21 could not be read (ValueError).')
+        self.assertEqual(self.delivered['mail-fixture-7-22'], 'Email UID 22 could not be read (RecursionError).')
+        self.assertEqual(self.delivered['mail-fixture-7-23'], real_preview)
+        self.assertEqual(json.loads(self.state.read_text())['uid'], 23)
+        self.catch_up()
+        self.assertEqual(self.inbox.fetched, [21, 22, 23])
+
+    def test_decoded_header_and_filename_stay_on_their_lines(self):
+        raw = (b'From: fixture@example.test\r\n'
+               b'Subject: =?utf-8?Q?alpha=0D=0Abeta=C2=85gamma=E2=80=A8delta?=\r\n'
+               b'Content-Disposition: attachment; filename*=UTF-8\'\'part%0D%0Aname.txt\r\n'
+               b'\r\nFixture.')
+        preview = watcher.message_text(raw)
+        self.assertIn('\nSubject: alpha  beta gamma delta\n', preview)
+        self.assertIn('\nAttachments: part  name.txt\n', preview)
+
     def test_idling_connection_recovers_a_message_on_reconnect(self):
         first = Mock(wraps=self.inbox)
         after_disconnect = TestInbox()
@@ -138,6 +163,111 @@ class MailWatcherTest(unittest.TestCase):
         self.assertEqual(len(self.delivered), 2)
         self.assertEqual(self.inbox.fetched, [])
         self.assertEqual(after_disconnect.fetched, [23])
+
+    def test_refused_delivery_keeps_pending_uid_and_caps_backoff(self):
+        self.state = self.state.parent / 'inbox-cursor.json'
+        self.catch_up()
+        self.inbox.mail[21] = email_with_attachment()
+        mailbox = Mock(wraps=self.inbox)
+        mailbox.capabilities = ('IDLE',)
+        mailbox.login = Mock()
+        profile = self.state.parent / 'mail.json'
+        profile.touch(mode=0o600)
+        bound = subprocess.CompletedProcess([], 0, stdout='{"binding":{"actor_id":"mail","instance_id":"fixture"}}')
+        refused = subprocess.CompletedProcess([], 2, stdout='{"status":"rejected"}')
+        status_path = self.state.parent / 'status.json'
+        status = watcher.WatcherStatus(status_path)
+        status.posted()
+        last_posted = json.loads(status_path.read_text())['last_email_posted_ms']
+        args = SimpleNamespace(state_dir=self.state.parent, recipient='kalyan', topic='mail-fixture',
+                               host='localhost', account='fixture@example.test')
+        delays = []
+
+        def sleeping(seconds):
+            delays.append(seconds)
+            saved = json.loads(status_path.read_text())
+            self.assertEqual(saved['state'], 'retrying')
+            self.assertEqual(saved['retry_seconds'], seconds)
+            self.assertEqual(saved['last_email_posted_ms'], last_posted)
+            if len(delays) == 7:
+                raise KeyboardInterrupt
+
+        identity = hashlib.sha256(b'fixture\nmail-fixture\nkalyan\nlocalhost\nfixture@example.test').hexdigest()[:24]
+        watcher.save_cursor(self.state, dict(json.loads(self.state.read_text()), identity=identity))
+        with patch.object(watcher, 'Mailbox', return_value=FixtureConnection(mailbox)), \
+                patch.object(watcher.Publisher, 'call', side_effect=[bound] + [refused] * 7) as call, \
+                patch.object(watcher.time, 'sleep', side_effect=sleeping):
+            publish = watcher.Publisher('cli', profile, self.state.parent, 'mail-fixture', 'kalyan')
+            with self.assertRaises(KeyboardInterrupt):
+                watcher.watch(args, publish, 'fixture', status)
+        self.assertEqual(delays, [3, 6, 12, 24, 48, 60, 60])
+        saved = json.loads(self.state.read_text())
+        self.assertEqual(saved['uid'], 20)
+        self.assertEqual(saved['pending']['uid'], 21)
+        self.assertEqual(self.inbox.fetched, [21])
+        self.assertEqual(watcher.WatcherStatus(status_path).last_email_posted_ms, last_posted)
+        operations = [attempt.args[0][-2] for attempt in call.call_args_list[1:]]
+        self.assertEqual(operations, [f'mail-{identity}-7-21'] * 7)
+
+    def test_password_rejection_stops_and_unexpected_failure_requests_restart(self):
+        root = self.state.parent.resolve()
+        password = root / 'app-password'
+        password.write_text('abcdefghijklmnop')
+        password.chmod(0o600)
+        argv = ['--account', 'fixture@example.test', '--mail-profile', str(root / 'mail.profile.json'),
+                '--topic', 't-' + 'a' * 32, '--state-dir', str(root), '--password-file', str(password)]
+        mailbox = Mock()
+        mailbox.login.side_effect = imaplib.IMAP4.error('private details')
+        status_path = root / 'status.json'
+        with patch.object(watcher, 'Publisher'), \
+                patch.object(watcher, 'Mailbox', return_value=FixtureConnection(mailbox)), \
+                patch.object(watcher.time, 'sleep') as sleep:
+            self.assertEqual(watcher.main(argv), 0)
+            self.assertEqual(mailbox.login.call_count, 1)
+            sleep.assert_not_called()
+        stopped = json.loads(status_path.read_text())
+        self.assertEqual(stopped['state'], 'stopped')
+        self.assertEqual(stopped['reason'], 'Gmail rejected the app password.')
+        self.assertIsInstance(stopped['started_ms'], int)
+        self.assertIsNone(stopped['last_email_posted_ms'])
+        self.assertEqual(stat_mode(status_path), 0o600)
+        with patch.object(watcher, 'Publisher'), patch.object(watcher, 'watch', side_effect=RuntimeError('private details')):
+            self.assertEqual(watcher.main(argv), 1)
+        failed = json.loads(status_path.read_text())
+        self.assertEqual(failed['state'], 'failed')
+        self.assertEqual(failed['reason'], 'RuntimeError')
+        self.assertNotIn('private details', status_path.read_text())
+
+    def test_unsafe_lock_records_stop_without_changing_its_target(self):
+        root = self.state.parent
+        status = watcher.WatcherStatus(root / 'status.json')
+        status.posted()
+        last_posted = status.last_email_posted_ms
+        target = root / 'other-file'
+        target.write_text('fixture')
+        (root / 'watcher.lock').symlink_to(target)
+        with patch.object(watcher, 'read_password') as read:
+            self.assertEqual(watcher.run_watcher(SimpleNamespace(state_dir=root)), 0)
+        read.assert_not_called()
+        saved = json.loads(status.path.read_text())
+        self.assertEqual(saved['state'], 'stopped')
+        self.assertEqual(saved['reason'], 'The mailbox cursor lock cannot be used.')
+        self.assertEqual(saved['last_email_posted_ms'], last_posted)
+        self.assertEqual(target.read_text(), 'fixture')
+
+    def test_busy_lock_preserves_running_watchers_status(self):
+        root = self.state.parent
+        status = watcher.WatcherStatus(root / 'status.json')
+        status.record('watching')
+        previous = status.path.read_bytes()
+        lock = root / 'watcher.lock'
+        lock.touch(mode=0o600)
+        with lock.open('rb') as holder, patch.object(watcher, 'read_password') as read:
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(watcher.SetupError, 'already holds the inbox cursor'):
+                watcher.run_watcher(SimpleNamespace(state_dir=root))
+        read.assert_not_called()
+        self.assertEqual(status.path.read_bytes(), previous)
 
     def test_password_is_normalized_and_exposed_or_missing_files_are_refused(self):
         password = self.state.parent / 'app-password'
@@ -175,6 +305,8 @@ class MailWatcherTest(unittest.TestCase):
         self.assertEqual(wrote, 0)
         job = plistlib.loads(launch_agent.read_bytes())
         self.assertTrue(job['RunAtLoad'])
+        self.assertEqual(job['KeepAlive'], {'SuccessfulExit': False})
+        self.assertEqual(job['ThrottleInterval'], 30)
         self.assertIn(str(password), job['ProgramArguments'])
         self.assertNotIn('abcdefghijklmnop', launch_agent.read_text())
         self.assertNotIn('abcd efgh', launch_agent.read_text())
@@ -297,8 +429,26 @@ class MailCoreTest(unittest.TestCase):
                 publish = watcher.Publisher(cli, mail, outbox, topic, 'kalyan')
             self.assertEqual(binding_attempts, [publish.command, publish.command])
             sleep.assert_called_once_with(1)
-            publish('mail-fixture-op', 'Fixture mail body')
-            publish('mail-fixture-op', 'A retry must use the saved body')
+            attempts = []
+
+            def post_with_work_context(publisher, arguments, body=None):
+                attempts.append(arguments)
+                result = real_call(publisher, arguments, body)
+                if 'post' in arguments:
+                    result.stdout += '\n{"work_context":{"contexts":[]}}\n'
+                return result
+
+            cursor = root / 'inbox-cursor.json'
+            saved = dict(identity='fixture', validity=7, uid=20, skipped=None,
+                         pending=dict(uid=21, body='Fixture mail body'))
+            watcher.save_cursor(cursor, saved)
+            with patch.object(watcher.Publisher, 'call', post_with_work_context):
+                watcher.deliver_pending(cursor, saved, 'mail-fixture-7', publish)
+            self.assertEqual(len(attempts), 1)
+            self.assertIn('post', attempts[0])
+            self.assertEqual(json.loads(cursor.read_text())['uid'], 21)
+            self.assertNotIn('pending', json.loads(cursor.read_text()))
+            publish('mail-fixture-7-21', 'A retry must use the saved body')
             items = core.view('kalyan', 'deliveries', {})['items']
             messages = [item for item in items if item['message']['author_id'] == 'mail']
             self.assertEqual(len(messages), 1, items)

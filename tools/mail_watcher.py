@@ -30,7 +30,10 @@ TEXT_LIMIT = 16 * 1024
 MESSAGE_LIMIT = 64 * 1024 * 1024
 IDLE_SECONDS = 12
 BINDING_RETRY_MAX_SECONDS = 30
+RETRY_SECONDS = 3
+RETRY_MAX_SECONDS = 60
 CLI_TEMPORARY_FAILURE = 75
+HEADER_BREAKS = str.maketrans({character: ' ' for character in '\r\n\v\f\x85\u2028\u2029'})
 
 
 class SetupError(Exception):
@@ -66,7 +69,10 @@ def read_private(path, limit=8192):
 
 
 def read_password(path):
-    password = ''.join(read_private(path).split())
+    try:
+        password = ''.join(read_private(path).split())
+    except UnicodeError:
+        raise SetupError('The app-password file must be UTF-8 text.') from None
     if not re.fullmatch(r'[A-Za-z0-9]{16}', password):
         raise SetupError('The app-password file must contain a 16-character Gmail app password.')
     return password
@@ -90,6 +96,27 @@ def write_atomic(path, payload):
             os.unlink(temporary)
         except FileNotFoundError:
             pass
+
+
+class WatcherStatus:
+    def __init__(self, path):
+        self.path = path
+        self.started_ms = time.time_ns() // 1_000_000
+        try:
+            prior = json.loads(read_private(path))
+        except (SetupError, OSError, ValueError):
+            prior = {}
+        posted = prior.get('last_email_posted_ms') if isinstance(prior, dict) else None
+        self.last_email_posted_ms = posted if type(posted) is int and posted >= 0 else None
+
+    def record(self, state, *, reason=None, retry_seconds=None):
+        payload = dict(state=state, started_ms=self.started_ms, last_email_posted_ms=self.last_email_posted_ms,
+                       reason=reason, retry_seconds=retry_seconds)
+        write_atomic(self.path, json.dumps(payload).encode())
+
+    def posted(self):
+        self.last_email_posted_ms = time.time_ns() // 1_000_000
+        self.record('watching')
 
 
 class Mailbox(imaplib.IMAP4_SSL):
@@ -148,6 +175,10 @@ def bounded(value, limit):
     return clean.encode('utf-8', 'replace')[:limit].decode('utf-8', 'ignore')
 
 
+def bounded_header(value, limit):
+    return bounded(value.translate(HEADER_BREAKS), limit)
+
+
 class MailHTML(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -171,8 +202,9 @@ class MailHTML(HTMLParser):
 
 def message_text(raw):
     message = BytesParser(policy=policy.default).parsebytes(raw)
-    lines = [f'{header}: {bounded(str(message.get(header, "")), 512)}' for header in ('From', 'Subject', 'Date')]
-    attachment_names = [bounded(part.get_filename(), 256) for part in message.walk() if part.get_filename()]
+    lines = [f'{header}: {bounded_header(str(message.get(header, "")), 512)}' for header in ('From', 'Subject', 'Date')]
+    filenames = (part.get_filename() for part in message.walk())
+    attachment_names = [bounded_header(name, 256) for name in filenames if name]
     if attachment_names:
         lines.append('Attachments: ' + bounded(', '.join(attachment_names), 4096))
     part = message.get_body(preferencelist=('plain', 'html'))
@@ -227,12 +259,15 @@ class Publisher:
             raise DeliveryUnavailable('Mail delivery has no receipt yet.') from None
 
     @staticmethod
-    def response(completed):
-        try:
-            response = json.loads(completed.stdout)
-        except ValueError:
-            return {}
-        return response if isinstance(response, dict) else {}
+    def response(completed, operation=None):
+        for line in completed.stdout.splitlines():
+            try:
+                response = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(response, dict) and (operation is None or response.get('operation_id') == operation):
+                return response
+        return {}
 
     def __call__(self, operation, body):
         saved = self.outbox / f'{operation}.request.json'
@@ -243,13 +278,12 @@ class Publisher:
             completed = self.call(arguments + ['post', self.topic, '--tells', self.recipient,
                                                 '--divergence-reason', 'The mailbox watcher publishes an automatic Mail update.',
                                                 '--operation', operation, '-'], body)
-        receipt = self.response(completed)
-        if (receipt.get('operation_id') == operation and receipt.get('status') == 'committed'
-                and receipt.get('recorded') and receipt.get('result', {}).get('message_id')):
+        receipt = self.response(completed, operation)
+        result = receipt.get('result')
+        if (receipt.get('status') == 'committed' and receipt.get('recorded')
+                and isinstance(result, dict) and result.get('message_id')):
             return
-        if completed.returncode == 2:
-            # Do not print CLI output, which may include the forwarded message.
-            raise SetupError('The mail actor could not post. Check its binding and Mail topic access.')
+        # Preserve the pending UID and operation on a refused or unconfirmed post.
         raise DeliveryUnavailable('Mail delivery has no receipt yet.')
 
 
@@ -284,32 +318,40 @@ def catch_up(mailbox, state_path, identity, publish):
     return saved, prefix
 
 
-def deliver_pending(state_path, saved, prefix, publish):
+def deliver_pending(state_path, saved, prefix, publish, status=None):
     pending = saved.get('pending')
     if pending is not None:
         publish(f'{prefix}-{pending["uid"]}', pending['body'])
+        if status is not None:
+            status.posted()
         saved['uid'] = pending['uid']
         del saved['pending']
         save_cursor(state_path, saved)
 
 
-def deliver_new(mailbox, state_path, saved, prefix, publish):
-    deliver_pending(state_path, saved, prefix, publish)
+def deliver_new(mailbox, state_path, saved, prefix, publish, status=None):
+    deliver_pending(state_path, saved, prefix, publish, status)
     for uid in mailbox.uids(after=saved['uid']):
         raw = mailbox.fetch_message(uid)
         if raw is not None:
-            saved['pending'] = dict(uid=uid, body=message_text(raw))
+            try:
+                body = message_text(raw)
+            except Exception as error:
+                # The parser handles untrusted mail. Its error text can contain that mail.
+                body = f'Email UID {uid} could not be read ({type(error).__name__}).'
+            saved['pending'] = dict(uid=uid, body=body)
             save_cursor(state_path, saved)
-            deliver_pending(state_path, saved, prefix, publish)
+            deliver_pending(state_path, saved, prefix, publish, status)
         else:
             saved['uid'] = uid
             save_cursor(state_path, saved)
 
 
-def watch(args, publish, password):
+def watch(args, publish, password, status=None):
     state_path = args.state_dir / 'inbox-cursor.json'
     identity = hashlib.sha256(f'{publish.instance}\n{args.topic}\n{args.recipient}\n{args.host}\n{args.account}'.encode()).hexdigest()[:24]
     context = ssl.create_default_context()
+    delay = RETRY_SECONDS
     while True:
         try:
             with Mailbox(args.host, ssl_context=context, timeout=12) as mailbox:
@@ -322,12 +364,64 @@ def watch(args, publish, password):
                 if not {'IDLE', 'IMAP4REV2'}.intersection(mailbox.capabilities):
                     raise SetupError('The designated mailbox does not advertise IMAP IDLE.')
                 saved, prefix = catch_up(mailbox, state_path, identity, publish)
+                if status is not None:
+                    status.record('watching')
                 while True:
-                    deliver_new(mailbox, state_path, saved, prefix, publish)
+                    deliver_new(mailbox, state_path, saved, prefix, publish, status)
                     mailbox.wait_for_change()
-        except (OSError, imaplib.IMAP4.abort, DeliveryUnavailable):
+                    delay = RETRY_SECONDS
+        except (OSError, imaplib.IMAP4.abort, DeliveryUnavailable) as error:
+            if status is not None:
+                status.record('retrying', reason=type(error).__name__, retry_seconds=delay)
             print('Mail watcher lost its mailbox connection or delivery receipt. Retrying from the saved cursor.', file=sys.stderr, flush=True)
-            time.sleep(3)
+            time.sleep(delay)
+            delay = min(delay * 2, RETRY_MAX_SECONDS)
+
+
+def stop_watcher(status, reason):
+    status.record('stopped', reason=reason)
+    print(reason, file=sys.stderr)
+    return 0
+
+
+def run_watcher(args):
+    status_path = args.state_dir / 'status.json'
+    unusable_lock = 'The mailbox cursor lock cannot be used.'
+    try:
+        lock = os.open(args.state_dir / 'watcher.lock',
+                       os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    except OSError:
+        return stop_watcher(WatcherStatus(status_path), unusable_lock)
+    with os.fdopen(lock, 'rb') as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SetupError('Another mail watcher already holds the inbox cursor.') from None
+        except OSError:
+            return stop_watcher(WatcherStatus(status_path), unusable_lock)
+        status = WatcherStatus(status_path)
+        try:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise SetupError(unusable_lock)
+            status.record('starting')
+            password = read_password(args.password_file)
+            outbox = args.state_dir / 'outbox'
+            outbox.mkdir(mode=0o700, exist_ok=True)
+            require_private(outbox, directory=True)
+            publish = Publisher(args.cli, args.mail_profile, outbox, args.topic, args.recipient)
+            watch(args, publish, password, status)
+        except SetupError as error:
+            return stop_watcher(status, str(error))
+        except Exception as error:
+            reason = type(error).__name__
+            try:
+                status.record('failed', reason=reason)
+            except OSError:
+                print('Mail watcher could not write its private status.', file=sys.stderr)
+            print(f'Mail watcher exited with {reason}.', file=sys.stderr)
+            return 1
+    return 0
 
 
 def main(argv=None):
@@ -354,24 +448,14 @@ def main(argv=None):
             for flag in ('account', 'host', 'mail-profile', 'topic', 'recipient', 'cli', 'password-file', 'state-dir'):
                 arguments.extend((f'--{flag}', str(getattr(args, flag.replace('-', '_')))))
             job = dict(Label=label, ProgramArguments=arguments, RunAtLoad=True, ProcessType='Background',
+                       KeepAlive={'SuccessfulExit': False}, ThrottleInterval=30,
                        StandardErrorPath=str(args.state_dir / 'watcher.log'))
             write_atomic(args.write_launch_agent, plistlib.dumps(job))
             return 0
-        password = read_password(args.password_file)
-        outbox = args.state_dir / 'outbox'
-        outbox.mkdir(mode=0o700, exist_ok=True)
-        require_private(outbox, directory=True)
-        lock = os.open(args.state_dir / 'watcher.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(lock, 'rb') as stream:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise SetupError('Another mail watcher already holds the inbox cursor.') from None
-            publish = Publisher(args.cli, args.mail_profile, outbox, args.topic, args.recipient)
-            watch(args, publish, password)
+        return run_watcher(args)
     except (OSError, UnicodeError, SetupError) as error:
         print(str(error) if isinstance(error, SetupError) else 'Mail watcher could not open its required private files.', file=sys.stderr)
-        return 2
+        return 2 if args.write_launch_agent else 0
 
 
 if __name__ == '__main__':
