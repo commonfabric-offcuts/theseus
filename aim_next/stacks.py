@@ -235,7 +235,12 @@ def _shown(kind, row):
         return {"level": value["level"]}
     if kind == "aside":
         by = (value.get("request") or {}).get("agent_id")
-        return {"aside": value["through"], **({"archived_by": by} if by else {})}
+        shown = {"aside": value["through"]}
+        if value.get("keep") is True:
+            shown["aside_keep"] = True
+        if by:
+            shown["archived_by"] = by
+        return shown
     if kind == "star":
         return {"starred": value["starred"]}
     if kind == "trash":

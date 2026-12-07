@@ -170,3 +170,69 @@ class KeptStarredDossiersCase(StackCase):
         self.committed(self.command("message.unsend", target={"message_id": reply}))
         self.assertEqual(self.ids(self.read("dossier_archive"), field="message_id"), [root])
         self.assertNotIn(root, self.ids(self.read("topic_open_dossiers")))
+
+    def saved_hide(self, root):
+        self.archive(root)
+        self.sql("UPDATE message_acts SET value=json_set(value,'$.keep',json('true')) "
+                 "WHERE message_id=? AND kind='aside' AND owner='owner'", (root,))
+
+    def test_hidden_unstarred_dossier_is_kept_for_its_reader(self):
+        root = self.post("A quiet unstarred dossier")
+        self.saved_hide(root)
+
+        self.assertNotIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
+        rail = self.read("topic_open_dossiers")
+        self.assertEqual(rail["counts"], {"open": 1, "archived": 0, "open_dossiers": 2})
+        row = next(row for row in rail["items"] if row["root_id"] == root)
+        self.assertTrue(row.get("kept"))
+        self.assertFalse(row["starred"])
+        self.assertTrue(self.acts(root).get("aside_keep"))
+        self.assertFalse(self.acts(root, actor="agent-a").get("aside_keep"))
+        self.assertIn(root, self.ids(self.read("topic_dossiers", "agent-a"), "dossiers"))
+
+    def test_hidden_dossier_survives_unstar_and_own_reply(self):
+        root = self.post("A quiet starred dossier")
+        self.committed(self.star(root))
+        self.saved_hide(root)
+        self.committed(self.star(root, on=False, revision=1))
+        self.post("My own note leaves it hidden", actor="owner", reply_to=root)
+
+        self.assertNotIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
+        row = next((row for row in self.read("topic_open_dossiers")["items"] if row["root_id"] == root), {})
+        self.assertTrue(row.get("kept"))
+        self.assertFalse(row["starred"])
+
+        self.archive(root, revision=1)
+        self.assertFalse(self.acts(root).get("aside_keep"))
+        self.assertNotIn(root, self.ids(self.read("topic_open_dossiers")))
+        self.assertEqual(self.read("topic_dossier_counts")["counts"], {"open": 1, "archived": 1})
+
+    def test_an_eligible_reply_or_ask_returns_a_hidden_dossier(self):
+        for intent in ("tell", "ask"):
+            with self.subTest(intent=intent):
+                root = self.post(f"Hidden until a new {intent}")
+                self.saved_hide(root)
+                self.post("A quiet coordination reply", reply_to=root, addressees=["agent-b"], intent="tell")
+                self.assertNotIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
+                kept = {row["root_id"]: row for row in self.read("topic_open_dossiers")["items"]}
+                self.assertTrue(kept.get(root, {}).get("kept"))
+
+                self.post("A reply for the reader", reply_to=root, addressees=["owner"], intent=intent)
+                self.assertIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
+                row = next(row for row in self.read("topic_open_dossiers")["items"] if row["root_id"] == root)
+                self.assertFalse(row.get("kept"))
+                self.assertGreater(row["unread"], 0)
+
+    def test_batch_archive_replaces_hide_even_at_the_same_boundary(self):
+        root = self.post("A quiet dossier moving to Archived")
+        self.saved_hide(root)
+        through = self.position(root)["through"]
+
+        result = self.committed(self.command("stack.batch", {
+            "act": "stack.aside",
+            "targets": [{"message_id": root, "through": through, "revision": 1}],
+        }, {"topic_id": "t1"}))
+        self.assertTrue(result["changed"])
+        self.assertFalse(self.acts(root).get("aside_keep"))
+        self.assertNotIn(root, self.ids(self.read("topic_open_dossiers")))
+        self.assertEqual(self.read("topic_dossier_counts")["counts"], {"open": 1, "archived": 1})

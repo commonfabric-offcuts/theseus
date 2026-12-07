@@ -254,9 +254,9 @@ class DossierBatch:
 
         prior, revision = _snapshot(db, actor, root, "aside")
         _revision({"aside_revision": target["revision"]}, "aside_revision", revision)
-        if prior["through"] == through:
+        if prior["through"] == through and not prior.get("keep"):
             return []
-        if prior["through"] is not None:
+        if prior["through"] is not None and not prior.get("keep"):
             _, other, _ = _dossier_totals(db, actor, root)
             if other is None or other <= prior["through"]:
                 return []

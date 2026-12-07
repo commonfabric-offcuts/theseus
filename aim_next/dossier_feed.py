@@ -150,8 +150,8 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         params["workspace"], params["tag"] = tag
     rows = db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
-        " (SELECT json_extract(a.value,'$.through') FROM message_acts a"
-        "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS through"
+        " (SELECT a.value FROM message_acts a"
+        "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside"
         " FROM " + source +
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
         " WHERE m.topic_id=:topic AND " + VISIBLE + narrowed +
@@ -168,18 +168,21 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     stars = None if topic["kind"] == "topic" else {}
     gaps, anchor, gap = [], None, None
     for row in rows:
-        in_feed = not _archived(db, actor, topic["id"], row["id"], row["through"], context)
+        aside = json.loads(row["aside"]) if row["aside"] is not None else {}
+        in_feed = not _archived(db, actor, topic["id"], row["id"], aside.get("through"), context)
         if in_feed:
             open_count += 1
         else:
-            if tag is not None and topic["kind"] == "topic":
-                is_starred = db.execute("SELECT " + dossier_starred("SELECT :root"),
-                                        {"actor": actor, "topic": topic["id"], "root": row["id"]}).fetchone()[0]
-            else:
-                if stars is None:
-                    stars = topic_stars(db, actor, topic["id"], context)
-                is_starred = row["id"] in stars
-            if not is_starred:
+            kept = topic["kind"] == "topic" and aside.get("keep") is True
+            if not kept:
+                if tag is not None and topic["kind"] == "topic":
+                    kept = db.execute("SELECT " + dossier_starred("SELECT :root"),
+                                      {"actor": actor, "topic": topic["id"], "root": row["id"]}).fetchone()[0]
+                else:
+                    if stars is None:
+                        stars = topic_stars(db, actor, topic["id"], context)
+                    kept = row["id"] in stars
+            if not kept:
                 archived += 1
                 continue
             kept_count += 1
@@ -343,7 +346,7 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
                 "waits": waits, "starred": starred, "kind": kind, "stage": stage}
         if include_archive_state:
             below = through is not None and newest_other <= through
-            kept = below and starred and topic["kind"] == "topic"
+            kept = below and topic["kind"] == "topic" and (starred or current.get("aside_keep", False))
             item["archived"] = below and not kept
             if item["archived"]:
                 item["stage"] = "Archived"
