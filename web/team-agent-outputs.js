@@ -1,3 +1,4 @@
+import { arrangeCardFocusRows, cardFocusRow } from './team-card-focus.js';
 import { paintFileTile } from './things-rail.mjs';
 import { datedTime } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
@@ -51,6 +52,7 @@ function outputDate(doc, ms) {
 
 export function renderAgentOutputTiles(doc, outputs, { openPdf, onError = () => {} } = {}) {
   const grid = node(doc, 'div', 'agent-output-grid');
+  const occurrences = new Map();
   for (const row of outputs) {
     const href = outputHref(row, doc.baseURI);
     const tile = doc.createElement(href ? 'a' : 'span');
@@ -64,7 +66,14 @@ export function renderAgentOutputTiles(doc, outputs, { openPdf, onError = () => 
         catch (error) { onError(error.message); }
       };
     }
-    grid.append(tile);
+    const source = row.source_ref?.id ?? row.message_id;
+    const identity = JSON.stringify(row.kind === 'release' ? [row.kind, row.release]
+      : [row.kind, source, row.attachment?.id]);
+    const occurrence = (occurrences.get(identity) ?? 0) + 1;
+    occurrences.set(identity, occurrence);
+    const sourceKey = `output:${identity}:${occurrence}`;
+    const key = row.cover_root_id ? `output:cover:${row.cover_root_id}` : sourceKey;
+    grid.append(cardFocusRow(tile, key, row, href ? tile : null, row.kind === 'payload' ? sourceKey : ''));
   }
   return grid;
 }
@@ -107,12 +116,16 @@ export class TeamCardOutputs {
     const all = page.button(row, 'card-outputs', 'All ›',
       event => void this.openHistory(row.actor_id, name, event.currentTarget), 'agent-card-all');
     const body = node(doc, 'div', 'agent-output-body');
+    const tiles = node(doc, 'div', 'agent-output-grid');
+    const empty = node(doc, 'p', 'agent-output-empty agent-card-empty', 'Nothing made in the last two weeks');
+    empty.hidden = true;
+    body.append(tiles, empty);
     const releases = node(doc, 'div', 'agent-output-release-slot');
     const notice = node(doc, 'p', 'agent-card-empty');
     notice.setAttribute('role', 'status');
     notice.hidden = true;
     section.append(heading, all, body, releases, notice);
-    const view = {body, releases, all, notice};
+    const view = {body, tiles, empty, releases, all, notice};
     this.views.set(row.actor_id, view);
     this.paint(view, this.cache.get(row.actor_id));
     return section;
@@ -120,32 +133,31 @@ export class TeamCardOutputs {
 
   paint(view, data) {
     const { doc } = this;
-    const { body, notice, releases } = view;
+    const { body, tiles, empty, notice, releases, all } = view;
     const releaseRows = data?.releases ?? [];
     const releaseKey = JSON.stringify(releaseRows);
     if (view.releaseKey !== releaseKey) {
       const line = agentReleaseLine(doc, releaseRows);
-      releases.replaceChildren(...(line ? [line] : []));
+      const rows = line ? [cardFocusRow(line, 'release-line', releaseRows, line.querySelector('a'))] : [];
+      arrangeCardFocusRows(doc, releases, rows, all);
       view.releaseKey = releaseKey;
     }
 
     const outputs = data?.outputs ?? null;
     const outputKey = JSON.stringify(outputs);
     if (view.outputKey === outputKey) return;
-    const tiles = renderAgentOutputTiles(doc, outputs ?? [], {
+    const fresh = renderAgentOutputTiles(doc, outputs ?? [], {
       openPdf: this.openPdf,
       onError: words => { notice.textContent = words; notice.hidden = !words; },
     });
-    for (let index = tiles.childElementCount; index < previewSize; index += 1) {
+    for (let index = fresh.childElementCount; index < previewSize; index += 1) {
       const placeholder = node(doc, 'span', outputs ? 'agent-output-space' : 'agent-output-placeholder');
       placeholder.setAttribute('aria-hidden', 'true');
-      tiles.append(placeholder);
+      fresh.append(placeholder);
     }
     body.setAttribute('aria-busy', String(!outputs));
-    body.replaceChildren(tiles);
-    if (outputs && !outputs.length) {
-      body.append(node(doc, 'p', 'agent-output-empty agent-card-empty', 'Nothing made in the last two weeks'));
-    }
+    arrangeCardFocusRows(doc, tiles, [...fresh.children], all);
+    empty.hidden = !outputs || Boolean(outputs.length);
     view.outputKey = outputKey;
   }
 
@@ -202,7 +214,8 @@ export class TeamCardOutputs {
     dialog.showModal();
     let cursor;
     const load = async () => {
-      more.disabled = true;
+      if (cursor === null || more.getAttribute('aria-disabled') === 'true') return;
+      more.setAttribute('aria-disabled', 'true');
       status.textContent = 'Reading outputs…';
       try {
         const answer = await this.read('workspace_team_card_output_history', {
@@ -213,17 +226,16 @@ export class TeamCardOutputs {
           openPdf: this.openPdf, onError: words => { status.textContent = words; },
         });
         grid.append(...page.children);
-        cursor = answer.next_cursor;
+        cursor = answer.next_cursor ?? null;
         status.textContent = grid.childElementCount ? '' : 'No outputs recorded';
         more.textContent = 'More';
-        more.hidden = cursor == null;
-        if (more.hidden && doc.activeElement === more) close.focus();
+        more.hidden = more.hidden && cursor === null;
       } catch {
         if (!dialog.open) return;
         status.textContent = 'Outputs could not be read.';
         more.textContent = 'Retry';
         more.hidden = false;
-      } finally { more.disabled = false; }
+      } finally { more.setAttribute('aria-disabled', String(cursor === null)); }
     };
     more.onclick = () => void load();
     await load();

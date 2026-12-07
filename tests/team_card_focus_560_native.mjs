@@ -1,0 +1,243 @@
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const output = process.argv[2];
+await mkdir(output, { recursive: true });
+const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME, headless: true });
+const results = [];
+
+async function setup(page) {
+  await page.route('http://team-card-focus.test/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/') {
+      await route.fulfill({ contentType: 'text/html', body:
+        '<!doctype html><link rel="stylesheet" href="/aim.css"><link rel="stylesheet" href="/team-page.css">' +
+        '<body data-team-page><main id="team"><div id="grid" class="team-grid"></div></main><button id="outside">Outside Team</button></body>' });
+    } else if (/^\/[\w.-]+\.(?:m?js|css)$/.test(path)) {
+      await route.fulfill({ path: fileURLToPath(new URL('../web/' + path.slice(1), import.meta.url)),
+        contentType: path.endsWith('.css') ? 'text/css' : 'text/javascript' });
+    } else await route.fulfill({ status: 404 });
+  });
+  await page.clock.setFixedTime(new Date('2026-12-13T18:00:00Z'));
+  await page.goto('http://team-card-focus.test/');
+  await page.evaluate(async () => {
+    const { TeamCardViews } = await import('/team-agent-cards.js');
+    const { TeamPage } = await import('/team-page.mjs');
+    const host = document.querySelector('#team');
+    const actor = 'fixture-agent';
+    const first = { topic_id: 'one', title: 'First topic', post: { id: 'm-one', opening: 'Original preview' } };
+    const second = { topic_id: 'two', title: 'Second topic', post: { id: 'm-two' } };
+    const file = { kind: 'file', title: 'First file', topic_id: 'one', source_ref: { kind: 'message', id: 'm-one' },
+      attachment: { id: 'file-one', content_type: 'text/plain' } };
+    const otherFile = { ...file, title: 'Second file', attachment: { ...file.attachment, id: 'file-two' } };
+    const topics = { actor_id: actor, topics: [first, second] };
+    const outputs = { actor_id: actor, outputs: [file, otherFile] };
+    const requests = {};
+    const read = async name => {
+      requests[name] = (requests[name] || 0) + 1;
+      if (name === 'workspace_team_card_topics' || name === 'workspace_team_card_output_history') {
+        const isTopics = name === 'workspace_team_card_topics';
+        const data = isTopics ? { items: [first] } : { outputs: [file] };
+        if (requests[name] === 1) return { ...data, next_cursor: { token: 'page-two' } };
+        await new Promise(resolve => { window.finishPage = resolve; });
+        return { ...(isTopics ? { items: [second] } : { outputs: [otherFile] }), next_cursor: null };
+      }
+      return { items: [] };
+    };
+    const cards = new TeamCardViews({ host, workspace: 'fixture', reader: 'reader', read });
+    cards.observer.disconnect();
+    cards.calendar.today = '2026-12-13';
+    cards.calendar.recordsBegin = '2026-11-22';
+    cards.cache.set(actor, { value: topics });
+    cards.outputs.cache.set(actor, outputs);
+    const member = { actor_id: actor, kind: 'hosted', name: 'Builder' };
+    const state = Object.assign(Object.create(TeamPage.prototype), {
+      doc: document, grid: document.querySelector('#grid'), cards, answer: { owner_id: 'reader', items: [member] }, buttons: new Map(),
+      filter: { id: 'everyone' }, retiredPage: { next: null }, note: document.createElement('p'),
+      moreRetired: document.createElement('button'), filterButtons: Array.from({ length: 4 }, () => document.createElement('button')),
+      canEdit: () => false, color: () => '',
+    });
+    state.paint();
+    window.fixture = {
+      requests,
+      refreshHeader() {
+        state.answer.items = [{ ...member, now: { state: 'working' } }];
+        state.paint();
+      },
+      paintTopics(items) { cards.paintTopics(cards.nodes.get(actor), { ...topics, topics: items }); },
+      paintOutputs(items) { cards.outputs.paint(cards.outputs.views.get(actor), { ...outputs, outputs: items }); },
+      first, second, file, otherFile,
+    };
+  });
+}
+
+async function check(name, run) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(4000);
+  try {
+    await setup(page);
+    await run(page);
+    await page.screenshot({ path: join(output, name + '.png') });
+    results.push({ name, passed: true });
+  } catch (error) {
+    results.push({ name, passed: false, error: error.message });
+  } finally {
+    await page.close();
+  }
+}
+
+const isFocused = locator => locator.evaluate(node => document.activeElement === node && node.isConnected);
+const focus = async (page, name, next) => {
+  await page.getByRole('link', { name, exact: true }).focus();
+  await page.keyboard.press('Tab');
+  const locator = page.getByRole('link', { name: next, exact: true });
+  assert.ok(await isFocused(locator), 'Tab reaches ' + next);
+  return locator;
+};
+
+try {
+  await check('topic-refresh', async page => {
+    const first = page.locator('.agent-card-topic-link').first();
+    const second = page.locator('.agent-card-topic-link').last();
+    await first.focus();
+    await page.keyboard.press('Tab');
+    assert.ok(await isFocused(second), 'Tab reaches the second topic');
+    await second.evaluate(node => { window.focusedLink = node; });
+    await page.evaluate(() => fixture.paintTopics([fixture.second, { ...fixture.first, title: 'Edited first topic' }]));
+    assert.ok(await page.evaluate(() => window.focusedLink.isConnected && document.activeElement === window.focusedLink),
+      'Reordering topics keeps the same focused link');
+    await page.evaluate(() => fixture.paintTopics([{ ...fixture.second, title: 'Updated second topic' }, fixture.first]));
+    assert.equal(await page.evaluate(() => document.activeElement.matches('.agent-card-topic-link') ? document.activeElement.querySelector('.agent-card-topic-title')?.textContent : null),
+      'Updated second topic');
+    await page.locator('#outside').focus();
+    await page.evaluate(() => fixture.paintTopics([fixture.first]));
+    assert.ok(await isFocused(page.locator('#outside')), 'A background refresh leaves outside focus alone');
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await page.locator('#team').evaluate(node => node.contains(document.activeElement)));
+  });
+
+  await check('output-refresh', async page => {
+    const second = await focus(page, 'First file', 'Second file');
+    await second.evaluate(node => { window.focusedLink = node; });
+    await page.evaluate(() => fixture.paintOutputs([fixture.otherFile, { ...fixture.file, title: 'Edited first file' }]));
+    assert.ok(await page.evaluate(() => window.focusedLink.isConnected && document.activeElement === window.focusedLink),
+      'Reordering outputs keeps the same focused link');
+    await page.evaluate(() => fixture.paintOutputs([{ ...fixture.otherFile, title: 'Updated second file' }, fixture.file]));
+    assert.ok(await isFocused(page.getByRole('link', { name: 'Updated second file' })));
+  });
+
+  await check('output-revisions', async page => {
+    await page.evaluate(() => {
+      const page = { kind: 'page', title: 'Notebook', source_ref: { kind: 'memory', id: 'notes', revision: 1 },
+        owner_scope: { kind: 'workspace', id: 'fixture' } };
+      const payload = { kind: 'payload', title: 'First cover', source_ref: { kind: 'message', id: 'm-one' },
+        cover_root_id: 'cover-one', topic_id: 'one', link: '/first' };
+      const otherCover = { ...payload, title: 'Second cover', cover_root_id: 'cover-two', link: '/second' };
+      Object.assign(fixture, { page, payload, otherCover });
+      fixture.paintOutputs([fixture.file, page, otherCover, payload]);
+    });
+    await focus(page, 'First file', 'Notebook');
+    await page.evaluate(() => fixture.paintOutputs([
+      { ...fixture.page, title: 'Revised Notebook', source_ref: { ...fixture.page.source_ref, revision: 2 } },
+      fixture.file, fixture.otherCover, fixture.payload,
+    ]));
+    const notebook = page.getByRole('link', { name: 'Revised Notebook' });
+    assert.ok(await isFocused(notebook), 'A revised Notebook keeps focus even when it moves');
+    assert.match(await notebook.getAttribute('href'), /revision=2/);
+    await focus(page, 'Second cover', 'First cover');
+    await page.evaluate(() => fixture.paintOutputs([
+      { ...fixture.payload, title: 'Updated first cover', link: '/updated' },
+      fixture.page, fixture.file, fixture.otherCover,
+    ]));
+    const revised = page.getByRole('link', { name: 'Updated first cover' });
+    assert.ok(await isFocused(revised), 'A cover stays focused when its label and link change');
+    assert.match(await revised.getAttribute('href'), /\/updated$/);
+    await page.evaluate(() => {
+      const { cover_root_id: _first, ...payload } = fixture.payload;
+      const { cover_root_id: _second, ...other } = fixture.otherCover;
+      fixture.paintOutputs([fixture.file, { ...payload, title: 'Cover at the byte limit' }, other, fixture.page]);
+    });
+    assert.ok(await isFocused(page.getByRole('link', { name: 'Cover at the byte limit' })),
+      'Focus follows the same cover when a larger preview omits cover IDs');
+    await page.evaluate(() => fixture.paintOutputs([
+      fixture.page, { ...fixture.payload, title: 'Cover with its ID again' }, fixture.otherCover, fixture.file,
+    ]));
+    assert.ok(await isFocused(page.getByRole('link', { name: 'Cover with its ID again' })),
+      'Focus follows the same cover when a smaller preview restores cover IDs');
+  });
+
+  await check('card-replacement', async page => {
+    const second = await focus(page, 'First file', 'Second file');
+    await second.evaluate(node => { window.previousLink = node; });
+    await page.evaluate(() => fixture.refreshHeader());
+    assert.equal(await page.evaluate(() => window.previousLink.isConnected), false,
+      'Changing the member state re-creates its card');
+    assert.ok(await isFocused(page.getByRole('link', { name: 'Second file' })),
+      'The replacement card restores focus by the output identity');
+  });
+
+  await check('card-arrival-focus', async page => {
+    const card = page.locator('.team-agent-card');
+    await card.evaluate(node => { node.tabIndex = -1; node.focus(); window.previousCard = node; });
+    await page.evaluate(() => fixture.refreshHeader());
+    assert.equal(await page.evaluate(() => window.previousCard.isConnected), false);
+    assert.ok(await isFocused(card), 'A focused deep-linked card keeps focus when the member state changes');
+    await page.keyboard.press('Tab');
+    assert.ok(await isFocused(page.getByRole('button', { name: 'Setup' })));
+  });
+
+  await check('calendar-boundaries', async page => {
+    const previous = page.getByRole('button', { name: 'Previous two weeks' });
+    const today = page.getByRole('button', { name: 'Current two weeks' });
+    const next = page.getByRole('button', { name: 'Next two weeks' });
+    await previous.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await previous.getAttribute('aria-disabled'), 'true');
+    assert.ok(await isFocused(previous), 'Previous keeps focus at the earliest range');
+    await page.keyboard.press('Tab');
+    assert.ok(await isFocused(today));
+    await page.keyboard.press('Space');
+    assert.equal(await today.getAttribute('aria-disabled'), 'true');
+    assert.ok(await isFocused(today), 'Today keeps focus after returning to the current range');
+    const range = await page.locator('.agent-calendar-range').textContent();
+    await page.keyboard.press('Tab');
+    assert.ok(await isFocused(next));
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('.agent-calendar-range').textContent(), range);
+    await previous.press('Enter');
+    await next.press('Enter');
+    assert.ok(await isFocused(next), 'Next keeps focus after reaching the current range');
+  });
+
+  for (const { name, section, label, view } of [
+    { name: 'earlier-topics', section: '.agent-card-topics', label: 'Earlier topics', view: 'workspace_team_card_topics' },
+    { name: 'more-outputs', section: '.agent-card-outputs', label: 'More', view: 'workspace_team_card_output_history' },
+  ]) {
+    await check(name, async page => {
+      await page.locator(section).getByRole('button', { name: 'All ›' }).press('Enter');
+      const more = page.getByRole('dialog').getByRole('button', { name: label });
+      await more.waitFor();
+      await more.focus();
+      await page.keyboard.press('Space');
+      await page.waitForFunction(() => typeof window.finishPage === 'function');
+      assert.ok(await isFocused(more), 'The paging button stays focused while reading');
+      assert.equal(await more.getAttribute('aria-disabled'), 'true');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.evaluate(view => fixture.requests[view], view), 2);
+      await page.evaluate(() => finishPage());
+      await page.getByRole('dialog').getByRole('link', { name: name === 'earlier-topics' ? 'Second topic' : 'Second file' }).waitFor();
+      assert.ok(await isFocused(more), 'The paging button stays focused on the final page');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.evaluate(view => fixture.requests[view], view), 2);
+    });
+  }
+} finally {
+  await browser.close();
+  await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2) + '\n');
+}
+
+for (const result of results) console.log(JSON.stringify(result));
+if (results.some(result => !result.passed)) process.exitCode = 1;

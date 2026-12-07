@@ -1,3 +1,4 @@
+import { arrangeCardFocusRows, cardFocusRow, matchingCardControl } from './team-card-focus.js';
 import { TeamCardCalendar } from './team-agent-calendar.js';
 import { ROLE_LABELS, roleChips } from './role-chips.mjs';
 import { timeNode } from './times.mjs';
@@ -70,7 +71,7 @@ function topicRow(doc, item, viewer, openPost = false) {
   }
   link.append(preview);
   row.append(link);
-  return row;
+  return cardFocusRow(row, 'topic:' + item.topic_id, item, link);
 }
 
 function makeSetup(page, row, doc) {
@@ -261,27 +262,50 @@ export class TeamCardViews {
     view.revision = revision;
     const busy = row.now?.state === 'working' && !seatStates[row.seat_state];
     const location = row.now?.where ?? (busy ? value?.working_in : value?.topics?.[0]);
-    where.replaceChildren();
-    if (location) {
-      where.append(busy ? 'Working in ' : 'Last worked in ', topicLink(doc, location, 'agent-card-location'));
-      if (location.more > 0) where.append(element(doc, 'span', 'agent-card-location-count', ` +${location.more}`));
-    } else if (Number.isFinite(row.last_recorded_act?.recorded_ms)) {
-      where.textContent = `Last wrote ${date.format(row.last_recorded_act.recorded_ms)}`;
+    const lastWrote = row.last_recorded_act?.recorded_ms;
+    const locationKey = JSON.stringify(location
+      ? [busy, location.topic_id, location.title, location.more] : lastWrote ?? null);
+    if (view.locationKey !== locationKey) {
+      const hadFocus = view.locationLink && doc.activeElement === view.locationLink;
+      view.locationKey = locationKey;
+      view.locationLink = location && topicLink(doc, location, 'agent-card-location');
+      where.replaceChildren();
+      if (view.locationLink) {
+        view.locationLink.dataset.agentCardFocus = 'location';
+        where.append(busy ? 'Working in ' : 'Last worked in ', view.locationLink);
+        if (location.more > 0) where.append(element(doc, 'span', 'agent-card-location-count', ` +${location.more}`));
+      } else if (Number.isFinite(lastWrote)) {
+        where.textContent = `Last wrote ${date.format(lastWrote)}`;
+      }
+      if (hadFocus) (view.locationLink ?? all).focus({ preventScroll: true });
     }
-    topics.replaceChildren();
     topics.setAttribute('aria-busy', value ? 'false' : 'true');
     all.disabled = !value;
+    let rows;
     if (!value) {
-      for (let index = 0; index < 3; index += 1) {
+      rows = Array.from({ length: 3 }, () => {
         const skeleton = element(doc, 'li', 'agent-card-topic-placeholder');
         skeleton.setAttribute('aria-hidden', 'true');
-        topics.append(skeleton);
-      }
+        return skeleton;
+      });
     } else if (!value.topics.length) {
-      topics.append(element(doc, 'li', 'agent-card-empty', 'No topics in the last two weeks'));
+      rows = [element(doc, 'li', 'agent-card-empty', 'No topics in the last two weeks')];
     } else {
-      topics.append(...value.topics.map(item => topicRow(doc, item, this.reader)));
+      rows = value.topics.map(item => topicRow(doc, item, this.reader));
     }
+    arrangeCardFocusRows(doc, topics, rows, all);
+  }
+
+  focusTarget(actor, previous) {
+    const view = this.nodes.get(actor);
+    if (!view?.card.isConnected) return null;
+    const exact = matchingCardControl(previous,
+      [...view.card.querySelectorAll('[data-agent-card-focus]')].filter(node => !node.disabled));
+    if (exact) return exact;
+    const key = previous.dataset.agentCardFocus;
+    if (key.startsWith('output:') || key === 'release-line') return this.outputs.views.get(actor)?.all;
+    if (key.startsWith('calendar:')) return this.calendar.cards.get(actor)?.today;
+    return view.all.disabled ? null : view.all;
   }
 
   observe(grid) {
@@ -386,8 +410,9 @@ export class TeamCardViews {
     dialog.showModal();
     let cursor;
     const load = async () => {
+      if (cursor === null || more.getAttribute('aria-disabled') === 'true') return;
       const earlier = Boolean(cursor);
-      more.disabled = true;
+      more.setAttribute('aria-disabled', 'true');
       status.textContent = 'Reading topics…';
       try {
         const result = await this.read('workspace_team_card_topics', {
@@ -395,7 +420,7 @@ export class TeamCardViews {
         });
         if (!dialog.open) return;
         list.append(...result.items.map(item => topicRow(doc, item, this.reader)));
-        cursor = result.next_cursor;
+        cursor = result.next_cursor ?? null;
         if (Number.isInteger(result.topic_count)) {
           title.textContent = `Topics (${result.topic_count}) · ${name}`;
           this.topicCounts.set(actor, result.topic_count);
@@ -409,8 +434,7 @@ export class TeamCardViews {
           status.textContent = 'No topics recorded';
         }
         more.textContent = 'Earlier topics';
-        more.hidden = cursor === null;
-        if (more.hidden && doc.activeElement === more) close.focus();
+        more.hidden = more.hidden && cursor === null;
       } catch (error) {
         if (!dialog.open) return;
         const code = error?.details?.error?.code ?? error?.code;
@@ -425,7 +449,7 @@ export class TeamCardViews {
         }
         more.hidden = false;
       } finally {
-        more.disabled = false;
+        more.setAttribute('aria-disabled', String(cursor === null));
       }
     };
     more.onclick = () => void load();
