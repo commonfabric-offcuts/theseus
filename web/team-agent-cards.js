@@ -79,10 +79,12 @@ function makeSetup(page, row, doc) {
   if (row.prompt?.state === 'saved') {
     const when = Number.isFinite(row.prompt.recorded_ms) ? ` · ${date.format(row.prompt.recorded_ms)}` : '';
     panel.append(element(doc, 'p', 'agent-card-prompt', `Prompt v${row.prompt.version}${when}`));
+  } else if (row.prompt?.state === 'missing') {
+    panel.append(element(doc, 'p', 'agent-card-prompt', 'No prompt yet'));
   }
-  if (row.seat_state) {
-    const status = seatStates[row.seat_state] ?? (row.seat_state === 'ready' ? 'Seat ready' : '');
-    if (status) panel.append(element(doc, 'p', 'agent-card-seat', status));
+  if (row.kind !== 'person') {
+    const status = seatStates[row.seat_state] ?? (row.kind === 'hosted' ? 'Hosted seat' : "On Tony's Mac");
+    panel.append(element(doc, 'p', 'agent-card-seat', status));
   }
   if (page.canEdit(row)) {
     const edit = page.button(row, 'prompt', 'Edit role and prompt…', () => page.openEditor(row, 'prompt'));
