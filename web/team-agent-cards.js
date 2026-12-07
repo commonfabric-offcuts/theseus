@@ -371,10 +371,18 @@ export class TeamCardViews {
         more.textContent = 'More';
         more.hidden = cursor === null;
         if (more.hidden && doc.activeElement === more) close.focus();
-      } catch {
+      } catch (error) {
         if (!dialog.open) return;
-        status.textContent = 'Topics could not be read.';
-        more.textContent = 'Retry';
+        const code = error?.details?.error?.code ?? error?.code;
+        if (code === 'RESYNC_REQUIRED') {
+          cursor = undefined;
+          list.replaceChildren();
+          status.textContent = 'Topic history changed.';
+          more.textContent = 'Start again';
+        } else {
+          status.textContent = 'Topics could not be read.';
+          more.textContent = 'Retry';
+        }
         more.hidden = false;
       } finally {
         more.disabled = false;
