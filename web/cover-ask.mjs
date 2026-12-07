@@ -23,31 +23,34 @@ export function drawCoverAsk(doc, row) {
   recoveryBox.append(recovery);
   const status = doc.createElement('span');
   status.className = 'cover-answer-status'; status.setAttribute('role', 'status');
-  row.append(fieldBox, ask, composer, recoveryBox, status);
+  const reply = doc.createElement('button');
+  reply.type = 'button'; reply.className = 'cover-ask-reply'; reply.hidden = true;
+  reply.textContent = 'Reply below';
+  row.append(fieldBox, ask, composer, recoveryBox, status, reply);
   row.onclick = event => event.stopPropagation();
   row.onkeydown = event => event.stopPropagation();
-  return { row, field, mirror, ask, composer, recoveryBox, recovery, status };
+  return { row, fieldBox, field, mirror, ask, composer, recoveryBox, recovery, status, reply };
 }
 
 // The field owns only this cover's unsent words. The journal protects them
 // until the normal reply editor has durably taken the exact writing.
 export class CoverAsks {
-  constructor({ instanceId, actor, nameOf, available, transfer, review }) {
-    Object.assign(this, { instanceId, actor, nameOf, available, transfer, review });
+  constructor({ instanceId, actor, nameOf, available, eligible, replyBelow, transfer, review }) {
+    Object.assign(this, { instanceId, actor, nameOf, available, eligible, replyBelow, transfer, review });
     this.drafts = new Map();
   }
 
-  mount(controls, { id, topicId, keeper, quote }) {
+  mount(controls, { id, topicId, targets }) {
     const context = { instanceId: this.instanceId, actor: this.actor, kind: 'reply', topicId, sourceRef: { kind: 'cover', id } };
     const key = editorKey(context);
     if (!this.drafts.has(key)) this.drafts.set(key, { id, topicId, context, key, controls: new Set(), writing: null, ready: false });
     const entry = this.drafts.get(key);
     for (const other of entry.controls) if (other !== controls && !other.row.isConnected) entry.controls.delete(other);
     entry.controls.add(controls);
-    controls.target = { keeper, quote };
+    controls.targets = targets;
     controls.field.oninput = () => {
-      const target = entry.writing ?? controls.target;
-      if (!this.canWrite(entry) || !controls.row.isConnected || !target.quote || !target.keeper) {
+      const target = this.target(entry, controls);
+      if (!this.canWrite(entry) || !controls.row.isConnected || !target) {
         this.paint(entry);
         return;
       }
@@ -66,6 +69,13 @@ export class CoverAsks {
     };
     controls.ask.onclick = event => submit(event, true);
     controls.composer.onclick = event => submit(event, false);
+    controls.reply.onclick = event => {
+      event.stopPropagation();
+      if (!controls.row.isConnected || !this.available(topicId)) return;
+      if (entry.writing?.body.trim() && entry.writing.quote)
+        return this.submit(entry, controls.reply, false);
+      return this.replyBelow(id, topicId, controls.reply);
+    };
     controls.recovery.onclick = () => this.review({
       opener: controls.recovery, field: controls.field,
       current: () => controls.row.isConnected && this.available(entry.topicId),
@@ -80,7 +90,10 @@ export class CoverAsks {
 
   useJournal(journal) {
     this.journal = journal;
-    for (const entry of this.drafts.values()) this.recover(entry);
+    for (const entry of this.drafts.values()) {
+      this.paint(entry);
+      this.recover(entry);
+    }
   }
 
   canWrite(entry) {
@@ -91,12 +104,27 @@ export class CoverAsks {
     return [...this.drafts.values()].some(entry => entry.saving || entry.saveFailed);
   }
 
+  target(entry, controls) {
+    const candidates = entry.writing ? [entry.writing] : controls.targets;
+    return candidates.find(({ keeper, quote }) => keeper && quote && keeper !== this.actor && this.eligible(keeper, entry.topicId));
+  }
+
+  paintRecipients(topicId) {
+    for (const entry of this.drafts.values()) {
+      if (entry.topicId === topicId) this.paint(entry);
+    }
+  }
+
   paint(entry) {
     const text = entry.writing?.body ?? '', typed = Boolean(text.trim());
     for (const controls of entry.controls) {
-      const { field, mirror, ask, composer, status, target } = controls;
-      const keeper = entry.writing?.keeper ?? target.keeper;
-      const available = entry.ready && this.available(entry.topicId) && Boolean(keeper && (entry.writing?.quote ?? target.quote));
+      const { fieldBox, field, mirror, ask, composer, status, reply } = controls;
+      const keeper = this.target(entry, controls)?.keeper;
+      const hasTarget = Boolean(keeper);
+      const mayReply = this.available(entry.topicId);
+      const available = entry.ready && mayReply && hasTarget;
+      fieldBox.hidden = ask.hidden = !hasTarget;
+      reply.hidden = hasTarget || !mayReply;
       const prompt = keeper ? `Ask ${this.nameOf(keeper)} about this…` : 'Ask about this…';
       if (field.placeholder !== prompt) {
         field.placeholder = prompt;
@@ -106,10 +134,11 @@ export class CoverAsks {
       mirror.textContent = text + '\u200b';
       field.disabled = !available;
       const busy = Boolean(entry.busy || entry.adopting);
+      reply.disabled = busy;
       field.readOnly = busy;
       ask.disabled = !available || busy || !typed;
       composer.disabled = !available || busy;
-      composer.hidden = !typed;
+      composer.hidden = !hasTarget || !typed;
       status.textContent = entry.notice ?? '';
       controls.recoveryBox.hidden = !entry.hasCopies;
       controls.recovery.disabled = !this.available(entry.topicId) || Boolean(entry.loading || busy);
