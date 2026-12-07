@@ -201,6 +201,86 @@
 .agent-card-gear:is(:hover, :focus-visible), .agent-card-all:is(:hover, :focus-visible) { color: var(--ink); }
 .agent-card-all-sheet { max-width: min(460px, 100%); }
 
+.agent-calendar {
+  display: grid;
+  gap: .35rem;
+  min-inline-size: 0;
+  border-top: 1px solid var(--line);
+  margin-top: .55rem;
+  padding-top: .5rem;
+}
+.agent-calendar-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .35rem;
+}
+.agent-calendar-range {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font: .68rem ui-monospace, monospace;
+}
+.agent-calendar-controls {
+  display: flex;
+  align-items: center;
+  gap: .1rem;
+}
+.agent-calendar-button {
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-radius: .3rem;
+  padding: .2rem .3rem;
+}
+.agent-calendar-button:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--soft);
+  outline: 1px solid currentColor;
+  outline-offset: -1px;
+}
+.agent-calendar-button:disabled { opacity: .6; }
+.agent-calendar-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.agent-calendar-day {
+  display: grid;
+  place-items: center;
+  grid-template-rows: 1fr 7px;
+  row-gap: 2px;
+  min-block-size: 1.85rem;
+  font: .7rem ui-monospace, monospace;
+}
+.agent-calendar-day:disabled:not([data-outside]) { opacity: 1; }
+.agent-calendar-day[data-today] { color: var(--focus, #78b8ff); font-weight: 700; }
+.agent-calendar-day[data-dot]:not([data-dot=""])::after {
+  content: '';
+  width: var(--dot-size);
+  height: var(--dot-size);
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: var(--dot-opacity);
+}
+.agent-calendar-day[data-dot="1"] { --dot-size: 4px; --dot-opacity: .52; }
+.agent-calendar-day[data-dot="2"] { --dot-size: 5px; --dot-opacity: .68; }
+.agent-calendar-day[data-dot="4"] { --dot-size: 6px; --dot-opacity: .84; }
+.agent-calendar-day[data-dot="8"] { --dot-size: 7px; --dot-opacity: 1; }
+.agent-calendar-status { min-block-size: 1.1rem; }
+dialog.agent-calendar-dialog {
+  inset: 0;
+  margin: auto;
+  width: min(460px, calc(100% - 32px));
+  max-width: none;
+  border-radius: .9rem;
+}
+.agent-calendar-dialog .team-sheet-header { flex-wrap: nowrap; }
+.agent-calendar-dialog .team-sheet-header h2 { font-size: 1rem; }
+.agent-calendar-dialog .agent-calendar-button { min-inline-size: 36px; min-block-size: 36px; }
+.agent-calendar-summary-count { margin: 0; color: var(--muted); font-size: .8rem; }
+.agent-calendar-outputs { min-inline-size: 0; }
+
 @media (any-pointer: coarse) {
   .agent-card-gear, .agent-card-all { min-width: 44px; min-height: 44px; }
+  .agent-calendar-day, .agent-calendar-controls .agent-calendar-button { min-height: 44px; }
 }

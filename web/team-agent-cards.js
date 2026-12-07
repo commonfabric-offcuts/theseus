@@ -2,6 +2,7 @@ import { ROLE_LABELS, roleChips } from './role-chips.mjs';
 import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintWork } from './topic-state.mjs';
+import { TeamCardCalendar } from './team-agent-calendar.js';
 
 const MINUTE = 60_000;
 const MAX_BATCH = 8;
@@ -52,9 +53,10 @@ function topicLink(doc, { topic_id, title }, className) {
   return link;
 }
 
-function topicRow(doc, item, viewer) {
+function topicRow(doc, item, viewer, openPost = false) {
   const row = element(doc, 'li', 'agent-card-topic');
   const link = topicLink(doc, item, 'agent-card-topic-link');
+  if (openPost && item.post?.id) link.href = routeHref(topicTarget(item.topic_id, item.post.id));
   const words = element(doc, 'span', 'agent-card-topic-title', item.title);
   words.title = item.title;
   link.replaceChildren(words);
@@ -119,6 +121,11 @@ export class TeamCardViews {
     this.cache = new Map();
     this.topicCounts = new Map();
     this.openSetups = new Set();
+    this.calendar = new TeamCardCalendar({
+      host, workspace, read, visible: this.visible,
+      renderTopic: item => topicRow(this.doc, item, this.reader, true),
+      renderOutputs: (container, answer) => this.renderDayOutputs(container, answer),
+    });
     this.observer = new this.win.IntersectionObserver(entries => {
       for (const entry of entries) {
         const actor = entry.target.dataset.teamActor;
@@ -221,7 +228,26 @@ export class TeamCardViews {
     if (!actions.childElementCount) actions.append(element(doc, 'span', 'agent-card-empty', 'Nothing waiting'));
     waiting.append(actions);
     card.append(waiting);
+    if (view) this.calendar.mount(card, row);
     return card;
+  }
+
+  async renderDayOutputs(container, { outputs, releases }) {
+    if (!outputs.length && !releases.length) {
+      container.append(element(this.doc, 'p', 'agent-card-empty', 'None recorded that day'));
+      return;
+    }
+    const { renderAgentOutputTiles, agentReleaseLine } = await import('./team-agent-outputs.js');
+    const notice = element(this.doc, 'p', 'agent-card-empty');
+    notice.setAttribute('role', 'status');
+    if (outputs.length) container.append(renderAgentOutputTiles(this.doc, outputs, {
+      openPdf: this.outputs?.openPdf,
+      onError: message => { notice.textContent = message; notice.hidden = !message; },
+    }));
+    const line = agentReleaseLine(this.doc, releases, 'Releases');
+    if (line) container.append(line);
+    notice.hidden = true;
+    container.append(notice);
   }
 
   paintTopics(view, value) {
@@ -275,6 +301,7 @@ export class TeamCardViews {
     for (const [actor, mount] of this.mounts) {
       if (!grid.contains(mount.card)) this.mounts.delete(actor);
     }
+    this.calendar.retain(grid);
   }
 
   refresh() {
@@ -288,6 +315,7 @@ export class TeamCardViews {
   }
 
   schedule() {
+    void this.calendar.refresh();
     if (this.disposed || this.scheduled || this.reading || this.doc.visibilityState !== 'visible') return;
     this.scheduled = this.win.requestAnimationFrame(() => {
       this.scheduled = null;
@@ -391,6 +419,7 @@ export class TeamCardViews {
     if (this.scheduled) this.win.cancelAnimationFrame(this.scheduled);
     this.doc.removeEventListener('visibilitychange', this.visibility);
     this.dialog?.close();
+    this.calendar.dispose();
     this.style.remove();
   }
 }
