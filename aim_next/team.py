@@ -11,6 +11,7 @@ from .delivery import _now_ms
 from .hosted_seats import ACTIVE_LIMIT
 from .removal import VISIBLE
 from .route_pins import RoutePinError
+from .team_outputs import TeamOutputs
 
 
 MESSAGE_WRITES = ("message.post", "message.send", "topic.create_and_send", "opening.publish", "message.edit",
@@ -176,7 +177,7 @@ VISIBLE_UNANSWERED_WAKE = """
 """
 
 
-class Team:
+class Team(TeamOutputs):
     def _legacy_freeze_piece(self, db, member, result):
         # Old receipts omit the piece ID. Require a unique match to the
         # append-only freeze facts before checking the viewer's access.
