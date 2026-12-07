@@ -65,6 +65,7 @@ const foldedRows = new WeakMap();
 const earlierRows = new WeakMap();
 const foldHeaders = new WeakMap();
 const coverTools = new WeakMap();
+const replyMarkers = new WeakMap();
 
 // Retiring a passive window releases layout references as well as card DOM.
 // Canonical fold/place facts return with their records; this makes no act.
@@ -790,35 +791,26 @@ function makeEchoButton(doc) {
   return button;
 }
 
-function paintReplyEcho(section, entry, previous, { state, messages, nameOf, colorOf, doc }, visible) {
+function paintReplyEcho(section, entry, previous, { state, messages, nameOf, colorOf, doc }, visible, parents) {
   const card = cardIn(entry), item = messages.get(entry.dataset.id), id = item.reply_to;
   const parent = id ? messages.get(id) : null;
-  const show = visible && id && id !== previous?.dataset.id && item.reply_to_author &&
+  const show = visible && (!state.only || state.only(item)) && id && id !== previous?.dataset.id && item.reply_to_author &&
     !item.withheld && !item.removal && !item.withdrawal && !item.reply_to_withheld && !parent?.withheld;
+  const marker = replyMarkers.get(card);
   if (!show) {
+    marker?.remove();
+    replyMarkers.delete(card);
     delete card.dataset.replyEcho;
     return null;
   }
 
-  const echo = line(section, `reply-echo:${item.id}`, () => makeEchoButton(doc));
-  const parts = echoParts.get(echo);
   const name = nameOf(item.reply_to_author);
   const sent = parent?.sent_ms ?? item.reply_to_sent_ms;
   const time = Number.isSafeInteger(sent) ? shownTime(sent) : '';
   const removal = parent?.removal ?? item.reply_to_removal;
-  const withdrawn = Boolean(parent?.withdrawal || item.reply_to_withdrawn || removal);
-  const words = withdrawn ? '' : messagePreview(parent ?? { body: item.reply_to_excerpt, preview: true });
-  parts.parent = parent ?? { author_id: item.reply_to_author, author_kind: item.reply_to_author_kind };
-  parts.author.dataset.words = name;
-  parts.detail.dataset.words = `${time ? ` · ${time}` : ''}${withdrawn ? ' · withdrawn' : ''}`;
-  parts.excerpt.dataset.words = words;
-  paintEchoColor(echo, colorOf);
   const source = `${name === 'You' ? 'your' : `${name}'s`} message${time ? ` from ${time}` : ''}`;
-  echo.setAttribute('aria-label', removal?.kind === 'unsent' ? `Go to the dossier for ${source}` : `Go to ${source}`);
-  const description = [withdrawn ? 'Withdrawn' : words, item.reply_cover_section && `Replying to the cover · ${item.reply_cover_section}`].filter(Boolean).join('. ');
-  if (description) echo.setAttribute('aria-description', description);
-  else echo.removeAttribute('aria-description');
-  echo.onclick = () => {
+  const label = removal?.kind === 'unsent' ? `Go to the dossier for ${source}` : `Go to ${source}`;
+  const land = () => {
     if (removal?.kind !== 'unsent') return state.on?.landReply?.(id);
     // Core has removed the original's card and source. Its dossier is the
     // place still available from this reply.
@@ -827,7 +819,44 @@ function paintReplyEcho(section, entry, previous, { state, messages, nameOf, col
     section.focus({ preventScroll: true });
   };
   card.dataset.replyEcho = '';
+  if (parents.has(id)) {
+    const button = marker ?? element(doc, 'button', 'reply-echo-marker');
+    button.type = 'button';
+    button.dataset.words = time ? `↩ ${shownTime(sent, sent)}` : '↩';
+    button.setAttribute('aria-label', label);
+    button.onclick = event => { event.stopPropagation(); return land(); };
+    replyMarkers.set(card, button);
+    return null;
+  }
+  parents.add(id);
+  marker?.remove();
+  replyMarkers.delete(card);
+
+  const withdrawn = Boolean(parent?.withdrawal || item.reply_to_withdrawn || removal);
+  const words = withdrawn ? '' : messagePreview(parent ?? { body: item.reply_to_excerpt, preview: true });
+  const echo = line(section, `reply-echo:${item.id}`, () => makeEchoButton(doc));
+  const parts = echoParts.get(echo);
+  parts.parent = parent ?? { author_id: item.reply_to_author, author_kind: item.reply_to_author_kind };
+  parts.author.dataset.words = name;
+  parts.detail.dataset.words = `${time ? ` · ${time}` : ''}${withdrawn ? ' · withdrawn' : ''}`;
+  parts.excerpt.dataset.words = words;
+  paintEchoColor(echo, colorOf);
+  echo.setAttribute('aria-label', label);
+  const description = [withdrawn ? 'Withdrawn' : words, item.reply_cover_section && `Replying to the cover · ${item.reply_cover_section}`].filter(Boolean).join('. ');
+  if (description) echo.setAttribute('aria-description', description);
+  else echo.removeAttribute('aria-description');
+  echo.onclick = land;
   return echo;
+}
+
+function placeReplyMarker(entry) {
+  const card = cardIn(entry), marker = replyMarkers.get(card);
+  if (!marker) return;
+  const summary = card.dataset.earlier === 'true' ? earlierRows.get(card)
+    : card.dataset.folded === 'true' ? foldedRows.get(card) : null;
+  const text = entry !== card ? entry : summary?.querySelector('.folded-words') ??
+    card.querySelector(':scope > .message-preview');
+  if (text && text.firstElementChild !== marker) text.prepend(marker);
 }
 
 function latestAnswerForReader(stack, cover, viewer) {
@@ -1658,12 +1687,14 @@ function paintStack(section, stack, byId, context) {
     for (const item of row.items ?? []) { const entry = byId.get(item.id); entry.hidden = !state.only?.(item); desired.push(entry); }
   }
   const headVisible = state.only ? state.only(stack.head) : whole || record === true;
-  const headEcho = paintReplyEcho(section, head, null, context, headVisible && !state.recordRows.has(stack.id));
+  const echoParents = new Set();
+  const headEcho = paintReplyEcho(section, head, null, context, headVisible && !state.recordRows.has(stack.id), echoParents);
+  if (answerPeek) paintReplyEcho(section, answerPeek, null, context, false, echoParents);
   let previous = headVisible ? head : null;
   const withEchoes = [];
   for (const entry of desired) {
     if (entry.dataset.id) {
-      const echo = paintReplyEcho(section, entry, previous, context, !entry.hidden && !state.recordRows.has(entry.dataset.id));
+      const echo = paintReplyEcho(section, entry, previous, context, !entry.hidden && !state.recordRows.has(entry.dataset.id), echoParents);
       if (echo) withEchoes.push(echo);
     }
     if (!entry.hidden) previous = entry.dataset.id && !state.recordRows.has(entry.dataset.id) ? entry : null;
@@ -1830,6 +1861,7 @@ export function repaintStackReading(list, ids, messages) {
       if (!heads || id !== stack.id) unhead(entry);
       paintFolded(entry, item, state.folded.has(id), { nameOf, doc, context: state.contextRows.has(id), record: state.recordRows.has(id) });
       paintEarlier(entry, item, state.earlierRows.has(id), { nameOf, doc });
+      placeReplyMarker(entry);
       paintFoldHeader(entry, doc);
     }
     paintFoldedNames(list, messages, state, [section]);
@@ -2001,7 +2033,10 @@ export function arrangeStacks(list, messages, options = {}) {
   // Every message the reader folded is its one-line row, in a stack or on its own, a stack's first message too.
   for (const [id, entry] of byId) if (messages.get(id)) paintFolded(entry, messages.get(id), state.folded.has(id), { nameOf, doc, context: state.contextRows.has(id), record: state.recordRows.has(id) });
   // An open dossier's earlier messages, once their row is opened, read as rows (item 476).
-  for (const [id, entry] of byId) if (messages.get(id)) paintEarlier(entry, messages.get(id), state.earlierRows.has(id), { nameOf, doc });
+  for (const [id, entry] of byId) if (messages.get(id)) {
+    paintEarlier(entry, messages.get(id), state.earlierRows.has(id), { nameOf, doc });
+    placeReplyMarker(entry);
+  }
   for (const entry of byId.values()) paintFoldHeader(entry, doc);
   // Every admitted entry now has a folder and its cover sheet. Clear any
   // pills left from the former standalone rendering, including apart cards.
