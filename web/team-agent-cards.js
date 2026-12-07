@@ -46,16 +46,16 @@ function initials(name) {
   return words.slice(0, 2).map(word => Array.from(word)[0]).join('').toLocaleUpperCase();
 }
 
-function topicLink(doc, { topic_id, title }, className) {
+function topicLink(doc, { topic_id, title }, className, at = null) {
   const link = element(doc, 'a', className, title);
-  link.href = routeHref(topicTarget(topic_id));
+  link.href = routeHref(topicTarget(topic_id, null, at));
   link.title = title;
   return link;
 }
 
 function topicRow(doc, item, viewer) {
   const row = element(doc, 'li', 'agent-card-topic');
-  const link = topicLink(doc, item, 'agent-card-topic-link');
+  const link = topicLink(doc, item, 'agent-card-topic-link', 'latest');
   const words = element(doc, 'span', 'agent-card-topic-title', item.title);
   words.title = item.title;
   link.replaceChildren(words);
@@ -342,7 +342,7 @@ export class TeamCardViews {
     const list = element(doc, 'ul', 'agent-card-topic-list');
     const status = element(doc, 'p', 'agent-card-empty');
     status.setAttribute('role', 'status');
-    const more = element(doc, 'button', 'quiet', 'More');
+    const more = element(doc, 'button', 'quiet', 'Earlier topics');
     more.type = 'button';
     more.hidden = true;
     content.append(list, status, more);
@@ -358,6 +358,7 @@ export class TeamCardViews {
     dialog.showModal();
     let cursor;
     const load = async () => {
+      const earlier = Boolean(cursor);
       more.disabled = true;
       status.textContent = 'Reading topics…';
       try {
@@ -373,14 +374,27 @@ export class TeamCardViews {
           const cardButton = this.nodes.get(actor)?.all;
           if (cardButton) cardButton.textContent = `All ${result.topic_count} ›`;
         }
-        status.textContent = list.childElementCount ? '' : 'No topics recorded';
-        more.textContent = 'More';
+        status.textContent = '';
+        if (earlier && !result.items.length) {
+          status.textContent = cursor === null ? 'No earlier topics' : 'No earlier topics in this part of history';
+        } else if (cursor === null && !list.childElementCount) {
+          status.textContent = 'No topics recorded';
+        }
+        more.textContent = 'Earlier topics';
         more.hidden = cursor === null;
         if (more.hidden && doc.activeElement === more) close.focus();
-      } catch {
+      } catch (error) {
         if (!dialog.open) return;
-        status.textContent = 'Topics could not be read.';
-        more.textContent = 'Retry';
+        const code = error?.details?.error?.code ?? error?.code;
+        if (code === 'RESYNC_REQUIRED') {
+          cursor = undefined;
+          list.replaceChildren();
+          status.textContent = 'Topic history changed.';
+          more.textContent = 'Start again';
+        } else {
+          status.textContent = 'Topics could not be read.';
+          more.textContent = 'Retry';
+        }
         more.hidden = false;
       } finally {
         more.disabled = false;

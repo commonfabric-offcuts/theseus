@@ -5776,11 +5776,12 @@ async function initialize() {
   const pageAnchor = route.kind === 'topic' && route.page ? { id: route.page, revision: route.revision ?? null } : null;
   // A topic's unread count opens it at its oldest unread message (item 613).
   const atUnread = route.kind === 'topic' && route.at === 'unread';
+  const atLatest = route.kind === 'topic' && route.at === 'latest';
   if (anchored) {
     const linked = checkedView(await api.view('source', { source_ref: { kind: 'message', id: anchored } }, { readClass: 'foreground' }), bootstrap.instance_id);
     topicId = linked.topic_id;
   }
-  if (anchored || pageAnchor || atUnread) {
+  if (anchored || pageAnchor || atUnread || atLatest) {
     route = { kind: 'topic', id: topicId };
     if (!menuArrival && !openingPeopleLink) shell.rename(route, location.hash);
   }
@@ -6484,7 +6485,7 @@ async function initialize() {
   // has had its first answer, read or refused (noteRead), so neither moves a
   // card the page has already counted.
   const initialLanding = async () => {
-    if (!dossierPaging || anchored || pageAnchor || route.act || atUnread || notebookReturning()) return;
+    if (!dossierPaging || anchored || pageAnchor || route.act || atUnread || atLatest || notebookReturning()) return;
     const gesture = readingGesture, landing = landingSerial;
     const current = () => !retired && !topicUnavailable && gesture === readingGesture && landing === landingSerial;
     if (hasSavedPlace && await landAtDossierHeader(place.root, place.offset, null, { current, keepSaved: true })) return;
@@ -6593,6 +6594,13 @@ async function initialize() {
       return landUnreadMessage(views.oldestUnread, { still });
     };
     if (atUnread) run(() => firstReading.then(landOnUnread));
+    if (atLatest && result.summary.latest_message_id) {
+      const gesture = readingGesture;
+      const current = () => still() && gesture === readingGesture;
+      run(() => firstReading.then(() => {
+        if (current()) return landOnMessage(result.summary.latest_message_id, arrivalNavigation, current);
+      }));
+    }
     if (anchored && anchoredLand) {
       run(async () => {
         const arrival = menuArrival && consumeMenuRoute(menuArrival);
