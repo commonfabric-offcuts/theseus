@@ -409,6 +409,33 @@ finished turn's end time determines the timestamp. Core withholds turns
 whose hands include whispers, unreadable work or missing provenance.
 Other rows have `now: null`.
 
+`workspace_team_cards` takes `{workspace_id, actor_ids}` and returns the
+requested Team agents in request order. The roster and viewer's outcome
+access are checked on every read. Each card has `actor_id`, `working_in`,
+and up to three `topics` from the last 14 days. When an
+open hosted turn is visible under Team's current-thread rule, `working_in`
+names its first topic and the number of additional topics. Otherwise it
+is null. The Team snapshot remains the source for BUSY or IDLE and
+their times. Requesting `card_locations: true` on that snapshot also
+includes `now.where` for a visible open or recently finished turn,
+using the same location shape as `working_in`.
+That same opt-in includes `holds.asks.opening` when exactly one visible
+Ask is waiting and its words can be shown. It uses the bounded excerpt
+from the waiting line and reflects the current revision. Its
+`holds.asks.source_ref` identifies the public Ask.
+
+Each topic has `topic_id`, its title, its reader-scoped `work` field,
+and `post` with the agent's latest public message ID, time, and first
+line in `opening`. It omits quote lines and leading @words. The
+separate `workspace_team_card_topics` view takes
+`{workspace_id, actor_id, cursor?, limit?}` and pages back through
+readable topics using bounded operation windows. Pass back
+`next_cursor` unchanged to hold the first page's publication window.
+A window can return a short or empty page with a continuation.
+`next_cursor: null` marks the end. Access is checked again on each page.
+If Core returns `RESYNC_REQUIRED`, reopen All Topics from the first page.
+A card preview stops after finding its three topics.
+
 `last_recorded_act` is `{recorded_ms, source}` for the newest successful
 write with a readable shared source. Sources identify messages, Notebook
 pages, topics, pipeline pieces or outcomes. Recorded refusals, private
@@ -482,6 +509,34 @@ and the confirmed outcome revision. If a hosted seat ended after the
 directory was read, Core refuses the new membership and the page removes
 its outside card. The regular Team roster and its filter counts change
 only after Core confirms the updated snapshot.
+
+### Agent outputs
+
+`workspace_team_card_outputs` takes `{workspace_id, actor_ids, time_zone}`.
+The IDs name distinct agents on a Team the reader can access, within the
+Team member limit. `time_zone` is an IANA zone name. The response gives
+`{instance_id, today, items}`, with the local date in `today`. Each item has
+`{actor_id, outputs, next_cursor, releases}`. The preview takes up to six
+visible outputs from the past 14 days in newest-first order. The separate
+`releases` list gives releases the agent shipped on the local date.
+
+`workspace_team_card_output_history` takes
+`{workspace_id, actor_id, limit?, cursor?}` and returns
+`{instance_id, actor_id, outputs, next_cursor}`. Omit the cursor to start at
+the newest result. To continue after the preview or a history page, send
+its cursor unchanged. Undated Notebook pages appear after dated outputs.
+Dated posts before the Dec 1 timestamp cutover use their message send
+time in Recent, history, and a selected calendar day.
+
+Each row has `kind`, `title` and `recorded_ms`, which is null for undated
+outputs. The destination fields depend on the row kind.
+
+| Kind | Destination fields |
+| --- | --- |
+| `file` | `topic_id`, a message `source_ref` with `kind` and `id`, and the existing `attachment` descriptor for the file viewer |
+| `payload` | `topic_id`, a message `source_ref`, `payload_kind`, and a nullable `link` |
+| `page` | `owner_scope` with `kind` and `id`, and a memory `source_ref` with `kind`, `id` and `revision` |
+| `release` | `release`, `deployed_ms`, `item_numbers`, and nullable `topic_id` and `message_id` for the release publication |
 
 ## Prompt versions
 
