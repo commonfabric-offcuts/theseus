@@ -147,6 +147,9 @@ try {
           await row.waitFor();
           await field.press('Tab');
           assert.equal(await field.inputValue(), '@Cynthia ');
+          await field.fill('@cY');
+          await row.waitFor();
+          assert.equal(await row.innerText(), '@Cynthia · fixture-other-person');
           const gate = new Promise(resolve => { releaseTeamRead = resolve; });
           await page.route('**/api/view', async route => {
             if (route.request().postDataJSON().name === 'workspace_members') await gate;
@@ -159,11 +162,14 @@ try {
             whole_topic: true, post_args: { divergence_reason: 'A new collision while the picker is open' }, body: 'Joined the team' });
           assert.equal(joined.status, 'committed');
           await teamRequested;
-          await field.fill('@cY');
-          await row.waitFor();
           assert.equal(await list.getByRole('option').count(), 1, 'only the original match is cached');
+          assert.equal(await row.innerText(), '@Cynthia · fixture-other-person', 'the menu was already open');
+          await field.press('Tab');
+          assert.equal(await field.inputValue(), '@cY', 'the stale row refreshes without changing the writing');
+          assert.equal(await row.innerText(), '@fixture-other-person · Cynthia');
+          assert.equal(await row.getAttribute('aria-selected'), 'true');
           await row.click();
-          assert.equal(await field.inputValue(), '@fixture-other-person ', 'uses the ID while the new team is loading');
+          assert.equal(await field.inputValue(), '@fixture-other-person ', 'choosing the refreshed row uses the ID');
           releaseTeamRead();
           await page.locator(`#addressable-names option[value="${newcomer}"]`).waitFor({ state: 'attached' });
         }

@@ -72,9 +72,9 @@ test('composition, context closure and disposal dismiss without stealing other p
 });
 
 test('leading completion retains recipient precedence; a middle mention leaves explicit recipients alone', () => {
-  const f=fixture();f.type('Ask @b');f.picker.pick('beta');
+  const f=fixture();f.type('Ask @b');f.key('Tab');
   assert.deepEqual(addressedTo(f.field.value,f.state.members,['alpha']),['alpha']);
-  f.type('@b');f.picker.pick('beta');assert.deepEqual(addressedTo(f.field.value,f.state.members,['alpha']),['beta']);
+  f.type('@b');f.key('Tab');assert.deepEqual(addressedTo(f.field.value,f.state.members,['alpha']),['beta']);
 });
 
 test('completion inserts a unique human name with its registered casing', () => {
@@ -110,10 +110,35 @@ test('completion keeps IDs for shared names, ID collisions, and names Core canno
     f.type('@cy');
     const row = f.picker.list.children.find(row => row.dataset.actorId === person.id);
     assert.equal(row.textContent, `@${person.id} · ${person.name}`, label);
-    f.picker.pick(person.id);
+    row.onclick();
     assert.equal(f.field.value, `@${person.id} `, label);
     assert.deepEqual(addressedTo(f.field.value, f.state.members, []), [person.id], label);
   }
+});
+
+test('an open choice whose token changed is refreshed before mouse or keyboard completion', () => {
+  const cynthia = { id: 'person-cynthia', name: 'Cynthia', preferName: true };
+  for (const activate of [f => f.picker.list.children[f.picker.active].onclick(), f => f.key('Tab')]) {
+    const f = fixture();
+    f.state.members = [cynthia];
+    f.type('@cy');
+    assert.equal(f.picker.list.children[0].textContent, '@Cynthia · person-cynthia');
+    f.state.members.push({ id: 'actor-shared', name: 'Cynthia' });
+    activate(f);
+    assert.equal(f.field.value, '@cy');
+    assert.equal(f.picker.list.children[f.picker.active].textContent, '@person-cynthia · Cynthia');
+    activate(f);
+    assert.equal(f.field.value, '@person-cynthia ');
+  }
+});
+
+test('keyboard completion follows the painted actor when the roster order changes', () => {
+  const f = fixture();
+  f.state.members = [{ id: 'z-guide', name: 'Cynthia', preferName: true }];
+  f.type('@c');
+  f.state.members.push({ id: 'a-guide', name: 'Cyril' });
+  assert.equal(f.key('Tab').handled, true);
+  assert.equal(f.field.value, '@Cynthia ');
 });
 
 test('999 ID and display-name prefixes match case-insensitively, with no interior matches',()=>{

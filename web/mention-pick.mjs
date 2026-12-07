@@ -63,22 +63,24 @@ export class MentionPick {
     this.list.addEventListener('mousedown', event => event.preventDefault());
     this.field.after(this.list);
   }
-  paint() {
+  paint(selectedId) {
     const members = this.members();
     const choices = mentionChoices(members, this.query.filter);
     if (!choices.length) { this.close(); return; }
     this.ensureList();
-    this.active = Math.max(0, Math.min(this.active, choices.length - 1));
+    const selected = choices.findIndex(person => person.id === selectedId);
+    this.active = selected >= 0 ? selected : Math.max(0, Math.min(this.active, choices.length - 1));
     const rows = choices.map((person, index) => {
       const row = this.doc.createElement('button'); row.type = 'button'; row.tabIndex = -1;
       row.dataset.actorId = person.id;
       row.id = `${this.list.id}-${index}`; row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(index === this.active));
       const token = mentionToken(person, members);
+      row.dataset.token = token;
       const detail = token === person.id ? person.name : person.id;
       row.textContent = `@${token}${detail && detail !== token ? ' · ' + detail : ''}`;
       markSeatEnded(row, person.seat_ended);
-      row.onclick = () => this.pick(person.id); return row;
+      row.onclick = () => this.pick(row); return row;
     });
     this.list.replaceChildren(...rows); this.list.hidden = false;
     this.field.setAttribute('aria-controls', this.list.id); this.field.setAttribute('aria-expanded', 'true');
@@ -96,14 +98,20 @@ export class MentionPick {
       this.field.setAttribute('aria-expanded', 'false');
     }
   }
-  pick(id) {
+  pick(row) {
     const query = this.current();
     if (!query || !this.query || query.start !== this.query.start) { this.close(); return; }
     const members = this.members();
-    const person = mentionChoices(members, query.filter).find(person => person.id === id);
-    if (!person) { this.close(); return; }
+    const { actorId, token } = row.dataset;
+    const person = mentionChoices(members, query.filter).find(person => person.id === actorId);
+    if (!person || mentionToken(person, members) !== token) {
+      this.field.focus({preventScroll:true});
+      this.query = query;
+      this.paint(actorId);
+      return;
+    }
     const tail = this.field.value.slice(query.end);
-    const text = `@${mentionToken(person, members)}${!tail || !/^[\s),:;!?\]}]/.test(tail) ? ' ' : ''}`;
+    const text = `@${token}${!tail || !/^[\s),:;!?\]}]/.test(tail) ? ' ' : ''}`;
     this.close(); this.field.focus({preventScroll:true});
     this.field.setSelectionRange(query.start, query.end); this.insert(text);
     this.close();
@@ -111,11 +119,11 @@ export class MentionPick {
   key(event) {
     if (!this.open || event.defaultPrevented || event.isComposing || this.composing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
     if (!this.current()) { this.close(); return false; }
-    const choices = mentionChoices(this.members(), this.query.filter);
     if (event.key === 'Escape') this.close();
-    else if (['Enter','Tab'].includes(event.key) && choices.length) this.pick(choices[this.active]?.id);
-    else if (['ArrowDown','ArrowUp'].includes(event.key) && choices.length) {
-      this.active = (this.active + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length; this.paint();
+    else if (['Enter','Tab'].includes(event.key)) this.pick(this.list.children[this.active]);
+    else if (['ArrowDown','ArrowUp'].includes(event.key)) {
+      const count = this.list.children.length;
+      this.active = (this.active + (event.key === 'ArrowDown' ? 1 : -1) + count) % count; this.paint();
     } else return false;
     event.preventDefault(); event.stopPropagation(); return true;
   }
