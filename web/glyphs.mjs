@@ -120,7 +120,9 @@ export function glyph(name, doc = globalThis.document, size = 18) {
     node.append(path);
   } else if (Object.hasOwn(BORROWED_DRAWINGS, name)) {
     const [control, selector] = BORROWED_DRAWINGS[name];
-    const drawing = doc.getElementById?.(control)?.querySelector(selector);
+    const source = doc.getElementById?.(control);
+    // Older surfaces supply just the unmarked pencil.
+    const drawing = source?.querySelector(selector) ?? (name === 'pencil' ? source?.querySelector('svg') : null);
     if (!drawing) throw Error(`The page has no #${control} drawing matching ${selector} for the ${name} glyph.`);
     node = drawing.cloneNode(true);
   } else if (Object.hasOwn(TYPED, name)) {

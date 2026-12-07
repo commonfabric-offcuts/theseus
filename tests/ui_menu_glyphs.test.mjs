@@ -128,6 +128,11 @@ test('a borrowed glyph is the drawing of the control the design names, cloned, a
   }
   // The negative: another control's drawing, as the topic settings button's, is not the pencil.
   assert.notEqual(drawingOf(controlDrawing(doc, '#settings-open svg')), drawingOf(controlDrawing(doc, FROM.pencil)));
+  const legacy = miniDocument();
+  legacy.getElementById = id => id === 'new-message' ? {
+    querySelector: selector => selector === 'svg' ? controlDrawing(legacy, FROM.pencil) : null,
+  } : null;
+  assert.equal(drawingOf(glyph('pencil', legacy)), approved('pencil'));
   // A page without the control draws no borrowed glyph: it is refused, not drawn from elsewhere.
   const bare = miniDocument();
   bare.getElementById = () => null;

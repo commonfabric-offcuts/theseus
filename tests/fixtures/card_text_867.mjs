@@ -35,7 +35,7 @@ function documentPort(){
  }
  doc.createElement=tag=>new Node(tag);doc.createElementNS=(_,tag)=>doc.createElement(tag);
  doc.createTextNode=text=>({nodeType:3,textContent:String(text)});doc.body=doc.createElement('body');doc.body.root=true;
- doc.getElementById=id=>doc.body.querySelector('#'+id);const pencil=doc.createElement('button');pencil.id='new-message';const svg=doc.createElement('svg'),path=doc.createElement('path');svg.setAttribute('data-pencil-glyph','');svg.setAttribute('viewBox','0 0 24 24');path.setAttribute('d','M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16z M13.5 6.5l4 4');svg.append(path);pencil.append(svg);doc.body.append(pencil);
+ doc.getElementById=id=>doc.body.querySelector('#'+id);const pencil=doc.createElement('button');pencil.id='new-message';const svg=doc.createElement('svg'),path=doc.createElement('path');svg.setAttribute('viewBox','0 0 24 24');path.setAttribute('d','M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16z M13.5 6.5l4 4');svg.append(path);pencil.append(svg);doc.body.append(pencil);
  return doc;
 }
 function menuPage(raw=card(),doc=documentPort()){
