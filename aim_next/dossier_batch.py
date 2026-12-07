@@ -219,6 +219,58 @@ class DossierBatch:
             result["changes"].append({"message_id": root, "acts": [delta for _, delta, _ in changes]})
         return self._publish_dossier_batch(db, actor, topic_id, plans, version, result)
 
+    def _command_stack_hide(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if set(target) != {"topic_id"} or set(args) != {"root_ids"}:
+            raise Refusal("INVALID_ARGUMENT", "Name one topic and its dossier roots")
+        topic_id = _identifier(target["topic_id"], "topic_id")
+        topic = self._topic(db, actor, topic_id)
+        if topic["kind"] != "topic":
+            raise Refusal("INVALID_ARGUMENT", "Hide quiet belongs to Open dossiers in a topic")
+
+        named = args["root_ids"]
+        limit = LIMITS["dossier_batch_targets"]
+        if not isinstance(named, list) or not 1 <= len(named) <= limit:
+            raise Refusal("INVALID_ARGUMENT", "Choose 1 to %d dossiers in one topic" % limit)
+        named = [_identifier(root, "root_id") for root in named]
+        if len(named) != len(set(named)):
+            raise Refusal("INVALID_ARGUMENT", "Choose each dossier only once")
+
+        from .dossier_feed import _archived
+
+        roots = StackRoots(db, actor)
+        context = {"roots": roots}
+        refused, unchanged, plans = [], [], []
+        for root in named:
+            try:
+                message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
+                if roots.root(root) != root:
+                    raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
+                if (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
+                    raise Refusal("DOSSIER_UNAVAILABLE", "This dossier is in Trash")
+                prior, revision = _snapshot(db, actor, root, "aside")
+                if _archived(db, actor, topic_id, root, prior["through"], context):
+                    unchanged.append(root)
+                    continue
+                latest, _, _ = _dossier_totals(db, actor, root)
+                delta = _delta(message, "stack.aside", prior, revision)
+                delta["previous_order"] = dossier_order.stored_rank(db, actor, topic_id, root)
+                plans.append((root, [(message, delta, {"through": latest, "keep": True})]))
+            except Refusal as error:
+                refused.append(_target_refusal({"message_id": root}, error))
+        if refused:
+            _batch_refusal(refused)
+
+        result = {"topic_id": topic_id, "act": "stack.aside", "hidden": len(plans), "changed": bool(plans),
+                  "unchanged": unchanged, "changes": []}
+        if not plans:
+            return result, []
+        version = None
+        for root, [(message, delta, value)] in plans:
+            version = self._write_batch_act(db, actor, topic, message, delta, value, version)
+            result["changes"].append({"message_id": root, "acts": [delta]})
+        return self._publish_dossier_batch(db, actor, topic_id, plans, version, result)
+
     def _publish_dossier_batch(self, db, actor, topic_id, plans, version, result):
         changed_roots = [root for root, _ in plans]
         self._refresh_dossier_tags(db, changed_roots, actor=actor, version=version, tell=False)
@@ -321,7 +373,7 @@ class DossierBatch:
             raise Refusal("INVALID_ARGUMENT", "Name the topic and the batch operation to undo")
         topic = self._topic(db, actor, target["topic_id"])
         forward_id = _identifier(target["operation_id"], "operation_id")
-        row = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=? AND kind='stack.batch'",
+        row = db.execute("SELECT kind,outcome FROM operations WHERE actor_id=? AND id=? AND kind IN ('stack.batch','stack.hide')",
                          (actor, forward_id)).fetchone()
         receipt = json.loads(row["outcome"]) if row else {}
         forward = receipt.get("result") or {}
@@ -333,6 +385,8 @@ class DossierBatch:
             return result, []
 
         tag_batch = forward["act"] == "stack.tag"
+        # A hide only changes the aside, so undo can leave later order intact.
+        restore_order = row["kind"] != "stack.hide"
         tag_limit = None
         if tag_batch:
             self._tag_reader(db, actor)
@@ -348,9 +402,12 @@ class DossierBatch:
                 message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
                 if roots.root(root) != root:
                     raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
-                if forward["act"] in ("stack.aside", "stack.trash") and _placed_after(db, actor, root, forward["acts_version"]):
+                if (restore_order and forward["act"] in ("stack.aside", "stack.trash")
+                        and _placed_after(db, actor, root, forward["acts_version"])):
                     raise Refusal("REVISION_CONFLICT", "The dossier was placed again after this batch")
-                plans.append((root, self._plan_batch_undo(db, actor, topic, message, change["acts"], roots, tag_limit)))
+                acts = self._plan_batch_undo(db, actor, topic, message, change["acts"], roots, tag_limit,
+                                            restore_order=restore_order)
+                plans.append((root, acts))
             except Refusal as error:
                 refused.append(_target_refusal(change, error))
         if refused:
@@ -366,7 +423,7 @@ class DossierBatch:
             result["changes"].append({"message_id": root, "acts": restored})
         return self._publish_dossier_batch(db, actor, topic["id"], plans, version, result)
 
-    def _plan_batch_undo(self, db, actor, topic, root, changes, roots, tag_limit):
+    def _plan_batch_undo(self, db, actor, topic, root, changes, roots, tag_limit, *, restore_order):
         plan = []
         for change in changes:
             mid = change["message_id"]
@@ -397,7 +454,8 @@ class DossierBatch:
             if retained is not None:
                 _, revision = _snapshot(db, actor, mid, "fold")
                 _revision({"fold_revision": retained["revision"]}, "fold_revision", revision)
-            if kind == "aside" and dossier_order.stored_rank(db, actor, topic["id"], mid) != change["order"]:
+            if (kind == "aside" and restore_order
+                    and dossier_order.stored_rank(db, actor, topic["id"], mid) != change["order"]):
                 raise Refusal("REVISION_CONFLICT", "The dossier order changed after this batch")
             if kind == "trash" and _trash_placement(db, actor, message) != change["previous_placement"]:
                 raise Refusal("REVISION_CONFLICT", "The dossier placement changed while it was in Trash")

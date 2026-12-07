@@ -160,11 +160,24 @@ keyboard Undo from the same topic history. Notebook rows keep their page
 Undo. The set notice's Undo takes that batch's entry from the topic history
 and uses the operation ID from the committed batch.
 
+`stack.hide` (item 582) targets `{"topic_id": "t-…"}` with the usual
+authority pair. Its `root_ids` argument names 1–100 distinct canonical
+dossiers. In one transaction, Core checks that the roots are visible
+and available. For each dossier in the feed it records a reader-owned
+aside with `keep: true` through that dossier's newest visible message.
+Already hidden or archived dossiers keep their existing aside. Hiding
+keeps the stars, unread state and waits. A newer eligible message by
+someone else puts the dossier back in the feed.
+
+The receipt has the `stack.batch` change shape, with `act: "stack.aside"`
+and `hidden` equal to the number taken out of the feed. If none changed,
+the receipt has `hidden: 0` and makes no dossier changes.
+
 `stack.batch_undo` (item 248) takes
 `target: {"topic_id": "t-…", "operation_id": "…"}`, empty args and the
 usual authority pair. The operation ID names the reader's committed
-`stack.batch` receipt for that topic. Core takes the affected roots,
-prior values and revision fences from that receipt.
+`stack.batch` or `stack.hide` receipt for that topic. Core takes the
+affected roots, prior values and revision fences from that receipt.
 
 Undo checks every changed target before restoring any value. A newer act
 on a changed value, a change to a retained fold, or a change in dossier
@@ -175,7 +188,8 @@ acts version. A Trash restore also checks its saved aside revision and
 value. A later reply can change the saved placement while a dossier is
 in Trash and make its Undo stale.
 Returning the order numbers to their former values leaves that newer
-placement in effect.
+placement in effect. Hide does not change the order, so its Undo leaves
+later placement and reply order in effect while restoring the aside.
 Refusals identify the affected roots as for `stack.batch`. A tag restore
 also checks that the prior tag state still fits the dossier and outcome.
 
