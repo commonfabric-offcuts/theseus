@@ -150,7 +150,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         params["workspace"], params["tag"] = tag
     rows = db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
-        " (SELECT a.value FROM message_acts a"
+        " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside"
         " FROM " + source +
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
@@ -168,12 +168,12 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     stars = None if topic["kind"] == "topic" else {}
     gaps, anchor, gap = [], None, None
     for row in rows:
-        aside = json.loads(row["aside"]) if row["aside"] is not None else {}
-        in_feed = not _archived(db, actor, topic["id"], row["id"], aside.get("through"), context)
+        boundary, keep = json.loads(row["aside"]) if row["aside"] is not None else (None, False)
+        in_feed = not _archived(db, actor, topic["id"], row["id"], boundary, context)
         if in_feed:
             open_count += 1
         else:
-            kept = topic["kind"] == "topic" and aside.get("keep") is True
+            kept = topic["kind"] == "topic" and bool(keep)
             if not kept:
                 if tag is not None and topic["kind"] == "topic":
                     kept = db.execute("SELECT " + dossier_starred("SELECT :root"),
