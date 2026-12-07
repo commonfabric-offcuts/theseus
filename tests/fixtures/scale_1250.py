@@ -77,6 +77,7 @@ def construction_batch(path):
 
 
 class Seed:
+    uuid_shift = 0
     actors = ({"id": "owner", "kind": "human"}, {"id": "reader", "kind": "human"},
               {"id": "worker", "kind": "agent"})
 
@@ -93,8 +94,7 @@ class Seed:
         self.count, self.dossiers = count, dossiers
         scope = construction_batch(self.path) if batched else contextlib.nullcontext()
         identities = itertools.count(1)
-        # Pipeline pieces keep only the first 24 hex characters of a UUID.
-        with scope, mock.patch.object(uuid, "uuid4", side_effect=lambda: uuid.UUID(int=next(identities) << 32)):
+        with scope, mock.patch.object(uuid, "uuid4", side_effect=lambda: uuid.UUID(int=next(identities) << self.uuid_shift)):
             self.populate()
         self.save()
 

@@ -150,6 +150,23 @@ class LandingPathCase(PipelineCase):
         self.assertNotIn("landing_offer", self.item(self.number)["piece"])
         self.rejected(self.offer(cleared), "REVISION_CONFLICT")
 
+    def test_ordinary_offer_accepts_formatted_audit_sha(self):
+        self.offer_fixture()
+        head = "b" * 40
+        self.committed(self.record(carry_commit=head))
+        self.committed(self.compare(self.shown()))
+
+        for rejected in ("c" * 40, "`" + "c" * 40 + "`.", "`" + head, head + "`", head + ".."):
+            with self.subTest(rejected=rejected):
+                verdict = self.verdict("ship —", head=rejected)
+                self.assertIsNone(self.view_reading()["offer"])
+                self.rejected(self.offer(verdict), "REVISION_CONFLICT")
+
+        for spelling in (head, "`" + head + "`", head + ".", "`" + head + "`."):
+            with self.subTest(spelling=spelling):
+                verdict = self.verdict("ship —", head=spelling)
+                self.committed(self.offer(verdict))
+
     def pair_offer_fixture(self, carry="b" * 40):
         self.build_topic("landing-pair")
         first = self.add("Switch on scoped tags", section="now", size="small")

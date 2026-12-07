@@ -96,6 +96,27 @@ test('the day snapshot draws both past plots and keeps the saved release quote',
   assert.equal(oldCover.querySelectorAll('.release-chart-stop').length, 80);
 });
 
+test('day forecast separates blocked work and shows saved release grades', () => {
+  const at = deployed + 60000;
+  const item = { number: 9, title: 'Earlier work', first_build_ms: null, review_rounds: null,
+    prediction_miss: { number: 9, promised_ms: at + 2 * 60000, miss_minutes: -2 } };
+  const day = { at_ms: at, items_left: 1, shipped_items: 1, pace_per_hour: 1, time_zone: 'UTC',
+    recent_releases: [[1, at, [9]]], expected_ms: at + 60000, slow_ms: null,
+    blocked_next: [{ numbers: [[486, 491]], needs: [501, 502], title: 'Agent cards' }],
+    up_next: [{ number: 10, title: 'Can start', wait: null, hold: null,
+      first_ms: at + 60000, late_minutes: null }] };
+  const data = { ...snapshot([row(1, { items: [item] })]), version: 6, day_predictions: [],
+    prediction_workspace: 'w1', day_promises: [[at + 60000, [10]]], day };
+  assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
+  const cover = coverSheet(chartDocument(), { stands: fence(data), waiting: [] }, { nameOf: id => id });
+  assert.equal(cover.querySelector('.release-day-heading').text, 'Next · 1 of 7 items');
+  const waiting = cover.querySelector('[aria-label="Waiting on other work"]');
+  assert.equal(waiting.querySelector('.release-day-number').text, '#486–491');
+  assert.equal(waiting.querySelector('.release-day-wait').text, 'waits: 501, 502');
+  assert.equal(waiting.querySelector('.release-day-status'), null);
+  assert.match(cover.querySelector('.release-chart-stop').getAttribute('aria-label'), /#9 promise: 2 min early/);
+});
+
 test('the finish card shows the saved pace, release dots, waits and growing late times', () => {
   const at = Date.UTC(2026, 11, 6, 6, 30);
   const hour = 60 * 60000;
@@ -412,6 +433,39 @@ test('a partial audit history uses the available sample and an outlined unknown 
   assert.equal(bar(unknown).getAttribute('data-value'), '20');
   assert.match(unknown.getAttribute('aria-label'), /Audit: history unavailable · #42/);
   assert.match(lead.querySelector('.release-chart-audit-legend').text, /Outline: audit history unavailable/);
+});
+
+test('the day chart caption handles absent and partial audit history', async t => {
+  const start = Date.UTC(2026, 11, 5, 8);
+  const range = { date: '2026-12-05', time_zone: 'America/Los_Angeles', start_ms: start, end_ms: start + 86_400_000 };
+  const caption = reviewRounds => {
+    const releases = [1, 2].map(number => row(number, {
+      deployed_ms: start + number * 60_000, lead_minutes: 15,
+      items: [{ number, title: 'Field notes', first_build_ms: start, review_rounds: reviewRounds[number - 1] }],
+    }));
+    const chart = { ...snapshot(releases), version: 6, range, day_predictions: [],
+      day: { at_ms: range.end_ms, items_left: 0, shipped_items: 0, pace_per_hour: 0, time_zone: range.time_zone,
+        recent_releases: [], expected_ms: null, slow_ms: null, up_next: [] } };
+    return coverSheet(chartDocument(), { stands: fence(chart), waiting: [] }, { nameOf: id => id })
+      .querySelector('.release-chart-audit-caption').text;
+  };
+  await t.test('today’s releases without audit history explain the empty sample', context => {
+    context.mock.method(Date, 'now', () => range.end_ms - 1);
+    assert.equal(caption([null, null]), "No audit history for today's releases yet");
+  });
+  await t.test('today’s releases with audit history keep their first-pass count', context => {
+    context.mock.method(Date, 'now', () => range.end_ms - 1);
+    assert.equal(caption([1, null]), 'First pass: 1 of 1 release today with audit history');
+  });
+  await t.test('a finished day with no audit history refers to its releases', context => {
+    context.mock.method(Date, 'now', () => range.end_ms);
+    assert.equal(caption([null, null]), 'No audit history for these releases');
+  });
+  await t.test('a finished day’s first-pass counts refer to that day', context => {
+    context.mock.method(Date, 'now', () => range.end_ms);
+    assert.equal(caption([1, null]), 'First pass: 1 of 1 release that day with audit history');
+    assert.equal(caption([1, 2]), 'First pass: 1 of 2 releases that day');
+  });
 });
 
 const forecastItem = (number, title = 'Check the records', size = 'medium') => ({ number, title, size });

@@ -358,7 +358,7 @@ class Conversation:
 
     def _command_topic_read_through(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"topic_id"} or "seq" not in args or set(args) - {"seq", "from_seq"}:
+        if set(target) != {"topic_id"} or "seq" not in args or set(args) - {"seq", "from_seq", "seen_revisions"}:
             raise Refusal("INVALID_ARGUMENT", "Name one topic and the sequence read through")
         through, start = args["seq"], args.get("from_seq", 0)
         if any(type(value) is not int or not 0 <= value <= 9223372036854775807 for value in (through, start)) or start > through:
@@ -375,11 +375,31 @@ class Conversation:
                           "AND g.pending_count>0 AND m.seq>=? AND m.seq<=?",
                           (topic["id"], actor, start, through)).fetchall()
         rows = sorted(rows + self._pending_addressed(db, actor, topic["id"], start, through), key=lambda row: row["seq"])
+        seen = None
+        if "seen_revisions" in args or "from_seq" in args:
+            # Older browser tabs cannot prove that they saw an edit. Their
+            # ranged sightings can still settle messages at the first revision.
+            versions = args["seen_revisions"] if "seen_revisions" in args else {row["message_id"]: 1 for row in rows}
+            if not isinstance(versions, dict) or any(type(value) is not int or not 1 <= value <= 9223372036854775807
+                                                     for value in versions.values()):
+                raise Refusal("INVALID_ARGUMENT", "Give the message ids and positive revisions seen")
+            versions = {_identifier(identity, "message_id"): value for identity, value in versions.items()}
+            # Sightings apply only to the exact words still current in this
+            # transaction. An edit can reopen the delivery at the same seq.
+            seen = dict(db.execute("SELECT m.id,v.value FROM json_each(:versions) v CROSS JOIN messages m ON m.id=v.key "
+                                   "WHERE m.topic_id=:topic AND m.seq BETWEEN :start AND :through AND " + whispers.VISIBLE +
+                                   " AND " + revision() + "=v.value",
+                                   {"versions": _json(versions), "topic": topic["id"], "start": start,
+                                    "through": through, "actor": actor}))
+        if seen is not None:
+            rows = [row for row in rows if row["message_id"] in seen]
         for row in rows:
             self._acknowledge(db, actor, row)
         result = {"topic_id": topic["id"], "seq": through, "acknowledged": len(rows)}
         if "from_seq" in args:
             result["from_seq"] = start
+        if "seen_revisions" in args:
+            result["seen_revisions"] = seen
         return result, []
 
     def _pending_addressed(self, db, actor, topic_id, start, through):
@@ -562,7 +582,9 @@ class Conversation:
         covered += self._link_ask_cover(db, actor, topic, message_id, linked)
         # Positions are part of publication, not a browser observation (item 731).
         from .dossier_order import published
-        positioned = {"id": message_id, "topic_id": topic_id, "seq": sequence, "author_id": actor, "private_to": private}
+        answers = parent["author_id"] if parent else None
+        positioned = {"id": message_id, "topic_id": topic_id, "seq": sequence, "author_id": actor, "private_to": private,
+                      "addressees": snapshot["addressees"], "answers": answers}
         published(db, set(self._message_readers(db, positioned, actor)) | set(audience), positioned)
         db.executemany("INSERT INTO message_addressees VALUES (?,?,?)", [(topic_id, recipient, sequence) for recipient in snapshot["addressees"]])
         # The first post of a release that holds item 475 says where its waiting dots begin (stacks.py).
@@ -591,7 +613,6 @@ class Conversation:
         # named nor the author of the message it answers: their delivery is
         # recorded settled, so it counts nowhere and holds no New line. An
         # agent's deliveries are its work, queued as ever.
-        answers = parent["author_id"] if parent else None
         for recipient, reasons in audience.items():
             between = bool(snapshot["addressees"]) and "addressed" not in reasons and recipient != answers
             settled = recipient in settled_for or record_only and "addressed" not in reasons or between and self._actor(db, recipient)["kind"] == "human"
@@ -634,6 +655,9 @@ class Conversation:
             if intent == "ask":
                 owner_signal.record_ask(db, topic_id, message_id, actor, snapshot["addressees"], sent_ms,
                                         db_path=self.path, instance_id=self.instance_id)
+            elif private is None and snapshot["addressees"] and self._actor_kind(db, writer) == "human":
+                owner_signal.record_mention(db, topic_id, message_id, actor, snapshot["addressees"], sent_ms,
+                                            db_path=self.path, instance_id=self.instance_id)
             self._sync_linked_attention(db, topic, actor)
         version = self._touch_topic(db, topic)
         for question in superseded:

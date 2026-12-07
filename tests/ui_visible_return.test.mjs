@@ -165,6 +165,16 @@ test('784 a rail link showing its actual focus ring keeps native navigation', ()
   const e = f.press(); assert.equal(e.defaultPrevented, false); assert.equal(f.native(), 1); assert.deepEqual(f.calls, []);
 });
 
+test('528 the focused Cover changes disclosure owns Return without a focus ring', () => {
+  const f = fixture(), disclosure = f.make('button', 'stack-cover-changes', f.section);
+  f.menu.light(f.a);
+  f.pointerDown(disclosure);
+  disclosure.focus();
+  assert.equal(f.press().defaultPrevented, false);
+  assert.equal(f.native(), 1);
+  assert.deepEqual(f.calls, []);
+});
+
 test('784 Return cannot turn pointer focus into a ringed control owner; Tab can', () => {
   const f = fixture(); f.pointerDown(f.link); f.link.focus();
   // Native engines may begin matching focus-visible during Enter itself.

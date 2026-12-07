@@ -49,23 +49,57 @@ class ReadWaits:
         return {'lane_refusals': sum(count for count, _ in recent.values()),
                 'longest_wait_ms': max_wait, 'refresh_in_ms': refresh_after_ms(now, expiring)}
 
+    def refusals(self, now):
+        return {second: count for second, (count, _) in _recent(self.buckets, int(now)).items() if count}
+
+
+def _refusals_filename(path):
+    return Path(str(path) + '.read-refusals')
+
+
+def publish_read_refusals(path, buckets):
+    """Publish the server's current minute outside its request handlers."""
+    try:
+        _replace_json(_refusals_filename(path), buckets)
+    except OSError:
+        return False
+    return True
+
+
+def read_refusals(path, clock=time.monotonic):
+    try:
+        value = _read_json(_refusals_filename(path))
+        now = int(clock())
+        buckets = {int(second): count for second, count in value.items()
+                   if _second_key(second) and type(count) is int and count > 0}
+        return sum(_recent(buckets, now).values())
+    except (OSError, ValueError, RecursionError):
+        return 0
+
 
 def _filename(path):
     return Path(str(path) + '.write-holds')
 
 
+def _read_json(filename):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(filename, flags), 'rb') as stream:
+        raw = stream.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        return {}
+    value = json.loads(raw)
+    return value if isinstance(value, dict) and len(value) <= WINDOW_SECONDS else {}
+
+
+def _second_key(second):
+    return len(second) <= 16 and second.isascii() and second.isdecimal()
+
+
 def _read_buckets(filename, now):
     try:
-        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-        with os.fdopen(os.open(filename, flags), 'rb') as stream:
-            raw = stream.read(MAX_BYTES + 1)
-        if len(raw) > MAX_BYTES:
-            return {}
-        value = json.loads(raw)
-        if not isinstance(value, dict) or len(value) > WINDOW_SECONDS:
-            return {}
+        value = _read_json(filename)
         return _recent({int(second): sample for second, sample in value.items()
-                        if len(second) <= 16 and second.isascii() and second.isdecimal()
+                        if _second_key(second)
                         and isinstance(sample, list) and len(sample) == 2
                         and sample[0] in WRITERS and type(sample[1]) is int and sample[1] >= 0}, now)
     except (OSError, ValueError, RecursionError):
@@ -81,6 +115,21 @@ def longest_write(path, clock=time.time):
     return dict(category=category, hold_ms=hold_ms, refresh_in_ms=refresh_after_ms(now, (second,)))
 
 
+def _replace_json(filename, value):
+    with tempfile.NamedTemporaryFile(mode='w', prefix=filename.name + '.',
+                                     dir=filename.parent, delete=False) as output:
+        temporary = output.name
+        try:
+            json.dump(value, output, separators=(',', ':'))
+            output.close()
+            os.replace(temporary, filename)
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+
+
 def record_write(path, category, hold_ms, clock=time.time):
     """Merge one completed hold without waiting on another recorder."""
     filename = _filename(path)
@@ -94,18 +143,7 @@ def record_write(path, category, hold_ms, clock=time.time):
             if now in buckets and buckets[now][1] >= hold_ms:
                 return
             buckets[now] = [category, hold_ms]
-            with tempfile.NamedTemporaryFile(mode='w', prefix=filename.name + '.',
-                                             dir=filename.parent, delete=False) as output:
-                temporary = output.name
-                try:
-                    json.dump(buckets, output, separators=(',', ':'))
-                    output.close()
-                    os.replace(temporary, filename)
-                finally:
-                    try:
-                        os.unlink(temporary)
-                    except FileNotFoundError:
-                        pass
+            _replace_json(filename, buckets)
     except OSError:
         pass
 

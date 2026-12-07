@@ -36,6 +36,7 @@ from .profile import load_profile
 from .route_pins import HOSTED_KIND
 from .builder_wake import SHUTDOWN as RUNNER_SHUTDOWN
 from .runner import CLIENT_PREFIX
+from .wake_adapter import MAX_ROUTE_BYTES
 
 
 CLIENT = "theseus_host"
@@ -431,6 +432,9 @@ def recovery_fingerprint(config):
     values = {name:getattr(config, name) for name in (
         'profile_path', 'cli', 'codex_executable', 'cwd', 'model', 'writable_roots',
         'permission_mode', 'reasoning_effort', 'instructions', 'protected_homes')}
+    servers = getattr(config, 'mcp_servers', None)
+    if servers:
+        values['mcp_servers'] = servers
     values['binding'] = broker_routes.profile_binding(config.profile)
     return hashlib.sha256(json.dumps(values, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
@@ -483,6 +487,9 @@ def thread_settings(config, endpoint=None):
         settings["developerInstructions"] += "\n\nStanding role:\n" + instructions
     if config.model is not None:
         settings["model"] = config.model
+    servers = getattr(config, 'mcp_servers', None)
+    if servers:
+        settings["config"]["mcp_servers"] = servers
     return settings
 
 
@@ -515,6 +522,31 @@ def sandbox_policy(config):
     if getattr(config, "permission_mode", "workspace") != "full":
         raise ValueError('workspace_routes_require_named_permissions')
     return {"type": "dangerFullAccess"}
+
+
+def mcp_status_checks(thread_id, servers):
+    # Codex 0.167 doesn't return MCP settings in thread/start or thread/resume.
+    # Query only the named servers from the thread's own connection.
+    for name, settings in (servers or {}).items():
+        yield {'threadId': thread_id, 'serverName': name, 'detail': 'toolsAndAuthOnly'}, settings
+
+
+def mcp_settings_applied(result, params, settings):
+    if type(result) is not dict or result.get('nextCursor') is not None:
+        return False
+    data = result.get('data')
+    if type(data) is not list or len(data) != 1 or type(data[0]) is not dict:
+        return False
+    server = data[0]
+    if server.get('name') != params['serverName'] or server.get('runtimeStatus') != 'connected':
+        return False
+    origin = server.get('httpOrigin', '')
+    if 'url' not in settings:
+        return origin is None
+    try:
+        return broker_routes.mcp_http_origin(origin) == broker_routes.mcp_http_origin(settings['url'])
+    except ValueError:
+        return False
 
 
 class HostedThread:
@@ -616,9 +648,11 @@ class Host:
         thread = self.threads.get(config.destination["thread_id"])
         if thread is None or thread.actor != claim["recipient_id"]:
             raise HostFault("route_binding_changed")
-        thread.config = replace(config, protected_homes=self.protected_homes)
         work = Dispatch(claim, thread, notice, self.monotonic())
         self.current = work
+        if thread.config.mcp_servers != config.mcp_servers:
+            return self._settle(work, 'unavailable', None, 'mcp_settings_restart_required')
+        thread.config = replace(config, protected_homes=self.protected_homes)
         self.ensure_thread(thread, lambda: self._prepare(work), lambda reason: self._settle(work, "unavailable", None, reason))
 
     def drain_seat(self, config):
@@ -806,6 +840,26 @@ class Host:
         if child is None:
             return self._settle(work, "unavailable", None, "child_exited")
         child.request(method, params, handler)
+
+    def _verify_mcp(self, request, thread_id, servers, ready, failed):
+        checks = iter(mcp_status_checks(thread_id, servers))
+
+        def advance():
+            check = next(checks, None)
+            if check is None:
+                return ready()
+            params, settings = check
+
+            def checked(result, error):
+                if error is GONE:
+                    return failed('child_exited')
+                if error is not None or not mcp_settings_applied(result, params, settings):
+                    return failed('mcp_settings_not_applied')
+                advance()
+
+            request('mcpServerStatus/list', params, checked)
+
+        advance()
 
     def _prepare(self, work):
         thread = work.thread
@@ -1009,6 +1063,7 @@ class Host:
 
     def _recover_thread(self, work, intent):
         thread, config = work.thread, work.thread.config
+        servers = getattr(config, 'mcp_servers', None)
         identity = {'intent_id':intent['id']}
         def record(action, extra=None):
             return self.core('hosted_recovery', thread.actor, config.destination, action,
@@ -1053,9 +1108,25 @@ class Host:
                 if error is not None or result != {}:
                     return unavailable('recovery_persistence_unconfirmed')
                 record('persisted')
-                activate()
+                verify_connectors(activate)
             self._request(work, 'thread/inject_items', {'threadId':intent['new']['thread_id'], 'items':[{
                 'type':'message', 'role':'developer', 'content':[{'type':'input_text', 'text':reason}]}]}, persisted)
+        def verify_connectors(ready):
+            self._verify_mcp(lambda method, params, handler: self._request(work, method, params, handler),
+                             intent['new']['thread_id'], servers, ready, unavailable)
+
+        def resume_candidate(ready):
+            params = dict(thread_settings(config, thread.bridge.path if thread.bridge else None),
+                          threadId=intent['new']['thread_id'], excludeTurns=True)
+            def rechecked(result, error):
+                candidate = result.get('thread') if type(result) is dict else None
+                if (error is not None or type(candidate) is not dict or candidate.get('id') != intent['new']['thread_id']
+                        or not settings_applied(result, config.cwd, config.writable_roots, config.permission_mode,
+                                                config.model, config.reasoning_effort, params.get('permissions'), thread.proxy_verified)):
+                    return unavailable('recovery_settings_unconfirmed')
+                ready()
+            self._request(work, 'thread/resume', params, rechecked)
+
         reason = ('Theseus replaced the prior thread. ' + intent.get('reason', RECOVERY_REASON) + ' '
                   'The actor and instructions are unchanged; the prior thread is retained. Recovery ' + intent['id'] + '.')
         if intent['phase'] == 'committed':
@@ -1063,17 +1134,11 @@ class Host:
         if intent['phase'] == 'cancelled':
             return unavailable('recovery_cancelled')
         if intent['phase'] == 'prepared':
+            if servers:
+                return resume_candidate(lambda: verify_connectors(activate))
             return activate()
         if intent['phase'] == 'created':
-            params = dict(thread_settings(config, thread.bridge.path if thread.bridge else None),
-                          threadId=intent['new']['thread_id'], excludeTurns=True)
-            def rechecked(result, error):
-                if (error is not None or type(result) is not dict or result.get('thread', {}).get('id') != intent['new']['thread_id']
-                        or not settings_applied(result, config.cwd, config.writable_roots,
-                        config.permission_mode, config.model, config.reasoning_effort, params.get('permissions'), thread.proxy_verified)):
-                    return unavailable('recovery_settings_unconfirmed')
-                persist()
-            return self._request(work, 'thread/resume', params, rechecked)
+            return resume_candidate(persist)
         if intent['phase'] != 'ready':
             # A lost creation answer is not permission to create another id.
             return unavailable('recovery_creation_unconfirmed')
@@ -1354,12 +1419,25 @@ class Host:
             # A thread whose sandbox or policy is not what was sent is never used.
             self.log.write("resume_settings_refused", thread=thread.id)
             return self._attach_failed(thread, "settings_not_applied")
-        thread.applied_mode, thread.applied_permissions = config.permission_mode, permissions
-        thread.proxy_verified = verified
-        thread.status = _thread_status(result["thread"].get("status"))
-        thread.active_turn = None
-        child.request("thread/turns/list", dict(LAST_TURN, threadId=thread.id),
-                      lambda value, problem: self._reconciled(child, thread, value, problem))
+        def ready():
+            if thread.config != config or thread.bridge is not bridge:
+                return self._attach_failed(thread, 'route_configuration_changed')
+            thread.applied_mode, thread.applied_permissions = config.permission_mode, permissions
+            thread.proxy_verified = verified
+            thread.status = _thread_status(result["thread"].get("status"))
+            thread.active_turn = None
+            child.request("thread/turns/list", dict(LAST_TURN, threadId=thread.id),
+                          lambda value, problem: self._reconciled(child, thread, value, problem))
+
+        def connectors_failed(reason):
+            if thread.ending and reason == 'mcp_settings_not_applied':
+                return ready()
+            self._attach_failed(thread, reason)
+
+        # End only reconciles native turn state. An unavailable connector must
+        # not stop the operator from retiring a thread that can still resume.
+        servers = None if thread.ending else config.mcp_servers
+        self._verify_mcp(child.request, thread.id, servers, ready, connectors_failed)
 
     def _reconciled(self, child, thread, result, error):
         """Settle the rows a previous run left open from the thread's last turn (design §6.4)."""
@@ -1807,10 +1885,12 @@ class _Sync:
 
 
 def provision(*, runner_profile, runner_id, actor_profile, codex_executable, codex_home, cli, cwd, model, config_path,
-              permission_mode="workspace", reasoning_effort=None, instructions="", owner_id=None):
+              permission_mode="workspace", reasoning_effort=None, instructions="", owner_id=None, mcp_servers=None):
     """Start a thread for one agent, pin it and write its hosted route config; an operator act, never runtime."""
     runner = load_profile(runner_profile)
     broker_routes.hosted_options(permission_mode, reasoning_effort, instructions)
+    if mcp_servers is not None:
+        mcp_servers = broker_routes.hosted_mcp_servers(mcp_servers)
     actor = load_profile(actor_profile)
     if (actor.binding != runner.binding or actor.db_path != runner.db_path or actor.instance_id != runner.instance_id):
         raise broker_routes.BrokerBindingError()
@@ -1837,8 +1917,17 @@ def provision(*, runner_profile, runner_id, actor_profile, codex_executable, cod
     target = Path(config_path)
     if not target.is_absolute() or os.path.lexists(str(target)) or not target.parent.is_dir():
         raise broker_routes.BrokerConfigError("invalid_config_path")
+    value = {"v": 1, "kind": HOSTED_KIND, "actor_id": actor.actor_id, "profile": profile_path, "cli": cli,
+             "codex_executable": executable, "codex_home": home, "thread_id": "0" * 36, "cwd": cwd,
+             "model": model, "writable_roots": list(roots)}
+    if permission_mode != "workspace" or reasoning_effort is not None or instructions or mcp_servers:
+        value.update(v=2, permission_mode=permission_mode, reasoning_effort=reasoning_effort, instructions=instructions)
+    if mcp_servers:
+        value['mcp_servers'] = mcp_servers
+        if len(json.dumps(value, indent=1)) + 1 > MAX_ROUTE_BYTES:
+            raise broker_routes.BrokerConfigError('invalid_mcp_servers')
     store = runner.store()
-    settings = _ProvisionSettings(actor, profile_path, cli, cwd, model, roots)
+    settings = _ProvisionSettings(actor, profile_path, cli, cwd, model, roots, mcp_servers)
     settings.destination = {'codex_home': home}
     settings.permission_mode, settings.reasoning_effort, settings.instructions = permission_mode, reasoning_effort, instructions
     params = dict(thread_settings(settings), ephemeral=False, serviceName="theseus")
@@ -1879,6 +1968,13 @@ def provision(*, runner_profile, runner_id, actor_profile, codex_executable, cod
             if not isinstance(thread_id, str) or not settings_applied(result, cwd, roots, permission_mode, model, reasoning_effort,
                                                                      params.get('permissions'), verified):
                 raise ProvisionError("thread_settings_not_applied", thread_id if isinstance(thread_id, str) else None)
+            for status_params, server in mcp_status_checks(thread_id, mcp_servers):
+                try:
+                    status, problem = sync.call('mcpServerStatus/list', status_params)
+                except ProvisionError as error:
+                    raise ProvisionError('mcp_settings_not_applied', thread_id) from error
+                if problem is not None or not mcp_settings_applied(status, status_params, server):
+                    raise ProvisionError('mcp_settings_not_applied', thread_id)
             # Native Codex keeps an empty thread in memory only. Persist an
             # explicit setup record before pinning its id, without a model
             # turn or fabricated agent answer. A fresh app-server can then
@@ -1893,11 +1989,7 @@ def provision(*, runner_profile, runner_id, actor_profile, codex_executable, cod
                 store.provision_route_pin(guard, actor.actor_id, destination, owner_id=owner_id or runner.actor_id)
             except Exception as failure:
                 raise ProvisionError(getattr(failure, "code", None) or "pin_refused", thread_id) from failure
-            value = {"v": 1, "kind": HOSTED_KIND, "actor_id": actor.actor_id, "profile": profile_path, "cli": cli,
-                     "codex_executable": executable, "codex_home": home, "thread_id": thread_id, "cwd": cwd,
-                     "model": model, "writable_roots": list(roots)}
-            if permission_mode != "workspace" or reasoning_effort is not None or instructions:
-                value.update(v=2, permission_mode=permission_mode, reasoning_effort=reasoning_effort, instructions=instructions)
+            value['thread_id'] = thread_id
             payload = (json.dumps(value, indent=1) + "\n").encode("utf-8")
             try:
                 fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -1915,8 +2007,9 @@ def provision(*, runner_profile, runner_id, actor_profile, codex_executable, cod
 class _ProvisionSettings:
     """The fields thread_settings reads, before any config file exists."""
 
-    def __init__(self, profile, profile_path, cli, cwd, model, roots):
+    def __init__(self, profile, profile_path, cli, cwd, model, roots, mcp_servers):
         self.profile, self.profile_path, self.cli, self.cwd, self.model, self.writable_roots = profile, profile_path, cli, cwd, model, roots
+        self.mcp_servers = mcp_servers
 
 
 def provision_main(argv):
@@ -1929,12 +2022,20 @@ def provision_main(argv):
     parser.add_argument("--permission-mode", choices=("workspace", "full"), default="workspace")
     parser.add_argument("--reasoning-effort", choices=("low", "medium", "high", "xhigh"))
     parser.add_argument("--instructions", default="", help="Standing role instructions preserved on every resume")
+    parser.add_argument("--mcp-servers", metavar="FILE", help="Private JSON file with this route's MCP servers")
     args = parser.parse_args(argv)
     try:
+        mcp_servers = None
+        if args.mcp_servers is not None:
+            try:
+                _, mcp_servers = broker_routes._private(args.mcp_servers)
+            except broker_routes.BrokerConfigError as error:
+                raise ProvisionError('invalid_mcp_servers') from error
         result = provision(runner_profile=args.profile, runner_id=args.runner_id, actor_profile=args.actor_profile,
                            codex_executable=args.codex_executable, codex_home=args.codex_home, cli=args.cli, cwd=args.cwd,
                            model=args.model, config_path=args.config, permission_mode=args.permission_mode,
-                           reasoning_effort=args.reasoning_effort, instructions=args.instructions, owner_id=args.owner)
+                           reasoning_effort=args.reasoning_effort, instructions=args.instructions, owner_id=args.owner,
+                           mcp_servers=mcp_servers)
     except ProvisionError as error:
         result = {"status": "refused", "reason": error.reason}
         if error.thread_id is not None:

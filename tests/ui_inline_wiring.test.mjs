@@ -250,7 +250,12 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     if (name === 'tools') return { instance_id: 'fixture', workspace_id: args.workspace_id, own: [], used: [], offer: [], reader_may_use: false };
     if (name === 'dossier_tag_names') return { instance_id: 'fixture', workspace_id: args.workspace_id, items: [], next_cursor: null };
     return { instance_id: 'fixture', items: [], next_cursor: null };
-  }, command: async envelope => { calls.push({ kind: envelope.kind, envelope }); return { recorded: true }; } };
+  }, command: async envelope => {
+    calls.push({ kind: envelope.kind, envelope });
+    if (envelope.kind === 'topic.read_through') return { recorded: true, status: 'committed',
+      result: { ...envelope.args, topic_id: envelope.target.topic_id, acknowledged: 0 } };
+    return { recorded: true };
+  } };
   const editor = { key: 'inline', dirty: true, submissions: [], draft: { body: 'kept', addressees: [], attachments: [], caret: { start: 0, end: 0 } }, context: { kind: 'reply', topicId: 't1', sourceRef: { kind: 'topic', id: 't1' } } };
   const p = { surface: 'inline', initialized: true, topic, mode: 'reply', editors: { reply: editor } };
   const uploads = { current: () => [], running: new Map(), status: () => 'Ready' };
@@ -706,7 +711,7 @@ test('a More versions page the registry applied is drawn even when its settle fa
   const first=all(f.get('review-content'),'More versions')[0];
   await first.onclick();
   assert.equal(f.get('review-status').textContent,'editor_state read failed');assert.equal(f.get('review-retry').hidden,false);
-  assert.equal(all(f.get('review-content'),'Open in another tab').length,2,'the applied page is drawn');
+  assert.equal(all(f.get('review-content'),'Kept in another tab').length,2,'the applied page is drawn');
   const more=all(f.get('review-content'),'More versions');
   assert.equal(more.length,1,'the spent button is replaced by the next page\'s');assert.notEqual(more[0],first);
   await more[0].onclick();
@@ -752,7 +757,7 @@ test('the first page of a review is drawn when the registry applied it and its s
   await f.showVersions(f.editor,f.get('opener'),f.p);
   const all=(element,text)=>[...(element.textContent===text?[element]:[]),...element.children.flatMap(child=>all(child,text))];
   assert.equal(f.get('review-status').textContent,'editor_state read failed');
-  assert.equal(all(f.get('review-content'),'Open in another tab').length,1,'the applied page is drawn');
+  assert.equal(all(f.get('review-content'),'Kept in another tab').length,1,'the applied page is drawn');
   assert.equal(all(f.get('review-content'),'More versions').length,1,'with its More versions');
   assert.equal(f.get('review-retry').hidden,false);
 });
@@ -1959,7 +1964,7 @@ test('a topic page reports read-through only for what the person sees, and never
   assert.equal(reads().length, 1);
   const [first] = reads();
   assert.deepEqual({ ...first, operation_id: typeof first.operation_id }, { v: 1, instance_id: 'fixture', operation_id: 'string', kind: 'topic.read_through',
-    target: { topic_id: 't1' }, expected: { authority: { authority_id: 'a1', authority_epoch: 'e1' } }, args: { from_seq: 29, seq: 31 } });
+    target: { topic_id: 't1' }, expected: { authority: { authority_id: 'a1', authority_epoch: 'e1' } }, args: { from_seq: 29, seq: 31, seen_revisions: { m29: 1, m30: 1, m31: 1 } } });
   f.paintViews('messages'); await settle();
   assert.equal(reads().length, 1, 'repainting the same messages is not a new read');
 
@@ -2204,7 +2209,7 @@ test('an act on what the New line marks releases every card read on screen befor
     f.api.command = envelope => {
       assert.equal(envelope.kind, 'topic.read_through');
       const answer = defer();
-      sends.push({ range: [envelope.args.from_seq, envelope.args.seq], settles: n => answer.resolve({ recorded: true, status: 'committed', result: { topic_id: 't1', acknowledged: n } }) });
+      sends.push({ range: [envelope.args.from_seq, envelope.args.seq], settles: n => answer.resolve({ recorded: true, status: 'committed', result: { topic_id: 't1', acknowledged: n, seen_revisions: envelope.args.seen_revisions } }) });
       return answer.promise;
     };
     // #20..#26 loaded; #22 is the oldest unread, so the line is under it.
@@ -3482,9 +3487,11 @@ test('the reader\'s agent colors are read with the page, in the foreground, so t
   assert.deepEqual(classes, ['foreground'], 'not in the background lane, which turns a busy start away');
 });
 
-test('the participants’ names open their color pickers, with defaults only for agents', async () => {
+test('the topic participants’ names target their Team cards and retain their pill colors', async () => {
   const opened = [];
   const f = fixture(undefined, { openColorPicker: options => { opened.push(options); return {}; } });
+  pickerApi(f);
+  f.pickers.members.push({ actor_id: 'fable', kind: 'agent', enabled: true });
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
@@ -3494,26 +3501,17 @@ test('the participants’ names open their color pickers, with defaults only for
   const chips = f.get('participants').children[0].children;
   const names = chips.map(chip => chip.children[0]);
   assert.deepEqual(names.map(n => n.textContent), ['dan', 'fable', 'fixture-person']);
-  const agent = names[1];
-  assert.equal(names[0].type, 'button', 'another person can be selected');
-  assert.equal(names[2].type, undefined, 'your own name stays plain');
-  assert.equal(agent.type, 'button');
+  assert.deepEqual(names.map(name => name.type), ['button', 'button', 'button']);
+  assert.deepEqual(names.map(name => name.dataset.topicTeam), [undefined, 'fable', 'fixture-person']);
   // Each person is one pill in their colour: an agent's as the reader sees it,
   // the reader's own black, another person's the plain one.
   assert.deepEqual(chips.map(chip => chip.className), ['person-pill', 'person-pill agent-green', 'person-pill own-pill'], 'in the agent\'s color');
-  assert.equal(agent['aria-haspopup'], 'dialog');
-  await agent.onclick(); await settle();
-  assert.deepEqual([opened.length, opened[0]?.anchor, opened[0]?.agent], [1, agent, 'fable']);
-  f.api.command = async () => ({ status: 'committed', recorded: true, result: { actor_id: 'fable', color: 'olive', color_revision: 1 } });
-  await opened[0].choose('olive');
-  await names[0].onclick(); await settle();
-  assert.deepEqual([opened[1]?.agent, opened[1]?.own, opened[1]?.resetLabel], ['dan', null, 'No color']);
-  const now = f.get('participants').children[0].children[1].children[0];
-  assert.equal(now.parent.className, 'person-pill agent-olive', 'the pill takes the choice at once');
-  // The choice repainted the participants; the picker gives the focus back to
-  // the name it opened from, so that name is still the one on the page.
-  assert.equal(now, agent, 'the name that opened the picker is the one in the participants after the repaint');
-  assert.equal(opened[0].back, agent);
+  assert.equal(names[0]['aria-haspopup'], 'dialog');
+  assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && !name.onclick));
+  assert.deepEqual(opened, []);
+  f.paintViews('topic');
+  const repainted = f.get('participants').children[0].children.map(chip => chip.children[0]);
+  for (const [index, name] of names.entries()) assert.equal(repainted[index], name);
 });
 
 test('a message between others is one quiet line that opens and folds its card; one for the person stays a card', async () => {
@@ -8724,6 +8722,32 @@ test('1044 Check recovery keeps saved text readable after typing or quoting disa
     assert.equal(f.editor.draft.body.endsWith(change), true, 'review preserves current writing');
   }
 });
+test('510 shared saved-copy cards show provenance and local save time without writer IDs', () => {
+  const f = fixture();
+  const today = new Date(2026, 10, 5, 0, 14).getTime();
+  const previous = new Date(2026, 10, 3, 23, 52).getTime();
+  const copy = { writerId: 'raw-writer-uuid', snapshot: { draft: { body: 'Saved writing' } } };
+  const render = (row, options = {}) => f.runObservation(`savedWritingVersion(${JSON.stringify(row)}, ${JSON.stringify(options)})`);
+  const open = render({ writerId: copy.writerId, availability: 'open-in-another-tab', saved_ms: today });
+  const closed = render({ ...copy, availability: 'available', saved_ms: previous }, { destination: 'Ask from the cover' });
+  const prior = render({ ...copy, availability: 'available', saved_ms: previous }, { recovered: true });
+  const legacy = render({ availability: 'unreadable', saved_ms: Number.MAX_SAFE_INTEGER });
+  const damaged = render({ availability: 'unreadable', snapshot: { format: 1 }, saved_ms: previous });
+
+  assert.equal(open.firstElementChild.textContent, 'Kept in another tab');
+  assert.equal(open.querySelector('time').textContent, '12:14 AM');
+  assert.equal(closed.firstElementChild.textContent, 'From a closed tab');
+  assert.equal(closed.querySelector('time').textContent, '11:52 PM Tue Nov 3');
+  assert.equal(closed.querySelector('p').textContent, 'Ask from the cover');
+  assert.equal(prior.firstElementChild.textContent, 'Earlier version · already recovered');
+  assert.equal(prior.querySelector('p').textContent, 'From a closed tab');
+  assert.equal(prior.querySelector('time').dateTime, new Date(previous).toISOString());
+  assert.equal(legacy.firstElementChild.textContent, 'Kept on this device');
+  assert.equal(legacy.querySelector('time'), null);
+  assert.equal(damaged.querySelector('pre').textContent, 'Saved writing is unavailable.');
+  assert.equal(closed.querySelector('pre').textContent, 'Saved writing');
+});
+
 test('931 an empty upload state and ordinary newer typing ask for no version decision', () => {
   const { f, needs } = review931(); assert.equal(needs(), false);
   f.editor.draft.body += ' and more'; f.editor.localVersion++; assert.equal(needs(), false);

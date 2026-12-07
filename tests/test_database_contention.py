@@ -4,9 +4,10 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from aim_next.database_contention import ReadWaits, longest_write, record_write
-from aim_next.server import BusyAnswers, ReadAdmission, RequestError
+from aim_next.database_contention import ReadWaits, longest_write, read_refusals, record_write
+from aim_next.server import AIMHTTPServer, BusyAnswers, ReadAdmission, RequestError
 
 
 class DatabaseContentionCase(unittest.TestCase):
@@ -32,6 +33,28 @@ class DatabaseContentionCase(unittest.TestCase):
         waits.record(2, 1.75, False)
         self.assertEqual(waits.snapshot(60), {'lane_refusals': 0, 'longest_wait_ms': 500, 'refresh_in_ms': 1000})
         self.assertEqual(waits.snapshot(61), {'lane_refusals': 0, 'longest_wait_ms': 250, 'refresh_in_ms': 1000})
+
+    def test_server_publishes_the_health_refusals_for_the_runner(self):
+        now = 200
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'sample.sqlite3'
+            admission = ReadAdmission(clock=lambda: now)
+            server = object.__new__(AIMHTTPServer)
+            server.read_admission = admission
+            server.refusal_db_path = path
+            active = admission.acquire('foreground', now + 10)
+            with self.assertRaises(RequestError):
+                admission.acquire('foreground', now + 10, arrived=190)
+            admission.release(active)
+            self.assertEqual(read_refusals(path, clock=lambda: now), 0)
+            with patch("aim_next.server.time.monotonic", side_effect=lambda: now):
+                server.service_actions()
+                self.assertEqual(read_refusals(path, clock=lambda: now), admission.contention()["lane_refusals"])
+                self.assertEqual(read_refusals(path, clock=lambda: now), 1)
+                now += 60
+                self.assertEqual(read_refusals(path, clock=lambda: now), 0)
+                server.service_actions()
+            self.assertFalse(path.exists(), "the sample does not open or write SQLite")
 
     def test_immediate_grant_does_not_keep_the_poll_alive(self):
         admission = ReadAdmission(clock=lambda: 10)

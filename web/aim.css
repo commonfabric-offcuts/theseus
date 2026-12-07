@@ -685,6 +685,9 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 .message-preview.scroll-in-place{display:block}
 .message-card.show-full{max-height:none;overflow:visible}
 .message-card.show-full>.message-preview{max-height:none;overflow:visible}
+.message-card[data-dossier-end]:is([data-whole="shown"],:not(:has(>.message-preview-cue))){max-height:none!important;overflow:visible;scrollbar-gutter:auto}
+.message-card[data-dossier-end]:is([data-whole="shown"],:not(:has(>.message-preview-cue)))>.message-preview{max-height:none;overflow:visible}
+.message-card[data-dossier-end][data-whole="shown"]>.message-preview-cue{display:none}
 #thumb-source{flex-shrink:0;min-width:2.75rem}
 .reader-reactions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .45rem;margin:0;padding:.3rem .2rem 0;color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
 #thumb-source[aria-pressed=true]{background:var(--soft);font-weight:700}

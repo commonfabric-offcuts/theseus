@@ -12,12 +12,12 @@ import shutil
 import subprocess
 import sys
 import tarfile
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from aim_next import speed_checks
+from aim_next import host_work, speed_checks
 from tools import checks as outcome_checks, release_check
 
 HARNESS = Path(__file__).resolve().parents[1]
@@ -49,6 +49,8 @@ def steps(report):
     if report.get("repetitions") != speed_checks.REPEATS or not report.get("version"):
         raise ValueError("The speed report did not complete its fixed comparison")
     fixture = report["fixture"]
+    if "agent_activity" in fixture or "set_aside_dossiers" in fixture:
+        raise ValueError("The landing speed report used the dedicated agent fixture")
     required = dict(messages=30000, dossiers=7085, notebooks=14800, topics=181, stars=890, notebook_stars=2752)
     if (any(fixture.get(key, 0) < expected for key, expected in required.items())
             or (fixture.get("large_messages"), fixture.get("medium_messages")) != (6235, 1458)):
@@ -84,7 +86,8 @@ def archive(repo, commit, destination, tarball):
     return fingerprint.hexdigest()
 
 
-def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, node=None):
+@host_work.comparison()
+def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, node=None, instance=None):
     """Keep only readings and request traces. No fixture databases survive a release check."""
     chrome = release_check.chrome_path(chrome)
     playwright = release_check.playwright_path(playwright)
@@ -93,21 +96,34 @@ def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, no
         raise ValueError("The speed check needs the release check's Node executable")
     evidence.mkdir(parents=True, exist_ok=True)
     started = release_check.now()
-    with TemporaryDirectory(prefix="release-speed-", dir=evidence) as directory:
-        scratch = Path(directory)
-        live, next_ = scratch / "live", scratch / "candidate"
-        archives = {"live": archive(repo, base, live, scratch / "live.tar"),
-                    "candidate": archive(repo, candidate, next_, scratch / "candidate.tar")}
-        harness = sha256(b"".join(path.read_bytes() for path in HARNESS_FILES)).hexdigest()
-        with (evidence / "browser.log").open("w") as log:
-            run = subprocess.run([node, str(NATIVE), chrome, playwright, str(scratch / "browser"), str(live), str(next_)],
-                                 stdout=log, stderr=subprocess.STDOUT, timeout=600)
-        receipt = scratch / "browser/speed.json"
-        if receipt.is_file():
-            shutil.copyfile(receipt, evidence / "speed.json")
-        if run.returncode:
-            raise ValueError("The speed browser check failed. Read %s." % (evidence / "browser.log"))
-        report = json.loads(receipt.read_text())
+    with host_work.test_environment(instance=instance) as (test_env, lease):
+        scratch = Path(mkdtemp(prefix="release-speed-", dir=test_env["TMPDIR"]))
+        test_env["AIM_SPEED_TEMP_LEASE"] = str(lease[0])
+        cleanup = True
+        try:
+            live, next_ = scratch / "live", scratch / "candidate"
+            archives = {"live": archive(repo, base, live, scratch / "live.tar"),
+                        "candidate": archive(repo, candidate, next_, scratch / "candidate.tar")}
+            harness = sha256(b"".join(path.read_bytes() for path in HARNESS_FILES)).hexdigest()
+            browser_evidence = scratch / "browser"
+            receipt = browser_evidence / "speed.json"
+            try:
+                with (evidence / "browser.log").open("w") as log:
+                    cleanup = False
+                    run = subprocess.run([node, str(NATIVE), chrome, playwright, str(browser_evidence), str(live), str(next_)],
+                                         stdout=log, stderr=subprocess.STDOUT, timeout=600, env=test_env, pass_fds=lease)
+            finally:
+                # A killed Node process can leave a fixture seeding. Clean
+                # only once the native runner confirms its children closed.
+                cleanup = (browser_evidence / "closed").is_file()
+                if receipt.is_file():
+                    shutil.copyfile(receipt, evidence / "speed.json")
+            if run.returncode:
+                raise ValueError("The speed browser check failed. Read %s." % (evidence / "browser.log"))
+            report = json.loads(receipt.read_text())
+        finally:
+            if cleanup:
+                shutil.rmtree(scratch)
     measured = steps(report)
     tools = {"release-speed": harness, "speed-chrome": report["version"],
              "speed-node": subprocess.check_output([node, "--version"], text=True).strip(),
@@ -164,10 +180,10 @@ def _gate_step(summary, gate, replay=None):
     return dict(summary, steps=[dict(step, **decision)])
 
 
-def confirm(repo, base, candidate, evidence, checks):
+def confirm(repo, base, candidate, evidence, checks, *, instance=None):
     """Compare once, and replay the exact pair at most once for timing confirmation."""
     trees = {"live": runtime_trees(repo, base), "candidate": runtime_trees(repo, candidate)}
-    first = measure(repo, base, candidate, evidence)
+    first = measure(repo, base, candidate, evidence, instance=instance)
     baseline, current = _paired_series(first, base, candidate, checks)
     archives = first["archives"]
     matching = trees["live"] == trees["candidate"] and archives["live"] == archives["candidate"]
@@ -175,7 +191,7 @@ def confirm(repo, base, candidate, evidence, checks):
     tripped = [check["source"] for check in checks if check["source"] in speed_checks.TIMINGS
                and speed_checks.timing_trips(check, baseline[check["source"]], current[check["source"]])]
     if tripped and not matching:
-        replay = measure(repo, base, candidate, evidence / "confirmation")
+        replay = measure(repo, base, candidate, evidence / "confirmation", instance=instance)
         _paired_series(replay, base, candidate, checks)
         if replay["tools"] != first["tools"]:
             raise ValueError("The speed confirmation used different tools from the first pair")

@@ -234,6 +234,8 @@ WHY = {
     "protocol_error": "Codex answered in a way Theseus does not understand",
     "resume_failed": "Codex would not open its thread again",
     "settings_not_applied": "Codex opened its thread with settings other than the ones Theseus sent, so it was not used",
+    "mcp_settings_not_applied": "Codex could not confirm the connectors configured for this thread",
+    "mcp_settings_restart_required": "the connector settings changed and the hosted runner needs to restart",
     "broker_unavailable": "the local command link for its sandbox could not be started",
     "route_configuration_changed": "its route changed while Codex was opening its thread, so this wake was not sent",
     "proxy_unverified": "its sandbox network restrictions could not be verified, so its thread was not used",
@@ -1079,10 +1081,9 @@ def report_lines(answer, at):
     if overloaded(machine):
         problems.append("The Mac is overloaded: its load is %s on %d cores, so everything here may be slow." % (machine["load"][0], machine["cpus"]))
     if machine and not machine.get("sample_stale"):
-        if machine.get("disk_free_bytes") is not None and machine["disk_free_bytes"] < machine["disk_floor_bytes"]:
-            free = machine_health.free_gb(machine["disk_free_bytes"])
-            floor = machine_health.floor_gb(machine["disk_floor_bytes"])
-            problems.append(f"The Mac has {free} GB free, under its {floor} GB floor.")
+        disk = machine_health.disk_warning(machine)
+        if disk is not None:
+            problems.append(disk)
         percent = machine.get("battery_percent")
         if percent is not None and percent < machine_health.LOW_BATTERY_PERCENT:
             subject = "The Mac is on battery" if machine.get("power_source") == "battery" else "The Mac battery is"
@@ -1155,6 +1156,8 @@ def report_lines(answer, at):
         rate = machine.get("disk_drop_gb_per_min")
         drop = f", dropping {rate:g} GB/min" if rate else ""
         lines.append(f"Disk: {disk}, {machine_health.floor_gb(floor)} GB floor{drop}.")
+        if machine.get("disk_deferred"):
+            lines.append("  Waiting for the current comparison to finish before sampling disk again.")
         source = {"ac": "Charging" if machine.get("charging") else "Plugged in",
                   "battery": "On battery"}.get(machine.get("power_source"), "Source unavailable")
         percent = machine.get("battery_percent")

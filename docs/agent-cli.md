@@ -631,6 +631,10 @@ are absolute local times.
   another lane. A verified ship can wake a free hosted lane to take the next
   item. The same command moves it to Now and binds the lane. `item` shows any
   prerequisites that kept earlier items in Next.
+- `audit-window OUTCOME [open|closed] [--expected N]` reads the release
+  pipeline's judged window, or records a transition by the owner or
+  coordinator at its current revision. The Audit handoff timer reads that
+  transition. See [Audit handoffs](pipeline.md#audit-handoffs).
 - `post --subject item:92,item:93` names the items a message is about; an ask
   about an item puts it in the asked person's "Waiting on you".
 - `post --asks A --blocks piece:P` (or `release:N`) names the piece or release

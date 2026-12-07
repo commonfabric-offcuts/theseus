@@ -36,6 +36,13 @@ class Seat(unittest.TestCase):
         self.kit = self.root / 'clone' / 'tools' / 'landing'
         shutil.copytree(KIT, self.kit, ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copy(ROOT / 'tools' / 'lane_lock.py', self.kit.parent / 'lane_lock.py')
+        shutil.copy(ROOT / 'tools' / 'with_comparison.py', self.kit.parent / 'with_comparison.py')
+        package = self.kit.parents[1] / 'aim_next'
+        package.mkdir()
+        (package / '__init__.py').touch()
+        host_work = (ROOT / 'aim_next' / 'host_work.py').read_text()
+        test_temp = self.root / 'owned-test-temp'
+        (package / 'host_work.py').write_text(host_work + f'\nTEST_TEMP = Path({str(test_temp)!r})\n')
         self.settings = {key: str(self.root / key) for key in config.KEYS}
         self.settings.update({'guard': 'guard.json', 'seat': 'tester', 'workspace': 'w', 'dossier_tells': 'tony',
                               'cards_note': 'n-1', 'releases_topic': 't-1', 'remote': 'r', 'repo': 'o/r', 'release_branch': 'b'})
@@ -669,12 +676,16 @@ class Carry(Seat):
         self.assertFalse((self.landing / 'compared').exists())
 
         self.env.update(FIXTURE_APPROVED='yes', GIT_AUTHOR_DATE='2026-11-01T13:00:00Z', GIT_COMMITTER_DATE='2026-11-01T13:00:00Z')
+        prepared = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'piece-carry', '--prepare-only')
+        self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
+        self.assertIn('Reusing carry ' + saved['source'], prepared.stdout)
+        self.assertFalse((self.landing / 'compared').exists())
         second = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'piece-carry')
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertIn('Reusing carry ' + saved['source'], second.stdout)
         self.assertEqual(json.loads(path.read_text())['source'], saved['source'])
         self.assertEqual(git(self.root / 'remote.git', 'rev-parse', 'refs/heads/piece-carry'), saved['source'])
-        self.assertEqual((self.landing / 'preflight-reads').read_text().splitlines(), ['no', 'yes'])
+        self.assertEqual((self.landing / 'preflight-reads').read_text().splitlines(), ['no', 'yes', 'yes'])
         self.assertTrue((self.landing / 'compared').exists())
 
 
@@ -801,6 +812,19 @@ class NodeSuite(Seat):
         out = self.check(*self.trees('true'))
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn('every case that passed on live runs on the carry', out.stdout)
+
+    def test_comparison_uses_the_temp_root_for_the_instance_from_landing_config(self):
+        self.assertNotIn('THESEUS_INSTANCE', self.env)
+        carry, live = self.trees('true')
+        key = hashlib.sha256(os.fsencode(os.path.realpath(self.settings['instance']))).hexdigest()[:12]
+        owned = self.root / f'owned-test-temp-{key}'
+        for _ in range(2):
+            out = self.check(carry, live)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertTrue((owned / '.theseus-test-temp-v1').is_file())
+            binding = (self.root / 'out' / 'binding.txt').read_text()
+            self.assertIn(f'TMPDIR={owned}', binding)
+        self.assertFalse((self.root / 'owned-test-temp').exists())
 
     def test_an_edit_to_the_test_file_does_not_excuse_a_skip(self):
         out = self.check(*self.trees('false', self.SUITE + '// the carry edits this file\n'))

@@ -12,6 +12,7 @@ from pathlib import Path
 from random import Random
 import sqlite3
 import sys
+from tempfile import TemporaryDirectory
 import threading
 import time
 from uuid import UUID
@@ -104,13 +105,24 @@ def agent_activity(path, plan):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path)
-    parser.add_argument("fixture", type=Path)
+    parser.add_argument("fixture", type=Path, nargs="?", help="Explicit directory for a fixture another tool will use")
     parser.add_argument("--quick", action="store_true", help="Exercise the fixture without recording a release reading")
     parser.add_argument("--seed-only", action="store_true")
+    parser.add_argument("--routine", action="store_true", help="Seed the routine landing board")
     args = parser.parse_args()
     checkout = args.checkout.resolve(strict=True)
-    root = args.fixture.resolve()
     sys.path[:0] = [str(checkout), str(HARNESS / "tests")]
+    if args.fixture is not None:
+        return run_fixture(checkout, args.fixture.resolve(), args)
+    if args.seed_only:
+        parser.error("--seed-only requires a fixture directory for the caller to use")
+    from aim_next import host_work
+    with host_work.test_environment() as (env, _), \
+            TemporaryDirectory(prefix="release-speed-fixture-", dir=env["TMPDIR"]) as scratch:
+        return run_fixture(checkout, Path(scratch) / "fixture", args)
+
+
+def run_fixture(checkout, root, args):
     from aim_next import Store, store as core
     from aim_next.server import create_server
     from fixtures.scale_1250 import Seed, open_seed
@@ -119,33 +131,21 @@ def main():
     shape = (Shape(messages=318, notebooks=50, topics=12, target_messages=93) if args.quick
              else Shape(messages=29998, target_messages=6233))
     stars, pages = (25, 30) if args.quick else STARS
-    plan = activity_plan(args.quick)
 
     class SpeedHistory(History):
         target_topic = "t-00000000000000000000000000000281"
         target_last = True
-        actors = History.actors + tuple({"id": actor, "kind": "agent", "name": name} for actor, name, *_ in AGENTS)
-        team = ("reader", *(actor for actor, *_ in AGENTS))
 
-        def target_history(self):
-            earlier = self.ledger[:]
-            self.star_roots = [row["id"] for row in earlier if row["reply_to"] is None]
-            self.notebook_additions = 0
-            self.aside_dossiers = self.set_aside_dossiers()
-            self.agent_topics = self.agents(earlier)
-            self.probe_start = len(self.ledger)
-            # Place both probe topics on the first rail page, ordered by opening.
-            return super().target_history()
+        def star_roots(self):
+            return [row["id"] for row in self.ledger if row["reply_to"] is None and row["id"] != self.resident]
 
         def populate(self):
             super().populate()
-            roots = self.star_roots
             self.history(MEDIUM_TOPIC, 81 if args.quick else 1457)
             self.medium = self.post(MEDIUM_TOPIC, "Speed fixture comparison destination")
             self.resident = self.post(self.target_topic, "Speed fixture resident dossier")
             self.link = self.post(self.target_topic, f"[Open the comparison topic](?topic={MEDIUM_TOPIC})")
-            roots.extend(row["id"] for row in self.ledger[self.probe_start:]
-                         if row["reply_to"] is None and row["id"] != self.resident)
+            roots = self.star_roots()
             # Spread the stars over the whole outline, including the busy topic's latest root.
             for n in range(stars - 1):
                 self.command("message.star", {"starred": True},
@@ -155,8 +155,51 @@ def main():
             for n in range(pages):
                 self.command("memory.star", {"starred": True}, {"item_id": "scale-page-%d" % n},
                              {"star_revision": 0}, actor="reader")
-            hosted_history(self, self.agent_topics, plan)
-            self.dossiers = sum(r["reply_to"] is None for r in self.ledger)
+            self.dossiers = sum(row["reply_to"] is None for row in self.ledger)
+
+        def summary(self):
+            return {"resident": self.resident, "link": self.link, "medium": self.medium,
+                    "medium_topic": MEDIUM_TOPIC, "target_topic": self.target_topic,
+                    "dossiers": self.dossiers, "messages": len(self.ledger), "notebooks": shape.notebooks,
+                    "topics": len({row["topic_id"] for row in self.ledger}), "stars": stars,
+                    "notebook_stars": pages,
+                    "large_messages": sum(row["topic_id"] == self.target_topic for row in self.ledger),
+                    "medium_messages": sum(row["topic_id"] == MEDIUM_TOPIC for row in self.ledger)}
+
+        def save(self):
+            Seed.save(self, speed=self.summary(), quick=args.quick)
+
+    class AgentSpeedHistory(SpeedHistory):
+        # Pipeline pieces keep only the first 24 hex characters of a UUID.
+        uuid_shift = 32
+        actors = History.actors + tuple({"id": actor, "kind": "agent", "name": name} for actor, name, *_ in AGENTS)
+        team = ("reader", *(actor for actor, *_ in AGENTS))
+        plan = activity_plan(args.quick)
+
+        def target_history(self):
+            earlier = self.ledger[:]
+            self.history_roots = [row["id"] for row in earlier if row["reply_to"] is None]
+            self.notebook_additions = 0
+            self.aside_dossiers = self.set_aside_dossiers()
+            self.agent_topics = self.agents(earlier)
+            self.probe_start = len(self.ledger)
+            # Place both probe topics on the first rail page, ordered by opening.
+            return super().target_history()
+
+        def star_roots(self):
+            return self.history_roots + [row["id"] for row in self.ledger[self.probe_start:]
+                                         if row["reply_to"] is None and row["id"] != self.resident]
+
+        def populate(self):
+            super().populate()
+            hosted_history(self, self.agent_topics, self.plan)
+
+        def summary(self):
+            summary = super().summary()
+            summary["notebooks"] += self.notebook_additions
+            summary["stars"] += sum(row["starred"] for row in self.aside_dossiers["cases"])
+            return {**summary, "agent_activity": agent_activity(self.path, self.plan),
+                    "set_aside_dossiers": self.aside_dossiers}
 
         def set_aside_dossiers(self):
             topic = "scale-dossier-returns"
@@ -213,8 +256,8 @@ def main():
                     recorded, already_posted = db.execute(
                         "SELECT count(*),coalesce(sum(kind='message.post'),0) FROM operations WHERE actor_id=?",
                         (actor,)).fetchone()
-                commands = plan[actor]["commands"] - recorded
-                posts = plan[actor]["posts"] - already_posted
+                commands = self.plan[actor]["commands"] - recorded
+                posts = self.plan[actor]["posts"] - already_posted
                 if not 0 < posts < commands:
                     raise ValueError(f"{actor} has no room for the planned fixture activity")
                 non_posts = commands - posts
@@ -318,25 +361,16 @@ def main():
             if not receipt["recorded"]:
                 raise AssertionError(receipt)
 
-        def save(self):
-            # The extra destination and probes are explicit extensions of the history recipe.
-            Seed.save(self, speed={"resident": self.resident, "link": self.link, "medium": self.medium, "medium_topic": MEDIUM_TOPIC, "target_topic": self.target_topic,
-                                   "dossiers": self.dossiers,
-                                   "messages": len(self.ledger), "notebooks": shape.notebooks + self.notebook_additions,
-                                   "topics": len({row["topic_id"] for row in self.ledger}),
-                                   "stars": stars + sum(row["starred"] for row in self.aside_dossiers["cases"]),
-                                   "notebook_stars": pages,
-                                   "agent_activity": agent_activity(self.path, plan),
-                                   "set_aside_dossiers": self.aside_dossiers,
-                                   "large_messages": sum(row["topic_id"] == self.target_topic for row in self.ledger),
-                                   "medium_messages": sum(row["topic_id"] == MEDIUM_TOPIC for row in self.ledger)},
-                      quick=args.quick)
-
     if not root.exists():
-        SpeedHistory(root, shape)
+        history = SpeedHistory if args.routine else AgentSpeedHistory
+        history(root, shape)
     store, ledger = open_seed(root)
     fixture = ledger["speed"]
-    if fixture.get("agent_activity") != plan or not fixture.get("set_aside_dossiers") or ledger.get("quick") != args.quick or (not args.quick and
+    if args.routine:
+        appropriate_history = "agent_activity" not in fixture and "set_aside_dossiers" not in fixture
+    else:
+        appropriate_history = fixture.get("agent_activity") == AgentSpeedHistory.plan and fixture.get("set_aside_dossiers")
+    if not appropriate_history or ledger.get("quick") != args.quick or (not args.quick and
             (fixture["messages"] < 30000 or fixture["dossiers"] < 7085 or fixture["notebooks"] < 14800)):
         raise ValueError("The speed fixture does not match the requested history")
     if args.seed_only:

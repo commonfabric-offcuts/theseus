@@ -53,7 +53,13 @@ page of `items` with `revision`, `at_ms`, `by`, optional `note` and
 loads revisions strictly before it and `limit` sets the page size up to
 40. Readers can choose to load the earlier revisions via `next_cursor`.
 Only readers of the dossier can read its revisions. The Record shows them
-as ◆ lines in time order alongside the reply rows.
+under a single folded **Cover changes** heading at the top of the Record.
+The folded heading gives the loaded count, time range and writers. A plus
+after the count means earlier changes are available.
+Opening the heading shows the dated changes grouped by writer. The reader’s
+choice stays with the dossier for the visit. The heading uses the revision
+list already fetched by the Record. Earlier pages and individual change
+details still load when the reader requests them.
 
 ### Ordered sections
 
@@ -465,7 +471,8 @@ Unicode code points in the authored field, including its Markdown.
 The Ask field grows with the writing up to six lines. A draft belongs to its
 cover and remains on this device through reload and recovery. When the cover
 has other saved copies, **Check recovery** opens the same review dialog as the
-composer. Ask or ⌘ Return
+composer. Each copy says where it was kept and shows the saved time in the
+reader's local time. A copy from another day also shows the day. Ask or ⌘ Return
 sends the words as a reply, quoting the cover passage and asking its keeper.
 The sent reply appears in the record. After typing, Open in composer moves
 the draft and its quote into the reply composer to attach an image or change
