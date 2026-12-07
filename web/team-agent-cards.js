@@ -45,16 +45,16 @@ function initials(name) {
   return words.slice(0, 2).map(word => Array.from(word)[0]).join('').toLocaleUpperCase();
 }
 
-function topicLink(doc, { topic_id, title }, className) {
+function topicLink(doc, { topic_id, title }, className, at = null) {
   const link = element(doc, 'a', className, title);
-  link.href = routeHref(topicTarget(topic_id));
+  link.href = routeHref(topicTarget(topic_id, null, at));
   link.title = title;
   return link;
 }
 
 function topicRow(doc, item, viewer) {
   const row = element(doc, 'li', 'agent-card-topic');
-  const link = topicLink(doc, item, 'agent-card-topic-link');
+  const link = topicLink(doc, item, 'agent-card-topic-link', 'latest');
   const words = element(doc, 'span', 'agent-card-topic-title', item.title);
   words.title = item.title;
   link.replaceChildren(words);

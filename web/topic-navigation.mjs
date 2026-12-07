@@ -19,8 +19,8 @@ export function afterId(id, previous) {
 const badRoute = () => { throw Error('This destination link is incomplete or ambiguous. Open Outcomes to choose a place.'); };
 // An opening may name the message its topic answers ('from'); a topic, the
 // message to open in the Reader when it opens ('message', docs/links.md), or
-// that it opens at the oldest message still unread for the reader ('at':
-// 'unread', item 613, docs/attention.md); a topic or an outcome, a page of its
+// that it opens at the reader's oldest unread or latest message ('at':
+// 'unread' or 'latest'); a topic or an outcome, a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
 const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person'],team:['member']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
@@ -37,8 +37,7 @@ export function routeKey(route) {
   if ('card' in route && (!validCardId(route.card) || route.write || route.view === 'text')) badRoute();
   // A page is named alone (not with a message), and a revision only with its page.
   if (('page' in route && 'message' in route) || ('revision' in route && !('page' in route)) || ('revision' in route && !REVISION.test(route.revision))) badRoute();
-  // Where a topic opens is one place: its oldest unread message, alone.
-  if ('at' in route && (route.at !== 'unread' || 'message' in route || 'page' in route)) badRoute();
+  if ('at' in route && (!['unread', 'latest'].includes(route.at) || 'message' in route || 'page' in route)) badRoute();
   return JSON.stringify([route.kind,...fields.map(key=>route[key]),...optional.map(key=>[key,route[key]])]);
 }
 export function routeHref(route) {
