@@ -77,17 +77,15 @@ test('a pipeline item\'s ⋯ gives every item the glyph the design names, in Nex
 const shapes = node => node.children.filter(child => typeof child === 'object').flatMap(child => [child, ...shapes(child)]);
 const drawingOf = node => (node.getAttribute('data-text') !== null ? 'text:' + node.getAttribute('data-text')
   : signature(node.getAttribute('viewBox'), shapes(node).map(shape => [shape.tag, Object.entries(shape.attributes)])));
-// A page whose every control draws a drawing of its own: New message the approved pencil and the Reader's archive
-// button the approved tray, as the page draws them (the browser cases read the page's own), and any other control
-// a drawing that names it, so a glyph cloned from any control but the one named draws something else. Each clone
-// is read afresh, as cloneNode makes a new element.
-function controlDrawing(doc, id) {
-  const ns = 'http://www.w3.org/2000/svg', own = { 'new-message': APPROVED.pencil, 'reader-aside': APPROVED.archive }[id];
+// Each source drawing is distinct so the test detects a clone from the wrong drawing or control.
+function controlDrawing(doc, at) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const name = Object.keys(FROM).find(name => FROM[name] === at), own = APPROVED[name];
   const read = () => {
     const svg = doc.createElementNS(ns, 'svg'), path = doc.createElementNS(ns, 'path');
     svg.setAttribute('viewBox', own?.vb ?? '0 0 24 24');
     for (const [name, value] of Object.entries({ d: own?.d ?? 'M2 2h20', fill: 'none', stroke: 'currentColor', 'stroke-width': own?.sw ?? '1.8',
-      'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...(own ? {} : { 'data-control': id }) })) path.setAttribute(name, value);
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...(own ? {} : { 'data-control': at }) })) path.setAttribute(name, value);
     svg.append(path);
     return Object.assign(svg, { cloneNode: read });
   };
@@ -95,7 +93,10 @@ function controlDrawing(doc, id) {
 }
 function drawingPage() {
   const doc = miniDocument();
-  doc.getElementById = id => ({ querySelector: selector => (selector === 'svg' ? controlDrawing(doc, id) : null) });
+  doc.getElementById = id => ({ querySelector(selector) {
+    const at = selector.startsWith(':scope > ') ? selector.replace(':scope', '#' + id) : '#' + id + ' ' + selector;
+    return controlDrawing(doc, at);
+  } });
   return doc;
 }
 
@@ -120,13 +121,13 @@ test('399 the 16px People passkey mark draws the approved key silently', () => {
 test('a borrowed glyph is the drawing of the control the design names, cloned, and no other control\'s', () => {
   const doc = drawingPage();
   for (const [name, at] of Object.entries(FROM)) {
-    const own = controlDrawing(doc, at.slice(1));
+    const own = controlDrawing(doc, at);
     const drawn = glyph(name, doc);
     assert.equal(drawingOf(drawn), drawingOf(own), `the ${name} glyph is ${at}'s drawing`);
     assert.equal(drawn.getAttribute('data-glyph'), name);
   }
   // The negative: another control's drawing, as the topic settings button's, is not the pencil.
-  assert.notEqual(drawingOf(controlDrawing(doc, 'settings-open')), drawingOf(controlDrawing(doc, 'new-message')));
+  assert.notEqual(drawingOf(controlDrawing(doc, '#settings-open svg')), drawingOf(controlDrawing(doc, FROM.pencil)));
   // A page without the control draws no borrowed glyph: it is refused, not drawn from elsewhere.
   const bare = miniDocument();
   bare.getElementById = () => null;

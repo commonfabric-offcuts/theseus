@@ -67,6 +67,11 @@ test('feed and Reader consume the same actions; arrangement, full message, quote
     const common = ['Star for me', 'Rename', 'Archive', 'Fold', 'Move to topic…', 'Copy Link', 'Edit', 'Ask for update', 'Mark unread',
       'Start a topic from this', 'Add to pipeline', 'Start a new dossier'];
     for (const label of common) { assert.ok(labels(feed).includes(label), 'feed: ' + label); assert.ok(labels(reader).includes(label), 'Reader: ' + label); }
+    for (const items of [feed, reader]) {
+      assert.equal(items.find(item => item.label === 'Start a new dossier').glyph, 'new-dossier');
+      assert.equal(items.find(item => item.label === 'Edit').glyph, 'pencil');
+      assert.equal(items.find(item => item.label === 'Rename').glyph, 'pencil');
+    }
     assert.equal(labels(feed).includes('Text display'),false,'1091 Paragraphs moved atomically to the rail foot');
     assert.equal(labels(reader).includes('Text display'),false);
     assert.equal(labels(reader).some(label => /stack|latest|Show all|Show full|Move or join/.test(label)), false);

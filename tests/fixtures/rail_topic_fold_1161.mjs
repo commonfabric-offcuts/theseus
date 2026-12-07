@@ -41,7 +41,8 @@ export function foldFixture({ count = 10, phone = false, view = 'full' } = {}) {
     observe() {} disconnect() { this.stopped = true; }
   }
   const doc = { activeElement: null, createElement: tag => new Row(tag, doc) };
-  const pencil = doc.createElement('button'); pencil.append(doc.createElement('svg'));
+  const pencil = doc.createElement('button'), drawing = doc.createElement('svg');
+  drawing.setAttribute('data-pencil-glyph', ''); pencil.append(drawing);
   doc.getElementById = id => id === 'new-message' ? pencil : null;
   doc.createElementNS = (_ns,tag) => doc.createElement(tag);
   doc.defaultView = { matchMedia: () => ({matches:phone}), MutationObserver: Observer, ResizeObserver: Observer,

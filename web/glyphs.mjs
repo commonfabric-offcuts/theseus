@@ -92,8 +92,12 @@ const DRAWN = {
   kept: { d: 'M5 12.5l4.5 4.5L19 7.5' },
   waits: { d: 'M12 12m-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0 M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5 M12 16.5v.01' },
 };
-// Glyphs another control of the page draws (index.html), by that control's id: its own drawing, cloned.
-const BORROWED = { pencil: 'new-message', archive: 'reader-aside' };
+// Glyphs another control of the page draws (index.html), by its id and the drawing to clone.
+const BORROWED = {
+  pencil: ['new-message', ':scope > [data-pencil-glyph]'],
+  'new-dossier': ['new-message', ':scope > [data-folder-plus-glyph]'],
+  archive: ['reader-aside', 'svg'],
+};
 // Glyphs that are a character, as the Reader's Quote pill shows ❝. The character is drawn by the
 // stylesheet from data-text (aim.css), so the item's words, its textContent, stay its words alone.
 const TYPED = { quote: '❝' };
@@ -114,8 +118,9 @@ export function glyph(name, doc = globalThis.document, size = 18) {
     for (const [key, value] of Object.entries({ d, fill: fill ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': sw, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) path.setAttribute(key, value);
     node.append(path);
   } else if (Object.hasOwn(BORROWED, name)) {
-    const drawing = doc.getElementById?.(BORROWED[name])?.querySelector('svg');
-    if (!drawing) throw Error(`The page has no #${BORROWED[name]} to draw the ${name} glyph from.`);
+    const [control, selector] = BORROWED[name];
+    const drawing = doc.getElementById?.(control)?.querySelector(selector);
+    if (!drawing) throw Error(`The page has no #${control} drawing matching ${selector} for the ${name} glyph.`);
     node = drawing.cloneNode(true);
   } else if (Object.hasOwn(TYPED, name)) {
     node = doc.createElement('span');
