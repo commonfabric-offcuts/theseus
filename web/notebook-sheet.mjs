@@ -464,7 +464,12 @@ export class NotebookSheet {
     page.changes.replaceChildren(changes); page.changes.hidden = false;
   }
   dismissBySwipe() {
-    if (!this.current?.handleEscape(this.doc.activeElement)) this.close();
+    const page = this.current;
+    const target = this.doc.activeElement;
+    const editor = page?.editing;
+    // Swipes bypass the input method, so settle any composition before finishing the card.
+    if (editor?.history?.composing && target === editor.field) target.blur();
+    if (!page?.handleEscape(target)) this.close();
   }
   close() {
     if (!this.showing) return;

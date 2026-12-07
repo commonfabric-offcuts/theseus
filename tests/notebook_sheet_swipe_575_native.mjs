@@ -166,6 +166,42 @@ try {
   assert.deepEqual(await destination(), escaped, 'a second header swipe closes and restores feed focus');
   await open();
 
+  await newCard.tap();
+  const composingWord = 'こんにちは';
+  const readComposition = () => page.evaluate(() => window.cardCompositionEvents);
+  await editor.evaluate(node => {
+    window.cardCompositionEvents = [];
+    for (const type of ['compositionstart', 'compositionend']) {
+      node.addEventListener(type, event => window.cardCompositionEvents.push({ type, data: event.data, trusted: event.isTrusted }));
+    }
+  });
+  const saveComposition = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+    response.request().postDataJSON()?.kind === 'memory.revise');
+  saveComposition.catch(() => {});
+  await cdp.send('Input.imeSetComposition', {
+    text: composingWord, selectionStart: composingWord.length, selectionEnd: composingWord.length,
+  });
+  assert.equal(await editor.inputValue(), composingWord);
+  assert.equal(await editor.evaluate(node => node === document.activeElement), true);
+  assert.deepEqual(await readComposition(), [{ type: 'compositionstart', data: '', trusted: true }]);
+  await swipeFrom(header);
+  await waitForRest();
+  assert.equal(await editor.count(), 0, 'a header swipe finishes a composing card');
+  assert.equal(await sheet.isVisible(), true, 'a header swipe keeps the Notebook open after finishing composition');
+  const compositionEvents = await readComposition();
+  assert.deepEqual(compositionEvents.map(({ type, data }) => ({ type, data })), [
+    { type: 'compositionstart', data: '' },
+    { type: 'compositionend', data: composingWord },
+  ]);
+  const compositionFocus = await sheet.evaluate(node => {
+    const card = node.ownerDocument.activeElement;
+    return card.matches('.deck-card[aria-current=true]') && card.querySelector('.deck-title').textContent;
+  });
+  assert.equal(compositionFocus, composingWord, 'the finished card has focus and the composed word');
+  assert.equal((await (await saveComposition).json()).status, 'committed');
+  const composed = await control({ method: 'agent_view', actor, name: 'memory_current', args: { item_id: item } });
+  assert.ok(composed.body.includes(`## ${composingWord}\n`), 'Core retains the exact composed title');
+
   const firstCard = scroller.locator('.deck-card[data-index="0"]');
   const secondCard = scroller.locator('.deck-card[data-index="1"]');
   const ask = scroller.locator('.deck-ask-field');
@@ -258,6 +294,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#notebook-sheet-dialog .notebook-sheet-page').scrollTop > 20);
   assert.equal(await sheet.isVisible(), true, 'vertical touch scrolls the cards while the sheet stays open');
   observations.push({ device: '390px Chrome for Testing touch', escaped, focusedEditor: { byEscape, bySwipe },
+    composition: { events: compositionEvents, focused: compositionFocus, saved: composingWord },
     asks: askResults, selection: selectionResults, rename: renameResults,
     tableStart, tableAfterRightSwipe,
     verticalScroll: await scroller.evaluate(node => node.scrollTop), draft, closesAndReopens: 2 });
