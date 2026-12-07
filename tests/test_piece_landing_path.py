@@ -167,6 +167,20 @@ class LandingPathCase(PipelineCase):
                 verdict = self.verdict("ship —", head=spelling)
                 self.committed(self.offer(verdict))
 
+    def test_the_original_audit_authorizes_a_distinct_carry_with_its_exact_comparison(self):
+        self.offer_fixture()
+        original = self.verdict("ship")
+        self.committed(self.record(carry_commit="d" * 40, candidate_commit="e" * 40))
+        self.assertIsNone(self.view_reading()["offer"])
+        self.committed(self.compare(self.shown()))
+        sent = self.committed(self.offer(original, carry_commit="d" * 40))
+        saved = self.view_reading()["offer"]
+        self.assertEqual(saved["head"], "d" * 40)
+        self.assertEqual(saved["audit"], {"message_id": original, "revision": 1})
+        self.assertEqual(saved["message_id"], sent["message_id"])
+        self.verdict("hold", head="d" * 40)
+        self.assertEqual(self.view_reading()["offer"]["status"], "held")
+
     def pair_offer_fixture(self, carry="b" * 40):
         self.build_topic("landing-pair")
         first = self.add("Switch on scoped tags", section="now", size="small")
