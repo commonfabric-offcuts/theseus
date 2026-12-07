@@ -456,13 +456,17 @@ export function reveal(entry, { full = false, open = false } = {}) {
   const list = section ? section.parentElement : entry?.parentElement;
   if (!list || !states.has(list)) return entry;
   const state = stackState(list), id = section?.dataset.stack, own = entry.dataset.id;
-  let changed = false;
-  if (section && (entry.hidden || open || full && own === id || levelOf(state, id) === 'head')) {
+  let changed = Boolean(section && (entry.hidden || open || full && own === id) && state.sentRows.delete(id));
+  if (section && levelOf(state, id) === 'head') { state.levels.set(id, 'open'); changed = true; }
+  if (section && entry.hidden) { state.levels.set(id, 'open'); changed = true; }
+  if (section && full && own === id && state.levels.get(id) !== 'open') {
     const level = levelOf(state, id);
-    changed = entry.hidden || level !== 'open' || open && state.levels.get(id) !== 'open';
-    state.sentRows.delete(id);
+    // Keep the explicit open choice without redrawing a dossier that
+    // already shows at that level.
     state.levels.set(id, 'open');
+    changed ||= level !== 'open';
   }
+  if (section && open && state.levels.get(id) !== 'open') { state.levels.set(id, 'open'); changed = true; }
   const stack = state.stacks.find(each => each.id === own || each.replies.some(item => item.id === own));
   if (section && stack && (own !== id || full) && earlierOf(stack, levelOf(state, id), { held: state.held.get(id) ?? null }).some(item => item.id === own)) {
     if (own !== id && !state.earlier.has(id)) { state.earlier.add(id); changed = true; }
@@ -761,11 +765,16 @@ export function paintFolderColors(list) {
 // before (from) to its head now (to): how far it is open, the first of the
 // seven it shows, and whether its earlier-messages row was opened.
 function rehead(state, from, to) {
-  if (state.sentRows.has(from) && state.savedLevels.has(from)) state.savedLevels.set(to, state.savedLevels.get(from));
-  for (const kept of [state.levels, state.held, state.sentRows]) {
+  for (const kept of [state.levels, state.held]) {
     if (kept.has(from)) kept.set(to, kept.get(from)); else kept.delete(to);
     kept.delete(from);
   }
+  const sent = state.sentRows.get(from);
+  if (sent) {
+    state.sentRows.set(to, sent);
+    if (state.savedLevels.has(from)) state.savedLevels.set(to, state.savedLevels.get(from));
+  } else state.sentRows.delete(to);
+  state.sentRows.delete(from);
   for (const visible of [state.earlier, state.newOpen, state.recordOpen, state.coverChangesOpen]) {
     if (visible.delete(from)) visible.add(to); else visible.delete(to);
   }
@@ -1430,7 +1439,9 @@ function paintStack(section, stack, byId, context) {
   // held, so a message arriving joins them below and hides nothing; any other
   // level lets go of it, so the next opening counts again.
   const drawnOpen = !single && level === 'open';
-  if (!drawnOpen && !sent) state.held.delete(stack.id);
+  if (!sent) {
+    if (!drawnOpen) state.held.delete(stack.id);
+  }
   const before = drawnOpen ? earlierOf(stack, level, { held: state.held.get(stack.id) ?? null }) : [], earlierOpen = state.earlier.has(stack.id), headBefore = before.includes(stack.head);
   if (drawnOpen) state.held.set(stack.id, [stack.head, ...stack.replies][before.length].id);
   const held = state.held.get(stack.id) ?? null;
