@@ -1,0 +1,232 @@
+const DAY = 86_400_000;
+const MINUTE = 60_000;
+const DAYS = 14;
+const BATCH = 8;
+const RECORDS_BEGIN = '2026-11-26';
+const shortDate = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric' });
+const longDate = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' });
+const isoDay = (day, offset = 0) => new Date(Date.parse(day) + offset * DAY).toISOString().slice(0, 10);
+
+function todayIn(zone) {
+  const fields = new Intl.DateTimeFormat('en', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(Date.now());
+  const byType = Object.fromEntries(fields.map(({ type, value }) => [type, value]));
+  return `${byType.year}-${byType.month}-${byType.day}`;
+}
+
+export function currentCalendarStart(today) {
+  return isoDay(today, -7 - new Date(today).getUTCDay());
+}
+
+function element(doc, tag, className, text = '') {
+  const node = doc.createElement(tag);
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+function button(doc, label, text, action) {
+  const node = element(doc, 'button', 'agent-calendar-button', text);
+  node.type = 'button';
+  node.setAttribute('aria-label', label);
+  node.addEventListener('click', action);
+  return node;
+}
+
+function dotSize(count) {
+  if (count >= 8) return '8';
+  if (count >= 4) return '4';
+  if (count >= 2) return '2';
+  return count === 1 ? '1' : '';
+}
+
+export class TeamCardCalendar {
+  constructor({ host, workspace, read, visible, renderTopic, renderOutputs }) {
+    this.host = host;
+    this.doc = host.ownerDocument;
+    this.workspace = workspace;
+    this.read = read;
+    this.visible = visible;
+    this.renderTopic = renderTopic;
+    this.renderOutputs = renderOutputs;
+    this.zone = new Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    this.today = todayIn(this.zone);
+    this.recordsBegin = RECORDS_BEGIN;
+    this.cards = new Map();
+  }
+
+  mount(card, row) {
+    const state = this.cards.get(row.actor_id) ?? { start: currentCalendarStart(this.today), ranges: new Map() };
+    const { doc } = this;
+    const section = element(doc, 'section', 'agent-calendar');
+    section.tabIndex = -1;
+    const header = element(doc, 'header', 'agent-calendar-header');
+    const label = element(doc, 'h3', 'agent-card-label', 'Calendar');
+    const range = element(doc, 'span', 'agent-calendar-range');
+    const controls = element(doc, 'div', 'agent-calendar-controls');
+    const back = button(doc, 'Previous two weeks', '‹', () => this.navigate(state, isoDay(state.start, -DAYS)));
+    const today = button(doc, 'Current two weeks', 'Today', () => this.navigate(state, currentCalendarStart(this.today)));
+    const forward = button(doc, 'Next two weeks', '›', () => {
+      const next = isoDay(state.start, DAYS);
+      const current = currentCalendarStart(this.today);
+      this.navigate(state, next < current ? next : current);
+    });
+    controls.append(back, today, forward);
+    header.append(label, range, controls);
+    const grid = element(doc, 'div', 'agent-calendar-days');
+    const status = element(doc, 'p', 'agent-card-empty agent-calendar-status');
+    section.append(header, grid, status);
+    card.append(section);
+    Object.assign(state, { actor: row.actor_id, name: row.name || row.actor_id, card, section, range, back, today, forward, grid,
+      status, buttons: new Map() });
+    this.cards.set(row.actor_id, state);
+    this.paint(state);
+  }
+
+  retain(grid) {
+    for (const [actor, state] of this.cards) if (!grid.contains(state.card)) this.cards.delete(actor);
+  }
+
+  navigate(state, start) {
+    if (state.start === start) return;
+    state.start = start;
+    this.paint(state);
+    void this.refresh();
+  }
+
+  paint(state) {
+    const { doc } = this;
+    state.range.textContent = `${shortDate.format(Date.parse(state.start))}–${shortDate.format(Date.parse(isoDay(state.start, 13)))}`;
+    state.back.disabled = state.start <= this.recordsBegin;
+    state.back.title = state.back.disabled ? `Records begin ${shortDate.format(Date.parse(this.recordsBegin))}` : '';
+    const current = currentCalendarStart(this.today);
+    state.forward.disabled = state.start >= current;
+    state.today.disabled = state.start === current;
+    const renderedStart = state.buttons.keys().next().value;
+    if (renderedStart !== state.start) {
+      state.grid.replaceChildren();
+      state.buttons.clear();
+      for (let offset = 0; offset < DAYS; offset += 1) {
+        const date = isoDay(state.start, offset);
+        const day = button(doc, longDate.format(Date.parse(date)), String(Number(date.slice(-2))),
+          event => void this.openDay(state, date, event.currentTarget));
+        day.classList.add('agent-calendar-day');
+        day.dataset.calendarDate = date;
+        state.buttons.set(date, day);
+        state.grid.append(day);
+      }
+    }
+    const value = state.ranges.get(state.start)?.days;
+    state.grid.setAttribute('aria-busy', String(!value));
+    const counts = new Map(value?.map(row => [row.date, row.post_count]) ?? []);
+    for (const [date, day] of state.buttons) {
+      const count = counts.get(date) ?? 0;
+      const outside = date < this.recordsBegin || date > this.today;
+      day.disabled = outside || !count;
+      day.toggleAttribute('data-today', date === this.today);
+      day.toggleAttribute('data-outside', outside);
+      day.dataset.dot = dotSize(count);
+      day.setAttribute('aria-label', `${longDate.format(Date.parse(date))}${count ? `, ${count} ${count === 1 ? 'post' : 'posts'}` : ''}`);
+    }
+    state.status.textContent = value && ![...counts.values()].some(Boolean)
+      ? 'No posts in these two weeks'
+      : '';
+  }
+
+  async refresh() {
+    if (this.disposed || this.reading || this.doc.visibilityState !== 'visible') return;
+    const now = Date.now();
+    const today = todayIn(this.zone);
+    if (today !== this.today) {
+      const previous = currentCalendarStart(this.today);
+      this.today = today;
+      for (const state of this.cards.values()) {
+        if (state.start === previous && state.start !== currentCalendarStart(today)) {
+          state.start = currentCalendarStart(today);
+        }
+        this.paint(state);
+      }
+    }
+    const due = [...this.visible].map(actor => this.cards.get(actor))
+      .filter(state => state && now - (state.ranges.get(state.start)?.started ?? -Infinity) >= MINUTE);
+    if (!due.length) return;
+    const start = due[0].start;
+    const requested = due.filter(state => state.start === start).slice(0, BATCH);
+    const actor_ids = requested.map(state => state.actor);
+    for (const state of requested) state.ranges.set(start, { ...state.ranges.get(start), started: now });
+    this.reading = true;
+    try {
+      const answer = await this.read('workspace_team_card_calendar', {
+        workspace_id: this.workspace, actor_ids, start_date: start, time_zone: this.zone,
+      });
+      if (this.disposed || answer.start_date !== start) return;
+      this.recordsBegin = answer.records_begin;
+      for (const item of answer.items) {
+        const state = this.cards.get(item.actor_id);
+        if (!state || !actor_ids.includes(item.actor_id) || !state.ranges.has(start)) continue;
+        state.ranges.get(start).days = item.days;
+        if (state.start === start) this.paint(state);
+      }
+    } catch {
+      // The next visibility refresh can retry without disturbing the card.
+    } finally {
+      this.reading = false;
+      // Recheck the local date after a response, which may have crossed midnight.
+      void this.refresh();
+    }
+  }
+
+  async openDay(state, date, opener) {
+    if (this.dialog || this.disposed) return;
+    const { doc } = this;
+    const dialog = element(doc, 'dialog', 'team-sheet agent-calendar-dialog');
+    this.dialog = dialog;
+    const header = element(doc, 'header', 'team-sheet-header');
+    const title = element(doc, 'h2', '', `${state.name} · ${longDate.format(Date.parse(date))}`);
+    title.id = 'team-calendar-dialog-title';
+    dialog.setAttribute('aria-labelledby', title.id);
+    const close = button(doc, 'Close day summary', '✕', () => dialog.close());
+    const content = element(doc, 'div', 'team-sheet-content');
+    const status = element(doc, 'p', 'agent-calendar-summary-count', 'Reading day…');
+    status.setAttribute('role', 'status');
+    header.append(title, close);
+    content.append(status);
+    dialog.append(header, content);
+    this.host.append(dialog);
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      if (this.dialog === dialog) this.dialog = null;
+      const current = this.cards.get(state.actor);
+      const target = current?.buttons.get(date) ?? opener;
+      if (target.isConnected && !target.disabled) target.focus();
+      else if (current?.section.isConnected) current.section.focus();
+    });
+    dialog.showModal();
+    close.focus();
+    try {
+      const answer = await this.read('workspace_team_card_day', {
+        workspace_id: this.workspace, actor_id: state.actor, date, time_zone: this.zone,
+      });
+      if (!dialog.open || this.disposed) return;
+      status.textContent = `${answer.post_count} ${answer.post_count === 1 ? 'post' : 'posts'}`;
+      const topics = element(doc, 'ul', 'agent-card-topic-list');
+      topics.append(...answer.topics.map(item => this.renderTopic(item)));
+      const outputs = element(doc, 'div', 'agent-calendar-outputs');
+      content.append(element(doc, 'h3', 'agent-card-label', 'Topics'), topics,
+        element(doc, 'h3', 'agent-card-label', 'Outputs'), outputs);
+      try {
+        await this.renderOutputs(outputs, answer);
+      } catch {
+        if (dialog.open) outputs.textContent = 'Day outputs could not be read.';
+      }
+    } catch {
+      if (dialog.open) status.textContent = 'The day summary could not be read.';
+    }
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.dialog?.close();
+  }
+}
