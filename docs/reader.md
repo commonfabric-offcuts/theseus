@@ -390,7 +390,8 @@ Choosing a person in the @ picker inserts their registered one-word name
 when it uniquely names them under this rule. The picker uses actor IDs for
 agents, shared names, names that collide with another ID, and names the
 addressing rule cannot read as one word. It uses IDs while team or topic
-membership is still loading or being refreshed.
+membership is still loading or being refreshed. Each choice leads with the
+token it inserts and shows the other form alongside it when it differs.
 
 **The line under the chip** says who it goes to as it is typed on a laptop,
 in the composer's quiet words: "To auditor", "To auditor and build-master", or the

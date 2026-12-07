@@ -170,7 +170,8 @@ try {
         await field.fill('');
         await field.pressSequentially('@cY');
         await row.waitFor();
-        assert.equal(await row.innerText(), `@${person} · Cynthia`);
+        const label = name === person ? `@${person} · Cynthia` : `@Cynthia · ${person}`;
+        assert.equal(await row.innerText(), label);
         assert.equal(await list.getByRole('option').count(), teamChange || teamName === 'cYnThIa' ? 2 : 1);
         await page.screenshot({ path: `${evidence}/${key}-picker.png` });
         if (phone) await row.tap();

@@ -64,7 +64,8 @@ export class MentionPick {
     this.field.after(this.list);
   }
   paint() {
-    const choices = mentionChoices(this.members(), this.query.filter);
+    const members = this.members();
+    const choices = mentionChoices(members, this.query.filter);
     if (!choices.length) { this.close(); return; }
     this.ensureList();
     this.active = Math.max(0, Math.min(this.active, choices.length - 1));
@@ -73,7 +74,9 @@ export class MentionPick {
       row.dataset.actorId = person.id;
       row.id = `${this.list.id}-${index}`; row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(index === this.active));
-      row.textContent = `@${person.id}${person.name && person.name !== person.id ? ' · ' + person.name : ''}`;
+      const token = mentionToken(person, members);
+      const detail = token === person.id ? person.name : person.id;
+      row.textContent = `@${token}${detail && detail !== token ? ' · ' + detail : ''}`;
       markSeatEnded(row, person.seat_ended);
       row.onclick = () => this.pick(person.id); return row;
     });

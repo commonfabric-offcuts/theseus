@@ -82,6 +82,7 @@ test('completion inserts a unique human name with its registered casing', () => 
   const cynthia = { id: 'cynthia-person', name: 'Cynthia', preferName: true };
   f.state.members = [cynthia, cynthia, { id: 'inactive', name: 'Cynthia', enabled: false }];
   f.type('@cY');
+  assert.equal(f.picker.list.children[0].textContent, '@Cynthia · cynthia-person');
   assert.equal(f.key('Tab').handled, true);
   assert.equal(f.field.value, '@Cynthia ');
   assert.deepEqual(addressedTo(f.field.value, [cynthia], []), ['cynthia-person']);
@@ -107,6 +108,8 @@ test('completion keeps IDs for shared names, ID collisions, and names Core canno
     const f = fixture();
     f.state.members = other ? [person, other] : [person];
     f.type('@cy');
+    const row = f.picker.list.children.find(row => row.dataset.actorId === person.id);
+    assert.equal(row.textContent, `@${person.id} · ${person.name}`, label);
     f.picker.pick(person.id);
     assert.equal(f.field.value, `@${person.id} `, label);
     assert.deepEqual(addressedTo(f.field.value, f.state.members, []), [person.id], label);
