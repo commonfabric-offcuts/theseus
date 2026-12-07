@@ -126,12 +126,22 @@
   @starting-style { .agent-card-setup:not([hidden]) { height: 0; padding: 0; } }
 }
 .team-agent-card .agent-card-where {
+  display: flex;
+  gap: .25em;
   min-height: 1.65rem;
   margin-top: .45rem;
   color: var(--muted);
   font-size: .78rem;
 }
-.agent-card-location { color: var(--ink); font-weight: 650; }
+.agent-card-location {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+  font-weight: 650;
+}
+.agent-card-location-count { flex: none; }
+.agent-card-all:disabled { visibility: hidden; }
 .agent-card-topics, .agent-card-waiting {
   padding-top: .55rem;
   border-top: 1px solid var(--line);

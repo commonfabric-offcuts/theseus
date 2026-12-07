@@ -231,17 +231,17 @@ export class TeamCardViews {
     if (view.revision === revision) return;
     view.revision = revision;
     const busy = row.now?.state === 'working' && !seatStates[row.seat_state];
-    const location = busy ? value?.working_in : row.now?.where ?? value?.topics?.[0];
+    const location = row.now?.where ?? (busy ? value?.working_in : value?.topics?.[0]);
     where.replaceChildren();
     if (location) {
       where.append(busy ? 'Working in ' : 'Last worked in ', topicLink(doc, location, 'agent-card-location'));
-      if (location.more > 0) where.append(` +${location.more}`);
+      if (location.more > 0) where.append(element(doc, 'span', 'agent-card-location-count', ` +${location.more}`));
     } else if (Number.isFinite(row.last_recorded_act?.recorded_ms)) {
       where.textContent = `Last wrote ${date.format(row.last_recorded_act.recorded_ms)}`;
     }
     topics.replaceChildren();
     topics.setAttribute('aria-busy', value ? 'false' : 'true');
-    all.hidden = !value;
+    all.disabled = !value;
     if (!value) {
       for (let index = 0; index < 3; index += 1) {
         const skeleton = element(doc, 'li', 'agent-card-topic-placeholder');
