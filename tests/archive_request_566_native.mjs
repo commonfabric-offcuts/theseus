@@ -64,6 +64,16 @@ try {
           await by.waitFor({ state: 'visible' });
           assert.equal(await by.textContent(), 'Archived by ' + agent);
           assert.match(await archived(root).getAttribute('aria-label'), /Archived by /);
+          const fitted = await by.evaluate(label => {
+            const tile = label.closest('.shelf-dossier').getBoundingClientRect();
+            const box = label.getBoundingClientRect();
+            const words = document.createRange();
+            words.selectNodeContents(label);
+            const lines = [...words.getClientRects()].filter(line => line.top < box.bottom - 1);
+            return lines.length > 0 && box.height <= 2 * parseFloat(getComputedStyle(label).lineHeight) + 1 &&
+              lines.every(line => line.left >= tile.left - 1 && line.right <= tile.right + 1);
+          });
+          assert.ok(fitted, label + ': long attribution must stay inside its Grid tile');
         }
         if (mobile) await shelf.scrollIntoViewIfNeeded();
         await page.screenshot({ path: evidence + '/archive-request-' + label + '.png' });

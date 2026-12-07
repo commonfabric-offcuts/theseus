@@ -34,6 +34,8 @@
 .shelf-label{min-width:0;max-width:100%}
 .shelf-attribution{display:block;margin-top:.18rem;color:var(--muted);font-size:.66rem;line-height:1.2;text-align:center;overflow-wrap:anywhere}
 .shelf-attribution[hidden]{display:none}
+.archive-shelf[data-view=grid] .shelf-label{align-self:stretch}
+.archive-shelf[data-view=grid] .shelf-attribution:not([hidden]){display:-webkit-box;white-space:normal;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .shelf-title{display:-webkit-box;white-space:normal;max-width:100%;margin-top:.38rem;overflow:hidden;font-size:.7rem;line-height:1.2;text-align:center;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .shelf-dossier[data-archive-starred=true] .shelf-title::before{content:"★︎ " / "";color:var(--stack-star)}
 .shelf-ghost{box-shadow:0 12px 32px rgb(0 0 0 / .4)}
