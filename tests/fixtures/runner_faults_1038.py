@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """Private extension of the existing scratch HTTP fixture, no product endpoint."""
 
+from contextlib import contextmanager
 import importlib.util
 import os
 from pathlib import Path
@@ -78,17 +79,21 @@ def control(factory, command, viewer, request):
 
 
 http.item_757_control = control
-directory = http.tempfile.TemporaryDirectory
-class OwnedDirectory(directory):
-    def __exit__(self, *args):
-        # Close the guard while the root still exists, after HTTP cleanup.
+scratch_directory = http.owned_scratch_directory
+
+
+@contextmanager
+def owned_directory(**options):
+    with scratch_directory(**options) as directory:
         try:
-            stop()
+            yield directory
         finally:
-            super().__exit__(*args)
+            stop()
+
+
 try:
-    # Override only this fixture module's binding; stdlib tempfile stays untouched.
-    with mock.patch.object(http, 'tempfile', SimpleNamespace(TemporaryDirectory=OwnedDirectory)):
+    # Close the guard while the root still exists, after HTTP cleanup.
+    with mock.patch.object(http, 'owned_scratch_directory', owned_directory):
         http.main()
 finally:
     stop()

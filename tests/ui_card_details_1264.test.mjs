@@ -23,7 +23,7 @@ import { menuDoor } from '../web/outline-menus.mjs';
 import { clock, repaintTimes } from '../web/times.mjs';
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 Element.prototype.click = function() { return this.onclick?.(event(this)); };
-const event = (target, extra={}) => ({ target, preventDefault(){this.prevented=true;}, stopPropagation(){this.stopped=true;}, ...extra });
+const event = (target, extra={}) => ({ target, currentTarget: target, preventDefault(){this.prevented=true;}, stopPropagation(){this.stopped=true;}, ...extra });
 const slice = (start,end) => { const a=app.indexOf(start),b=app.indexOf(end,a+start.length);assert.ok(a>=0&&b>a,'actual app owner exists');return app.slice(a,b); };
 const removal={kind:'retracted',by:'writer',at_ms:1795620000000};
 const item=(id='root',seq=1,extra={})=>({id,seq,topic_id:'isolated-1264',author_id:'writer',author_kind:'agent',body:'Exact opening\nCurrent suffix',reply_to:null,acts:{},yours:{},sent_ms:1795610000000,revision:1,...extra});
@@ -145,7 +145,7 @@ test('1264 removed or retired title controls cannot call their previous keyboard
  const f=titleFixture(t),row=f.row(),fresh=row.querySelector('.stack-new-action'),star=row.querySelector('.stack-star');for(const [id,record]of f.messages)f.messages.set(id,{...record,fresh:false});f.draw();const before=f.calls.length;fresh.onkeydown(event(fresh,{key:'Enter'}));assert.equal(f.calls.length,before);f.list.root=false;f.list.remove();star.onclick(event(star));assert.equal(f.calls.length,before);
 });
 test('1264 singleton rename click and keyboard keep focus/target across repeated paints',t=>{
- const f=fixture(t,[item('root')]),row=f.row(),name=row.querySelector('.stack-name');name.focus();const current={...f.messages.get('root'),revision:2};f.messages.set('root',current);f.draw();assert.equal(f.row().querySelector('.stack-name'),name);assert.equal(f.doc.activeElement,name);row.onclick(event(name));name.onkeydown(event(name,{key:'Enter'}));name.onkeydown(event(name,{key:' '}));assert.equal(f.calls.length,3);assert.ok(f.calls.every(call=>call[0]==='rename'&&call[1].head===current));
+ const f=fixture(t,[item('root')]),row=f.row(),name=row.querySelector('.stack-name');name.focus();const current={...f.messages.get('root'),revision:2};f.messages.set('root',current);f.draw();assert.equal(f.row().querySelector('.stack-name'),name);assert.equal(f.doc.activeElement,name);name.onclick(event(name));assert.deepEqual(f.calls,[]);name.ondblclick(event(name));const pen=row.querySelector('.stack-pen');pen.onclick(event(pen));assert.equal(f.calls.length,2);assert.ok(f.calls.every(call=>call[0]==='rename'&&call[1].head===current));
 });
 for(const path of ['contextmenu','ContextMenu','Shift-F10','touch-hold','scroll-cancel','focus-selection'])test('1264 actual delegated menu '+path+' survives unchanged title repaint',t=>{
  const f=titleFixture(t),row=f.row(),star=row.querySelector('.stack-star'),opened=[],timers=new Map();let serial=0;
@@ -181,7 +181,33 @@ for(const freshHead of [true,false])test('1264 '+(freshHead?'head-New':'reply-Ne
 });
 for(const pointerType of ['mouse','touch'])test('1264 '+pointerType+' title rename/hide/fold routes derive the current head',t=>{
  const f=titleFixture(t),row=f.row(),current={...f.messages.get('root'),revision:2};f.messages.set('root',current);f.draw();
- assert.equal(headClick(f.list,f.entry('root'),event(row.querySelector('.stack-name'),{pointerType})),true);assert.equal(f.calls.at(-1)[0],'rename');assert.equal(f.calls.at(-1)[1].head,current);
+ const name=row.querySelector('.stack-name');assert.equal(headClick(f.list,f.entry('root'),event(name,{pointerType})),true);assert.deepEqual(f.calls,[]);
+ if(pointerType==='touch'){
+  let capture;
+  f.doc.addEventListener=(type,callback,options)=>{
+   assert.equal(type,'pointerdown');assert.equal(options.once,true);capture=callback;
+  };
+  const pointer={pointerType,isPrimary:true,pointerId:1,clientX:10,clientY:20};
+  const down=target=>{
+   const next=capture;capture=null;next?.(event(target,pointer));
+   target.onpointerdown?.(event(target,pointer));
+  };
+  const tap=timeStamp=>{
+   down(name);
+   name.onpointerup(event(name,{...pointer,timeStamp}));
+   name.onclick(event(name,{timeStamp,detail:1}));
+  };
+  tap(100);
+  down(row.querySelector('.stack-star'));
+  tap(220);
+  assert.deepEqual(f.calls,[],'an intervening touch keeps the next title tap single');
+  down(name);
+  name.onpointerup(event(name,{...pointer,timeStamp:260,clientX:60}));
+  tap(320);
+  assert.deepEqual(f.calls,[],'a swipe consumes the previous tap even without a click');
+  tap(420);
+ }else name.ondblclick(event(name,{pointerType}));
+ assert.equal(f.calls.length,1);assert.equal(f.calls.at(-1)[0],'rename');assert.equal(f.calls.at(-1)[1].head,current);
  assert.equal(headClick(f.list,f.entry('root'),event(row.querySelector('.stack-hide'),{pointerType})),true);assert.equal(f.state.levels.get('root'),'folded');assert.equal(f.row().querySelector('.stack-hide'),null);
  headClick(f.list,f.entry('root'),event(f.row(),{pointerType}));assert.equal(f.state.levels.get('root'),'open');
 });
