@@ -216,6 +216,27 @@ class DayCoverCase(PipelineCase):
         self.tick(42)
         self.assertEqual(self.cover()["cover"]["stands"], "Release status: Release 1 is Live.\nA note to keep.")
 
+    def test_day_cover_expires_deferred_disk_reads_while_power_stays_fresh(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.write_cover(nature="Tracking", stands=STANDS)
+        low = dict(disk_free_bytes=49_400_000_000, disk_floor_bytes=50_000_000_000,
+                   disk_deferred=False, power_source="ac", battery_percent=60, charging=True)
+        deferred = dict(low, disk_free_bytes=None, disk_deferred=True)
+        warning = "The Mac has 49.4 GB free, under its 50 GB floor."
+        self.tick(1, machine=low)
+        self.assertIn(warning, self.cover()["cover"]["stands"])
+        for minute in (2, 3, 4):
+            self.tick(minute, machine=deferred)
+            self.assertIn(warning, self.cover()["cover"]["stands"])
+        for minute in (5, 6):
+            self.tick(minute, machine=deferred)
+            self.assertEqual(self.cover()["cover"]["stands"], STANDS)
+        self.tick(7, machine=low)
+        self.assertIn(warning, self.cover()["cover"]["stands"])
+        self.tick(8, machine=dict(low, disk_free_bytes=51_000_000_000))
+        self.assertEqual(self.cover()["cover"]["stands"], STANDS)
+
     def test_registered_chart_and_existing_what_strip_follow_two_releases(self):
         self.open_private_day_cover()
         self.write_cover(nature="Tracking", stands="Keep the day's notes.",

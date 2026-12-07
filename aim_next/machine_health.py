@@ -85,10 +85,20 @@ def floor_gb(byte_count):
     return f"{(byte_count + GB // 10 - 1) // (GB // 10) / 10:g}"
 
 
+def _deferred_disk_stale(machine, now):
+    last_disk = machine.get("last_disk")
+    return last_disk is None or now - last_disk[1] > STALE_MS
+
+
 def disk_warning(machine, now=None, *, include_cleanup=False):
     free = machine.get("disk_free_bytes")
     floor = machine.get("disk_floor_bytes", DEFAULT_DISK_FLOOR_BYTES)
-    stale = machine.get("sample_stale") if now is None else now - machine.get("sample_ms", now) > STALE_MS
+    if now is None:
+        stale = machine.get("sample_stale")
+    elif machine.get("disk_deferred"):
+        stale = _deferred_disk_stale(machine, now)
+    else:
+        stale = now - machine.get("sample_ms", now) > STALE_MS
     if not stale and free is not None and free < floor:
         warning = f"The Mac has {free_gb(free)} GB free, under its {floor_gb(floor)} GB floor"
         topic = machine.get("disk_cleanup_topic")
@@ -154,8 +164,7 @@ def view(db, now):
     if "sample_ms" in state:
         visible["sample_stale"] = now - state["sample_ms"] > STALE_MS
     if state.get("disk_deferred"):
-        last_disk = state.get("last_disk")
-        visible["disk_sample_stale"] = last_disk is None or now - last_disk[1] > STALE_MS
+        visible["disk_sample_stale"] = _deferred_disk_stale(state, now)
     # Sample commits leave board content unchanged. Only Health needs this refresh.
     visible["refresh_in_ms"] = SAMPLE_SECONDS * 1000
     return visible
