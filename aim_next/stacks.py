@@ -878,8 +878,6 @@ def _archive_edit_key(message, revision):
 
 def record_archive_request_edit(db, message, revision, body):
     """Record the send and act boundaries at a reader's edit of an archive directive."""
-    if len(body) > 8000 or "archive" not in body.lower():
-        return
     author = db.execute("SELECT addressees,writer_id FROM messages WHERE id=?", (message,)).fetchone()
     if author["writer_id"] is not None or not any(_archive_request_targets(body, each)
                                                 for each in json.loads(author["addressees"])):

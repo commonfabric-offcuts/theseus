@@ -784,8 +784,7 @@ class MessageEdit:
         echo = write_edit_echo(db, message["id"], number, edited_ms, now_words, body)
         db.execute("INSERT INTO message_revisions(message_id,revision,author_id,operation_id,body,edited_ms,edit_echo) VALUES (?,?,?,?,?,?,?)",
                    (message["id"], number, actor, envelope["operation_id"], body, edited_ms, echo))
-        author_kind = self._actor_kind(db, actor)
-        if author_kind == "human":
+        if len(body) <= 8000 and "archive" in body.lower() and self._actor_kind(db, actor) == "human":
             from .stacks import record_archive_request_edit
             record_archive_request_edit(db, message["id"], number, body)
         linked_cover = self._revise_linked_ask(db, actor, message["id"], number)
@@ -828,7 +827,7 @@ class MessageEdit:
                 self._settle_held_corrections(db, row[0], message["id"])
         # An agent's edit makes the message unread again for each person who had read it, and keeps what they had
         # read, so their page shows it struck through beside the new words (item 614). A person's edit does neither.
-        unread_again = self._unread_again(db, message, readers, current) if author_kind == "agent" else 0
+        unread_again = self._unread_again(db, message, readers, current) if self._actor_kind(db, actor) == "agent" else 0
         for reader in readers:
             self._change(db, "actor", reader, "edit", message["id"], number)
         refresh_version = self._complete_refresh(db, actor, message, "message_refresh", number)
