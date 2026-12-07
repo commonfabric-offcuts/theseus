@@ -319,7 +319,7 @@ export class NotebookSheet {
       const swipe = this.swipe = notebookSheetSwipe(this.dialog, this.root, {
         signal: this.still.signal,
         current: () => this.showing && this.dialog.open &&
-          ![...this.doc.querySelectorAll('dialog:modal')].some(modal => modal !== this.dialog),
+          ![...(this.doc.querySelectorAll?.('dialog:modal') ?? [])].some(modal => modal !== this.dialog),
         scrolls: (target, dx, dy) => this.scrolls(target, dx, dy),
         close: () => this.close(),
       });

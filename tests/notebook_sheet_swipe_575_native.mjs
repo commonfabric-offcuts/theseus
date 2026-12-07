@@ -187,15 +187,44 @@ try {
   await wideVisit.open();
   assert.equal(await wideVisit.sheet.evaluate(node => node.classList.contains('notebook-docked')), true);
   await wideVisit.page.screenshot({ path: join(out, 'desktop-dark.png'), animations: 'disabled' });
+  const deskCards = wideVisit.sheet.locator('.notebook-sheet-page:not([hidden])');
+  await deskCards.hover();
+  await wideVisit.page.mouse.wheel(-2, 1);
+  for (let step = 0; step < 40; step++) await wideVisit.page.mouse.wheel(-4, 30);
+  await delay(220);
+  assert.equal(await wideVisit.sheet.isVisible(), true, 'mostly vertical wheel input keeps the Notebook open');
+  const wheelScroll = await deskCards.evaluate(node => node.scrollTop);
+  assert.ok(wheelScroll > 100, 'rightward drift does not stop vertical wheel scrolling');
+
   const deskHead = wideVisit.sheet.locator('.notebook-sheet-head');
   const deskX = (await wideVisit.sheet.boundingBox()).x;
   const deskWidth = await wideVisit.sheet.evaluate(node => node.clientWidth);
+  const foldsFeed = request => request.url().endsWith('/api/command') &&
+    request.postDataJSON()?.kind === 'message.fold';
+  const feedFolds = [];
+  wideVisit.page.on('request', request => { if (foldsFeed(request)) feedFolds.push(request); });
   await deskHead.hover();
   await wideVisit.page.mouse.wheel(-Math.ceil(deskWidth / 3) - 5, 0);
   await wideVisit.page.waitForFunction(x => document.querySelector('#notebook-sheet-dialog').getBoundingClientRect().left > x, deskX);
-  await wideVisit.sheet.waitFor({ state: 'hidden' });
+  await delay(210);
+  assert.equal(await wideVisit.sheet.isVisible(), true, 'a short pause during the pull does not close the Notebook');
+  await wideVisit.page.mouse.wheel(-105, 0);
+  await wideVisit.page.waitForFunction(() => !document.querySelector('#notebook-sheet-dialog').open);
+  const closedTo = await wideVisit.destination();
+
+  const feedLink = wideVisit.page.locator(`#messages a[href$="page=${item}"]`);
+  await feedLink.hover();
+  await wideVisit.page.mouse.wheel(-105, 0);
+  await delay(100);
+  assert.equal(feedFolds.length, 0, 'the wheel tail cannot fold the feed message after closing');
+  await delay(270);
+  const freshFold = wideVisit.page.waitForRequest(foldsFeed);
+  await wideVisit.page.mouse.wheel(-105, 0);
+  await freshFold;
+  assert.equal(feedFolds.length, 1, 'a fresh wheel stream can still fold the feed message');
   assert.deepEqual(wideVisit.errors, []);
-  observations.push({ device: '1280px Chrome for Testing wheel events', deskWidth, destination: await wideVisit.destination() });
+  observations.push({ device: '1280px Chrome for Testing wheel events', deskWidth, wheelScroll,
+    continuedAfterPauseMs: 210, feedFoldsBeforeFreshStream: 0, destination: closedTo });
   await desktop.close();
 } finally {
   await browser?.close();

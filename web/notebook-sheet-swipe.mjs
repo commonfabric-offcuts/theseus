@@ -1,16 +1,16 @@
 import { scrollsSideways } from './stack-feed.mjs';
+import { finishRailWheel, wheelSwipe } from './message-fold-swipe.mjs';
 
 const SLOP = 8;
 const FLICK_DISTANCE = 48;
 const FLICK_MS = 90;
 const FLICK_SPEED = 0.6;
-const WHEEL_IDLE_MS = 160;
 const FIELD = 'input,textarea,select,[contenteditable]:not([contenteditable=false])';
 
 export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, close }) {
   const doc = dialog.ownerDocument;
   const reduced = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)');
-  let touch, wheel, wheelTimer, offset = 0;
+  let touch, offset = 0;
 
   const clear = () => {
     offset = 0;
@@ -48,8 +48,8 @@ export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, 
     else springBack();
   };
   const reset = () => {
-    clearTimeout(wheelTimer);
-    wheel = touch = null;
+    finishRailWheel(dialog, false);
+    touch = null;
     clear();
   };
   signal.addEventListener('abort', reset, { once: true });
@@ -60,9 +60,8 @@ export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, 
   };
   const onTouchStart = event => {
     cancelTouch();
+    if (inside(event.target)) finishRailWheel(dialog, false);
     if (event.touches.length !== 1 || !eligible(event.target)) return;
-    clearTimeout(wheelTimer);
-    wheel = null;
     const finger = event.touches[0];
     touch = { id: finger.identifier, x: finger.clientX, y: finger.clientY, width: dialog.clientWidth,
       distance: 0, last: { x: finger.clientX, at: event.timeStamp }, speed: 0 };
@@ -105,28 +104,19 @@ export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, 
   };
 
   const onWheel = event => {
-    if (touch || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
-    if (!wheel) {
-      if (!inside(event.target) || (!event.deltaX && !event.deltaY)) return;
-      wheel = {
-        owned: event.cancelable && -event.deltaX > Math.abs(event.deltaY) && eligible(event.target),
-        width: dialog.clientWidth, distance: 0,
+    if (touch || event.defaultPrevented) return;
+    if (!current()) { finishRailWheel(dialog, false); return; }
+    wheelSwipe(dialog, event, target => {
+      if (!event.cancelable || !eligible(target)) return null;
+      const width = dialog.clientWidth;
+      const act = across => settle({ distance: -across, width });
+      act.threshold = width / 3;
+      act.drag = {
+        move: distance => paint(distance, width),
+        end: accepted => { if (!accepted) springBack(); },
       };
-    }
-    const gesture = wheel;
-    if (gesture.owned) {
-      event.preventDefault();
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? gesture.width : 1;
-      gesture.distance = Math.max(0, gesture.distance - event.deltaX * unit);
-      paint(gesture.distance, gesture.width);
-    }
-    // Browsers expose a trackpad pan as wheel events without a release event.
-    // Settle only when the burst ends so a short pull or reversal can return.
-    clearTimeout(wheelTimer);
-    wheelTimer = setTimeout(() => {
-      wheel = null;
-      if (gesture.owned) settle(gesture);
-    }, WHEEL_IDLE_MS);
+      return act;
+    }, across => across < 0, { release: true });
   };
   return { onTouchStart, onTouchMove, onTouchEnd, cancelTouch, onWheel, reset };
 }

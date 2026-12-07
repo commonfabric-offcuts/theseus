@@ -96,7 +96,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
   burst.y += y;
   if (!burst.act) return;
   const across = accepts(burst.x) && Math.abs(burst.x) > Math.abs(burst.y);
-  const ready = across && Math.abs(burst.x) >= ACROSS;
+  const ready = across && Math.abs(burst.x) >= (burst.act.threshold ?? ACROSS);
   burst.ready = ready;
   burst.option = event.altKey;
   if (release) {
@@ -109,7 +109,8 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
     if (ready && burst.trailing >= FLICK_TAIL) settleWheel(doc, burst, true);
     else burst.timer = setTimeout(() => {
       if (bursts.get(doc) !== burst) return;
-      if (ready) settleWheel(doc, burst, true);
+      // Start holding the tail when the pull releases, even after a pause.
+      if (ready) finishRailWheel(surface);
       else { bursts.delete(doc); endDrag(burst); }
     }, ready ? RELEASE_IDLE : GAP);
     return;
