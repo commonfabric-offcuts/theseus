@@ -504,6 +504,7 @@
   border-inline-start:2px solid var(--answer-rule);border-radius:0 .35rem .35rem 0;
   color:var(--stack-folder-ink);font-size:.84rem
 }
+.stack-pending-question[data-sent-focus]:focus{outline:2px solid var(--focus);outline-offset:2px}
 .stack-answer-pair[data-unread=true]{
   --answer-rule:var(--stack-cover-accent);
   background:color-mix(in srgb,var(--answer-rule) 13%,transparent)
