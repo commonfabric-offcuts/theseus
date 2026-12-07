@@ -971,7 +971,6 @@ function paintPendingQuestion(section, pending, { nameOf, doc }) {
   const pair = line(section, `pending-question:${pending.id}`, () => {
     const row = element(doc, 'div', 'stack-answer-pair stack-pending-question');
     row.dataset.pendingQuestion = pending.id;
-    row.tabIndex = -1;
     row.setAttribute('role', 'group');
     const question = answerQuestionRow(doc);
     question.id = `pending-question-${pending.id}`;

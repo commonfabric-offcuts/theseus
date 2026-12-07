@@ -99,6 +99,9 @@ try {
         assert.equal(await dossier.getByText(question, { exact: true }).filter({ visible: true }).count(), 1);
         assert.equal(await pair.getByText('The workshop opens at nine.', { exact: true }).count(), 0);
         assert.ok(await pending.evaluate(row => row.previousElementSibling.classList.contains('stack-replies')));
+        await pending.click();
+        assert.equal(await pending.evaluate(row => document.activeElement === row), false,
+          'Clicking a pending Ask on an already folded dossier leaves it as static text');
       }
       assert.equal(await dossier.getAttribute('data-fold'), 'folded');
       const throughSend = [...views];

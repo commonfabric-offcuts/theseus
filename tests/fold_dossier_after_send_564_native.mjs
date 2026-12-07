@@ -159,6 +159,12 @@ try {
         assert.match(await section.locator('.dossier-cover').textContent(), /planning session has its own cover/);
         for (const id of arrived) assert.equal(await card(id).isVisible(), true);
         await section.screenshot({ path: join(out, key + '-folded.png'), animations: 'disabled' });
+        if (width === 390 && !keyboard) {
+          await page.keyboard.press('Tab');
+          assert.equal(await pending.getAttribute('data-sent-focus'), null);
+          await pending.tap();
+          assert.equal(await pending.evaluate(row => document.activeElement === row), false);
+        }
         if (theme === 'dark' && width === 1280) {
           const answer = 'The planning session is in Room Four.';
           await post('-answer', answer, {

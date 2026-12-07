@@ -1303,7 +1303,21 @@ export class StackFeed {
       const sentRow = pending?.dataset.pendingQuestion === id ? pending : null;
       anchor = sentRow ?? this.entryFor(id);
       const card = sentRow ?? cardIn(anchor);
-      if (card?.getClientRects().length) { restore(card); card.focus({ preventScroll: true }); }
+      if (!card?.getClientRects().length) return;
+      if (sentRow) sentRow.tabIndex = -1;
+      restore(card);
+      card.focus({ preventScroll: true });
+      if (sentRow) {
+        if (this.doc.activeElement !== sentRow) {
+          sentRow.removeAttribute('tabindex');
+          return;
+        }
+        sentRow.dataset.sentFocus = '';
+        sentRow.addEventListener('blur', () => {
+          delete sentRow.dataset.sentFocus;
+          sentRow.removeAttribute('tabindex');
+        }, { once: true });
+      }
     }, true);
   }
   replaceDossierReceipt(id) {
