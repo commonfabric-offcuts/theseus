@@ -1,0 +1,129 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from aim_next import Store
+from aim_next.team import CARD_WINDOW_MS, RECENT_CARD_TOPICS
+import test_store as store_fixture
+import test_tool_core as tool_fixture
+import test_workspace_team_278 as team_fixture
+
+
+NOW = 1_800_000_000_000
+
+
+class CardReadCase(unittest.TestCase):
+    setUp = store_fixture.StoreCase.setUp
+    sql = store_fixture.StoreCase.sql
+    command = store_fixture.StoreCase.command
+    workspace = store_fixture.StoreCase.workspace
+    create_topic = store_fixture.StoreCase.create_topic
+    save_draft = store_fixture.StoreCase.save_draft
+    prepare = store_fixture.StoreCase.prepare
+    set_pin = team_fixture.TeamCase.set_pin
+    hand = team_fixture.TeamCase.hand
+    private_workspace = team_fixture.TeamCase.private_workspace
+    timed_command = team_fixture.TeamCase.timed_command
+    committed = team_fixture.TeamCase.committed
+
+    def topic(self, topic_id):
+        source = {"kind": "new_topic", "id": topic_id, "workspace_id": "w1"}
+        draft = "draft-" + topic_id
+        opening = {"workspace_id": "w1", "title": topic_id, "participants": ["agent-a", "agent-b"]}
+        self.committed(self.save_draft(draft, source, topic_id, "Root", opening=opening))
+        send = "send-" + topic_id
+        self.committed(self.prepare(draft, topic_id, submission=topic_id, send_op=send))
+        self.committed(self.command("topic.create_and_send", {"submission_id": topic_id}, {"topic_id": topic_id}, op=send))
+
+    def view(self, name, args, now=NOW):
+        with patch("aim_next.team._now_ms", return_value=now):
+            return self.store.view("owner", name, {"workspace_id": "w1", **args})
+
+    def post(self, topic, ms, body="Work", actor="agent-a"):
+        return self.committed(self.timed_command(ms, "message.post", {"body": body}, topic, actor))
+
+    def test_batches_recent_topics_with_latest_public_post_and_pages_back_without_duplicates(self):
+        self.create_topic()
+        for topic in ["t2", "t3", "t4", "boundary", "old"]:
+            self.topic(topic)
+        self.post("old", NOW - CARD_WINDOW_MS - 1)
+        self.post("boundary", NOW - CARD_WINDOW_MS)
+        self.post("t2", NOW - 4)
+        self.post("t3", NOW - 3)
+        self.post("t4", NOW - 2, actor="agent-b")
+        latest = self.post("t1", NOW - 1, "> Quoted source\n\n@owner Visible first line\nSecond line")
+        asked = self.committed(self.timed_command(NOW, "message.post", {
+            "body": "An invisible whisper", "whisper": True, "addressees": ["agent-a"],
+        }, "t1", "owner"))
+        self.committed(self.timed_command(NOW, "message.post", {
+            "body": "A private answer", "whisper": True, "addressees": ["owner"], "reply_to": asked["message_id"],
+            "reply_without_quote": "This synthetic answer stays private.",
+        }, "t1"))
+        hidden = self.private_workspace()
+        self.post(hidden, NOW - 1, "Hidden post")
+        cards = self.view("workspace_team_cards", {"actor_ids": ["agent-b", "agent-a"]})["items"]
+        self.assertEqual([item["actor_id"] for item in cards], ["agent-b", "agent-a"])
+        self.assertEqual(len(cards[0]["topics"]), 1)
+        recent = cards[1]["topics"]
+        self.assertEqual([item["topic_id"] for item in recent], ["t1", "t3", "t2"])
+        self.assertEqual(recent[0]["post"]["opening"], "Visible first line")
+        self.assertEqual(recent[0]["post"]["id"], latest["message_id"])
+        self.assertEqual(recent[0]["work"], self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["work"])
+        all_topics = []
+        args = {"actor_id": "agent-a", "limit": 2}
+        while True:
+            page = self.view("workspace_team_card_topics", args)
+            self.assertEqual(page["topic_count"], 5)
+            all_topics.extend(item["topic_id"] for item in page["items"])
+            if page["next_cursor"] is None:
+                break
+            if "cursor" not in args:
+                self.post("old", NOW, "Post added after the history opened")
+            args["cursor"] = page["next_cursor"]
+        self.assertEqual(all_topics, ["t1", "t3", "t2", "boundary", "old"])
+
+    def test_roster_scope_and_current_thread_visibility(self):
+        self.create_topic()
+        self.topic("t2")
+        self.set_pin("agent-a")
+        self.hand("open", ["t2", "t1"])
+        response = self.view("workspace_team_cards", {"actor_ids": ["agent-a"]}, now=60)
+        where = response["items"][0]["working_in"]
+        self.assertEqual((where["topic_id"], where["more"]), ("t1", 1))
+        self.assertNotIn(team_fixture.THREAD, json.dumps(response))
+        private = self.private_workspace()
+        self.hand("unreadable-steer", [private], steered="open")
+        response = self.view("workspace_team_cards", {"actor_ids": ["agent-a"]}, now=60)
+        self.assertIsNone(response["items"][0]["working_in"])
+        self.hand("finished-visible", ["t2"], finished=59)
+        state = self.view("workspace_team", {"card_locations": True}, now=60)
+        agent = next(member for member in state["items"] if member["actor_id"] == "agent-a")
+        self.assertEqual(agent["now"]["where"]["topic_id"], "t2")
+        for subject in ("owner", "missing"):
+            self.assertEqual(self.view("workspace_team_cards", {"actor_ids": [subject]})["error"]["code"], "FORBIDDEN")
+        self.assertEqual(self.view("workspace_team_cards", {"actor_ids": ["agent-a", "agent-a"]})["error"]["code"],
+                         "INVALID_ARGUMENT")
+        self.assertEqual(self.view("workspace_team_card_topics", {"actor_id": "owner"})["error"]["code"], "FORBIDDEN")
+        denied = self.store.view("owner", "workspace_team_cards", {"workspace_id": "hidden-outcome", "actor_ids": ["agent-a"]})
+        self.assertEqual(denied["error"]["code"], "FORBIDDEN")
+
+    def test_query_uses_actor_operation_window_and_message_key(self):
+        plan = self.sql("EXPLAIN QUERY PLAN " + RECENT_CARD_TOPICS,
+                        {"actor": "owner", "member": "agent-a", "since": 0, "now": NOW})
+        details = "\n".join(row[-1] for row in plan)
+        self.assertIn("USING INDEX operations_actor_recorded (actor_id=? AND recorded_ms>? AND recorded_ms<?)", details)
+        self.assertIn("USING INDEX sqlite_autoindex_messages_2 (author_id=? AND operation_id=?)", details)
+        self.assertNotIn("SCAN m", details.replace("SCAN member", ""))
+        self.assertNotIn("SCAN o", details)
+        self.assertNotIn("hosted_turns", details)
+        self.assertNotIn("TEMP B-TREE", details)
+
+    def test_tool_record_publication_is_a_card_topic(self):
+        self.workspace()
+        tools = tool_fixture.write_tools(self.path.parent / "tools-fixture")
+        self.store = Store(self.path, "test-instance", expected_binding=self.binding, tools=tools)
+        with patch("aim_next.delivery._now_ms", return_value=NOW - 1):
+            recorded = self.committed(self.command("tool.record", {"run": tool_fixture.run(**tool_fixture.BACK)},
+                                                   {"workspace_id": "w1"}, actor="agent-a"))
+        topics = self.view("workspace_team_cards", {"actor_ids": ["agent-a"]})["items"][0]["topics"]
+        self.assertEqual([item["topic_id"] for item in topics], [recorded["run"]["topic"]["topic_id"]])

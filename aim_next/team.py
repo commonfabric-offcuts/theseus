@@ -3,19 +3,80 @@ from __future__ import annotations
 """Reader-scoped Team snapshots."""
 
 import json
+import re
+from contextlib import closing
 from heapq import nsmallest
 
 from .blocking import WAITS_FROM_AN_ASK
 from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .delivery import _now_ms
 from .hosted_seats import ACTIVE_LIMIT
+from .message_edit import mark, revision, withheld, words
 from .removal import VISIBLE
 from .route_pins import RoutePinError
+from .topic_preview import opening
+from .work import work_by_topic
 
 
 MESSAGE_WRITES = ("message.post", "message.send", "topic.create_and_send", "opening.publish", "message.edit",
                   "message.withdraw", "message.retract", "release_card.create", "release_card.update",
                   "stack.name", "stack.birth", "stack.cover")
+
+CARD_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
+CARD_TOPIC_LIMIT = 3
+CARD_MENTIONS = re.compile(r"^(?:@[A-Za-z0-9_.-]+(?=[\s,:;!?]|$)[\s,:;]*)+")
+CARD_PUBLICATIONS = """
+    o.kind IN ('message.post','message.send','topic.create_and_send','opening.publish','release_card.create',
+               'assessment.finish','tool.record','target.propose','topic.update')
+    AND m.private_to IS NULL AND """ + VISIBLE
+CARD_OPERATION_MESSAGES = """
+    FROM operations o INDEXED BY operations_actor_recorded
+    CROSS JOIN messages m INDEXED BY sqlite_autoindex_messages_2
+      ON m.author_id=o.actor_id AND m.operation_id=o.id
+"""
+RECENT_CARD_TOPICS = """
+    SELECT t.id AS topic_id,m.seq,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix
+""" + CARD_OPERATION_MESSAGES + """
+    JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
+    WHERE o.actor_id=:member AND o.recorded_ms>=:since AND o.recorded_ms<=:now
+      AND """ + CARD_PUBLICATIONS + " AND " + READABLE + """
+    ORDER BY o.recorded_ms DESC,o.rowid DESC
+"""
+
+# The All topics list can walk the whole history on request. Its high water
+# keeps a topic that gets a new post from moving past the next page.
+CARD_TOPICS = """
+    WITH latest AS (
+       SELECT m.topic_id, max(m.seq) AS seq
+""" + CARD_OPERATION_MESSAGES + """
+       WHERE o.actor_id=:member AND m.seq<=:through AND """ + CARD_PUBLICATIONS + """
+       GROUP BY m.topic_id
+    ), visible AS (
+       SELECT latest.topic_id,latest.seq,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix
+       FROM latest JOIN topics t ON t.id=latest.topic_id JOIN workspaces w ON w.id=t.workspace_id
+       WHERE """ + READABLE + """
+    )
+"""
+ALL_CARD_TOPICS = CARD_TOPICS + """
+    SELECT visible.*,(SELECT count(*) FROM visible) AS topic_count
+    FROM visible WHERE seq<:cursor ORDER BY seq DESC LIMIT :limit
+"""
+
+CARD_POSTS = (
+    "SELECT m.seq,m.id,m.author_id,m.sent_ms," + revision("m") + " AS revision,"
+    " CASE WHEN r.kind='retracted' THEN '' ELSE " + words("m", chars=1024, plain=True) + " END AS body"
+    " FROM messages m LEFT JOIN message_removals r ON r.message_id=m.id"
+    " WHERE m.seq IN (SELECT value FROM json_each(?))")
+
+
+def card_first_line(body):
+    for line in (body or "").splitlines():
+        line = CARD_MENTIONS.sub("", line.strip())
+        text, truncated = opening(line)
+        if text:
+            return text, truncated
+    return "", False
+
 
 # Only shared command receipts with an attributable source can establish activity.
 # Drafts, read receipts and private settings are independently recorded commands.
@@ -240,7 +301,21 @@ class Team:
                 return {"recorded_ms": row["recorded_ms"], "source": source}
         return None
 
-    def _team_now(self, db, reader, member, thread):
+    def _team_card_where(self, db, thread, turn):
+        row = db.execute(
+            "WITH topics_in_turn AS (SELECT DISTINCT origin.topic_id "
+            "FROM hosted_turns hand INDEXED BY hosted_turns_turn "
+            "JOIN hosted_turn_topics origin ON origin.attempt_id=hand.attempt_id "
+            "WHERE hand.thread_id=? AND hand.turn_id=?) "
+            "SELECT t.id,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix,count(*) OVER ()-1 AS more "
+            "FROM topics_in_turn origin JOIN topics t ON t.id=origin.topic_id "
+            "ORDER BY t.id LIMIT 1", (thread, turn)).fetchone()
+        if row is None:
+            return None
+        title, truncated = _prefix(row["title_prefix"])
+        return {"topic_id": row["id"], "title": title, "title_truncated": truncated, "more": row["more"]}
+
+    def _team_now(self, db, reader, member, thread, card_since=None):
         scope = {"actor": reader, "member": member, "thread": thread}
         row = db.execute(VISIBLE_OPEN_TURN, scope).fetchone()
         if row is not None:
@@ -254,11 +329,108 @@ class Team:
                                dict(scope, turn=row["turn_id"])).fetchone()
             if piece is not None:
                 working["item_number"] = piece["item_number"]
+            if card_since is not None:
+                working["where"] = self._team_card_where(db, thread, row["turn_id"])
             return working
         row = db.execute(VISIBLE_FINISHED_TURN, scope).fetchone()
-        return {"state": "idle", "since_ms": row["finished_ms"]} if row is not None else None
+        if row is None:
+            return None
+        idle = {"state": "idle", "since_ms": row["finished_ms"]}
+        if card_since is not None and row["finished_ms"] >= card_since:
+            idle["where"] = self._team_card_where(db, thread, row["turn_id"])
+        return idle
 
-    def _team_member(self, db, reader, row):
+    def _team_card_members(self, db, reader, workspace_id, actor_ids):
+        workspace = self._workspace(db, reader, workspace_id)
+        rows = db.execute(
+            "SELECT a.id,a.enabled,coalesce(s.end_state,s.state) AS seat_state "
+            "FROM json_each(?) requested "
+            "JOIN workspace_members member ON member.workspace_id=? AND member.actor_id=requested.value "
+            "JOIN actors a ON a.id=member.actor_id AND a.kind='agent' "
+            "LEFT JOIN hosted_seats s ON s.agent_id=a.id ORDER BY requested.key",
+            (_json(actor_ids), workspace["id"])).fetchall()
+        if len(rows) != len(actor_ids):
+            raise Refusal("FORBIDDEN", "The requested cards must belong to agents on this Team")
+        return rows
+
+    def _team_card_topic_rows(self, db, actor, rows):
+        if not rows:
+            return []
+        post_seqs = [row["seq"] for row in rows]
+        topics = list(dict.fromkeys(row["topic_id"] for row in rows))
+        works = work_by_topic(db, self._waits_by_topic(db, topics, reader=actor), actor)
+        posts = {}
+        for row in db.execute(CARD_POSTS, (_json(post_seqs),)):
+            text, truncated = card_first_line(row["body"])
+            posts[row["seq"]] = {
+                "id": row["id"], "author_id": row["author_id"], "sent_ms": row["sent_ms"],
+                "revision": row["revision"], "opening": mark(row["id"], row["revision"], text),
+                "truncated": truncated, "withheld": withheld(row["id"]),
+            }
+        items = []
+        for row in rows:
+            title, truncated = _prefix(row["title_prefix"])
+            items.append({"topic_id": row["topic_id"], "title": title, "title_truncated": truncated,
+                          "work": works[row["topic_id"]], "post": posts[row["seq"]]})
+        return items
+
+    def _view_workspace_team_cards(self, db, actor, args):
+        actor_ids = args.get("actor_ids")
+        if not isinstance(actor_ids, list) or not 1 <= len(actor_ids) <= LIMITS["workspace_members"]:
+            raise Refusal("INVALID_ARGUMENT", "Name a bounded list of Team agent IDs")
+        actor_ids = [_identifier(identity, "agent ID") for identity in actor_ids]
+        if len(set(actor_ids)) != len(actor_ids):
+            raise Refusal("INVALID_ARGUMENT", "Name each Team agent once")
+        members = self._team_card_members(db, actor, args.get("workspace_id"), actor_ids)
+        now = _now_ms()
+        since = max(0, now - CARD_WINDOW_MS)
+        rows, authors = [], []
+        cards = {identity: {"actor_id": identity, "working_in": None, "topics": []} for identity in actor_ids}
+        for identity in actor_ids:
+            recent = {}
+            scope = {"actor": actor, "member": identity, "now": now, "since": since}
+            with closing(db.execute(RECENT_CARD_TOPICS, scope)) as history:
+                for row in history:
+                    recent.setdefault(row["topic_id"], row)
+                    if len(recent) == CARD_TOPIC_LIMIT:
+                        break
+            rows.extend(recent.values())
+            authors.extend([identity] * len(recent))
+        for identity, topic in zip(authors, self._team_card_topic_rows(db, actor, rows)):
+            cards[identity]["topics"].append(topic)
+        for member in members:
+            if not member["enabled"] or member["seat_state"] not in (None, "ready"):
+                continue
+            try:
+                thread = self._hosted_thread(db, member["id"])
+            except RoutePinError:
+                continue
+            if thread is not None:
+                scope = {"actor": actor, "member": member["id"], "thread": thread}
+                turn = db.execute(VISIBLE_OPEN_TURN, scope).fetchone()
+                if turn is not None:
+                    cards[member["id"]]["working_in"] = self._team_card_where(db, thread, turn["turn_id"])
+        return {"instance_id": self.instance_id, "items": list(cards.values())}
+
+    def _view_workspace_team_card_topics(self, db, actor, args):
+        identity = _identifier(args.get("actor_id"), "agent ID")
+        self._team_card_members(db, actor, args.get("workspace_id"), [identity])
+        limit = _page_size(args)
+        cursor = args.get("cursor") or {"before_seq": 9223372036854775807, "through_seq": 9223372036854775807}
+        scope = {"actor": actor, "member": identity, "limit": limit + 1,
+                 "cursor": cursor["before_seq"], "through": cursor["through_seq"]}
+        rows = db.execute(ALL_CARD_TOPICS, scope).fetchall()
+        total = rows[0]["topic_count"] if rows else db.execute(CARD_TOPICS + "SELECT count(*) FROM visible", scope).fetchone()[0]
+        shaped = self._team_card_topic_rows(db, actor, rows[:limit])
+        by_seq = {row["seq"]: dict(item, position=row["seq"]) for row, item in zip(rows, shaped)}
+        page = _bounded_page({"instance_id": self.instance_id, "topic_count": total},
+                             rows, limit, lambda row: by_seq[row["seq"]], "position")
+        if page["next_cursor"] is not None:
+            through_seq = cursor["through_seq"] if "cursor" in args else rows[0]["seq"]
+            page["next_cursor"] = {"before_seq": page["next_cursor"], "through_seq": through_seq}
+        return page
+
+    def _team_member(self, db, reader, row, card_since=None):
         identity = row["actor_id"]
         name, truncated = _prefix(row["name_prefix"])
         kind, lifecycle, now = "person", row["seat_state"], None
@@ -271,7 +443,7 @@ class Team:
                 thread = None
             kind = "hosted" if lifecycle is not None or thread is not None else "mac"
             if thread is not None and lifecycle in (None, "ready") and row["enabled"]:
-                now = self._team_now(db, reader, identity, thread)
+                now = self._team_now(db, reader, identity, thread, card_since=card_since)
         return {"actor_id": identity, "name": name, "name_truncated": truncated, "kind": kind,
                 "enabled": bool(row["enabled"]), "seat_state": lifecycle, "now": now,
                 "last_recorded_act": self._team_last_write(db, reader, identity), **roles}
@@ -370,9 +542,10 @@ class Team:
             "FROM workspace_members m JOIN actors a ON a.id=m.actor_id LEFT JOIN hosted_seats s ON s.agent_id=a.id "
             "WHERE m.workspace_id=? ORDER BY m.actor_id LIMIT ?", (workspace["id"], LIMITS["workspace_members"]))
         now = _now_ms()
+        card_since = max(0, now - CARD_WINDOW_MS) if args.get("card_locations") else None
         items = []
         for row in rows:
-            item = self._team_member(db, actor, row)
+            item = self._team_member(db, actor, row, card_since=card_since)
             holds, stale = self._team_holds(db, workspace["id"], actor, row["actor_id"], now)
             prompt = self._team_prompt(db, row["actor_id"]) if item.get("can_edit_roles") else None
             item.update(holds=holds, stale=stale, prompt=prompt)

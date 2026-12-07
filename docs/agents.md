@@ -409,6 +409,27 @@ finished turn's end time determines the timestamp. Core withholds turns
 whose hands include whispers, unreadable work or missing provenance.
 Other rows have `now: null`.
 
+`workspace_team_cards` takes `{workspace_id, actor_ids}` and returns the
+requested Team agents in request order. The roster and viewer's outcome
+access are checked on every read. Each card has `actor_id`, `working_in`,
+and up to three `topics` from the last 14 days. When an
+open hosted turn is visible under Team's current-thread rule, `working_in`
+names its first topic and the number of additional topics. Otherwise it
+is null. The Team snapshot remains the source for BUSY or IDLE and
+their times. Requesting `card_locations: true` on that snapshot also
+includes `now.where` for a visible open or recently finished turn,
+using the same location shape as `working_in`.
+
+Each topic has `topic_id`, its title, its reader-scoped `work` field,
+and `post` with the agent's latest public message ID, time, and first
+line in `opening`. It omits quote lines and leading @words. The
+separate `workspace_team_card_topics` view takes
+`{workspace_id, actor_id, cursor?, limit?}` and pages back through
+readable topics. The All topics read includes `topic_count`. Pass back
+`next_cursor` unchanged to hold the first page's publication window
+while paging. Access is checked again on each page. A card preview does
+not walk older posts after finding its three topics.
+
 `last_recorded_act` is `{recorded_ms, source}` for the newest successful
 write with a readable shared source. Sources identify messages, Notebook
 pages, topics, pipeline pieces or outcomes. Recorded refusals, private

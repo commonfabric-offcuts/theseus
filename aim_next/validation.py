@@ -284,7 +284,9 @@ VIEWS = {
     "opening": {"opening_id"}, "openings": {"workspace_id", "cursor", "limit"},
     "retirement": {"retirement_id"},
     "workspace_members": {"workspace_id", "cursor", "limit"},
-    "workspace_team": {"workspace_id"},
+    "workspace_team": {"workspace_id", "card_locations"},
+    "workspace_team_cards": {"workspace_id", "actor_ids"},
+    "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
     "workspace_retired": {"workspace_id", "cursor", "limit"},
     "agent_retirement_preview": {"workspace_id", "actor_id"},
@@ -409,6 +411,8 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "items is \"open\" or absent")
     if name == "stack_namer" and type(args.get("include_examples", False)) is not bool:
         raise Refusal("INVALID_ARGUMENT", "include_examples is true or false")
+    if name == "workspace_team" and type(args.get("card_locations", False)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "card_locations is true or false")
     if name == "topic_messages" and "dossier_id" in args:
         _identifier(args["dossier_id"], "dossier_id")
         if set(args) - {"topic_id", "dossier_id", "cursor", "limit", "position_format"}:
@@ -430,6 +434,11 @@ def _view_arguments(name, args):
         elif name == "pipeline_events":
             if not isinstance(cursor, dict):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
+        elif name == "workspace_team_card_topics":
+            if (not isinstance(cursor, dict) or set(cursor) != {"before_seq", "through_seq"}
+                    or any(type(value) is not int for value in cursor.values())
+                    or not 0 < cursor["before_seq"] <= cursor["through_seq"] <= 9223372036854775807):
+                raise Refusal("INVALID_ARGUMENT", "Invalid Team card topics cursor")
         elif name == "deliveries":
             from .delivery import _position
             if cursor is None:
