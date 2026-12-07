@@ -353,6 +353,18 @@
 .reply-echo-author,.reply-echo-excerpt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .reply-echo-author::before,.reply-echo-excerpt::before,.reply-echo-detail::before{content:attr(data-words)}
 .reply-echo-detail{white-space:pre}
+.reply-echo-marker{
+  margin-inline-end:6px;padding:0;border:0;background:transparent;
+  color:var(--stack-meta-ink);font:.72rem ui-monospace,monospace;white-space:nowrap;cursor:pointer;
+  user-select:none;-webkit-user-select:none
+}
+.reply-echo-marker::before{content:attr(data-words)}
+.reply-echo-marker:hover{text-decoration:underline}
+.reply-echo-marker:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.message-preview>.reply-echo-marker{float:inline-start}
+.message-fold:has(>.reply-echo-marker){display:grid;grid-template-columns:max-content minmax(0,1fr)}
+.message-fold>.reply-echo-marker{align-self:center}
+.message-fold:has(>.reply-echo-marker)>.message-card{grid-column:1/-1}
 .reply-echo+[data-id]{margin-top:.15rem}
 .message-card[data-reply-echo]>.message-reply-to,
 .message-card[data-reply-echo]>.message-preview>.reply-basis-mark{display:none}

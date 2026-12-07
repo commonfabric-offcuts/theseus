@@ -74,7 +74,7 @@ function folded(f) {
   assert.equal(f.feed.foldState(f.messages.get('m1')), 'unfold');
 }
 
-test('54 each nonadjacent reply has its own echo and adjacent replies keep the existing line', () => {
+test('556 one context row per parent, with a time link on later nonadjacent replies', () => {
   const f = fixture({ count: 5 }), landed = [];
   const original = Object.assign(f.messages.get('m1'), { author_kind: 'agent', sent_ms: Date.UTC(2026, 10, 27, 18, 12) });
   for (const id of ['m2', 'm3', 'm4', 'm5']) {
@@ -84,7 +84,7 @@ test('54 each nonadjacent reply has its own echo and adjacent replies keep the e
   arrangeStacks(f.list, f.messages, { doc: f.doc, colorOf: item => item === original ? 'cyan' : null,
     on: { landReply: id => landed.push(id) } });
   const echoes = f.section().querySelectorAll('.reply-echo');
-  assert.deepEqual(echoes.map(button => button.nextElementSibling.dataset.id), ['m3', 'm4', 'm5']);
+  assert.deepEqual(echoes.map(button => button.nextElementSibling.dataset.id), ['m3']);
   assert.equal(f.cards.get('m2').dataset.replyEcho, undefined);
   assert.equal(f.cards.get('m3').dataset.replyEcho, '');
   assert.equal(echoes[0].dataset.id, undefined);
@@ -93,7 +93,16 @@ test('54 each nonadjacent reply has its own echo and adjacent replies keep the e
   assert.equal(echoes[0].querySelector('.reply-echo-excerpt').dataset.words, 'Exact first line 1');
   assert.equal(echoes[0].textContent, '', 'generated context does not enter message selections');
   echoes[0].onclick();
-  assert.deepEqual(landed, ['m1']);
+  for (const id of ['m4', 'm5']) {
+    const preview = f.cards.get(id).querySelector('.message-preview');
+    const marker = preview.firstElementChild;
+    assert.equal(marker.className, 'reply-echo-marker');
+    assert.match(marker.dataset.words, /^↩ .* [AP]M$/);
+    assert.match(marker.getAttribute('aria-label'), /^Go to you's message from /);
+    assert.equal(marker.textContent, '', 'generated context stays outside selected source words');
+    marker.onclick({ stopPropagation() {} });
+  }
+  assert.deepEqual(landed, ['m1', 'm1', 'm1']);
   assert.equal(f.section().querySelector('[data-id=m1]'), f.head());
 });
 
