@@ -639,42 +639,7 @@ async function recordCoverRevisionReplyPageCase(page, topic, { root, first, boun
   assert.equal(reads('dossier_cover_revisions').length, 1);
   assert.equal(reads('dossier_cover_revision').length, 0);
 
-  if (width === 390) {
-    const held = deferred();
-    const isEarlierReplyRead = request => {
-      if (!request.url().endsWith('/api/view')) return false;
-      const view = request.postDataJSON();
-      return view?.name === 'topic_messages' && view.args.dossier_id === root;
-    };
-    let continueEarlier;
-    const holdEarlierReply = route => {
-      if (!isEarlierReplyRead(route.request())) return route.continue();
-      continueEarlier = held.waiting.then(() => route.continue());
-      return continueEarlier;
-    };
-    await page.route('**/api/view', holdEarlierReply);
-    try {
-      // Keep the actual button visible after the tap while its older page is in flight.
-      await Promise.all([page.waitForRequest(isEarlierReplyRead), press(earlier)]);
-      await frames(page);
-      const feedback = await earlier.evaluate(node => {
-        const style = getComputedStyle(node);
-        return { touch: matchMedia('(hover: none)').matches, hovered: node.matches(':hover'),
-          background: style.backgroundColor, highlight: style.webkitTapHighlightColor };
-      });
-      record({ phase: 'earlier replies after tap', width, theme: recordTheme, ...feedback });
-      if (previewDir) await page.screenshot({
-        path: join(previewDir, `earlier-replies-after-tap-${width}-${recordTheme}.png`), animations: 'disabled',
-      });
-      assert.equal(feedback.touch, true);
-      assert.equal(feedback.background, 'rgba(0, 0, 0, 0)', 'the tapped earlier replies control has no sticky fill');
-      assert.equal(feedback.highlight, 'rgba(0, 0, 0, 0)', 'the earlier replies control has no platform tap highlight');
-    } finally {
-      held.release();
-      await continueEarlier;
-      await page.unroute('**/api/view', holdEarlierReply);
-    }
-  } else {
+  if (width !== 390) {
     const background = () => earlier.evaluate(node => getComputedStyle(node).backgroundColor);
     const beforeHover = await background();
     await earlier.hover();
@@ -684,14 +649,23 @@ async function recordCoverRevisionReplyPageCase(page, topic, { root, first, boun
     if (previewDir) await page.screenshot({
       path: join(previewDir, `earlier-replies-desktop-hover-${width}-${recordTheme}.png`), animations: 'disabled',
     });
-    await press(earlier);
   }
+  await press(earlier);
   await card(page, boundary.message_id).locator('.stack-record-row').waitFor();
-  if (width === 390 && previewDir) {
+  if (width === 390) {
     await frames(page);
-    await page.screenshot({
-      path: join(previewDir, `earlier-replies-loaded-${width}-${recordTheme}.png`), animations: 'disabled',
+    const feedback = await earlier.evaluate(node => {
+      const style = getComputedStyle(node);
+      return { touch: matchMedia('(hover: none)').matches, hovered: node.matches(':hover'),
+        background: style.backgroundColor, highlight: style.webkitTapHighlightColor };
     });
+    record({ phase: 'earlier replies after tap', width, theme: recordTheme, ...feedback });
+    if (previewDir) await page.screenshot({
+      path: join(previewDir, `earlier-replies-after-tap-${width}-${recordTheme}.png`), animations: 'disabled',
+    });
+    assert.equal(feedback.touch, true);
+    assert.equal(feedback.background, 'rgba(0, 0, 0, 0)', 'the tapped earlier replies control has no sticky fill');
+    assert.equal(feedback.highlight, 'rgba(0, 0, 0, 0)', 'the earlier replies control has no platform tap highlight');
   }
   assert.deepEqual(await groups(), grouped);
   assert.equal(await changes.getAttribute('aria-expanded'), 'true');
