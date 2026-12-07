@@ -9,16 +9,31 @@ test('the current calendar shows last week and this week, starting on Sunday', (
   assert.equal(currentCalendarStart('2027-01-01'), '2026-12-20');
 });
 
-test('a recorded calendar day with no posts can be opened after its range loads', () => {
+test('only days with posts or outputs can be opened after their range loads', () => {
   const doc = miniDocument();
   const calendar = new TeamCardCalendar({ host: { ownerDocument: doc }, workspace: 'work' });
   calendar.today = '2026-12-07';
   calendar.mount(doc.createElement('article'), { actor_id: 'agent' });
   const state = calendar.cards.get('agent');
-  assert.equal(state.buttons.get('2026-12-06').disabled, true);
-  state.ranges.set(state.start, { days: [{ date: '2026-12-06', post_count: 0 }] });
+  const outputOnly = state.buttons.get('2026-12-06');
+  const postDay = state.buttons.get('2026-12-07');
+  const empty = state.buttons.get('2026-12-05');
+  assert.equal(outputOnly.disabled, true);
+  state.ranges.set(state.start, { days: [
+    { date: '2026-12-06', post_count: 0, output_count: 2 },
+    { date: '2026-12-07', post_count: 3, output_count: 1 },
+    { date: '2026-12-05', post_count: 0, output_count: 0 },
+    { date: '2026-12-08', post_count: 0, output_count: 1 },
+  ] });
   calendar.paint(state);
-  assert.equal(state.buttons.get('2026-12-06').disabled, false);
+  assert.equal(outputOnly.disabled, false);
+  assert.equal(outputOnly.getAttribute('data-output-only'), '');
+  assert.match(outputOnly.getAttribute('aria-label'), /, 2 outputs$/);
+  assert.equal(postDay.disabled, false);
+  assert.equal(postDay.dataset.dot, '2');
+  assert.equal(postDay.getAttribute('data-output-only'), null);
+  assert.equal(empty.disabled, true);
+  assert.equal(empty.getAttribute('data-output-only'), null);
   assert.equal(state.buttons.get('2026-12-08').disabled, true);
   assert.equal(state.today.getAttribute('aria-label'), 'Today');
 });

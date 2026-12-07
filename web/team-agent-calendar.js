@@ -127,24 +127,26 @@ export class TeamCardCalendar {
     }
     const value = state.ranges.get(state.start)?.days;
     state.grid.setAttribute('aria-busy', String(!value));
-    const counts = new Map(value?.map(row => [row.date, row.post_count]) ?? []);
+    const counts = new Map(value?.map(row => [row.date, row]) ?? []);
     for (const [date, day] of state.buttons) {
-      const count = counts.get(date) ?? 0;
+      const { post_count: posts = 0, output_count: outputs = 0 } = counts.get(date) ?? {};
       const outside = date < this.recordsBegin || date > this.today;
-      // Posts and outputs have independent histories. Read the selected day
-      // even when it has no posts, without refreshing output history here.
-      day.disabled = outside || !value;
+      day.disabled = outside || !(posts || outputs);
       day.toggleAttribute('data-today', date === this.today);
       day.toggleAttribute('data-outside', outside);
-      day.dataset.dot = dotSize(count);
-      day.setAttribute('aria-label', `${longDate.format(Date.parse(date))}${count ? `, ${count} ${count === 1 ? 'post' : 'posts'}` : ''}`);
+      day.toggleAttribute('data-output-only', !posts && outputs > 0);
+      day.dataset.dot = dotSize(posts);
+      const name = [longDate.format(Date.parse(date))];
+      if (posts) name.push(`${posts} ${posts === 1 ? 'post' : 'posts'}`);
+      if (outputs) name.push(`${outputs} ${outputs === 1 ? 'output' : 'outputs'}`);
+      day.setAttribute('aria-label', name.join(', '));
     }
     if (focusedDay && (state.buttons.get(focusedDay) !== doc.activeElement || doc.activeElement?.disabled)) {
       const sameDay = state.buttons.get(focusedDay);
       (sameDay && !sameDay.disabled ? sameDay : state.today).focus({ preventScroll: true });
     }
-    state.status.textContent = value && ![...counts.values()].some(Boolean)
-      ? 'No posts in these two weeks'
+    state.status.textContent = value && !value.some(row => row.post_count || row.output_count)
+      ? 'No posts or outputs in these two weeks'
       : '';
   }
 

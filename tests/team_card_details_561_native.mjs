@@ -14,7 +14,8 @@ const cases = [];
 const batchViews = new Set(['workspace_team_cards', 'workspace_team_card_calendar', 'workspace_team_card_outputs']);
 let browser;
 try {
-  const { origin, actors, page_date: pageDate, release_date: releaseDate, release } = await fixture.control({ method: 'ready' });
+  const { origin, actors, page_date: pageDate, release_date: releaseDate, post_date: postDate,
+    empty_date: emptyDate, release } = await fixture.control({ method: 'ready' });
   assert.equal(actors.length, 7);
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   for (const width of [390, 1280]) for (const theme of ['paper', 'bookends']) {
@@ -22,6 +23,7 @@ try {
       timezoneId: 'UTC', locale: 'en-US', colorScheme: theme === 'paper' ? 'light' : 'dark', reducedMotion: 'reduce' });
     const page = await context.newPage();
     const errors = [], batches = new Map();
+    let dayReads = 0;
     try {
       if (theme === 'paper') await page.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
       page.setDefaultTimeout(10000);
@@ -29,6 +31,7 @@ try {
       await page.route('**/api/view', async route => {
         const request = route.request().postDataJSON();
         const name = request?.name ?? request?.view;
+        if (name === 'workspace_team_card_day') dayReads += 1;
         if (!batchViews.has(name) || batches.has(name)) return route.continue();
         batches.set(name, null);
         const response = await route.fetch({
@@ -51,18 +54,37 @@ try {
       await card.locator('.file-tile').filter({ hasText: `Release ${release}` }).waitFor();
       assert.equal(await card.getByText(new RegExp(`Release ${release}$`)).count(), 1);
       await calendar.locator('.agent-calendar-days[aria-busy="false"]').waitFor();
-      await card.screenshot({ path: join(out, `${width}-${theme}-card.png`) });
-      const pageDay = calendar.locator(`[data-calendar-date="${pageDate}"]`);
-      const releaseDay = calendar.locator(`[data-calendar-date="${releaseDate}"]`);
-      assert.match(await pageDay.getAttribute('aria-label'), /^[^,]+, [^,]+$/);
-      assert.doesNotMatch(await releaseDay.getAttribute('aria-label'), /posts?$/);
+      const day = date => calendar.locator(`[data-calendar-date="${date}"]`);
+      const pageDay = day(pageDate);
+      const releaseDay = day(releaseDate);
+      const postDay = day(postDate);
+      const emptyDay = day(emptyDate);
+      assert.match(await postDay.getAttribute('aria-label'), /, 1 post$/);
+      assert.equal(await postDay.getAttribute('data-dot'), '1');
+      assert.equal(await postDay.getAttribute('data-output-only'), null);
+      assert.match(await pageDay.getAttribute('aria-label'), /, 1 output$/);
+      assert.match(await releaseDay.getAttribute('aria-label'), /, 1 output$/);
       assert.ok(await pageDay.isEnabled() && await releaseDay.isEnabled());
+      assert.ok(await emptyDay.isDisabled());
+      assert.equal(await emptyDay.getAttribute('data-output-only'), null);
+      const ring = await pageDay.evaluate(element => {
+        const style = getComputedStyle(element, '::after');
+        return [style.width, style.height, style.borderTopWidth, style.backgroundColor];
+      });
+      assert.deepEqual(ring, ['4px', '4px', '1px', 'rgba(0, 0, 0, 0)']);
+      assert.equal(await emptyDay.evaluate(element => getComputedStyle(element, '::after').content), 'none');
+      assert.equal(dayReads, 0, 'Loading the calendar makes no separate day requests');
+      await card.screenshot({ path: join(out, `${width}-${theme}-card.png`) });
+      await postDay.focus();
+      await page.keyboard.press('Tab');
+      assert.ok(await pageDay.evaluate(element => element === document.activeElement), 'Tab skips the empty day');
       const dialog = page.locator('.agent-calendar-dialog');
       await press(pageDay);
       await dialog.getByText('Notes without posts', { exact: true }).waitFor();
       assert.equal(await dialog.locator('.agent-calendar-summary-count').textContent(), '0 posts');
       await page.screenshot({ path: join(out, `${width}-${theme}-page-day.png`) });
       await press(button(dialog, 'Close day summary'));
+      await dialog.waitFor({ state: 'detached' });
       await press(releaseDay);
       await dialog.getByText(`Release ${release}`, { exact: true }).waitFor();
       assert.equal(await dialog.locator('.agent-calendar-summary-count').textContent(), '0 posts');

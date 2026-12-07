@@ -525,9 +525,8 @@ is already in the outputs.
 
 The Team page sends `allow_missing: true` on its cards, calendar and output
 batches. A readable Team returns its valid agents in request order even if a
-roster entry has gone stale. A day within the recorded calendar opens even
-when its post count is zero, so the selected day's own read can show pages
-and releases.
+roster entry has gone stale. A day opens when it has readable posts or
+outputs. Empty days are disabled.
 
 The output views look up candidate operations through indexed payload sources,
 file carriers and authored Notebook revisions. Larger candidate sets stay
@@ -543,9 +542,12 @@ its cursor unchanged. Undated Notebook pages appear after dated outputs.
 Dated posts before the Dec 1 timestamp cutover use their message send
 time in Recent, history, and a selected calendar day.
 
-The Team calendar groups readable posts into 14 local days. It seeks the
-agent's timed publications inside each day's boundaries and separately counts
-posts from the fixed legacy range. Missing days return zero.
+The Team calendar returns 14 local days with `date`, `post_count` and
+`output_count`. It seeks the agent's timed publications inside each day's
+boundaries and separately counts posts from the fixed legacy range. It counts
+readable files, current cover payloads, dated Notebook pages and attributed
+releases across the requested range. Each Notebook page contributes once per
+local day. A day with neither posts nor outputs has two zero counts.
 
 Each row has `kind`, `title` and `recorded_ms`, which is null for undated
 outputs. The destination fields depend on the row kind.

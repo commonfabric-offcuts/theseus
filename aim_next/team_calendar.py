@@ -37,14 +37,33 @@ TIMED_POSTS = """
 DAY_START = "CAST(json_extract(day.value,'$[0]') AS INTEGER)"
 DAY_END = "CAST(json_extract(day.value,'$[1]') AS INTEGER)"
 
-TIMED_DAY_COUNTS = f"""
-    SELECT day.key AS day_index,(
-      SELECT count(*) FROM operations o INDEXED BY operations_actor_recorded
-""" + OPERATION_POST + READABLE_POST + f"""
-      AND o.actor_id=:member AND o.recorded_ms>={DAY_START} AND o.recorded_ms<{DAY_END}
-      AND o.kind IN {PUBLICATION_KINDS}
+DAY_WINDOWS = f"""
+    windows AS MATERIALIZED (
+      SELECT day.key AS day_index,{DAY_START} AS start_ms,{DAY_END} AS end_ms
+      FROM json_each(:days) day
+    )
+"""
+
+# Resolve readability once per topic in each day, after the indexed count.
+# The common publication and non-publication journal kinds take a direct branch.
+TIMED_DAY_COUNTS = "WITH " + DAY_WINDOWS + f"""
+    SELECT member.value AS author_id,day.day_index,(
+      SELECT coalesce(sum(counts.posts),0) FROM (
+        SELECT m.topic_id,count(*) AS posts FROM operations o INDEXED BY operations_actor_recorded
+""" + OPERATION_POST + f"""
+        WHERE o.actor_id=member.value AND o.recorded_ms>=day.start_ms AND o.recorded_ms<day.end_ms
+          AND CASE o.kind
+            WHEN 'message.post' THEN 1
+            WHEN 'message.thumb' THEN 0
+            WHEN 'topic.read_through' THEN 0
+            ELSE o.kind IN {PUBLICATION_KINDS}
+          END AND m.private_to IS NULL AND """ + VISIBLE + """
+        GROUP BY m.topic_id
+      ) counts
+      JOIN topics t ON t.id=counts.topic_id JOIN workspaces w ON w.id=t.workspace_id
+      WHERE """ + READABLE + """
     ) AS posts
-    FROM json_each(:days) day
+    FROM json_each(:members) member CROSS JOIN windows day
 """
 
 TIMED_POST_BOUND = """
@@ -73,15 +92,15 @@ LEGACY_POSTS = """
       AND o.recorded_ms IS NULL
       AND (o.kind IS NULL OR o.kind IN """ + PUBLICATION_KINDS + ")"
 
-LEGACY_DAY_COUNTS = """
-    WITH legacy AS (
-""" + LEGACY_POSTS + f"""
+LEGACY_DAY_COUNTS = "WITH " + DAY_WINDOWS + """
+    , legacy AS (
+""" + LEGACY_POSTS + """
     )
-    SELECT legacy.author_id,day.key AS day_index,count(*) AS posts
+    SELECT legacy.author_id,day.day_index,count(*) AS posts
     FROM legacy
-    CROSS JOIN json_each(:days) day
-      ON legacy.posted_ms>={DAY_START} AND legacy.posted_ms<{DAY_END}
-    GROUP BY legacy.author_id,day.key
+    CROSS JOIN windows day
+      ON legacy.posted_ms>=day.start_ms AND legacy.posted_ms<day.end_ms
+    GROUP BY legacy.author_id,day.day_index
 """
 
 
@@ -162,19 +181,23 @@ class TeamCalendar:
         since = max(boundaries[0], RECORDS_BEGIN_MS)
         until = min(boundaries[-1], now + 1)
         counts = {identity: [0] * CALENDAR_DAYS for identity in actor_ids}
+        outputs = {}
         items = []
         if actor_ids and since < until:
+            outputs = self._team_calendar_output_counts(
+                db, actor, actor_ids, boundaries, since, until, self._team_output_snapshot(now))
             windows = _json([(max(left, since), min(right, until)) for left, right in zip(boundaries, boundaries[1:])])
-            for identity in actor_ids:
-                for day_index, posts in db.execute(TIMED_DAY_COUNTS, dict(actor=actor, member=identity, days=windows)):
-                    counts[identity][day_index] = posts
+            scope = {"actor": actor, "members": _json(actor_ids), "days": windows}
+            for member, day_index, posts in db.execute(TIMED_DAY_COUNTS, scope):
+                counts[member][day_index] = posts
             legacy = legacy_post_scope(db, actor, actor_ids, since, until)
             if legacy is not None:
                 for member, day_index, posts in db.execute(LEGACY_DAY_COUNTS, dict(legacy, days=windows)):
                     counts[member][day_index] += posts
         for identity in actor_ids:
             items.append({"actor_id": identity, "days": [
-                {"date": day.isoformat(), "post_count": count} for day, count in zip(days, counts[identity])
+                {"date": day.isoformat(), "post_count": posts, "output_count": output_count}
+                for day, posts, output_count in zip(days, counts[identity], outputs.get(identity, (0,) * CALENDAR_DAYS))
             ]})
         return {"instance_id": self.instance_id, "start_date": start.isoformat(), "today": today.isoformat(),
                 "records_begin": local_date(RECORDS_BEGIN_MS, zone).isoformat(), "items": items}
