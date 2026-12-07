@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from aim_next import Store
 from aim_next.operation_records import record_operation
-from aim_next.team import CARD_HISTORY_OPERATIONS, CARD_HISTORY_POSTS, CARD_HISTORY_PRIOR_TOPIC, CARD_WINDOW_MS, RECENT_CARD_TOPICS
+from aim_next.team import CARD_HISTORY_OPERATIONS, CARD_HISTORY_POSTS, CARD_WINDOW_MS, RECENT_CARD_TOPICS
 import test_store as store_fixture
 import test_tool_core as tool_fixture
 import test_workspace_team_278 as team_fixture
@@ -159,7 +159,7 @@ class CardReadCase(unittest.TestCase):
             self.assertIsNotNone(first["next_cursor"])
             self.assertNotIn(hidden, json.dumps(first))
             cross_actor = self.view(name, {"actor_id": "agent-b", "cursor": first["next_cursor"]})
-            self.assertEqual(cross_actor["error"]["code"], "INVALID_ARGUMENT")
+            self.assertEqual(cross_actor["error"]["code"], "RESYNC_REQUIRED")
             second = self.view(name, dict(scope, cursor=first["next_cursor"]))
             self.assertEqual([item["topic_id"] for item in second["items"]], ["t1", "older"])
             if second["next_cursor"] is not None:
@@ -194,10 +194,31 @@ class CardReadCase(unittest.TestCase):
         self.assertEqual([items[0], items[-1]], [newest["message_id"], legacy["message_id"]])
         self.assertIsNone(pages[-1]["next_cursor"])
 
-    def test_history_plans_seek_the_operation_range_and_only_check_one_topic_for_duplicates(self):
+    def test_history_retry_returns_the_same_rows_and_bookmarks_can_expire(self):
         self.create_topic()
-        scope = {"actor": "owner", "member": "agent-a", "limit": 257, "through_order": 1000,
-                 "before_ms": NOW - 2, "before_order": 900, "orders": "[1,2]", "topic": "t1"}
+        self.topic("two")
+        self.topic("three")
+        self.post("three", NOW - 3)
+        self.post("two", NOW - 2)
+        self.post("t1", NOW - 1)
+        scope = {"actor_id": "agent-a", "limit": 1}
+        name = "workspace_team_card_topics"
+        first = self.view(name, scope)
+        self.assertEqual(set(first["next_cursor"]), {"token"})
+        continuation = dict(scope, cursor=first["next_cursor"])
+        second = self.view(name, continuation)
+        retry = self.view(name, continuation)
+        self.assertEqual(second["items"], retry["items"])
+        with patch("aim_next.team.CARD_HISTORY_CURSOR_LIMIT", 1):
+            expired = self.view(name, scope)["next_cursor"]
+            self.view(name, scope)
+            refused = self.view(name, dict(scope, cursor=expired))
+            self.assertEqual(refused["error"]["code"], "RESYNC_REQUIRED")
+
+    def test_history_plans_seek_the_operation_range_and_probe_messages_by_key(self):
+        self.create_topic()
+        scope = {"actor": "owner", "member": "agent-a", "limit": 257,
+                 "before_ms": NOW - 2, "before_order": 900, "orders": "[1,2]"}
         for position in ("o.recorded_ms IS NOT NULL", "o.recorded_ms<:before_ms",
                          "o.recorded_ms=:before_ms AND o.rowid<:before_order",
                          "o.recorded_ms IS NULL AND o.rowid<:before_order"):
@@ -207,9 +228,6 @@ class CardReadCase(unittest.TestCase):
             self.assertNotIn("TEMP B-TREE", plan)
         plan = "\n".join(row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + CARD_HISTORY_POSTS, scope))
         self.assertIn("sqlite_autoindex_messages_2 (author_id=? AND operation_id=?)", plan)
-        plan = "\n".join(row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + CARD_HISTORY_PRIOR_TOPIC, scope))
-        self.assertIn("public_actor_writing (topic_id=? AND author_id=?)", plan)
-        self.assertNotIn("TEMP B-TREE", plan)
 
     def test_card_team_only_shows_an_opening_for_one_visible_waiting_ask(self):
         self.create_topic()

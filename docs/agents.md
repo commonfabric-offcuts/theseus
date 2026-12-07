@@ -433,6 +433,7 @@ readable topics using bounded operation windows. Pass back
 `next_cursor` unchanged to hold the first page's publication window.
 A window can return a short or empty page with a continuation.
 `next_cursor: null` marks the end. Access is checked again on each page.
+If Core returns `RESYNC_REQUIRED`, reopen All Topics from the first page.
 A card preview stops after finding its three topics.
 
 `last_recorded_act` is `{recorded_ms, source}` for the newest successful
