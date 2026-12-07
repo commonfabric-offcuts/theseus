@@ -713,9 +713,12 @@ The installed deploy guard owns the harness and its fixture sources.
 The pair keeps its disposable databases in the selected instance's owned test
 temporary directory. The test lease protects an active pair from the sweep.
 When the browser and fixtures close, the scratch databases are removed and
-the logs and timing receipt stay with the evidence. If the pair is cut short
-while a fixture is still writing, the sweep can remove it after the lease and
-open handles are gone.
+the logs and timing receipt stay with the evidence. If Finder writes
+metadata while a release-speed or notebook fixture directory is being removed,
+cleanup retries that directory once if the remaining entries are regular
+`.DS_Store` or `._*` files. Cleanup leaves other residual entries in place and
+reports any remaining error. If the pair is cut short while a fixture is still
+writing, the sweep can remove it after the lease and open handles are gone.
 
 The routine landing runner selects `--routine` for both sides. Each side
 receives a database with at least 30,000 messages, 7,085
