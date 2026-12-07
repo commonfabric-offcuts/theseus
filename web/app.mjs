@@ -113,7 +113,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine } from './pipeline.mjs';
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
-import { followTeamCommits, HealthTeamLink, TeamPage } from './team-page.mjs';
+import { followTeamCommits, HealthTeamLink, loadTeamCardViews, TeamPage } from './team-page.mjs';
 import { PeopleAdminPage } from './people-admin-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
 import { NotebookPage } from './notebook-page.mjs';
@@ -7509,8 +7509,7 @@ async function initializeTeamPage(route) {
   document.body.dataset.teamPage = '';
   const host = $('team-page');
   host.hidden = false;
-  // This deferred asset is served with the document's build, outside the startup archive.
-  const { TeamCardViews } = await import(new URL('./team-agent-cards.js', import.meta.url).href);
+  const { TeamCardViews } = await loadTeamCardViews();
   if (retired) return;
   const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor,
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });

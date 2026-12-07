@@ -10,6 +10,12 @@ import { roleChips } from './role-chips.mjs';
 const labels = { person: 'Person', hosted: 'Hosted', mac: "On Tony's Mac" };
 const holdWords = { deliveries: 'message', asks: 'ask', pieces: 'piece', teams: 'outcome' };
 const listTitles = { deliveries: 'Waiting deliveries', asks: 'Open asks', pieces: 'Build work', teams: 'Team outcomes' };
+
+// The Team route loads the card presentation alongside its build's assets.
+export function loadTeamCardViews() {
+  return import(new URL('./team-agent-cards.js', import.meta.url).href);
+}
+
 const filters = [
   { id: 'everyone', label: 'Everyone', empty: 'No team members to show.' },
   { id: 'hosted', label: 'Hosted', empty: 'No hosted agents on this team.' },
