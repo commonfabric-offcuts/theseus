@@ -112,6 +112,10 @@ class RunningSeatHost(fixture.HostCase):
         expected_routes = sorted([(fixture.AGENT,), ('evidence-scribe',)])
         self.assertEqual(self.sql(routes_sql, (queue_wake.ROUTES_KEY,)), expected_routes)
         self.stop_clean(first)
+        route = self.host_dir / 'seats' / seat['id'] / 'route.json'
+        value = json.loads(route.read_text())
+        value['mcp_servers'] = {'seat_probe': {'command': '/usr/bin/python3', 'args': ['fixture.py']}}
+        route.write_text(json.dumps(value))
         second = self.runner('--seat-template', fixture.AGENT)
         conversation = self.store.view('lead', 'conversation', {'workspace_id': 'w1'})['conversation']
         self.act('message.post', {'body': 'Continue in the same native context.', 'addressees': ['evidence-scribe'], 'intent': 'tell'},
@@ -119,6 +123,9 @@ class RunningSeatHost(fixture.HostCase):
         second.event('host_turn_end', thread=seat['thread_id'], status='completed')
         self.assertEqual(self.sql(routes_sql, (queue_wake.ROUTES_KEY,)), expected_routes)
         self.stop_clean(second)
+        resumed = [row['in']['params'] for row in self.wire() if row.get('in', {}).get('method') == 'thread/resume'
+                   and row['in']['params']['threadId'] == seat['thread_id']]
+        self.assertEqual(resumed[-1]['config']['mcp_servers'], value['mcp_servers'])
         self.assertEqual(len([row for row in self.wire() if row.get('in', {}).get('method') == 'thread/start']), 2)
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE author_id='evidence-scribe'"), [(2,)])
         self.assertEqual(self.sql('SELECT count(DISTINCT thread_id) FROM hosted_turns WHERE recipient_id=?', ('evidence-scribe',)), [(1,)])

@@ -196,11 +196,21 @@ class SeatHost:
                  'cwd': config.cwd, 'model': config.model, 'writable_roots': list(config.writable_roots),
                  'permission_mode': config.permission_mode, 'reasoning_effort': config.reasoning_effort,
                  'instructions': config.instructions}
-        _write_same(Path(config.config_path), (json.dumps(value, sort_keys=True, indent=1) + '\n').encode('utf-8'))
+        route = Path(config.config_path)
+        if os.path.lexists(route):
+            _, installed = broker_routes._private(route)
+            if {name: setting for name, setting in installed.items() if name != 'mcp_servers'} != value:
+                raise SeatRefusal('path_conflict')
+        else:
+            _write_same(route, (json.dumps(value, sort_keys=True, indent=1) + '\n').encode('utf-8'))
         from .authority import AuthorityError
         from .route_pins import RoutePinError
         try:
             return self.loop._storage(lambda: broker_routes.preflight_hosted(config.config_path, seat['agent_id'], self.loop.profile))
+        except broker_routes.BrokerConfigError as error:
+            if error.code == 'invalid_mcp_servers':
+                raise SeatRefusal(error.code) from error
+            raise
         except (RoutePinError, AuthorityError) as error:
             raise SeatRefusal('route_conflict') from error
 
