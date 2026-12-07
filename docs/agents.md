@@ -434,7 +434,8 @@ readable topics using bounded operation windows. Pass back
 A window can return a short or empty page with a continuation.
 `next_cursor: null` marks the end. Access is checked again on each page.
 If Core returns `RESYNC_REQUIRED`, reopen All Topics from the first page.
-A card preview stops after finding its three topics.
+A card preview stops after finding three readable topics among the newest
+256 operations in its 14-day window. All Topics can continue past that window.
 
 `last_recorded_act` is `{recorded_ms, source}` for the newest successful
 write with a readable shared source. Sources identify messages, Notebook
