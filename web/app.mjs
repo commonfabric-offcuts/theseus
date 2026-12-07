@@ -113,7 +113,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine } from './pipeline.mjs';
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
-import { followTeamCommits, HealthTeamLink, TeamPage } from './team-page.mjs';
+import { followTeamCommits, HealthTeamLink, loadTeamCardViews, TeamPage } from './team-page.mjs';
 import { PeopleAdminPage } from './people-admin-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
 import { NotebookPage } from './notebook-page.mjs';
@@ -5776,11 +5776,12 @@ async function initialize() {
   const pageAnchor = route.kind === 'topic' && route.page ? { id: route.page, revision: route.revision ?? null } : null;
   // A topic's unread count opens it at its oldest unread message (item 613).
   const atUnread = route.kind === 'topic' && route.at === 'unread';
+  const atLatest = route.kind === 'topic' && route.at === 'latest';
   if (anchored) {
     const linked = checkedView(await api.view('source', { source_ref: { kind: 'message', id: anchored } }, { readClass: 'foreground' }), bootstrap.instance_id);
     topicId = linked.topic_id;
   }
-  if (anchored || pageAnchor || atUnread) {
+  if (anchored || pageAnchor || atUnread || atLatest) {
     route = { kind: 'topic', id: topicId };
     if (!menuArrival && !openingPeopleLink) shell.rename(route, location.hash);
   }
@@ -6484,7 +6485,7 @@ async function initialize() {
   // has had its first answer, read or refused (noteRead), so neither moves a
   // card the page has already counted.
   const initialLanding = async () => {
-    if (!dossierPaging || anchored || pageAnchor || route.act || atUnread || notebookReturning()) return;
+    if (!dossierPaging || anchored || pageAnchor || route.act || atUnread || atLatest || notebookReturning()) return;
     const gesture = readingGesture, landing = landingSerial;
     const current = () => !retired && !topicUnavailable && gesture === readingGesture && landing === landingSerial;
     if (hasSavedPlace && await landAtDossierHeader(place.root, place.offset, null, { current, keepSaved: true })) return;
@@ -6593,6 +6594,13 @@ async function initialize() {
       return landUnreadMessage(views.oldestUnread, { still });
     };
     if (atUnread) run(() => firstReading.then(landOnUnread));
+    if (atLatest && result.summary.latest_message_id) {
+      const gesture = readingGesture;
+      const current = () => still() && gesture === readingGesture;
+      run(() => firstReading.then(() => {
+        if (current()) return landOnMessage(result.summary.latest_message_id, arrivalNavigation, current);
+      }));
+    }
     if (anchored && anchoredLand) {
       run(async () => {
         const arrival = menuArrival && consumeMenuRoute(menuArrival);
@@ -7509,12 +7517,18 @@ async function initializeTeamPage(route) {
   document.body.dataset.teamPage = '';
   const host = $('team-page');
   host.hidden = false;
+  const { TeamCardViews } = await loadTeamCardViews();
+  if (retired) return;
+  const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor,
+    read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
-  const page = new TeamPage({ host, workspace: route.id, member: route.member, current: () => !retired, backHost: $('workspace-name'), color: colorShown,
+  const page = new TeamPage({ host, workspace: route.id, member: route.member, cards, current: () => !retired, backHost: $('workspace-name'), color: colorShown,
     read: (name, args) => pipelineView(name, args), reload: () => teamRefresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
       { actor_id, present: true }, { workspace_revision }, operation) });
   teamRefresh = followTeamCommits({ load: () => page.load(), live, onError: failed });
+  const stop = teamRefresh.dispose;
+  teamRefresh.dispose = () => { stop(); cards.dispose(); };
   colors.listen(() => { if (!retired) page.paintIdentityColors(); });
   await Promise.all([colors.load('foreground').catch(() => {}), teamRefresh.refresh()]);
   document.body.dataset.ready = 'true';

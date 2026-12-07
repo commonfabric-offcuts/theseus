@@ -308,6 +308,15 @@ test('a topic opened at its oldest unread message has an address of its own, and
   assert.throws(() => routeHref({ kind: 'topic', id: 't-kitchen', at: 'unread', message: 'm-1' }), /incomplete|ambiguous/);
 });
 
+test('Team links can request the latest message without naming a cached message or page', () => {
+  const route = { kind: 'topic', id: 't-kitchen', at: 'latest' };
+  assert.deepEqual(topicTarget('t-kitchen', null, 'latest'), route);
+  assert.equal(routeHref(route), '?topic=t-kitchen&at=latest');
+  assert.deepEqual(parseRoute(new URL('https://example.test/' + routeHref(route))), route);
+  assert.throws(() => routeHref({ ...route, message: 'm-1' }), /incomplete|ambiguous/);
+  assert.throws(() => routeHref({ ...route, page: 'n-1' }), /incomplete|ambiguous/);
+});
+
 test('Notebook writing links name Text or Cards without changing the page identity',()=>{
   for(const view of ['text','cards']){
     const route={kind:'cards',id:'n-notes',view};
