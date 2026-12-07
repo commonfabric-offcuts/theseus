@@ -67,7 +67,11 @@ export class TeamCardCalendar {
     const controls = element(doc, 'div', 'agent-calendar-controls');
     const back = button(doc, 'Previous two weeks', '‹', () => this.navigate(state, isoDay(state.start, -DAYS)));
     const today = button(doc, 'Current two weeks', 'Today', () => this.navigate(state, currentCalendarStart(this.today)));
-    const forward = button(doc, 'Next two weeks', '›', () => this.navigate(state, isoDay(state.start, DAYS)));
+    const forward = button(doc, 'Next two weeks', '›', () => {
+      const next = isoDay(state.start, DAYS);
+      const current = currentCalendarStart(this.today);
+      this.navigate(state, next < current ? next : current);
+    });
     controls.append(back, today, forward);
     header.append(label, range, controls);
     const grid = element(doc, 'div', 'agent-calendar-days');
@@ -96,9 +100,11 @@ export class TeamCardCalendar {
     state.range.textContent = `${shortDate.format(Date.parse(state.start))}–${shortDate.format(Date.parse(isoDay(state.start, 13)))}`;
     state.back.disabled = state.start <= this.recordsBegin;
     state.back.title = state.back.disabled ? `Records begin ${shortDate.format(Date.parse(this.recordsBegin))}` : '';
-    state.forward.disabled = state.start >= currentCalendarStart(this.today);
-    state.today.disabled = state.forward.disabled;
-    if (!state.buttons.has(state.start)) {
+    const current = currentCalendarStart(this.today);
+    state.forward.disabled = state.start >= current;
+    state.today.disabled = state.start === current;
+    const renderedStart = state.buttons.keys().next().value;
+    if (renderedStart !== state.start) {
       state.grid.replaceChildren();
       state.buttons.clear();
       for (let offset = 0; offset < DAYS; offset += 1) {
@@ -156,7 +162,6 @@ export class TeamCardCalendar {
       });
       if (this.disposed || answer.start_date !== start) return;
       this.recordsBegin = answer.records_begin;
-      this.today = answer.today;
       for (const item of answer.items) {
         const state = this.cards.get(item.actor_id);
         if (!state || !actor_ids.includes(item.actor_id) || !state.ranges.has(start)) continue;
@@ -167,6 +172,7 @@ export class TeamCardCalendar {
       // The next visibility refresh can retry without disturbing the card.
     } finally {
       this.reading = false;
+      // Recheck the local date after a response, which may have crossed midnight.
       void this.refresh();
     }
   }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { currentCalendarStart, TeamCardCalendar } from '../web/team-agent-calendar.js';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 
 test('the current calendar shows last week and this week, starting on Sunday', () => {
   assert.equal(currentCalendarStart('2026-12-06'), '2026-11-29');
@@ -52,4 +53,65 @@ test('calendar reads group visible card ranges and throttle each range to a minu
   calendar.doc.visibilityState = 'visible';
   await calendar.refresh();
   assert.equal(snapshots.length, 5);
+});
+
+test('a Saturday range response received on Sunday advances current calendars', async context => {
+  const saturday = '2026-12-12';
+  const sunday = '2026-12-13';
+  const oldStart = '2026-11-29';
+  const newStart = '2026-12-06';
+  const pastStart = '2026-11-15';
+  let now = Date.parse('2026-12-13T07:59:59Z');
+  context.mock.method(Date, 'now', () => now);
+  const requests = [];
+  const beforeMidnight = Promise.withResolvers();
+  const doc = miniDocument();
+  doc.visibilityState = 'visible';
+  const calendar = new TeamCardCalendar({
+    host: { ownerDocument: doc },
+    visible: new Set(['current', 'past']),
+    workspace: 'work',
+    async read(_name, args) {
+      requests.push(args);
+      if (requests.length === 1) await beforeMidnight.promise;
+      return { start_date: args.start_date, records_begin: '2026-11-26', today: sunday,
+        items: args.actor_ids.map(actor_id => ({ actor_id, days: [] })) };
+    },
+  });
+  calendar.zone = 'America/Los_Angeles';
+  calendar.today = saturday;
+  for (const actor of ['current', 'past', 'offscreen']) {
+    calendar.mount(doc.createElement('article'), { actor_id: actor });
+  }
+  const current = calendar.cards.get('current');
+  const past = calendar.cards.get('past');
+  const offscreen = calendar.cards.get('offscreen');
+  past.start = pastStart;
+  past.ranges.set(pastStart, { started: now });
+  calendar.paint(past);
+  assert.equal(current.grid.children[0].dataset.calendarDate, oldStart);
+  const pending = calendar.refresh();
+  assert.equal(requests[0].start_date, oldStart);
+  now += 1_000;
+  beforeMidnight.resolve();
+  await pending;
+  assert.equal(calendar.today, sunday);
+  assert.equal(current.start, newStart);
+  assert.equal(current.grid.children[0].dataset.calendarDate, newStart);
+  assert.equal(current.grid.children.at(-1).dataset.calendarDate, '2026-12-19');
+  assert.equal(current.buttons.get(sunday).getAttribute('data-today'), '');
+  assert.equal(offscreen.start, newStart);
+  assert.equal(offscreen.ranges.size, 0);
+  assert.equal(past.start, pastStart);
+  now += 60_000;
+  await calendar.refresh();
+  assert.deepEqual(requests.filter(read => read.actor_ids.includes('current')).map(read => read.start_date),
+    [oldStart, newStart, newStart]);
+  past.forward.listeners.click();
+  assert.equal(past.start, oldStart);
+  past.forward.listeners.click();
+  assert.equal(past.start, newStart);
+  assert.equal(past.forward.disabled, true);
+  assert.equal(past.today.disabled, true);
+  await new Promise(resolve => setImmediate(resolve));
 });
