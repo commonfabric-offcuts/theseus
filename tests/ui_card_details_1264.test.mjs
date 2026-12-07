@@ -187,19 +187,25 @@ for(const pointerType of ['mouse','touch'])test('1264 '+pointerType+' title rena
   f.doc.addEventListener=(type,callback,options)=>{
    assert.equal(type,'pointerdown');assert.equal(options.once,true);capture=callback;
   };
+  const pointer={pointerType,isPrimary:true,pointerId:1,clientX:10,clientY:20};
   const down=target=>{
-   const next=capture;capture=null;next?.(event(target,{pointerType,isPrimary:true}));
+   const next=capture;capture=null;next?.(event(target,pointer));
+   target.onpointerdown?.(event(target,pointer));
   };
   const tap=timeStamp=>{
    down(name);
-   name.onpointerup(event(name,{pointerType,isPrimary:true,timeStamp,clientX:10,clientY:20}));
+   name.onpointerup(event(name,{...pointer,timeStamp}));
    name.onclick(event(name,{timeStamp,detail:1}));
   };
   tap(100);
   down(row.querySelector('.stack-star'));
   tap(220);
   assert.deepEqual(f.calls,[],'an intervening touch keeps the next title tap single');
+  down(name);
+  name.onpointerup(event(name,{...pointer,timeStamp:260,clientX:60}));
   tap(320);
+  assert.deepEqual(f.calls,[],'a swipe consumes the previous tap even without a click');
+  tap(420);
  }else name.ondblclick(event(name,{pointerType}));
  assert.equal(f.calls.length,1);assert.equal(f.calls.at(-1)[0],'rename');assert.equal(f.calls.at(-1)[1].head,current);
  assert.equal(headClick(f.list,f.entry('root'),event(row.querySelector('.stack-hide'),{pointerType})),true);assert.equal(f.state.levels.get('root'),'folded');assert.equal(f.row().querySelector('.stack-hide'),null);

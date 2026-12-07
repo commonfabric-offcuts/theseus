@@ -946,26 +946,35 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   };
   // A single click leaves text selection to the browser and never reaches
   // the head row's fold or the message card's Reply.
-  name.onpointerup = event => {
+  name.onpointerdown = event => {
+    const last = state.lastTitleTap;
+    state.lastTitleTap = null;
     state.titleTouch = event.pointerType === 'touch' && event.isPrimary
-      ? { name, at: event.timeStamp, x: event.clientX, y: event.clientY } : null;
+      ? { name, pointer: event.pointerId, x: event.clientX, y: event.clientY, last } : null;
   };
-  name.onpointercancel = () => { state.titleTouch = null; state.lastTitleTap = null; };
+  name.onpointerup = event => {
+    const touch = state.titleTouch;
+    if (touch?.name !== name || touch.pointer !== event.pointerId) return;
+    if (Math.hypot(event.clientX - touch.x, event.clientY - touch.y) > 12) state.titleTouch = null;
+    else touch.at = event.timeStamp;
+  };
+  name.onpointercancel = () => { state.titleTouch = null; };
   name.onclick = event => {
     event.stopPropagation();
-    const touch = state.titleTouch, last = state.lastTitleTap;
+    const touch = state.titleTouch;
     state.titleTouch = null;
-    state.lastTitleTap = null;
-    if (!touch || touch.name !== name || event.detail === 0 || event.timeStamp - touch.at > 400) return;
-    // WebKit delivers the taps but no dblclick. Use the two accepted clicks
-    // so cancelled touches, scrolling and the dossier's hold menu never rename.
-    if (last?.name === name && touch.at - last.at <= 350 && Math.hypot(touch.x - last.x, touch.y - last.y) <= 24) {
+    if (touch?.name !== name || touch.at === undefined || event.detail === 0 || event.timeStamp - touch.at > 400) return;
+    // WebKit delivers the taps but no dblclick. Only an accepted click
+    // completes a tap, and the next press consumes it even if it becomes a swipe.
+    const { last, at, x, y } = touch;
+    if (last?.name === name && at - last.at <= 350 && Math.hypot(x - last.x, y - last.y) <= 24) {
       rename(event);
       return;
     }
-    state.lastTitleTap = touch;
+    const tap = { name, at, x, y };
+    state.lastTitleTap = tap;
     doc.addEventListener('pointerdown', next => {
-      if (state.lastTitleTap !== touch) return;
+      if (state.lastTitleTap !== tap) return;
       if (next.pointerType !== 'touch' || !next.isPrimary || !name.contains(next.target)) state.lastTitleTap = null;
     }, { capture: true, passive: true, once: true });
   };
