@@ -1313,10 +1313,14 @@ export class StackFeed {
           return;
         }
         sentRow.dataset.sentFocus = '';
-        sentRow.addEventListener('blur', () => {
+        const clearSentFocus = () => queueMicrotask(() => {
+          // A paint can move the same keyed row and restore its focus.
+          if (this.doc.activeElement === sentRow) return;
           delete sentRow.dataset.sentFocus;
           sentRow.removeAttribute('tabindex');
-        }, { once: true });
+          sentRow.removeEventListener('blur', clearSentFocus);
+        });
+        sentRow.addEventListener('blur', clearSentFocus);
       }
     }, true);
   }
