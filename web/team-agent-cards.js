@@ -293,7 +293,7 @@ export class TeamCardViews {
     } else {
       rows = value.topics.map(item => topicRow(doc, item, this.reader));
     }
-    arrangeCardFocusRows(doc, topics, rows, all);
+    arrangeCardFocusRows(doc, topics, rows, all, { preferNeighbor: true });
   }
 
   focusTarget(actor, previous) {

@@ -127,6 +127,22 @@ try {
       'Reordering outputs keeps the same focused link');
     await page.evaluate(() => fixture.paintOutputs([{ ...fixture.otherFile, title: 'Updated second file' }, fixture.file]));
     assert.ok(await isFocused(page.getByRole('link', { name: 'Updated second file' })));
+    const all = page.locator('.agent-card-outputs').getByRole('button', { name: 'All ›' });
+    await page.evaluate(() => fixture.paintOutputs([fixture.file]));
+    assert.ok(await isFocused(all), 'Removing the focused file moves focus to Outputs All');
+    await page.keyboard.press('Enter');
+    const history = page.getByRole('dialog', { name: 'Outputs · Builder' });
+    await history.waitFor();
+    await page.keyboard.press('Escape');
+    await history.waitFor({ state: 'hidden' });
+
+    await page.evaluate(() => fixture.paintOutputs([fixture.file, {
+      kind: 'page', title: 'Notebook', source_ref: { kind: 'memory', id: 'notes', revision: 1 },
+      owner_scope: { kind: 'workspace', id: 'fixture' },
+    }]));
+    await focus(page, 'First file', 'Notebook');
+    await page.evaluate(() => fixture.paintOutputs([fixture.file]));
+    assert.ok(await isFocused(all), 'Removing the focused Notebook moves focus to Outputs All');
   });
 
   await check('output-revisions', async page => {

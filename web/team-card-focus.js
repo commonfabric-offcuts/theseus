@@ -33,7 +33,7 @@ export function matchingCardControl(previous, controls) {
   return labeled.length === 1 ? labeled[0] : null;
 }
 
-export function arrangeCardFocusRows(doc, host, fresh, fallback) {
+export function arrangeCardFocusRows(doc, host, fresh, fallback, { preferNeighbor = false } = {}) {
   const previous = [...host.children];
   const active = doc.activeElement;
   const activeRow = active?.closest('[data-agent-card-row]');
@@ -47,6 +47,7 @@ export function arrangeCardFocusRows(doc, host, fresh, fallback) {
   if (at < 0 || (active === doc.activeElement && active.isConnected)) return;
   if (doc.activeElement !== doc.body && doc.activeElement !== active && doc.activeElement) return;
   const controls = next.map(controlIn).filter(Boolean);
-  const neighbor = active.dataset.agentCardSource ? fallback : controls[at] ?? controls.at(-1) ?? fallback;
-  (matchingCardControl(active, controls) ?? neighbor)?.focus({ preventScroll: true });
+  const neighbor = preferNeighbor ? controls[at] ?? controls.at(-1) : null;
+  const target = matchingCardControl(active, controls) ?? neighbor ?? fallback;
+  target?.focus({ preventScroll: true });
 }
