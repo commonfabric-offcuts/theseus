@@ -286,6 +286,8 @@ VIEWS = {
     "workspace_members": {"workspace_id", "cursor", "limit"},
     "workspace_team": {"workspace_id"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
+    "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone"},
+    "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
     "workspace_retired": {"workspace_id", "cursor", "limit"},
     "agent_retirement_preview": {"workspace_id", "actor_id"},
     "workspace_retired_name": {"workspace_id", "name"},
