@@ -128,6 +128,8 @@ deferred disk reading becomes stale after three minutes without an idle sample.
 An instance can set its floor in
 `machine-health.json` beside the database, for example
 `{"disk_floor_gb": 50}`. An absent or invalid setting uses 50 GB (50,000,000,000 bytes).
+Set `disk_cleanup_topic` to the topic ID of the filed test-file cleanup work
+to link that item from the day cover's disk warning.
 
 When the source changes from AC to battery, the battery crosses below 30%,
 or free space crosses below the floor, the runner queues a Health notice
