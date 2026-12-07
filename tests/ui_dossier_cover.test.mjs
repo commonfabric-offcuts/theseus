@@ -43,8 +43,7 @@ test('Ask about pairs the namer with the full fresh decision quote on a decision
     coverSheet(doc, cover, { ...ctx, namer: 'agent-b' });
     const quote = { source: { kind: 'cover', id: 'm-root', revision: 3, part: 'decision.m-yes' },
       start: 0, end: Array.from(excerpt).length, excerpt, section: 'Decided' };
-    assert.deepEqual(targets[0].targets[1], { keeper: 'agent-b', quote });
-    assert.equal(targets[0].targets[0].quote, null);
+    assert.deepEqual(targets[0], { id: 'm-root', topicId: 't-1', keeper: 'agent-b', quote });
     assert.notEqual(coverKey(cover, ctx), coverKey(cover, { ...ctx, namer: 'agent-b' }));
   } finally {
     configureCoverActions(null);

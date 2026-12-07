@@ -40,14 +40,14 @@ export class CoverAsks {
     this.drafts = new Map();
   }
 
-  mount(controls, { id, topicId, targets }) {
+  mount(controls, { id, topicId, keeper, quote }) {
     const context = { instanceId: this.instanceId, actor: this.actor, kind: 'reply', topicId, sourceRef: { kind: 'cover', id } };
     const key = editorKey(context);
     if (!this.drafts.has(key)) this.drafts.set(key, { id, topicId, context, key, controls: new Set(), writing: null, ready: false });
     const entry = this.drafts.get(key);
     for (const other of entry.controls) if (other !== controls && !other.row.isConnected) entry.controls.delete(other);
     entry.controls.add(controls);
-    controls.targets = targets;
+    controls.target = { keeper, quote };
     controls.field.oninput = () => {
       const target = this.target(entry, controls);
       if (!this.canWrite(entry) || !controls.row.isConnected || !target) {
@@ -105,8 +105,10 @@ export class CoverAsks {
   }
 
   target(entry, controls) {
-    const candidates = entry.writing ? [entry.writing] : controls.targets;
-    return candidates.find(({ keeper, quote }) => keeper && quote && keeper !== this.actor && this.eligible(keeper, entry.topicId));
+    const target = entry.writing ?? controls.target;
+    const { keeper, quote } = target;
+    if (keeper && quote && keeper !== this.actor && this.eligible(keeper, entry.topicId)) return target;
+    return null;
   }
 
   paintRecipients(topicId) {

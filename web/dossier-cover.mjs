@@ -1043,7 +1043,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       askField = kept?.scope === scope && kept.askField || drawCoverAsk(doc, row);
       if (row !== askField.row) preferred.set(row, askField.row);
       coverActions.writeAsk(askField, { id: ctx.rootId, topicId: ctx.topicId,
-        targets: [{ keeper: writer, quote: askQuote }, { keeper: ctx.namer, quote: decisionQuote }] });
+        keeper: writer ?? ctx.namer, quote: writer ? askQuote : decisionQuote });
     }
     footer = coverFooter(doc, cover, ctx, sameScope ? kept.footer : null);
     const footerRow = sameScope ? element(doc, 'div', 'cover-footer') : footer.row;
