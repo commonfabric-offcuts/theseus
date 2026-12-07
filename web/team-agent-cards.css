@@ -68,6 +68,7 @@ dialog.agent-calendar-dialog {
   inset: 0;
   margin: auto;
   width: min(460px, calc(100% - 32px));
+  height: fit-content;
   max-width: none;
   border-radius: .9rem;
 }
