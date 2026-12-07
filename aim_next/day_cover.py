@@ -351,7 +351,7 @@ class DayCover:
         if not previous.get("message_id") or self._closed(db, workspace_id):
             return
         selection = dict(previous)
-        disk = machine_health.disk_warning(machine_health.read(db), now)
+        disk = machine_health.disk_warning(machine_health.read(db), now, include_cleanup=True)
         busy = None
         if refused:
             reads = "read" if refused == 1 else "reads"

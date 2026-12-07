@@ -18,18 +18,25 @@ STALE_MS = 3 * SAMPLE_SECONDS * 1000
 DISK_HISTORY_SAMPLES = 120
 DISK_HISTORY_MS = DISK_HISTORY_SAMPLES * SAMPLE_SECONDS * 1000
 STATE_KEY = "health.machine"
+TOPIC_ID = re.compile(r"t-[0-9a-f]{32}")
 
 
-def disk_floor(directory):
-    """Return the instance's configured floor in bytes."""
+def _disk_settings(directory):
+    """Read the disk floor and optional cleanup topic from instance settings."""
     try:
         config = json.loads((directory / "machine-health.json").read_text(encoding="utf-8"))
-        gb = config["disk_floor_gb"]
-        if type(gb) in (int, float) and 0 < gb <= 1_000_000 and int(gb * GB):
-            return int(gb * GB)
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
-        pass
-    return DEFAULT_DISK_FLOOR_BYTES
+    except (OSError, ValueError, RecursionError):
+        config = {}
+    if not isinstance(config, dict):
+        config = {}
+    floor = DEFAULT_DISK_FLOOR_BYTES
+    gb = config.get("disk_floor_gb")
+    if type(gb) in (int, float) and 0 < gb <= 1_000_000:
+        floor = int(gb * GB) or floor
+    topic = config.get("disk_cleanup_topic")
+    if not isinstance(topic, str) or not TOPIC_ID.fullmatch(topic):
+        topic = None
+    return floor, topic
 
 
 def mac_power():
@@ -65,8 +72,9 @@ def sample(directory):
     except OSError:
         pass
     source, percent, charging = mac_power() if sys.platform == "darwin" else (None, None, None)
-    return dict(disk_free_bytes=free, disk_floor_bytes=disk_floor(directory), disk_deferred=deferred,
-                power_source=source, battery_percent=percent, charging=charging)
+    floor, topic = _disk_settings(directory)
+    return dict(disk_free_bytes=free, disk_floor_bytes=floor, disk_deferred=deferred,
+                disk_cleanup_topic=topic, power_source=source, battery_percent=percent, charging=charging)
 
 
 def free_gb(byte_count):
@@ -77,12 +85,16 @@ def floor_gb(byte_count):
     return f"{(byte_count + GB // 10 - 1) // (GB // 10) / 10:g}"
 
 
-def disk_warning(machine, now=None):
+def disk_warning(machine, now=None, *, include_cleanup=False):
     free = machine.get("disk_free_bytes")
     floor = machine.get("disk_floor_bytes", DEFAULT_DISK_FLOOR_BYTES)
     stale = machine.get("sample_stale") if now is None else now - machine.get("sample_ms", now) > STALE_MS
     if not stale and free is not None and free < floor:
-        return f"The Mac has {free_gb(free)} GB free, under its {floor_gb(floor)} GB floor."
+        warning = f"The Mac has {free_gb(free)} GB free, under its {floor_gb(floor)} GB floor"
+        topic = machine.get("disk_cleanup_topic")
+        if include_cleanup and isinstance(topic, str) and TOPIC_ID.fullmatch(topic):
+            warning += f" ([test-file cleanup](?topic={topic}))"
+        return warning + "."
     return None
 
 
@@ -134,7 +146,8 @@ def record(db, now, sample):
 
 def view(db, now):
     state = read(db)
-    visible = {key: value for key, value in state.items() if not key.startswith("last_")}
+    visible = {key: value for key, value in state.items()
+               if not key.startswith("last_") and key != "disk_cleanup_topic"}
     visible.setdefault("disk_floor_bytes", DEFAULT_DISK_FLOOR_BYTES)
     visible["disk_history"] = [point for point in state.get("disk_history", ()) if point[0] >= now - DISK_HISTORY_MS]
     visible["battery_floor_percent"] = LOW_BATTERY_PERCENT

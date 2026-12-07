@@ -9,7 +9,7 @@ import subprocess
 import time
 from unittest.mock import patch
 
-from aim_next import cli
+from aim_next import cli, machine_health
 from aim_next.day_cover import update_stands
 from aim_next.profile import write_profile
 from aim_next.cover_values import STANDS_CHARS
@@ -179,9 +179,11 @@ class DayCoverCase(PipelineCase):
         self.committed(self.bind(self.root))
         self.deploy(1)
         self.write_cover(nature="Tracking", stands=STANDS, sections={"how": HOW})
-        machine = {"disk_free_bytes": 49_400_000_000, "disk_floor_bytes": 50_000_000_000,
-                   "power_source": None, "battery_percent": None, "charging": None}
-        disk = "The Mac has 49.4 GB free, under its 50 GB floor."
+        topic_id = "t-" + "a" * 32
+        directory = Path(self.path).parent
+        (directory / "machine-health.json").write_text(json.dumps({"disk_cleanup_topic": topic_id}))
+        machine = dict(machine_health.sample(directory), disk_free_bytes=49_400_000_000, disk_deferred=False)
+        disk = f"The Mac has 49.4 GB free, under its 50 GB floor ([test-file cleanup](?topic={topic_id}))."
         busy = "The database was briefly busy: 7 reads turned away."
         self.assertTrue(publish_read_refusals(self.path, {int(time.monotonic()): 7}))
         self.tick(1, machine=machine)
