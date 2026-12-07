@@ -176,7 +176,7 @@ let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitl
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
@@ -3935,7 +3935,10 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
 // without building choices that measure the card or inspect its stack.
 function messageEditChoice(item, anchor, { rights = editRights(), inReader = false, remote = false } = {}) {
   if (mayEdit(item, rights) && (remote || !messageEdit)) return { label: 'Edit', glyph: 'pencil',
-    act: () => run(() => editMessage(item.id, inReader ? anchor : editOpener(item, anchor))) };
+    act: () => run(() => {
+      if (!inReader && messageEntries.has(item.id)) return editMessageInCard(item.id);
+      return editMessage(item.id, inReader ? anchor : editOpener(item, anchor));
+    }) };
 }
 async function readDossierTagNames(workspaceId, id, prefix) {
   return checkedView(await api.view('dossier_tag_names', {
@@ -4352,6 +4355,7 @@ function learnMessageRemoval({ message_id, removal }) {
   if (removal.kind === 'unsent' && views?.dossierPaging) refreshDossierCounts();
   const item = feedMessages().get(message_id), entry = messageEntries.get(message_id), card = cardIn(entry);
   if (entry) dropCardDocuments(entry);
+  if (messageEdit?.id === message_id && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true });
   if (removal.kind === 'unsent') { if (entry) dropCardImages(entry); entry?.remove(); messageEntries.delete(message_id); clearVisitNew(message_id); }
   else if (card && item) { paintCardAuthor(card.querySelector('.message-author'), item); paintFoldWords(entry, item); paintAwaiting(card, item); paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document); }
   card?.querySelector(':scope > .message-ask-choices')?.remove();
@@ -4377,16 +4381,79 @@ function editOpener(item, anchor) {
   if (card?.isConnected && !card.hidden) return card;
   return entry?.querySelector('.fold-line') ?? anchor ?? $('main');
 }
-// Edit on the person's own message (docs/message-edit.md). From a card's or a
-// dossier row's ⋯ the Reader opens on the message, as a card's click opens
-// it, and goes straight to its edit mode, as Edit page hands a page to its
-// sheet; from the Reader's ⋯ the Reader turns to it in place. The edit mode
-// has its own writing (message-edit-writing.mjs): it takes the message's edit
-// session in Core, which holds the message from agents, keeps its draft in Core
-// and on the device, and is saved with message.edit; the reply beside it is
-// left as it is. The edit mode paints only once Core opened the session. Save,
-// Cancel, Use saved and Escape end it, and the focus goes back to where Edit
-// was chosen: a Reader opened for the edit closes onto the card.
+function makeMessageEditWriting(id, source, store) {
+  return new MessageEditWriting({ message: { id, revision: revisionOf(source), body: source.body ?? '', attachments: source.attachments ?? [] },
+    bootstrap, api, store, authority: () => registry.runtime.current,
+    ...(Number.isSafeInteger(bootstrap.limits?.edit_hold_ms) ? { holdMs: bootstrap.limits.edit_hold_ms } : {}),
+    read: async () => {
+      const latest = checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass: 'foreground' }), bootstrap.instance_id);
+      return { revision: revisionOf(latest), body: latest.body };
+    } });
+}
+async function editMessageInCard(id) {
+  if (messageEdit) return;
+  const entry = messageEntries.get(id), shownTopic = topic, access = listAccessEpoch;
+  const current = () => !retired && topic === shownTopic && access === listAccessEpoch &&
+    !authorityReviewPending() && !registry.disposed && !reader.dialog.open &&
+    messageEntries.get(id) === entry && mayEdit(feedMessages().get(id), editRights());
+  if (!entry || !current()) return;
+  const session = messageEdit = { id };
+  const stillEditing = () => messageEdit === session && current();
+  try {
+    let source = feedMessages().get(id);
+    if (source.preview) {
+      source = checkedView(await api.view('source', { source_ref: { kind: 'message', id } },
+        { readClass: 'foreground' }), bootstrap.instance_id);
+      if (source.withheld || source.removal) return;
+    }
+    if (!stillEditing()) return;
+    const store = await messageEditStore({ instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, message_id: id });
+    if (!stillEditing()) { store.close(); return; }
+    const writing = session.writing = makeMessageEditWriting(id, source, store);
+    await writing.load();
+    if (!stillEditing()) return;
+    await writing.start();
+    if (!stillEditing()) { await writing.abandon(); return; }
+
+    let card;
+    const host = node('div', null, 'message-edit message-edit-in-card');
+    host.setAttribute('role', 'group');
+    host.setAttribute('aria-label', 'Edit your message');
+    keepListAnchor(() => {
+      reveal(entry, { full: true, open: true });
+      card = opened(entry);
+      card.dataset.cardEdit = '';
+      card.querySelector(':scope > .message-preview').before(host);
+    });
+    session.host = host;
+    session.opener = card;
+    const view = new MessageEdit({ host, writing, doc: document,
+      cancel: () => leaveEdit(session), done: state => run(() => finishEdit(session, state)) });
+    view.field.removeAttribute('id');
+    host.addEventListener('click', event => event.stopPropagation());
+    host.addEventListener('keydown', event => {
+      if (event.isComposing) return;
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation();
+        if (!writing.sending) leaveEdit(session);
+      } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault(); event.stopPropagation(); if (!view.save.disabled) run(() => writing.save());
+      }
+    });
+    status('');
+    view.field.focus();
+    view.field.setSelectionRange(view.field.value.length, view.field.value.length);
+    await writing.resume();
+  } catch (error) {
+    if (stillEditing()) status(error.message);
+    await session.writing?.abandon();
+    leaveEdit(session);
+  } finally {
+    if (messageEdit === session && !session.host) leaveEdit(session);
+  }
+}
+// The Reader's More menu edits its current source. When a source has no feed
+// card here, open its Reader first so the existing edit controls can show it.
 async function editMessage(id, opener) {
   if (messageEdit) return;
   const shown = () => reader.dialog.open && registry.current?.source?.source_ref?.kind === 'message' &&
@@ -4399,14 +4466,7 @@ async function editMessage(id, opener) {
   try { store = await messageEditStore({ instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, message_id: id }); }
   catch (error) { reader.notice(error); return; }
   if (!registry.isSourceCurrent(p) || messageEdit) { store.close(); return; }
-  const source = p.source;
-  const writing = new MessageEditWriting({ message: { id, revision: revisionOf(source), body: source.body ?? '', attachments: source.attachments ?? [] },
-    bootstrap, api, store, authority: () => registry.runtime.current,
-    ...(Number.isSafeInteger(bootstrap.limits?.edit_hold_ms) ? { holdMs: bootstrap.limits.edit_hold_ms } : {}),
-    read: async () => {
-      const latest = checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass: 'foreground' }), bootstrap.instance_id);
-      return { revision: revisionOf(latest), body: latest.body };
-    } });
+  const writing = makeMessageEditWriting(id, p.source, store);
   const session = messageEdit = { id, writing, opener, opened, presentation: p };
   // The edit mode shows only once the words kept on this device are read, and Core opened the session.
   try { await writing.load(); await writing.start(); } catch (error) { messageEdit = null; writing.close(); reader.notice(error); return; }
@@ -4425,7 +4485,16 @@ async function editMessage(id, opener) {
 function leaveEdit(session, { closing = false } = {}) {
   if (messageEdit !== session) return;
   messageEdit = null;
-  session.writing.close();
+  session.writing?.close();
+  if (!session.presentation) {
+    const remove = () => {
+      session.host?.remove();
+      if (session.opener) delete session.opener.dataset.cardEdit;
+    };
+    if (session.host?.isConnected && !retired) keepListAnchor(remove); else remove();
+    if (!closing && !retired && session.opener?.isConnected) session.opener.focus({ preventScroll: true });
+    return;
+  }
   reader.stopEdit();
   if (closing) return;
   if (session.opened && registry.isSourceCurrent(session.presentation)) { run(() => reader.close()); return; }
@@ -4435,17 +4504,17 @@ function leaveEdit(session, { closing = false } = {}) {
 // page reads the message from Core, which says the new revision to everyone
 // reading it. Use saved: the saved words Core gave in the conflict.
 function finishEdit(session, state) {
-  const p = session.presentation, source = p.source, w = session.writing;
+  const p = session.presentation, source = p?.source, w = session.writing;
   if (state === 'saved') {
-    if (revisionOf(source) < w.result.revision) Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms });
+    if (source && revisionOf(source) < w.result.revision) Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms });
     shell.messageEdited(session.id);
     freshness?.invalidate('edit:' + session.id, w.result.revision); freshness?.request();
-  } else if (state === 'discarded' && revisionOf(source) < w.base.revision) {
-    Object.assign(source, { body: w.base.body, revision: w.base.revision });
+  } else if (state === 'discarded' && (!source || revisionOf(source) < w.base.revision)) {
+    if (source) Object.assign(source, { body: w.base.body, revision: w.base.revision });
     freshness?.invalidate('edit:' + session.id, w.base.revision); freshness?.request();
   }
   leaveEdit(session);
-  if (registry.isSourceCurrent(p)) reader.redrawSource();
+  if (p && registry.isSourceCurrent(p)) reader.redrawSource();
 }
 // A message edited (an actor-scope edit change, or the person's own Save): the
 // page's copy of it, if loaded (TopicViews, edit:<id>), an attention row
@@ -5445,7 +5514,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       }
       if (key.startsWith('edit:')) return messageEdited(key, version, read, current);
       // The edit session of one of the person's messages moved (docs/message-edit.md): another device may have taken it.
-      if (key.startsWith('edit_session:')) { if (messageEdit?.id === key.slice(13)) messageEdit.writing.sessionChanged(version); return true; }
+      if (key.startsWith('edit_session:')) { if (messageEdit?.id === key.slice(13)) messageEdit.writing?.sessionChanged(version); return true; }
       if (key !== 'neighbors') {
         const done = await views.refresh(key, version, read, current);
         const retiredRevision = views.topic?.retired_revision ?? 0;
@@ -6514,7 +6583,7 @@ async function initialize() {
   window.addEventListener('beforeunload', () => marks.leave());
   shell.guard(() => registry.hasUnprotectedWriting || coverAsks.unprotected);
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
-  window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal?.close(); revokeMedia(); messageEdit?.writing.close(); });
+  window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal?.close(); revokeMedia(); messageEdit?.writing?.close(); });
   const linkedFeed = openingPeopleLink ? $('messages') : null;
   const linkedNotice = openingPeopleLink ? $('linked-message-opening') : null;
   const finishLinkedOpening = () => {

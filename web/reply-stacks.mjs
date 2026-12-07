@@ -2122,6 +2122,11 @@ function rememberReadingFrame(list, messages, byId, state, options) {
       .filter(id => messages.get(id)).map(id => [id, readingProjection(messages.get(id))])),
     levels: new Map(state.stacks.map(stack => [stack.id, levelOf(state, stack.id)])) });
 }
+function hasCardWriting(entry) {
+  const card = cardIn(entry);
+  return card?.getAttribute('data-card-reply') != null || card?.getAttribute('data-card-edit') != null;
+}
+
 
 // Repaint existing affected folders without gathering, sorting or reconciling
 // the outer list. False asks the caller to use the ordinary arrangement owner.
@@ -2148,7 +2153,7 @@ export function repaintStackReading(list, ids, messages) {
     for (const item of members) {
       const entry = frame.entries.get(item.id);
       if (!entry?.isConnected || entry.closest('.reply-stack') !== section ||
-          (cardIn(entry).getAttribute('data-card-reply') != null) !== state.writing.has(item.id)) return false;
+          hasCardWriting(entry) !== state.writing.has(item.id)) return false;
       byId.set(item.id, entry);
     }
     ready.push({ before: stack, stack: { ...stack, head: members[0], replies: members.slice(1),
@@ -2272,9 +2277,8 @@ export function arrangeStacks(list, messages, options = {}) {
     }
     state.savedLevels.set(stack.id, next);
   }
-  // The inline-composer owner marks its open cards. This is a local reading
-  // hold, not a Core preference: a remote collapse cannot hide active writing.
-  state.writing = new Set(loaded.filter(item => cardIn(byId.get(item.id))?.getAttribute('data-card-reply') != null).map(item => item.id));
+  // An open reply or edit holds its card on this page through a remote fold.
+  state.writing = new Set(loaded.filter(item => hasCardWriting(byId.get(item.id))).map(item => item.id));
   state.starred = starredDossiers(gathered, id => messages.has(id) || options.unsent?.(id));
   state.earlierRows = new Set(); state.contextRows = new Set(); state.recordRows = new Set();
   state.folded = new Set(loaded.filter(item => !state.writing.has(item.id) && rowFolded(item, { peeked: each => state.peeked.has(each.id) })).map(item => item.id));
