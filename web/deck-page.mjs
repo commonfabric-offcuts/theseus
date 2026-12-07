@@ -363,19 +363,28 @@ export class DeckPage {
 
   // Escape belongs to the focused editor, Ask, or card selection before it
   // belongs to the sheet that hosts the deck.
-  handleEscape(target) {
-    if (this.host.hidden || target?.closest?.('.fence-copy, [data-card-image-control]')) return false;
-    const keyed = this.keyed;
-    this.keyed = true;
-    try {
-      if (this.editing) {
-        if (target !== this.editing.field) return false;
-        this.finish();
-      } else if (this.asking?.form.contains(target)) this.endAsk(true);
-      else if (this.selected.size && (target === this.doc.body || this.list.contains(target))) this.pick(this.picked);
-      else return false;
-      return true;
-    } finally { this.keyed = keyed; }
+  escapeAction(target) {
+    if (this.host.hidden || target?.closest?.('.fence-copy, [data-card-image-control]')) return null;
+    let action;
+    if (this.editing) {
+      if (target !== this.editing.field) return null;
+      action = () => this.finish();
+    } else if (this.asking?.form.contains(target)) action = () => this.endAsk(true);
+    else if (this.selected.size && (target === this.doc.body || this.list.contains(target))) action = () => this.pick(this.picked);
+    else return null;
+    return () => {
+      const keyed = this.keyed;
+      this.keyed = true;
+      try { action(); }
+      finally { this.keyed = keyed; }
+    };
+  }
+
+  handleEscape(target, acceptPicker) {
+    const action = this.escapeAction(target, acceptPicker);
+    if (!action) return false;
+    action();
+    return true;
   }
 
   // The keys work while the deck or nothing has the focus, and while a card is written, only its own. An input

@@ -708,19 +708,16 @@ export class NotebookPage extends DeckPage {
     })().finally(()=>{if(this.editorQuote===job)this.editorQuote=null;});
     return job.promise;
   }
-  handleEscape(target, acceptPicker = true) {
-    if (this.host.hidden || (this.keyScope && !this.keyScope(target))) return false;
+  escapeAction(target, acceptPicker = true) {
+    if (this.host.hidden || (this.keyScope && !this.keyScope(target))) return null;
     if (target === this.titleBox && this.renameSeen) {
-      this.endRename(Boolean(this.titleBox.value.trim()));
-      return true;
+      return () => this.endRename(Boolean(this.titleBox.value.trim()));
     }
-    if (this.editing && target === this.editing.field && this.editing.history?.composing) return true;
+    // The input method owns Escape until composition ends.
+    if (this.editing && target === this.editing.field && this.editing.history?.composing) return () => {};
     const picker = this.mode === 'text' ? this.textImages : this.cardImages;
-    if (acceptPicker && picker?.open && target === picker.field) {
-      picker.close();
-      return true;
-    }
-    return this.mode !== 'text' && super.handleEscape(target);
+    if (acceptPicker && picker?.open && target === picker.field) return () => picker.close();
+    return this.mode === 'text' ? null : super.escapeAction(target);
   }
   key(event) {
     if (this.keyScope && !this.keyScope(event.target)) return;

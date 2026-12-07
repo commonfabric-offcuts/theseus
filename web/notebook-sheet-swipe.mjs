@@ -7,7 +7,7 @@ const FLICK_MS = 90;
 const FLICK_SPEED = 0.6;
 const FIELD = 'input,textarea,select,[contenteditable]:not([contenteditable=false])';
 
-export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, dismiss }) {
+export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, localEscape, dismiss }) {
   const doc = dialog.ownerDocument;
   const reduced = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)');
   let touch, offset = 0;
@@ -31,12 +31,12 @@ export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, 
         dialog.dataset.notebookSwipe === 'returning') clear();
   }, { signal });
 
-  const paint = (distance, width) => {
+  const paint = (distance, width, local) => {
     if (reduced?.matches || distance <= 0) { clear(); return; }
-    offset = distance;
+    offset = local ? Math.min(distance / 4, 24) : distance;
     dialog.dataset.notebookSwipe = 'pulling';
     dialog.style.setProperty('--notebook-swipe-x', `${offset}px`);
-    dialog.style.setProperty('--notebook-swipe-backdrop', String(Math.max(0, 1 - offset / width)));
+    dialog.style.setProperty('--notebook-swipe-backdrop', local ? '1' : String(Math.max(0, 1 - offset / width)));
   };
   const inside = target => target?.nodeType === 1 && surface.contains(target);
   const eligible = target => current() && inside(target) && !target.closest(FIELD) &&
@@ -76,6 +76,7 @@ export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, 
       if (Math.max(Math.abs(dx), dy) <= SLOP) return;
       if (dx <= dy) { cancelTouch(); return; }
       touch.owned = true;
+      touch.local = localEscape();
     }
     event.preventDefault();
     const elapsed = event.timeStamp - touch.last.at;
@@ -84,7 +85,7 @@ export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, 
       touch.last = { x: finger.clientX, at: event.timeStamp };
     }
     touch.distance = dx;
-    paint(dx, touch.width);
+    paint(dx, touch.width, touch.local);
   };
   const onTouchEnd = event => {
     const gesture = touch;
@@ -109,10 +110,11 @@ export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, 
     wheelSwipe(dialog, event, target => {
       if (!event.cancelable || !eligible(target)) return null;
       const width = dialog.clientWidth;
+      const local = localEscape();
       const act = across => settle({ distance: -across, width });
       act.threshold = width / 3;
       act.drag = {
-        move: distance => paint(distance, width),
+        move: distance => paint(distance, width, local),
         end: accepted => { if (!accepted) springBack(); },
       };
       return act;

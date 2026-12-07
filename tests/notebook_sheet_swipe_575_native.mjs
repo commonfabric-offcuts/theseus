@@ -27,6 +27,11 @@ async function finger(cdp, locator, { x = 16, y = 0.5 } = {}) {
   };
 }
 
+const pullVisual = sheet => sheet.evaluate(node => ({
+  offset: Number.parseFloat(getComputedStyle(node).translate) || 0,
+  backdrop: Number(getComputedStyle(node, '::backdrop').opacity),
+}));
+
 async function visit(context, origin, phone) {
   const page = await context.newPage();
   const errors = [];
@@ -153,7 +158,19 @@ try {
     response.request().postDataJSON()?.kind === 'memory.revise');
   saveDraft.catch(() => {});
   await editor.fill(draft);
-  const bySwipe = await finishFromEditor('header swipe', () => swipeFrom(header));
+  const touchLocalPull = await finger(cdp, header);
+  let touchLocalMotion;
+  const bySwipe = await finishFromEditor('header swipe', async () => {
+    await touchLocalPull.move(60);
+    const quarter = await pullVisual(sheet);
+    assert.deepEqual(quarter, { offset: 15, backdrop: 1 }, 'local touch action pulls at a quarter distance with no fade');
+    await touchLocalPull.move(moreThanThird);
+    const capped = await pullVisual(sheet);
+    assert.deepEqual(capped, { offset: 24, backdrop: 1 }, 'local touch action caps the pull with no fade');
+    touchLocalMotion = { quarter, capped };
+    await page.screenshot({ path: join(out, 'phone-local-pull.png') });
+    await touchLocalPull.lift();
+  });
   assert.deepEqual(bySwipe, byEscape);
   assert.equal((await (await saveDraft).json()).status, 'committed');
   const current = await control({ method: 'agent_view', actor, name: 'memory_current', args: { item_id: item } });
@@ -294,6 +311,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#notebook-sheet-dialog .notebook-sheet-page').scrollTop > 20);
   assert.equal(await sheet.isVisible(), true, 'vertical touch scrolls the cards while the sheet stays open');
   observations.push({ device: '390px Chrome for Testing touch', escaped, focusedEditor: { byEscape, bySwipe },
+    localMotion: touchLocalMotion,
     composition: { events: compositionEvents, focused: compositionFocus, saved: composingWord },
     asks: askResults, selection: selectionResults, rename: renameResults,
     tableStart, tableAfterRightSwipe,
@@ -336,8 +354,27 @@ try {
   assert.ok(wheelScroll > 100, 'rightward drift does not stop vertical wheel scrolling');
 
   const deskHead = wideVisit.sheet.locator('.notebook-sheet-head');
-  const deskX = (await wideVisit.sheet.boundingBox()).x;
+  const deskEditor = wideVisit.sheet.locator('.deck-editor:not([hidden])');
+  await wideVisit.sheet.getByRole('button', { name: 'New card (Return)' }).click();
+  const wheelDraft = 'Card finished by the trackpad.';
+  await deskEditor.fill(wheelDraft);
+  await deskHead.hover();
   const deskWidth = await wideVisit.sheet.evaluate(node => node.clientWidth);
+  const deskPage = wideVisit.page;
+  await deskPage.mouse.wheel(-60, 0);
+  await deskPage.waitForFunction(() => document.querySelector('#notebook-sheet-dialog').dataset.notebookSwipe === 'pulling');
+  const quarter = await pullVisual(wideVisit.sheet);
+  assert.deepEqual(quarter, { offset: 15, backdrop: 1 }, 'local trackpad action pulls at a quarter distance with no fade');
+  await deskPage.mouse.wheel(-Math.ceil(deskWidth / 3) - 5, 0);
+  await deskPage.waitForFunction(() => document.querySelector('#notebook-sheet-dialog').style.getPropertyValue('--notebook-swipe-x') !== '15px');
+  const capped = await pullVisual(wideVisit.sheet);
+  assert.deepEqual(capped, { offset: 24, backdrop: 1 }, 'local trackpad action caps the pull with no fade');
+  await deskEditor.waitFor({ state: 'detached' });
+  assert.equal(await wideVisit.sheet.isVisible(), true, 'trackpad release finishes the focused card before closing');
+  assert.equal(await deskPage.evaluate(() => document.activeElement.querySelector('.deck-title')?.textContent), wheelDraft);
+  await deskPage.waitForFunction(() => !document.querySelector('#notebook-sheet-dialog').dataset.notebookSwipe);
+
+  const deskX = (await wideVisit.sheet.boundingBox()).x;
   const foldsFeed = request => request.url().endsWith('/api/command') &&
     request.postDataJSON()?.kind === 'message.fold';
   const feedFolds = [];
@@ -363,6 +400,7 @@ try {
   assert.equal(feedFolds.length, 1, 'a fresh wheel stream can still fold the feed message');
   assert.deepEqual(wideVisit.errors, []);
   observations.push({ device: '1280px Chrome for Testing wheel events', deskWidth, wheelScroll,
+    localMotion: { quarter, capped },
     continuedAfterPauseMs: 210, feedFoldsBeforeFreshStream: 0, destination: closedTo });
   await desktop.close();
 } finally {

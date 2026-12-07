@@ -321,6 +321,7 @@ export class NotebookSheet {
         current: () => this.showing && this.dialog.open &&
           ![...(this.doc.querySelectorAll?.('dialog:modal') ?? [])].some(modal => modal !== this.dialog),
         scrolls: (target, dx, dy) => this.scrolls(target, dx, dy),
+        localEscape: () => Boolean(this.current?.escapeAction(this.doc.activeElement)),
         dismiss: () => this.dismissBySwipe(),
       });
       let down = null;
