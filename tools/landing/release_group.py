@@ -19,6 +19,7 @@ import config  # noqa: E402
 import decisions  # noqa: E402
 import github_commands  # noqa: E402
 import migrate_record  # noqa: E402
+import startup_archive_carry  # noqa: E402
 from compare_ordinary import _head, _result  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes, _keep  # noqa: E402
 from lane_lock import inside_admission, landing_lock  # noqa: E402
@@ -242,6 +243,22 @@ def require_combined_pass(result, items, receipt):
                       f"See {receipt}.")
 
 
+def source_archives(work, repository, base, sources):
+    """Carry an individual archive receipt into the group's sealed comparison."""
+    archives = {}
+    for source in sources:
+        number, carry = source["number"], source["carry"]
+        path = work / f"{number}-land" / "SPEC.json"
+        try:
+            spec = json.loads(path.read_text())
+        except FileNotFoundError:
+            continue
+        if spec.get("source") == carry and "startup_archive" in spec:
+            archives[str(number)] = startup_archive_carry.verify(
+                repository, source["frozen_head"], base, carry, spec["startup_archive"])
+    return archives
+
+
 def compare_selected(settings, folder, receipts, spec):
     if folder != group_folder(settings["work"], spec):
         raise Refused("Use the landing folder named by both ordered items")
@@ -368,6 +385,7 @@ def compare(folder, receipts, fallback_at_ms, *, with_sources=False):
                 or [(row["item"], row["piece_id"], row["carry_commit"], row["status"]) for row in timings]
                    != [(source["number"], source["piece_id"], source["carry"], "passed") for source in sources]):
             raise Refused("The individual Node comparison receipts belong to a different group")
+    archives = source_archives(folder.parent, carry, base, sources)
     comparison, node_digest = run_suite(folder, receipts, carry, live)
     if (_head(live), _head(carry)) != (base, candidate):
         raise Refused("The combined Node comparison must pass on the same candidate and live predecessor")
@@ -375,6 +393,8 @@ def compare(folder, receipts, fallback_at_ms, *, with_sources=False):
     # intact. Wall-clock measurements belong to the attempt, not its identity.
     receipt = {"base_commit": base, "candidate_commit": candidate, "tree": tree, "sources": sources,
                "node_output_sha256": node_digest, "status": comparison["status"], "reason": comparison["reason"]}
+    if archives:
+        receipt["startup_archives"] = archives
     evidence = _json_bytes(receipt)
     digest = hashlib.sha256(evidence).hexdigest()
     timed = _json_bytes(dict(receipt, started_ms=comparison["started_ms"], finished_ms=comparison["finished_ms"],

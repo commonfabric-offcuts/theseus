@@ -9,6 +9,7 @@ from pathlib import Path
 KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT))
 import config, decisions, execution_compare, github_commands, land_detached, runner_visible  # noqa: E402
+import startup_archive_carry  # noqa: E402
 from github_commands import run  # noqa: E402
 from shipping_instance import configured_instance, select_instance  # noqa: E402
 from turn_boundary import wait_boundary  # noqa: E402
@@ -139,6 +140,9 @@ try:
     else:
         _refusal = decisions.carry_refusal(SPEC, git('rev-parse', SOURCE+'^@').split())
         assert _refusal is None, _refusal
+        if 'startup_archive' in SPEC:
+            assert KIND == 'ordinary', 'Generated startup archive receipts apply to ordinary carries'
+            startup_archive_carry.verify(WT, SPEC['approved_head'], BASE, SOURCE, SPEC['startup_archive'])
     # The node comparison reads execution_changes only after the whole suite; a malformed entry refuses here instead.
     _refusal = execution_compare.entries_problem(SPEC.get('execution_changes') or [])
     assert _refusal is None, _refusal
