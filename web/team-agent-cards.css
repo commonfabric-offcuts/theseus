@@ -30,11 +30,25 @@
   border: 0;
   border-radius: .3rem;
   padding: .2rem .3rem;
+  -webkit-tap-highlight-color: transparent;
 }
-.agent-calendar-button:not(:disabled):is(:hover, :focus-visible) {
+.agent-calendar-controls .agent-calendar-button {
+  color: var(--muted);
+  font-size: .73rem;
+}
+.agent-calendar-controls .agent-calendar-button:focus-visible { color: var(--ink); }
+.agent-calendar-day:focus-visible { background: var(--soft); }
+.agent-calendar-dialog .agent-calendar-button:is(:hover, :focus-visible) {
   background: var(--soft);
   outline: 1px solid currentColor;
   outline-offset: -1px;
+}
+@media (hover: hover) {
+  .agent-calendar-controls .agent-calendar-button:not(:disabled):hover { color: var(--ink); }
+  .agent-calendar-day:not(:disabled):hover { background: var(--soft); }
+}
+@media (hover: none) {
+  .agent-calendar-button:hover:not(:focus-visible) { background: transparent; }
 }
 .agent-calendar-button:disabled { opacity: .6; }
 .agent-calendar-days {
