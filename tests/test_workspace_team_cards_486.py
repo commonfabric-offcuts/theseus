@@ -127,3 +127,16 @@ class CardReadCase(unittest.TestCase):
                                                    {"workspace_id": "w1"}, actor="agent-a"))
         topics = self.view("workspace_team_cards", {"actor_ids": ["agent-a"]})["items"][0]["topics"]
         self.assertEqual([item["topic_id"] for item in topics], [recorded["run"]["topic"]["topic_id"]])
+
+    def test_history_and_preview_agree_when_the_recorded_clock_moves_back(self):
+        self.create_topic()
+        self.topic("t2")
+        first = self.post("t1", NOW - 1, "Newest recorded time")
+        self.post("t2", NOW - 2)
+        self.post("t1", NOW - 3, "Posted after the clock moved back")
+        preview = self.view("workspace_team_cards", {"actor_ids": ["agent-a"]})["items"][0]["topics"]
+        history = self.view("workspace_team_card_topics", {"actor_id": "agent-a", "limit": 1})
+        self.assertEqual(preview[0]["post"]["id"], first["message_id"])
+        self.assertEqual(history["items"][0]["post"]["id"], first["message_id"])
+        page = self.view("workspace_team_card_topics", {"actor_id": "agent-a", "cursor": history["next_cursor"]})
+        self.assertEqual([item["topic_id"] for item in page["items"]], ["t2"])

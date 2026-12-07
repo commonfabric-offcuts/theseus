@@ -46,21 +46,33 @@ RECENT_CARD_TOPICS = """
 # The All topics list can walk the whole history on request. Its high water
 # keeps a topic that gets a new post from moving past the next page.
 CARD_TOPICS = """
-    WITH latest AS (
-       SELECT m.topic_id, max(m.seq) AS seq
+    WITH ranked AS (
+       SELECT m.topic_id,m.seq,coalesce(o.recorded_ms,0) AS recorded_ms,o.rowid AS operation_order,
+              row_number() OVER best AS post_number,
+              max(m.seq) OVER (PARTITION BY m.topic_id) AS topic_watermark
 """ + CARD_OPERATION_MESSAGES + """
        WHERE o.actor_id=:member AND m.seq<=:through AND """ + CARD_PUBLICATIONS + """
-       GROUP BY m.topic_id
+       WINDOW best AS (PARTITION BY m.topic_id ORDER BY coalesce(o.recorded_ms,0) DESC,o.rowid DESC)
     ), visible AS (
-       SELECT latest.topic_id,latest.seq,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix
-       FROM latest JOIN topics t ON t.id=latest.topic_id JOIN workspaces w ON w.id=t.workspace_id
-       WHERE """ + READABLE + """
+       SELECT ranked.*
+       FROM ranked JOIN topics t ON t.id=ranked.topic_id JOIN workspaces w ON w.id=t.workspace_id
+       WHERE ranked.post_number=1 AND """ + READABLE + """
     )
 """
 ALL_CARD_TOPICS = CARD_TOPICS + """
-    SELECT visible.*,(SELECT count(*) FROM visible) AS topic_count
-    FROM visible WHERE seq<:cursor ORDER BY seq DESC LIMIT :limit
+    SELECT visible.*,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix,
+           (SELECT count(*) FROM visible) AS topic_count,(SELECT max(topic_watermark) FROM visible) AS through_seq
+    FROM visible JOIN topics t ON t.id=visible.topic_id
+    WHERE :before_ms IS NULL OR (recorded_ms,operation_order)<(:before_ms,:before_order)
+    ORDER BY recorded_ms DESC,operation_order DESC LIMIT :limit
 """
+
+CARD_HISTORY_ANCHOR = """
+    SELECT coalesce(o.recorded_ms,0),o.rowid
+    FROM messages m
+    CROSS JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id
+    JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
+    WHERE m.seq=:cursor AND m.author_id=:member AND m.private_to IS NULL AND """ + VISIBLE + " AND " + READABLE
 
 CARD_POSTS = (
     "SELECT m.seq,m.id,m.author_id,m.sent_ms," + revision("m") + " AS revision,"
@@ -416,9 +428,15 @@ class Team:
         identity = _identifier(args.get("actor_id"), "agent ID")
         self._team_card_members(db, actor, args.get("workspace_id"), [identity])
         limit = _page_size(args)
-        cursor = args.get("cursor") or {"before_seq": 9223372036854775807, "through_seq": 9223372036854775807}
+        cursor = args.get("cursor")
         scope = {"actor": actor, "member": identity, "limit": limit + 1,
-                 "cursor": cursor["before_seq"], "through": cursor["through_seq"]}
+                 "through": cursor["through_seq"] if cursor else 9223372036854775807,
+                 "before_ms": None, "before_order": None}
+        if cursor:
+            anchor = db.execute(CARD_HISTORY_ANCHOR, dict(scope, cursor=cursor["before_seq"])).fetchone()
+            if anchor is None:
+                raise Refusal("INVALID_ARGUMENT", "The Team card topics cursor no longer names a readable post")
+            scope["before_ms"], scope["before_order"] = anchor
         rows = db.execute(ALL_CARD_TOPICS, scope).fetchall()
         total = rows[0]["topic_count"] if rows else db.execute(CARD_TOPICS + "SELECT count(*) FROM visible", scope).fetchone()[0]
         shaped = self._team_card_topic_rows(db, actor, rows[:limit])
@@ -426,7 +444,7 @@ class Team:
         page = _bounded_page({"instance_id": self.instance_id, "topic_count": total},
                              rows, limit, lambda row: by_seq[row["seq"]], "position")
         if page["next_cursor"] is not None:
-            through_seq = cursor["through_seq"] if "cursor" in args else rows[0]["seq"]
+            through_seq = cursor["through_seq"] if cursor else rows[0]["through_seq"]
             page["next_cursor"] = {"before_seq": page["next_cursor"], "through_seq": through_seq}
         return page
 
