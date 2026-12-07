@@ -383,9 +383,10 @@ export class TeamPage {
     const rows = teamOrder(teamFilterRows(retired ? page.items : all, this.filter.id), this.answer?.owner_id);
     const active = this.doc.activeElement;
     const focused = this.grid.contains(active) ? active.dataset : null;
+    const focusedCard = focused && active.closest('.team-agent-card');
     this.buttons.clear();
     const cards = rows.map(row => this.card(row));
-    if (this.cards) arrange(this.grid, cards);
+    if (this.cards) arrange(this.grid, cards, focusedCard);
     else this.grid.replaceChildren(...cards);
     this.cards?.observe(this.grid);
     this.note.textContent = retired && page.error ? page.error : rows.length ? ''
@@ -393,7 +394,20 @@ export class TeamPage {
     this.note.hidden = !this.note.textContent;
     this.moreRetired.hidden = !retired || page.next === null;
     this.moreRetired.disabled = page.loading;
-    if (focused) this.buttons.get(focused.teamMember)?.get(focused.teamAction)?.focus({ preventScroll: true });
+    if (focused && active !== this.doc.activeElement) {
+      if (focusedCard === active) {
+        const replacement = cards.find(card => card.dataset.teamActor === focused.teamActor);
+        if (replacement) {
+          replacement.tabIndex = active.tabIndex;
+          replacement.focus({ preventScroll: true });
+        }
+        return;
+      }
+      const target = focused.agentCardFocus && focusedCard
+        ? this.cards?.focusTarget(focusedCard.dataset.teamActor, active)
+        : this.buttons.get(focused.teamMember)?.get(focused.teamAction);
+      target?.focus({ preventScroll: true });
+    }
   }
 
   paintIdentityColors() {

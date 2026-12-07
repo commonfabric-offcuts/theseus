@@ -125,7 +125,9 @@ test('a Saturday range response received on Sunday advances current calendars', 
   assert.equal(past.start, oldStart);
   past.forward.listeners.click();
   assert.equal(past.start, newStart);
-  assert.equal(past.forward.disabled, true);
-  assert.equal(past.today.disabled, true);
+  assert.equal(past.forward.getAttribute('aria-disabled'), 'true');
+  assert.equal(past.today.getAttribute('aria-disabled'), 'true');
+  past.forward.listeners.click();
+  assert.equal(past.start, newStart);
   await new Promise(resolve => setImmediate(resolve));
 });
