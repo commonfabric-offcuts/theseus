@@ -81,7 +81,15 @@ try {
       if (touch && !process.argv.includes('--red')) {
         const section = stack(multi);
         assert.equal(await section.locator('.message-card.lit').count(), 0, 'the cold dossier has no reading light');
-        await section.locator('.stack-pen').first().tap();
+        const pencil = section.locator('.stack-pen').first();
+        await pencil.scrollIntoViewIfNeeded();
+        const hit = await pencil.evaluate(button => {
+          const box = button.getBoundingClientRect(), style = getComputedStyle(button, '::after');
+          const x = box.right + 6, y = box.top + box.height / 2;
+          return { x, y, width: style.width, height: style.height, found: document.elementFromPoint(x, y) === button };
+        });
+        assert.deepEqual([hit.width, hit.height, hit.found], ['44px', '44px', true]);
+        await page.touchscreen.tap(hit.x, hit.y);
         const input = section.locator('.stack-rename-input');
         await input.waitFor();
         await input.press('Escape');

@@ -270,6 +270,12 @@
 }
 .stack-pen:focus-visible{opacity:1;outline:2px solid var(--focus);outline-offset:1px}
 @media(hover:none){.stack-pen{opacity:1}}
+@media(any-pointer:coarse){
+  .stack-pen{position:relative;-webkit-tap-highlight-color:transparent}
+  /* Extend into the free space above and beside the pencil. Keep the title
+     selectable and the row below available to its own controls. */
+  .stack-pen::after{content:"";position:absolute;inset-block-end:0;inset-inline-start:-4px;inline-size:44px;block-size:44px}
+}
 /* The second line, one quiet run joined by "·": who started it, the marks of what the first message carries (item 127),
    a minted name's Named by (item 479), New, the star, then the count, who replied and what is new. It never wraps to a
    third: New, the star and the count keep their width, and the parts that can give way start from no width, so the line holds them all, and take
