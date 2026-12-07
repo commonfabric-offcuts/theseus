@@ -87,8 +87,15 @@ async function exercise(facts, width, theme, surface, api) {
     const reply = await api.view('source', { kind: 'message', id: selected.reply_id });
     assert.equal(reply.reply_to, id);
     assert.match(reply.body, /thinks these choices are stale\. Reopen if that’s wrong\./);
-    if (mobile) await press(reopen);
-    else await reopen.press('Enter');
+    if (mobile) {
+      await reopen.scrollIntoViewIfNeeded();
+      const bounds = await reopen.boundingBox();
+      const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2 - 18;
+      assert.equal(await reopen.evaluate(button => getComputedStyle(button, '::before').height), '44px');
+      assert.equal(await reopen.evaluate((button, point) =>
+        button.contains(document.elementFromPoint(point.x, point.y)), { x, y }), true);
+      await page.touchscreen.tap(x, y);
+    } else await reopen.press('Enter');
     const first = formal ? group.locator('button.cover-answer').first() : group.getByRole('button', { name: /East entrance/ });
     await first.waitFor();
     await page.waitForFunction(el => el === document.activeElement, await first.elementHandle());

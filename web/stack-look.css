@@ -1200,6 +1200,11 @@
 @media (pointer:coarse) {
   .ask-choice-can-close { min-block-size:44px; padding-inline-end:50px; }
   .ask-choice-close { inline-size:44px; block-size:44px; }
+  .ask-choice-reopen { position:relative; }
+  .ask-choice-reopen::before {
+    content:''; position:absolute; inset-inline:-8px; inset-block-start:50%; block-size:44px;
+    transform:translateY(-50%);
+  }
 }
 .ask-choice-chip {
   display:block; inline-size:max-content; min-inline-size:0; max-inline-size:100%; min-block-size:2rem;
