@@ -224,9 +224,10 @@
   border-radius: 6px;
 }
 .agent-output-grid .file-tile {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: .4rem;
   min-width: 0;
   padding: .4rem .42rem .38rem;
   color: inherit;
