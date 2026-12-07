@@ -60,7 +60,7 @@ const FEED_ACTIONS = ['move-up', 'move-down', 'open', 'right', 'left', 'join-up'
 // A long message scrolling up and down in its card is not (item 381), nor is
 // a box a rounding pixel or two wider than it shows.
 const SIDEWAYS_SLACK = 2;
-function scrollsSideways(target, list) {
+export function scrollsSideways(target, list) {
   for (let at = target; at && at !== list; at = at.parentElement) {
     if (at.scrollWidth - at.clientWidth > SIDEWAYS_SLACK && /^(auto|scroll)$/.test(at.ownerDocument.defaultView.getComputedStyle(at).overflowX)) return true;
   }
@@ -1929,8 +1929,19 @@ export class StackFeed {
   wheeled(event) {
     wheelSwipe(this.list, event, target => {
       if (!target || target.closest?.('#reader') || scrollsSideways(target, this.list)) return null;
-      const act = (across, option) => { if (!this.gone) this.swipeAct(target, swipeFolds(across), option); };
+      const gesture = this.gestureTarget(target);
+      const aboveMore = gesture?.whole && positionOf(gesture.found.stack)?.below === false;
+      const archive = aboveMore ? this.preparePhoneArchive(gesture) : null;
+      if (aboveMore && !archive) return null;
+      const act = (across, option) => {
+        if (this.gone) return;
+        const folds = swipeFolds(across);
+        if (folds && archive) archive();
+        else this.swipeAct(target, folds, option);
+      };
       act.drag = this.starredDragAt(target);
+      if (!act.drag && archive && !this.doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches)
+        act.drag = archive.drag;
       return act;
     });
   }
