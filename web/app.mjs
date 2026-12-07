@@ -3068,19 +3068,17 @@ function whisperPeople() {
   // Who a leading @name can name (at-names.mjs), as Core reads them (aim_next/addressing.py):
   // the topic's participants and the outcome's team, switched on, never the reader. Writing
   // moved to the outcome's conversation goes to its team.
-  const members = topicId => {
-    // Until the announced changes have been read, a new member could claim the name.
-    const rosterKnown = outcomeMembers !== null && freshness?.enabled && !freshness.stopped &&
-      typeof freshness.hasUnclassifiedContent === 'function' && typeof freshness.dirty?.has === 'function' &&
-      !freshness.hasUnclassifiedContent() && !['topic', 'workspace_members', 'actors', 'availability'].some(key => freshness.dirty.has(key));
-    return [...outcomeMembers ?? [], ...topicId === topic?.id ? views?.participants ?? [] : []]
-      .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor)
-      .map(person => ({
-        id: person.actor_id, name: person.name ?? null,
-        preferName: rosterKnown && person.kind === 'human' && !person.name_truncated,
-        ...(actorSeatEnded(person.actor_id) ? { seat_ended: true } : {}),
-      }));
-  };
+  // Until the announced changes have been read, a new member could claim the name.
+  const rosterIsCurrent = () => outcomeMembers !== null && freshness?.enabled && !freshness.stopped &&
+    typeof freshness.hasUnclassifiedContent === 'function' && typeof freshness.dirty?.has === 'function' &&
+    !freshness.hasUnclassifiedContent() && !['topic', 'workspace_members', 'actors', 'availability'].some(key => freshness.dirty.has(key));
+  const members = topicId => [...outcomeMembers ?? [], ...topicId === topic?.id ? views?.participants ?? [] : []]
+    .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor)
+    .map(person => ({
+      id: person.actor_id, name: person.name ?? null,
+      preferName: person.kind === 'human' && !person.name_truncated && rosterIsCurrent(),
+      ...(actorSeatEnded(person.actor_id) ? { seat_ended: true } : {}),
+    }));
   return { kindOf: name => kinds.get(name), everyone, members };
 }
 // What the page knows of the person's marks: the topic's line, each loaded
