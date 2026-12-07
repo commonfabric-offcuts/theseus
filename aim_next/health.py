@@ -234,6 +234,8 @@ WHY = {
     "protocol_error": "Codex answered in a way Theseus does not understand",
     "resume_failed": "Codex would not open its thread again",
     "settings_not_applied": "Codex opened its thread with settings other than the ones Theseus sent, so it was not used",
+    "mcp_settings_not_applied": "Codex could not confirm the connectors configured for this thread",
+    "mcp_settings_restart_required": "the connector settings changed and the hosted runner needs to restart",
     "broker_unavailable": "the local command link for its sandbox could not be started",
     "route_configuration_changed": "its route changed while Codex was opening its thread, so this wake was not sent",
     "proxy_unverified": "its sandbox network restrictions could not be verified, so its thread was not used",

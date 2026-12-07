@@ -74,7 +74,8 @@ REASONS = frozenset(('host_not_configured', 'host_template_ambiguous', 'host_tem
     'profile_conflict', 'profile_write_failed', 'path_conflict', 'auth_missing', 'incompatible', 'spawn_failed',
     'stopping', 'thread_start_failed', 'thread_start_uncertain', 'thread_settings_not_applied',
     'thread_persistence_failed', 'thread_persistence_uncertain', 'request_timed_out', 'child_exited',
-    'output_closed', 'pin_conflict', 'route_conflict', 'config_write_failed', 'access_changed', 'conversation_missing', 'first_delivery_failed'))
+    'output_closed', 'pin_conflict', 'route_conflict', 'config_write_failed', 'invalid_mcp_servers',
+    'access_changed', 'conversation_missing', 'first_delivery_failed'))
 
 
 SUMMARY_FIELDS = ('id', 'workspace_id', 'agent_id', 'inviter_id', 'owner_id', 'state', 'stage', 'version',
