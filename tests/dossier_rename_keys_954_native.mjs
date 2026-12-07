@@ -1,4 +1,4 @@
-// Real dossier headers, native reading keys and preserved pointer/menu actions (954).
+// Real dossier headers, native reading keys and pointer actions (954, 565).
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdir, writeFile, readFile, mkdtemp, rm, access } from 'node:fs/promises';
@@ -80,27 +80,23 @@ try {
     await chevron.focus();const before=await chevron.getAttribute('data-state');await page.keyboard.press('Space');await page.waitForFunction(({id,before})=>document.querySelector(`.reply-stack[data-stack="${id}"]>.stack-toggle`)?.dataset.state!==before,{id:multi,before});
     assert.equal(await chevron.evaluate(n=>n===document.activeElement),true);result.chevronKeyboard=true;
     const pen=section.locator('.stack-pen');
-    if(width===390){
-      // The existing touch layout hides the decorative pencil; the title
-      // itself is the native tap route to the same rename owner.
-      assert.equal(await pen.evaluate(n=>getComputedStyle(n).display),'none');
-      await title.tap();result.pointerRoute='title tap (touch pencil hidden)';
-    }else{
-      await section.locator('.stack-head').hover();await pen.click();result.pointerRoute='pencil click';
-    }
+    if(width===390){await pen.tap();result.pointerRoute='pencil tap';}
+    else{await section.locator('.stack-head').hover();await pen.click();result.pointerRoute='pencil click';}
     const input=section.locator('.stack-rename-input');await input.waitFor();
-    const pointerName=`Pointer words saved954 ${key}`,pointerResponse=page.waitForResponse(r=>{try{return r.request().postDataJSON()?.kind==='stack.name';}catch{return false;}});
-    await input.fill(pointerName);await input.press('Escape');assert.equal((await(await pointerResponse).json()).status,'committed');await input.waitFor({state:'hidden'});
-    const pointerSaved=await control({method:'agent_view',actor:facts.actor,name:'topic_messages',args:{topic_id:tid,message_ids:[single]}});assert.equal(pointerSaved.items[0].stack_position.name.text,pointerName);result.pointerRename=true;
+    await input.fill('Cancelled pointer name');await input.press('Escape');await input.waitFor({state:'hidden'});
+    const first=await control({method:'agent_view',actor:facts.actor,name:'topic_messages',args:{topic_id:tid,message_ids:[single]}});
+    assert.equal(first.items[0].stack_position.name,null);result.pointerRename=true;
     const card=page.locator(`.message-card[data-id="${single}"]`);await card.focus();let more=false;
     for(let n=0;n<20;n++){more=await page.evaluate(()=>document.activeElement.matches('.message-bar [data-act=more]'));if(more)break;await page.keyboard.press('Tab');}
-    assert.ok(more,'native Tab reaches the dossier menu button');await page.keyboard.press('Enter');await page.locator('.message-menu-list[role=menu]').waitFor();let rename=false;
-    for(let n=0;n<35;n++){rename=await page.evaluate(()=>document.activeElement.matches('[role=menuitem]')&&document.activeElement.textContent.trim().startsWith('Rename'));if(rename)break;await page.keyboard.press('ArrowDown');}
-    assert.ok(rename,'native menu arrows reach Rename');await page.keyboard.press('Enter');await input.waitFor();
-    const name=`Saved menu rename954 ${key}`,renameResponse=page.waitForResponse(r=>{try{return r.request().postDataJSON()?.kind==='stack.name';}catch{return false;}});
+    assert.ok(more,'native Tab reaches the dossier menu button');await page.keyboard.press('Enter');
+    const palette=page.locator('.message-menu-list[role=menu]');await palette.waitFor();
+    assert.equal(await palette.getByRole('menuitem',{name:'Rename',exact:true}).count(),0,'the message palette already hides Rename');
+    await page.keyboard.press('Escape');await palette.waitFor({state:'hidden'});
+    await pen.focus();await page.keyboard.press('Enter');await input.waitFor();
+    const name=`Saved pencil rename954 ${key}`,renameResponse=page.waitForResponse(r=>{try{return r.request().postDataJSON()?.kind==='stack.name';}catch{return false;}});
     await input.fill(name);await input.press('Enter');const renamed=await(await renameResponse).json();assert.equal(renamed.status,'committed');
     await page.waitForFunction(({id,name})=>document.querySelector(`.reply-stack[data-stack="${id}"] .stack-name`)?.textContent===name,{id:single,name});
-    const named=await control({method:'agent_view',actor:facts.actor,name:'topic_messages',args:{topic_id:tid,message_ids:[single]}});assert.equal(named.items[0].stack_position.name.text,name);result.menuRename=true;
+    const named=await control({method:'agent_view',actor:facts.actor,name:'topic_messages',args:{topic_id:tid,message_ids:[single]}});assert.equal(named.items[0].stack_position.name.text,name);result.keyboardRename=true;
     assert.deepEqual(errors,[]);result.errors=errors;result.passed=true;await page.screenshot({path:`${evidence}/${key}.png`,fullPage:true});console.log(JSON.stringify({key,passed:true}));await context.close();
   }
 } catch (error) {

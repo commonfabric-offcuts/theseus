@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import errno
+import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import tempfile
+from textwrap import dedent
 import time
 import unittest
 from unittest.mock import patch
@@ -20,6 +25,95 @@ class HostWorkTests(unittest.TestCase):
         patch.dict(os.environ, {"THESEUS_LOCK_DIR": str(self.root / "locks")}).start()
         os.environ.pop("THESEUS_INSTANCE", None)
         patch.object(host_work, "TEST_TEMP", self.root / "owned").start()
+
+    @staticmethod
+    def finder_writes(entries, rmdir=os.rmdir):
+
+        def write_then_remove(path, *, dir_fd=None):
+            pending = entries.get(Path(path).name)
+            if pending:
+                descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY, dir_fd=dir_fd)
+                try:
+                    for name in pending.pop(0):
+                        with os.fdopen(os.open(name, os.O_CREAT | os.O_WRONLY, 0o600, dir_fd=descriptor), "wb") as out:
+                            out.write(b"arrived during removal")
+                finally:
+                    os.close(descriptor)
+            return rmdir(path, dir_fd=dir_fd)
+
+        return write_then_remove
+
+    def test_cleanup_removes_finder_metadata_at_final_rmdir_of_root_and_nested_directories(self):
+        entries = {}
+        with patch("os.rmdir", side_effect=self.finder_writes(entries)):
+            with host_work.owned_scratch_directory(prefix="fixture-", dir=self.root) as directory:
+                scratch = Path(directory)
+                (scratch / "tmp-inner" / "tmp-nested").mkdir(parents=True)
+                entries.update({
+                    scratch.name: [[".DS_Store"]],
+                    "tmp-inner": [[".DS_Store", "._inner"]],
+                    "tmp-nested": [[".DS_Store", "._nested"]],
+                })
+        self.assertTrue(all(not pending for pending in entries.values()))
+        self.assertFalse(scratch.exists())
+
+    def test_notebook_fixture_recovers_when_finder_writes_during_teardown(self):
+        program = dedent("""
+            import os
+            from pathlib import Path
+            from unittest.mock import patch
+
+            from fixtures import ui_http
+            from test_host_work import HostWorkTests
+
+            added = set()
+            original = os.rmdir
+
+            def inject(path, *, dir_fd=None):
+                name = Path(path).name
+                if (name.startswith("aim-ux-http-") or name == "control") and name not in added:
+                    added.add(name)
+                    finder = HostWorkTests.finder_writes({name: [[".DS_Store", "._fixture"]]}, rmdir=original)
+                    return finder(path, dir_fd=dir_fd)
+                return original(path, dir_fd=dir_fd)
+
+            with patch("os.rmdir", side_effect=inject):
+                ui_http.main()
+            assert "control" in added and any(name.startswith("aim-ux-http-") for name in added), added
+        """)
+        checkout = Path(__file__).resolve().parents[1]
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", program], cwd=checkout,
+            env=dict(os.environ, TMPDIR=str(self.root), PYTHONPATH=str(checkout / "tests")),
+            input='{"id":1,"method":"ready"}\n', capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["answer"]["actor"], "fixture-person")
+        self.assertEqual(list(self.root.glob("aim-ux-http-*")), [])
+
+    def test_owned_scratch_context_accepts_a_root_already_removed(self):
+        with host_work.owned_scratch_directory(prefix="fixture-", dir=self.root) as directory:
+            Path(directory).rmdir()
+        self.assertFalse(Path(directory).exists())
+
+    def test_cleanup_preserves_other_residual_entries(self):
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+        entries = {scratch.name: [[".DS_Store", "unrelated.txt"]]}
+        with patch("os.rmdir", side_effect=self.finder_writes(entries)), self.assertRaises(OSError) as raised:
+            host_work.remove_owned_scratch(scratch)
+        self.assertEqual(raised.exception.errno, errno.ENOTEMPTY)
+        self.assertEqual({item.name for item in scratch.iterdir()}, {".DS_Store", "unrelated.txt"})
+
+    def test_cleanup_retries_each_directory_once(self):
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+        entries = {scratch.name: [[".DS_Store"], [".DS_Store"], [".DS_Store"]]}
+        with patch("os.rmdir", side_effect=self.finder_writes(entries)), self.assertRaises(OSError) as raised:
+            host_work.remove_owned_scratch(scratch)
+        self.assertEqual(raised.exception.errno, errno.ENOTEMPTY)
+        self.assertEqual(entries[scratch.name], [[".DS_Store"]])
+        self.assertEqual({item.name for item in scratch.iterdir()}, {".DS_Store"})
 
     def test_sweep_stays_inside_the_owned_root_and_keeps_recent_and_busy_paths(self):
         managed = host_work.test_temp()

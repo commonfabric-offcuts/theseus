@@ -72,10 +72,11 @@ for (const filtered of [false, true]) test(`954 separate rename handle stays out
   } });
   draw();
   const section = state.sections.get('root'), name = section.querySelector('.stack-name'), pen = section.querySelector('.stack-pen'), star = section.querySelector('.stack-star');
-  const event = { preventDefault() {}, stopPropagation() {}, target: pen };
-  name.parentElement.onclick(event); star.onclick(event);
+  const press = target => ({ preventDefault() {}, stopPropagation() {}, target, currentTarget: target });
+  name.onclick(press(name)); pen.onclick(press(pen)); star.onclick(press(star));
   assert.deepEqual(calls, [['rename', 'root'], ['star', 'root']], 'pointer rename and the independent star retain their owners');
-  assert.equal(name.getAttribute('role'), 'button'); assert.equal(pen.getAttribute('aria-hidden'), 'true');
+  assert.equal(name.getAttribute('role'), null); assert.equal(pen.tagName, 'BUTTON');
+  assert.equal(pen.getAttribute('aria-label'), 'Rename dossier');
   assert.equal(star.tabIndex, 0, 'the star remains in reading order');
   assert.equal(name.tabIndex, -1, 'the rename handle adds no Tab/arrow stop');
   root.body = 'Changed title'; draw();

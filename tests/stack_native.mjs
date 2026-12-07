@@ -3535,7 +3535,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     }
   });
 
-  await check('reading stacks rename in place: Return or Escape saves it once for everyone with who typed it, empty Escape keeps the name, ⌘Z puts it back, an empty Return gives back the first line, and another\'s rename shows at once', async () => {
+  await check('reading stacks rename in place: Return saves it once for everyone with who typed it, Escape keeps the name, ⌘Z puts it back, an empty Return gives back the first line, and another\'s rename shows at once', async () => {
     const topic = 'stack-rename';
     const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Can we lock the cabin for the week of July 12 before Friday when the owner decides?' }],
       ['reply', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'A reply.', read: true }]]);
@@ -3544,14 +3544,14 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await until(async () => (await name()) === 'Can we lock the cabin for the week of July 12 before Friday when the owner decides?', 'the name is the first line');
     const input = `#messages .reply-stack .stack-rename-input`;
     const names = () => p.evaluate(`window.sent.filter(kind=>kind==='stack.name').length`);
-    await p.point(`${card(ids.root)} .stack-name`);
-    await until(() => p.evaluate(`document.activeElement?.matches?.(${JSON.stringify(input)})`), 'a press on the name opens it to rename, the cursor in it');
+    await p.point(`${card(ids.root)} .stack-pen`);
+    await until(() => p.evaluate(`document.activeElement?.matches?.(${JSON.stringify(input)})`), 'the pencil opens the title editor');
     await p.send('Input.insertText', { text: 'Cabin week' });
-    await p.key('Escape');
-    await until(async () => !await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(input)}))`), 'Esc closes it');
-    await until(async () => (await name()) === 'Cabin week' && (await actsOf(topic, ids.root, other))?.name?.text === 'Cabin week', 'Escape saves the exact name for everyone');
+    await p.key('Enter');
+    await until(async () => !await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(input)}))`), 'Return closes it');
+    await until(async () => (await name()) === 'Cabin week' && (await actsOf(topic, ids.root, other))?.name?.text === 'Cabin week', 'Return saves the exact name for everyone');
     assert.equal((await actsOf(topic, ids.root, other)).name.by, facts.actor, 'with who typed it');
-    assert.equal(await names(), 1, 'Escape sends one rename');
+    assert.equal(await names(), 1, 'Return sends one rename');
     await p.point(`${card(ids.root)} .stack-pen`);
     await until(() => p.evaluate(`document.activeElement?.matches?.(${JSON.stringify(input)})`), 'the pen opens the saved name');
     await p.key('a', 4); await p.key('Backspace'); await p.key('Escape');
@@ -3560,7 +3560,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     assert.equal((await actsOf(topic, ids.root, other)).name.text, 'Cabin week', 'Core keeps it for everyone');
     assert.equal(await names(), 1, 'empty Escape sends no rename');
     await p.key('z', 4);
-    await until(async () => (await actsOf(topic, ids.root))?.name === null && (await name()).startsWith('Can we lock'), '⌘Z puts the Escape rename back, in Core');
+    await until(async () => (await actsOf(topic, ids.root))?.name === null && (await name()).startsWith('Can we lock'), '⌘Z puts the rename back, in Core');
     await p.point(`${card(ids.root)} .stack-pen`);
     await until(() => p.evaluate(`document.activeElement?.matches?.(${JSON.stringify(input)})`), 'the ✎ opens it too');
     await p.send('Input.insertText', { text: 'Cabin week' });
@@ -3576,7 +3576,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await until(async () => (await name()) === 'Their name', 'another reader\'s rename shows at once');
     assert.match(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root) + ' .stack-name')}).title`), new RegExp(`Named by ${other}`));
     // Cleared, it is named by its first line again.
-    await p.point(`${card(ids.root)} .stack-name`);
+    await p.point(`${card(ids.root)} .stack-pen`);
     await until(() => p.evaluate(`document.activeElement?.matches?.(${JSON.stringify(input)})`), 'open to rename again');
     await p.evaluate(`document.activeElement.select()`);
     await p.key('Backspace');
@@ -3585,7 +3585,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     const ellipsis = await p.evaluate(`(n=>getComputedStyle(n).textOverflow)(document.querySelector(${JSON.stringify(card(ids.root) + ' .stack-name')}))`);
     assert.equal(ellipsis, 'ellipsis', 'a long name ends in …');
     // The keys leaving the name save it, as Return does: the field closes, and Core holds it for everyone.
-    await p.point(`${card(ids.root)} .stack-name`);
+    await p.point(`${card(ids.root)} .stack-pen`);
     await until(() => p.evaluate(`document.activeElement?.matches?.(${JSON.stringify(input)})`), 'open to rename once more');
     await p.send('Input.insertText', { text: 'Boat keys' });
     await p.key('Tab');
@@ -6550,11 +6550,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await shot(p, `stack-fold-words-${device}-${theme}`);
       }
       // Renaming starts from the name shown, and Return on it unchanged names nothing: the name is still its message's
-      // line. A press on the name renames on a laptop; the rename case holds it on a phone.
+      // line. The pencil opens the title editor on a laptop.
       if (device === 'laptop') {
         const input = `#messages .reply-stack[data-stack="${ids.named}"] .stack-rename-input`;
         await centre(p, `${card(ids.named)} .stack-name`);
-        await p.point(`${card(ids.named)} .stack-name`);
+        await p.point(`${card(ids.named)} .stack-pen`);
         await until(() => p.evaluate(`document.activeElement?.matches?.(${JSON.stringify(input)})`), `${device}: the name opens to rename`);
         assert.equal(await p.evaluate(`document.activeElement.value`), his, `${device}: starting from his own words`);
         await p.key('Enter');
@@ -6562,7 +6562,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         assert.equal(await p.evaluate(`window.sent.filter(kind=>kind==='stack.name').length`), 0, `${device}: the name unchanged sends nothing`);
         // Typed in as shown, his words unchanged also name nothing: the field touched, only the line it is named by holds it.
         await centre(p, `${card(ids.named)} .stack-name`);
-        await p.point(`${card(ids.named)} .stack-name`);
+        await p.point(`${card(ids.named)} .stack-pen`);
         await until(() => p.evaluate(`document.activeElement?.matches?.(${JSON.stringify(input)})`), `${device}: the name opens to rename again`);
         await p.evaluate(`document.activeElement.select()`);
         await p.send('Input.insertText', { text: his });
@@ -7335,7 +7335,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         // The person's name replaces the minted one, and the mark goes: a typed name says who typed it in its tooltip.
         const input = `#messages .reply-stack[data-stack="${ids.root}"] .stack-rename-input`;
         await centre(p, `${card(ids.root)} .stack-name`);
-        await p.point(`${card(ids.root)} .stack-name`);
+        await p.point(`${card(ids.root)} .stack-pen`);
         await until(() => p.evaluate(`document.activeElement?.matches?.(${JSON.stringify(input)})`), `${device}: the minted name opens to rename`);
         assert.equal(await p.evaluate(`document.activeElement.value`), words, `${device}: starting from the minted name`);
         await p.evaluate(`document.activeElement.select()`);
@@ -8543,7 +8543,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // Item 784 supersedes only item385's Return-to-rename entry point.
   // Evidence: Tony9689/9698/9705, source9707 SPEC N1/N2 and REPORT Exact limits.
   // Click/name/pen/menu rename and all title-field checks remain.
-  await check('reading stacks Return on a selected dossier invokes its title-bar Reply: pen rename saves on Return or Escape, writing types and a message replies', async () => {
+  await check('reading stacks Return on a selected dossier invokes its title-bar Reply: pen rename saves on Return and cancels on Escape, writing types and a message replies', async () => {
     const topic = 'stack-rename-key';
     const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Plan the cabin week.', read: true }],
       ['reply', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'A reply to the plan.', read: true }],
@@ -8568,9 +8568,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await becomes(keysOn, 'Plan the cabin week.', 'pen click still edits the title');
     await p.send('Input.insertText', { text: 'Cabin week' });
     await p.key('Escape');
-    await until(async () => !await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(input)}))`), 'Escape saves and finishes the edit');
-    await until(async () => (await name()) === 'Cabin week' && (await actsOf(topic, ids.root, other))?.name?.text === 'Cabin week', 'Escape saves the typed title for everyone');
-    assert.equal(await names(), 1, 'Escape sends one rename');
+    await until(async () => !await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(input)}))`), 'Escape cancels and finishes the edit');
+    assert.equal(await name(), 'Plan the cabin week.', 'Escape leaves the title as it was');
+    assert.equal(await names(), 0, 'Escape sends no rename');
     // Its chevron selected stands for the dossier too.
     await centre(p, toggle); await p.point(toggle, 'move');
     const fold = (await look(p, ids, 'root')).fold;
@@ -8580,12 +8580,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     assert.equal((await look(p, ids, 'root')).fold, fold, 'and does not press the chevron');
     await closeCurrentReply(ids.reply);
     await centre(p, section(ids.root) + ' .stack-pen'); await p.point(section(ids.root) + ' .stack-pen');
-    await becomes(keysOn, 'Cabin week', 'pen starts rename again with the Escape-saved title');
+    await becomes(keysOn, 'Plan the cabin week.', 'pen starts rename again with the previous title');
     await p.send('Input.insertText', { text: 'Cabin week on Return' });
     await p.key('Enter');
     await until(async () => (await name()) === 'Cabin week on Return', 'Return in the title saves it');
     await until(async () => (await actsOf(topic, ids.root, other))?.name?.text === 'Cabin week on Return', 'Core holds it for everyone');
-    assert.equal(await names(), 2, 'one rename for each save: Return started no second edit');
+    assert.equal(await names(), 1, 'Return started no second edit');
     assert.equal(await editing(), null, 'the title is no longer being edited');
     // Fully open, the head shows its whole message: Return there replies, as on any message.
     await centre(p, toggle); await press(p, 'laptop', toggle);
