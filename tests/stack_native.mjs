@@ -8585,7 +8585,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await p.key('Enter');
     await until(async () => (await name()) === 'Cabin week on Return', 'Return in the title saves it');
     await until(async () => (await actsOf(topic, ids.root, other))?.name?.text === 'Cabin week on Return', 'Core holds it for everyone');
-    assert.equal(await names(), 1, 'Return starts one rename');
+    assert.equal(await names(), 1, 'Return started no second edit');
     assert.equal(await editing(), null, 'the title is no longer being edited');
     // Fully open, the head shows its whole message: Return there replies, as on any message.
     await centre(p, toggle); await press(p, 'laptop', toggle);
