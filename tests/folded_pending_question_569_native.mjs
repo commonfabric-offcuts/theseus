@@ -85,7 +85,7 @@ try {
       assert.equal(sent.status, 'committed', JSON.stringify(sent));
       const pending = dossier.locator('.stack-pending-question');
       if (before) {
-        await dossier.locator(`[data-id="${sent.result.message_id}"]`).waitFor({ state: 'attached' });
+        await dossier.locator('.stack-record-preview').getByText(question, { exact: true }).waitFor();
         assert.ok(await pair.getByText('The workshop opens at nine.', { exact: true }).isVisible());
         assert.equal(await pending.count(), 0);
         assert.equal(await pair.getByText('The workshop opens at nine.', { exact: true }).count(), 1);
@@ -123,6 +123,20 @@ try {
         const names = await pending.locator('.stack-pending-recipients').textContent();
         assert.ok(names.includes(agent) && names.includes(other));
         await dossier.screenshot({ path: join(output, name + '-two-agents.png') });
+        const newer = await post('-newer', 'Can I open the room early?', { sender: 'person', post_args: {
+          reply_to: root, addressees: [agent], intent: 'ask', reply_without_quote: 'Ask about early access.',
+        } });
+        await pending.getByText('Can I open the room early?', { exact: true }).waitFor();
+        await post('-late-answer', 'Confirming the workshop starts at nine.', { sender: agent, post_args: {
+          reply_to: root, addressees: [actor], intent: 'tell', reply_without_quote: 'Confirm the opening time.',
+        } });
+        await dossier.getByText('Confirming the workshop starts at nine.', { exact: true }).waitFor({ state: 'attached' });
+        await pending.getByText('Can I open the room early?', { exact: true }).waitFor();
+        await post('-newer-answer', 'Yes, by eight.', { sender: agent, post_args: {
+          reply_to: newer.message_id, addressees: [actor], intent: 'tell', reply_without_quote: 'Answer the access question.',
+        } });
+        await pair.getByText('Yes, by eight.', { exact: true }).waitFor();
+        assert.equal(await pending.count(), 0);
       }
       assert.deepEqual(pageErrors, []);
       report.push({ name, inline, reducedMotion, throughSend });

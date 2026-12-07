@@ -912,11 +912,11 @@ function latestAnswerForReader(stack, cover, viewer) {
   }, null);
 }
 
-function latestPendingQuestion(stack, viewer, answer) {
+function latestPendingQuestion(stack, viewer, answeredAt) {
   return [stack.head, ...stack.replies].reduce((latest, item) => {
     if (item.author_id !== viewer || item.intent !== 'ask' || item.awaiting_reply !== true ||
         item.withheld || item.removal || item.withdrawal || !item.addressees?.length ||
-        item.seq <= (latest?.seq ?? answer?.seq ?? 0)) return latest;
+        item.seq <= (latest?.seq ?? answeredAt)) return latest;
     return item;
   }, null);
 }
@@ -1728,8 +1728,9 @@ function paintStack(section, stack, byId, context) {
   const earlierReplies = state.on?.earlierReplies?.(stack.dossier);
   const discloseNew = level === 'folded' && !state.only && record === null;
   const answer = record === false && state.headerUnread ? latestAnswerForReader(stack, cover, state.viewer) : null;
+  const answeredAt = context.messages.get(answer?.reply_to)?.seq ?? answer?.seq ?? 0;
   const pending = record === false && state.headerUnread && !state.only
-    ? latestPendingQuestion(stack, state.viewer, answer) : null;
+    ? latestPendingQuestion(stack, state.viewer, answeredAt) : null;
   const pendingPair = paintPendingQuestion(section, pending, context);
   const answerPair = pendingPair ? null : paintAnswerPair(section, answer, context);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? byId.get(answer.id) : null;
