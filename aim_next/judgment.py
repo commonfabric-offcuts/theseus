@@ -19,6 +19,8 @@ DEPLOY_TOOL = ("tools/deploy.py", "tools/backup_retention.py", "tools/release_ch
                "tools/browser_parts.py", "tools/release_speed.py", "tools/release_speed_native.mjs", "tools/release_speed_fixture.py",
                "tools/release_speed_probe.mjs",
                "tools/release_speed_seed.py",
+               "tools/landing/carry_ordinary.sh", "tools/landing/startup_archive_carry.py",
+               "tools/landing/land.py", "tools/landing/release_group.py", "tools/landing/verify_published_release.py",
                "aim_next/speed_checks.py", "tests/fixtures/scale_history.py", "tests/fixtures/scale_1250.py")
 CONTROLLER = ".github/"
 MIGRATIONS = ("aim_next/migrations.py",)
