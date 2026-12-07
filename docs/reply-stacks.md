@@ -439,6 +439,13 @@ their acts.
   unchanged; opening it to latest plus unread applies the same star rule.
   Coming back also returns off-screen fully open stacks to the partial view.
 
+  During the fold-after-send trial, a confirmed reply from an open dossier
+  in the feed closes it for the visit. The sent row keeps focus and its
+  writing position, and the cover, context and unread replies remain
+  visible. Escape from the sent row or the chevron reopens the dossier.
+  Reader sends and dossiers opened explicitly during the visit keep their
+  current view. The trial adds no saved fold or opening read.
+
   Closing the dossier after revealing older history hides unrelated loaded
   replies again and keeps their order for the next open. The latest and New
   replies can show their immediate loaded parent in one compact row. Saved

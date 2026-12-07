@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { laterActs, rowsOf } from '../web/stack-order.mjs';
 import { StackFeed, stackActEnvelope } from '../web/stack-feed.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
-import { arrangeStacks, stackState, levelOf, reveal } from '../web/reply-stacks.mjs';
+import { arrangeStacks, stackState, levelOf, reveal, setLevel } from '../web/reply-stacks.mjs';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
 
@@ -83,7 +83,7 @@ function renderer(level = null, revision = 0) {
   const draw = () => arrangeStacks(list, messages, { doc, viewer: 'reader' });
   const update = (next, rev, acts = rev) => { for (const item of messages.values()) item.stack_position = position(next, rev, acts); };
   draw();
-  return { list, messages, cards, draw, update, state: stackState(list) };
+  return { doc, list, messages, cards, draw, update, state: stackState(list) };
 }
 
 test('858 a fresh actual renderer honors the saved choice and preserves personal message folds', () => {
@@ -97,6 +97,49 @@ test('858 a fresh actual renderer honors the saved choice and preserves personal
   folded.update('open', 2); folded.draw();
   assert.equal(folded.state.sections.get('root').dataset.fold, 'open');
   assert.equal(folded.state.folded.has('r1'), true, 'opening the dossier never unfolds each message');
+});
+
+test('564 reopening after a send restores the earlier and whole replies', () => {
+  const { state } = renderer('open', 1);
+  const [stack] = state.stacks;
+  state.earlier.add(stack.id);
+  state.whole.add('r1');
+  state.held.set(stack.id, 'r1');
+  state.sentRows.set(stack.id, 'r3');
+
+  assert.equal(levelOf(state, stack.id), 'folded');
+  setLevel(state, stack, 'open');
+  assert.equal(levelOf(state, stack.id), 'open');
+  assert.equal(state.sentRows.has(stack.id), false);
+  assert.equal(state.earlier.has(stack.id), true);
+  assert.equal(state.whole.has('r1'), true);
+  assert.equal(state.held.get(stack.id), 'r1');
+});
+
+test('564 a full-message landing can open a dossier folded by the trial', () => {
+  const page = renderer('open', 1);
+  page.state.sentRows.set('root', 'r3');
+  page.draw();
+  assert.equal(levelOf(page.state, 'root'), 'folded');
+  reveal(page.cards.get('root'), { full: true });
+  assert.equal(levelOf(page.state, 'root'), 'open');
+});
+
+test('564 a later send replaces the receipt and its removal releases the trial fold', () => {
+  const page = renderer('open', 1);
+  page.state.sentRows.set('root', 'r2');
+  page.messages.get('r3').author_id = 'reader';
+  page.draw();
+  assert.equal(page.state.sentRows.get('root'), 'r2', 'reading a newer own reply does not replace this receipt');
+  const feed = { state: page.state, stackFor: () => page.state.stacks[0], entryFor: id => page.cards.get(id),
+    doc: page.doc, arrange: page.draw };
+  StackFeed.prototype.replaceDossierReceipt.call(feed, 'r3');
+  assert.equal(page.state.sentRows.get('root'), 'r3');
+  assert.equal(levelOf(page.state, 'root'), 'folded');
+
+  page.cards.get('r3').remove();
+  page.draw();
+  assert.equal(levelOf(page.state, 'root'), 'open');
 });
 
 test('858 temporary link reveal survives unchanged reads but a later explicit Core choice takes effect', () => {

@@ -79,6 +79,7 @@ export function forgetStackMessages(list, retained) {
   for (const name of ['levels', 'savedLevels', 'here', 'checking', 'held']) {
     const map = state[name]; if (map) for (const id of map.keys()) if (!retained.has(id)) map.delete(id);
   }
+  for (const [head, reply] of state.sentRows) if (!retained.has(head) || !retained.has(reply)) state.sentRows.delete(head);
   for (const node of state.scrolled.keys()) if (!node.isConnected) state.scrolled.delete(node);
   state.stacks = state.stacks.filter(stack => retained.has(stack.head.id)).map(stack => ({ ...stack,
     replies: stack.replies.filter(item => retained.has(item.id)) }));
@@ -244,7 +245,7 @@ export function stackState(list) {
     }, { capture: true, passive: true });
     const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), newOpen: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), here: new Map(), renaming: null,
     stacks: [], sections: new Map(), folded: new Set(), coordination: new Set(), showCoordination: false, coordinationHere: new Set(), below: new Set(), viewer: null, again: () => {}, waiting: new Set(), trashed: new Set(), trashedRoots: new Set(), coverChangesOpen: new Set(),
-    checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set() };
+      checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), sentRows: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set() };
     indexedStacks(state, state.stacks);
     states.set(list, state);
   }
@@ -298,6 +299,7 @@ function fill(state, loaded) {
 // stack left there (one that stopped being agent-only, say, after ⌘Z took it
 // back to its row) shows latest plus unread.
 export function levelOf(state, id) {
+  if (state.sentRows?.has(id)) return 'folded';
   const level = state.levels.get(id) ?? state.savedLevels?.get(id)?.level ?? (state.coordination.has(id) ? 'head' : 'open');
   return level === 'head' && !state.coordination.has(id) ? 'folded' : level;
 }
@@ -311,6 +313,10 @@ export function levelOf(state, id) {
 // closes again, and what it showed whole folds back to rows (item 476).
 export function setLevel(state, stack, level, { save = false } = {}) {
   state.levels.set(stack.id, level);
+  if (state.sentRows?.delete(stack.id) && level === 'open') {
+    if (save) state.on?.level?.(stack, level);
+    return;
+  }
   state.newOpen?.delete(stack.id);
   state.recordOpen?.delete(stack.id);
   state.peeked.delete(stack.id);
@@ -343,6 +349,14 @@ export function shownView(state) {
       (!state.showCoordination && state.coordination.has(stack.id) && !coordinationRevealed(state, stack)) };
 }
 export const shownStacks = state => shownOrder(state.stacks, shownView(state));
+function sentRow(state, stack, level) {
+  return !state.only && level === 'folded' ? state.sentRows.get(stack.id) ?? null : null;
+}
+
+function readingReply(state, sent, kept) {
+  return item => state.reading.has(item.id) || Boolean(sent && (item.id === sent || kept(item)));
+}
+
 function archiveRows(state) {
   return state.stacks.filter(stack => state.below.has(stack.id) && !keptInOpenDossiers(state, stack) &&
     (state.showCoordination || !state.coordination.has(stack.id)))
@@ -363,10 +377,12 @@ export function drawn(list, id) {
   if (view.only) return Boolean(view.only(item));
   if (!stack || item === stack.head) return true;
   const level = levelOf(state, stack.id);
-  return shown(stack, item, { level, record: recordOf(state, stack, level), kept: each => state.kept.has(each.id),
+  const sent = sentRow(state, stack, level);
+  const kept = each => state.kept.has(each.id);
+  return shown(stack, item, { level, record: recordOf(state, stack, level), kept,
     writing: each => state.writing?.has(each.id), newReply: each => state.unreadKept.has(each.id),
-    reading: each => state.reading.has(each.id), peeked: each => state.peeked.has(each.id),
-    newOpen: state.newOpen?.has(stack.id) ?? null, revealed: each => state.revealedFilled.has(each.id),
+    reading: readingReply(state, sent, kept), peeked: each => state.peeked.has(each.id),
+    newOpen: state.newOpen?.has(stack.id) ?? null, revealed: each => !sent && state.revealedFilled.has(each.id),
     earlier: state.earlier.has(stack.id), held: state.held.get(stack.id) ?? null });
 }
 
@@ -441,16 +457,12 @@ export function reveal(entry, { full = false, open = false } = {}) {
   if (!list || !states.has(list)) return entry;
   const state = stackState(list), id = section?.dataset.stack, own = entry.dataset.id;
   let changed = false;
-  if (section && levelOf(state, id) === 'head') { state.levels.set(id, 'open'); changed = true; }
-  if (section && entry.hidden) { state.levels.set(id, 'open'); changed = true; }
-  if (section && full && own === id && state.levels.get(id) !== 'open') {
+  if (section && (entry.hidden || open || full && own === id || levelOf(state, id) === 'head')) {
     const level = levelOf(state, id);
-    // Keep the explicit open choice without redrawing a dossier that
-    // already shows at that level.
+    changed = entry.hidden || level !== 'open' || open && state.levels.get(id) !== 'open';
+    state.sentRows.delete(id);
     state.levels.set(id, 'open');
-    changed ||= level !== 'open';
   }
-  if (section && open && state.levels.get(id) !== 'open') { state.levels.set(id, 'open'); changed = true; }
   const stack = state.stacks.find(each => each.id === own || each.replies.some(item => item.id === own));
   if (section && stack && (own !== id || full) && earlierOf(stack, levelOf(state, id), { held: state.held.get(id) ?? null }).some(item => item.id === own)) {
     if (own !== id && !state.earlier.has(id)) { state.earlier.add(id); changed = true; }
@@ -749,7 +761,8 @@ export function paintFolderColors(list) {
 // before (from) to its head now (to): how far it is open, the first of the
 // seven it shows, and whether its earlier-messages row was opened.
 function rehead(state, from, to) {
-  for (const kept of [state.levels, state.held]) {
+  if (state.sentRows.has(from) && state.savedLevels.has(from)) state.savedLevels.set(to, state.savedLevels.get(from));
+  for (const kept of [state.levels, state.held, state.sentRows]) {
     if (kept.has(from)) kept.set(to, kept.get(from)); else kept.delete(to);
     kept.delete(from);
   }
@@ -1406,6 +1419,7 @@ function paintStack(section, stack, byId, context) {
   const { state, keep, unread, nameOf, colorOf, doc, moved } = context;
   const p = parts.get(section), head = byId.get(stack.id), single = !stack.replies.length;
   const level = single ? 'open' : levelOf(state, stack.id);
+  const sent = sentRow(state, stack, level);
   const coordination = state.coordination.has(stack.id);
   // Fully open, the first message shows as any message does: whole, or its
   // folded row (item 471). Open, with more than seven messages, the earlier
@@ -1416,7 +1430,7 @@ function paintStack(section, stack, byId, context) {
   // held, so a message arriving joins them below and hides nothing; any other
   // level lets go of it, so the next opening counts again.
   const drawnOpen = !single && level === 'open';
-  if (!drawnOpen) state.held.delete(stack.id);
+  if (!drawnOpen && !sent) state.held.delete(stack.id);
   const before = drawnOpen ? earlierOf(stack, level, { held: state.held.get(stack.id) ?? null }) : [], earlierOpen = state.earlier.has(stack.id), headBefore = before.includes(stack.head);
   if (drawnOpen) state.held.set(stack.id, [stack.head, ...stack.replies][before.length].id);
   const held = state.held.get(stack.id) ?? null;
@@ -1468,11 +1482,12 @@ function paintStack(section, stack, byId, context) {
   const answerPair = paintAnswerPair(section, answer, context);
   const openDecisions = new Set((cover?.waiting ?? [])
     .filter(wait => !wait.met && (wait.go_ahead || wait.options?.length)).map(wait => wait.ask_id));
-  const newestRecord = record === false && !state.only
+  let newestRecord = record === false && !state.only
     ? [stack.head, ...stack.replies].reduce((latest, item) => {
       if (openDecisions.has(item.id) || answerPair && (item.id === answer.id || item.id === answer.reply_to)) return latest;
       return latest && latest.seq >= item.seq ? latest : item;
     }, null) : null;
+  if (sent && newestRecord && (newestRecord.id === sent || kept(newestRecord))) newestRecord = null;
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: open && !separate, state, unread, nameOf, doc, separate,
     discloseNew, moreReplies: Boolean(earlierReplies), hasRecord });
   const recordToggle = record !== null ? line(section, 'record', () => {
@@ -1563,7 +1578,8 @@ function paintStack(section, stack, byId, context) {
       desired.push(button);
     }
   }
-  const rows = single ? [] : rowsOf(stack, { level, kept, writing: item => state.writing.has(item.id), unread, newReply, reading: item => state.reading.has(item.id), revealed: item => state.revealedFilled.has(item.id), peeked: item => state.peeked.has(item.id), earlier: earlierOpen, held, headWhole: open, newOpen: state.only ? null : newOpen, record });
+  const reading = readingReply(state, sent, kept);
+  const rows = single ? [] : rowsOf(stack, { level, kept, writing: item => state.writing.has(item.id), unread, newReply, reading, revealed: item => !sent && state.revealedFilled.has(item.id), peeked: item => state.peeked.has(item.id), earlier: earlierOpen, held, headWhole: open, newOpen: state.only ? null : newOpen, record });
   const history = p.coverHistory, previousHistoryControl = p.lines.get('earlier-cover-revisions');
   const hasHistoryControl = history && (history.failed || history.cursor !== null || history.loading && previousHistoryControl);
   const historyFocus = previousHistoryControl && previousHistoryControl === doc.activeElement && !hasHistoryControl;
@@ -1610,7 +1626,9 @@ function paintStack(section, stack, byId, context) {
   for (const row of rows) {
     if (row.kind === 'reply') {
       const entry = byId.get(row.item.id); entry.hidden = false; desired.push(entry);
-      if (row.record) { state.recordRows.add(row.item.id); state.folded.add(row.item.id); }
+      if (row.record || row.item.id === sent && !state.writing.has(sent) && !state.peeked.has(sent)) {
+        state.recordRows.add(row.item.id); state.folded.add(row.item.id);
+      }
       if (row.context && row.folded) { state.contextRows.add(row.item.id); state.folded.add(row.item.id); }
       // An earlier message reads as its row; one the reader folded keeps that row, a starred one stays whole.
       if (row.earlier && !row.folded && !state.writing.has(row.item.id) && row.item.yours?.note !== true && row.item.acts?.starred !== true && !state.whole.has(row.item.id)) state.earlierRows.add(row.item.id);
@@ -1656,7 +1674,8 @@ function paintStack(section, stack, byId, context) {
   const withEchoes = [];
   for (const entry of desired) {
     if (entry.dataset.id) {
-      const echo = paintReplyEcho(section, entry, previous, context, !entry.hidden && !state.recordRows.has(entry.dataset.id));
+      const echo = paintReplyEcho(section, entry, previous, context,
+        !entry.hidden && (entry.dataset.id === sent || !state.recordRows.has(entry.dataset.id)));
       if (echo) withEchoes.push(echo);
     }
     if (!entry.hidden) previous = entry.dataset.id && !state.recordRows.has(entry.dataset.id) ? entry : null;
@@ -1908,11 +1927,16 @@ export function arrangeStacks(list, messages, options = {}) {
   // remote choices must not release writing/reading holds. An unchanged read
   // preserves a temporary link reveal; a new choice or canonical root replaces it.
   for (const stack of stacks) {
+    const sent = state.sentRows.get(stack.id);
+    if (sent && !stack.replies.some(item => item.id === sent)) state.sentRows.delete(stack.id);
     const position = positionOf(stack);
     if (!position || !('level_revision' in position)) continue;
     const next = { root: position.root_id, level: position.level, revision: position.level_revision };
     const before = state.savedLevels.get(stack.id);
-    if (before && (before.root !== next.root || before.revision !== next.revision || before.level !== next.level)) state.levels.delete(stack.id);
+    if (before && (before.root !== next.root || before.revision !== next.revision || before.level !== next.level)) {
+      state.levels.delete(stack.id);
+      state.sentRows.delete(stack.id);
+    }
     state.savedLevels.set(stack.id, next);
   }
   // The inline-composer owner marks its open cards. This is a local reading

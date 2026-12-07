@@ -697,6 +697,25 @@ function paintSubmittedWriting() {
   }
 }
 const submittedPlacements = new Map();
+const FOLD_DOSSIER_AFTER_SEND = true;
+const dossierSends = new WeakMap();
+
+function captureDossierSend(card, field) {
+  if (!FOLD_DOSSIER_AFTER_SEND || bootstrap.actor_kind !== 'human') return;
+  const feed = stackFeed, root = feed?.dossierToFoldAfterSend(card);
+  if (!root) return;
+  const fieldBox = field.closest('.field-box');
+  const top = fieldBox && inView(fieldBox) ? fieldBox.getBoundingClientRect().top : null;
+  const gesture = readingGesture;
+  return item => dossierSends.set(item, (id, current) => {
+    if (!current() || feed !== stackFeed || gesture !== readingGesture || registry.current || registry.pendingOpen) return;
+    const active = document.activeElement;
+    if (active !== document.body && !card.contains(active) && !pendingSendCard(item.id)?.contains(active) &&
+        !messageEntries.get(id)?.contains(active)) return;
+    feed.foldAfterSend(id, root, sent => { if (top !== null) restorePendingSendPlace(sent, top); });
+  });
+}
+
 function placeSubmittedWriting(editor, item) {
   if (!item.presentPending || item.detached || item.status !== 'confirmed' || item.topicId !== topic?.id) return Promise.resolve(false);
   if (submittedPlacements.has(item.id)) return submittedPlacements.get(item.id);
@@ -725,8 +744,13 @@ function placeSubmittedWriting(editor, item) {
       views.messagesPage(placement.page, { anchored: true, cursor: placement.cursor });
     }
     if (current()) {
+      if (stackFeed?.state.sentRows.size && messageEntries.get(id)?.isConnected)
+        keepListAnchor(() => stackFeed.replaceDossierReceipt(id), null, { incoming: true });
       paintSubmittedWriting();
       if (messageEntries.get(id)?.isConnected && drawn($('messages'), id)) {
+        const fold = dossierSends.get(item);
+        dossierSends.delete(item);
+        fold?.(id, current);
         timingCall(timing, 'endpoint', 'send_canonical_dom');
         return true;
       }
@@ -6131,7 +6155,7 @@ async function initialize() {
     mount: paint => savedDossierHold ? keepListAnchor(paint) : paint(),
     holdSend: paint => keepListAnchor(paint, null, { incoming: true, closingWriting: true }),
     callbacks: { ...inline.callbacks, notebook: null, recipientsPainted: null, retry: retryCard,
-      sent: focusPendingSend }, offer: offerAuthor, discover, say: status,
+      captureDossierSend, sent: focusPendingSend }, offer: offerAuthor, discover, say: status,
     changed: id => {
       const feed = stackFeed;
       // The Fold action arranges immediately after keeping its draft. Other

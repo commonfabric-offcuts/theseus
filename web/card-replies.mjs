@@ -89,6 +89,12 @@ export class CardReplies {
           }
           root.querySelector('.sheet-close')?.remove();
           const ui = new InlineComposer({ ...this.callbacks,
+            captureSend: p => {
+              const current = this.rows.get(id);
+              if (current?.p === p && !current.coverOnly && this.shown(id))
+                return this.callbacks.captureDossierSend?.(current.card, current.ui.field);
+              return null;
+            },
             pending: (p, editor, item) => {
               if (this.callbacks.pending?.(p, editor, item) !== true) return false;
               const current = this.rows.get(id);
