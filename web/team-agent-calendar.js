@@ -124,7 +124,7 @@ export class TeamCardCalendar {
       day.setAttribute('aria-label', `${longDate.format(Date.parse(date))}${count ? `, ${count} ${count === 1 ? 'post' : 'posts'}` : ''}`);
     }
     state.status.textContent = value && ![...counts.values()].some(Boolean)
-      ? state.today.disabled ? 'No posts in the last two weeks' : 'No posts in these two weeks'
+      ? 'No posts in these two weeks'
       : '';
   }
 
