@@ -4,6 +4,7 @@
 @media (pointer:coarse){
   .topic-header{--sheet-chip-h:2rem;--topic-ctl:2.5rem}
   .topic-header :is(.new-message,.settings-gear,.message-menu){width:var(--topic-ctl);height:var(--topic-ctl)}
+  .topic-header #new-message:not([data-outcome-pencil]){min-width:44px;min-height:44px}
   .topic-people .person-pill{font-size:.85rem}
   .topic-people .person-pill .pill-name{padding:0 .7rem}
   .topic-people .add-chip{padding:0 .75rem;font-size:.85rem}
