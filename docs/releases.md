@@ -537,11 +537,14 @@ against the same instance.
 
 After recording a deployment, the landing kit asks Core to update the
 registered cover’s release status and existing Now and Next strips. If no
-strip exists, Core adds one to How. The rows follow Core’s order for
-unshipped active work and the first startable item. The registered cover
-also receives the release chart when the kit has no explicit
-`release_chart_cover`. Its forecast stays first, with the release status
-following it. A replay of the same deployment leaves the cover as it is.
+strip exists, Core adds one to How. Now lists the unshipped active items
+in Core’s pipeline order. Next names the first startable item. The
+registered cover receives the release chart even when the kit has a
+separate `release_chart_cover`. If both settings name the same cover,
+the configured chart refresh supplies its chart. The forecast stays
+first, with the release status following it. An authored Next note
+stays with the cover prose. A replay of the same deployment leaves
+the cover as it is.
 The landing caller receives the result of the refresh without needing
 access to the dossier. A chart with an explicit calendar range keeps that
 range. Registration takes effect on the next deployment or Health refresh.
