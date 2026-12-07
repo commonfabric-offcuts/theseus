@@ -20,6 +20,15 @@ from aim_next.store import initialize
 from tools import deploy, setup_instance
 
 
+def isolated_login_trial_enabled():
+    env = os.environ
+    # The hosted macOS 26 ARM64 image has a GUI launchd domain. The fixture
+    # below uses private paths, fresh labels and a loopback listener there,
+    # so the normal Python shard can keep an executed result.
+    hosted = (env.get("GITHUB_ACTIONS"), env.get("ImageOS"), env.get("RUNNER_ARCH")) == ("true", "macos26", "ARM64")
+    return sys.platform == "darwin" and (env.get("THESEUS_TEST_LAUNCHD") == "1" or hosted)
+
+
 class InstanceLoginCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="theseus login test ")
@@ -193,7 +202,7 @@ class InstanceLoginCase(unittest.TestCase):
             self.assertEqual(setup_instance._server_processes(), [(222, 1, "own server")])
         ps.assert_called_once_with(["/bin/ps", "-axo", "ruid=,pid=,ppid=,command="], timeout=5)
 
-    @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("THESEUS_TEST_LAUNCHD") == "1",
+    @unittest.skipUnless(isolated_login_trial_enabled(),
                          "use the explicit isolated macOS launchd trial")
     def test_real_login_jobs_start_once_and_leave_a_deploy_stop_alone(self):
         self.install()

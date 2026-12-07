@@ -34,6 +34,8 @@ MAX_DEPLOY_RECEIPT_BYTES = 1024 * 1024
 SCHEMA_VERSION = re.compile(r'[0-9]+')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 LANGUAGE = 'theseus-chart'
+RELEASE_STATUS = 'Release status: '
+HEALTH_WARNING = 'Health warning: '
 PASSAGES = '\nRelease passages\n'
 PROJECTED_PASSAGES = '\nProjected passages\n'
 DAY_FORECAST_PASSAGES = '\nDay forecast passages\n'
@@ -835,10 +837,20 @@ def _day_forecast_passages(day):
         yield words + context
 
 
-def _day_stands(before, day, zone):
+def _day_stands(before, day, zone, *, keep_note=False):
     line = _day_summary(day, zone)
     if before.startswith('Next: '):
-        _, newline, rest = before.partition('\n')
+        first, newline, rest = before.partition('\n')
+        if keep_note and first != line:
+            managed = []
+            for prefix in (RELEASE_STATUS, HEALTH_WARNING):
+                current, separator, following = rest.lstrip('\n').partition('\n')
+                if current.startswith(prefix):
+                    managed.append(current)
+                    newline, rest = separator, following
+            if managed:
+                return '\n'.join((line, *managed)) + '\n\n' + first + newline + rest
+            return line + '\n\n' + before
         return line + newline + rest
     return line + '\n\n' + before
 
@@ -856,7 +868,7 @@ def _without_day_summary(before, previous_day):
     return before
 
 
-def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True):
+def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True, preserve_authored_next=False):
     chart = {key: value for key, value in chart.items() if key != 'chart_asks'}
     before, fence, after = _parts(stands)
     previous = _previous_chart(fence) if chart['version'] >= 3 and fence else {}
@@ -878,7 +890,8 @@ def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True):
                 old_day = _day_at(chart, previous, previous_at, zone)
         chart = _day_at(chart, previous, now, zone)
         if show_next:
-            before = _day_stands(before, chart['day'], zone)
+            keep_note = preserve_authored_next and _without_day_summary(before, previous_day) == before
+            before = _day_stands(before, chart['day'], zone, keep_note=keep_note)
         else:
             before = _without_day_summary(before, previous_day)
     for drop in range(max(1, len(chart['releases']))):

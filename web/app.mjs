@@ -73,7 +73,7 @@ import { OpeningView, UnfinishedOpenings } from './opening-view.mjs';
 import { openOpeningStore } from './opening-store.mjs';
 import { OutcomeCreation } from './creation.mjs';
 import { CreateOutcomeView, showUnfinished } from './creation-view.mjs';
-import { ReadThrough } from './read-through.mjs';
+import { ReadThrough, sightingArgs } from './read-through.mjs';
 import { Live, liveOffered, refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { railReadOrder } from './rail-read-order.mjs';
 import { Attention } from './attention.mjs';
@@ -91,7 +91,7 @@ import { HeadlessSeatControl } from './headless-seat.mjs';
 import { Marks, paintMarkButton, paintAuthor, marksWords, carriesOf, paintNoteCorner } from './marks.mjs';
 import { replyLine, paintReplyLine } from './replies.mjs';
 import { placeNewLine } from './unanswered.mjs';
-import { betweenOthers, foldCard, cardIn, paintFold, paintFoldWords, paintOwnNoteFold, opened } from './fold.mjs';
+import { betweenOthers, foldCard, cardIn, foldedWordsRevision, paintFold, paintFoldWords, paintOwnNoteFold, opened } from './fold.mjs';
 import { MessageEditWriting, messageEditStore, mayEdit, revisionOf, wasEdited } from './message-edit-writing.mjs';
 import { MessageEdit } from './message-edit.mjs';
 import { ownWithdrawnQuestion, withdrawalItem, paintWithdrawal, Withdrawals, learnWithdrawal } from './question-withdrawal.mjs';
@@ -158,7 +158,7 @@ import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { configureCoverActions, copyOfCover } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
-import { formatWords, redrawMessageWords } from './message-format.mjs';
+import { drawnRevision, formatWords, redrawMessageWords } from './message-format.mjs';
 import { TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
@@ -221,6 +221,7 @@ const guide = new InteractionGuide(document);
 const halfShown = new Set(), atMiddle = new Set();
 // Only observer-selected current entries, not every retained card.
 const seenEntries = new Map();
+const coverReadEntries = new Map();
 let readingStopped = false;
 // Whether what is drawn above the topic page's messages after they paint has
 // had its first fill, so no card the page counts as seen moves (noteRead).
@@ -921,26 +922,71 @@ function readingAllowed() {
 function noteRead() {
   if (!readingAllowed()) return;
   const source = registry.current?.source;
+  const reportVisibleReading = (from, through, visible, unloaded = null) => {
+    const sourceViews = views;
+    const captured = topic.kind === 'topic' ? sourceViews.dossierReading(from, through, visible, unloaded) : null;
+    const exact = new Map();
+    for (const id of visible) {
+      const item = sourceViews.messages.get(id);
+      if (item && from <= item.seq && item.seq <= through) exact.set(item.seq, { id, revision: revisionOf(item) });
+    }
+    if (unloaded) exact.set(from, unloaded);
+    const report = readThrough.seen(topic.id, from, through, captured?.reopened ?? [], exact);
+    if (captured?.revisions.size) {
+      const epoch = listAccessEpoch;
+      report.then(receipt => {
+        if (views !== sourceViews || epoch !== listAccessEpoch || retired || registry?.disposed || topicUnavailable) return;
+        const ids = sourceViews.confirmDossierReading(captured, receipt);
+        if (ids.length) feedOf().updateReading(ids);
+      });
+    }
+    return report;
+  };
   if (source) {
     if (registry.current.sourceUnavailable || source.source_ref.kind !== 'message' || source.topic_id !== topic.id) return;
     views.opened(source.seq);
+    const { id } = source.source_ref, revision = revisionOf(source);
+    const item = views.messages.get(id);
+    if (item && revisionOf(item) !== revision) return;
+    // The Reader's read port can confirm a source outside the Record window.
+    const readThrough = { seen: (_topicId, from, through) =>
+      reportVisibleReading(from, through, [id], item ? null : { id, revision }) };
     if (source.author !== bootstrap.actor) { readThrough.seen(topic.id, source.seq, source.seq); openedHere(source.source_ref.id); }
     return;
   }
   if (!laidOut || $('messages').dataset?.openingLink) return;
-  const shown = new Set(), arrivals = [];
+  const shown = new Set(), arrivals = new Set();
   for (const entry of seenEntries.values()) {
     const seq = Number(entry.dataset.seq), id = entry.dataset.id, item = views.messages.get(id);
     if (!entry.isConnected || messageEntries.get(id) !== entry) { forgetReadEntry(entry); continue; }
     if (item?.topic_id !== topic.id || item.seq !== seq || entry.dataset.stackContext === 'true') continue;
     if ((halfShown.has(seq) || atMiddle.has(seq)) && onScreen(entry)) {
+      const card = cardIn(entry);
+      const revision = card !== entry && card.hidden ? foldedWordsRevision(entry)
+        : drawnRevision(card.querySelector(':scope > .message-preview'));
+      if (revision !== revisionOf(item)) continue;
       shown.add(seq);
-      if (item.author_id !== bootstrap.actor) arrivals.push(id);
+      if (item.author_id !== bootstrap.actor) arrivals.add(id);
     }
+  }
+  if (topic.kind === 'topic') for (const [row, visibility] of coverReadEntries) {
+    const { dossierAsk: id, waitMet, askSeq, askRevision } = row.dataset;
+    const item = views.messages.get(id), seq = Number(askSeq);
+    if (!id || waitMet !== 'false' || !row.isConnected || !visibility.size || !Number.isSafeInteger(seq)) continue;
+    if (item && (item.unread !== true || item.topic_id !== topic.id || item.seq !== seq ||
+        revisionOf(item) !== Number(askRevision))) continue;
+    if (!onScreen(row)) continue;
+    if (!item) {
+      // This cover can show an older decision beyond the loaded Record window.
+      views.sighted(seq, seq, reportVisibleReading(seq, seq, [], { id, revision: Number(askRevision) }));
+      continue;
+    }
+    shown.add(seq);
+    arrivals.add(id);
   }
   if (!shown.size) return;
   for (const [from, through] of seenRanges([...views.messages.values()], seq => shown.has(seq), id => views.runOf(id), bootstrap.actor))
-    views.sighted(from, through, readThrough.seen(topic.id, from, through));
+    views.sighted(from, through, reportVisibleReading(from, through, arrivals));
   let changed = false;
   for (const id of arrivals) changed = newAbove.delete(id) || changed;
   if (changed) paintNewAbove();
@@ -960,6 +1006,11 @@ const cardsSeen = (shown, test) => entries => {
   if (readingStopped || retired) return;
   for (const entry of entries) {
     const target = entry.target, id = target.dataset.id, seq = Number(target.dataset.seq);
+    if (target.dataset.dossierAsk) {
+      const visibility = coverReadEntries.get(target);
+      if (test(entry)) visibility?.add(shown); else visibility?.delete(shown);
+      continue;
+    }
     if (!target.isConnected || messageEntries.get(id) !== target) continue;
     if (test(entry)) shown.add(seq); else shown.delete(seq);
     if (halfShown.has(seq) || atMiddle.has(seq)) seenEntries.set(seq, target);
@@ -980,6 +1031,7 @@ function stopReadTracking() {
   readingStopped = true;
   cardObserver?.disconnect(); middleObserver?.disconnect();
   seenEntries.clear(); halfShown.clear(); atMiddle.clear();
+  if (topic?.kind === 'topic') coverReadEntries.clear();
 }
 function revokeMedia() { for (const url of mediaURLs) URL.revokeObjectURL(url); mediaURLs.clear(); }
 async function present(presentation, timing = null) {
@@ -1085,11 +1137,35 @@ function takeNeighbors(presentation, core) {
 // stacks are drawn (More opened or closed, Only new, an act, another device):
 // the Reader's ↑ and ↓, the New line and Earlier messages.
 function stacksRedrawn() {
+  if (topic?.kind === 'topic' && !readingStopped) {
+    const rows = new Set($('messages').querySelectorAll('[data-dossier-ask]'));
+    for (const row of coverReadEntries.keys()) if (!rows.has(row)) {
+      forgetReadEntry(row);
+      coverReadEntries.delete(row);
+    }
+    for (const row of rows) if (!coverReadEntries.has(row)) {
+      coverReadEntries.set(row, new Set());
+      observeReadEntry(row);
+    }
+  }
   reader?.keepReplyVisible();
   const presentation = registry?.current;
   if ($('reader').open && presentation?.core && registry.isSourceCurrent(presentation)) takeNeighbors(presentation, presentation.core);
   if (views) placeLine();
   if (views?.windowOptions) paintWindowGaps();
+  if (cardScroll) {
+    const feed = $('messages'), state = stackState(feed), full = new Map();
+    const messages = feedMessages();
+    if (!feed.hidden) for (const section of state.sections.values()) {
+      if (section.hidden || !section.isConnected) continue;
+      for (const id of [section.dataset.fullFirst, section.dataset.fullLatest]) {
+        if (!id || state.folded.has(id) || state.earlierRows.has(id) || !drawn(feed, id)) continue;
+        const item = messages.get(id), entry = messageEntries.get(id);
+        if (entry && item && !item.acts?.folded) full.set(cardIn(entry), item);
+      }
+    }
+    cardScroll.dossierEnds(full);
+  }
   if (openDossiers) {
     const feed = $('messages'), state = stackState(feed), sections = new Map();
     for (const stack of state.stacks) {
@@ -1400,6 +1476,14 @@ for (const kind of ['pointermove', 'pointerup']) document.addEventListener(kind,
 document.addEventListener('pointercancel', () => { editBodyClick = null; }, true);
 document.addEventListener('keydown', () => { editBodyClick = null; }, true);
 document.addEventListener('click', event => {
+  const teamLink = event.target.closest?.('[data-topic-team]');
+  if (teamLink && topic && !retired && !event.defaultPrevented && event.button === 0 &&
+      !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+    const member = teamLink.dataset.topicTeam;
+    event.preventDefault();
+    run(() => openDestination({ kind: 'team', id: topic.workspace_id, ...(member ? { member } : {}) }, teamLink.textContent));
+    return;
+  }
   const first = editBodyClick, choice = editClickMatches(event);
   editBodyClick = null;
   if (!choice) return;
@@ -1976,7 +2060,8 @@ function paintViews(kind, reactionId = null) {
   // A message edited, here or elsewhere: its card and the lines that read its words (docs/message-edit.md).
   if (kind === 'edited') {
     const revised = views.takeRevised(), edits = views.takeEdits();
-    keepListAnchor(() => repaintEdited(revised, edits), null, { revised, incoming: true }); return;
+    keepListAnchor(() => repaintEdited(revised, edits), null, { revised, incoming: true });
+    noteRead(); return;
   }
   // The person's own note or saved reply on a message, saved, emptied or sent here or elsewhere: its card's marks (item 127).
   if (kind === 'yours') { keepListAnchor(() => repaintYours(views.takeYours())); return; }
@@ -2104,6 +2189,7 @@ function paintViews(kind, reactionId = null) {
       if (entry) paintCardAuthor(cardIn(entry).querySelector('.message-author'), asked);
     }
     learnReply(views.messages, item, bootstrap.actor);
+    if (topic?.kind === 'topic' && bootstrap.actor_kind === 'human') views.learnDossierReply(item);
   }
   // The stacks are drawn with the new messages in before any of them is dealt with (stack-feed.mjs, arrived).
   if (kind === 'messages') { syncDossierHeads(); feedOf().arrived([...views.messages.values()], reading); paintCardReading(); }
@@ -2459,12 +2545,13 @@ function feedOf() {
     // The page's own act, once Core answers it, tells the Reader's neighbours whether it could have moved them (item 426).
     send: async envelope => { const receipt = await api.command(envelope); if (receipt?.status === 'committed') views.ownAct(envelope.kind, receipt.result); return receipt; },
     quiet: item => agentTalk(item, bootstrap.actor, bootstrap.actor_kind, whisperPeople().kindOf), filterHost: $('agent-coordination-show'),
-    keep: newOnPage, unread: newOnPage, acted: clearVisitNew, captureArchive: captureArchiveReading,
+    keep: newOnPage, unread: newOnPage, headerUnread: topic?.kind === 'topic' ? dossierForYou : undefined,
+    acted: clearVisitNew, captureArchive: captureArchiveReading,
     captureEmptyReply: id => cardReplies?.captureEmpty(id),
     closeReplyToFold: id => cardReplies?.close(id, { focus: false }),
     nameOf: id => (id === bootstrap.actor ? 'You' : displayActor(id)),
     actorName: displayActor,
-    newest: (stack, mark) => run(() => openDossierNew(stack, mark)),
+    newest: (stack, mark) => run(() => openDossierNew(stack, mark, topic?.kind === 'topic' ? dossierForYou : newOnPage)),
     landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
@@ -2580,6 +2667,7 @@ function clearVisitNew(id) {
   if (visitNew?.clear(id)) queueReadingPaint(id);
 }
 const cardRead = item => readNow(item, { viewer: bootstrap.actor, marked: marks?.state(item.id)?.marked === true, opened: openedIds.has(item.id) });
+const dossierForYou = item => views?.unreadForDossier(item, marks?.state(item.id)?.marked === true);
 // Each loaded card's read look, agent talk, reply arrow and the dots on the
 // reader's own message while it waits for a reply, as they now stand.
 function paintCardReading(id = null, messages = views?.messages) {
@@ -2717,17 +2805,17 @@ async function landOnMessage(id, serial = ++landingSerial, current = () => true,
 // openedHere. Keep an unknown request for an exact retry under the same authority.
 const dossierNewFlights = new Map(), dossierNewReads = new Map();
 let dossierNewSelection = 0;
-function openDossierNew(stack, mark) {
+function openDossierNew(stack, mark, unread = newOnPage) {
   const previous = dossierNewFlights.get(stack.id), epoch = listAccessEpoch;
   const task = (async () => {
     if (previous) await previous.catch(() => {});
     if (epoch !== listAccessEpoch) return;
-    return readDossierNew(stack, mark);
+    return readDossierNew(stack, mark, unread);
   })();
   dossierNewFlights.set(stack.id, task);
   return task.finally(() => { if (dossierNewFlights.get(stack.id) === task) dossierNewFlights.delete(stack.id); });
 }
-async function readDossierNew(stack, mark) {
+async function readDossierNew(stack, mark, unread = newOnPage) {
   if (topicUnavailable || authorityReviewPending() || registry.disposed ||
       $('reader').open || $('main').inert || document.visibilityState !== 'visible' || !document.hasFocus()) return;
   const selection = ++dossierNewSelection;
@@ -2741,7 +2829,7 @@ async function readDossierNew(stack, mark) {
   // Use the current stack, not a header closure from before a join or a read.
   const now = stackState($('messages')).stacks.find(each => each.id === stack.id);
   if (!now) return;
-  const selected = newestNew(now, newOnPage);
+  const selected = newestNew(now, unread);
   if (!selected) { await checkDossierNew($('messages'), now, mark); return; }
   const item = views.messages.get(selected.id);
   if (!item) return;
@@ -2768,12 +2856,13 @@ async function readDossierNew(stack, mark) {
   // never the dossier head that the click's capture listener focused.
   if (!afterCard?.isConnected || (document.activeElement !== card && document.activeElement !== afterCard)) return;
   card = select();
-  if (!card || !onScreen(card)) return;
+  if (!card || !onScreen(card) || drawnRevision(card.querySelector(':scope > .message-preview')) !== revision) return;
   const key = JSON.stringify([topicId, item.id, revision, authority]);
   let envelope = dossierNewReads.get(key);
   if (!envelope) {
     envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'topic.read_through',
-      target: { topic_id: topicId }, expected: { authority }, args: { from_seq: item.seq, seq: item.seq } };
+      target: { topic_id: topicId }, expected: { authority },
+      args: { from_seq: item.seq, seq: item.seq, seen_revisions: { [item.id]: revision } } };
     dossierNewReads.set(key, envelope);
   }
   const receipt = await api.command(envelope);
@@ -2783,6 +2872,7 @@ async function readDossierNew(stack, mark) {
   if (receipt?.recorded !== true || receipt.operation_id !== envelope.operation_id || receipt.status !== 'committed' ||
       receipt.result?.topic_id !== topicId || receipt.result.from_seq !== item.seq || receipt.result.seq !== item.seq)
     throw Error('Reading this message was not confirmed. Press New to try again.');
+  if (receipt.result.seen_revisions?.[item.id] !== revision) return;
   if (!same()) return;
   if (act) {
     const { envelope: clearing } = marks.envelope(act.messageId, false, act.revision);
@@ -2793,6 +2883,7 @@ async function readDossierNew(stack, mark) {
   }
   if (!same()) return;
   const keepSelection = document.activeElement === card;
+  views.confirmDossierReading?.({ from: item.seq, through: item.seq, revisions: new Map([[item.id, revision]]) }, receipt);
   openedHere(item.id); paintReadChanges([item.id]);
   // Re-acquire after the receipt redraw, without stealing a later focus.
   if (keepSelection) select();
@@ -2841,6 +2932,23 @@ function participantName(person, label = person.name || person.actor_id) {
   if (name.textContent !== label) name.textContent = label;
   name.title = person.seat_ended ? 'seat ended' : `Change ${label}'s color`;
   name.className = 'pill-name';
+  return name;
+}
+const topicTeamNames = new Map();
+function topicTeamName(person, label) {
+  // Topic participants can belong to another outcome. Use the members the
+  // page already reads for addressing before offering a Team destination.
+  if (!outcomeMembers) return null;
+  if (!outcomeMembers.some(member => member.actor_id === person.actor_id)) return participantName(person, label);
+  let name = topicTeamNames.get(person.actor_id);
+  if (!name) {
+    name = node('button', label, 'pill-name');
+    name.type = 'button';
+    name.dataset.topicTeam = person.actor_id;
+    topicTeamNames.set(person.actor_id, name);
+  }
+  if (name.textContent !== label) name.textContent = label;
+  name.title = person.seat_ended ? 'seat ended' : '';
   return name;
 }
 // Each person in the topic is one pill in their colour: the reader's own is
@@ -3315,13 +3423,16 @@ function readerItem() {
 // A thumbs-up that read its message places New at the oldest unread again.
 async function thumbMessage(item, on, said = null) {
   const timing = beginTiming('thumb');
-  const feed = stackFeed;
+  const feed = stackFeed, sourceViews = views, epoch = listAccessEpoch, revision = revisionOf(item);
   clearVisitNew(item.id);
   const receipt = await reactions.thumb(item, on, said, timing);
   if (receipt?.status === 'committed' && stackFeed === feed) {
     feed?.say(receipt.result.thumbed ? 'Thumbs-up added.' : 'Thumbs-up removed.');
   }
   if (receipt?.result?.settled === true && receipt.result.topic_id === views?.topicId) {
+    if (on && receipt.recorded && receipt.status === 'committed' && receipt.result.message_id === item.id &&
+        topic.kind === 'topic' && views === sourceViews && epoch === listAccessEpoch &&
+        sourceViews.settleDossierMessage(item.id, revision)) feed?.updateReading([item.id]);
     views.placeAfresh();
     if (commitReload) run(commitReload);
   }
@@ -4340,7 +4451,10 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     if (!item || !entry) continue;
     const card = cardIn(entry);
     const applyAfterPress = (release = false) => {
-      if (!retired) keepListAnchor(() => repaintEdited([id], edits, release), null, { revised: [id], incoming: true });
+      if (!retired) {
+        keepListAnchor(() => repaintEdited([id], edits, release), null, { revised: [id], incoming: true });
+        noteRead();
+      }
     };
     if (deferReleaseCard(card, item, () => applyAfterPress(true), {
       force: releaseUpdate,
@@ -4370,6 +4484,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
       cardScroll.forget(id);
       run(async () => {
         await cardScroll.showFull(card, item, () => reader.card === card && revisionOf(views.messages.get(id)) === revisionOf(item));
+        noteRead();
       });
     } else cardScroll?.forget(id, card);
     // An agent's edit of words the person had read makes the message new to them again (item 614): Core says so
@@ -5799,7 +5914,10 @@ async function initialize() {
     throw error;
   }
   openTiming?.burstAnswered();
+  const teamLink = $('topic-team-link');
+  teamLink.href = routeHref({ kind: 'team', id: topic.workspace_id });
   const paintWorkspace = workspace => {
+    teamLink.setAttribute('aria-label', `Open ${workspace?.title || result.outcome_target?.workspace_title || topic.workspace_id} Team page`);
     if (!workspace) { $('workspace-name').textContent = topic.workspace_id; return; }
     $('workspace-name').hidden=false;$('workspace-name').textContent = workspace.title;enableNewTopic(workspace.id);here.title = workspace.title;
     // A reached, archived or completed outcome's messages are kept to read: none offers Edit. Read in the background; Core
@@ -5830,7 +5948,7 @@ async function initialize() {
   participantsPanel = new PeoplePanel({ host: $('participants'), label: 'Add someone to this topic', dismissible: true,
     candidates: () => outcomeMembers ? outcomeMembers.filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })) : directoryPeople,
     opened: () => { refreshMembers(); refreshDirectory(); },
-    add: id => setParticipation(id, true), remove: id => setParticipation(id, false), named: participantName, light: wakeLight, pill: participantPill,
+    add: id => setParticipation(id, true), remove: id => setParticipation(id, false), named: topicTeamName, light: wakeLight, pill: participantPill,
     read: async () => (await readTopic()).participants });
   // The joined wake/member reads inform the topic's participants and who
   // can receive a message. An unreadable member list retains its fallback.
@@ -5868,7 +5986,7 @@ async function initialize() {
       open: (...args) => openPencilResult(topic.workspace_id, ...args),
     },
     conversation: { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topic.id, title: () => here.title,
-      live: () => live, replyRegistry: () => registry, seen: (topicId, seq) => readThrough?.seen(topicId, seq, seq), actorName: displayActor, displayRules,
+      live: () => live, replyRegistry: () => registry, seen: (topicId, item) => readThrough?.seenMessage(topicId, item), actorName: displayActor, displayRules,
       ownsDraft: (p, editor) => registry?.ownsInlineDraft(p, editor),
       keepDraft: (p, editor) => registry?.keepInlineDraft(p, editor) },
     images: topicImages, imageBytes,
@@ -5897,7 +6015,7 @@ async function initialize() {
     cancelOpen: () => registry.cancelOpen(),
     noticeSurface: placeUpdateStatus,
     messageChanges: () => messageChanges, toggleMessageChanges,
-    sourceRedrawn: paintReaderThumb$,
+    sourceRedrawn: () => { paintReaderThumb$(); noteRead(); },
     cardSelection: card => menu?.passages.chosen(messageEntries.get(card.dataset.id)) ?? null,
     actorName: displayActor,
     observeActorHistory: source => rememberActorHistory(historicalActors, source),
@@ -6084,7 +6202,8 @@ async function initialize() {
   mountFeedFences($('messages'));
   keepLineRoom($('main'), $('messages'));
   watchListAnchor();
-  cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item) });
+  cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item),
+    hold: paint => keepListAnchor(paint, null, { incoming: true }) });
   const act = work => run(async () => { try { await work; } finally { paintViews('reactions'); } });
   // ⌘C on a lit message: its words as written, the words the Reader's ⇧⌘C
   // copies; a cut-off card's whole message, read from its source (lighting it
@@ -6222,10 +6341,11 @@ async function initialize() {
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !reader.dialog.open && !review.open && registry.cancelOpen()) event.preventDefault();
   });
-  readThrough = new ReadThrough({ send: (topicId, from, seq) => {
+  readThrough = new ReadThrough({ send: (topicId, from, seq, versions) => {
     const { authority_id, authority_epoch } = bootstrap.authority;
     return api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'topic.read_through',
-      target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } }, args: { from_seq: from, seq } }).then(receipt => {
+      target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } },
+      args: sightingArgs(from, seq, versions) }).then(receipt => {
       if (receipt?.result?.acknowledged > 0) refreshOpeningUnread(receipt);
       return receipt;
     });
@@ -7368,7 +7488,7 @@ async function initializeTeamPage(route) {
   const host = $('team-page');
   host.hidden = false;
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
-  const page = new TeamPage({ host, workspace: route.id, current: () => !retired, backHost: $('workspace-name'), color: colorShown,
+  const page = new TeamPage({ host, workspace: route.id, member: route.member, current: () => !retired, backHost: $('workspace-name'), color: colorShown,
     read: (name, args) => pipelineView(name, args), reload: () => teamRefresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
       { actor_id, present: true }, { workspace_revision }, operation) });

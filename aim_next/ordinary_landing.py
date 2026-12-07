@@ -17,7 +17,7 @@ from .release_options import current_merge_gate, group_status, read_plan, source
 VERDICT = re.compile(
     r"^\([^\n)]+\)\s+(?P<status>ship|hold)\s*(?:[—–-]\s*)?item "
     r"(?P<items>[1-9][0-9]*(?:(?:\s+and\s+|,\s*)[1-9][0-9]*)?), "
-    r"round (?P<round>[0-9]+) at (?P<head>[0-9a-f]{40})\s*$", re.I)
+    r"round (?P<round>[0-9]+) at (?P<backtick>`?)(?P<head>[0-9a-f]{40})(?P=backtick)\.?\s*$", re.I)
 OFFER_KEY = "ordinary_landing_offer.v1:"
 
 

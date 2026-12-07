@@ -537,14 +537,17 @@ against the same instance.
 
 After recording a deployment, the landing kit asks Core to update the
 registered cover’s release status and existing Now and Next strips. If no
-strip exists, Core adds one to How. The rows follow Core’s order for
-unshipped active work and the first startable item. The registered cover
-also receives the release chart when the kit has no explicit
-`release_chart_cover`. Its forecast stays first, with the release status
-following it. A replay of the same deployment leaves the cover as it is.
+strip exists, Core adds one to How. Now lists the unshipped active items
+in Core’s pipeline order. Next names the first startable item. The
+registered cover receives the release chart even when the kit has a
+separate `release_chart_cover`. If both settings name the same cover,
+the configured chart refresh supplies its chart. The forecast stays
+first, with the release status following it. An authored Next note
+stays with the cover prose. A replay of the same deployment leaves
+the cover as it is.
 The landing caller receives the result of the refresh without needing
 access to the dossier. A chart with an explicit calendar range keeps that
-range. Registration takes effect on the next deployment or qualifying gap.
+range. Registration takes effect on the next deployment or Health refresh.
 
 While Health reports a gap of more than 40 minutes, the runner updates only
 the release status. It names the first active item and its stage, the first
@@ -553,6 +556,11 @@ time, at most once every 20 minutes for the same release. An agent or person
 who edited the cover in the preceding 15 minutes keeps their words. The
 status and forecasts use existing cover revisions. Other cover fields
 remain available for the reader’s work.
+
+The runner also keeps a short Health warning line on the registered cover.
+It uses the same disk floor and past-minute read refusal counts as Health.
+Each warning clears when its reading clears. A recent cover edit delays the
+release-gap wording but does not suppress the disk or database warnings.
 
 Core exposes `pipeline_day_cover` with `workspace_id`, returning the selection
 revision and the dossier's first message when the caller can read it.

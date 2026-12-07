@@ -91,6 +91,73 @@ test('a source arriving after the feed card is retired paints nothing', async ()
   assert.equal(await loading, false); assert.equal(f.card.dataset.full, undefined);
 });
 
+test('dossier ends load whole words and return the previous end to its kept cap', async () => {
+  const first = fixture(), next = fixture(), reads = [], held = [];
+  next.item.id = 'newest';
+  const scroll = new CardScroll({
+    read: async (id, lane) => { reads.push([id, lane]); return { source_ref: { id }, body: `Full words for ${id}.` }; },
+    hold: paint => { held.push(true); paint(); },
+  });
+  scroll.dossierEnds(new Map([[first.card, first.item]]));
+  await new Promise(setImmediate);
+  assert.equal(first.card.dataset.dossierEnd, 'true');
+  assert.equal(first.card.dataset.whole, 'shown');
+  assert.equal(scroll.clipped(first.card, first.item), false);
+  assert.equal(first.card.style.maxHeight, '150px');
+  assert.ok(first.preview.text.includes('Full words for m.'));
+
+  scroll.dossierEnds(new Map([[next.card, next.item]]));
+  await new Promise(setImmediate);
+  assert.equal(first.card.dataset.dossierEnd, undefined);
+  assert.equal(first.card.style.maxHeight, '150px');
+  assert.equal(first.card.dataset.whole, 'shown');
+  assert.equal(next.card.dataset.whole, 'shown');
+  assert.deepEqual(reads, [['m', 'background'], ['newest', 'background']]);
+  assert.equal(held.length, 2);
+});
+
+test('an old endpoint cannot paint after the dossier has been folded', async () => {
+  const f = fixture(); let resolve;
+  const scroll = new CardScroll({ read: () => new Promise(done => { resolve = done; }) });
+  scroll.dossierEnds(new Map([[f.card, f.item]]));
+  await new Promise(setImmediate);
+  scroll.dossierEnds(new Map());
+  resolve(source);
+  await new Promise(setImmediate);
+  assert.equal(f.card.dataset.dossierEnd, undefined);
+  assert.equal(f.card.dataset.whole, undefined);
+});
+
+test('an edited visible endpoint retries when its obsolete source read settles', async () => {
+  const { card, item, preview } = fixture();
+  const reads = [];
+  card.ownerDocument.defaultView = {
+    IntersectionObserver: class {
+      constructor(report) { this.report = report; }
+      unobserve() {}
+      observe(target) { queueMicrotask(() => this.report([{ target, isIntersecting: true }])); }
+    },
+  };
+  const scroll = new CardScroll({ read: () => new Promise(resolve => reads.push(resolve)) });
+  scroll.dossierEnds(new Map([[card, item]]));
+  await new Promise(setImmediate);
+  assert.equal(reads.length, 1);
+
+  scroll.forget(item.id, card);
+  scroll.dossierEnds(new Map([[card, { ...item, revision: 2 }]]));
+  await new Promise(setImmediate);
+  assert.equal(reads.length, 1, 'wait for the old read to release the card');
+  reads[0](source);
+  await new Promise(setImmediate);
+
+  assert.equal(reads.length, 2, 'the visible edit requests its source without another scroll');
+  assert.equal(card.dataset.whole, undefined, 'the obsolete source did not paint');
+  reads[1]({ ...source, revision: 2, body: 'The edited whole source.' });
+  await new Promise(setImmediate);
+  assert.equal(card.dataset.whole, 'shown');
+  assert.ok(preview.text.includes('The edited whole source.'));
+});
+
 test('item 721 an invalidated source read never caches or paints over the newer whole revision', async () => {
   const f = fixture(), reads = [], scroll = new CardScroll({ read: () => new Promise(resolve => reads.push(resolve)) });
   const old = scroll.showFull(f.card, f.item);

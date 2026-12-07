@@ -121,10 +121,15 @@ lights the link or posts.
 The runner samples free space on the instance database volume and reads the
 Mac's power source and internal battery percentage once a minute. Health
 shows the space available to the runner, the disk floor and the recent drop
-in decimal GB/min between valid samples. Health marks both readings stale after
-three minutes without a new sample. An instance can set its floor in
+in decimal GB/min between valid samples. A whole local comparison holds a shared
+host lock. While it runs, Health keeps the most recent disk reading from outside
+the comparison and defers the disk-floor alert. Power readings continue. A
+deferred disk reading becomes stale after three minutes without an idle sample.
+An instance can set its floor in
 `machine-health.json` beside the database, for example
 `{"disk_floor_gb": 50}`. An absent or invalid setting uses 50 GB (50,000,000,000 bytes).
+Set `disk_cleanup_topic` to the topic ID of the filed test-file cleanup work
+to link that item from the day cover's disk warning.
 
 When the source changes from AC to battery, the battery crosses below 30%,
 or free space crosses below the floor, the runner queues a Health notice
