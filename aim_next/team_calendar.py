@@ -5,6 +5,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from contextlib import closing
 from datetime import date, datetime, time, timedelta
+from itertools import chain
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .contract import LIMITS, READABLE, Refusal, _identifier, _json
@@ -37,7 +38,7 @@ TIMED_POSTS = """
 TIMED_POST_BOUND = """
     SELECT o.rowid FROM operations o INDEXED BY operations_recorded
 """ + OPERATION_POST + """
-    WHERE o.recorded_ms>=:cutover AND o.kind IN """ + PUBLICATION_KINDS + """
+    WHERE o.recorded_ms IS NOT NULL AND o.kind IN """ + PUBLICATION_KINDS + """
     ORDER BY o.recorded_ms,o.rowid LIMIT 1
 """
 
@@ -46,16 +47,17 @@ TIMED_POST_BOUND = """
 FIRST_TIMED_POST = """
     SELECT m.seq FROM operations o NOT INDEXED
 """ + OPERATION_POST + """
-    WHERE o.rowid<=:last_row AND o.recorded_ms>=:cutover AND o.kind IN """ + PUBLICATION_KINDS + """
+    WHERE o.rowid<=:last_row AND o.recorded_ms IS NOT NULL AND o.kind IN """ + PUBLICATION_KINDS + """
     ORDER BY o.rowid LIMIT 1
 """
 
 LEGACY_POSTS = """
-    SELECT m.sent_ms AS posted_ms,m.seq,t.id AS topic_id
+    SELECT m.sent_ms AS posted_ms,m.seq,t.id AS topic_id,m.author_id
     FROM messages m NOT INDEXED
     LEFT JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id
 """ + READABLE_POST + """
-      AND m.seq<:before_seq AND m.author_id=:member AND m.sent_ms>=:since AND m.sent_ms<:until
+      AND m.seq<:before_seq AND m.author_id IN (SELECT value FROM json_each(:members))
+      AND m.sent_ms>=:since AND m.sent_ms<:until
       AND o.recorded_ms IS NULL
       AND (o.kind IS NULL OR o.kind IN """ + PUBLICATION_KINDS + ")"
 
@@ -92,30 +94,29 @@ def calendar_zone(value):
     raise Refusal("INVALID_ARGUMENT", "Choose a named IANA time zone")
 
 
-def calendar_posts(db, actor, member, since, until, before_seq):
-    """Walk timed publications and the bounded legacy rowid range without reading receipts."""
+def timed_posts(db, actor, member, since, until):
     if since >= until:
         return
     scope = dict(actor=actor, member=member, since=since, until=until)
     with closing(db.execute(TIMED_POSTS, scope)) as rows:
         yield from rows
+
+
+def legacy_posts(db, actor, members, since, until):
+    """Read the fixed pre-timestamp region once for the requested Team members."""
     legacy_start = max(since, RECORDS_BEGIN_MS)
     legacy_end = min(until, TIMED_RECORDS_BEGIN_MS)
-    if legacy_start < legacy_end:
-        with closing(db.execute(LEGACY_POSTS, dict(scope, since=legacy_start, until=legacy_end,
-                                                   before_seq=before_seq))) as rows:
-            yield from rows
-
-
-def legacy_post_ceiling(db, since, until):
-    if since < TIMED_RECORDS_BEGIN_MS and until > RECORDS_BEGIN_MS:
-        scope = {"cutover": TIMED_RECORDS_BEGIN_MS}
-        bound = db.execute(TIMED_POST_BOUND, scope).fetchone()
-        if bound is not None:
-            return db.execute(FIRST_TIMED_POST, dict(scope, last_row=bound[0])).fetchone()["seq"]
+    if legacy_start >= legacy_end:
+        return
+    bound = db.execute(TIMED_POST_BOUND).fetchone()
+    if bound is not None:
+        before_seq = db.execute(FIRST_TIMED_POST, {"last_row": bound[0]}).fetchone()["seq"]
+    else:
         # A migrated board may still have only legacy publications.
-        return db.execute("SELECT coalesce(max(seq),0)+1 FROM messages").fetchone()[0]
-    return 0
+        before_seq = db.execute("SELECT coalesce(max(seq),0)+1 FROM messages").fetchone()[0]
+    scope = dict(actor=actor, members=_json(members), since=legacy_start, until=legacy_end, before_seq=before_seq)
+    with closing(db.execute(LEGACY_POSTS, scope)) as rows:
+        yield from rows
 
 
 class TeamCalendar:
@@ -135,14 +136,16 @@ class TeamCalendar:
         boundaries = [day_start_ms(day, zone) for day in days]
         since = max(boundaries[0], RECORDS_BEGIN_MS)
         until = min(boundaries[-1], now + 1)
-        before_seq = legacy_post_ceiling(db, since, until)
+        counts = {identity: [0] * CALENDAR_DAYS for identity in actor_ids}
         items = []
         for identity in actor_ids:
-            counts = [0] * CALENDAR_DAYS
-            for post in calendar_posts(db, actor, identity, since, until, before_seq):
-                counts[bisect_right(boundaries, post["posted_ms"]) - 1] += 1
+            for post in timed_posts(db, actor, identity, since, until):
+                counts[identity][bisect_right(boundaries, post["posted_ms"]) - 1] += 1
+        for post in legacy_posts(db, actor, actor_ids, since, until):
+            counts[post["author_id"]][bisect_right(boundaries, post["posted_ms"]) - 1] += 1
+        for identity in actor_ids:
             items.append({"actor_id": identity, "days": [
-                {"date": day.isoformat(), "post_count": count} for day, count in zip(days, counts)
+                {"date": day.isoformat(), "post_count": count} for day, count in zip(days, counts[identity])
             ]})
         return {"instance_id": self.instance_id, "start_date": start.isoformat(), "today": today.isoformat(),
                 "records_begin": local_date(RECORDS_BEGIN_MS, zone).isoformat(), "items": items}
@@ -158,9 +161,8 @@ class TeamCalendar:
                   "post_count": 0, "topics": [], "outputs": [], "releases": []}
         if since >= until:
             return result
-        before_seq = legacy_post_ceiling(db, since, until)
         first_in_topic = {}
-        for row in calendar_posts(db, actor, identity, since, until, before_seq):
+        for row in chain(timed_posts(db, actor, identity, since, until), legacy_posts(db, actor, [identity], since, until)):
             result["post_count"] += 1
             previous = first_in_topic.get(row["topic_id"])
             if previous is None or (row["posted_ms"], row["seq"]) < (previous["posted_ms"], previous["seq"]):
@@ -173,5 +175,6 @@ class TeamCalendar:
             result["topics"] = self._team_card_topic_rows(db, actor, [
                 dict(row, title_prefix=titles[row["topic_id"]]) for row in first_posts
             ])
-        result.update(self._team_card_day_outputs(db, actor, identity, since, until))
+        day_outputs = self._team_card_day_outputs(db, actor, identity, since, until)
+        result["outputs"], result["releases"] = day_outputs["outputs"], day_outputs["releases"]
         return result

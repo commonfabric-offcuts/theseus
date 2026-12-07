@@ -99,6 +99,17 @@ class CalendarCase(unittest.TestCase):
             counts = self.calendar(start_date=day.isoformat())["items"][0]["days"]
         self.assertEqual([row["post_count"] for row in counts[:3]], [1, 1, 0])
 
+    def test_first_timed_publication_before_calendar_cutover_fences_the_legacy_rows(self):
+        with patch("aim_next.store.record_operation", record_legacy_operation):
+            self.create_topic()
+        self.post(CUTOVER - 3, "Prior legacy publication", legacy=True)
+        self.post(CUTOVER - 1, "First journal-timed publication before midnight")
+        self.post(CUTOVER - 2, "Later row with a legacy shape", legacy=True)
+        self.post(CUTOVER, "Next day")
+        with patch("aim_next.team_calendar._now_ms", return_value=CUTOVER):
+            days = self.calendar(start_date="2026-11-30")["items"][0]["days"]
+        self.assertEqual([row["post_count"] for row in days[:2]], [2, 1])
+
     def test_scope_validation_and_indexed_paths(self):
         self.create_topic()
         self.assertEqual(self.calendar(actor_ids=["agent-a", "agent-a"])["error"]["code"], "INVALID_ARGUMENT")
@@ -106,8 +117,8 @@ class CalendarCase(unittest.TestCase):
         self.assertEqual(self.calendar(reader="agent-b", workspace_id="hidden-outcome")["error"]["code"], "FORBIDDEN")
         self.assertEqual(self.day_view(date="2026-02-30")["error"]["code"], "INVALID_ARGUMENT")
         self.assertEqual(self.day_view(time_zone="../UTC")["error"]["code"], "INVALID_ARGUMENT")
-        scope = {"actor": "owner", "member": "agent-a", "since": CUTOVER - 1, "until": CUTOVER + 1,
-                 "before_seq": 20, "cutover": CUTOVER, "last_row": 20}
+        scope = {"actor": "owner", "member": "agent-a", "members": '["agent-a"]',
+                 "since": CUTOVER - 1, "until": CUTOVER + 1, "before_seq": 20, "last_row": 20}
         plans = []
         for sql in (TIMED_POSTS, LEGACY_POSTS, TIMED_POST_BOUND, FIRST_TIMED_POST):
             plans.append("\n".join(row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + sql, scope)))
