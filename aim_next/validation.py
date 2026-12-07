@@ -435,10 +435,14 @@ def _view_arguments(name, args):
             if not isinstance(cursor, dict):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
         elif name == "workspace_team_card_topics":
-            if (not isinstance(cursor, dict) or set(cursor) != {"before_seq", "through_seq"}
-                    or any(type(value) is not int for value in cursor.values())
-                    or not 0 < cursor["before_seq"] <= cursor["through_seq"] <= 9223372036854775807):
+            if (not isinstance(cursor, dict)
+                    or set(cursor) != {"actor_id", "workspace_id", "reader_id", "before_order", "through_order"}
+                    or any(type(cursor[key]) is not int for key in ("before_order", "through_order"))
+                    or not 0 < cursor["before_order"] <= cursor["through_order"] <= 9223372036854775807):
                 raise Refusal("INVALID_ARGUMENT", "Invalid Team card topics cursor")
+            _identifier(cursor["actor_id"], "cursor agent")
+            _identifier(cursor["workspace_id"], "cursor workspace")
+            _identifier(cursor["reader_id"], "cursor reader")
         elif name == "deliveries":
             from .delivery import _position
             if cursor is None:

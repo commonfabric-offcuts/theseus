@@ -429,10 +429,11 @@ and `post` with the agent's latest public message ID, time, and first
 line in `opening`. It omits quote lines and leading @words. The
 separate `workspace_team_card_topics` view takes
 `{workspace_id, actor_id, cursor?, limit?}` and pages back through
-readable topics. The All topics read includes `topic_count`. Pass back
-`next_cursor` unchanged to hold the first page's publication window
-while paging. Access is checked again on each page. A card preview does
-not walk older posts after finding its three topics.
+readable topics using bounded operation windows. Pass back
+`next_cursor` unchanged to hold the first page's publication window.
+A window can return a short or empty page with a continuation.
+`next_cursor: null` marks the end. Access is checked again on each page.
+A card preview stops after finding its three topics.
 
 `last_recorded_act` is `{recorded_ms, source}` for the newest successful
 write with a readable shared source. Sources identify messages, Notebook

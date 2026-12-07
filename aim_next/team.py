@@ -25,11 +25,12 @@ MESSAGE_WRITES = ("message.post", "message.send", "topic.create_and_send", "open
 
 CARD_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
 CARD_TOPIC_LIMIT = 3
+CARD_HISTORY_WINDOW = 256
+CARD_PUBLICATION_KINDS = ("message.post", "message.send", "topic.create_and_send", "opening.publish",
+                          "release_card.create", "assessment.finish", "tool.record", "target.propose", "topic.update")
 CARD_MENTIONS = re.compile(r"^(?:@[A-Za-z0-9_.-]+(?=[\s,:;!?]|$)[\s,:;]*)+")
-CARD_PUBLICATIONS = """
-    o.kind IN ('message.post','message.send','topic.create_and_send','opening.publish','release_card.create',
-               'assessment.finish','tool.record','target.propose','topic.update')
-    AND m.private_to IS NULL AND """ + VISIBLE
+CARD_PUBLICATIONS = ("o.kind IN (" + ",".join(repr(kind) for kind in CARD_PUBLICATION_KINDS)
+                     + ") AND m.private_to IS NULL AND " + VISIBLE)
 CARD_OPERATION_MESSAGES = """
     FROM operations o INDEXED BY operations_actor_recorded
     CROSS JOIN messages m INDEXED BY sqlite_autoindex_messages_2
@@ -44,36 +45,38 @@ RECENT_CARD_TOPICS = """
     ORDER BY o.recorded_ms DESC,o.rowid DESC
 """
 
-# The All topics list can walk the whole history on request. Its high water
-# keeps a topic that gets a new post from moving past the next page.
-CARD_TOPICS = """
-    WITH ranked AS (
-       SELECT m.topic_id,m.seq,coalesce(o.recorded_ms,0) AS recorded_ms,o.rowid AS operation_order,
-              row_number() OVER best AS post_number,
-              max(m.seq) OVER (PARTITION BY m.topic_id) AS topic_watermark
-""" + CARD_OPERATION_MESSAGES + """
-       WHERE o.actor_id=:member AND m.seq<=:through AND """ + CARD_PUBLICATIONS + """
-       WINDOW best AS (PARTITION BY m.topic_id ORDER BY coalesce(o.recorded_ms,0) DESC,o.rowid DESC)
-    ), visible AS (
-       SELECT ranked.*
-       FROM ranked JOIN topics t ON t.id=ranked.topic_id JOIN workspaces w ON w.id=t.workspace_id
-       WHERE ranked.post_number=1 AND """ + READABLE + """
-    )
+# Read a fixed-size operation window before looking at any message or
+# topic. A separate rowid seek resumes efficiently even within a tied time.
+CARD_HISTORY_OPERATIONS = """
+    SELECT o.rowid AS operation_order,o.recorded_ms,o.kind
+    FROM operations o INDEXED BY operations_actor_recorded
+    WHERE o.actor_id=:member AND o.rowid<=:through_order AND {position}
+    ORDER BY o.recorded_ms DESC,o.rowid DESC LIMIT :limit
 """
-ALL_CARD_TOPICS = CARD_TOPICS + """
-    SELECT visible.*,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix,
-           (SELECT count(*) FROM visible) AS topic_count,(SELECT max(topic_watermark) FROM visible) AS through_seq
-    FROM visible JOIN topics t ON t.id=visible.topic_id
-    WHERE :before_ms IS NULL OR (recorded_ms,operation_order)<(:before_ms,:before_order)
-    ORDER BY recorded_ms DESC,operation_order DESC LIMIT :limit
-"""
-
-CARD_HISTORY_ANCHOR = """
-    SELECT coalesce(o.recorded_ms,0),o.rowid
-    FROM messages m
-    CROSS JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id
+CARD_HISTORY_POSTS = """
+    SELECT o.rowid AS operation_order,m.seq,t.id AS topic_id,
+           substr(CAST(t.title AS BLOB),1,1025) AS title_prefix
+    FROM json_each(:orders) requested
+    CROSS JOIN operations o ON o.rowid=requested.value
+    CROSS JOIN messages m INDEXED BY sqlite_autoindex_messages_2
+      ON m.author_id=o.actor_id AND m.operation_id=o.id
     JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
-    WHERE m.seq=:cursor AND m.author_id=:member AND m.private_to IS NULL AND """ + VISIBLE + " AND " + READABLE
+    WHERE o.actor_id=:member AND """ + CARD_PUBLICATIONS + " AND " + READABLE
+
+# Only check the actor's public postings in this one readable topic, and
+# stop as soon as a publication in the already-walked prefix is found.
+CARD_HISTORY_PRIOR_TOPIC = """
+    SELECT 1 FROM messages m INDEXED BY public_actor_writing
+    CROSS JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id
+    WHERE m.topic_id=:topic AND m.author_id=:member AND o.rowid<=:through_order
+      AND """ + CARD_PUBLICATIONS + """
+      AND (coalesce(o.recorded_ms,-9223372036854775808),o.rowid)>=
+          (coalesce(:before_ms,-9223372036854775808),:before_order)
+    ORDER BY m.seq DESC LIMIT 1
+"""
+CARD_HISTORY_ANCHOR = """
+    SELECT recorded_ms FROM operations WHERE rowid=:before_order
+"""
 
 CARD_POSTS = (
     "SELECT m.seq,m.id,m.author_id,m.sent_ms," + revision("m") + " AS revision,"
@@ -427,27 +430,68 @@ class Team:
 
     def _view_workspace_team_card_topics(self, db, actor, args):
         identity = _identifier(args.get("actor_id"), "agent ID")
-        self._team_card_members(db, actor, args.get("workspace_id"), [identity])
+        workspace_id = args.get("workspace_id")
+        self._team_card_members(db, actor, workspace_id, [identity])
         limit = _page_size(args)
         cursor = args.get("cursor")
-        scope = {"actor": actor, "member": identity, "limit": limit + 1,
-                 "through": cursor["through_seq"] if cursor else 9223372036854775807,
-                 "before_ms": None, "before_order": None}
+        through = db.execute("SELECT coalesce(max(rowid),0) FROM operations").fetchone()[0]
+        scope = {"actor": actor, "member": identity, "through_order": through, "before_order": None, "before_ms": None}
         if cursor:
-            anchor = db.execute(CARD_HISTORY_ANCHOR, dict(scope, cursor=cursor["before_seq"])).fetchone()
+            if (cursor["actor_id"] != identity or cursor["workspace_id"] != workspace_id or cursor["reader_id"] != actor
+                    or cursor["through_order"] > through):
+                raise Refusal("INVALID_ARGUMENT", "The Team card topics cursor belongs to another history")
+            scope.update(through_order=cursor["through_order"], before_order=cursor["before_order"])
+            anchor = db.execute(CARD_HISTORY_ANCHOR, scope).fetchone()
             if anchor is None:
-                raise Refusal("INVALID_ARGUMENT", "The Team card topics cursor no longer names a readable post")
-            scope["before_ms"], scope["before_order"] = anchor
-        rows = db.execute(ALL_CARD_TOPICS, scope).fetchall()
-        total = rows[0]["topic_count"] if rows else db.execute(CARD_TOPICS + "SELECT count(*) FROM visible", scope).fetchone()[0]
+                raise Refusal("INVALID_ARGUMENT", "The Team card topics cursor no longer names this history")
+            scope["before_ms"] = anchor["recorded_ms"]
+        operations = self._team_card_history_operations(db, scope)
+        window = operations[:CARD_HISTORY_WINDOW]
+        orders = [row["operation_order"] for row in window if row["kind"] in CARD_PUBLICATION_KINDS]
+        posts = {row["operation_order"]: row for row in db.execute(CARD_HISTORY_POSTS, dict(scope, orders=_json(orders)))}
+        seen, rows = set(), []
+        for order in orders:
+            row = posts.get(order)
+            if row is None or row["topic_id"] in seen:
+                continue
+            seen.add(row["topic_id"])
+            if cursor and db.execute(CARD_HISTORY_PRIOR_TOPIC, dict(scope, topic=row["topic_id"])).fetchone():
+                continue
+            rows.append(row)
+            if len(rows) > limit:
+                break
         shaped = self._team_card_topic_rows(db, actor, rows[:limit])
-        by_seq = {row["seq"]: dict(item, position=row["seq"]) for row, item in zip(rows, shaped)}
-        page = _bounded_page({"instance_id": self.instance_id, "topic_count": total},
-                             rows, limit, lambda row: by_seq[row["seq"]], "position")
-        if page["next_cursor"] is not None:
-            through_seq = cursor["through_seq"] if cursor else rows[0]["through_seq"]
-            page["next_cursor"] = {"before_seq": page["next_cursor"], "through_seq": through_seq}
+        items = {row["seq"]: dict(item, position=row["seq"]) for row, item in zip(rows, shaped)}
+        page = _bounded_page({"instance_id": self.instance_id}, rows, limit, lambda row: items[row["seq"]], "position")
+        last = page["next_cursor"]
+        if last is not None:
+            before = next(row["operation_order"] for row in rows if row["seq"] == last)
+        elif len(operations) > len(window):
+            before = window[-1]["operation_order"]
+        else:
+            before = None
+        page["next_cursor"] = ({"actor_id": identity, "workspace_id": workspace_id, "reader_id": actor, "before_order": before,
+                                "through_order": scope["through_order"]} if before is not None else None)
         return page
+
+    def _team_card_history_operations(self, db, scope):
+        rows = []
+
+        def take(position):
+            if len(rows) <= CARD_HISTORY_WINDOW:
+                rows.extend(db.execute(CARD_HISTORY_OPERATIONS.format(position=position),
+                                       dict(scope, limit=CARD_HISTORY_WINDOW + 1 - len(rows))))
+
+        if scope["before_ms"] is not None:
+            take("o.recorded_ms=:before_ms AND o.rowid<:before_order")
+            take("o.recorded_ms<:before_ms")
+        elif scope["before_order"] is None:
+            take("o.recorded_ms IS NOT NULL")
+        if scope["before_order"] is not None and scope["before_ms"] is None:
+            take("o.recorded_ms IS NULL AND o.rowid<:before_order")
+        else:
+            take("o.recorded_ms IS NULL")
+        return rows
 
     def _team_member(self, db, reader, row, card_since=None):
         identity = row["actor_id"]
