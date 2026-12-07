@@ -205,6 +205,112 @@ class DayCoverCase(PipelineCase):
             self.assertTrue(recorder.refresh_chart(release=True))
             self.assertEqual(cover, self.cover()["cover"])
 
+    def test_registered_day_chart_refreshes_when_another_chart_is_configured(self):
+        configured = self.root
+        self.open_private_day_cover()
+        self.committed(self.bind(self.root))
+        first = self.add("First deployment")
+        second = self.add("Second deployment")
+        third = self.add("Third deployment")
+        day = datetime(2026, 11, 24, 12, tzinfo=timezone.utc)
+        epoch = int(day.timestamp() * 1000)
+        self.deploy(1, items=[first], epoch=epoch)
+        with patch("aim_next.release_chart._day_zone", return_value=timezone.utc):
+            opening = snapshot(lambda name, args: self.store.view("owner", name, args), "w1",
+                               version=6, release_day=day.date().isoformat())
+        self.write_cover(nature="Tracking", stands=update_stands("Keep the day's notes.", opening),
+                         sections={"what": HOW, "why": "Keep the reason"})
+        fixtures = self.recorder("owner", release_chart_cover=configured)
+
+        for release, shipped in ((2, second), (3, third)):
+            self.deploy(release, minutes=release, items=[shipped], epoch=epoch)
+            self.assertTrue(fixtures.refresh_chart(release=True))
+            registered = self.cover()["cover"]
+            separate = self.store.view("owner", "dossier_cover", {"message_id": configured})["cover"]
+            chart = _previous_chart(_parts(registered["stands"])[1])
+            separate_chart = _previous_chart(_parts(separate["stands"])[1])
+            self.assertEqual([row["release"] for row in chart["releases"]], list(range(1, release + 1)))
+            self.assertEqual(separate_chart["releases"][-1]["release"], release)
+            self.assertEqual(chart["range"], opening["range"])
+            self.assertIn("Keep the day's notes.", registered["stands"])
+            self.assertIn(f"Release status: Release {release} is Live.", registered["stands"])
+            self.assertIn({"key": "why", "text": "Keep the reason"}, registered["sections"])
+
+    def test_day_chart_keeps_an_authored_next_note_below_the_forecast_and_status(self):
+        configured = self.root
+        self.open_private_day_cover()
+        self.committed(self.bind(self.root))
+        self.add("Queued work")
+        note = "Next: Call the reviewer after lunch"
+        self.write_cover(nature="Tracking", stands=note + "\n\nKeep the day's notes.")
+        recorder = self.recorder("owner", release_chart_cover=configured)
+
+        for release in (1, 2):
+            self.deploy(release, minutes=release)
+            self.assertTrue(recorder.refresh_chart(release=True))
+            stands = self.cover()["cover"]["stands"]
+            lines = [line for line in stands.splitlines() if line]
+            self.assertTrue(lines[0].startswith("Next: 1 item left"))
+            self.assertEqual(lines[1:4], [f"Release status: Release {release} is Live.", note, "Keep the day's notes."])
+            self.assertEqual(stands.count(note), 1)
+
+    def test_shared_day_chart_keeps_one_authored_next_note_across_releases(self):
+        self.committed(self.bind(self.root))
+        self.add("Queued work")
+        note = "Next: Call the reviewer after lunch."
+        self.write_cover(nature="Tracking", stands=note + "\n\nKeep the day's notes.")
+        recorder = self.recorder("owner", release_chart_cover=self.root)
+
+        for release in (1, 2):
+            self.deploy(release, minutes=release)
+            self.assertTrue(recorder.refresh_chart(release=True))
+            cover = self.cover()["cover"]
+            stands = cover["stands"]
+            lines = [line for line in stands.splitlines() if line]
+            self.assertTrue(lines[0].startswith("Next: 1 item left"))
+            self.assertEqual(lines[1:4], [f"Release status: Release {release} is Live.", note, "Keep the day's notes."])
+            self.assertEqual(stands.count(note), 1)
+            chart = _previous_chart(_parts(stands)[1])
+            self.assertEqual([row["release"] for row in chart["releases"]], list(range(1, release + 1)))
+            self.assertTrue(recorder.refresh_chart(release=True))
+            self.assertEqual(self.cover()["cover"], cover)
+
+    def test_now_lists_active_pipeline_members_and_next_skips_a_blocked_item(self):
+        self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"},
+                    {"stage_id": "wait", "name": "Wait to combine"})
+        self.write_cover(nature="Tracking", stands=STANDS, sections={"what": HOW})
+        self.committed(self.bind(self.root))
+
+        def start(topic, titles):
+            numbers = [self.add(title, section="now") for title in titles]
+            self.build_topic(topic)
+            piece = self.committed(self.command(
+                "pipeline.piece_start", {"numbers": numbers, "topic_id": topic, "stage_id": "build"}, WORKSPACE))
+            return numbers, {"piece_id": piece["piece_id"]}
+
+        (waiting,), waiting_piece = start("waiting", ["Earlier waiting work"])
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"}, waiting_piece))
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "approved"}, waiting_piece))
+        (reviewing,), review_piece = start("reviewing", ["Work in Review"])
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"}, review_piece))
+        (building, shipped), _ = start("building", ["Work in Build", "Work already shipped"])
+        self.add("Blocked Next work", needs=[building])
+        next_item = self.add("Startable Next work")
+        self.deploy(1, items=[shipped])
+        self.assertEqual(self.committed(self.refresh(1)), {"status": "refreshed"})
+
+        cover = self.cover()["cover"]
+        rows = next(row["text"] for row in cover["sections"] if row["key"] == "what").splitlines()
+        now = next(row for row in rows if row.startswith("| Now |"))
+        expected = (f"#{waiting} Earlier waiting work", f"#{reviewing} Work in Review", f"#{building} Work in Build")
+        for words in expected:
+            self.assertIn(words, now)
+        offsets = [now.index(words) for words in expected]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertNotIn(f"#{shipped} ", now)
+        self.assertIn(f"| Next | #{next_item} Startable Next work |", rows)
+        self.assertTrue(cover["stands"].startswith("Next: A forecast.\nRelease status: Release 1 is Live."))
+
     def test_prepared_chart_cannot_overwrite_a_concurrent_cover_edit(self):
         self.committed(self.bind(self.root))
         self.deploy(1)
