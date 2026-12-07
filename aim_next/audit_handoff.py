@@ -21,8 +21,14 @@ WINDOW = "audit_window.v1:"
 WAITS = "audit_handoff_waits.v1:"
 HELD = "audit_handoff_held.v1:"
 COVER_LINE = "audit_handoff_cover_line.v1:"
+REVIEW_DEPARTURE = "audit_review_departure.v1:"
 HANDOFF_MS = 10 * 60_000
 NOTICE_PREFIX = "Audit handoffs: "
+REQUEST_ROUND = re.compile(r"^(?:please\s+)?(?:audit|review)\s+"
+                           r"(?:items?\b|(?:the|this)\s+(?:(?:exact|ordinary|guarded)\s+)*freeze\b).*?"
+                           r"(?:,\s*round\s+|\bin\s+(?:ordinary\s+)?audit\s+round\s+)([0-9]+)\b", re.I)
+ROUND_HEADING = re.compile(r"^(?:#{1,6}\s+)?round\s+([0-9]+)"
+                           r"(?:\s*[:·—–-]\s*`?[0-9a-f]{8,40}`?)?\s*$", re.I)
 
 
 def _open_pieces(db, workspace):
@@ -37,7 +43,7 @@ def _open_pieces(db, workspace):
 
 def _public_messages(db, topic, author, since, intent=None):
     return db.execute(
-        "SELECT m.id,m.sent_ms,m.intent,m.addressees,m.reply_to FROM messages m INDEXED BY public_actor_writing "
+        "SELECT m.id,m.seq,m.sent_ms,m.intent,m.addressees,m.reply_to FROM messages m INDEXED BY public_actor_writing "
         "WHERE m.topic_id=? AND m.author_id=? AND m.private_to IS NULL AND m.sent_ms>=? "
         "AND (? IS NULL OR m.intent=?) "
         "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent') "
@@ -85,9 +91,34 @@ def _parent_names_head(db, piece, parent_id, authors, freeze, now):
     return _names_head(_own_lines(body), freeze["head_commit"])
 
 
-def _manual_ask(db, piece, authors, recipient, freeze, now):
+def _requested_rounds(body):
+    rounds = set()
+    for line in _own_lines(body)[:2]:
+        line = line.lstrip()
+        match = REQUEST_ROUND.match(line) or ROUND_HEADING.match(line)
+        if match:
+            rounds.add(match[1])
+    return rounds
+
+
+def _manual_ask(db, piece, authors, recipient, freeze, number, now):
     """Prefer one confirmed request; an unresolved older route needs its owner."""
     head = freeze["head_commit"]
+    after_seq = 0
+    historical_departure = None
+    previous_review = db.execute(
+        "SELECT seq,left_ms FROM pipeline_stage_entries WHERE piece_id=? AND stage_id='review' "
+        "AND left_ms IS NOT NULL ORDER BY seq DESC LIMIT 1",
+        (piece["id"],),
+    ).fetchone()
+    if previous_review is not None:
+        departure = _record(db, REVIEW_DEPARTURE + piece["id"])
+        if departure is not None and departure["entry"] == previous_review["seq"]:
+            after_seq = departure["last_message_seq"]
+        else:
+            # Historical departures only have a wall clock. A tie needs the owner to confirm it.
+            historical_departure = previous_review["left_ms"]
+    current_round = str(number)
     uncertain = False
     for author in authors:
         rows = _public_messages(db, piece["topic_id"], author, freeze["at_ms"], "ask").fetchall()
@@ -100,11 +131,23 @@ def _manual_ask(db, piece, authors, recipient, freeze, now):
                 _was_auditor(db, piece["workspace_id"], actor, row["sent_ms"]) for actor in addresses
             ):
                 continue
-            body, _, _ = current_words(db, row["id"], plain=True)
+            body, revision, _ = current_words(db, row["id"], plain=True)
             lines = _own_lines(body)
+            # A request can explicitly name the next round before it opens. Read
+            # the original Ask so later edits do not silently reassign its round.
+            original = words_at(db, row["id"], 1, plain=True)[0] if revision > 1 else body
+            rounds = _requested_rounds(original)
+            if rounds:
+                if current_round not in rounds:
+                    continue
+                same_round = len(rounds) == 1
+            else:
+                if row["seq"] <= after_seq or (historical_departure is not None and row["sent_ms"] < historical_departure):
+                    continue
+                same_round = row["sent_ms"] != historical_departure
             exact = (_names_head(lines, head) or _names_head(lines, head[:8])
                      or _parent_names_head(db, piece, row["reply_to"], authors, freeze, now))
-            if exact and recipient in addresses and not is_held(db, row["id"], now):
+            if exact and same_round and recipient in addresses and not is_held(db, row["id"], now):
                 return "sent"
             uncertain = True
     return "unconfirmed" if uncertain else None
@@ -205,6 +248,13 @@ def day_cover_line(db, workspace_id, root, stands, limit):
 
 
 class AuditHandoffs:
+    def _record_audit_review_departure(self, db, entry):
+        if self._pipeline_row(db, entry["workspace_id"])["ships_in_releases"]:
+            # The next round may get an Ask during Build. Use the last message before
+            # departure, so both sides of this boundary work even in the same millisecond.
+            last_message_seq = db.execute("SELECT coalesce(max(seq),0) FROM messages").fetchone()[0]
+            _save(db, REVIEW_DEPARTURE + entry["piece_id"], dict(entry=entry["seq"], last_message_seq=last_message_seq))
+
     def _judged_work(self, db, workspace_id, pieces):
         active = []
         for piece in pieces:
@@ -346,7 +396,7 @@ class AuditHandoffs:
             number = self._audit_round(db, piece)
             manual = _auto_ask(db, piece, freeze, number, recipient)
             if manual != "sent":
-                manual = _manual_ask(db, piece, {author, coordinator, owner}, recipient, freeze, now) or manual
+                manual = _manual_ask(db, piece, {author, coordinator, owner}, recipient, freeze, number, now) or manual
             previous = old_waits.get(identity)
             if previous and (previous.get("round"), previous.get("freeze_revision")) != (number, revision):
                 previous = None

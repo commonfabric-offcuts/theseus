@@ -468,13 +468,18 @@ leaves the lane free to take the next item.
 ### Audit handoffs
 
 The release pipeline gives a frozen Build entry ten minutes to receive an
-Audit request. If none has been sent for that exact head, Core asks the
-outcome's Auditor in the piece topic. It keeps an existing Review round,
-or opens Review from Build. The Ask links to the
+Audit request. If none has been sent for that exact head and Review round,
+Core asks the outcome's Auditor in the piece topic. It keeps an existing
+Review round or opens Review from Build. The Ask links to the
 builder's public handoff, which must name the full frozen commit. For a
 guarded freeze the handoff comes from the coordinator. An absent handoff,
 unavailable reviewer, or blocked Review stage leaves the piece in Build
 and names the responsible actor on the day cover.
+
+An Ask sent during Build carries into its next Review. On a same-head
+retry, a request sent during the departed round belongs to that round.
+To send an Ask for the next round before entering it, write the round in
+the request, for example `Please Audit item 12, round 2, at FULL_SHA`.
 
 The coordinator records the judged window alongside the Build announcement
 with `aim-next audit-window OUTCOME open` and `aim-next audit-window OUTCOME closed`.

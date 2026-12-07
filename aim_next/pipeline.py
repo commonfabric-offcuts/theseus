@@ -1236,6 +1236,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         """Closes an open entry, saying who left it and how."""
         self._entry_write(db, entry["workspace_id"], "UPDATE pipeline_stage_entries SET left_ms=?,left_outcome=?,left_note=?,left_by=? WHERE seq=?",
                           (ms, outcome, note, actor, entry["seq"]))
+        if entry["stage_id"] == "review":
+            self._record_audit_review_departure(db, entry)
 
     def _command_pipeline_piece_start(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]

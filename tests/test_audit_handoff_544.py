@@ -113,6 +113,103 @@ class AuditHandoffCase(PipelineCase):
         self.tick(HANDOFF_MS)
         self.assertEqual(self.asks(), before)
 
+    def test_departed_rounds_manual_ask_does_not_suppress_same_head_handoff(self):
+        self.freeze()
+        handoff = self.handoff()
+        target = {"piece_id": self.piece}
+        self.committed(self.command("pipeline.stage_enter", {
+            "stage_id": "review", "left_outcome": "passed",
+        }, target, actor="agent-a"))
+        self.post(f"Please review `{HEAD}`.", topic=self.topic, intent="ask", addressees=["agent-b"])
+        self.post(f"(codex) hold — item {self.number}, round 1 at {HEAD}", topic=self.topic, actor="agent-b")
+        self.committed(self.command("pipeline.stage_enter", {
+            "stage_id": "review", "round": 2, "left_outcome": "sent back",
+        }, target, actor="agent-a"))
+
+        self.tick(HANDOFF_MS)
+        before = self.asks()
+        self.assertEqual([author for author, _ in before], ["agent-a", "theseus"])
+        self.assertIn(f"round 2, at `{HEAD}`", before[-1][1])
+        self.assertIn(f"?topic={self.topic}&message={handoff}", before[-1][1])
+        self.assertNotIn("Audit handoffs:", self.cover_words())
+        self.tick(60_000)
+        self.assertEqual(self.asks(), before)
+
+    def test_manual_ask_in_build_counts_for_next_review_at_same_head(self):
+        self.freeze()
+        handoff = self.handoff()
+        target = {"piece_id": self.piece}
+        for stage, outcome in (("review", "passed"), ("build", "sent back")):
+            self.committed(self.command("pipeline.stage_enter", {
+                "stage_id": stage, "left_outcome": outcome,
+            }, target, actor="agent-a"))
+        self.post("Please review this freeze.\n\n## Round 1: prior findings\n\nAudit round 1 held on missing evidence.",
+                  topic=self.topic, intent="ask", addressees=["agent-b"],
+                  reply_to=handoff, reply_without_quote="Use the linked handoff.")
+        self.committed(self.command("pipeline.stage_enter", {
+            "stage_id": "review", "round": 2, "left_outcome": "passed",
+        }, target, actor="agent-a"))
+
+        before = self.asks()
+        self.tick(HANDOFF_MS)
+        self.assertEqual(self.asks(), before)
+        self.assertNotIn("Audit handoffs:", self.cover_words())
+
+    def test_historical_review_boundary_with_tied_ask_needs_owner_confirmation(self):
+        self.freeze()
+        self.handoff()
+        target = {"piece_id": self.piece}
+        self.committed(self.command("pipeline.stage_enter", {
+            "stage_id": "review", "left_outcome": "passed",
+        }, target, actor="agent-a"))
+        self.post(f"Please review `{HEAD}`.", topic=self.topic, intent="ask", addressees=["agent-b"])
+        # Older Core versions closed Review without recording message order.
+        with patch.object(self.store, "_record_audit_review_departure"):
+            self.committed(self.command("pipeline.stage_enter", {
+                "stage_id": "review", "round": 2, "left_outcome": "sent back",
+            }, target, actor="agent-a"))
+
+        before = self.asks()
+        self.tick(HANDOFF_MS)
+        self.assertEqual(self.asks(), before)
+        self.assertIn("confirm the existing Audit request", self.cover_words())
+
+    def test_explicit_ask_for_next_round_can_be_sent_before_the_transition(self):
+        self.freeze()
+        self.handoff()
+        target = {"piece_id": self.piece}
+        self.committed(self.command("pipeline.stage_enter", {
+            "stage_id": "review", "left_outcome": "passed",
+        }, target, actor="agent-a"))
+        self.post(f"Please Audit item {self.number}, round 2, at `{HEAD}`.",
+                  topic=self.topic, intent="ask", addressees=["agent-b"])
+        self.committed(self.command("pipeline.stage_enter", {
+            "stage_id": "review", "round": 2, "left_outcome": "sent back",
+        }, target, actor="agent-a"))
+
+        before = self.asks()
+        self.tick(HANDOFF_MS)
+        self.assertEqual(self.asks(), before)
+        self.assertNotIn("Audit handoffs:", self.cover_words())
+
+    def test_round_heading_can_preannounce_the_next_review_request(self):
+        self.freeze()
+        self.handoff()
+        target = {"piece_id": self.piece}
+        self.committed(self.command("pipeline.stage_enter", {
+            "stage_id": "review", "left_outcome": "passed",
+        }, target, actor="agent-a"))
+        self.post(f"Please review this freeze.\n\nRound 2 · `{HEAD}`",
+                  topic=self.topic, intent="ask", addressees=["agent-b"])
+        self.committed(self.command("pipeline.stage_enter", {
+            "stage_id": "review", "round": 2, "left_outcome": "sent back",
+        }, target, actor="agent-a"))
+
+        before = self.asks()
+        self.tick(HANDOFF_MS)
+        self.assertEqual(self.asks(), before)
+        self.assertNotIn("Audit handoffs:", self.cover_words())
+
     def test_verdict_from_manual_ask_raises_a_wait_before_review_is_opened(self):
         self.freeze()
         self.handoff()
