@@ -10,6 +10,7 @@ const engines = process.env.AIM_ENGINE ? [process.env.AIM_ENGINE] : ['chromium',
 const widths = process.env.AIM_WIDTH ? [Number(process.env.AIM_WIDTH)] : [390, 1280];
 const baseline = process.argv.includes('--baseline');
 const previewDir = process.env.AIM_RECORD_PREVIEW_DIR;
+const recordTheme = process.env.AIM_RECORD_THEME ?? 'light';
 const fieldEditor = 'aim-lead', trailLead = 'aim-spec';
 const longNameAuthor = 'aim-ux';
 const longAuthorName = 'Alexandria Montgomery-Williams '.repeat(10).trim();
@@ -638,8 +639,60 @@ async function recordCoverRevisionReplyPageCase(page, topic, { root, first, boun
   assert.equal(reads('dossier_cover_revisions').length, 1);
   assert.equal(reads('dossier_cover_revision').length, 0);
 
-  await press(earlier);
+  if (width === 390) {
+    const held = deferred();
+    const isEarlierReplyRead = request => {
+      if (!request.url().endsWith('/api/view')) return false;
+      const view = request.postDataJSON();
+      return view?.name === 'topic_messages' && view.args.dossier_id === root;
+    };
+    let continueEarlier;
+    const holdEarlierReply = route => {
+      if (!isEarlierReplyRead(route.request())) return route.continue();
+      continueEarlier = held.waiting.then(() => route.continue());
+      return continueEarlier;
+    };
+    await page.route('**/api/view', holdEarlierReply);
+    try {
+      // Keep the actual button visible after the tap while its older page is in flight.
+      await Promise.all([page.waitForRequest(isEarlierReplyRead), press(earlier)]);
+      await frames(page);
+      const feedback = await earlier.evaluate(node => {
+        const style = getComputedStyle(node);
+        return { touch: matchMedia('(hover: none)').matches, hovered: node.matches(':hover'),
+          background: style.backgroundColor, highlight: style.webkitTapHighlightColor };
+      });
+      record({ phase: 'earlier replies after tap', width, theme: recordTheme, ...feedback });
+      if (previewDir) await page.screenshot({
+        path: join(previewDir, `earlier-replies-after-tap-${width}-${recordTheme}.png`), animations: 'disabled',
+      });
+      assert.equal(feedback.touch, true);
+      assert.equal(feedback.background, 'rgba(0, 0, 0, 0)', 'the tapped earlier replies control has no sticky fill');
+      assert.equal(feedback.highlight, 'rgba(0, 0, 0, 0)', 'the earlier replies control has no platform tap highlight');
+    } finally {
+      held.release();
+      await continueEarlier;
+      await page.unroute('**/api/view', holdEarlierReply);
+    }
+  } else {
+    const background = () => earlier.evaluate(node => getComputedStyle(node).backgroundColor);
+    const beforeHover = await background();
+    await earlier.hover();
+    const afterHover = await background();
+    record({ phase: 'earlier replies desktop hover', width, theme: recordTheme, beforeHover, afterHover });
+    assert.notEqual(afterHover, beforeHover, 'desktop hover still fills the earlier replies control');
+    if (previewDir) await page.screenshot({
+      path: join(previewDir, `earlier-replies-desktop-hover-${width}-${recordTheme}.png`), animations: 'disabled',
+    });
+    await press(earlier);
+  }
   await card(page, boundary.message_id).locator('.stack-record-row').waitFor();
+  if (width === 390 && previewDir) {
+    await frames(page);
+    await page.screenshot({
+      path: join(previewDir, `earlier-replies-loaded-${width}-${recordTheme}.png`), animations: 'disabled',
+    });
+  }
   assert.deepEqual(await groups(), grouped);
   assert.equal(await changes.getAttribute('aria-expanded'), 'true');
   assert.equal(reads('topic_messages').filter(read => read.args.dossier_id === root).length, 1);
@@ -959,7 +1012,7 @@ try {
             const recordView = name.startsWith('record');
             const phone = recordView && width === 390;
             context = await browser.newContext({ viewport: { width, height: 844 },
-              ...(recordView && { colorScheme: 'light', reducedMotion: 'reduce', isMobile: phone, hasTouch: phone }) });
+              ...(recordView && { colorScheme: recordTheme, reducedMotion: 'reduce', isMobile: phone, hasTouch: phone }) });
             const page = await context.newPage(), pageErrors = [], viewReads = [];
             if (name === 'record' || name.startsWith('record-cover-revisions')) page.on('request', request => {
               if (request.url().endsWith('/api/view')) viewReads.push(request.postDataJSON());
