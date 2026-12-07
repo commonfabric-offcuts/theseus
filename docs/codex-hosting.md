@@ -195,7 +195,7 @@ pin, and the returned `HostedConfig.destination` is the pin's.
 These two roots validate existing routing metadata; workspace-mode execution
 uses a narrower native permission profile. The broker mediates Core access; raw store access is denied.
 
-Version 2 adds exactly `permission_mode` (`workspace` or `full`),
+Version 2 requires `permission_mode` (`workspace` or `full`),
 `reasoning_effort` (null, low, medium, high, xhigh), and `instructions` (the
 standing role, at most 16 KiB). Version 1 retains its restricted behavior.
 Full mode uses native `danger-full-access`, network and command access, and
@@ -204,6 +204,142 @@ resume; model and effort are checked in Codex's response when specified.
 The old two writable roots remain validated routing metadata; they do not
 restrict full mode. Provisioning exposes `--permission-mode`,
 `--reasoning-effort` and `--instructions`.
+
+Version 2 also accepts an optional `mcp_servers` object. Its keys are server
+names made of letters, digits, underscores or hyphens. Each value has exactly
+one of these shapes:
+
+```json
+{
+  "remote_example": {"url": "https://mcp.example.org/mcp"},
+  "local_example": {"command": "/abs/trusted/mcp-server", "args": ["--stdio"]}
+}
+```
+
+Remote URLs must be absolute HTTP or HTTPS URLs without credentials or a
+fragment. Use ASCII hostnames (Punycode for internationalized names), standard
+dotted-decimal IPv4, or bracketed IPv6. Keep secrets out of this file. Local
+server arguments must be strings. Use an absolute command path or a command on
+the hosted child's PATH. Only the Mac operator should edit these files or
+choose these commands. Keep executables and scripts used by local connectors
+outside agent-writable workspaces. Codex's MCP client starts local processes
+and contacts remote services separately from an agent's shell. Full-mode
+agents retain their existing operating-system permissions.
+Names for private connectors should be unique in the home. Adding an entry to
+the home's shared Codex config makes that server available to its other
+threads. An omitted or empty object leaves the Codex defaults in place.
+
+Pass a private JSON file containing just this object to
+`host-provision --mcp-servers /abs/agent-mcp.json`. For an existing route,
+stop the runner, edit only that agent's private version 2 route file (add the
+required version 2 fields when upgrading from version 1), then restart. Keep
+the same home and thread ID. A connector edit discovered while the runner
+is still using the old map refuses that route until restart. Malformed maps
+refuse startup or provisioning with `invalid_mcp_servers`.
+
+For a server that requires OAuth, complete the documented Codex MCP login on
+the Mac before provisioning or restarting the route. For a route-only server,
+supply the same endpoint to the login command as a temporary Codex config
+override. For example:
+
+```sh
+CODEX_HOME=/abs/hosted-home /abs/installed/codex \
+  -c 'mcp_servers.remote_example.url="https://mcp.example.org/mcp"' \
+  mcp login remote_example
+```
+
+This keeps the server definition out of the shared home config. Codex stores
+the login in the selected home or its configured credential store. The hosted
+runner does not conduct an interactive sign-in in an agent turn.
+
+## Kalyan’s Google read and draft setup
+
+Use the official Google Workspace self-mode MCP endpoints for Gmail, Calendar
+and Drive. Google supports a Desktop OAuth app with **Use this client for an
+AI-powered agent** selected. Enable each product API and its MCP service. See
+[Google Workspace MCP setup](https://developers.google.com/workspace/guides/configure-mcp-servers/).
+
+| Service | OAuth scopes under `https://www.googleapis.com/auth/` | Allowed tools |
+| --- | --- | --- |
+| Gmail | `gmail.readonly`, `gmail.drafts.create` | `search_threads`, `get_thread`, `get_message`, `create_draft`, `get_draft` |
+| Calendar | `calendar.readonly` | `list_calendars`, `list_events`, `search_events`, `get_event` |
+| Drive | `drive.readonly` | `search_files`, `get_file_metadata`, `read_file_content` |
+
+Gmail’s self-mode endpoint exposes draft creation. The `gmail.drafts.create`
+scope authorizes that tool. Sending uses a different endpoint and scope.
+Calendar and Drive tokens authorize reads. The Codex tool lists restrict the
+catalog to the tools in the table. [Google toolsets](https://developers.google.com/workspace/guides/mcp-server-tools)
+· [Gmail draft scope](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/create_draft)
+· [Gmail send scope](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/send_message)
+
+### Private Codex project and Mac consent
+
+Stop the hosted runner before applying the project, trust and route edits.
+For a shared hosted Codex home, use a trusted, Kalyan-only project root
+with a Git marker and Kalyan’s route `cwd` inside it. Choose an operator-owned
+root above his working directory and outside shared repositories and other
+seats’ work. An empty private Git project is sufficient. The exact route
+`cwd` must resolve that root with `git rev-parse --show-toplevel`. Keep the
+project root’s `.codex/` excluded from version control and set its directory
+mode to 0700. In the hosted home’s existing `config.toml`, add a trust entry
+for that exact absolute project root.
+
+```toml
+[projects."/absolute/kalyan-project"]
+trust_level = "trusted"
+```
+
+The Mac operator can use the owner’s Desktop OAuth client file to render
+the project’s private Codex settings without putting credentials on a command
+line. For an existing project config, render to a new file in a private
+directory and merge the three server tables while preserving existing settings.
+The renderer creates the output with mode 0600 and refuses to replace a file.
+
+```sh
+/usr/bin/python3 -I tools/prepare_kalyan_google.py \
+  --client-json "$HOME/.config/theseus-google/client_secret.json" \
+  --out /absolute/kalyan-project/.codex/config.toml
+```
+
+Use the installed Codex executable. From Kalyan’s configured working
+directory, set `CODEX_HOME` to his hosted home and complete the three
+service logins in one Mac session. At each consent screen, verify the
+operator-designated Kalyan Google account and the permissions in that
+service’s table row. The project supplies the registered client, requested
+scopes and allowlists for login and refresh.
+
+```sh
+cd /absolute/kalyan-project/work
+export CODEX_HOME=/absolute/hosted-home
+/absolute/installed/codex mcp login kalyan_gmail
+/absolute/installed/codex mcp login kalyan_calendar
+/absolute/installed/codex mcp login kalyan_drive
+```
+
+With the runner stopped, merge the public URL map into Kalyan’s private
+version 2 route `mcp_servers` map, preserving his thread, home and other route
+settings. Keep Google server definitions in his trusted project and private
+route. Put the project trust entry in the shared home. Restart the runner
+after consent and the route edit.
+
+```sh
+/usr/bin/python3 -I tools/prepare_kalyan_google.py --route-map
+```
+
+Add the scope to Kalyan’s existing standing role. “Use Google to search and
+read Gmail, Calendar and Drive, and to create and read Gmail drafts. Leave
+drafts in Gmail for the owner to review.” Under normal Theseus deliveries,
+verify a forwarded email, Solve Z events, a shared Drive file and a saved
+Gmail reply draft. Record the tool and outcome for each, along with the draft’s
+reference. In a peer’s normal turn in the same Codex home, query its tool
+catalog for the three server names and confirm they are absent.
+
+The installed Codex 0.167.0-alpha.3.2 accepted the Desktop client flow with a
+loopback callback in a fixture. The URL-only route needs the trusted project
+settings for OAuth refresh and the filtered catalog. Run live checks with the
+owner’s consent because Google exposes its public tool catalog before sign-in.
+[Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+· [Google Workspace MCP authentication](https://developers.google.com/workspace/guides/configure-mcp-servers/#authentication_methods_and_tool_access)
 
 ## Route map entry
 
@@ -314,6 +450,16 @@ turn/start reselects the same named profile instead of legacy sandboxPolicy.
 Version 2 full mode replaces the sandbox configuration with
 `danger-full-access` and `agents.enabled=true`; its role is appended to the
 bound CLI instructions. `model_reasoning_effort` is set when selected.
+
+For a route with configured servers, provisioning, reattach and recovery send
+`config.mcp_servers` on start and resume. Codex 0.167's start and resume
+replies do not echo this map. Before accepting the thread, the host uses the
+thread ID with `mcpServerStatus/list` to verify that each configured server
+is connected with the expected transport and, for HTTP, origin. Codex does not
+return the full URL or a local command line in that status. A connector
+whose status cannot be confirmed leaves the thread unavailable with
+`mcp_settings_not_applied`. After repairing a failed connection or completing
+its login, restart the runner to recreate the failed Codex MCP connection.
 
 ### Dispatch
 

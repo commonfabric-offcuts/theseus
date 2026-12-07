@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import grp
+import ipaddress
 import os
 import pwd
 from pathlib import Path
+import re
 import stat
+from urllib.parse import urlsplit
 import uuid
 
 from .profile import Profile, load_profile
@@ -46,6 +49,7 @@ class HostedConfig:
     reasoning_effort: object = None
     instructions: str = ""
     protected_homes: tuple = ()
+    mcp_servers: dict | None = None
 
 
 HOSTED_FIELDS = frozenset(('v','kind','actor_id','profile','cli','codex_executable','codex_home',
@@ -62,6 +66,52 @@ def hosted_options(permission_mode, reasoning_effort, instructions):
     _require(isinstance(instructions, str) and len(instructions.encode('utf-8')) <= 16384 and '\x00' not in instructions,
              'invalid_instructions')
     return permission_mode, reasoning_effort, instructions
+
+
+def mcp_http_origin(url):
+    """Comparable HTTP origin for a route URL and Codex's status response."""
+    if not isinstance(url, str) or not url.isprintable() or any(c.isspace() for c in url) or '\\' in url or '#' in url:
+        raise ValueError('invalid MCP URL')
+    parsed = urlsplit(url)
+    host, port = parsed.hostname, parsed.port
+    if parsed.scheme not in ('http', 'https') or not host or port == 0:
+        raise ValueError('invalid MCP URL')
+    if re.fullmatch(r'\[[0-9a-fA-F:.]+\](?::[0-9]+)?', parsed.netloc):
+        host = ipaddress.IPv6Address(host).compressed
+    elif not re.fullmatch(r'[A-Za-z0-9.-]+(?::[0-9]+)?', parsed.netloc):
+        raise ValueError('invalid MCP hostname')
+    else:
+        labels = host.removesuffix('.').split('.')
+        if re.fullmatch(r'[0-9]+|0x[0-9a-f]*', labels[-1]):
+            # Codex's URL parser treats numeric terminal labels as IPv4.
+            # Require standard dotted decimal so both sides see one origin.
+            host = str(ipaddress.IPv4Address('.'.join(labels)))
+        elif not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in labels):
+            raise ValueError('invalid MCP hostname')
+    return parsed.scheme, host, port or (443 if parsed.scheme == 'https' else 80)
+
+
+def hosted_mcp_servers(value):
+    """Validate an operator's optional thread-only connector settings."""
+    reason = 'invalid_mcp_servers'
+    _require(type(value) is dict, reason)
+    for name, server in value.items():
+        _require(isinstance(name, str) and re.fullmatch(r'[A-Za-z0-9_-]+', name) and type(server) is dict, reason)
+        if set(server) == {'url'}:
+            try:
+                mcp_http_origin(server['url'])
+            except ValueError as error:
+                raise BrokerConfigError(reason) from error
+        else:
+            _require(set(server) == {'command', 'args'} and isinstance(server['command'], str)
+                     and bool(server['command'].strip()) and type(server['args']) is list, reason)
+            for argument in [server['command'], *server['args']]:
+                _require(isinstance(argument, str) and '\x00' not in argument, reason)
+                try:
+                    argument.encode('utf-8')
+                except UnicodeError as error:
+                    raise BrokerConfigError(reason) from error
+    return value or None
 
 
 def _require(value, code='invalid_broker_config'):
@@ -226,10 +276,13 @@ def load_hosted_config(path, *, expected_binding=None):
     Core/Profile exceptions propagate with their typing, as for load_config.
     """
     path,value = _private(path)
+    fields = set(value)
     _require(type(value.get('v')) is int and
-             ((value['v']==1 and set(value)==HOSTED_FIELDS) or (value['v']==2 and set(value)==HOSTED_V2_FIELDS))
+             ((value['v']==1 and fields==HOSTED_FIELDS) or
+              (value['v']==2 and fields - {'mcp_servers'}==HOSTED_V2_FIELDS))
              and value['kind']==HOSTED_KIND)
     options = hosted_options(value.get('permission_mode', 'workspace'), value.get('reasoning_effort'), value.get('instructions', ''))
+    mcp_servers = hosted_mcp_servers(value['mcp_servers']) if 'mcp_servers' in value else None
     _require(adapter._identity(value['actor_id']),'invalid_actor')
     selected_profile = _path(value['profile'])
     try:
@@ -256,7 +309,8 @@ def load_hosted_config(path, *, expected_binding=None):
              and set(supplied)==set(roots),'invalid_writable_roots')
     hosted_outbox(roots[1])
     pin = profile.store().resolve_hosted_route(profile.actor_id,destination)
-    config = HostedConfig(path,selected_profile,profile,cli,executable,dict(pin['destination']),cwd,model,roots,*options)
+    config = HostedConfig(path,selected_profile,profile,cli,executable,dict(pin['destination']),cwd,model,roots,*options,
+                          mcp_servers=mcp_servers)
     if config.permission_mode == 'workspace':
         from .hosted_permissions import validate_workspace
         try:

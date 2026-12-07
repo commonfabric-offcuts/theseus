@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Recipient-bound notices for committed Asks and host alerts."""
+"""Recipient-bound notices for Asks, person-to-person mentions and host alerts."""
 
 import json
 import uuid
@@ -46,11 +46,12 @@ def _pending_key(notice):
     return f"{prefix}{notice['queued_ms']:019d}.{notice['id']}"
 
 
-def _record(db, topic_id, message_id, author, recipient, now):
-    old_id = "ask:" + message_id
-    if recipient == RECIPIENT and db.execute("SELECT 1 FROM metadata WHERE key=?", (NOTICE + old_id,)).fetchone():
+def _record(db, kind, topic_id, message_id, author, recipient, now):
+    source = f"{kind}:{message_id}"
+    if kind == "ask" and recipient == RECIPIENT and db.execute(
+            "SELECT 1 FROM metadata WHERE key=?", (NOTICE + source,)).fetchone():
         return
-    notice_id = f"{old_id}:{recipient}"
+    notice_id = f"{source}:{recipient}"
     value = dict(id=notice_id, topic_id=topic_id, message_id=message_id, author_id=author,
                  recipient=recipient, queued_ms=now)
     _enqueue(db, value)
@@ -96,10 +97,18 @@ def enabled_recipient(db, recipient=RECIPIENT):
 
 
 def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id):
+    _record_addressed(db, "ask", topic_id, message_id, author, recipients, now, db_path, instance_id)
+
+
+def record_mention(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id):
+    _record_addressed(db, "mention", topic_id, message_id, author, recipients, now, db_path, instance_id)
+
+
+def _record_addressed(db, kind, topic_id, message_id, author, recipients, now, db_path, instance_id):
     eligible = [recipient for recipient in recipients if recipient != author and enabled_recipient(db, recipient)]
     if eligible:
         for recipient in _configured_senders(db_path, instance_id, eligible):
-            _record(db, topic_id, message_id, author, recipient, now)
+            _record(db, kind, topic_id, message_id, author, recipient, now)
 
 
 def _wait_prefix(topic_id):
@@ -174,7 +183,10 @@ def format_batch(notices, origin, *, ask_text=True):
                 "",
             ) if ask_text else ""
             author = " ".join((notice.get("author_name") or notice["author_id"]).split())[:80]
-            prefix = f"{author} needs you: " if ask_text else f"{author} asks you "
+            if notice["id"].startswith("mention:"):
+                prefix = f"{author} mentioned you" + (": " if first else " ")
+            else:
+                prefix = f"{author} needs you: " if ask_text else f"{author} asks you "
             query = {"topic": notice["topic_id"], "message": notice["message_id"]}
             link = f"{origin.rstrip('/')}/?{urlencode(query)}"
         required = len(prefix) + len(link) + bool(first) + (len(separator) if entries else 0)

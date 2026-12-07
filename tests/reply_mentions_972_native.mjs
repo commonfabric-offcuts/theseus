@@ -8,7 +8,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const engines = await import(process.env.AIM_PLAYWRIGHT_CORE), engine = process.env.AIM_BROWSER ?? 'chromium';
 const evidence = process.argv[2]; await mkdir(evidence, { recursive: true });
 const filter = new RegExp(process.argv[3] ?? '');
-const sourceFiles = ['web/mention-pick.mjs', 'web/writing-input.mjs', 'web/inline-composer.mjs', 'web/reader.mjs', 'web/aim.css', 'tests/reply_mentions_972_native.mjs'];
+const sourceFiles = ['web/app.mjs', 'web/at-names.mjs', 'web/mention-pick.mjs', 'web/writing-input.mjs', 'web/inline-composer.mjs', 'web/reader.mjs', 'web/aim.css', new URL(import.meta.url)];
 const hashes = Object.fromEntries(await Promise.all(sourceFiles.map(async path => [path, createHash('sha256').update(await readFile(path)).digest('hex')])));
 await writeFile(`${evidence}/source.json`, JSON.stringify({ base: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), hashes }, null, 2));
 const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--other-person']);
@@ -23,6 +23,22 @@ function retainChildren() {
     for (const p of list) if ((owned.has(p.ppid) || profile && p.command.includes(profile)) && !owned.has(p.pid)) { owned.add(p.pid); changed = true; }
   }
 }
+
+async function openComposer(page, surface, id) {
+  if (surface === 'inline' || surface === 'reader') {
+    const words = page.locator(`.message-card[data-id="${id}"] > .message-preview`);
+    const field = page.locator(`[id="reply-${id}-writing-body"]`);
+    await words.click();
+    await field.waitFor();
+    if (surface === 'inline') return { field, send: page.locator(`[id="reply-${id}-send"]`) };
+    await words.click();
+    await page.locator('#reader[open]').waitFor();
+    return { field: page.locator('#writing-body'), send: page.locator('#send-reply') };
+  }
+  if (surface === 'pencil') await page.locator('#new-message').click();
+  return { field: page.locator('#inline-writing-body'), send: page.locator('#inline-send') };
+}
+
 try {
   const facts = await control({ method: 'ready' }); origin = facts.origin;await writeFile(`${evidence}/fixture.json`,JSON.stringify({origin,pid:child.pid}));
   assert.equal((await control({method:'agent_message',operation_id:'972-human-member',sender:'fixture-other-person',join:true,whole_topic:true,post_args:{divergence_reason:'Picker human member fixture'},body:'A second person in this topic'})).status,'committed');
@@ -43,16 +59,7 @@ try {
     const result={key,errors};
     try {
       await page.goto(origin+'/?topic=t1');await page.locator('body[data-ready=true]').waitFor();
-      let field,send;
-      if(surface==='inline'||surface==='reader') {
-        const words=page.locator(`.message-card[data-id="${id}"] > .message-preview`);
-        await words.click();await page.locator(`[id="reply-${id}-composer"] textarea`).waitFor();
-        if(surface==='reader'){await words.click();await page.locator('#reader[open]').waitFor();field=page.locator('#writing-body');send=page.locator('#send-reply');}
-        else{field=page.locator(`[id="reply-${id}-composer"] textarea`);send=page.locator(`[id="reply-${id}-send"]`);}
-      }else{
-        if(surface==='pencil')await page.locator('#new-message').click();
-        field=page.locator('#inline-writing-body');send=page.locator('#inline-send');
-      }
+      const { field, send } = await openComposer(page, surface, id);
       await field.waitFor();await field.fill('');await field.pressSequentially('Please ask @');
       const list=page.getByRole('listbox',{name:'People to mention'});await list.waitFor();
       assert.equal(await list.getByRole('option').count(),2,'@ offers both the agent and the other person, excluding self and outsiders');
@@ -93,6 +100,119 @@ try {
       assert.deepEqual(errors,[]);result.pass=true;
     }catch(error){result.error=error.stack;await page.screenshot({path:`${evidence}/${key}-failure.png`,fullPage:true});await writeFile(`${evidence}/${key}-failure.html`,await page.content());}
     results.push(result);await writeFile(`${evidence}/observations.json`,JSON.stringify(results,null,2));retainChildren();await context.close();
+  }
+  const names = [
+    { key: '550-unique-laptop-topic', width: 1280, surface: 'topic', name: 'Cynthia', teamName: 'Cedar Guide' },
+    { key: '550-unique-laptop-inline', width: 1280, surface: 'inline', name: 'Cynthia', teamName: 'Cedar Guide' },
+    { key: '550-unique-phone-reader', width: 390, surface: 'reader', name: 'Cynthia', teamName: 'Cedar Guide' },
+    { key: '550-unique-phone-pencil', width: 390, surface: 'pencil', name: 'Cynthia', teamName: 'Cedar Guide' },
+    { key: '550-shared-phone-pencil', width: 390, surface: 'pencil', name: 'fixture-other-person', teamName: 'cYnThIa' },
+    { key: '550-team-change-laptop-topic', width: 1280, surface: 'topic', name: 'fixture-other-person', teamName: 'Cedar Guide', teamChange: true },
+  ].filter(({ key }) => filter.test(key));
+  if (names.length) {
+    const person = 'fixture-other-person', teammate = 'fixture-outside-agent';
+    await control({ method: 'actor_name', actor_id: person, name: 'Cynthia' });
+    const added = await control({ method: 'agent_message', operation_id: '550-teammate', sender: teammate, member: true,
+      whole_topic: true, post_args: { divergence_reason: 'Workspace-only member for picker coverage' }, body: 'A new member of the team' });
+    assert.equal(added.status, 'committed');
+    for (const { key, width, surface, name, teamName, teamChange } of names) {
+      await control({ method: 'actor_name', actor_id: teammate, name: teamName });
+      const replying = surface === 'inline' || surface === 'reader';
+      let parent;
+      if (replying) {
+        const made = await control({ method: 'agent_message', operation_id: `${key}-parent`, sender: facts.agent, whole_topic: true,
+          post_args: { divergence_reason: 'Start each reply case with a fresh parent' }, body: `Mention parent ${key}` });
+        assert.equal(made.status, 'committed');
+        parent = made.result.message_id;
+      }
+      const phone = width === 390;
+      const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone, isMobile: phone });
+      const page = await context.newPage();
+      activePage = page;
+      page.setDefaultTimeout(6000);
+      const result = { key, errors: [] };
+      page.on('pageerror', error => result.errors.push(error.message));
+      let releaseTeamRead;
+      try {
+        await page.goto(origin + '/?topic=t1');
+        await page.locator('body[data-ready=true]').waitFor();
+        await page.locator(`#addressable-names option[value="${teammate}"]`).waitFor({ state: 'attached' });
+        const { field, send } = await openComposer(page, surface, parent);
+        await field.waitFor();
+        const list = page.getByRole('listbox', { name: 'People to mention' });
+        const row = list.locator(`[data-actor-id="${person}"]`);
+        if (teamChange) {
+          const newcomer = 'fixture-planning-agent';
+          await field.pressSequentially('@cY');
+          await row.waitFor();
+          await field.press('Tab');
+          assert.equal(await field.inputValue(), '@Cynthia ');
+          await field.fill('@cY');
+          await row.waitFor();
+          assert.equal(await row.innerText(), '@Cynthia · fixture-other-person');
+          const gate = new Promise(resolve => { releaseTeamRead = resolve; });
+          await page.route('**/api/view', async route => {
+            if (route.request().postDataJSON().name === 'workspace_members') await gate;
+            await route.continue();
+          });
+          const teamRequested = page.waitForRequest(request => request.url().endsWith('/api/view') &&
+            request.postDataJSON()?.name === 'workspace_members');
+          await control({ method: 'actor_name', actor_id: newcomer, name: 'Cynthia' });
+          const joined = await control({ method: 'agent_message', operation_id: '550-late-team', sender: newcomer, member: true,
+            whole_topic: true, post_args: { divergence_reason: 'A new collision while the picker is open' }, body: 'Joined the team' });
+          assert.equal(joined.status, 'committed');
+          await teamRequested;
+          assert.equal(await list.getByRole('option').count(), 1, 'only the original match is cached');
+          assert.equal(await row.innerText(), '@Cynthia · fixture-other-person', 'the menu was already open');
+          await field.press('Tab');
+          assert.equal(await field.inputValue(), '@cY', 'the stale row refreshes without changing the writing');
+          assert.equal(await row.innerText(), '@fixture-other-person · Cynthia');
+          assert.equal(await row.getAttribute('aria-selected'), 'true');
+          await row.click();
+          assert.equal(await field.inputValue(), '@fixture-other-person ', 'choosing the refreshed row uses the ID');
+          releaseTeamRead();
+          await page.locator(`#addressable-names option[value="${newcomer}"]`).waitFor({ state: 'attached' });
+        }
+        await field.fill('');
+        await field.pressSequentially('@cY');
+        await row.waitFor();
+        const label = name === person ? `@${person} · Cynthia` : `@Cynthia · ${person}`;
+        assert.equal(await row.innerText(), label);
+        assert.equal(await list.getByRole('option').count(), teamChange || teamName === 'cYnThIa' ? 2 : 1);
+        await page.screenshot({ path: `${evidence}/${key}-picker.png` });
+        if (phone) await row.tap();
+        else if (teamChange) await row.click();
+        else await field.press('Tab');
+        result.inserted = await field.inputValue();
+        assert.equal(result.inserted, `@${name} `);
+        assert.equal(await field.evaluate(input => document.activeElement === input), true);
+        await field.pressSequentially(`Picker receipt ${key}`);
+        const body = await field.inputValue();
+        await page.screenshot({ path: `${evidence}/${key}.png` });
+        const receipt = page.waitForResponse(response => {
+          try { return response.request().postDataJSON()?.kind === 'message.send'; } catch { return false; }
+        });
+        await send.click();
+        result.receipt = await (await receipt).json();
+        assert.equal(result.receipt.status, 'committed');
+        result.source = await control({ method: 'agent_view', actor: facts.actor, name: 'source',
+          args: { source_ref: { kind: 'message', id: result.receipt.result.message_id } } });
+        assert.equal(result.source.body, body);
+        assert.deepEqual(result.source.addressees.map(actor => typeof actor === 'string' ? actor : actor.actor_id), [person]);
+        if (replying) assert.equal(result.source.reply_to, parent);
+        assert.deepEqual(result.errors, []);
+        result.pass = true;
+      } catch (error) {
+        result.error = error.stack;
+        await page.screenshot({ path: `${evidence}/${key}-failure.png`, fullPage: true });
+      } finally {
+        releaseTeamRead?.();
+        results.push(result);
+        await writeFile(`${evidence}/observations.json`, JSON.stringify(results, null, 2));
+        retainChildren();
+        await context.close();
+      }
+    }
   }
 } catch (error) {
   failure = error;

@@ -87,6 +87,22 @@ def holder(path):
         os.close(fd)
 
 
+def inside_admission():
+    """Recognize the running lock inherited from either lane wrapper."""
+    try:
+        running = (lock_dir() / "landing-running").stat()
+    except FileNotFoundError:
+        return False
+    for fd in os.listdir("/dev/fd"):
+        try:
+            opened = os.fstat(int(fd))
+        except OSError:
+            continue
+        if (opened.st_dev, opened.st_ino) == (running.st_dev, running.st_ino):
+            return True
+    return False
+
+
 def say(text):
     print('lane-lock: ' + text, file=sys.stderr, flush=True)
 

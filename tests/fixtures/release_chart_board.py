@@ -7,7 +7,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 
-from aim_next.release_chart import snapshot, update_stands
+from aim_next.release_chart import _parts, _previous_chart, snapshot, update_stands
 from fixtures.scale_1250 import Seed
 from tools.scale_1250 import served
 
@@ -44,6 +44,47 @@ def calendar_day_snapshot():
 
 
 class ChartBoard(Seed):
+    def day_promises(self):
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+
+        workspace = {'workspace_id': 'w'}
+        self.command('pipeline.configure', {'enabled': True, 'ships_in_releases': True},
+                     workspace, {'pipeline_revision': 0})
+        self.command('pipeline.day_cover_set', {'message_id': self.first}, workspace, {'day_cover_revision': 0})
+        now = int(datetime(2026, 12, 6, 17, tzinfo=timezone.utc).timestamp() * 1000)
+
+        def add(title, section='next', needs=()):
+            return self.command('pipeline.item_add', {
+                'title': title, 'section': section, 'size': 'small',
+                'needs': list(needs), 'sources': [{'note': 'Fixture forecast item'}],
+            }, workspace)['number']
+
+        def release(number, stamp, item):
+            self.store.record_release({'release': number, 'commit': f'{number:040x}', 'items': [item],
+                                       'source': 'deploy',
+                                       'deployed_at': datetime.fromtimestamp(stamp / 1000, timezone.utc).isoformat()})
+
+        prior = add('Land the daily chart', section='now')
+        dependencies = [add('Fixture board', 'now'), add('Concurrent comparison', 'now')]
+        for index in range(1, 7):
+            add(f'Agent cards {index}: independently checked slice', needs=dependencies)
+        shipped = add('Keep the note labels')
+        for title in ('Show the next build', 'Tighten the Reader return', 'Recheck the release card'):
+            add(title)
+        release(1, now - 15 * 60_000, prior)
+        with patch.dict('os.environ', {'TZ': 'UTC'}), patch('aim_next.release_chart._now_ms', return_value=now):
+            first = update_stands('', snapshot(self.view, 'w', version=6))
+        saved = _previous_chart(_parts(first)[1])
+        due = saved['day']['up_next'][0]['first_ms']
+        with patch('aim_next.prediction_miss._now_ms', return_value=now):
+            self.command('stack.cover', {'nature': 'Tracking', 'stands': first}, {'message_id': self.first}, {'cover_revision': 0})
+        deployed = due + 4 * 60_000
+        release(2, deployed, shipped)
+        with patch.dict('os.environ', {'TZ': 'UTC'}), patch('aim_next.release_chart._now_ms', return_value=deployed):
+            data = snapshot(self.view, 'w', version=6, previous_stands=first)
+            return {'stands': update_stands(first, data)}, data
+
     def day_waits(self):
         from datetime import datetime, timezone
         from unittest.mock import patch
@@ -84,11 +125,15 @@ class ChartBoard(Seed):
         self.command('workspace.create', {'id': 'w', 'title': 'Release charts', 'team': ['reader', 'worker']})
         self.first = self.topic('target')
         intro = '' if DATA['version'] == 3 or mode == 'calendar-day' else 'Dev delivery across the last 40 releases.'
-        cover, data = self.day_waits() if mode == 'day-waiting' else (
-            {'nature': 'Tracking', 'stands': update_stands(intro, DATA)}, DATA)
+        if mode == 'day-promises':
+            cover, data = self.day_promises()
+        elif mode == 'day-waiting':
+            cover, data = self.day_waits()
+        else:
+            cover, data = {'nature': 'Tracking', 'stands': update_stands(intro, DATA)}, DATA
         self.release_count = len(data['releases'])
         self.command('stack.cover', cover,
-                     {'message_id': self.first}, {'cover_revision': 0})
+                     {'message_id': self.first}, {'cover_revision': int(mode == 'day-promises')})
         self.topic('surrounding')
         for index in range(self.dossiers):
             self.post('surrounding', f'Unrelated field dossier {index}')

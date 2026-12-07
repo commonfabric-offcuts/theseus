@@ -465,6 +465,37 @@ unfinished prerequisites. The earlier items retain their places in Next,
 and landing uses its existing ordering rules. Work in Review or landing
 leaves the lane free to take the next item.
 
+### Audit handoffs
+
+The release pipeline gives a frozen Build entry ten minutes to receive an
+Audit request. If none has been sent for that exact head and Review round,
+Core asks the outcome's Auditor in the piece topic. It keeps an existing
+Review round or opens Review from Build. The Ask links to the
+builder's public handoff, which must name the full frozen commit. For a
+guarded freeze the handoff comes from the coordinator. An absent handoff,
+unavailable reviewer, or blocked Review stage leaves the piece in Build
+and names the responsible actor on the day cover.
+
+An Ask sent during Build carries into its next Review. On a same-head
+retry, a request sent during the departed round belongs to that round.
+To send an Ask for the next round before entering it, write the round in
+the request, for example `Please Audit item 12, round 2, at FULL_SHA`.
+
+The coordinator records the judged window alongside the Build announcement
+with `aim-next audit-window OUTCOME open` and `aim-next audit-window OUTCOME closed`.
+Read it by omitting the state. The first explicit record takes precedence
+over the initial inference from approved judged work and active judged
+releases. A recorded close pauses those exact sources. New judged work
+opens the inferred window again. An open window holds the timer's
+requests. Closing it makes the held freezes eligible on the next Core
+runner check, within two minutes while the runner is active.
+
+Core uses the current Audit station, current freeze, and Review round to
+recognize a public ship or hold verdict. A matching verdict that still
+needs a stage change after ten minutes names the piece's owner on the day
+cover. It never changes the outcome of Review itself. Advancing the stage
+clears the wait.
+
 The verified deploy record retains a wake for each lane that shipped a
 piece. A hosted seat receives the offer when its turn has ended, its lane is
 free, and an item in Next can start. The runner rechecks the lane and queue
@@ -735,7 +766,8 @@ Views:
   item names its recipients in `waiting_for` and pairs each recipient with
   their Ask in `waiting_asks`.
 - `pipeline_item {workspace_id, number}`: one item with every source, piece and
-  event.
+  event. Each release piece includes `source_piece_ids` from its own combine
+  fact.
 - `pipeline_row {workspace_id}`: the rail's row (title, how many asks wait on
   the reader, the newest work seen in a Now piece's topic), `you_own`, and
   `you_steer` (the owner or the coordinator, who may turn it on). The

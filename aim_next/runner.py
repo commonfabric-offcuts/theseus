@@ -9,7 +9,7 @@ import uuid
 from . import delivery, machine_health, owner_signal, queue_wake
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
-from .database_contention import WriteHold
+from .database_contention import WriteHold, read_refusals
 from . import work
 from .wake_health import ANSWERING
 from .health import REASON
@@ -287,6 +287,7 @@ class Runner:
 
     def renew_runner(self, guard, runner_token, lease_ms=30000):
         _bounded(lease_ms, 1000, 120000, "lease_ms")
+        refused = read_refusals(self.path)
         def action(db, now):
             state = self._runner_state(db)
             ownership = self._ownership(state, guard, runner_token, now)
@@ -297,7 +298,8 @@ class Runner:
             if claim and claim[0] > until:
                 raise RunnerError("LEASE_TOO_SHORT", "The singleton must outlast every outstanding claim", retryable=True)
             db.execute("UPDATE runner_state SET lease_until_ms=? WHERE id=1", (until,))
-            self._tick_day_cover(db, now)
+            self._tick_audit_handoffs(db, now)
+            self._tick_day_cover(db, now, refused)
             return {"status": "renewed", "lease_until_ms": until}, True
         return self._effect(guard, action)
 
@@ -1009,8 +1011,17 @@ class Runner:
             raise RunnerError("RUNNER_STORAGE_ERROR", "Runner schedule could not be confirmed") from error
 
     def _owner_signal_actionable(self, db, topic, message, recipient=owner_signal.RECIPIENT):
-        return (self._closed(db, topic["workspace_id"]) is None
-                and self._ask_waits(db, topic, message, recipient))
+        if self._closed(db, topic["workspace_id"]) is not None:
+            return False
+        if message["intent"] == "ask":
+            return self._ask_waits(db, topic, message, recipient)
+        return db.execute(
+            "SELECT 1 FROM deliveries d INDEXED BY ordinary_message_delivery "
+            "CROSS JOIN delivery_groups g ON g.id=d.group_id "
+            "WHERE d.message_id=? AND d.recipient_id=? AND d.revision=1 AND d.answer_id IS NULL "
+            "AND d.state='pending' AND g.active=1",
+            (message["id"], recipient),
+        ).fetchone() is not None
 
     def record_machine_health(self, guard, runner_token, sample, sender_revision=None):
         def action(db, now):

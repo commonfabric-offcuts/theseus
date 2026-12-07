@@ -197,8 +197,8 @@ function holdRowWords(category, row, ordinal) {
 }
 
 export class TeamPage {
-  constructor({ host, workspace, read, reload, add, send, current = () => true, doc = host.ownerDocument, backHost = host, color = defaultColor }) {
-    Object.assign(this, { host, workspace, read, reload, send, current, doc, color });
+  constructor({ host, workspace, member, read, reload, add, send, current = () => true, doc = host.ownerDocument, backHost = host, color = defaultColor }) {
+    Object.assign(this, { host, workspace, member, read, reload, send, current, doc, color });
     this.back = el(doc, 'a', 'team-back', '← Outcome');
     this.back.href = routeHref({ kind: 'workspace', id: workspace });
     this.summary = el(doc, 'p', 'team-summary');
@@ -275,6 +275,17 @@ export class TeamPage {
       this.summary.textContent = teamSummary(answer);
       this.paint();
       this.additions.paint(answer);
+      if (this.member) {
+        const card = [...this.grid.children].find(child => child.dataset.teamActor === this.member);
+        this.member = null;
+        if (card) {
+          const reducedMotion = this.doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          card.tabIndex = -1;
+          card.classList.add('team-card-arrival');
+          card.focus({ preventScroll: true });
+          card.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'instant' : 'smooth' });
+        }
+      }
       if (this.filter.id === 'retired' && this.retiredPage.revision !== answer.retired_revision) await this.loadRetired(true);
       if (this.sheet.open) {
         const { member, action, category } = this.opener;

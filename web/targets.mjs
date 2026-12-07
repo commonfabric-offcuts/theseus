@@ -1,4 +1,5 @@
 import { keepOnEscape } from './keep-on-escape.mjs';
+import { freeGB } from './health.mjs';
 // An outcome's target and its checks, the improvement loop, the problems found
 // before a check, and the Measurements page (items 14, 12, 104; docs/targets.md).
 // Every fact comes from the `outcome_checks` and `check_readings` views; every
@@ -499,7 +500,8 @@ export class OutcomeTargets {
 export class MeasurementsPage {
   constructor({ host, header, workspace, read }) {
     Object.assign(this, { host, header, workspace, read });
-    this.older = [];
+    this.olderDisk = null;
+    this.loadingDisk = false;
   }
 
   async load() {
@@ -508,6 +510,11 @@ export class MeasurementsPage {
       this.header.eyebrow.textContent = view.workspace_id;
       this.header.title.textContent = `Measurements: ${view.workspace_title}`;
       this.header.description.textContent = 'Every check of this outcome, with each reading by release and what produced it.';
+      const incoming = readings['disk-freed']?.readings ?? [];
+      const previous = this.olderDisk?.readings ?? [];
+      const firstNew = incoming.at(-1)?.release;
+      if (previous.length && firstNew > previous[0].release + 1) this.olderDisk.next_cursor = firstNew;
+      this.latest = { view, readings };
       this.paint(view, readings);
       return true;
     } catch (error) {
@@ -524,6 +531,14 @@ export class MeasurementsPage {
     }
     const parts = [el('p', null, el('a', { href: '?' + new URLSearchParams({ workspace: view.workspace_id }), text: `← ${view.workspace_title}` })),
       el('p', null, chip(WORD[view.word] ?? 'No target yet', 'word-' + view.word), ' ', view.target?.text ?? '')];
+    const top = readings['disk-freed'];
+    if (top && this.olderDisk) {
+      this.keepDiskReadings(top.readings);
+    }
+    const disk = this.olderDisk ?? top;
+    if (disk?.readings.length) parts.push(this.diskMeasurements(disk));
+    const predictions = readings['prediction-miss'];
+    if (predictions?.readings.length) parts.push(this.predictionMeasurements(predictions));
     for (const [name, checks] of byGroup) {
       parts.push(el('h2', { class: 'tg-section', text: name }));
       for (const check of checks) {
@@ -540,6 +555,91 @@ export class MeasurementsPage {
     }
     if (view.problems) parts.push(el('h2', { class: 'tg-section', text: 'Problems found before a check' }), problemsChart(view.problems));
     repaint(this.host, ...parts);
+  }
+
+  keepDiskReadings(rows) {
+    const byRelease = new Map([...this.olderDisk.readings, ...rows].map(row => [row.release, row]));
+    this.olderDisk.readings = [...byRelease.values()].sort((a, b) => b.release - a.release);
+  }
+
+  predictionMeasurements(predictions) {
+    const rows = el('tbody');
+    const add = readings => rows.append(...readings.flatMap(reading => reading.items.map(item => {
+      const miss = item.miss_minutes;
+      const grade = miss === 0 ? 'On time' : `${Math.abs(miss)} min ${miss < 0 ? 'early' : 'late'}`;
+      return el('tr', null, el('th', { scope: 'row' }, `Release ${reading.release} · #${item.number}`),
+        el('td', null, time(item.promised_ms)), el('td', null, time(reading.deployed_ms)),
+        el('td', { text: grade }));
+    })));
+    add(predictions.readings);
+    const headings = ['Release and item', 'Promised', 'Live', 'Result'];
+    const panel = el('section', { class: 'tg-card tg-measure' }, el('h2', { text: 'Forecast accuracy' }),
+      el('div', { class: 'table-scroll' }, el('table', null,
+        el('thead', null, el('tr', null, headings.map(text => el('th', { scope: 'col', text })))), rows)));
+    if (predictions.next_cursor !== null) {
+      let cursor = predictions.next_cursor;
+      const button = el('button', { type: 'button', text: 'Older forecast results' });
+      const notice = el('p', { class: 'notice', hidden: true });
+      button.onclick = async () => {
+        button.disabled = true;
+        notice.hidden = true;
+        try {
+          const page = await this.read('check_readings', {
+            workspace_id: this.workspace, check_id: 'prediction-miss', cursor,
+          });
+          const next = page['prediction-miss'];
+          add(next?.readings ?? []);
+          cursor = next?.next_cursor ?? null;
+          button.hidden = cursor === null;
+        } catch (error) {
+          notice.textContent = error.message;
+          notice.hidden = false;
+        } finally {
+          button.disabled = false;
+        }
+      };
+      panel.append(button, notice);
+    }
+    return panel;
+  }
+
+  diskMeasurements(disk) {
+    const gb = bytes => `${freeGB(bytes)} GB`;
+    const change = bytes => `${bytes > 0 ? '+' : bytes < 0 ? '-' : ''}${gb(Math.abs(bytes))}`;
+    const rows = disk.readings.map(reading => el('tr', null, el('th', { scope: 'row' }, `Release ${reading.release}`),
+      el('td', { text: gb(reading.before_bytes) }), el('td', { text: gb(reading.after_bytes) }),
+      el('td', { text: change(reading.bytes) })));
+    const headings = ['Release', 'Free before cleanup', 'Free after cleanup', 'Net change'];
+    const section = el('section', { class: 'tg-card tg-measure' }, el('h2', { text: 'Disk freed by release' }),
+      el('div', { class: 'table-scroll' }, el('table', { class: 'tg-disk-readings' },
+        el('thead', null, el('tr', null, headings.map(text => el('th', { scope: 'col', text })))), el('tbody', null, rows))));
+    if (disk.next_cursor !== null) {
+      const older = el('button', { type: 'button', text: 'Older disk readings' });
+      older.disabled = this.loadingDisk;
+      older.onclick = async () => {
+        if (this.loadingDisk) return;
+        this.olderDisk ??= { readings: disk.readings, next_cursor: disk.next_cursor };
+        const cursor = this.olderDisk.next_cursor;
+        this.diskError = null;
+        this.loadingDisk = true;
+        older.disabled = true;
+        try {
+          const page = await this.read('check_readings', { workspace_id: this.workspace, cursor });
+          const next = page['disk-freed'];
+          this.keepDiskReadings(next?.readings ?? []);
+          if (this.olderDisk.next_cursor === cursor) this.olderDisk.next_cursor = next?.next_cursor ?? null;
+          this.loadingDisk = false;
+          this.paint(this.latest.view, this.latest.readings);
+        } catch (error) {
+          this.loadingDisk = false;
+          this.diskError = error.message;
+          this.paint(this.latest.view, this.latest.readings);
+        }
+      };
+      section.append(older);
+    }
+    if (this.diskError) section.append(el('p', { class: 'notice', text: this.diskError }));
+    return section;
   }
 }
 
