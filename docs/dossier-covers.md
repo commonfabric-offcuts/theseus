@@ -474,6 +474,12 @@ has other saved copies, **Check recovery** opens the same review dialog as the
 composer. Each copy says where it was kept and shows the saved time in the
 reader's local time. A copy from another day also shows the day. Ask or ⌘ Return
 sends the words as a reply, quoting the cover passage and asking its keeper.
+On a cover that holds only saved decisions, the Ask goes to the dossier's
+namer, when that person can receive it, and quotes the latest recorded
+question and its chosen answer. The quote is available as soon as the
+final choice is answered, without editing the cover. If there's no eligible
+recipient and passage, **Reply below** opens the ordinary reply composer.
+Any Ask already typed stays available as a draft.
 The sent reply appears in the record. After typing, Open in composer moves
 the draft and its quote into the reply composer to attach an image or change
 the recipient. If the composer already contains different writing, the

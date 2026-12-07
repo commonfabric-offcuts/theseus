@@ -3609,6 +3609,17 @@ function coverWritingAvailable(topicId) {
   return !holdCardReplyRestores && !shell.peopleFenced && !topic?.archived && coverActionAvailable(topicId);
 }
 
+function coverAskRecipient(keeper, topicId) {
+  return keeper !== bootstrap.actor && topic?.id === topicId &&
+    recipientReach(keeper)?.reachable === true && !actorSeatEnded(keeper);
+}
+
+function replyBelowCover(id, topicId, button) {
+  if (!button.isConnected || !coverWritingAvailable(topicId)) return;
+  const entry = messageEntries.get(id);
+  return entry?.isConnected && !button.closest('#reader-cover') ? replyInCard(id, cardIn(entry)) : replyMessage(id, button);
+}
+
 function publicCoverRoot(root, id, topicId) {
   const source = root?.source;
   if (!source || root.sourceUnavailable || root.availabilityUnconfirmed || !root.destinationAvailable ||
@@ -3621,30 +3632,32 @@ function publicCoverRoot(root, id, topicId) {
 
 async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, direct }) {
   const available = () => coverWritingAvailable(topicId);
-  const reachable = () => whisperPeople().members(topicId).some(person => person.id === keeper && !person.seat_ended);
+  const reachable = () => coverAskRecipient(keeper, topicId);
   if (!available()) return;
   if (!quote || !keeper) throw Error('The cover’s keeper is unavailable.');
   const fromReader = reader.dialog.open && opener.closest('#reader-cover') ? reader.presentation : null;
-  let root, readerCurrent;
-  if (fromReader) {
-    const access = listAccessEpoch, start = views.windowKnowledge;
-    readerCurrent = () => available() && listAccessEpoch === access && reader.dialog.open &&
-      reader.presentation === fromReader && registry.isCurrent(fromReader) && opener.isConnected;
+  const access = listAccessEpoch, feed = views, generation = registry.generation;
+  const currentSource = () => available() && listAccessEpoch === access && views === feed && registry.generation === generation &&
+    (!fromReader || reader.dialog.open && reader.presentation === fromReader && registry.isCurrent(fromReader));
+  const currentOpener = () => currentSource() && opener.isConnected;
+  let root;
+  if (fromReader || !messageEntries.get(id)?.isConnected) {
+    const start = feed.windowKnowledge;
     const cached = registry.cards.get(id);
     root = await registry.initializeCard({ kind: 'message', id }, topic);
-    if (!readerCurrent()) return;
+    if (!currentOpener()) return;
     if (root && root === cached) await retryCard(root);
-    if (!readerCurrent()) return;
+    if (!currentOpener()) return;
     const source = publicCoverRoot(root, id, topicId);
     if (!messageEntries.get(id)?.isConnected) {
       const request = ++windowReadSerial;
-      const loading = () => request === windowReadSerial && readerCurrent();
+      const loading = () => request === windowReadSerial && currentOpener();
       if (!await loadAnchoredMessagePage(id, { source, current: loading, windowReadStart: start })) {
-        if (!readerCurrent()) return;
+        if (!loading()) return;
         throw Error('The cover’s message is unavailable. Your Ask is kept on the cover.');
       }
     }
-    if (!readerCurrent()) return;
+    if (!currentSource()) return;
   }
   let entry = messageEntries.get(id);
   let card = entry && opened(entry);
@@ -3654,7 +3667,7 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, dire
   }
   if (!card?.isConnected) throw Error('The cover’s message is unavailable. Your Ask is kept on the cover.');
   if (fromReader) {
-    if (!readerCurrent()) return;
+    if (!currentOpener()) return;
     publicCoverRoot(root, id, topicId);
     if (direct && !reachable()) throw Error('The cover’s keeper is unavailable. Open in composer to change the recipient.');
     await reader.close();
@@ -3672,7 +3685,8 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, dire
   if (whisper && !recipients.length) throw Error('The other person in this whisper is unavailable.');
   if (direct && !recipients.length) throw Error('The cover’s keeper is unavailable. Open in composer to change the recipient.');
   const intent = whisper ? null : 'ask';
-  const quoted = `> ${quote.excerpt}\n\n${body}`;
+  const block = quote.excerpt.split('\n').map(line => '> ' + line).join('\n');
+  const quoted = `${block}\n\n${body}`;
   const writing = { ...noWriting(), body: quoted, quotes: [quote], addressees: recipients, intent, whisper,
     caret: { start: quoted.length, end: quoted.length, direction: 'none' } };
   const draft = editor.draft;
@@ -5650,7 +5664,9 @@ async function initialize() {
   const asked = parseRoute(new URL(location.href));
   if (asked.kind === 'phone-check') { await phoneCheck({ api, bootstrap, topicId: asked.id }); document.body.dataset.ready = 'true'; return; }
   configureCoverAnswers(() => ({ reactions, changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
-  coverAsks = new CoverAsks({ instanceId: bootstrap.instance_id, actor: bootstrap.actor, nameOf: displayActor, available: coverWritingAvailable, transfer: transferCoverAsk, review: showCoverAskRecovery });
+  coverAsks = new CoverAsks({ instanceId: bootstrap.instance_id, actor: bootstrap.actor, nameOf: displayActor,
+    available: coverWritingAvailable, eligible: coverAskRecipient, replyBelow: (...args) => run(() => replyBelowCover(...args)),
+    transfer: transferCoverAsk, review: showCoverAskRecovery });
   configureCoverActions({ accept: acceptCoverPayload, privateReply: (id, topicId, ...args) => run(() => {
       if (coverWritingAvailable(topicId)) return askFromCover(id, topicId, ...args);
     }),
@@ -6679,6 +6695,7 @@ function paintParticipants(current, participants) {
   // Who may be addressed changed: the composers' recipient chips say so again.
   if (reader?.sessions) reader.paintRecipients();
   if (inline?.editor) inline.paintRecipients();
+  coverAsks?.paintRecipients(current.id);
 }
 // The topic's people a message can be to, as names tapped once: everyone in it but the reader.
 function addressPeople() {

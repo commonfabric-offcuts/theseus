@@ -358,6 +358,10 @@ export function coverQuoteSource(words) {
   return ref ? { ...ref, part } : null;
 }
 
+function decisionWords({ text, answer }) {
+  return `${text} → ${answer.option}`;
+}
+
 function coverAskQuote(cover, sections, source) {
   if (!source) return null;
   const fields = [
@@ -732,7 +736,8 @@ function drawDecided(doc, row, decisions, ctx, quotable) {
   const option = element(doc, 'span', 'cover-decision-clip', latest.option);
   peek.append('·', option, '·', timeNode(latest.at_ms, doc));
   summary.append(count, peek);
-  for (const { text, answer } of decisions) {
+  for (const choice of decisions) {
+    const { text, answer } = choice;
     const decision = element(doc, 'div', 'cover-decision-row');
     const words = element(doc, 'span', 'cover-decision-words');
     const question = element(doc, 'span', 'cover-decision-question cover-decision-clip');
@@ -742,7 +747,7 @@ function drawDecided(doc, row, decisions, ctx, quotable) {
     arrow.append(literalTextAt(doc, ' → ', text.length));
     chosen.append(literalTextAt(doc, answer.option, text.length + 3));
     words.append(question, arrow, chosen);
-    const passage = `${text} → ${answer.option}`;
+    const passage = decisionWords(choice);
     words.title = passage;
     quotable(words, `decision.${answer.reply_id}`, passage);
     peekQuotes.set(words, { start: 0, end: passage.length });
@@ -1029,10 +1034,16 @@ export function coverSheet(doc, cover, context, previous = null) {
       line('cover-ask', [askQuote]).append(button);
     } else if (coverActions?.writeAsk && ctx.rootId) {
       const row = line('cover-ask', true);
-      const keeper = cover.writer ?? cover.by;
+      const writer = cover.writer ?? cover.by;
+      const choice = !writer && cover.answered_choices?.find(({ answer }) =>
+        answer?.kind === 'choice' && answer.reply_id && Number.isSafeInteger(answer.at_ms) && answer.at_ms <= cover.at_ms);
+      const excerpt = choice ? decisionWords(choice) : null;
+      const decisionQuote = quote && excerpt ? { source: { ...quote, part: `decision.${choice.answer.reply_id}` },
+        excerpt, start: 0, end: Array.from(excerpt).length, section: 'Decided' } : null;
       askField = kept?.scope === scope && kept.askField || drawCoverAsk(doc, row);
       if (row !== askField.row) preferred.set(row, askField.row);
-      coverActions.writeAsk(askField, { id: ctx.rootId, topicId: ctx.topicId, keeper, quote: askQuote });
+      coverActions.writeAsk(askField, { id: ctx.rootId, topicId: ctx.topicId,
+        keeper: writer ?? ctx.namer, quote: writer ? askQuote : decisionQuote });
     }
     footer = coverFooter(doc, cover, ctx, sameScope ? kept.footer : null);
     const footerRow = sameScope ? element(doc, 'div', 'cover-footer') : footer.row;
@@ -1150,7 +1161,7 @@ export function coverPills(doc, cover, context) {
 export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover, context.topicId)) ? JSON.stringify([
   cover.stands, cover.chart_asks, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
   cover.by, cover.at_ms, cover.owner, cover.owner_name, cover.accepted_by_name, cover.root_id, cover.revision,
-  cover.writer, cover.refresh, cover.refresh_revision, context.viewer, context.topicId, context.rootId, context.readOnly, context.privateRoot,
+  cover.writer, cover.refresh, cover.refresh_revision, context.viewer, context.topicId, context.rootId, context.readOnly, context.privateRoot, context.namer,
 ]) : '');
 
 const pillRows = new WeakMap();

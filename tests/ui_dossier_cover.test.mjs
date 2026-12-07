@@ -8,7 +8,8 @@
 // theme in both engines, is tests/stack_native.mjs ("reading covers …").
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyOfCover, coverSheet, coverPills, doneWords, payloadPill, coverKey, coverOf } from '../web/dossier-cover.mjs';
+import { CoverAsks } from '../web/cover-ask.mjs';
+import { configureCoverActions, copyOfCover, coverSheet, coverPills, doneWords, payloadPill, coverKey, coverOf } from '../web/dossier-cover.mjs';
 import { laterActs, stackCover } from '../web/stack-order.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -26,6 +27,51 @@ const DONE_BY_THUMB = { how: 'thumb', by: 'owner', at_ms: 1_700_000_100_000 };
 const DONE_BY_WORD = { how: 'word', by: 'owner', at_ms: 1_700_000_200_000, message_id: 'm-word', seq: 14 };
 const of = (node, className) => [...node.descendants()].filter(each => each.classList.contains(className));
 const glyphs = node => [...node.descendants()].map(each => each.getAttribute('data-glyph')).filter(Boolean);
+
+test('Ask about pairs the namer with the full fresh decision quote on a decision-only card', () => {
+  const option = `🌱 ${'N'.repeat(170)}`, excerpt = `Where should the notes go? → ${option}`;
+  const cover = { waiting: [], revision: 3, at_ms: 100, answered_choices: [{
+    text: 'Where should the notes go?',
+    answer: { kind: 'choice', reply_id: 'm-yes', actor_id: 'owner', at_ms: 100, option },
+  }] };
+  const doc = miniDocument();
+  doc.getSelection = () => null;
+  const ctx = { ...context(), rootId: 'm-root' };
+  const targets = [];
+  configureCoverActions({ writeAsk: (_controls, target) => targets.push(target) });
+  try {
+    coverSheet(doc, cover, { ...ctx, namer: 'agent-b' });
+    const quote = { source: { kind: 'cover', id: 'm-root', revision: 3, part: 'decision.m-yes' },
+      start: 0, end: Array.from(excerpt).length, excerpt, section: 'Decided' };
+    assert.deepEqual(targets[0], { id: 'm-root', topicId: 't-1', keeper: 'agent-b', quote });
+    assert.notEqual(coverKey(cover, ctx), coverKey(cover, { ...ctx, namer: 'agent-b' }));
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
+test('an Ask with no recipient or quote offers Reply below and hides the Ask field', () => {
+  const opened = [];
+  const asks = new CoverAsks({ instanceId: 'fixture', actor: 'owner', nameOf, available: () => true,
+    eligible: () => true, replyBelow: (...args) => opened.push(args) });
+  configureCoverActions({ writeAsk: (...args) => asks.mount(...args) });
+  try {
+    const doc = miniDocument();
+    const sheet = coverSheet(doc, { waiting: [], revision: 3 }, { ...context(), rootId: 'm-root' });
+    doc.byId('fixture').append(sheet);
+    const reply = of(sheet, 'cover-ask-reply')[0];
+    assert.equal(reply.tag, 'button');
+    assert.equal(reply.text, 'Reply below');
+    assert.equal(reply.hidden, false);
+    assert.equal(reply.disabled, false);
+    assert.equal(of(sheet, 'cover-ask-box')[0].hidden, true);
+    assert.equal(of(sheet, 'cover-answer')[0].hidden, true);
+    reply.onclick({ stopPropagation() {} });
+    assert.deepEqual(opened, [['m-root', 't-1', reply]]);
+  } finally {
+    configureCoverActions(null);
+  }
+});
 
 test('item 769 the shared sheet draws literal stands lines without parsing labels or changing other fields', () => {
   const stands = 'Discussed: cabin\nDecisions: none\nNext: choose';

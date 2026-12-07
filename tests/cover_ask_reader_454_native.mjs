@@ -53,7 +53,7 @@ try {
   const { instance_id: instance } = await view('topic', { topic_id: topic });
   const rootSource = ({ name, args }) => name === 'source' && (args.source_ref ?? args).id === root;
   browser = await type.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const action of ['private', 'send', 'composer']) {
+  for (const action of ['private', 'send', 'feed', 'composer']) {
     const context = await browser.newContext({ viewport: { width: 390, height: 940 }, hasTouch: true, reducedMotion: 'reduce' });
     const requests = [], page = await context.newPage();
     let refuseRoot = false, refused = false;
@@ -82,21 +82,27 @@ try {
       private: 'Keep this private-root draft.',
       send: 'Can we confirm one more reopening check?',
       composer: 'Can I attach the inspection photo?',
+      feed: 'Can the feed reopen the first message?',
     }[action];
     try {
-      await page.goto(origin + '/?' + new URLSearchParams({ topic, message: leaf }));
+      const fromFeed = action === 'feed';
+      await page.goto(origin + '/?' + new URLSearchParams(fromFeed ? { topic } : { topic, message: leaf }));
       await page.locator('body[data-ready=true]').waitFor();
       const reader = page.locator('#reader');
-      await reader.waitFor();
-      const cover = reader.locator('#reader-cover');
-      await cover.locator('#reader-cover-line').click();
-      const field = cover.locator('.cover-ask-field');
+      const cover = fromFeed
+        ? page.locator(`#messages .reply-stack[data-dossier="${root}"] > .dossier-cover`)
+        : reader.locator('#reader-cover');
+      if (!fromFeed) {
+        await reader.waitFor();
+        await cover.locator('#reader-cover-line').click();
+      }
+      const field = cover.locator('.cover-ask-field:enabled');
       await field.waitFor();
       assert.equal(await field.getAttribute('aria-label'), `Ask ${agent} about this…`);
       const rootCard = page.locator(`#messages .message-card[data-id="${root}"]`);
       assert.equal(await rootCard.count(), 0, 'the dossier root is outside the loaded page');
       assert.equal(requests.some(rootSource), false,
-        'opening Reader asks for no canonical root source');
+        'opening the cover asks for no canonical root source');
       await field.fill(wording);
       const ask = cover.getByRole('button', { name: 'Ask', exact: true });
       const open = cover.getByRole('button', { name: 'Open in composer ↗', exact: true });
@@ -108,14 +114,16 @@ try {
           assert.equal(await field.inputValue(), wording);
           assert.equal(await rootCard.count(), 0);
         }
-      } else if (action === 'send') {
-        refuseRoot = true;
-        await ask.tap();
-        await cover.getByRole('status').filter({ hasText: /not available|unavailable|refused/ }).waitFor();
-        assert.equal(refused, true);
-        assert.equal(await reader.isVisible(), true);
-        assert.equal(await field.inputValue(), wording, 'the exact Ask stays with the open Reader after refusal');
-        assert.equal(await rootCard.count(), 0);
+      } else if (action === 'send' || fromFeed) {
+        if (!fromFeed) {
+          refuseRoot = true;
+          await ask.tap();
+          await cover.getByRole('status').filter({ hasText: /not available|unavailable|refused/ }).waitFor();
+          assert.equal(refused, true);
+          assert.equal(await reader.isVisible(), true);
+          assert.equal(await field.inputValue(), wording, 'the exact Ask stays with the open Reader after refusal');
+          assert.equal(await rootCard.count(), 0);
+        }
         await ask.tap();
         await reader.waitFor({ state: 'hidden' });
         let sent;
