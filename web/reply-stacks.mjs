@@ -844,7 +844,7 @@ function latestAnswerForReader(stack, cover, viewer) {
   }, null);
 }
 
-function paintAnswerPair(section, answer, { state, messages, nameOf, doc, unread }) {
+function paintAnswerPair(section, answer, { state, messages, nameOf, doc }) {
   if (!answer) return null;
   const parent = messages.get(answer.reply_to);
   if (parent?.withheld || parent?.removal || parent?.withdrawal) return null;
@@ -864,14 +864,19 @@ function paintAnswerPair(section, answer, { state, messages, nameOf, doc, unread
   });
   const [question, reply] = pair.children;
   const [label, author, words] = reply.children;
-  const fresh = unread(answer);
+  const fresh = state.headerUnread(answer);
   pair.dataset.unread = String(fresh);
   detailText(question.children[1], questionWords);
   detailText(label, fresh ? 'Answers you' : 'Answered you');
   detailText(author, nameOf(answer.author_id));
   detailText(words, answerWords);
   reply.setAttribute('aria-label', `${label.textContent} · ${author.textContent}: ${answerWords}`);
-  reply.onclick = () => state.on?.landReply?.(answer.id);
+  reply.setAttribute('aria-expanded', String(state.peeked.has(answer.id)));
+  reply.onclick = () => {
+    if (state.peeked.has(answer.id)) state.peeked.delete(answer.id);
+    else state.peeked.add(answer.id);
+    state.again();
+  };
   return pair;
 }
 
@@ -1466,6 +1471,7 @@ function paintStack(section, stack, byId, context) {
   const discloseNew = level === 'folded' && !state.only && record === null;
   const answer = record === false && state.headerUnread ? latestAnswerForReader(stack, cover, state.viewer) : null;
   const answerPair = paintAnswerPair(section, answer, context);
+  const answerPeek = answerPair && state.peeked.has(answer.id) ? byId.get(answer.id) : null;
   const openDecisions = new Set((cover?.waiting ?? [])
     .filter(wait => !wait.met && (wait.go_ahead || wait.options?.length)).map(wait => wait.ask_id));
   const newestRecord = record === false && !state.only
@@ -1609,7 +1615,8 @@ function paintStack(section, stack, byId, context) {
   for (const row of rows) if (row.kind === 'reply' && row.item.acts?.starred === true) state.kept.add(row.item.id);
   for (const row of rows) {
     if (row.kind === 'reply') {
-      const entry = byId.get(row.item.id); entry.hidden = false; desired.push(entry);
+      const entry = byId.get(row.item.id); entry.hidden = false;
+      if (entry !== answerPeek) desired.push(entry);
       if (row.record) { state.recordRows.add(row.item.id); state.folded.add(row.item.id); }
       if (row.context && row.folded) { state.contextRows.add(row.item.id); state.folded.add(row.item.id); }
       // An earlier message reads as its row; one the reader folded keeps that row, a starred one stays whole.
@@ -1675,7 +1682,7 @@ function paintStack(section, stack, byId, context) {
   // run of whole cards a sheet gap apart, below the faces it showed: none
   // overlaps another or covers the face above it, so nothing above moves
   // and each card follows the one before as the first follows the last.
-  for (const entry of [head, ...desired]) if (entry.dataset.id) {
+  for (const entry of [head, answerPeek, ...desired]) if (entry?.dataset.id) {
     entry.dataset.stackOverlap = 'false'; entry.dataset.stackCovered = 'false';
     entry.dataset.stackFilled = String(Boolean(stack.filled?.has(entry.dataset.id)));
   }
@@ -1713,7 +1720,8 @@ function paintStack(section, stack, byId, context) {
   paintFolderColor(section, stack, colorOf);
   reconcile(section, [...(separate ? [p.header] : []), ...(p.cover ? [p.cover] : []), ...(recordToggle ? [recordToggle] : []),
     ...(coverDisclosure ? [coverDisclosure] : []), ...(coverRows.length ? [p.coverChanges] : []),
-    ...(answerPair ? [answerPair] : []), ...(p.requestLine ? [p.requestLine] : []), ...(headEcho ? [headEcho] : []), head,
+    ...(p.requestLine ? [p.requestLine] : []), ...(headEcho ? [headEcho] : []), head,
+    ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []),
     ...(rename ? [rename] : [...(separate ? [] : [p.toggle]), p.tools]), p.replies, ...(stack.placed !== null ? [p.placed] : [])], moved);
   if (!separate) p.header.remove();
   if (separate || rename) p.toggle.remove();
