@@ -158,12 +158,12 @@ class HostCase(unittest.TestCase):
         self.serial = 0
         self.runners = []
 
-    def provision(self, config=None, profile=None):
+    def provision(self, config=None, profile=None, *, extra=()):
         done = subprocess.run(["/usr/bin/python3", "-I", "-X", "pycache_prefix=" + str(self.root / "provision-pycache"), str(ROOT / "bin" / "aim-next-runner"), "host-provision",
                                "--profile", str(self.lead_profile), "--runner-id", "host-fixture",
                                "--actor-profile", str(profile or self.agent_profile), "--codex-executable", str(self.codex),
                                "--codex-home", str(self.home), "--cli", str(self.cli), "--cwd", str(self.work),
-                               "--config", str(config or self.config)], capture_output=True, text=True)
+                               "--config", str(config or self.config), *extra], capture_output=True, text=True)
         lines = done.stdout.strip().splitlines()
         self.assertEqual(len(lines), 1, (done.stdout, done.stderr))
         return dict(json.loads(lines[0]), exit_code=done.returncode)
@@ -1317,6 +1317,92 @@ class LostTurnCase(HostCase):
         self.assertEqual(self.store.view("lead", "health_light", {})["red"], ["failing:" + AGENT])
         notices = [row[0] for row in self.sql("SELECT body FROM messages WHERE author_id='theseus'")]
         self.assertEqual(len(notices), 1, notices)
+        self.stopped_cleanly(runner)
+
+
+class ConnectorRoutesCase(HostCase):
+    servers = {'local_probe': {'command': '/usr/bin/python3', 'args': ['/abs/probe.py', '']},
+               'remote_probe': {'url': 'https://mcp.example.org:443/probe'}}
+
+    def configure(self, servers):
+        value = json.loads(self.config.read_text())
+        value.update(v=2, permission_mode='workspace', reasoning_effort=None, instructions='', mcp_servers=servers)
+        self.config.write_text(json.dumps(value))
+
+    def requests(self, method):
+        return [entry['in']['params'] for entry in self.wire() if entry.get('in', {}).get('method') == method]
+
+    def test_provision_and_resume_check_the_connector_map_on_that_thread_only(self):
+        profile, _ = self.second_agent()
+        route = self.root / 'connector.route.json'
+        source = self.root / 'connectors.json'
+        source.write_text(json.dumps(self.servers))
+        source.chmod(0o600)
+        provision = self.provision(config=route, profile=profile, extra=('--mcp-servers', str(source)))
+        self.assertEqual(provision['status'], 'provisioned', provision)
+        self.assertEqual(json.loads(route.read_text())['mcp_servers'], self.servers)
+        thread = provision['thread_id']
+        self.map.write_text(json.dumps({'v': 1, 'routes': {AGENT: str(self.config), 'hosted-2': str(route)}}))
+        runner = self.runner()
+        runner.event('host_resume', thread=thread)
+        if not any(event['event'] == 'host_resume' and event.get('thread') == self.thread for event in runner.events):
+            runner.event('host_resume', thread=self.thread)
+        defaults, scoped = self.requests('thread/start')
+        self.assertNotIn('mcp_servers', defaults['config'])
+        self.assertEqual(scoped['config']['mcp_servers'], self.servers)
+        resumes = {params['threadId']: params['config'] for params in self.requests('thread/resume')}
+        self.assertEqual(resumes[thread]['mcp_servers'], self.servers)
+        self.assertNotIn('mcp_servers', resumes[self.thread])
+        self.assertEqual([(p['threadId'], p['serverName']) for p in self.requests('mcpServerStatus/list')],
+                         [(thread, name) for name in self.servers] * 2)
+        self.stopped_cleanly(runner)
+
+    def test_malformed_entries_refuse_runner_startup_before_spawning(self):
+        spawns = len([entry for entry in self.wire() if 'spawn' in entry])
+        for servers in (None, [], {'wrong.name': {'url': 'https://example.org'}}, {'server': {'url': '/relative'}},
+                        {'server': {'url': 'https://user@example.org'}}, {'server': {'url': 'https://[::1]unexpected/mcp'}},
+                        {'server': {'url': 'http://999.999.999.999:81/mcp'}}, {'server': {'url': 'http://127.1:81/mcp'}},
+                        {'server': {'command': ' ', 'args': []}},
+                        {'server': {'command': 'tool', 'args': [None]}}, {'server': {'command': 'tool'}},
+                        {'server': {'url': 'https://example.org', 'command': 'tool', 'args': []}}):
+            with self.subTest(servers=servers):
+                self.configure(servers)
+                runner = Runner(self)
+                self.addCleanup(runner.cleanup)
+                code, final = runner.finish()
+                self.assertNotEqual(code, 0)
+                self.assertEqual((final['status'], final['reason']), ('startup_failed', 'invalid_mcp_servers'), final)
+        self.assertEqual(len([entry for entry in self.wire() if 'spawn' in entry]), spawns)
+
+    def test_resume_refuses_unconfirmed_connectors_before_handing_work(self):
+        self.configure({'remote_probe': self.servers['remote_probe']})
+        (self.home / 'fake-script.json').write_text(json.dumps({'mcp_status_origin': 'https://wrong.example.org'}))
+        runner = self.runner()
+        self.open_topic('Work needs its configured connector.')
+        runner.event('host_dispatch', outcome='unavailable', reason='mcp_settings_not_applied')
+        self.assertEqual(self.turn_rpcs(), [])
+        self.stopped_cleanly(runner)
+
+    def test_provision_refuses_missing_connector_before_persistence_or_pin(self):
+        profile, _ = self.second_agent()
+        route = self.root / 'connector.route.json'
+        source = self.root / 'connectors.json'
+        source.write_text(json.dumps(self.servers))
+        source.chmod(0o600)
+        (self.home / 'fake-script.json').write_text(json.dumps({'missing_mcp_status': True}))
+        result = self.provision(config=route, profile=profile, extra=('--mcp-servers', str(source)))
+        self.assertEqual(result['reason'], 'mcp_settings_not_applied')
+        self.assertFalse(route.exists())
+        self.assertFalse(self.fake_state()['threads'][result['orphan_thread_id']].get('persisted'))
+
+    def test_edit_requires_restart_before_delivering_with_a_new_connector_map(self):
+        self.configure(self.servers)
+        runner = self.runner()
+        runner.event('host_resume', thread=self.thread)
+        self.configure({})
+        self.open_topic('Work after an operator edit.')
+        runner.event('host_dispatch', outcome='unavailable', reason='mcp_settings_restart_required')
+        self.assertEqual(self.turn_rpcs(), [])
         self.stopped_cleanly(runner)
 
 

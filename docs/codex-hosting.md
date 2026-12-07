@@ -195,7 +195,7 @@ pin, and the returned `HostedConfig.destination` is the pin's.
 These two roots validate existing routing metadata; workspace-mode execution
 uses a narrower native permission profile. The broker mediates Core access; raw store access is denied.
 
-Version 2 adds exactly `permission_mode` (`workspace` or `full`),
+Version 2 requires `permission_mode` (`workspace` or `full`),
 `reasoning_effort` (null, low, medium, high, xhigh), and `instructions` (the
 standing role, at most 16 KiB). Version 1 retains its restricted behavior.
 Full mode uses native `danger-full-access`, network and command access, and
@@ -204,6 +204,53 @@ resume; model and effort are checked in Codex's response when specified.
 The old two writable roots remain validated routing metadata; they do not
 restrict full mode. Provisioning exposes `--permission-mode`,
 `--reasoning-effort` and `--instructions`.
+
+Version 2 also accepts an optional `mcp_servers` object. Its keys are server
+names made of letters, digits, underscores or hyphens. Each value has exactly
+one of these shapes:
+
+```json
+{
+  "remote_example": {"url": "https://mcp.example.org/mcp"},
+  "local_example": {"command": "/abs/trusted/mcp-server", "args": ["--stdio"]}
+}
+```
+
+Remote URLs must be absolute HTTP or HTTPS URLs without credentials or a
+fragment. Use ASCII hostnames (Punycode for internationalized names), standard
+dotted-decimal IPv4, or bracketed IPv6. Keep secrets out of this file. Local
+server arguments must be strings. Use an absolute command path or a command on
+the hosted child's PATH. Only the Mac operator should edit these files or
+choose these commands. Keep executables and scripts used by local connectors
+outside agent-writable workspaces. Codex's MCP client starts local processes
+and contacts remote services separately from an agent's shell. Full-mode
+agents retain their existing operating-system permissions.
+Names for private connectors should be unique in the home. Adding an entry to
+the home's shared Codex config makes that server available to its other
+threads. An omitted or empty object leaves the Codex defaults in place.
+
+Pass a private JSON file containing just this object to
+`host-provision --mcp-servers /abs/agent-mcp.json`. For an existing route,
+stop the runner, edit only that agent's private version 2 route file (add the
+required version 2 fields when upgrading from version 1), then restart. Keep
+the same home and thread ID. A connector edit discovered while the runner
+is still using the old map refuses that route until restart. Malformed maps
+refuse startup or provisioning with `invalid_mcp_servers`.
+
+For a server that requires OAuth, complete the documented Codex MCP login on
+the Mac before provisioning or restarting the route. For a route-only server,
+supply the same endpoint to the login command as a temporary Codex config
+override. For example:
+
+```sh
+CODEX_HOME=/abs/hosted-home /abs/installed/codex \
+  -c 'mcp_servers.remote_example.url="https://mcp.example.org/mcp"' \
+  mcp login remote_example
+```
+
+This keeps the server definition out of the shared home config. Codex stores
+the login in the selected home or its configured credential store. The hosted
+runner does not conduct an interactive sign-in in an agent turn.
 
 ## Route map entry
 
@@ -314,6 +361,16 @@ turn/start reselects the same named profile instead of legacy sandboxPolicy.
 Version 2 full mode replaces the sandbox configuration with
 `danger-full-access` and `agents.enabled=true`; its role is appended to the
 bound CLI instructions. `model_reasoning_effort` is set when selected.
+
+For a route with configured servers, provisioning, reattach and recovery send
+`config.mcp_servers` on start and resume. Codex 0.167's start and resume
+replies do not echo this map. Before accepting the thread, the host uses the
+thread ID with `mcpServerStatus/list` to verify that each configured server
+is connected with the expected transport and, for HTTP, origin. Codex does not
+return the full URL or a local command line in that status. A connector
+whose status cannot be confirmed leaves the thread unavailable with
+`mcp_settings_not_applied`. After repairing a failed connection or completing
+its login, restart the runner to recreate the failed Codex MCP connection.
 
 ### Dispatch
 

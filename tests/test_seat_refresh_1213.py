@@ -241,6 +241,37 @@ class RefreshHost(HostCase):
         self.assertEqual(len(starts), 1)
         self.assertIn(str(self.root / 'docs' / 'seats' / (AGENT + '.md')), starts[0]['developerInstructions'])
 
+    def test_connector_refusal_keeps_the_prepared_replacement_for_retry(self):
+        servers = {'fixture': {'command': '/usr/bin/python3', 'args': ['fixture.py']}}
+        route = json.loads(self.config.read_text())
+        route.update(v=2, permission_mode='workspace', reasoning_effort=None, instructions='', mcp_servers=servers)
+        self.config.write_text(json.dumps(route))
+        script_file = self.home / 'fake-script.json'
+        script = json.loads(script_file.read_text())
+        script_file.write_text(json.dumps(dict(script, missing_replacement_mcp_status=True)))
+        self.open_topic('Wait for the replacement connector.')
+        self.request_refresh()
+        first = self.runner()
+        first.event('host_recovery_waits', reason='mcp_settings_not_applied')
+        destination = {'kind': route['kind'], 'protocol_version': 1,
+                       'codex_home': route['codex_home'], 'thread_id': self.thread}
+        pin = self.store.resolve_hosted_route(AGENT, destination)
+        self.assertEqual(pin['destination']['thread_id'], self.thread)
+        threads = self.fake_state()['threads']
+        new_thread, = set(threads) - {self.thread}
+        self.assertTrue(threads[new_thread]['persisted'])
+        self.stopped_cleanly(first)
+        script_file.write_text(json.dumps(script))
+        second = self.runner()
+        self.post('Work after repairing the replacement connector.')
+        second.event('host_thread_replaced', new_thread=new_thread)
+        second.event('host_turn_end', status='completed', thread=new_thread)
+        self.assertFalse(self.pending())
+        self.stopped_cleanly(second)
+        starts = [row['in']['params'] for row in self.wire() if row.get('in', {}).get('method') == 'thread/start']
+        self.assertEqual(len(starts), 2)
+        self.assertEqual(starts[-1]['config']['mcp_servers'], servers)
+
     def test_zero_pending_intent_waits_for_real_delivery_then_intercepts_it(self):
         self.act('workspace.create', {'id': 'w1', 'title': 'Idle refresh', 'team': [AGENT]}, {})
         self.request_refresh()
