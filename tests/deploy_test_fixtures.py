@@ -136,6 +136,8 @@ class FakeHost:
             # What the admin verb was handed, read while the file is there.
             self.written.append(json.loads(Path(argv[argv.index("--record") + 1]).read_text()))
             out, code = ('{"ok":true}\n', 0) if self.recorded == 0 else ('{"ok":false,"error":{"code":"RELEASE_EXISTS"}}\n', 2)
+        elif "-c" in argv and 'online_backup_unavailable' in argv[-1]:
+            out = json.dumps({'skip': 'online_backup_unavailable'})
         elif "-c" in argv:
             code = self.backup
         elif "migrate" in argv:

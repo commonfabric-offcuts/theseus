@@ -66,7 +66,7 @@ class DeployHost938Case(HostCase):
         # Export this checkout's actual runtime, including the policy under
         # construction, rather than embedding product bodies in the test.
         files = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '-z', 'aim_next', 'bin', 'web']).split(b'\0')
-        for name in [os.fsdecode(value) for value in files if value] + ['tools/runner_runtime.py']:
+        for name in [os.fsdecode(value) for value in files if value] + ['tools/runner_runtime.py', 'tools/steps_for.py']:
             target = self.repo / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(str(ROOT / name), str(target))
@@ -88,7 +88,9 @@ class DeployHost938Case(HostCase):
         self.started = []
         self.addCleanup(self.cleanup_processes)
         self.server = self.launch(deploy.server_argv(self.deploy_config), 'server', 1)
-        self.assertEqual(json.loads(deploy.wait_line(self.instance / 'run-server-01/stdout.log', self.server))['status'], 'ready')
+        ready = deploy.wait_line(self.instance / 'run-server-01/stdout.log', self.server)
+        self.assertIsNotNone(ready, (self.instance / 'run-server-01/stderr.log').read_text())
+        self.assertEqual(json.loads(ready)['status'], 'ready')
         self.source = runner_runtime.prepare(self.deploy_config, self.base)
         self.host = self.launch(deploy.supervisor_argv(self.deploy_config, self.source), 'runner', 1, self.source)
         self.events = Events(self, self.host, self.instance / 'run-runner-01')
@@ -192,6 +194,11 @@ class DeployHost938Case(HostCase):
         self.perform(target)
         self.assertEqual(self.git('rev-parse', 'HEAD'), target)
         self.assertEqual(self.read_record('00-plan')['runner_policy']['kind'], 'keep')
+        backup = self.read_record('04-backup')
+        self.assertEqual(backup['mode'], 'online')
+        self.assertIsNone(backup['fallback_reason'])
+        self.assertGreaterEqual(backup['snapshot_to_stop_seconds'], 0.)
+        self.assertGreaterEqual(self.read_record('07-server')['unreachable_seconds'], 0.)
         self.assertEqual(set(self.read_record('03-stopped')), {'server', 'runner_final'})
         self.assertTrue(self.read_record('06-migrate')['skipped'])
         self.assertTrue(self.read_record('09-runner')['kept'])
@@ -251,7 +258,16 @@ class DeployHost938Case(HostCase):
 
     def test_runtime_change_really_stops_and_restarts_host_and_migrates(self):
         target = self.candidate('aim_next/effects_runner.py', '\n# scratch runtime revision\n')
-        self.perform(target)
+        server_exits = []
+
+        def observe(real, argv, kwargs):
+            if '-c' in argv and 'recovery.backup' in argv[-1]:
+                server_exits.append(self.server.poll())
+            return real(argv, **kwargs)
+
+        self.perform(target, observe)
+        self.assertEqual(server_exits, [None], 'same schema backs up before any stop')
+        self.assertEqual(self.read_record('04-backup')['mode'], 'online')
         self.assertEqual(self.read_record('00-plan')['runner_policy']['kind'], 'restart')
         self.assertIn('runner', self.read_record('03-stopped'))
         self.assertEqual(self.read_record('06-migrate')['exit'], 0)
@@ -273,7 +289,10 @@ class DeployHost938Case(HostCase):
         (self.repo / 'tools/runner_runtime.py').unlink()
         target = self.commit('scratch legacy candidate without policy')
         self.git('reset', '--hard', self.base)
-        with self.assertRaisesRegex(deploy.Refused, 'runner source is incomplete'):
+        # The guarded policy deletion needs separate admission. Exercise the
+        # runner-source check after that gate has passed.
+        with mock.patch.object(deploy, 'admit', return_value={}), \
+                self.assertRaisesRegex(deploy.Refused, 'runner source is incomplete'):
             self.perform(target)
         self.assertIsNone(self.server.poll())
         self.assertIsNone(self.host.poll())
@@ -316,7 +335,69 @@ class DeployHost938Case(HostCase):
             self.perform(target, failed)
         self.assertEqual(self.git('rev-parse', 'HEAD'), self.base)
         self.assertIsNone(self.host.poll())
+        self.assertIsNone(self.server.poll())
         self.assertFalse((self.evidence / '05-fast-forward.json').exists())
+
+    def test_moved_checkout_after_online_backup_discards_only_this_deploy_bundle(self):
+        target = self.candidate()
+        backups = self.instance/'backups'
+        earlier = backups/'earlier'
+        earlier.mkdir()
+        (earlier/'owned-elsewhere').touch()
+        completed = []
+
+        def move_checkout(real, argv, kwargs):
+            result = real(argv, **kwargs)
+            if '-c' in argv and 'recovery.backup' in argv[-1] and result.returncode == 0:
+                completed.append(Path(json.loads(result.stdout)['bundle_path']))
+                self.assertTrue((completed[-1]/'manifest.json').exists())
+                with (self.repo/'web/index.html').open('a') as handle:
+                    handle.write('<!-- tracked change after the snapshot -->')
+            return result
+
+        with self.assertRaisesRegex(deploy.Refused, 'checkout.*before stop'):
+            self.perform(target, move_checkout)
+        self.assertIsNone(self.server.poll())
+        self.assertIsNone(self.host.poll())
+        self.assertEqual(len(completed), 1)
+        self.assertEqual(list(backups.iterdir()), [earlier])
+        self.assertTrue((earlier/'owned-elsewhere').exists())
+        self.assertEqual(self.read_record('04-backup')['discarded'], True)
+
+    def test_busy_online_backup_retries_after_the_server_stops(self):
+        target = self.candidate()
+        server_exits = []
+
+        def block_copy(real, argv, kwargs):
+            if '-c' in argv and 'recovery.backup' in argv[-1]:
+                server_exits.append(self.server.poll())
+                if server_exits == [None]:
+                    writer = sqlite3.connect(str(self.db), isolation_level=None)
+                    try:
+                        writer.execute('BEGIN EXCLUSIVE')
+                        return real(argv, **kwargs)
+                    finally:
+                        writer.close()
+            return real(argv, **kwargs)
+
+        self.perform(target, block_copy)
+        self.assertEqual(len(server_exits), 2)
+        self.assertIsNone(server_exits[0])
+        self.assertIsNotNone(server_exits[1])
+        backup = self.read_record('04-backup')
+        self.assertEqual((backup['mode'], backup['fallback_reason']), ('stopped', 'DATABASE_BUSY'))
+        self.assertEqual(list((self.instance/'backups').iterdir()), [Path(backup['path'])])
+
+    def test_older_backup_source_skips_online_before_loading_newer_tools(self):
+        recovery = self.repo/'aim_next/recovery.py'
+        recovery.write_text(recovery.read_text().replace('SQLITE_COPY_TIMEOUT_SECONDS, ', ''))
+        (self.repo/'tools/runner_runtime.py').unlink()
+        target = self.instance/'backups'/'pre-deploy-fixture'
+        attempt = deploy.take_backup(self.deploy_config, target, False, candidate=self.base)
+        self.assertEqual(attempt.returncode, 0, attempt.stderr)
+        self.assertEqual(json.loads(attempt.stdout), {'skip': 'online_backup_unavailable'})
+        self.assertFalse(target.exists())
+        self.assertIsNone(self.server.poll())
 
     def test_schema_move_takes_full_stop_and_failed_migration_starts_nothing(self):
         path = self.repo / 'aim_next/store.py'
@@ -331,6 +412,8 @@ class DeployHost938Case(HostCase):
         with self.assertRaisesRegex(deploy.Refused, 'migration failed'):
             self.perform(target)
         self.assertEqual(self.read_record('00-plan')['runner_policy']['kind'], 'restart')
+        self.assertEqual(self.read_record('04-backup')['mode'], 'stopped')
+        self.assertIsNone(self.read_record('04-backup')['fallback_reason'])
         self.assertIn('runner', self.read_record('03-stopped'))
         self.assertIsNotNone(self.host.poll())
         self.assertIsNotNone(self.server.poll())
