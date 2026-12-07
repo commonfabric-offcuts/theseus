@@ -11,6 +11,7 @@ from .queue_wake import _record, _save
 
 HANDOFF = "pipeline_build_handoff.v1:"
 HANDOFF_OFFER = "builder_handoff_offer.v1:"
+AUDIT_FREEZE = "audit_handoff_freeze.v1:"
 
 FREEZE_SCHEMA = [
     "CREATE TABLE pipeline_piece_freezes (seq INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -105,7 +106,10 @@ class PieceFreezes:
         # previous round froze the same commit in the same millisecond.
         handoff = (entry["stage_id"] == "build" and lane is not None
                    and (previous_handoff.get("entry"), previous_handoff.get("lane")) != (entry["seq"], lane))
-        if same_source and old["judged"] == judged and not handoff:
+        audit_source = _record(db, AUDIT_FREEZE + piece["id"])
+        refrozen_build = (entry["stage_id"] == "build" and audit_source is not None
+                          and audit_source["entry"] != entry["seq"])
+        if same_source and old["judged"] == judged and not handoff and not refrozen_build:
             return {"changed": False, "piece_id": piece["id"], "freeze": old, "piece_revision": piece["version"]}, []
         stages = [s for s in self._stages(db, workspace["id"]) if s["scope"] == "piece"]
         if old is not None and not same_source and stages and entry["stage_id"] == stages[-1]["stage_id"]:
@@ -116,6 +120,10 @@ class PieceFreezes:
         db.execute("INSERT INTO pipeline_piece_freezes(piece_id,piece_revision,base_commit,head_commit,files,judged,by_actor,ms) "
                    "VALUES (?,?,?,?,?,?,?,?)", (piece["id"], version, args["base_commit"], args["head_commit"], _json(files),
                     int(judged), actor, now))
+        if entry["stage_id"] == "build":
+            _save(db, AUDIT_FREEZE + piece["id"], {"entry": entry["seq"], "revision": version})
+        if entry["stage_id"] in ("build", "review"):
+            self._hold_audit_freeze(db, workspace["id"], piece["id"], version)
         if handoff:
             _save(db, handoff_key, {"entry": entry["seq"], "at_ms": now, "lane": lane})
             offer_key = HANDOFF_OFFER + lane
