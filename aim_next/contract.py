@@ -84,11 +84,14 @@ def _prefix(raw, size=1024):
 
 
 def _bounded_page(answer, rows, limit, item, key):
-    """Fill a page from limit + 1 rows until the summary byte bound; next_cursor is the last kept key."""
+    """Fill a page from limit + 1 rows, measuring the key or supplied cursor shape against the byte bound."""
     items = []
 
     def response():
-        return dict(answer, items=list(items), next_cursor=items[-1][key] if items and len(rows) > len(items) else None)
+        cursor = None
+        if items and len(rows) > len(items):
+            cursor = key(items[-1]) if callable(key) else items[-1][key]
+        return dict(answer, items=list(items), next_cursor=cursor)
 
     # The bound measures the words, never the markers an agent view puts on them (message_edit.plain).
     from .message_edit import plain
