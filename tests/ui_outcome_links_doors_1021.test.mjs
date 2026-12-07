@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import { WorkspaceLinks } from '../web/workspace-links.mjs';
+import { dismissMenuIn } from '../web/message-menu.mjs';
 
 // Actual registered owners on a small DOM; no native input/layout claim.
 function events(node) {
@@ -127,4 +128,15 @@ test('a tagged saved Link explains its current names in the menu of a closed out
   assert.ok(choice);
   assert.equal(choice.disabled, true);
   assert.equal(choice.querySelector('small').textContent, 'Reading notes, For next week');
+});
+
+
+test('Escape can close the rail-owned menu after its anchor was repainted', t => {
+  const f = fixture(); t.after(f.cleanup);
+  f.rail.host.id = 'things';
+  f.links.menu(f.anchor);
+  f.paint([{ ...f.record, title: 'Repainted link', revision: 2 }]);
+  assert.equal(f.anchor.isConnected, false);
+  assert.equal(dismissMenuIn(f.rail.host), true);
+  assert.equal(f.links.openMenu.root.isConnected, false);
 });

@@ -36,7 +36,7 @@ import tempfile
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from aim_next import check_reading, outcome_rules
+from aim_next import check_reading, outcome_rules, speed_checks
 from tools import release_check
 
 PYTHON = "/usr/bin/python3"
@@ -63,21 +63,40 @@ def tools_of(summary):
     return tools
 
 
-def run_from_summary(summary, checks, outcome, note=""):
+def run_from_summary(summary, checks, outcome, note="", *, record_times=None):
     """The run a summary describes; with the summary's `base` (7.1 --base: the live release's commit, its tools and the
-    steps rerun beside the candidate), that rerun under `base`, read from its steps alone (D32)."""
+    steps rerun beside the candidate), that rerun under `base`, read from its steps alone (D32).
+    A fresh deploy measurement supplies the record times for both runs. The duration reading uses the local summary."""
     steps = check_reading.steps_of(summary)
     started, finished = _ms(summary["started_at"]), _ms(summary["finished_at"])
-    run = {"outcome": outcome, "commit": summary["commit"], "started_at": summary["started_at"], "finished_at": summary["finished_at"],
+    started_at, finished_at = record_times or (summary["started_at"], summary["finished_at"])
+    run = {"outcome": outcome, "commit": summary["commit"], "started_at": started_at, "finished_at": finished_at,
            "tools": tools_of(summary), "steps": steps, "note": note,
            "readings": check_reading.readings(checks, steps, started, finished)}
     base = summary.get("base")
     if isinstance(base, dict):
         rerun = check_reading.steps_of(base)
-        run["base"] = {"commit": base["commit"], "started_at": summary["started_at"], "finished_at": summary["finished_at"],
+        run["base"] = {"commit": base["commit"], "started_at": started_at, "finished_at": finished_at,
                        "tools": base.get("tools") or run["tools"], "steps": rerun, "note": "rerun of the live release",
                        "readings": check_reading.readings(checks, rerun)}
+        live_readings = {row["check_id"]: row["detail"] for row in run["base"]["readings"]}
+        for reading in run["readings"]:
+            include_live_speed_samples(reading, live_readings.get(reading["check_id"], {}))
     return run
+
+
+def include_live_speed_samples(reading, live):
+    """Keep both sides visible in the candidate row after it ships."""
+    detail = reading["detail"]
+    if not detail.get("speed_gate") or not live.get("runs"):
+        return
+    detail["live_runs"] = live["runs"]
+    reading["words"] += " · Live first " + ", ".join(map(str, live["runs"]))
+    if live.get("replay_runs"):
+        detail["live_replay_runs"] = live["replay_runs"]
+        reading["words"] += " · Live replay " + ", ".join(map(str, live["replay_runs"]))
+    if detail["speed_gate"] == speed_checks.MATCHING_TREES:
+        reading["words"] += " · measured runtime matches Live"
 
 
 RENAME = "Rename this topic to say what is wrong in your own words, if that is clearer."

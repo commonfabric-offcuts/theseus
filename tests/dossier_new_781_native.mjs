@@ -19,6 +19,16 @@ export function assertLanding781(state, id) {
 // the product removes its node; no sleep substitutes for animation.finished.
 const instrumentation781 = `(()=>{
   window.reads781=[];window.checks781=[];window.inputs781=[];
+  // These cases exercise explicit presses with unseen cards. The 526
+  // suite independently exercises the unmodified on-screen observer.
+  const Observer=window.IntersectionObserver;
+  window.IntersectionObserver=class extends Observer{
+    constructor(callback,options){
+      const reading=options?.rootMargin==='-50% 0px -50% 0px' ||
+        Array.isArray(options?.threshold) && options.threshold.join() === '0,0.5';
+      super(reading ? ()=>{} : callback,options);
+    }
+  };
   document.addEventListener('pointerdown',e=>{if(e.target.closest?.('.stack-new-action'))window.inputs781.push(e.pointerType)},true);
   const fetch781=window.fetch;window.fetch=async function(input,init){
     let b;try{b=JSON.parse(init?.body)}catch{};
@@ -57,7 +67,7 @@ export async function dossierNew781Checks({ check, until, view, control, shot, f
         top:b?.top,left:b?.left,right:b?.right,width:b?.width,height:b?.height,viewportWidth:innerWidth,viewportHeight:innerHeight,
         reads:window.reads781,inputs:window.inputs781,checks:window.checks781}})()`);
       if (shape === 'stale') {
-        await until(async () => (await snapshot()).mark === 'New', 'fixture starts with rendered head New');
+        await until(async () => (await snapshot()).mark === ' · 1 for you', 'fixture starts with one message in the header count');
         // Deliberately stale view fixture: update the actual retained message
         // predicate without repainting its tab. Product code and native input
         // still own the action and animation.
@@ -82,7 +92,7 @@ export async function dossierNew781Checks({ check, until, view, control, shot, f
       for (let n = 0; n < expected.length; n++) {
         await centre(p, mark); await press(p, input, mark);
         await until(async () => (await snapshot()).active === expected[n] && (await snapshot()).mark ===
-          (n === expected.length - 1 ? null : shape === 'mixed' ? 'New' : ` · ${expected.length - n - 1} new`), 'one explicit act selects and consumes the exact newest New');
+          (n === expected.length - 1 ? null : ` · ${expected.length - n - 1} for you`), 'one explicit act selects and consumes the exact newest message');
         const result = await snapshot(); assertLanding781(result, expected[n]);
         assert.deepEqual(result.order, before.order, 'source order is unchanged'); assert.deepEqual(result.writing, before.writing, 'writing is unchanged');
         assert.equal(result.words, said.find(([name]) => ids[name] === expected[n])[1].body, 'whole exact text is shown in feed');

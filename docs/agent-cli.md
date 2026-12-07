@@ -213,7 +213,8 @@ above; `binding`, `view` and `command` are unchanged.
 | `watch` | Prints one line per new delivery or change until SIGINT or SIGTERM (exit 0, even while blocked writing to a reader that is not draining); ends with a refusal when the authority changes, reported with its exit code even if a stop came too. |
 | `watch --once` | Prints the oldest delivery waiting for the actor and exits 0; with none, waits on the same watch (no timer) for the next pending delivery, prints it, and exits 0. Acknowledgments and other changes pass unprinted; a stop exits 0 with nothing printed ([agent-guide.md](agent-guide.md#waiting-safely-with-watch---once)). |
 | `retry OPERATION` | Re-sends a saved request unchanged. |
-| `health` | Prints what needs attention, with why, then one line each for the agent runner, every agent and its waiting work, the Mac and the latest release, in the Health page's words, from the `health` view ([health.md](health.md)). With `--json` it prints the view itself. |
+| `health` | Prints what needs attention, with why, and lines for the agent runner, each agent, the Mac and the latest release. The Speed line summarizes your own last 20 opens in the Health page's words. With `--json` it prints the `health` view. [Health](health.md) |
+| `opens [--reader ACTOR]` | Lists up to 20 recent opens for you or the reader who delegated access. Each row gives the opening time, browser, kind, message count, first card after reads, ready after the first card, four waits, and recorded and dropped reads. With `--json` it prints the timing rows with milliseconds and nulls for unavailable values. [Topic opening observations](health.md#topic-opening-observations) |
 | `releases [--limit N]` | Lists the instance's release records, newest first: number, commit, time, the pipeline items it shipped and its counts ([releases.md](releases.md)). `--limit` shows only the newest N. |
 | `attachment ATTACHMENT (--message MESSAGE \| --page PAGE) --out FILE` | Saves one attachment through its readable message or current Notebook page to a new file (see [Attachments](#attachments)). |
 | `notes SCOPE [--topic]` | Lists the pages in an outcome's Notebook, or with `--topic` a topic's own: id, title, revision and author, `[changed since you read revision N]` on a page revised since the actor read it, and `[draft: its writer keeps its words from agents]` on a draft page (see [Notebook pages](#notebook-pages)). |
@@ -386,8 +387,14 @@ draft, so save it again with `intent` and prepare it again. An agent's
 submission frozen without one by an earlier release is refused, unrecorded,
 when it is sent. A person's writing that says neither is frozen and sent as a
 tell, so a page left open from an earlier release, and a preparation it froze,
-still go. The reply composer defaults to Tell. Select Ask when you need the
-recipient’s answer.
+still go. For public replies to named agents in the same topic, the browser
+can freeze `intent: "reply_default"`. Core records a clear acknowledgement
+as a Tell with the reply and its addressed delivery. Inline emphasis on the
+authored words preserves their intent. Block quotes are left out of that
+decision. Clear requests and explicit Asks keep their waits. If the default
+reply's intent is unclear, Core records an Ask that a named agent can close for themselves with
+`message.thumb` or `delivery.ack`. Choosing Ask explicitly keeps a reply
+owed. The message read still carries `ask` or `tell`.
 
 ## Attachments
 
@@ -577,11 +584,12 @@ are absolute local times.
   piece's in the order its card names them, then the items not in a piece, in
   their placed order.
 - `item OUTCOME N` shows one item with its stages and events.
-- `item-edit OUTCOME N [--title T] [--size small|medium|large|none] [--group G] [--words FILE|-]`
+- `item-edit OUTCOME N [--title T] [--size small|medium|large|none] [--group G] [--needs N,M] [--words FILE|-]`
   lets any outcome member edit the supplied fields directly, then shows the
   item as read back. Supply at least one option. `--words` reads UTF-8 from
   a regular file or standard input (`-`); an empty file clears the words,
   `--group ''` clears the Candidate group and `--size none` clears the size.
+  `--needs N,M` sets item prerequisites. `--needs ''` clears them.
   Words keep their whitespace; Core keeps its existing text validation
   (at most 16,384 UTF-8 bytes for words), membership and shipped-item rules.
   The verb reads the current item revision before
@@ -596,7 +604,7 @@ are absolute local times.
 - `stages OUTCOME [--set FILE]` lists the stages, or replaces them from JSON
   and lists them as read back (`READ_BACK_UNCONFIRMED`, exit 1, when that
   read fails after the stages were recorded).
-- `add OUTCOME --title T [--size S] [--section S] [--group G] [--from MSG,...] [--note N] [--raised-by A] TEXT`
+- `add OUTCOME --title T [--size S] [--section S] [--group G] [--needs N,M] [--from MSG,...] [--note N] [--raised-by A] TEXT`
   adds an item; `add-source OUTCOME N --from MSG,...|--page ID|--note N` adds
   where it came from.
 - `move OUTCOME N --above M | --below M | --to SECTION [--note TEXT] | --undo EVENT [--underway] [--because MSG]`.
@@ -617,6 +625,12 @@ are absolute local times.
   work on items in a topic; `enter-stage PIECE STAGE [--round R] [--left approved|sent-back|passed|held] [--note N] [--ask MSG]`,
   `stage-note PIECE TEXT`, `combine OUTCOME --pieces P,... --topic T [--release N] [--commit SHA] [--ask MSG]`
   and `finish PIECE` move it along.
+  For the first item in Next with its prerequisites finished, use
+  `piece OUTCOME N --topic T --stage build --take-next --clock FILE`.
+  A builder can bind its own free lane. The owner or coordinator can bind
+  another lane. A verified ship can wake a free hosted lane to take the next
+  item. The same command moves it to Now and binds the lane. `item` shows any
+  prerequisites that kept earlier items in Next.
 - `post --subject item:92,item:93` names the items a message is about; an ask
   about an item puts it in the asked person's "Waiting on you".
 - `post --asks A --blocks piece:P` (or `release:N`) names the piece or release

@@ -140,11 +140,15 @@ selects1. The rail menu uses the same choice writer.
   in place. At either end, scrolling carries on with the page. Where a finger
   scrolls, the excerpt is never taller
   than 60% of the window, so a drag outside the lit message still scrolls the
-  page; a message the reader folded shows none of it, only its row. In a topic or Conversation feed, its ⋯ also offers **Show full
+  page; a message the reader folded shows none of it, only its row. In an open
+  dossier, the visible first card and newest reply use their full text and
+  height by default. A one-message dossier has one such card. A new reply
+  takes the latest place without moving the reader's place on the page.
+  In a topic or Conversation feed, a capped card's ⋯ also offers **Show full
   message**: the one card grows to the whole message, without opening the
   Reader, and the words the reader had scrolled to inside the card stay where
   they were on the screen (the page takes up the card's own scroll). This choice lasts through incoming updates on this page; leaving
-  or reloading the page restores ordinary clipping. It is never saved or
+  or reloading the page restores the dossier's defaults. It is never saved or
   shared with another browser or device. Choosing it is the person's act, so
   a cut-off message is read whole on the server's foreground lane, as ⌘C reads
   it: a slow read ahead on the background lane never refuses it.
@@ -183,7 +187,9 @@ selects1. The rail menu uses the same choice writer.
   topic's state stays words, not a column one letter wide. They are among the header's buttons, so ←
   and → move along them with Topic settings and New message (below), and Tab
   reaches them in that order. (item 465)
-  The label reads "Team", in that case. Pressing "+ Add" shows the possible
+  The "Team" label opens the outcome's Team page. Once the existing member read
+  confirms a member, their name opens and focuses that card. A topic-only
+  participant keeps their color control. Pressing "+ Add" shows the possible
   agent pills and the field, and the button reads "Done" while they show.
   Done, Escape in the field, or a click or tap outside the button and those
   controls closes them, keeping the filter and submitting no name. An outside
@@ -452,8 +458,10 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   hears what happened.
 - **Open dossiers.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up
   or down, as in the feed. ⌘→ archives and ⌘⌫ moves to Trash, acting on the
-  focused row or its selected set. ⌘Z undoes the last action, including
-  Archive, Trash or a move. After clicking or tapping a row in the right
+  focused row or its selected set. Hold ⇧ and move over rows to select from
+  the last row you clicked. The range starts at the first row you point at
+  if you have yet to click a row. ⌘Z undoes the last action, including Archive,
+  Trash or a move. After clicking or tapping a row in the right
   rail’s Open dossiers section, press ⇧↓ on its feed title to select that
   row and the next.
 - **Put a dossier aside.** On a laptop, swipe right with two fingers on

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { WORDS783 } from './cover_783_oracle.mjs';
 // Actual release99 preserves LF only in stands. Other fields keep their one-line contract.
-export const inputLF783 = answer => ({ stands: WORDS783.stands,
+export const inputLF783 = answer => ({ nature: 'Question', stands: WORDS783.stands,
   waiting: [{ text: WORDS783.wait.replace('a real', 'a\nreal'), default: WORDS783.default.replace('exact default', 'exact\ndefault') }],
   payload: { text: WORDS783.payload.replace('#words, not', '#words,\nnot'), message_id:answer, kind:'answer' } });
 export const UPDATED783 = Object.freeze({ ...WORDS783, stands: WORDS783.stands.replace('none','Friday') });

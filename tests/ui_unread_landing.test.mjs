@@ -12,6 +12,10 @@ import { seenRanges } from '../web/card-reading.mjs';
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const source = app.slice(app.indexOf('async function loadToUnread()'), app.indexOf('// Where the oldest unread message is, read again'));
 const reading = app.slice(app.indexOf('function readingAllowed()'), app.indexOf('// A card counts as on screen'));
+const arrivalStart = app.indexOf('    const landOnUnread = ');
+const arrivalEnd = app.indexOf('    if (atUnread) run(() => firstReading.then(landOnUnread));', arrivalStart);
+assert.ok(arrivalStart >= 0 && arrivalEnd > arrivalStart);
+const arrival = app.slice(arrivalStart, arrivalEnd);
 function fixture({ renewed = false } = {}) {
   let revision = 1, current = true, visible = true, serial = 0, transient = false;
   const doc = { visibilityState: 'visible', hasFocus: () => true, addEventListener() {} }, main = { inert: false };
@@ -34,9 +38,11 @@ function fixture({ renewed = false } = {}) {
     readThrough: { seen: (topic, from, through) => { readReports.push([from, through]); return Promise.resolve(null); } },
     halfShown: new Set([1, 2]), atMiddle: new Set(), seenEntries: new Map([[1, entry], [2, later]]), readingStopped: false,
     messageEntries: new Map([['old', entry], ['later', later]]), newAbove: new Set(), seenRanges, bootstrap: { actor: 'fixture-person' },
-    revealSelection() {}, marks, registry: { generation: 0, get disposed() { return !current; } }, document: doc,
+    cardIn: entry => ({ querySelector: () => entry }), drawnRevision: () => 1, revisionOf: () => 1,
+    revealSelection() {}, marks, registry: { generation: 0, get disposed() { return !current; } }, document: doc, still: () => current,
     onScreen: node => visible && (node === card || node === (transient ? later : entry)) };
-  const actions = new Function(...Object.keys(bindings), reading + source + '\nreturn { landOnUnread, loadToUnread, noteRead };')(...Object.values(bindings));
+  const actions = new Function(...Object.keys(bindings), reading + source + arrival +
+    '\nreturn { landOnUnread, loadToUnread, noteRead };')(...Object.values(bindings));
   return { ...actions, marks, sent, focus, reveals, readReports, doc, main, revision: () => revision, leave: () => { current = false; }, hide: () => { doc.visibilityState = 'hidden'; }, show: () => { doc.visibilityState = 'visible'; marks.resume(); }, offscreen: () => { visible = false; } };
 }
 

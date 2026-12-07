@@ -5,13 +5,17 @@ word rules, writing the target (D8), defining and reporting checks, the owner's
 acceptance of a worse result (D31), problems found before a check (D39), and the
 target line a topic opens with (D10)."""
 
+import io
 import json
+from pathlib import Path
 import sqlite3
 import unittest
 
-from aim_next import outcome_rules
+from aim_next import cli, outcome_rules, speed_checks
 from aim_next.contract import Refusal
 from aim_next.outcome_rules import check_status, reach_offered, streak, target_failing, target_word
+from aim_next.profile import write_profile
+from tools import checks as deploy_checks
 import reader_fixture
 
 
@@ -392,6 +396,67 @@ class WorseAndAcceptedCase(TargetCase):
         self.assertTrue(outcome_rules.slower_in_every_run([17], [21.25 + 0.01], 0.25, "lower"))
         self.assertFalse(outcome_rules.slower_in_every_run([17], [21.25], 0.25, "lower"), "equal to the bound is not worse")
         self.assertFalse(outcome_rules.slower_in_every_run([17], [20], 0.25, "lower"))
+
+
+class ReleaseSpeedChecksCase(TargetCase):
+    def setUp(self):
+        super().setUp()
+        self.definitions = speed_checks.definitions()
+        for check in self.definitions:
+            self.committed(self.define(check))
+        self.check = self.definitions[0]
+        self.release(19, SHA_19, "2026-11-01T05:00:00-08:00")
+        baseline = self.measured([93, 95, 97], [93, 95, 97], "2026-11-01T05:00:00-08:00", commit=SHA_19)
+        baseline.pop("base")
+        self.store.record_checks(baseline, "agent-b")
+
+    def measured(self, now, was, at, commit=SHA_NEW):
+        def step(values):
+            return {"name": speed_checks.STEP, "passed": True, "series": {self.check["source"]: values}}
+        tools = {"speed-chrome": "test", "release-speed": "paired harness"}
+        return deploy_checks.run_from_summary(
+            {"commit": commit, "started_at": at, "finished_at": at, "tools": tools, "steps": [step(now)],
+             "base": {"commit": SHA_19, "tools": tools, "steps": [step(was)]}}, self.definitions, "w1")
+
+    def live_checks(self, commit=SHA_NEW):
+        return self.store.view("agent-b", "outcome_live", {"workspace_id": "w1", "commit": commit})
+
+    def test_same_candidate_waits_on_owner_and_its_readings_keep_their_matched_base(self):
+        slower = self.measured([211, 219, 217], [93, 95, 97], "2026-11-02T05:00:00-08:00")
+        [regression] = deploy_checks.worse(slower, self.live_checks())
+        self.assertEqual((regression["check_id"], regression["now"], regression["base"]), ("speed-cold-card", 217, 95))
+        slower["readings"][0]["fix_topic_id"] = "t1"
+        stopped = self.store.record_checks(slower, "agent-b")["run_id"]
+        self.assertEqual(self.checks_view()["loop"]["candidate"]["state"], "stopped")
+        self.assertEqual(self.live_checks()["speed_holds"], [
+            {"check_id": "speed-cold-card", "name": self.check["name"], "run_id": stopped}])
+
+        # A second result at the same commit cannot erase the hold or change
+        # the earlier candidate's comparison. An acceptance names that run.
+        retry = self.measured([211, 219, 217], [220, 222, 224], "2026-11-02T06:00:00-08:00")
+        self.store.record_checks(retry, "agent-b")
+        self.assertEqual(self.live_checks()["speed_holds"][0]["run_id"], stopped)
+        self.assertEqual(self.live_checks("4" * 40)["speed_holds"], [])
+        target = {"workspace_id": "w1", "check_id": "speed-cold-card"}
+        args = {"run_id": stopped, "why": "Accept this exact candidate's slower opening"}
+        expected = {"checks_revision": self.revision()}
+        self.rejected(self.command("check.accept_worse", args, target, expected, actor="agent-b"), "FORBIDDEN")
+        self.committed(self.command("check.accept_worse", args, target, expected, actor="owner"))
+        self.assertEqual(self.live_checks()["speed_holds"], [])
+        self.assertEqual(deploy_checks.worse(slower, self.live_checks()), [])
+        self.assertTrue(deploy_checks.worse(dict(slower, commit="4" * 40), self.live_checks("4" * 40)))
+
+        self.release(20, SHA_NEW, "2026-11-02T06:05:00-08:00")
+        groups = self.checks_view("agent-b")["groups"]
+        chart = next(check for group in groups for check in group["checks"] if check["check_id"] == "speed-cold-card")
+        self.assertEqual((chart["readings"][0]["release"], chart["readings"][0]["value"]), (20, 217))
+        self.assertTrue(chart["chart"])
+        profile = Path(self.temp.name) / "speed-reader.json"
+        write_profile(profile, str(self.path), "test-instance", "agent-b", binding=self.binding)
+        out, err = io.StringIO(), io.StringIO()
+        self.assertEqual(cli.main(["--profile", str(profile), "checks", "w1", "--readings"], stdout=out, stderr=err), 0,
+                         err.getvalue())
+        self.assertIn("Release 20  measured  217 ms", out.getvalue())
 
 
 class ProblemsCase(TargetCase):

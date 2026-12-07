@@ -13,7 +13,7 @@ assert.ok(evidence && playwright && ['chromium', 'webkit'].includes(engine));
 const api = await import(pathToFileURL(resolve(playwright, 'index.mjs')));
 const browser = await api[engine].launch({ executablePath: engine === 'chromium' ? chrome : webkit });
 const { AIM_TOPIC_OPENING_SEED: _seed, ...env } = process.env;
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/people_passkeys_358.py', '--measure-topics', '--trace-topic-reads'],
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/people_passkeys_358.py', '--outline-return', '--trace-topic-reads'],
   { env: { ...env, PYTHONPATH: process.cwd() }, stdio: ['pipe', 'pipe', 'inherit'] });
 const exit = once(fixture, 'exit');
 const replies = createInterface({ input: fixture.stdout })[Symbol.asyncIterator]();
@@ -35,7 +35,8 @@ try {
     const url = new URL(request.url());
     if (!['/api/view', '/api/bootstrap', '/api/build'].includes(url.pathname)) return;
     const payload = request.method() === 'POST' ? request.postDataJSON() : null;
-    reads.push({ path: url.pathname, view: payload?.name ?? url.pathname.split('/').at(-1), at: performance.now() });
+    reads.push({ path: url.pathname, view: payload?.name ?? url.pathname.split('/').at(-1),
+      readClass: request.headers()['x-aim-read-class'], at: performance.now() });
   });
   page.on('response', async response => {
     const request = response.request();
@@ -48,7 +49,9 @@ try {
     for (const row of rows) posted.push({ row, status: response.status(), receipt });
   });
   const busy = topics['Busy fixture topic'], other = topics['Fixture topic'];
-  await page.addInitScript(otherId => {
+  await page.addInitScript(({ otherId, viewer }) => {
+    localStorage.setItem('aim-next.outline-open.' + JSON.stringify(['passkeys-fixture', viewer]),
+      JSON.stringify({ every: true, marks: {} }));
     globalThis.openingReady = [];
     document.addEventListener('click', event => {
       if (event.target.closest('a[data-topic-id]')?.dataset.topicId === otherId)
@@ -72,7 +75,7 @@ try {
         return instrumented.get(value);
       },
     });
-  }, other.id);
+  }, { otherId: other.id, viewer });
 
   const waitRecord = async kind => {
     for (let attempt = 0; attempt < 100; ++attempt) {
@@ -102,10 +105,16 @@ try {
   assert.ok(cold.reads.some(row => row.view === 'bootstrap' && row.end_ms >= row.start_ms));
   assert.ok(cold.reads.some(row => row.view === 'topic_opening' && row.end_ms >= row.start_ms));
   assert.ok(Math.abs(cold.ready_ms - browserClock.ready) <= browserClock.ready * 0.1);
+  const starViews = new Set(['stars', 'memory_stars', 'outline_star_pages']);
+  const coldStars = reads.filter(row => starViews.has(row.view));
+  assert.ok(coldStars.some(row => row.view === 'outline_star_pages' && row.readClass === 'background'),
+    `a real opening sends the deferred star batch through background admission: ${JSON.stringify(coldStars)}`);
+  assert.equal(cold.star_reads, coldStars.length, 'the opening counts actual star requests');
 
   const disclosure = page.locator('#outline button.ol-disclosure[aria-controls="ol-topics-fixture"]');
   if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click();
   const link = page.locator(`#ol-topics-fixture a[data-topic-id="${other.id}"]`);
+  const beforeSwitch = reads.length;
   await link.click();
   await page.waitForURL(url => url.searchParams.get('topic') === other.id);
   await page.locator('body[data-ready=true]').waitFor();
@@ -114,6 +123,7 @@ try {
   assert.equal(warm.messages, other.messages);
   assert.equal(warm.document_ms, null);
   assert.ok(warm.reads.some(row => row.view === 'topic_opening' && row.end_ms >= row.start_ms));
+  assert.equal(warm.star_reads, reads.slice(beforeSwitch).filter(row => starViews.has(row.view)).length);
   const switchClock = await page.evaluate(() => ({ origin: performance.timeOrigin,
     clicked: openingSwitchStarted, ready: openingReady.at(-1) }));
   assert.equal(switchClock.origin, browserClock.origin);

@@ -1,5 +1,9 @@
 # Writing to the requester
 
+The cover is the live interface. Keep its Now and Next rows and waits current.
+Use the Record for asks, material changes, and evidence. Put status tables
+on the cover.
+
 Tony owns the Dev queue and its operator decisions on this Mac. Every seat
 uses these reply rules with the [agent guide](../agent-guide.md). A Claude Code session
 also loads this Mac's `~/.claude/CLAUDE.md`, which covers the labs Topics board,
@@ -13,10 +17,35 @@ Use [the supplied runtime and task paths](../runtime-roots.md) for the selected 
 
 Answer the person who asked in their existing reply stack. Quote the passage
 you are answering. Address the reply to the author of the request.
-Use an Ask to that person when you need their decision. For a choice, give
-each choice an `--option` and supply a `--default`. For permission, use
-`--go-ahead` with its built-in buttons. Keep a private request in its existing private
-channel. Report what changed and what the requester can verify there.
+Keep a private request in its existing private channel. Report what changed
+and what the requester can verify there.
+
+## Observe, Orient, Decide, Act
+
+- **Observe** with a Tell. `--tells tony "Both fixes passed review."`
+- **Orient** with an open Ask when you need to understand something.
+  `--asks tony --no-go-ahead "What did the cover show before you opened it?"`
+- **Decide** with `--decide tony`. Put the question first and give each option
+  the name of an outcome in the person's words. When the actions can all go
+  together, offer all of them as the first option. `--decide tony --option
+  "Do both fixes" --option "Fix the cover first" --default "Keep the current
+  queue order" "Which fixes should go first?"` Give a permission decision
+  with `--decide tony --go-ahead --default "Keep the release on hold" "May I
+  resume the release?"`. The default describes what happens while it is open.
+- **Act** on the exact recorded answer, then close the loop in a Tell.
+  `--tells tony "Both fixes went through review and are live."`
+
+Put the question first in an Ask and keep any hands-on instruction to one
+step per message. Answer in the dossier Tony is reading. Keep status on its
+cover and attach the spec to the handoff. Keep review notes on the item's
+Notebook page. Keep the review request and its verdict reply in the item's
+topic, and quote the exact verdict line there.
+
+Use your bound access to read the source. Retain the source identifier and
+exact refusal, and seek resolution through the board's authorized route.
+A peer's access gives you no authority to retrieve or relay refused content.
+When an edge case leaves partial work, correct it in place or fix it forward
+from the verified state and record the result.
 
 If a decision genuinely needs Tony, use the authorized private escalation
 route separately. Carry only the details Tony needs to decide. Keep the
@@ -52,5 +81,12 @@ for agents running on the Mac.
 - Attach a picture when a picture says it.
 - Put a command he is to run on its own line, whole, ready to paste.
 - Tell him a cause only when it has been shown; name a hypothesis as one.
-- Process is ours to settle. Never hand him a process choice as "your call";
-  decide, act and tell him what changed.
+- Build Master advances the next independent build in Tony's order while a
+  landing is held. Report the landing problem to Build Master and Triage.
+  Tony decides what work is authorized and its order, and whether to accept
+  a recorded performance regression.
+- After a held candidate, Build Master verifies the Live release and shared
+  branch commit, preserves the exact held commit under a separate remote ref,
+  verifies that ref, and restores the release branch to Live with a lease
+  on the exact held tip. This is routine landing work. A changed tip requires
+  a fresh read and diagnosis.

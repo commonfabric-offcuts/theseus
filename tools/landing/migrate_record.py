@@ -17,6 +17,10 @@ def read(land_text):
         record = json.loads(found[0])
     except ValueError:
         return None
+    return schema_versions(record)
+
+
+def schema_versions(record):
     if not isinstance(record, dict):
         return None
     if set(record) == {'skipped', 'schema', 'why'}:

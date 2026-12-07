@@ -2,36 +2,43 @@
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
 import { coverPeekSpan, coverQuoteSource } from './dossier-cover.mjs';
 import { passageAt } from './feed-passages.mjs';
-import { drawnText, sourcePosition } from './message-format.mjs';
+import { drawnText, sourcePosition, tableSourceSpan } from './message-format.mjs';
 import { LightTableRows } from './light-table-rows.mjs';
+import { clearLitField, paintLitField } from './lit-field.mjs';
 import { observePointerLight, pointerLight } from './pointer-light.mjs';
-import { releaseChartQuoteSpan } from './release-chart.mjs';
+import { chartQuoteMark, releaseChartQuoteSpan } from './release-chart.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 
 const FIELD = '[data-cover-quote-part]';
 const PEEK = '[data-cover-peek-part]';
 const LIGHT = 'cover-lit-passage';
+const SHAPED_ROW = '.cover-slot-box,.cover-track-step,.cover-bar-readout';
+const PASSAGE_CONTEXT = '.cover-section,.cover-criterion';
 const CONTROL = 'button,input,textarea,select,[contenteditable],[role=button]';
 const RETURN_CONTROL = CONTROL + ',summary,a[href]';
 // Evidence controls carry the authored link range. They can be crossed by a
 // row quote and still take their own pointer and keyboard activation.
 const RANGE_CONTROL = ':is(' + CONTROL + '):not(.cover-evidence-toggle)';
 const element = node => node?.nodeType === 1 ? node : node?.parentElement;
-const fieldNames = { stands: 'Where it stands', wait: 'Waiting', default: 'Default', payload: 'Payload' };
+const fieldNames = { stands: 'Where it stands', wait: 'Waiting', default: 'Default', payload: 'Payload', decision: 'Decided' };
 
-function tableSectionHeading(row, control) {
-  const section = row?.closest('details.cover-section');
+function yieldsToPassage(passage, control) {
+  if (control.matches('.cover-bar-button'))
+    return passage?.closest('.cover-bar-readout') === control.nextElementSibling;
+  const section = passage?.closest('details.cover-section');
   return section?.open && control.matches('summary') && section.firstElementChild === control;
 }
 
 function selectionSection(words, range) {
+  const field = fieldNames[words.dataset.coverQuotePart?.split('.')[0]];
+  if (field && field !== fieldNames.stands) return field;
   const label = words.closest('.cover-structured-section')?.querySelector('summary > .cover-section-label') ??
     words.closest('.cover-criterion')?.querySelector('.cover-label');
   if (label) return label.textContent;
   const section = element(range.commonAncestorContainer)?.closest('.cover-section');
   const summary = section && words.contains(section) ? section.querySelector(':scope > summary') : null;
   const heading = (summary?.querySelector(':scope > .md-heading') ?? summary)?.textContent.trim();
-  const name = heading?.replace(/\s+/g, ' ') || fieldNames[words.dataset.coverQuotePart?.split('.')[0]];
+  const name = heading?.replace(/\s+/g, ' ') || field || fieldNames.stands;
   return Array.from(name).slice(0, 160).join('').trimEnd();
 }
 
@@ -51,6 +58,13 @@ function pointed(words, target, doc, x, y) {
       ? { span, range } : null;
   }
   if (target.closest('summary')) return null;
+  const shape = target.closest(SHAPED_ROW);
+  const rowSpan = shape && words.contains(shape) && tableSourceSpan(shape);
+  if (rowSpan && !shape.querySelector(RANGE_CONTROL)) {
+    const range = doc.createRange();
+    range.selectNodeContents(shape);
+    return { span: rowSpan, range, shape };
+  }
   const hit = passageAt(words, doc, x, y, target);
   return hit && ![...words.querySelectorAll(RANGE_CONTROL + ',summary')].some(control => hit.range.intersectsNode(control)) ? hit : null;
 }
@@ -71,38 +85,47 @@ function selected(words, doc) {
   return text.trim() ? { start, end, text, section: selectionSection(words, range) } : null;
 }
 
-export function installCoverQuote({ host, template, available, quote, copy }) {
+export function installCoverQuote({ host, readerHost, template, available, quote, copy }) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const entryOf = node => element(node)?.closest(FIELD);
-  const uncovered = () => !doc.querySelector('dialog[open],.message-menu-list');
-  const choose = (words, excerpt) => {
-    const source = coverQuoteSource(words), body = drawnText(words);
-    if (!source || !available(source) || !host.contains(words) || typeof body !== 'string' ||
+  const activeHost = () => {
+    if (doc.querySelector('.message-menu-list')) return null;
+    const dialogs = doc.querySelectorAll('dialog[open]');
+    if (dialogs.length === 0) return host;
+    if (dialogs.length === 1 && readerHost?.closest('dialog') === dialogs[0]) return readerHost;
+    return null;
+  };
+  const uncovered = () => activeHost() === host;
+  const choose = (words, excerpt, fromReturn = false, chartWords) => {
+    const surface = activeHost(), source = coverQuoteSource(words), body = drawnText(words);
+    if (!source || !surface?.contains(words) || !available(source, surface) || typeof body !== 'string' ||
         body.slice(excerpt.start, excerpt.end) !== excerpt.text ||
         excerpt.revision !== undefined && source.revision !== excerpt.revision) return;
     // JavaScript selections count UTF-16 units. Core slices Unicode code points.
     const start = Array.from(body.slice(0, excerpt.start)).length;
     const end = start + Array.from(excerpt.text).length;
     doc.getSelection()?.removeAllRanges();
-    return quote({ source, start, end, excerpt: excerpt.text, section: excerpt.section });
+    return quote({ source, start, end, excerpt: excerpt.text, section: excerpt.section }, { fromReader: surface === readerHost, fromReturn, chartWords });
   };
-  const quoteChart = target => {
+  const quoteChart = (target, fromReturn = false) => {
     const chart = releaseChartQuoteSpan(target), words = entryOf(target);
     const source = words && coverQuoteSource(words);
-    if (!chart || !source || !host.contains(words) || !available(source)) return false;
-    choose(words, { ...chart.span, section: fieldNames.stands });
+    const surface = activeHost();
+    if (!chart || !source || !surface?.contains(words) || !available(source, surface)) return false;
+    choose(words, { ...chart.span, section: fieldNames.stands }, fromReturn, chart.quoteWords);
     return true;
   };
-  const quoteChartReadout = stop => quoteChart(stop?.closest('.chart-card')?.querySelector('.chart-readout'));
-  host.addEventListener('click', event => {
+  const chartClick = event => {
     const button = element(event.target)?.closest('.release-chart-quote');
     if (button && quoteChart(button)) event.stopPropagation();
-  });
+  };
+  host.addEventListener('click', chartClick);
+  readerHost?.addEventListener('click', chartClick);
 
   new DossierSelectionQuote({ host, template, entryOf, selected: words => selected(words, doc),
     eligible: (_id, words) => {
       const source = coverQuoteSource(words);
-      return source && available(source);
+      return source && available(source, host);
     },
     quote: (_id, words, excerpt) => choose(words, excerpt),
     surface: {
@@ -113,7 +136,7 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
 
   const highlights = win.CSS?.highlights;
   const mac = onMac(win.navigator);
-  let lit = null, shiftPress = false;
+  let lit = null, fielded = [], paintedRow = null, shiftPress = false;
   const tableLight = new LightTableRows();
   const changes = new win.MutationObserver(() => clear());
   function clear() {
@@ -121,24 +144,36 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
     lit = null;
     highlights.delete(LIGHT);
     tableLight.clear();
+    clearPaint();
     changes.disconnect();
+  }
+  function clearPaint() {
+    clearLitField(fielded);
+    paintedRow?.classList.remove('cover-light-row');
+    paintedRow = null;
   }
   observePointerLight(doc, clear);
   function point(event, pressing = false) {
     const target = element(event.target), cover = target?.closest('.dossier-cover');
-    if (!cover || !host.contains(cover) || event.pointerType === 'touch' || (!pressing && event.buttons) || !pointerLight(doc) ||
-        !highlights || typeof win.Highlight !== 'function' || !uncovered() ||
+    if (!cover || event.pointerType === 'touch' || (!pressing && event.buttons) || !pointerLight(doc) ||
+        !highlights || typeof win.Highlight !== 'function' ||
         doc.getSelection()?.isCollapsed === false) { clear(); return; }
+    const surface = activeHost();
+    if (!surface?.contains(cover)) { clear(); return; }
     if (lit && lit.cover !== cover) clear();
     const words = target.closest(FIELD + ',' + PEEK);
-    if (!words) return;
+    if (!words) {
+      const context = target.closest(PASSAGE_CONTEXT);
+      if (!context || lit?.words.closest(PASSAGE_CONTEXT) !== context) clear();
+      return;
+    }
     const source = coverQuoteSource(words);
-    if (!source || !available(source)) { clear(); return; }
+    if (!source || !available(source, surface)) { clear(); return; }
     const hit = pointed(words, target, doc, event.clientX, event.clientY);
-    if (!hit) return;
+    if (!hit) { if (lit?.words !== words || target.closest(RETURN_CONTROL)) clear(); return; }
     const row = hit.span.row;
-    const control = row && doc.activeElement?.closest(RETURN_CONTROL);
-    if (control && !tableSectionHeading(row, control)) { clear(); return; }
+    const control = doc.activeElement?.closest(RETURN_CONTROL);
+    if ((row || hit.shape) && control && !yieldsToPassage(target, control)) { clear(); return; }
     const anchor = event.shiftKey && row && lit?.words === words &&
       lit.anchor.row?.closest('.md-table') === row.closest('.md-table') ? lit.anchor : hit.span;
     if (pressing && anchor === hit.span) { clear(); return false; }
@@ -157,11 +192,19 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
     }
     if (!lit) {
       changes.observe(cover, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-cover-quote-revision'] });
-      changes.observe(cover.parentElement, { childList: true, attributes: true, attributeFilter: ['data-cover-closed', 'hidden', 'inert'] });
+      changes.observe(cover.parentElement, { childList: true, attributes: true, attributeFilter: ['open', 'data-cover-closed', 'hidden', 'inert'] });
     }
-    lit = { cover, words, anchor, range, excerpt: { start, end: start + text.length, text,
+    lit = { cover, words, anchor, range, target, excerpt: { start, end: start + text.length, text,
       revision: source.revision, section: selectionSection(words, range) } };
     tableLight.paint(words, lit.excerpt);
+    clearPaint();
+    if (hit.shape) {
+      paintedRow = hit.shape;
+      paintedRow.classList.add('cover-light-row');
+    } else if (!row) {
+      const box = win.getComputedStyle(words).display === 'inline' ? words.parentElement : words;
+      fielded = paintLitField(range, box);
+    }
     highlights.set(LIGHT, new win.Highlight(range));
     return Boolean(row);
   }
@@ -196,32 +239,36 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
   doc.addEventListener('keydown', event => {
     const returning = event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
     const copying = copyKey(event, mac);
-    const target = element(event.target);
-    if ((!returning && !copying) || event.defaultPrevented || event.isComposing || event.repeat ||
-        !available() || !uncovered()) return;
-    if (returning && quoteChartReadout(target?.closest('.release-chart-stop'))) {
-      event.preventDefault(); event.stopImmediatePropagation(); return;
-    }
+    if ((!returning && !copying) || event.defaultPrevented || event.isComposing || event.repeat) return;
+    const surface = activeHost(), target = element(event.target);
+    if (!surface || !available(undefined, surface)) return;
+    const selection = doc.getSelection();
     const control = target?.closest(RETURN_CONTROL);
-    if (control && (!returning || !lit?.anchor.row?.classList.contains('light-table-row') ||
-        !tableSectionHeading(lit.anchor.row, control))) return;
-    const selection = doc.getSelection(), words = entryOf(selection?.anchorNode);
-    const field = returning && words && host.contains(words) && coverQuoteSource(words);
+    if (returning && selection?.isCollapsed !== false) {
+      const pointed = pointerLight(doc) ? surface.querySelector(`:is(${chartQuoteMark}):hover`) : null;
+      // A cover control can keep focus when the reader points at a bar in
+      // that cover. A writing control or a control elsewhere keeps Return.
+      const cover = pointed?.closest('.dossier-cover');
+      const keepsReturn = control && (!cover?.contains(control) ||
+        control.matches('input,textarea,select,[contenteditable]') ||
+        (pointed.contains(control) && control.matches('a[href]')));
+      const focused = target?.matches(chartQuoteMark) ? target : null;
+      if ((!keepsReturn && quoteChart(pointed, true)) || quoteChart(focused, true)) {
+        event.preventDefault(); event.stopImmediatePropagation(); return;
+      }
+    }
+    if (control && (!returning || !yieldsToPassage(lit?.target, control))) return;
+    const words = entryOf(selection?.anchorNode);
+    const field = returning && words && surface.contains(words) && coverQuoteSource(words);
     const picked = field && selected(words, doc);
     const source = lit && coverQuoteSource(lit.words);
     const hover = lit && selection?.isCollapsed !== false && pointerLight(doc) && source?.revision === lit.excerpt.revision &&
-      available(source) && host.contains(lit.words) && lit.range.getClientRects().length ? lit : null;
+      available(source, surface) && surface.contains(lit.words) && lit.range.getClientRects().length ? lit : null;
     if (control && !hover) return;
-    // The plot already indicates the pointed release. Return can use its
-    // stored passage even when a browser cannot paint a text highlight.
-    if (returning && !field && !hover && selection?.isCollapsed !== false && pointerLight(doc) &&
-        host.querySelector('.dev-release-charts') && quoteChartReadout(host.querySelector('.release-chart-stop:hover'))) {
-      event.preventDefault(); event.stopImmediatePropagation(); return;
-    }
     if (!field && !hover) return;
     event.preventDefault(); event.stopImmediatePropagation();
-    if (picked) choose(words, picked);
-    else if (hover && returning) { clear(); choose(hover.words, hover.excerpt); }
+    if (picked) choose(words, picked, true);
+    else if (hover && returning) { clear(); choose(hover.words, hover.excerpt, true); }
     else if (hover && copying) copy(tableLight.copied() ?? hover.excerpt.text);
   }, { capture: true });
 }

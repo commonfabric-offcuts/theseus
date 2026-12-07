@@ -5,13 +5,24 @@ from __future__ import annotations
 import copy
 import json
 import re
+from statistics import median
 
 from . import delegation
+from .agent_roles import role_holders
 from .contract import Refusal, StoreError, _identifier, _json
 from .delivery import _now_ms
+from .piece_freeze import HANDOFF
 
 PREFIX = "piece_clock.v1:"
 DUE = PREFIX + "due"
+CHART_FIRST_LIVE = PREFIX + "chart_first_live:"
+# Keep Build admission work bounded even when recent releases shipped many items.
+CHART_SAMPLE_RELEASES = 40
+CHART_SAMPLE_ITEMS = 64
+CHART_DEFAULT_BUILD_TO_LIVE_MS = 45 * 60_000
+FIRST_ITEM_BUILD = ("SELECT e.seq FROM pipeline_piece_members m INDEXED BY item_pieces "
+                    "JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=m.piece_id "
+                    "WHERE m.workspace_id=:workspace_id AND m.number={} AND e.stage_id='build' ORDER BY e.seq LIMIT 1")
 STATE_BYTES = 256 * 1024
 QUEUE_LIMIT = 256
 HOUR = 3600000
@@ -108,18 +119,92 @@ class PieceClock:
         put(db, PREFIX + state["piece_id"], state)
         self._change(db, "workspace", workspace_id, "piece_clock", state["piece_id"], state["revision"])
 
+    def _item_first_build(self, db, workspace_id, number):
+        return db.execute(
+            "SELECT seq,piece_id,entered_ms,entered_by,size FROM pipeline_stage_entries "
+            "WHERE seq=(" + FIRST_ITEM_BUILD.format(":number") + ")",
+            {"workspace_id": workspace_id, "number": number}).fetchone()
+
     def _clock_build(self, db, piece):
         # Item history follows its indexed memberships, including a returned
         # incarnation. A resumed/new piece cannot reset an item's first Build.
         rows = db.execute("SELECT number FROM pipeline_piece_members WHERE piece_id=? ORDER BY number", (piece["id"],)).fetchall()
         candidates = []
         for row in rows:
-            found = db.execute("SELECT e.seq,e.piece_id,e.entered_ms,e.entered_by,e.size FROM pipeline_piece_members m INDEXED BY item_pieces "
-                               "JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=m.piece_id "
-                               "WHERE m.workspace_id=? AND m.number=? AND e.stage_id='build' ORDER BY e.seq LIMIT 1", (piece["workspace_id"], row[0])).fetchone()
+            found = self._item_first_build(db, piece["workspace_id"], row[0])
             if found is not None:
                 candidates.append(dict(found))
         return min(candidates, key=lambda r: r["seq"]) if candidates else None
+
+    @staticmethod
+    def _build_live_estimate(state, entry, *, recorded_with_entry=False):
+        for forecast in state["forecasts"]:
+            if (forecast["milestone"] == "live" and forecast["at_build"]
+                    and (recorded_with_entry or forecast["anchor"]["id"] == str(entry["seq"]))):
+                deadline = forecast["revisions"][0]["deadline_ms"]
+                if deadline > entry["entered_ms"]:
+                    return deadline
+        return None
+
+    def _typical_build_to_live(self, db, workspace_id, sizes, now):
+        if not sizes:
+            return {}
+        pipeline = self._pipeline_row(db, workspace_id)
+        if pipeline is None or not pipeline["ships_in_releases"]:
+            return dict.fromkeys(sizes, CHART_DEFAULT_BUILD_TO_LIVE_MS)
+        comparable = {size: [] for size in sizes}
+        overall = []
+        releases = db.execute("SELECT deployed_ms,items FROM releases WHERE recorded_ms<=? AND deployed_ms<=? "
+                              "ORDER BY number DESC LIMIT ?", (now, now, CHART_SAMPLE_RELEASES))
+        for release in releases:
+            # The release record bounds the item list. Count a shared Build once.
+            builds = db.execute("SELECT DISTINCT e.seq,e.size,e.entered_ms FROM json_each(:items) AS item "
+                                "CROSS JOIN pipeline_stage_entries e ON e.seq=(" + FIRST_ITEM_BUILD.format("item.value") + ") "
+                                "WHERE e.entered_ms<:deployed_ms ORDER BY e.seq DESC",
+                                {"workspace_id": workspace_id, "items": release["items"], "deployed_ms": release["deployed_ms"]})
+            for build in builds:
+                duration = release["deployed_ms"] - build["entered_ms"]
+                if len(overall) < CHART_SAMPLE_ITEMS:
+                    overall.append(duration)
+                sample = comparable.get(build["size"])
+                if sample is not None and len(sample) < CHART_SAMPLE_ITEMS:
+                    sample.append(duration)
+            if all(len(sample) == CHART_SAMPLE_ITEMS for sample in comparable.values()):
+                break
+        fallback = int(median(overall)) if overall else CHART_DEFAULT_BUILD_TO_LIVE_MS
+        return {size: int(median(sample)) if sample else fallback for size, sample in comparable.items()}
+
+    def _remember_chart_first_live(self, db, workspace_id, result, state=None):
+        if result["stage_id"] != "build" or not self._pipeline_row(db, workspace_id)["ships_in_releases"]:
+            return
+        piece_id = result["piece_id"]
+        entry = self._open_entry(db, piece_id)
+        first_items = []
+        for number in self._members(db, piece_id):
+            build = self._item_first_build(db, workspace_id, number)
+            if build is not None and build["seq"] == entry["seq"]:
+                first_items.append(number)
+        if not first_items:
+            return
+        # A new member can join a returning item. The clock still anchors the
+        # group's recorded estimate to its oldest Build, but the estimate was
+        # supplied in this entry's transaction for the new member too.
+        deadline = self._build_live_estimate(state, entry, recorded_with_entry=True) if state is not None else None
+        if deadline is None:
+            size, started = entry["size"], entry["entered_ms"]
+            deadline = started + self._typical_build_to_live(db, workspace_id, {size}, started)[size]
+        for number in first_items:
+            put(db, f"{CHART_FIRST_LIVE}{workspace_id}:{number}", deadline)
+
+    def _chart_first_live(self, db, workspace_id, number, *, at_ms=None):
+        entry = self._item_first_build(db, workspace_id, number)
+        if entry is None or (at_ms is not None and entry["entered_ms"] > at_ms):
+            return None
+        saved = read(db, f"{CHART_FIRST_LIVE}{workspace_id}:{number}", None)
+        if saved is not None:
+            return saved
+        # Earlier builds can have an original typed forecast even without a chart time.
+        return self._build_live_estimate(self._clock_state(db, entry["piece_id"]), entry)
 
     def _clock_live(self, db, piece, build):
         pipeline = self._pipeline_row(db, piece["workspace_id"])
@@ -179,7 +264,7 @@ class PieceClock:
             raise Refusal("CLOCK_CAPACITY", "At most256 pending named forecasts; no retained forecast was removed")
         put(db, DUE, sorted(queue, key=lambda r: (r["due_ms"], r["piece_id"], r["forecast_id"])))
 
-    def _clock_event(self, db, actor, piece, workspace, state, args, operation_id, at_build=False):
+    def _clock_event(self, db, actor, piece, workspace, state, args, operation_id, at_build=False, own_take=False):
         args = dict(args)
         kind = args.get("kind")
         schemas = {
@@ -196,7 +281,7 @@ class PieceClock:
             raise Refusal("INVALID_ARGUMENT", "Name one supported clock event with its own fields")
         now = _now_ms()
         if kind in ("lane", "release"):
-            if not self._steers(workspace, actor):
+            if not (kind == "lane" and own_take) and not self._steers(workspace, actor):
                 raise Refusal("FORBIDDEN", "Only the outcome owner or coordinator binds lanes or reconciles releases")
         elif actor != state["lane"] and not self._steers(workspace, actor):
             raise Refusal("FORBIDDEN", "Only the bound lane, owner or coordinator records this piece's clock")
@@ -215,14 +300,18 @@ class PieceClock:
             self._workspace(db, lane, workspace["id"])
             if args.get("work_class") not in CLASSES:
                 raise Refusal("INVALID_ARGUMENT", "The work class is page, core or database")
-            entry = db.execute("SELECT max(seq) FROM pipeline_stage_entries WHERE piece_id=?",
-                               (piece["id"],)).fetchone()[0]
+            entry = db.execute("SELECT seq,stage_id,left_ms FROM pipeline_stage_entries WHERE piece_id=? "
+                               "ORDER BY seq DESC LIMIT 1", (piece["id"],)).fetchone()
             # Starting and binding in one act counts for that entry. A later
             # hand-off takes effect at the next recorded entry or decision.
-            starts = (entry or 0) + int(not at_build)
+            starts = (entry["seq"] if entry else 0) + int(not at_build)
             event.update(lane=lane, from_entry=starts)
-            state["lanes"].append(dict(event, previous=state["lane"], work_class=args["work_class"]))
+            previous = state["lane"]
+            state["lanes"].append(dict(event, previous=previous, work_class=args["work_class"]))
             state["lane"], state["work_class"] = lane, args["work_class"]
+            if lane != previous and entry and entry["stage_id"] == "build" and entry["left_ms"] is None:
+                from .builder_wake import lane_taken
+                lane_taken(db, workspace["id"], lane)
         elif kind == "segment":
             identity = _identifier(args.get("id"), "segment id")
             if any(r["id"] == identity for r in state["segments"]):
@@ -333,25 +422,100 @@ class PieceClock:
         event = self._clock_event(db, actor, piece, workspace, state, envelope["args"], envelope["operation_id"])
         return {"piece_id": piece["id"], "clock_revision": state["revision"], "event": event, "record": state}, []
 
+    def _build_lane_piece(self, db, workspace_id, lane):
+        return db.execute(
+            "SELECT p.id FROM pipeline_stage_entries e INDEXED BY open_entries JOIN pipeline_pieces p ON p.id=e.piece_id "
+            "JOIN metadata c ON c.key=?||p.id LEFT JOIN metadata h ON h.key=?||p.id "
+            "WHERE e.workspace_id=? AND e.stage_id='build' AND e.left_ms IS NULL "
+            "AND p.kind='piece' AND CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END=? "
+            "AND (json_extract(h.value,'$.entry') IS NOT e.seq OR json_extract(h.value,'$.lane') IS NOT ?) "
+            "ORDER BY e.seq DESC LIMIT 1",
+            (PREFIX, HANDOFF, workspace_id, lane, lane)).fetchone()
+
+    def _can_take_own_lane(self, db, actor, workspace_id):
+        seat = self._actor(db, actor)
+        if seat["kind"] != "agent" or not seat["enabled"]:
+            return False
+        if actor in role_holders(db, workspace_id, "build"):
+            return True
+        if db.execute("SELECT 1 FROM agent_role_versions WHERE actor_id=? LIMIT 1", (actor,)).fetchone():
+            return False
+        # A coordinator's recorded lane binding can already establish a
+        # builder in an outcome that has no Build role configured for them.
+        return db.execute(
+            "SELECT 1 FROM pipeline_pieces p JOIN metadata c ON c.key=?||p.id "
+            "WHERE p.workspace_id=? AND p.kind='piece' "
+            "AND CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END=? LIMIT 1",
+            (PREFIX, workspace_id, actor)).fetchone() is not None
+
+    def _advance_for_lane(self, db, actor, workspace, args, clock):
+        numbers = args.get("numbers")
+        if (not isinstance(numbers, list) or len(numbers) != 1 or type(numbers[0]) is not int
+                or numbers[0] < 1 or args.get("stage_id") != "build" or args.get("from_release")):
+            raise Refusal("INVALID_ARGUMENT", "Taking the next independent item starts one item in Build")
+        lane = _identifier(clock["lane"], "lane")
+        self._workspace(db, lane, workspace["id"])
+        occupied = self._build_lane_piece(db, workspace["id"], lane)
+        if occupied is not None:
+            raise Refusal("LANE_BUSY", f"{lane} is already bound to Build piece {occupied['id']}")
+        pipeline = self._pipeline_on(db, workspace["id"])
+        releases = self._shipped_numbers(db) if pipeline["ships_in_releases"] else {}
+        item, skipped = self._next_startable(db, pipeline, releases)
+        if item is None:
+            raise Refusal("NO_STARTABLE_ITEM", "No item in Next can start yet")
+        number = item["number"]
+        if number != numbers[0]:
+            raise Refusal("NEXT_ITEM_REQUIRED", f"Take item {number} ({item['title']}), the first independent item in Next")
+        advance = {"lane": lane, "passed": skipped}
+        self._command_pipeline_item_move(db, actor, {
+            "target": {"workspace_id": workspace["id"], "number": number},
+            "args": {"section": "now"},
+            "expected": {},
+        }, lane_advance=advance, releases=releases)
+        return advance
+
     def _command_pipeline_piece_start(self, db, actor, envelope):
-        clock = envelope["args"].get("clock")
+        args = envelope["args"]
+        clock = args.get("clock")
+        take_next = args.get("take_next", False)
+        if type(take_next) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "take_next is true or false")
+        reduced = dict(envelope, args={k: v for k, v in args.items() if k not in ("clock", "take_next")})
         if clock is None:
-            return super()._command_pipeline_piece_start(db, actor, envelope)
-        workspace = self._steerer(db, actor, envelope["target"].get("workspace_id"))
+            if take_next:
+                raise Refusal("INVALID_ARGUMENT", "Taking the next independent item requires a lane binding")
+            result, affected = super()._command_pipeline_piece_start(db, actor, reduced)
+            self._remember_chart_first_live(db, envelope["target"]["workspace_id"], result)
+            return result, affected
+        workspace = self._workspace(db, actor, envelope["target"].get("workspace_id"))
         if not isinstance(clock, dict) or set(clock) != {"lane", "work_class", "source", "forecasts"} or not isinstance(clock["forecasts"], list) or len(clock["forecasts"]) > 8:
             raise Refusal("INVALID_ARGUMENT", "An initial clock names lane, class, assignment source and at most8 forecasts")
-        reduced = dict(envelope, args={k: v for k, v in envelope["args"].items() if k != "clock"})
+        own_take = not self._steers(workspace, actor)
+        if own_take and (not take_next or clock["lane"] != actor or not self._can_take_own_lane(db, actor, workspace["id"])):
+            raise Refusal("FORBIDDEN", "Only a builder taking its own lane, the owner, or the coordinator may bind this lane")
+        advance = self._advance_for_lane(db, actor, workspace, args, clock) if take_next else None
         result, affected = super()._command_pipeline_piece_start(db, actor, reduced)
         piece, _ = self._piece(db, actor, result["piece_id"])
         state = empty(piece["id"])
         self._clock_event(db, actor, piece, workspace, state,
                           {"kind": "lane", "lane": clock["lane"], "work_class": clock["work_class"], "source": clock["source"]},
-                          envelope["operation_id"], at_build=True)
+                          envelope["operation_id"], at_build=True, own_take=own_take)
         for forecast in clock["forecasts"]:
             if not isinstance(forecast, dict) or forecast.get("kind") != "forecast":
                 raise Refusal("INVALID_ARGUMENT", "Initial forecasts are typed forecast events")
             self._clock_event(db, actor, piece, workspace, state, forecast, envelope["operation_id"], at_build=True)
+        if advance is not None:
+            result["lane_advance"] = advance
+        self._remember_chart_first_live(db, workspace["id"], result, state)
         return dict(result, clock_revision=state["revision"], clock=state), affected
+
+    def _command_pipeline_stage_enter(self, db, actor, envelope):
+        result, affected = super()._command_pipeline_stage_enter(db, actor, envelope)
+        if result["stage_id"] == "build":
+            piece, workspace = self._piece(db, actor, result["piece_id"])
+            if piece["kind"] == "piece":
+                self._remember_chart_first_live(db, workspace["id"], result)
+        return result, affected
 
     def _clock_summary(self, db, actor, piece, state, now):
         build = self._clock_build(db, piece)

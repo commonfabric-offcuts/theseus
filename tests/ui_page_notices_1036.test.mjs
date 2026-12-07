@@ -94,7 +94,7 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8'),body=source.match(/^function updateStatus\(state\) \{[\s\S]*?^\}/m)?.[0];assert.ok(body);
  let reconnects=0, clearedDossiers=0;
  const update=vm.runInNewContext(body+';updateStatus',{$:get,finishPageNotice,updateState:null,reconnectRetried:null,listAccessEpoch:0,
-  dossierHeads:null,views:null,openDossiers:{clear:()=>clearedDossiers++},run:fn=>fn(),reconnect:()=>reconnects++});
+  dossierHeads:null,views:null,reader:null,openDossiers:{clear:()=>clearedDossiers++},run:fn=>fn(),reconnect:()=>reconnects++});
  update({kind:'retry',code:'SERVER_BUSY',message:''});assert.equal(notice.hidden,true);
  update({kind:'retry'});assert.equal(notice.hidden,false);assert.equal(get('updates-retry').textContent,'Retry updates');assert.equal(get('updates-retry').hidden,false);
  const close=notice.querySelector('button.page-notice-close');assert.ok(close);close.onclick();

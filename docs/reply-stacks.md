@@ -247,38 +247,21 @@ Reads:
   `root_id`, `name`, `name_revision` (the fence a mint is sent on), `namer`
   (an actor or null) and `why` (below).
 
-## Personal tag folds
+## Personal tag switches
 
-The first `dossier_archive` page includes `tag_folds` for its human reader.
-Its `total` counts the distinct tags in use in the topic. The Tags panel
-shows that count above Archived. The page holds the six tags most recently
-applied in the topic and a `next_cursor` when more are available. Each tag has
-its name, key, latest use in the topic,
-and a count capped at 100. `count_more` means more than 100 dossiers use
-that tag here. The same field is omitted on later Archived pages and on an
-agent's read.
+In a topic and the outcome Conversation, the Tags panel shows the reader’s six most recently
+applied tags and the total number of names with matches. **More tags** reads
+up to 24 more names with `dossier_topic_tags` and the two-part tag cursor.
 
-`dossier_topic_tags` takes a topic and the two-part tag cursor, then
-returns up to 24 more names in the same order. A read without a cursor also
-includes `total`. `dossier_tagged` takes a
-topic, tag name and optional message sequence cursor. It returns up to 24
-dossiers newest first, with the same title, kind, stage, star and unread
-metadata as Open dossiers. Both lists read those facts from the selected
-dossiers and their visible members. The `archived` flag identifies rows whose
-stage is Archived. The tagged page reports its snapshot's `commit_seq` so a
-fold can keep rows that already cover an unread change. The heads and both
-page views report `next_count`,
-the number of rows available on the next page, capped at 24. The lookahead
-uses the same ordered indexes and only the current page projects excerpts.
-Both views are personal. A trashed or joined dossier
-leaves its fold and count while its assignment is resting. Archived
-dossiers keep their tags.
+Selecting a tag narrows Open dossiers, Archived, Notebook, Files and Links
+to the reader’s matches. Each section pages through its own scoped view.
+Files keeps its grid and adds **Show more files** when more matches are
+available. The title count and its Open dossiers popup cover the full topic.
+The outcome Conversation has no Open dossiers section.
 
-The right rail shows the Tags panel above Archived, including in Pipeline &
-pages on phones. Opening a fold reads its first page. Open folds in view
-refresh as the topic and unread state change. The rail's arrows move between rows and open
-or close folds. Selecting a tagged dossier shows it in the feed. Its menu
-uses the same actions and gestures as Open dossiers.
+The first Archived page provides the Tags panel’s names and counts in
+`tag_folds`. The `dossier_tagged` view remains available to clients that read
+a single page of matching dossiers.
 
 ## Minted names (479)
 
@@ -1203,12 +1186,15 @@ many messages move with it, those of every stack drawn from the dossier
 (item 378, docs/reader.md);
 Command-Z undoes a move. The page's New message composer at rest sits just
 above More, under the last dossier shown above it (item 465). Existing unread messages and your own replies leave
-it there; a newer visible reply from someone else brings it back. In a topic,
+it there. A newer visible message from someone else brings it back for a person when it names them, names
+nobody, or replies to one of their messages. A cover change or a message between others leaves it put aside.
+For an agent, a newer visible reply from someone else still brings it back. In a topic,
 archiving a dossier with one of your stars keeps its row in Open dossiers
-and removes it from the feed. Removing its last star moves the row to
-Archived. Links can
-show its messages without clearing your choice. More is a boundary for the
-reorder controls: ⌘↑ and ⌘↓ move a stack past, and ⇧⌘↑ ⇧⌘↓ join
+and removes it from the feed. Removing its last star moves that kept row to
+Archived. If you’ve revealed the dossier in this visit, Unstar keeps it
+where you’re reading it. A fresh visit still follows its saved archive
+position. Links can show its messages without clearing your choice. More is
+a boundary for the reorder controls: ⌘↑ and ⌘↓ move a stack past, and ⇧⌘↑ ⇧⌘↓ join
 it to, the stack shown beside it on its own side of More (`sideOf`), so a
 stack above More steps over a dossier put aside, and none moves or joins
 across More into or out of one. The Reader's ↑ and ↓ (and a phone's
@@ -1391,6 +1377,12 @@ opens a readable message in a topic where the reader tagged it.
 The tag name is exact, with the same case and spacing rules as the tag picker.
 Archived dossiers can match. Trash, inaccessible dossiers, and other readers’
 tags are absent. Only a person can use the tag filter.
+
+The rail remembers a pick while this tab's
+document moves between topics. Reloading, opening a new tab, or changing the
+reader starts with an empty pick. The bar announces the selected tag and its
+count. Escape closes the menu or picker, then clears a set selection, then
+clears the tag, then closes the phone rail.
 
 Core seeks the reader’s tag index and caps eligible candidates at 1,536.
 It checks scope and access, chooses eligible file carriers, and deduplicates

@@ -19,7 +19,7 @@ const readsTurnedAway = n => plural(n, 'read turned away', 'reads turned away');
 const SIGNAL_RETRY = 'Signal refused it. It tries again by itself, waiting longer each time, up to an hour.';
 const signalUnconfirmed = name =>
   `Signal didn't say whether it arrived, so it isn't sent again, in case it reaches ${name} twice. ` +
-  `If it isn't on ${name}'s phone, everything it said is on the board.`;
+  `If it isn't on ${name}'s phone, check the board for the question or current Health.`;
 // Agents whose failures began this close together began failing for one reason.
 const TOGETHER_MS = 2 * 60 * 1000;
 
@@ -127,12 +127,31 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
   if (overloaded(machine)) {
     problems.push(`The Mac is overloaded: its load is ${machine.load[0]} on ${machine.cpus} cores, so everything here may be slow.`);
   }
+  if (diskBelowFloor(machine)) {
+    problems.push(`The Mac has ${freeGB(machine.disk_free_bytes)} GB free, under its ${floorGB(machine.disk_floor_bytes)} GB floor.`);
+  }
+  if (batteryLow(machine)) {
+    const subject = machine.power_source === 'battery' ? 'The Mac is on battery' : 'The Mac battery is';
+    problems.push(`${subject} at ${machine.battery_percent}%.`);
+  }
   if (answer.passkey_helper && answer.passkey_helper.status !== 'ready') {
     problems.push("The passkey helper isn't working, so no one can sign in or make a passkey from another device.");
   }
   if (typeof answer.release_gap === 'string' && answer.release_gap) problems.push(answer.release_gap);
   if (typeof answer.queue_build_warning === 'string' && answer.queue_build_warning) problems.push(answer.queue_build_warning);
   return problems;
+}
+
+export const freeGB = bytes => (Math.floor(bytes / 100_000_000) / 10).toFixed(1);
+const floorGB = bytes => Math.ceil(bytes / 100_000_000) / 10;
+
+function diskBelowFloor(machine) {
+  return !machine?.sample_stale && Number.isFinite(machine?.disk_free_bytes) &&
+    machine.disk_free_bytes < machine.disk_floor_bytes;
+}
+
+function batteryLow(machine) {
+  return !machine?.sample_stale && Number.isFinite(machine?.battery_percent) && machine.battery_percent < machine.battery_floor_percent;
 }
 
 // One agent's line and its details.
@@ -250,6 +269,20 @@ export function healthLines(answer, { now, feed } = {}) {
     lines.push({ group: 'This Mac and releases', key: 'machine', label: 'This Mac', summary: `Its load could not be read · ${cores}`,
       details: [`The Mac did not give its load when this page last read Health, at ${at(answer.read_ms, now)}; it is read again with the next change.`], bad: false });
   }
+  const free = Number.isFinite(machine.disk_free_bytes) ? `${freeGB(machine.disk_free_bytes)} GB free` : 'Free space unavailable';
+  const floor = Number.isFinite(machine.disk_floor_bytes) ? `${floorGB(machine.disk_floor_bytes)} GB floor` : 'Floor unavailable';
+  const drop = machine.disk_drop_gb_per_min > 0 ? ` · dropping ${machine.disk_drop_gb_per_min} GB/min` : '';
+  const sampled = Number.isInteger(machine.sample_ms)
+    ? [`${machine.sample_stale ? 'Last sampled' : 'Sampled'} at ${at(machine.sample_ms, now)}.`]
+    : ['Waiting for a runner sample.'];
+  const stale = machine.sample_stale ? ' · stale' : '';
+  lines.push({ group: 'This Mac and releases', key: 'disk', label: 'Disk',
+    summary: `${free} · ${floor}${drop}${stale}`, details: sampled, bad: diskBelowFloor(machine),
+    diskHistory: machine.disk_history, diskFloor: machine.disk_floor_bytes });
+  const source = { ac: machine.charging ? 'Charging' : 'Plugged in', battery: 'On battery' }[machine.power_source] ?? 'Source unavailable';
+  const battery = Number.isFinite(machine.battery_percent) ? ` · ${machine.battery_percent}%` : '';
+  lines.push({ group: 'This Mac and releases', key: 'power', label: 'Power',
+    summary: `${source}${battery}${stale}`, details: sampled, bad: batteryLow(machine) });
   const release = answer.release;
   if (release) {
     const details = [];
@@ -277,6 +310,11 @@ export function healthLines(answer, { now, feed } = {}) {
     lines.push({ group: 'This Mac and releases', key: 'release', label: 'Latest release', summary: `Release ${release.release} went live at ${at(release.deployed_ms, now)}${age}`, details, bad: Boolean(answer.release_gap) });
   } else {
     lines.push({ group: 'This Mac and releases', key: 'release', label: 'Latest release', summary: 'No release is recorded yet', details: [], bad: false });
+  }
+  if (answer.speed) {
+    const speed = answer.speed;
+    lines.push({ group: 'Theseus', key: 'speed', label: 'Speed', summary: speed.text,
+      details: [], measures: speed.measures, bad: speed.alert });
   }
   const timing = answer.tab_performance;
   const ms = value => Number.isFinite(value) ? `${Math.round(value)} ms` : 'unavailable';
@@ -327,10 +365,12 @@ export class HealthPage {
     }
     if (!this.current()) return false;
     const { contention_refresh_in_ms: contention, passkey_refresh_in_ms: passkey } = this.answer?.server ?? {};
+    const machine = this.answer?.machine?.refresh_in_ms;
     const passkeyDelay = Number.isInteger(passkey) && passkey > 0 && passkey <= 301000 ? passkey : Infinity;
     const delay = this.failed && Number.isFinite(passkeyDelay) ? 5000 : Math.min(
       Number.isInteger(contention) && contention > 0 && contention <= 60000 ? contention : Infinity,
       passkeyDelay,
+      Number.isInteger(machine) && machine > 0 && machine <= 60000 ? machine : Infinity,
     );
     clearTimeout(this.refreshTimer);
     if (Number.isFinite(delay)) {
@@ -378,6 +418,7 @@ export class HealthPage {
       const summary = this.el('summary');
       if (line.label) summary.append(this.el('span', `${line.label}: `, 'health-label'));
       summary.append(this.el('span', line.summary));
+      if (line.diskHistory?.length > 1) summary.append(this.diskTrend(line.diskHistory, line.diskFloor));
       if (line.roles?.length) summary.append(' ', roleChips(this.doc, line.roles));
       details.append(summary);
       if (this.control && line.execution?.can_control) {
@@ -402,9 +443,59 @@ export class HealthPage {
         const row=this.el('p');row.append(link);details.append(row);
       }
       for (const words of line.details) details.append(this.el('p', words, 'muted'));
+      for (const measure of line.measures ?? []) {
+        details.append(this.el('p', measure.text, measure.alert ? 'health-metric-alert' : undefined));
+      }
       lines.append(details);
     }
     parts.push(lines);
     this.host.replaceChildren(...parts);
+  }
+
+  diskTrend(history, floor) {
+    const canvas = this.el('canvas', undefined, 'health-disk-trend');
+    canvas.width = 216;
+    canvas.height = 48;
+    const [start, first] = history[0], [end, last] = history[history.length - 1];
+    const values = history.map(([, bytes]) => bytes);
+    const hasFloor = Number.isFinite(floor);
+    if (hasFloor) values.push(floor);
+    const low = Math.min(...values), span = Math.max(1, Math.max(...values) - low);
+    const label = `Free disk space over ${plural(Math.max(1, Math.round((end - start) / 60_000)), 'minute', 'minutes')}: ${freeGB(first)} to ${freeGB(last)} GB${hasFloor ? `, ${floorGB(floor)} GB floor` : ''}`;
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', label);
+    canvas.title = label;
+    const context = canvas.getContext('2d');
+    if (context) {
+      const style = this.doc.defaultView.getComputedStyle(this.doc.documentElement);
+      const yAt = bytes => span === 1 ? canvas.height / 2 : canvas.height - 2 - (canvas.height - 4) * (bytes - low) / span;
+      if (hasFloor) {
+        context.save();
+        context.strokeStyle = style.getPropertyValue('--muted').trim() || '#647686';
+        context.globalAlpha = 0.65;
+        context.lineWidth = 1.5;
+        context.setLineDash([5, 5]);
+        context.beginPath();
+        context.moveTo(2, yAt(floor));
+        context.lineTo(canvas.width - 2, yAt(floor));
+        context.stroke();
+        context.restore();
+      }
+      context.strokeStyle = style.getPropertyValue('--chart-1').trim() || '#2f6db0';
+      context.fillStyle = context.strokeStyle;
+      context.lineWidth = 3;
+      context.beginPath();
+      let previous = -Infinity;
+      for (const [at, bytes] of history) {
+        const x = 2 + (canvas.width - 4) * (at - start) / (end - start);
+        const y = yAt(bytes);
+        if (at - previous > 180_000) context.moveTo(x, y);
+        else context.lineTo(x, y);
+        context.fillRect(x - 1, y - 1, 2, 2);
+        previous = at;
+      }
+      context.stroke();
+    }
+    return canvas;
   }
 }

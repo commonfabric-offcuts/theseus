@@ -48,6 +48,185 @@ test('release chart validation bounds the schema and rejects hostile or invalid 
   assert.equal(parseReleaseChart('{"version":1'), null);
 });
 
+test('the day snapshot draws both past plots and keeps the saved release quote', () => {
+  const at = deployed + 60000;
+  const passage = 'Release 1 · Since previous release 25 min · #9 Open sooner';
+  const data = { ...snapshot(), version: 6, day_predictions: [],
+    day: { at_ms: at, items_left: 1, shipped_items: 0, pace_per_hour: 0, time_zone: 'UTC',
+      recent_releases: [[1, at, []]], expected_ms: null, slow_ms: null,
+      up_next: [{ number: 10, title: 'Check a phone', wait: 'Tony', hold: 'Tony',
+        first_ms: null, late_minutes: null }] } };
+  const stands = 'Next: 1 item left · No finish estimate yet\n\n```theseus-chart\n' +
+    JSON.stringify(data) + '\nRelease passages\n' + passage + '\n```';
+  assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
+  for (const broken of [
+    { ...data, projected: [] },
+    { ...data, first_predictions: [] },
+    { ...data, day: { ...data.day, slow_ms: at, expected_ms: at } },
+    { ...data, day: { ...data.day, items_left: 2 } },
+    { ...data, day: { ...data.day, time_zone: 'Invalid/Zone' } },
+    { ...data, releases: Array.from({ length: 13 }, (_, n) => row(n + 1)) },
+  ]) assert.equal(parseReleaseChart(JSON.stringify(broken)), null);
+  const doc = chartDocument();
+  const options = { nameOf: id => id };
+  const cover = coverSheet(doc, { stands, revision: 4, root_id: 'root', waiting: [] }, options);
+  assert.equal(plots(cover).length, 2);
+  assert.equal(cover.querySelector('.release-day-expected').text, 'No finish estimate yet');
+  assert.equal(cover.querySelector('.release-day-run'), null);
+  for (const point of cover.querySelectorAll('.release-chart-stop')) {
+    const { start, end } = releaseChartQuoteSpan(point).span;
+    assert.equal(stands.slice(start, end), passage);
+  }
+  assert.equal(cover.querySelector('[data-projected]'), null);
+  const { day_predictions, ...legacyDay } = data;
+  const { time_zone, ...oldFields } = legacyDay.day;
+  const oldDay = { ...legacyDay, day: oldFields, first_predictions: day_predictions };
+  assert.deepEqual(parseReleaseChart(JSON.stringify(oldDay)), oldDay);
+  const oldDayCover = coverSheet(doc, { stands: stands.replace(JSON.stringify(data), JSON.stringify(oldDay)),
+    revision: 4, root_id: 'root', waiting: [] }, options);
+  assert.equal(plots(oldDayCover).length, 2);
+  assert.equal(oldDayCover.querySelector('.release-day-card'), null);
+  const unzoned = { ...data, day: oldFields };
+  const unzonedCover = coverSheet(doc, { stands: fence(unzoned), waiting: [] }, options);
+  assert.equal(plots(unzonedCover).length, 2);
+  assert.equal(unzonedCover.querySelector('.release-day-card'), null);
+  const older = { ...snapshot(Array.from({ length: 40 }, (_, n) => row(n + 1))), version: 5,
+    projected_at_ms: at, projected: [], first_predictions: [], release_predictions: {} };
+  const oldCover = coverSheet(doc, { stands: fence(older), waiting: [] }, options);
+  assert.equal(oldCover.querySelectorAll('.release-chart-stop').length, 80);
+});
+
+test('the finish card shows the saved pace, release dots, waits and growing late times', () => {
+  const at = Date.UTC(2026, 11, 6, 6, 30);
+  const hour = 60 * 60000;
+  const expected = at + 3 * hour;
+  const late = { number: 3, title: 'Review a long item with a title that needs room',
+    first_ms: at - 42 * 60000, late_minutes: 42, hold: 'audit round 2', wait: null };
+  const day = { at_ms: at, items_left: 7, shipped_items: 14, pace_per_hour: 14 / 6, time_zone: 'America/Los_Angeles',
+    recent_releases: [[3, at - hour, [1, 2]]], expected_ms: expected, slow_ms: at + 5 * hour,
+    up_next: [late, { number: 4, title: 'Use a phone', first_ms: null, late_minutes: null, hold: null, wait: 'your iPhone' },
+      { number: 5, title: 'Ship it', first_ms: expected, late_minutes: null, hold: null, wait: null },
+      { number: 6, title: 'Measure it', first_ms: expected, late_minutes: null, hold: null, wait: null }] };
+  const data = { ...snapshot(), version: 6, day_predictions: [], day };
+  const paint = input => coverSheet(chartDocument(), { stands: fence(input), waiting: [] }, { nameOf: id => id });
+  const cover = paint(data);
+  assert.equal(cover.querySelector('.release-day-expected').text, '1:30 AM Sun');
+  assert.equal(cover.querySelector('.release-day-slow').text, 'likely by 3:30 AM Sun');
+  assert.match(cover.querySelector('.release-day-pace').text, /14 items shipped in 1 release/);
+  assert.equal(cover.querySelector('.release-day-more').text, '+3 more in Next');
+  assert.equal(cover.querySelector('.release-day-wait').text, 'waits: your iPhone');
+  assert.match(cover.querySelector('.release-day-late').text, /42 min past.*held: audit round 2/);
+  assert.match(cover.querySelector('.release-day-overdue').text, /^42 min past.* time$/);
+  assert.equal(cover.querySelector('.release-day-slow-range').tag, 'rect');
+  assert.equal(cover.querySelector('.release-day-midnight').text, 'Sun');
+  const dot = cover.querySelector('.release-day-release');
+  assert.equal(dot.getAttribute('tabindex'), '0');
+  const label = dot.getAttribute('aria-label');
+  assert.match(label, /^Release 3 .* #1, #2$/);
+  dot.listeners.focus();
+  assert.equal(cover.querySelector('.release-day-readout').text, label);
+  dot.listeners.blur();
+  assert.equal(cover.querySelector('.release-day-readout').text, '');
+  const later = paint({ ...data, day: { ...day, at_ms: at + 60000, slow_ms: null,
+    up_next: [{ ...late, late_minutes: 43 }, ...day.up_next.slice(1)] } });
+  assert.match(later.querySelector('.release-day-late').text, /43 min past/);
+  assert.equal(later.querySelector('.release-day-slow-range'), null);
+  assert.equal(later.querySelector('.release-day-slow'), null);
+  assert.equal(plots(later).length, 2);
+});
+
+test('a saved chart date labels and limits the plotted history', () => {
+  const start = Date.UTC(2026, 11, 5, 8);
+  const range = { date: '2026-12-05', time_zone: 'America/Los_Angeles', start_ms: start,
+    end_ms: start + 24 * 60 * 60_000 };
+  const rows = Array.from({ length: 42 }, (_, index) => row(index + 1, {
+    deployed_ms: start + index * 60_000,
+  }));
+  const data = { ...snapshot(rows), version: 6, range, day_predictions: [],
+    day: { at_ms: range.end_ms, items_left: 0, shipped_items: 0, pace_per_hour: 0, time_zone: 'America/Los_Angeles',
+      recent_releases: [], expected_ms: null, slow_ms: null, up_next: [] } };
+  const paint = chart => coverSheet(chartDocument(), { stands: fence(chart), waiting: [] }, { nameOf: id => id });
+  const cover = paint(data);
+  assert.equal(cover.querySelector('.release-chart-range').text, 'Saturday, December 5 · 42 releases');
+  assert.equal(cover.querySelectorAll('.release-chart-stop').length, 84);
+  assert.equal(cover.querySelector('.release-day-card'), null);
+  assert.equal(paint({ ...data, releases: [] }).querySelector('.release-chart-range').text,
+    'Saturday, December 5 · 0 releases');
+  assert.equal(parseReleaseChart(JSON.stringify({ ...data, releases: [row(1, { deployed_ms: range.end_ms })] })), null);
+  assert.equal(parseReleaseChart(JSON.stringify({ ...data, range: { ...range, time_zone: 'Invalid/Zone' } })), null);
+  assert.equal(parseReleaseChart(JSON.stringify({ ...data, range: { ...range, end_ms: range.end_ms + 60_000 } })), null);
+  const active = { ...data, releases: rows.slice(0, 1),
+    day: { ...data.day, at_ms: start + 30 * 60_000 } };
+  assert.match(paint(active).querySelector('.release-day-pace').text, /since midnight/);
+});
+
+test('the gap chart distinguishes schema changes and neutral evidence and accepts older snapshots', () => {
+  const data = snapshot([row(1, { schema_step: true }), row(2, { schema_step: false }), row(3)]);
+  assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
+  for (const value of [null, 'true', 0]) {
+    assert.equal(parseReleaseChart(JSON.stringify(snapshot([row(1, { schema_step: value })]))), null);
+  }
+  assert.equal(parseReleaseChart(JSON.stringify(snapshot([row(1, { invented_field: true })]))), null);
+  const doc = chartDocument();
+  const cover = coverSheet(doc, { stands: fence(data), waiting: [] }, { nameOf: id => id });
+  const [gap, lead] = cover.querySelectorAll('figure');
+  assert.deepEqual(gap.querySelector('.release-chart-schema-legend').children.map(key => key.text),
+    ['Schema step', 'No schema step']);
+  assert.equal(lead.querySelector('.release-chart-schema-legend'), null);
+  const points = gap.querySelectorAll('.release-chart-stop');
+  assert.match(points[0].getAttribute('aria-label'), / · Schema step$/);
+  assert.match(points[1].getAttribute('aria-label'), / · No schema step$/);
+  assert.doesNotMatch(points[2].getAttribute('aria-label'), /schema step/i);
+  assert.equal(points[0].querySelectorAll('.release-chart-schema-hatching').length, 1);
+  const stripePatterns = gap.querySelectorAll('pattern');
+  assert.equal(stripePatterns.length, 2, 'the chart and legend each have a schema pattern');
+  for (const pattern of stripePatterns) {
+    assert.equal(pattern.getAttribute('height'), '3');
+    assert.equal(pattern.getAttribute('patternTransform'), null);
+    assert.equal(pattern.querySelector('path').getAttribute('d'), 'M0 1.5H3');
+  }
+  assert.equal(points[1].querySelectorAll('.release-chart-schema-hatching').length, 0);
+  assert.ok(points[2].querySelector('.release-chart-schema-neutral'));
+
+  const legacy = coverSheet(doc, { stands: fence(snapshot()), waiting: [] }, { nameOf: id => id });
+  assert.equal(plots(legacy).length, 2);
+  assert.equal(legacy.querySelector('.release-chart-schema-legend'), null);
+});
+
+test('the saved day forecast quotes the finish, timeline, and row without moving release anchors', () => {
+  const at = deployed + 60000;
+  const data = { ...snapshot(), version: 6, day_predictions: [],
+    day: { at_ms: at, items_left: 1, shipped_items: 1, pace_per_hour: 3, time_zone: 'America/New_York',
+      recent_releases: [[1, at, []]], expected_ms: at + 20 * 60000, slow_ms: at + 35 * 60000,
+      up_next: [{ number: 10, title: 'Check a phone 🧭', wait: null, hold: null,
+        first_ms: at + 20 * 60000, late_minutes: null }] } };
+  const release = 'Release 1 · Since previous release 25 min';
+  const finish = 'Next: 1 item left, done about 10:51 AM Monday (forecast at 10:31 AM Mon)';
+  const item = '#10 · Check a phone 🧭 · ~10:51 AM (forecast at 10:31 AM Mon)';
+  const leading = 'Before 🧭\n\n```theseus-chart\n';
+  const doc = chartDocument();
+  const options = { nameOf: id => id };
+  const marker = '\nDay forecast passages\n';
+  const source = JSON.stringify(data) + '\nRelease passages\n' + release + marker + finish + '\n' + item;
+  const stands = leading + source + '\n```';
+  const cover = coverSheet(doc, { stands, revision: 4, root_id: 'root', waiting: [] }, options);
+  for (const [selector, expected] of [['.release-day-finish', finish], ['.release-day-run', finish],
+    ['.release-day-row', item], ['.release-chart-stop', release]]) {
+    const mark = cover.querySelector(selector);
+    assert.ok(mark, selector);
+    const quote = releaseChartQuoteSpan(mark);
+    assert.ok(quote, selector);
+    const { start, end, text } = quote.span;
+    assert.equal(text, expected);
+    assert.equal(stands.slice(start, end), expected);
+  }
+  const empty = { ...data, releases: [] };
+  const early = leading + JSON.stringify(empty) + marker + finish + '\n' + item + '\n```';
+  const earlyCover = coverSheet(doc, { stands: early, revision: 5, root_id: 'root', waiting: [] }, options);
+  assert.equal(earlyCover.querySelectorAll('.release-chart-stop').length, 0);
+  assert.equal(releaseChartQuoteSpan(earlyCover.querySelector('.release-day-row')).span.text, item);
+});
+
 test('both release plots and the surrounding prose point into the saved cover', () => {
   const doc = chartDocument();
   const passage = 'Release 1 · Live at noon · #1 Read the chart 🧭';
@@ -104,8 +283,16 @@ test('a person-held forecast has no ETA or gap bar and keeps a quotable wait', (
   for (const mark of marks) {
     assert.match(mark.getAttribute('aria-label'), /waiting on Tony$/);
     assert.doesNotMatch(mark.getAttribute('aria-label'), /about|projected gap/);
-    assert.deepEqual(mark.querySelectorAll('text').map(text => text.textContent), ['#1', 'Waiting']);
+    assert.deepEqual(mark.querySelectorAll('text').map(text => text.textContent), ['#1', 'on Tony']);
     assert.equal(mark.querySelector('.release-chart-forecast-mark'), null);
+    const { span } = releaseChartQuoteSpan(mark);
+    assert.equal(stands.slice(span.start, span.end), passage);
+  }
+  const recipient = coverSheet(chartDocument(), { stands, revision: 4, root_id: 'root', waiting: [],
+    chart_asks: [{ number: 1, topic_id: 'phone-check', message_id: 'phone-ask' }] }, { nameOf: id => id });
+  for (const mark of recipient.querySelectorAll('[data-projected="0"]')) {
+    assert.equal(mark.getAttribute('role'), 'link');
+    assert.equal(mark.getAttribute('href'), '?topic=phone-check&message=phone-ask');
     const { span } = releaseChartQuoteSpan(mark);
     assert.equal(stands.slice(span.start, span.end), passage);
   }
@@ -198,6 +385,7 @@ test('the lead chart shows the highest audit round and excludes unknown releases
   assert.equal(svgPart(stop(lead, '10'), 'text', 'release-chart-round-count').textContent, '4');
   assert.equal(svgPart(stop(lead, '10'), 'circle', 'release-chart-round-ring').getAttribute('r'), '7');
   assert.match(svgPart(stop(lead, '10'), 'rect', 'release-chart-hatching').getAttribute('fill'), /^url\(#release-chart-hatch-\d+\)$/);
+  assert.equal(lead.querySelector('pattern').getAttribute('patternTransform'), 'rotate(45)');
   assert.match(stop(lead, '10').getAttribute('aria-label'), /Audit: 4 rounds · #11/);
   assert.match(stop(gap, '11').getAttribute('aria-label'), /Audit: passed first time · #13/);
   assert.equal(svgPart(stop(lead, '11'), 'circle', 'release-chart-round-ring'), undefined);
@@ -218,12 +406,45 @@ test('a partial audit history uses the available sample and an outlined unknown 
   const [first, unknown] = lead.querySelectorAll('g');
   const bar = stop => stop.querySelectorAll('rect').find(rect => rect.getAttribute('data-value') !== null);
   assert.equal(lead.querySelector('.release-chart-audit-caption').text,
-    'First pass: 1 of 1 recent release · 1 of 1 shown');
+    'First pass: 1 of 1 recent release');
   assert.equal(bar(first).getAttribute('class'), 'chart-mark s2');
   assert.equal(bar(unknown).getAttribute('class'), 'chart-mark hollow release-chart-unknown');
   assert.equal(bar(unknown).getAttribute('data-value'), '20');
   assert.match(unknown.getAttribute('aria-label'), /Audit: history unavailable · #42/);
   assert.match(lead.querySelector('.release-chart-audit-legend').text, /Outline: audit history unavailable/);
+});
+
+test('the day chart caption handles absent and partial audit history', async t => {
+  const start = Date.UTC(2026, 11, 5, 8);
+  const range = { date: '2026-12-05', time_zone: 'America/Los_Angeles', start_ms: start, end_ms: start + 86_400_000 };
+  const caption = reviewRounds => {
+    const releases = [1, 2].map(number => row(number, {
+      deployed_ms: start + number * 60_000, lead_minutes: 15,
+      items: [{ number, title: 'Field notes', first_build_ms: start, review_rounds: reviewRounds[number - 1] }],
+    }));
+    const chart = { ...snapshot(releases), version: 6, range, day_predictions: [],
+      day: { at_ms: range.end_ms, items_left: 0, shipped_items: 0, pace_per_hour: 0, time_zone: range.time_zone,
+        recent_releases: [], expected_ms: null, slow_ms: null, up_next: [] } };
+    return coverSheet(chartDocument(), { stands: fence(chart), waiting: [] }, { nameOf: id => id })
+      .querySelector('.release-chart-audit-caption').text;
+  };
+  await t.test('today’s releases without audit history explain the empty sample', context => {
+    context.mock.method(Date, 'now', () => range.end_ms - 1);
+    assert.equal(caption([null, null]), "No audit history for today's releases yet");
+  });
+  await t.test('today’s releases with audit history keep their first-pass count', context => {
+    context.mock.method(Date, 'now', () => range.end_ms - 1);
+    assert.equal(caption([1, null]), 'First pass: 1 of 1 release today with audit history');
+  });
+  await t.test('a finished day with no audit history refers to its releases', context => {
+    context.mock.method(Date, 'now', () => range.end_ms);
+    assert.equal(caption([null, null]), 'No audit history for these releases');
+  });
+  await t.test('a finished day’s first-pass counts refer to that day', context => {
+    context.mock.method(Date, 'now', () => range.end_ms);
+    assert.equal(caption([1, null]), 'First pass: 1 of 1 release that day with audit history');
+    assert.equal(caption([1, 2]), 'First pass: 1 of 2 releases that day');
+  });
 });
 
 const forecastItem = (number, title = 'Check the records', size = 'medium') => ({ number, title, size });

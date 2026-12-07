@@ -81,7 +81,7 @@ class BusyAnswerTests(unittest.TestCase):
                 if value["args"].get("http"):
                     raise RequestError(503, value["args"]["code"], "scratch refusal")
                 return {"recorded": False, "status": "retryable", "error": {"code": value["args"]["code"]}}
-            def view(self, actor, name, args):
+            def view(self, actor, name, args, *, probe_passkey_helper=True):
                 return {"instance_id": "busy1194", "red": []}
         server = create_server(ScratchStore, "busy1194", "person", Path(__file__).resolve().parents[1] / "web", token="scratch")
         thread = threading.Thread(target=server.serve_forever)

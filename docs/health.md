@@ -118,6 +118,27 @@ The Mac's load is read when the page reads it, not recorded by any act, so it
 is said at the top of the page when it is above the core count but never
 lights the link or posts.
 
+The runner samples free space on the instance database volume and reads the
+Mac's power source and internal battery percentage once a minute. Health
+shows the space available to the runner, the disk floor and the recent drop
+in decimal GB/min between valid samples. A whole local comparison holds a shared
+host lock. While it runs, Health keeps the most recent disk reading from outside
+the comparison and defers the disk-floor alert. Power readings continue. A
+deferred disk reading becomes stale after three minutes without an idle sample.
+An instance can set its floor in
+`machine-health.json` beside the database, for example
+`{"disk_floor_gb": 50}`. An absent or invalid setting uses 50 GB (50,000,000,000 bytes).
+Set `disk_cleanup_topic` to the topic ID of the filed test-file cleanup work
+to link that item from the day cover's disk warning.
+
+When the source changes from AC to battery, the battery crosses below 30%,
+or free space crosses below the floor, the runner queues a Health notice
+through the configured owner Signal sender for Tony. The first valid
+reading for each sensor establishes its baseline. Unknown readings do not
+reset it. Each crossing and its notice are committed together, so reopening
+the runner on the same database cannot queue the same crossing again. The
+usual batching and receipt handling apply. Health notices link to Health.
+
 An attempt is left unanswered when it got through to the agent with work
 waiting (below) and the agent recorded no command after its wake began: a
 notice accepted into its chat with work waiting, or a hosted turn that was
@@ -366,8 +387,12 @@ returns:
 | `agents` | every enabled agent (at most 100): `route` (`codex_queue`, `codex_hosted`, `other`, from its route pin, this binding's first; `null` with none), `waiting` and `waiting_since_ms` (pending deliveries in live groups and the oldest one's send time; another agent's whispers are not counted for the reader), and for a scheduled agent `next_due_ms`, `reached_ms` (when a wake last got through), `failing: {count, since_ms, outcome, reason, why, ask_app_open}` while `failing:<agent>` is red, `not_answering: {count, since_ms}` while `parked:<agent>` is, and `waking` while a claim is out |
 | `failing_after` | the number of attempts in a row that did not get through before an agent is said to be failing (3) |
 | `release` | the latest release record: `release`, `commit`, `deployed_ms`, `items`, `source`, `check` (the release check's `finished_ms`, `commit`, `python`, `node` and `native` counts; `null` when the record keeps no release check's counts, as a release from a merged train does), `train` (for a release deployed from a merged train, docs/tools.md "A merged train": its `kind`, `ordinary` or `judged-first`, and `judgment`, `pending` until its hosted judgment is attached or `judged`, with `succeeded` and `total` counting its runs and checks whose conclusion is success; `null` for any other release), and `scoped` (for a release deployed on a scoped run, docs/tools.md "A small fix": `ran`, the browser steps it ran, `steps`, how many there are, and `judgment`, `pending` until its full run is attached or `judged`, with `succeeded` and `total` as for a train; `null` for any other release), or `null` |
-| `machine` | `{load: [1, 5, 15 minute averages], cpus}`, read by `os.getloadavg()` and `os.cpu_count()` when the view is read; never on a timer. Either that could not be read is `null`, never left out, and the page and the command line say it could not be read |
+| `machine` | Current `load` (1, 5 and 15 minute averages) and `cpus`, each `null` when unavailable. The runner sample adds `sample_ms`, `sample_stale`, `disk_free_bytes`, `disk_drop_gb_per_min`, `power_source` (`ac`, `battery` or `null`) `battery_percent`, and `charging`. Unavailable values are `null`. `disk_floor_bytes` and `battery_floor_percent` give the thresholds. `refresh_in_ms` gives the quiet Health page a refresh interval |
 | `schema_version`, `read_ms`, `commit_seq` | the database version, when the view was read, and the commit it was read at |
+
+The disk row's `machine.disk_history` holds up to 120 successful samples from
+the last two hours, each `[sample_ms, free_bytes]`. The Health trend leaves a
+gap when the runner misses more than three minutes of samples.
 
 Over HTTP the server adds `server: {started_ms, pid, live_feed}`, the one line
 Core cannot know.
@@ -474,8 +499,45 @@ An unsupported timing source or an interval still unfinished at reporting
 has a null value. Browser resource measurements exclude URLs and request
 arguments.
 
-The `topic_open_timings` view returns the latest 20 opens for the reader.
-With `workspace_id`, it returns the workspace owner's opens for topics
-the caller can still read in that workspace. Other callers need an active
-delegation grant from that owner in the workspace. Timing reports never
-record a topic title or message content, and the view needs no page-open read.
+Newer reports include the time to acquire the journal lock, open or upgrade
+IndexedDB, initialize the topic editor and start finding recoverable drafts in
+`waits_ms`. A missing phase never started or did not finish before the page was
+ready. The first-card time can precede these waits. An admitted topic opening
+restores this tab’s local draft before enabling editing, then checks other saved
+versions in the background. Unread navigation and the opening readiness mark
+can finish while those checks continue. Publishing new writing waits until
+the initial lookup completes.
+
+The `topic_open_timings` view returns up to 20 opens, newest first. It defaults
+to the signed-in reader. `reader` selects a reader by actor ID. To select another
+reader, the caller must have a current delegation grant and team membership in
+an outcome that reader owns. Only opens from those outcomes whose topics the
+caller can still read are included. With `workspace_id`, the view returns the
+outcome owner's opens for topics the caller can still read in that outcome.
+Other callers need an active delegation grant from that owner in the outcome.
+`reader` and `workspace_id` are separate selectors.
+
+Health and `aim-next health` show the same Speed line from the signed-in reader's
+own last 20 opens. It shows median time from the reads to the first card, median
+time from the first card to writing ready, median star reads, and the slowest of
+the four wait medians. The release targets apply to cold opens and switches.
+The slowest wait is shown against the writing-ready budget. Newer reports
+separately count requests for `stars`, `memory_stars` and `outline_star_pages`,
+including background requests. The recorder finishes the count after 350 ms of
+quiet once deferred stars start. The first outline topic lists and star loads
+waiting in the batcher or rail queue count as pending. If the work does not
+settle within 1,500 ms of writing ready, the count is unavailable. Waiting for
+the count does not delay writing ready.
+Medians use available readings. An open without a first card contributes neither
+card nor ready time. Missing waits and old reports without the separate star
+count are unavailable. The row names the biggest proportional miss and shows how many
+other measures missed. Open it for all four measurements and their targets.
+The CLI prints those same measurements below its Speed line.
+
+`aim-next opens [--reader ACTOR]` lists the permitted observations with the
+opening time, browser, kind, message count, first card after reads, ready after
+the first card, four waits, and recorded and dropped foreground reads. The separate
+Speed star count can include background requests and requests after ready. In JSON,
+unavailable measurements are null and times and durations are in milliseconds.
+Timing reports never record a topic title or message content. These displays
+read saved observations without adding a request to topic opening.

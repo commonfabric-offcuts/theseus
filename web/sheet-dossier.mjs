@@ -1,7 +1,8 @@
 import { paintByline } from './message-attribution.mjs';
 import { checkedView, readFailure, scopedChangesPage } from './freshness.mjs';
 import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
-import { ReadThrough } from './read-through.mjs';
+import { ReadThrough, sightingArgs } from './read-through.mjs';
+import { revisionOf } from './message-edit-writing.mjs';
 import { timeNode } from './times.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { coverOf, coverSheet } from './dossier-cover.mjs';
@@ -15,10 +16,10 @@ import { AWAITING_WORDS } from './card-reading.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 
 export function conversationReadThrough(api, bootstrap) {
-  return new ReadThrough({ send: (topicId, from, seq) => {
+  return new ReadThrough({ send: (topicId, from, seq, versions) => {
     const { authority_id, authority_epoch } = bootstrap.authority;
     return api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'topic.read_through',
-      target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } }, args: { from_seq: from, seq } });
+      target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } }, args: sightingArgs(from, seq, versions) });
   } });
 }
 
@@ -407,6 +408,7 @@ export class SheetDossier {
       }
       const signature = JSON.stringify([item.author_id, item.writer_id, item.sent_ms, item.body, item.revision, item.preview, item.reply_basis, item.struck,
         item.withheld, item.removal, item.attachments?.length, item.acts?.cover, item.acts?.answered_choices,
+        item.acts?.answered_choices_at_ms, item.acts?.cover_revision,
         item.intent, item.withdrawal, item.question, item.go_ahead,
         item.reactions?.answers, item.reactions?.answer_revision]);
       const awaitingReply = item.awaiting_reply === true && !item.withheld;
@@ -707,7 +709,7 @@ export class SheetDossier {
       const box = card.getBoundingClientRect();
       const shown = Math.min(box.bottom, bottom) - Math.max(box.top, top);
       if (shown > 0 && (shown >= box.height / 2 || box.top <= middle && box.bottom >= middle))
-        this.seen(this.posted.topicId, item.seq);
+        this.seen(this.posted.topicId, { id: item.id, seq: item.seq, revision: revisionOf(item) });
     }
   }
 

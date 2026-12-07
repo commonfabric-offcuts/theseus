@@ -237,6 +237,9 @@ class ActionTrace {
 }
 
 const openingReadLimit = 96;
+const openingStarViews = new Set(['stars', 'memory_stars', 'outline_star_pages']);
+const openingStarQuietMs = 350;
+const openingStarLimitMs = 1500;
 const openingNow = () => performance.now();
 const openingFrame = callback => requestAnimationFrame(callback);
 
@@ -300,8 +303,58 @@ export class TopicOpeningTiming {
     Object.assign(this, { kind, clock, paint, later, perf, Observer, agent });
     this.start = kind === 'cold' ? (perf?.getEntriesByType('navigation')[0]?.startTime ?? 0) : started ?? clock();
     this.reads = [];
+    this.waits = {};
     this.pending = 0;
     this.dropped = 0;
+    this.starReads = 0;
+    this.pendingStars = 0;
+  }
+
+  starRequest(view) {
+    if (openingStarViews.has(view)) return this.beginStarWork();
+  }
+
+  trackStarWork(work) {
+    const finished = this.beginStarWork();
+    if (finished) void work.then(finished, finished);
+  }
+
+  beginStarWork() {
+    if (this.starsDone) return;
+    this.pendingStars++;
+    this.starActivity?.();
+    return () => {
+      this.pendingStars--;
+      this.starActivity?.();
+    };
+  }
+
+  starAttempt(view) {
+    if (!this.starsDone && openingStarViews.has(view)) this.starReads++;
+  }
+
+  settleStars(started, current) {
+    return new Promise(resolve => {
+      let quiet;
+      const finish = count => {
+        clearTimeout(limit);
+        clearTimeout(quiet);
+        this.starsDone = true;
+        this.starActivity = null;
+        resolve(count);
+      };
+      const limit = setTimeout(() => finish(null), openingStarLimitMs);
+      started.then(active => {
+        if (this.starsDone) return;
+        if (!active) { finish(null); return; }
+        this.starActivity = () => {
+          clearTimeout(quiet);
+          if (!this.pendingStars) quiet = setTimeout(
+            () => finish(current() ? this.starReads : null), openingStarQuietMs);
+        };
+        this.starActivity();
+      }, () => finish(null));
+    });
   }
 
   read(view) {
@@ -327,10 +380,21 @@ export class TopicOpeningTiming {
 
   burstAnswered() { this.burstTime ??= this.clock(); }
 
-  finish({ topicId, messageCount, build, send, current }) {
+  span(name) {
+    const start = this.clock();
+    let ended = false;
+    return () => {
+      if (ended || this.finished) return;
+      ended = true;
+      this.waits[name] = (this.waits[name] ?? 0) + Math.max(0, this.clock() - start);
+    };
+  }
+
+  finish({ topicId, messageCount, build, send, current, starsStarted, starsCurrent = current }) {
     if (this.finished) return;
     this.finished = true;
     const ready = this.clock();
+    const stars = starsStarted ? this.settleStars(starsStarted, starsCurrent) : null;
     const publish = async () => {
       if (!current()) return;
       const firstCard = this.firstCard ? await this.firstCard : null;
@@ -343,7 +407,7 @@ export class TopicOpeningTiming {
         const timer = setTimeout(resolve, 1500);
         this.drained = () => { clearTimeout(timer); resolve(); };
       }) : null;
-      const [tasks] = await Promise.all([taskTime(this.start, end, this.Observer, this.later), drained]);
+      const [tasks, starReads] = await Promise.all([taskTime(this.start, end, this.Observer, this.later), stars, drained]);
       if (!current()) return;
       await send({
         v: 1, kind: 'topic_open', opening: this.kind, id: crypto.randomUUID(), topic_id: topicId,
@@ -353,7 +417,8 @@ export class TopicOpeningTiming {
         script_loaded_ms: script?.responseEnd >= this.start ? elapsed(script.responseEnd) : null,
         script_ran_ms: elapsed(this.scriptTime), first_card_ms: elapsed(firstCard),
         burst_ms: elapsed(this.burstTime), ready_ms: elapsed(ready),
-        reads: this.reads.map(row => ({ ...row })), dropped_reads: this.dropped, tasks,
+        reads: this.reads.map(row => ({ ...row })), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
+        star_reads: starReads,
       });
     };
     this.later(() => { void publish().catch(() => {}); });

@@ -68,7 +68,7 @@ if pr: d['pr'] = int(pr)
 open(p, 'w').write(json.dumps(d, indent=1) + '\n')
 print('SPEC:', 'source', src[:8], 'base', base[:8], 'release', d['release'], 'pr', d['pr'], 'piece', d['piece'])
 body = os.path.join(os.path.dirname(p), 'MERGE-BODY.txt')
-want = 'Pipeline: ' + ' '.join(str(i) for i in d['items'])
+want = 'Pipeline: ' + ', '.join(str(i) for i in d['items'])
 if not os.path.exists(body):
     open(body, 'w').write(re.sub(r'^(@[a-z0-9-]+ )+', '', (d.get('review') or d['title']).strip()) + '\n\n' + want + '\n')
     print('MERGE-BODY.txt written from the review')

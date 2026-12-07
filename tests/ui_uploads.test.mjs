@@ -568,6 +568,29 @@ test('X2 B saved in a later revision does not restore a false refused-A conflict
   e.edit({ body: 'Saved B' }); e.draft.revision++; e.ackVersion = e.localVersion;
   assert.equal(restoreEditor(context, e.draft, e.snapshot()).conflict, null);
 });
+test('deferred opening checks refused copies and retained media in the background lane', async t => {
+  const f = await fixture(t);
+  const ref = { source_ref: f.editor.sourceRef, topic_id: f.editor.context.topicId };
+  const state = await f.api.view('editor_state', ref);
+  f.editor.draft.attachments = [{ id: 'retained' }];
+  const copy = refusedCopy(f.editor);
+  f.editor.imageCopies = new Map([[copy.id, copy]]);
+  const reads = [];
+  f.api.view = async (name, args, options) => {
+    reads.push([name, options?.readClass]);
+    return name === 'editor_state' ? state : {
+      instance_id: f.editor.context.instanceId, media_id: args.media_id, state: 'ready',
+      media_revision: 2, name: 'retained.png', content_type: 'image/png',
+      size_bytes: 8, sha256: 'a'.repeat(64), inline: true,
+    };
+  };
+  f.editor.openingRecovery = 'checking';
+  await f.registry.settleImageCopies(f.editor);
+  assert.deepEqual(reads, [['editor_state', 'background'], ['media', 'background']]);
+  assert.equal(f.u.pending(), true, 'fresh publication still waits for the opening scan');
+  f.editor.openingRecovery = null;
+  assert.equal(f.u.pending(), false, 'the validated saved image remains ready to send');
+});
 test('X1 late passive validation cannot attach after removal or session replacement', async t => {
   const f = await fixture(t); f.editor.draft.attachments = [{ id: 'retained' }]; f.u.importRetained();
   const e = f.u.current()[0], entered = deferred(), release = deferred(); t.after(() => release.resolve());

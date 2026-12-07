@@ -35,6 +35,33 @@ There is no scan of all releases on a card read.
 Source-topic cover invalidations carry no destination identity or content and
 refresh only loaded positions. Read snapshots fence late generated rows.
 
+A projected waiting entry includes `met: true` when its text contains one
+standalone `item:N` reference and the same cover shows exactly one readable
+linked item with that number in actual Live or Done. For example, the wait
+`Waits on item:407 before the next check.` can become met on release. Reference
+numbers are positive ASCII digits with no leading zero. Ordinary punctuation
+and emphasis may surround a token. Item-like text inside inline code, a URL
+or a larger word does not count. A missing link,
+unreadable item, repeated reference, or ambiguous number leaves `met` absent.
+A workflow stage named Live or Done has no effect on this field.
+
+Core derives the flag from the item rows already admitted for the reader.
+The original wait and its default are stored as written. The flag uses the
+same source-topic refresh and snapshot fence as the item rows.
+
+The existing waiting counts still count one dossier per reader. Core updates a
+sparse count-index entry when all of the outcome owner's authored waits on a
+dossier are met. An outstanding authored wait or explicit Ask keeps that
+reader's count. The entry follows the current owner and the same admitted links
+as the cover, including when access or dossier membership changes. Cover writes
+and source transitions update it in their own transaction without recording
+a cover act for a derived change. The existing count views and refresh keys
+carry the result. The first release recorded by this runtime also updates
+already-indexed covers without replaying message history. That backfill sends
+the existing reader-scoped refresh once per owner and topic with a changed
+waiting count, including topics outside the new release’s source dossiers.
+A refresh already sent by that release covers the same owner and topic.
+
 Native previews and checks use isolated synthetic data.
 
 ## Bounded correction 9893; migration history remains provisional

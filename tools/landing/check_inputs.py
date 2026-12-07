@@ -26,8 +26,14 @@ def readable(path):
 
 
 def kit_files():
-    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(KIT.iterdir())
-            if p.is_file() and p.suffix in ('.py', '.sh', '.mjs')}
+    files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(KIT.iterdir())
+             if p.is_file() and p.suffix in ('.py', '.sh', '.mjs')}
+    for name in ('../with_comparison.py', '../../aim_next/host_work.py'):
+        path = KIT / name
+        if not readable(path):
+            stop('external helper %s is missing or unreadable' % path)
+        files[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return files
 
 
 RECORD = sys.argv[1:2] == ['--record']

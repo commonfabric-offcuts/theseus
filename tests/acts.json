@@ -16371,7 +16371,7 @@
   },
   {
    "item": 481,
-   "act": "A train with an outcome to measure is refused, since it has no release check's summary",
+   "act": "A train with an outcome to measure is refused when the live Core keeps no outcome checks",
    "break": [
     [
      "tools/deploy.py",
@@ -16380,7 +16380,7 @@
     ]
    ],
    "check": {
-    "python": "test_tools_train.py"
+    "python": "test_tools_deploy.py"
    }
   },
   {

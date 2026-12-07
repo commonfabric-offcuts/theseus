@@ -44,10 +44,11 @@ import json
 from .whispers import visible
 from .contract import READABLE, Refusal, _identifier, _revision
 from .delivery import _now_ms
-from .message_edit import edited, revision
+from .message_edit import current_words, edited, is_held, revision
 from .outcome_asks import held_ask, record_ask
 from .standing_conversation import is_conversation
 from .removal import value as removal_value
+from .reply_intent import AMBIGUOUS, receipt_key, reply_intent
 
 
 # The version after 29 (provisional; the release train renumbers).
@@ -83,10 +84,43 @@ def go_ahead_flag(args):
     return value
 
 
+def reaction_row(db, actor, message_id, kind):
+    return db.execute("SELECT value,revision,at_ms FROM message_reactions WHERE actor_id=? AND message_id=? AND kind=?",
+                      (actor, message_id, kind)).fetchone()
+
+def answered_since(db, topic, actor, message):
+    """Read exact reply evidence and preserve the answer effect of older writing."""
+    from .questions import exact_reply_start
+    start = exact_reply_start(db)
+    decision = False
+    if message["go_ahead"]:
+        active = db.execute("SELECT kind FROM actors WHERE id=? AND enabled=1", (actor,)).fetchone()
+        if active is None:
+            raise Refusal("INVALID_ACTOR", "No active actor binding for this instance")
+        decision = active["kind"] == "human"
+    if decision:
+        answer = reaction_row(db, actor, message["id"], "answer")
+        if answer is not None and answer["value"] is not None:
+            return True
+    if db.execute("SELECT 1 FROM messages m INDEXED BY message_reply_links WHERE reply_to=? AND author_id=? "
+                  "AND seq<? AND (private_to IS NULL OR private_to=?) "
+                  "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
+                  "AND (m.seq<? OR NOT EXISTS (SELECT 1 FROM conversation_takes k WHERE k.item_id=m.reply_to "
+                  "AND k.kind='answer' AND k.ref=m.id AND k.part=1)) "
+                  "UNION ALL SELECT 1 FROM metadata WHERE key=? LIMIT 1",
+                  (message["id"], actor, start if decision else 9223372036854775807, message["author_id"], start,
+                   receipt_key(message["id"], actor))).fetchone():
+        return True
+    if is_conversation(topic) or message["seq"] >= start:
+        return False
+    linked = db.execute("SELECT 1 FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (message["id"], actor)).fetchone()
+    return not linked and db.execute(
+        "SELECT 1 FROM messages m INDEXED BY public_actor_writing WHERE topic_id=? AND seq>? AND seq<? AND author_id=? AND private_to IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) LIMIT 1",
+        (topic["id"], message["seq"], start, actor)).fetchone() is not None
+
 class Reactions:
-    def _reaction_row(self, db, actor, message_id, kind):
-        return db.execute("SELECT value,revision,at_ms FROM message_reactions WHERE actor_id=? AND message_id=? AND kind=?",
-                          (actor, message_id, kind)).fetchone()
+    _reaction_row = staticmethod(reaction_row)
 
     def _reacted_message(self, db, actor, target, *, with_revision=False):
         if set(target) != {"message_id"}:
@@ -183,10 +217,13 @@ class Reactions:
                 return self._read_by(dict(result, thumbed=True, thumb_revision=current, reaction_version=version,
                                           answered=answered_yes(row) and removal_value(db, message['id']) is None,
                                           changed=True, settled=settled),
-                                     [{"kind": "reaction", "id": message["id"], "version": version}], message, cleared)
+                                     [{"kind": "reaction", "id": message["id"], "version": version}]
+                                     + self._settle_reply_ack(db, actor, message["id"]), message, cleared)
             # Unchanged, it reports what the thumb on the message does: a 👍 that answered an ask holds `yes`, a taken-back one nothing.
             return dict(result, thumbed=thumbed, thumb_revision=current, answered=answered_yes(row) and removal_value(db, message['id']) is None, changed=False, settled=False), []
         value, waits = self._thumb_answer(db, actor, message, thumbed, answered_yes(row))
+        if thumbed:
+            waits += self._settle_reply_ack(db, actor, message["id"])
         # A thumb given reads the message; one taken back reads and clears nothing.
         now = max(_now_ms(), message["edited_ms"] or 0) if renew else _now_ms()
         version, settled, cleared = self._react(db, actor, message, "thumb", value, current + 1, now, thumbed)
@@ -199,6 +236,51 @@ class Reactions:
         return self._read_by(dict(result, thumbed=thumbed, thumb_revision=current + 1, reaction_version=version, answered=value == "yes",
                                   changed=True, settled=settled), waits + [
             {"kind": "reaction", "id": message["id"], "version": version}] + covered, message, cleared)
+
+    def _settle_reply_ack(self, db, actor, message_id, *, delivery_revision=None):
+        """A named agent can acknowledge their wait from an ambiguous reply."""
+        message = db.execute(
+            "SELECT m.*, " + revision() + " AS message_revision FROM metadata k CROSS JOIN messages m ON m.id=? "
+            "WHERE k.key=? AND m.intent='ask' AND m.private_to IS NULL AND NOT m.go_ahead "
+            "AND EXISTS (SELECT 1 FROM actors WHERE id=? AND kind='agent') "
+            "AND NOT EXISTS (SELECT 1 FROM message_blocks WHERE message_id=m.id)",
+            (message_id, AMBIGUOUS + message_id, actor)).fetchone()
+        if (message is None or actor not in json.loads(message["addressees"])
+                or is_held(db, message_id, _now_ms())):
+            return []
+        if delivery_revision is not None and message["message_revision"] != delivery_revision:
+            return []
+        if message["message_revision"] > 1:
+            body = current_words(db, message_id, plain=True)[0]
+            if reply_intent(body, json.loads(message["attachments"])) == "ask":
+                return []
+        try:
+            topic = self._topic(db, actor, message["topic_id"])
+        except Refusal as error:
+            if error.code != "FORBIDDEN":
+                raise
+            return []
+        if topic["replaced_by"] is not None or self._closed(db, topic["workspace_id"]) is not None:
+            return []
+        if not self._ask_waits(db, topic, message, actor, include_archived=True):
+            return []
+        others_wait = any(member != actor and self._ask_waits(db, topic, message, member, include_archived=True)
+                          for member in json.loads(message["addressees"]))
+        if others_wait:
+            db.execute("INSERT INTO metadata VALUES (?, '1')", (receipt_key(message_id, actor),))
+            affected = self._set_linked_wait(db, actor, message_id, False)
+            if is_conversation(topic):
+                db.execute("DELETE FROM conversation_waits WHERE ask_id=? AND actor_id=?", (message_id, actor))
+                self._sync_waits(db, topic, [actor])
+            else:
+                self._topic_ask_answered(db, topic, actor, message)
+        else:
+            affected = self._close_question(db, actor, topic, message, "resolved")
+        self._sync_linked_attention(db, topic, actor)
+        version = self._touch_topic(db, topic)
+        self._question_changed(db, actor, message, version)
+        self._change(db, "actor", actor, "waiting", topic["id"], version)
+        return affected + [{"kind": "topic", "id": topic["id"], "version": version}]
 
     # A thumb that answers an ask (item 239) -----------------------------------
 
@@ -249,29 +331,7 @@ class Reactions:
             affected.append({"kind": "topic", "id": topic["id"], "version": version})
         return ("yes" if answered else "up") if thumbed else None, affected
 
-    def _answered_since(self, db, topic, actor, message):
-        """Read exact reply evidence and preserve the answer effect of older writing."""
-        from .questions import exact_reply_start
-        start = exact_reply_start(db)
-        decision = message["go_ahead"] and self._actor(db, actor)["kind"] == "human"
-        if decision:
-            answer = self._reaction_row(db, actor, message["id"], "answer")
-            if answer is not None and answer["value"] is not None:
-                return True
-        if db.execute("SELECT 1 FROM messages m INDEXED BY message_reply_links WHERE reply_to=? AND author_id=? "
-                      "AND seq<? AND (private_to IS NULL OR private_to=?) "
-                      "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
-                      "AND (m.seq<? OR NOT EXISTS (SELECT 1 FROM conversation_takes k WHERE k.item_id=m.reply_to "
-                      "AND k.kind='answer' AND k.ref=m.id AND k.part=1)) LIMIT 1",
-                      (message["id"], actor, start if decision else 9223372036854775807, message["author_id"], start)).fetchone():
-            return True
-        if is_conversation(topic) or message["seq"] >= start:
-            return False
-        linked = db.execute("SELECT 1 FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (message["id"], actor)).fetchone()
-        return not linked and db.execute(
-            "SELECT 1 FROM messages m INDEXED BY public_actor_writing WHERE topic_id=? AND seq>? AND seq<? AND author_id=? AND private_to IS NULL "
-            "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) LIMIT 1",
-            (topic["id"], message["seq"], start, actor)).fetchone() is not None
+    _answered_since = staticmethod(answered_since)
 
     def _thumb_ask_topic(self, db, actor, message):
         """The topic whose wait a thumb by actor on message would answer, or None: the message is a plain

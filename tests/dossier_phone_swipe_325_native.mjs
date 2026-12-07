@@ -93,13 +93,18 @@ try {
       };
     }
 
+    const tab = plain.locator('.stack-head-card > .stack-head');
     let pull = await finger(title(plain));
+    const tabAtRest = await tab.boundingBox();
+    const folderAtRest = await plain.boundingBox();
     await pull.move(65);
     await band(plain).waitFor();
     assert.equal(await band(plain).textContent(), 'Archive');
     assert.ok(await band(plain).evaluate(node => node.scrollWidth <= node.clientWidth), 'Archive is readable at 65 px');
     assert.equal(await band(plain).getAttribute('data-ready'), null);
-    assert.equal(await plain.evaluate(node => getComputedStyle(node).translate), '65px');
+    assert.deepEqual(await band(plain).boundingBox(), tabAtRest, 'the well fills the tab’s original footprint');
+    assert.deepEqual(await plain.boundingBox(), folderAtRest, 'the dossier holds still during the pull');
+    assert.equal((await tab.boundingBox()).x - tabAtRest.x, 65, 'only the tab shifts across');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await pull.move(95);
     await band(plain).locator('xpath=self::*[@data-ready]').waitFor();
@@ -109,6 +114,13 @@ try {
     await band(plain).waitFor({ state: 'detached' });
     assert.equal(archives().length, 0, 'lifting short sends no Archive');
     assert.equal(await plain.locator('.stack-rename-input').count(), 0, 'short swipe does not turn into a click');
+
+    pull = await finger(title(plain));
+    await pull.move(65);
+    await band(plain).waitFor();
+    assert.deepEqual(await band(plain).boundingBox(), tabAtRest, 'a second pull brings the well back');
+    await pull.lift(65);
+    await band(plain).waitFor({ state: 'detached' });
 
     pull = await finger(title(plain));
     await pull.move(0, 23);
@@ -158,9 +170,12 @@ try {
     await band(plain).locator('xpath=self::*[@data-ready]').waitFor();
     assert.equal(archives().length, 0, 'meeting the threshold waits for lift');
     await page.screenshot({ path: join(out, `325-${engine}-${width}-${colorScheme}-archive.png`) });
+    const wellAtRelease = await band(plain).boundingBox();
     const archive = outcome('stack.aside', unstarred.message_id);
     await pull.lift(80);
     await flight.waitFor();
+    assert.deepEqual(await flight.locator('.feed-dossier-swipe-band').boundingBox(), wellAtRelease,
+      'the well keeps its original footprint during the release flight');
     assert.equal((await archive).status, 'committed');
     assert.equal(archives().length, 1);
     assert.equal(archives()[0].args.clear_new, true);
@@ -172,6 +187,13 @@ try {
     assert.equal(await toast.getByRole('button', { name: 'Undo ⌘Z' }).isVisible(), true);
     await page.screenshot({ path: join(out, `414-${engine}-${width}-${colorScheme}-archive.png`) });
     await flight.waitFor({ state: 'detached' });
+    if (width === 390) {
+      const nextTitle = page.locator('#messages>.reply-stack .stack-name:focus, #messages>.reply-stack>.stack-toggle:focus');
+      await nextTitle.waitFor();
+      assert.equal(await nextTitle.evaluate(node => getComputedStyle(node).outlineStyle), 'none',
+        'a touch Archive selects the next dossier without a separate title ring');
+      await page.screenshot({ path: join(out, `460-${engine}-${width}-touch.png`) });
+    }
     const undo = outcome('stack.aside', unstarred.message_id);
     await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
     assert.equal((await undo).result.through, null);
@@ -245,6 +267,37 @@ try {
     await flight.waitFor({ state: 'detached' });
     assert.equal(await toast.count(), 0);
     assert.equal(archives().length, 7);
+    await page.unroute('**/api/command');
+    const feedTitle = '#messages>.reply-stack .stack-name:focus, #messages>.reply-stack>.stack-toggle:focus';
+    const moveFrom = plain.locator(':scope > .stack-toggle, :scope > .stack-frame-head .stack-name').first();
+    await moveFrom.focus();
+    const keyboardArchive = outcome('stack.aside', unstarred.message_id);
+    await page.keyboard.press('Meta+ArrowRight');
+    assert.equal((await keyboardArchive).status, 'committed');
+    const keyboardTarget = page.locator(feedTitle);
+    await keyboardTarget.waitFor();
+    const keyboardIndicator = await keyboardTarget.evaluate(node => (
+      node.classList.contains('stack-name') ? getComputedStyle(node).outlineStyle :
+        getComputedStyle(node.closest('.reply-stack')).getPropertyValue('--stack-tab-shadow').trim()));
+    assert.notEqual(keyboardIndicator, '', 'Command-Right keeps the next dossier selected');
+    assert.notEqual(keyboardIndicator, 'none', 'Command-Right keeps the keyboard indicator');
+    assert.equal(await keyboardTarget.getAttribute('data-dossier-focus'), 'keyboard');
+    await page.screenshot({ path: join(out, `460-${engine}-${width}-keyboard.png`) });
+    if (engine === 'chromium' && width === 1280) {
+      const keyboardRestore = outcome('stack.aside', unstarred.message_id);
+      await page.keyboard.press('Meta+z');
+      assert.equal((await keyboardRestore).result.through, null);
+      await moveFrom.focus();
+      await title(plain).hover();
+      const wheelArchive = outcome('stack.aside', unstarred.message_id);
+      await page.mouse.wheel(-160, 0);
+      assert.equal((await wheelArchive).status, 'committed');
+      const wheelTarget = page.locator(feedTitle);
+      await wheelTarget.waitFor();
+      assert.equal(await wheelTarget.getAttribute('data-dossier-focus'), 'pointer');
+      assert.equal(await wheelTarget.evaluate(node => getComputedStyle(node).outlineStyle), 'none');
+      await page.screenshot({ path: join(out, `460-${engine}-${width}-wheel.png`) });
+    }
     assert.deepEqual(errors, []);
     await cdp?.detach();
     await context.close();

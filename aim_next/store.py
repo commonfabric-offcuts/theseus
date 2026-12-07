@@ -44,7 +44,7 @@ from .sources import Sources, SOURCE_SCHEMA
 from .wake_health import WakeHealth, WAKE_HEALTH_SCHEMA
 from .health import Health, HEALTH_SCHEMA, LIGHT_KEY
 from . import delivery as _delivery
-from .releases import Releases, JUDGMENT_SCHEMA, RELEASE_SCHEMA, write_judgment, write_release
+from .releases import Releases, JUDGMENT_SCHEMA, RELEASE_SCHEMA, write_disk_freed, write_judgment, write_release
 from .release_cards import ReleaseCards
 from .outcome_light import OutcomeLight
 from .whispers import WHISPER_SCHEMA, redact_topic
@@ -322,7 +322,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         def write(db):
             found["release"], written = write_release(db, record, _now_ms())
             if written:
+                backfill_fence = self._met_wait_backfill_fence(db)
                 self._ship_release(db, found["release"])
+                if backfill_fence is not None:
+                    self._initialize_met_wait_counts(db, backfill_fence)
                 self._clock_record_release(db, found["release"])
             return written
         written = self._operator_write(write, "recorded", "release record")
@@ -337,6 +340,18 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             return written
         attached = self._operator_write(write, "attached", "release judgment")
         return {"instance_id": self.instance_id, "release": found["release"], "attached": attached}
+
+    def record_release_disk(self, record):
+        found = {}
+
+        def write(db):
+            found["disk-freed"], written = write_disk_freed(db, record, _now_ms())
+            if written:
+                self._change(db, "workspace", record["workspace_id"], "checks", "disk-freed", self._commit_seq(db) + 1)
+            return written
+
+        recorded = self._operator_write(write, "recorded", "disk reading")
+        return {"instance_id": self.instance_id, "disk-freed": found["disk-freed"], "recorded": recorded}
 
     def import_pipeline(self, seed, actor):
         """Operator import of the hand-written pipeline (docs/pipeline.md); never a command or an HTTP route."""
@@ -513,6 +528,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             args = envelope.get('args')
             if isinstance(args, dict) and set(args) == {'seat_file'} and args['seat_file'] is True:
                 return self._import_seat_prompt(actor, envelope)
+        if isinstance(envelope, dict) and envelope.get("kind") == "pipeline.day_cover_refresh":
+            args = envelope.get("args")
+            if isinstance(args, dict) and args.get("chart") is True:
+                return self._refresh_day_cover_with_chart(actor, envelope)
         return self._execute_command(actor, envelope)
 
     def _execute_command(self, actor, envelope, preflight=None, effect=None):
@@ -668,7 +687,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             kind = identity["kind"]
             if view_name == "capabilities":
                 from .dossier_positions import FORMAT
-                return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"]}, "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
+                return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"], "outline_star_pages": ["outline-star-pages-v1"]}, "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
                         "authority": self._authority.facts(fence.record), "runner": self._runner_facts(db),
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
                         "actor_name": identity["name"], **({"delegated_acts": True} if delegation.enabled()
@@ -1072,6 +1091,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         # Creation and member_set keep the owner on the team, so this adds no one a command could reach.
         db.execute("INSERT OR IGNORE INTO workspace_members VALUES (?,?)", (workspace["id"], workspace["owner_id"]))
         db.execute("UPDATE workspaces SET version=version+1,owner_id=? WHERE id=?", (owner, workspace["id"]))
+        self._refresh_cover_wait_roots(db, workspace=workspace["id"])
         version = workspace["version"] + 1
         self._outcome_change(db, workspace["id"], version)
         for member in (owner, workspace["owner_id"]):
@@ -1096,6 +1116,28 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         self._change(db, "workspace", workspace["id"], "workspace", workspace["id"], version)
         return {"workspace_id": workspace["id"], "title": title, "purpose": purpose, "version": version}, [
             {"kind": "workspace", "id": workspace["id"], "version": version}]
+
+    def _view_outline_star_pages(self, db, actor, args):
+        """First starred-dossier and Notebook pages for one slice of the visible outline."""
+        topics = args.get("topic_ids")
+        if not isinstance(topics, list) or not 1 <= len(topics) <= 20:
+            raise Refusal("INVALID_ARGUMENT", "Name one to twenty outline topics")
+        topics = [_identifier(topic, "topic_id") for topic in topics]
+        if len(set(topics)) != len(topics):
+            raise Refusal("INVALID_ARGUMENT", "Name each outline topic once")
+
+        def first_pages(topic):
+            scope = {"topic_id": topic, "limit": 5}
+            try:
+                dossiers = self._view_stars(db, actor, scope)
+                pages = self._view_memory_stars(db, actor, scope)
+            except Refusal as refusal:
+                return {"topic_id": topic, "error": {"code": refusal.code, "message": refusal.message}}
+            return {"topic_id": topic, "stars": dossiers, "memory_stars": pages}
+
+        # Each parent keeps its own cursor for More. The outside page also
+        # respects the usual byte bound when previews are unusually large.
+        return _bounded_page({"instance_id": self.instance_id}, topics, len(topics), first_pages, "topic_id")
 
     def _view_workspace_topics(self, db, actor, args):
         """One page of an outcome's topics, newest stable position first (docs/topic-list.md).

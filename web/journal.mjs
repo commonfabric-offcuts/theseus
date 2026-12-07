@@ -1,5 +1,5 @@
 import { timingCall } from './action-timing.mjs';
-import { editorKey as keyFor } from './editor.mjs';
+import { editorKey as keyFor, holdsWriting } from './editor.mjs';
 import { ownsBytes, readableUploads } from './upload-state.mjs';
 const containsBytes = (value, seen = new Set()) => {
   if (value instanceof Blob || value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return true;
@@ -98,9 +98,9 @@ export class RecoveryJournal {
     return row;
   }
   history(editorKey, options) { return this.backend.history(editorKey, options); }
-  adopt(editorKey, candidate, guard = () => true) { return this.enqueue(editorKey, () => {
+  adopt(editorKey, candidate, guard = () => true, options) { return this.enqueue(editorKey, () => {
     if (!guard()) throw Error('The current writing changed. Review both versions again.');
-    return this.backend.adopt(editorKey, candidate, guard);
+    return this.backend.adopt(editorKey, candidate, guard, options);
   }); }
   removeExact(editorKey, stamp, current = () => true, retired = () => {}) {
     return this.enqueue(editorKey, async () => {
@@ -118,7 +118,7 @@ export class RecoveryJournal {
   close() { return this.backend.close?.(); }
 }
 
-export async function openJournal({ instanceId, actor, person = false, win = globalThis } = {}) {
+export async function openJournal({ instanceId, actor, person = false, win = globalThis, timing = null } = {}) {
   if (!instanceId || !actor) throw Error('Recovery needs the confirmed instance and actor.');
   if (!navigator.locks?.request) throw Error('Recovery ownership is unavailable in this browser. Keep this page open.');
   const scope = JSON.stringify([instanceId, actor]);
@@ -208,8 +208,12 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
   // free() must not read its writer as held (item 67). Such a page reloads
   // when it is shown again (app.mjs), so nothing needs the locks back.
   win.addEventListener?.('pagehide', () => { database?.close(); release(); });
-  if (returning && !await lock(writerId)) writerId = crypto.randomUUID();
-  if (!await lock(writerId)) throw Error('This document could not acquire recovery ownership.');
+  const lockDone = timingCall(timing, 'span', 'journal_lock');
+  try {
+    if (returning && !await lock(writerId)) writerId = crypto.randomUUID();
+    if (!await lock(writerId)) throw Error('This document could not acquire recovery ownership.');
+  } finally { lockDone?.(); }
+  const databaseDone = timingCall(timing, 'span', 'journal_database');
   try { database = await new Promise((resolve, reject) => {
     let failed = false;
     const request = indexedDB.open('aim-next-pending', 2);
@@ -230,6 +234,7 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
     request.onerror = () => { failed = true; reject(request.error); };
     request.onblocked = () => { failed = true; reject(new Error('Recovery storage is blocked by another tab.')); };
   }); } catch (error) { release(); throw error; }
+  finally { databaseDone?.(); }
   database.onversionchange = () => { database.close(); release(); };
   // A previous identity is only a hint. No path reads, adopts, or writes its
   // rows without the same scope checks and lifetime ownership as discovery.
@@ -398,7 +403,7 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
         if (!--remaining) { store.put(next); finish(true); }
       });
     })),
-    adopt: async (key, { id, stamp }, guard = () => true) => {
+    adopt: async (key, { id, stamp }, guard = () => true, { replaceEmpty = null } = {}) => {
       scopedKey(key);
       const source = await transact('readonly', (_store, finish, get) => get(id, finish));
       if (!valid(source, key) || (source.snapshot.format === 2 && !readableUploads(source.snapshot)) || source.stamp !== stamp || source.superseded_by || source.writerId === writerId || !guard()) throw Error('This recovery version changed. Review it again.');
@@ -407,7 +412,15 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
         if (!valid(current, key) || current.stamp !== stamp || current.superseded_by || current.writerId !== source.writerId) throw Error('This recovery version changed. Review it again.');
         const ownId = JSON.stringify([key, writerId]);
         get(ownId, target => {
-          if (target || !guard()) throw Error('This document already has writing. Keep both versions for now.');
+          // A cover can explicitly replace its exact saved clear. The clear
+          // and chosen copy move in one transaction, even if the choice went stale.
+          const emptyCover = replaceEmpty !== null && valid(target, key) && target.active === 1 &&
+            !target.superseded_by && target.id === ownId && target.stamp === replaceEmpty &&
+            target.snapshot.format === 1 && target.snapshot.context.sourceRef.kind === 'cover' &&
+            target.snapshot.draft && !holdsWriting(target.snapshot.draft) &&
+            !target.snapshot.submissions?.length && !target.snapshot.attempts?.length;
+          if ((target || replaceEmpty !== null) && !emptyCover || !guard())
+            throw Error('This document already has writing. Keep both versions for now.');
           const adopted = { ...current, id: ownId, writerId, stamp: crypto.randomUUID(), active: 1 };
           const history = structuredClone(current);
           for (const entry of history.snapshot.uploadState?.entries ?? []) {

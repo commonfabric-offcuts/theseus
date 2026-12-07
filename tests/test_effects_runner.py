@@ -131,6 +131,9 @@ class EffectsRunnerCase(unittest.TestCase):
         core_fixture.StoreCase.setUp(self)
         self.root = self.path.parent.resolve()
         self.clock = Clock()
+        power = mock.patch('aim_next.machine_health.mac_power', return_value=('ac', 100, False))
+        power.start()
+        self.addCleanup(power.stop)
         clock_patch = mock.patch('aim_next.delivery._now_ms',side_effect=self.clock.wall_ms)
         clock_patch.start(); self.addCleanup(clock_patch.stop)
         self.clock_patch = clock_patch
@@ -710,8 +713,9 @@ class EffectsRunnerCase(unittest.TestCase):
             if timer.ident is not None:timer.join()
         self.assertEqual(result['status'],'stopped')
         writes=[t for t,s in statements if s=='BEGIN IMMEDIATE']
-        self.assertEqual(len(writes),5,'idle must acquire, renew and record its stop, never claim or poll by writing')
-        for actual,expected in zip(writes,(0,9,18,27,28.15)):
+        self.assertEqual(len(writes),6,'idle acquires, samples the host once, renews and records its stop')
+        self.assertEqual(len([sql for _,sql in statements if sql.startswith("INSERT INTO metadata") and "'health.machine'" in sql]), 1)
+        for actual,expected in zip(writes,(0,0,9,18,27,28.15)):
             self.assertLess(abs(actual-writes[0]-expected),0.75)
         due_reads=[t for t,s in statements if 'SELECT next_due_ms' in s]
         self.assertGreaterEqual(len(due_reads),1)
@@ -1217,14 +1221,14 @@ finally:db.close()
             def __init__(watch,path):super().__init__(path);watches.append(watch)
             def close(watch):close_counts.append(len(active));super().close()
         original_effect=Store._effect
-        def effect(store,guard,action):
+        def effect(store,guard,action,**kwargs):
             def observed(db,now):
                 value,changed=action(db,now)
                 if value.get('claims'):
                     effects.append(dict(transaction_open=db.in_transaction,active_handles=len(active)))
                     if force_early_close:watches[0].close()
                 return value,changed
-            return original_effect(store,guard,observed)
+            return original_effect(store,guard,observed,**kwargs)
         def emit(event):
             self.trace.append(event)
             if event['event']=='settled':watches[0].stopped=True

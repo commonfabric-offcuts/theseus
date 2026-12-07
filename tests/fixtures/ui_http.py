@@ -1303,6 +1303,9 @@ def main():
                             answer = current._effect(guard, preview)
                         if not request["enabled"]:
                             signal_config.unlink(missing_ok=True)
+                    elif freshness and request["method"] == "health_record_opening":
+                        answer = command("performance.record", "health-record-opening",
+                                         {"records": [request["record"]]})
                     elif freshness and request["method"] == "health":
                         # The fixture agent's wakes through Core's own runner acts, for
                         # the Health page (docs/health.md). "start" gives it a queue
@@ -1442,6 +1445,14 @@ def main():
                     elif freshness and request["method"] == "agent_view":
                         # What the fixture's agent (or {"actor": an agent}) is given by a view, as its CLI reads it.
                         answer = store().view(request.get("actor", "fixture-notebook-agent"), request["name"], request.get("args") or {})
+                    elif freshness and request["method"] == "agent_read_and_ack":
+                        sender, message_id = request["sender"], request["message_id"]
+                        source = store().view(sender, "source", {"source_ref": {"kind": "message", "id": message_id}})
+                        assert source.get("source_ref", {}).get("id") == message_id, source
+                        deliveries = store().view(sender, "deliveries", {})["items"]
+                        delivery = next(item for item in deliveries if item["message_id"] == message_id)
+                        answer = command("delivery.ack", request["operation_id"], {},
+                                         {"delivery_id": delivery["id"]}, sender=sender)
                     elif freshness and request["method"] == "outcome_change":
                         # Someone who organises an outcome changes its record, as the CLI
                         # does: {"owner": id} hands it on, {"member": id, "present": bool}
@@ -1655,15 +1666,25 @@ def main():
                         if kind in ("pipeline.configure", "pipeline.stages_set"):
                             current = store().view(sender, "pipeline", {"workspace_id": workspace, "limit": 1})["pipeline"]
                             expected = {"pipeline_revision": current["version"] if current else 0}
+                        elif kind in ("pipeline.release_group_record", "pipeline.release_group_offer", "pipeline.release_group_merge_gate"):
+                            current = store().view(sender, "pipeline", {"workspace_id": workspace, "section": "now", "limit": 1})
+                            expected = {"release_plan_revision": current["facts"]["release_options"]["revision"]}
                         elif "number" in target:
                             expected = {"item_revision": store().view(sender, "pipeline_item", target)["item"]["version"]}
                         elif "piece_id" in target:
-                            [piece] = [piece for piece in store().view(sender, "pipeline", {"workspace_id": workspace, "section": "now"})["pieces"]
-                                       if piece["id"] == target["piece_id"]]
+                            current = store().view(sender, "pipeline", {"workspace_id": workspace, "section": "now"})
+                            open_pieces = current["pieces"] + ([current["release_piece"]] if current["release_piece"] else [])
+                            [piece] = [piece for piece in open_pieces if piece["id"] == target["piece_id"]]
                             expected = {"piece_revision": piece["version"]}
                         else:
                             expected = {}
-                        answer = command(kind, operation, args, target, expected, sender=sender, refusable=request.get("refusable", False))
+                        if "at_ms" in request:
+                            # The isolated test clock supplies historical stage durations to the real pipeline commands.
+                            from unittest.mock import patch
+                            with patch("aim_next.pipeline._now_ms", return_value=request["at_ms"]):
+                                answer = command(kind, operation, args, target, expected, sender=sender)
+                        else:
+                            answer = command(kind, operation, args, target, expected, sender=sender, refusable=request.get("refusable", False))
                     elif freshness and request["method"] == "targets":
                         # Someone acts on an outcome's target, checks or kind as their CLI does
                         # (docs/targets.md), as the person, w1's owner, fenced on the revision
