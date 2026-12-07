@@ -6,7 +6,7 @@
 // the dossier down into the shelf, the lower right corner where the rail is
 // not drawn.
 import { openMessageMenu } from './message-menu.mjs';
-import { archiveOrder, dossierOf, keyOf } from './stack-order.mjs';
+import { archiveOrder, dossierOf, keyOf, positionOf } from './stack-order.mjs';
 import { keyAction } from './pane-keys.mjs';
 import { ArchiveTrash } from './archive-trash.mjs';
 import { DossierTagPanel, noTagMatches, tagPanelRows } from './dossier-tag-panel.mjs';
@@ -53,10 +53,11 @@ export class ArchiveShelf {
   // restore brings a dossier back; undo is the feed's one-key undo; changed says the shelf began or stopped being
   // drawn (the rail moved beside the page or away), outside any redraw of the feed.
   constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null, readTrashCounts = null,
-    readTags = null, tagArchived = null, tagSwitches = null, tagFailed = () => {},
+    readTags = null, tagArchived = null, tagSwitches = null, tagFailed = () => {}, nameOf = id => id,
     allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null }) {
     this.moveToTrash = moveToTrash;
     this.tagArchived = tagArchived;
+    this.nameOf = nameOf;
     this.pickedTag = tagSwitches?.picked() ?? null;
     this.learnTagCount = tagSwitches?.learnCount;
     this.doc = doc; this.restore = restore; this.undo = undo; this.changed = changed; this.unread = unread;
@@ -422,7 +423,11 @@ export class ArchiveShelf {
       if (index === SHEETS - 1) for (let line = 0; line < 3; line += 1) sheet.append(element(doc, 'span', 'shelf-line'));
       folder.append(sheet);
     }
-    replica.append(folder, element(doc, 'span', 'shelf-title'), element(doc, 'span', 'shelf-new'), element(doc, 'span', 'shelf-size'));
+    const label = element(doc, 'span', 'shelf-label');
+    const attribution = element(doc, 'span', 'shelf-attribution');
+    attribution.hidden = true;
+    label.append(element(doc, 'span', 'shelf-title'), attribution);
+    replica.append(folder, label, element(doc, 'span', 'shelf-new'), element(doc, 'span', 'shelf-size'));
     // One dossier per press: the second click of a double-click lands where the next replica has closed up, and
     // brings nothing back.
     replica.onclick = event => {
@@ -438,13 +443,21 @@ export class ArchiveShelf {
     const title = section?.querySelector('.stack-name')?.textContent?.trim() || projected?.name || (stack.head.body ?? '').split('\n')[0].slice(0, 80) || 'Dossier';
     const card = section?.querySelector('.message-card'), view = this.doc.defaultView;
     const style = (node, name) => node && view ? view.getComputedStyle(node).getPropertyValue(name).trim() : '';
-    return { title, starred, count: projected?.count ?? 1 + stack.replies.length,
+    const position = positionOf(stack);
+    const acts = stack.head.acts;
+    const by = (projected ?? ((position?.aside_revision ?? -1) >= (acts?.aside_revision ?? -1) ? position : acts))?.archived_by;
+    const attribution = by ? `Archived by ${this.nameOf(by) || by}` : '';
+    return { title, starred, attribution, count: projected?.count ?? 1 + stack.replies.length,
       fresh: projected?.unread ?? [stack.head, ...stack.replies].filter(this.unread).length,
       colours: [['--replica-card', style(card, 'background-color')], ['--replica-edge', style(card, 'border-top-color')],
         ['--replica-folder', style(section, '--stack-folder')], ['--stack-star', style(section, '--stack-star')]] };
   }
-  dress(replica, { title, starred, count, fresh, colours }) {
+  dress(replica, { title, starred, attribution, count, fresh, colours }) {
     replica.querySelector('.shelf-title').textContent = title;
+    const by = replica.querySelector('.shelf-attribution');
+    by.hidden = !attribution;
+    by.textContent = attribution;
+    replica.dataset.delegatedArchive = String(Boolean(attribution));
     replica.parentElement.querySelector('.shelf-menu')?.setAttribute('aria-label', 'Actions for ' + title);
     const replies = Math.max(0, count - 1), replyWords = replies === 1 ? '1 reply' : `${replies} replies`;
     const size = replica.querySelector('.shelf-size');
@@ -455,7 +468,7 @@ export class ArchiveShelf {
       else size.removeAttribute('aria-label');
     }
     const mark = replica.querySelector('.shelf-new'); mark.hidden = !fresh; mark.textContent = fresh ? `${fresh} new` : '';
-    const words = `${replyWords}${fresh ? `, ${fresh} new` : ''}`;
+    const words = `${replyWords}${fresh ? `, ${fresh} new` : ''}${attribution ? `, ${attribution}` : ''}`;
     replica.title = `${title}: ${words}. Click to bring it back.`;
     replica.setAttribute('aria-label', `${title}${starred ? ', starred' : ''}, ${words}`);
     replica.dataset.archiveStarred = String(Boolean(starred));

@@ -196,7 +196,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ] [--limit N] "
          "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
          "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
-         "| thumb MESSAGE [--off] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N TEXT|- "
+         "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
          "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--nature TEXT] [--stands TEXT | --release-chart OUTCOME [--release-chart-since YYYY-MM-DD] [--release-chart-on-change]] [--now TEXT] [--next TEXT] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
@@ -381,6 +381,11 @@ def _parser(verbs_out=None):
     withdraw = verb("withdraw")
     withdraw.add_argument("message")
     withdraw.add_argument("--operation")
+    archive = verb("archive-dossier")
+    archive.add_argument("root")
+    archive.add_argument("--for", dest="archive_reader", required=True)
+    archive.add_argument("--request", required=True)
+    archive.add_argument("--operation")
     thumb = verb("thumb")
     thumb.add_argument("message")
     thumb.add_argument("--off", action="store_true")
@@ -2232,6 +2237,21 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
     def do_withdraw(self):
         result = self.command("message.withdraw", {"message_id": self.options.message}, {}, operation=self.operation_of())
         self.out.plain("Question withdrawn: %s%s" % (result["message_id"], "" if result["changed"] else " (already so)"))
+
+    def do_archive_dossier(self):
+        target = {"message_id": self.options.root, "reader_id": self.options.archive_reader}
+        args = {"request_id": self.options.request}
+        operation = self.operation_of()
+        if operation is not None and (self.outbox() / (operation + ".request.json")).exists():
+            directory, request, envelope = self._saved_operation()
+            if envelope["kind"] != "stack.archive_for" or envelope["target"] != target or envelope["args"] != args:
+                self.refuse("OPERATION_PAYLOAD_MISMATCH", "Operation %s already names a different archive" % operation)
+            result = self._retry_saved(directory, request, envelope)
+        else:
+            source = self.view("source", {"source_ref": {"kind": "message", "id": self.options.request}})
+            result = self.command("stack.archive_for", target, args, {"request_revision": source["revision"]}, operation=operation)
+        self.out.plain("Archived %s for %s by %s through #%d" %
+                       (result["message_id"], result["reader_id"], result["archived_by"], result["through"]))
 
     def do_thumb(self):
         """A thumbs-up: read and understood, said without a message (docs/thumbs.md)."""
