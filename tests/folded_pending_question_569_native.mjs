@@ -85,7 +85,8 @@ try {
       assert.equal(sent.status, 'committed', JSON.stringify(sent));
       const pending = dossier.locator('.stack-pending-question');
       if (before) {
-        await dossier.locator(`[data-id="${sent.result.message_id}"]`).waitFor();
+        await dossier.locator(`[data-id="${sent.result.message_id}"]`).waitFor({ state: 'attached' });
+        assert.ok(await pair.getByText('The workshop opens at nine.', { exact: true }).isVisible());
         assert.equal(await pending.count(), 0);
         assert.equal(await pair.getByText('The workshop opens at nine.', { exact: true }).count(), 1);
       } else {
