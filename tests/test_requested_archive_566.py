@@ -51,7 +51,7 @@ class RequestedArchive(StackCase):
         self.assertEqual(self.told(after=before), [("actor", "owner")])
         raw = self.sql("SELECT owner,actor_id,value FROM message_acts WHERE kind='aside' ORDER BY id")
         self.assertEqual([(owner, agent) for owner, agent, _ in raw], [("owner", "agent-a")] * 3)
-        self.assertEqual(json.loads(raw[0][2])["request"], {"id": request, "revision": 1, "quote": body, "agent_id": "agent-a"})
+        self.assertEqual(json.loads(raw[0][2])["request"], {"id": request, "revision": 1, "authorized_revision": 1, "quote": body, "agent_id": "agent-a"})
 
         self.post("New answer for the reader", reply_to=settled, addressees=["owner"], intent="tell")
         self.assertNotIn(roots[0], self.shelf("owner"))
@@ -92,6 +92,59 @@ class RequestedArchive(StackCase):
         result = self.committed(self.archive(root, request))
         self.assertEqual(result["through"], self.source({"kind": "message", "id": before})["seq"])
         self.assertIn(root, self.open_ids("owner"))
+
+    def test_edit_grants_new_dossiers_through_that_revision_and_keeps_later_replies(self):
+        initially_named = self.post("Named in the original request")
+        older = self.post("An existing dossier")
+        request = self.request("Archive %s" % initially_named)
+        self.committed(self.archive(initially_named, request))
+        self.committed(self.command("stack.aside", {"through": None}, target={"message_id": initially_named},
+                                    expected={"aside_revision": 1}))
+
+        newer = self.post("Created after the original request")
+        before_edit = self.post("Reply before the edit", reply_to=older, addressees=["owner"], intent="tell")
+        words = "Archive %s, %s and %s" % (initially_named, older, newer)
+        self.committed(self.command("message.edit", {"body": words}, target={"message_id": request},
+                                    expected={"message_revision": 1}))
+        self.rejected(self.archive(older, request), "REVISION_CONFLICT")
+        self.rejected(self.archive(initially_named, request, revision=2), "ARCHIVE_REQUEST_USED")
+
+        earlier = self.committed(self.archive(older, request, revision=2))
+        self.assertEqual(earlier["through"], self.source({"kind": "message", "id": before_edit})["seq"])
+        self.assertIn(older, self.shelf("owner"))
+        self.committed(self.archive(newer, request, revision=2))
+        self.assertIn(newer, self.shelf("owner"))
+        self.post("A new reply after the edit", reply_to=newer, addressees=["owner"], intent="tell")
+        self.assertIn(newer, self.open_ids("owner"))
+
+    def test_later_edit_does_not_move_a_retained_dossiers_boundary(self):
+        first = self.post("Named in revision one")
+        second = self.post("Added in revision two")
+        request = self.request("Archive %s" % first)
+        with patch("aim_next.delivery._now_ms", return_value=2000), patch("aim_next.conversation._now_ms", return_value=2000):
+            self.committed(self.command("message.edit", {"body": "Archive %s and %s" % (first, second)},
+                                        target={"message_id": request}, expected={"message_revision": 1}))
+            self.post("A reply after the grant in the same millisecond", reply_to=second, addressees=["owner"], intent="tell")
+        self.committed(self.command("message.edit", {"body": "Please archive dossiers `%s` and `%s`." % (first, second)},
+                                    target={"message_id": request}, expected={"message_revision": 2}))
+        result = self.committed(self.archive(second, request, revision=3))
+        self.assertEqual(result["through"], self.source({"kind": "message", "id": second})["seq"])
+        self.assertIn(second, self.open_ids("owner"))
+
+    def test_old_edit_without_a_sequence_uses_its_timestamp_conservatively(self):
+        first = self.post("Initially named")
+        request = self.request("Archive %s" % first)
+        with patch("aim_next.conversation._now_ms", return_value=1000):
+            second = self.post("Created before the edit")
+            before = self.post("Earlier reply", reply_to=second)
+        with patch("aim_next.delivery._now_ms", return_value=2000), patch("aim_next.stacks.record_archive_request_edit"):
+            self.committed(self.command("message.edit", {"body": "Archive %s and %s" % (first, second)},
+                                        target={"message_id": request}, expected={"message_revision": 1}))
+        with patch("aim_next.conversation._now_ms", return_value=2000):
+            self.post("An ambiguous same-millisecond reply", reply_to=second, addressees=["owner"], intent="tell")
+        result = self.committed(self.archive(second, request, revision=2))
+        self.assertEqual(result["through"], self.source({"kind": "message", "id": before})["seq"])
+        self.assertIn(second, self.open_ids("owner"))
 
     def test_personal_placement_at_request_time_takes_precedence(self):
         root = self.post("First dossier")

@@ -45,10 +45,14 @@ named dossier.
 Core checks the request’s current revision, its human author and addressee,
 and that it names the canonical root. Both must be able to read the dossier.
 The archive belongs to the requester and has the agent’s attribution. The
-record keeps the request ID, revision, exact text and the archiving agent. The archive boundary
-ends at the latest visible dossier member when the person asked. Replies
-arriving afterwards follow the normal return rule. A request applies once per
-named dossier, so Bring back also defeats a later replay of that request.
+record keeps the request ID, current revision and exact text, the revision
+that authorized the dossier, and the archiving agent. Each dossier’s boundary
+is the newest visible member at the first revision that named it continuously
+through the current request. Adding a dossier in an edit uses that edit’s
+boundary. Later replies still return the dossier. For edits predating the
+recorded boundary, only replies with a timestamp strictly earlier than the edit
+can advance it beyond the original send. Bring back leaves the request used for
+that dossier, even if the requester edits it again.
 Personal Archive, Bring back and Trash keep their existing commands.
 
 When the first Archive page is conclusively empty, the same response can

@@ -58,7 +58,7 @@ import re
 from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size
 from .delivery import _now_ms
 from .whispers import VISIBLE, visible
-from .message_edit import current_words, words, withheld
+from .message_edit import current_words, words, words_at, withheld
 from .topic_reading import message_key, unread_groups
 from .marks import MARKED
 from . import cover_values, dossier_order
@@ -872,6 +872,43 @@ def _archive_request_targets(body, agent):
     return targets
 
 
+def _archive_edit_key(message, revision):
+    return "archive_request_edit.v1:%s:%d" % (message, revision)
+
+
+def record_archive_request_edit(db, message, revision, body):
+    """Record the send and act boundaries at a reader's edit of an archive directive."""
+    if len(body) > 8000 or "archive" not in body.lower():
+        return
+    author = db.execute("SELECT addressees,writer_id FROM messages WHERE id=?", (message,)).fetchone()
+    if author["writer_id"] is not None or not any(_archive_request_targets(body, each)
+                                                for each in json.loads(author["addressees"])):
+        return
+    boundary = db.execute("SELECT (SELECT coalesce(max(seq),0) FROM messages), "
+                          "(SELECT coalesce(max(id),0) FROM message_acts)").fetchone()
+    db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_archive_edit_key(message, revision), json.dumps(tuple(boundary))))
+
+
+def _archive_grant(db, request, revision, edited_ms, original, agent, root, topic):
+    # Wording edits retain the old boundary. Removing and adding the name
+    # starts a fresh grant for a dossier this request has never archived.
+    while revision > 1:
+        old_body, old_time = words_at(db, request, revision - 1, plain=True)
+        targets = _archive_request_targets(old_body, agent)
+        if (root, None) not in targets and (root, topic) not in targets:
+            break
+        revision -= 1
+        edited_ms = old_time
+    if revision == 1:
+        return revision, original["seq"], None, original["sent_ms"], None
+    snapshot = db.execute("SELECT value FROM metadata WHERE key=?", (_archive_edit_key(request, revision),)).fetchone()
+    if snapshot is None:
+        # An old edit has milliseconds but no exact boundary within a tick.
+        return revision, original["seq"], None, edited_ms, edited_ms
+    message_seq, act_id = json.loads(snapshot["value"])
+    return revision, message_seq, act_id, edited_ms, None
+
+
 class Stacks:
     def _acted_message(self, db, actor, target, *, topic=None):
         """The message an act names, read only by someone who reads its topic; refused as unknown otherwise."""
@@ -977,7 +1014,7 @@ class Stacks:
             raise Refusal("ARCHIVE_REQUEST_REQUIRED", "Use a current archive request from that reader addressed to this agent")
 
         root = _identifier(target["message_id"], "message_id")
-        body, _, _ = current_words(db, request, plain=True)
+        body, current_revision, edited_ms = current_words(db, request, plain=True)
         targets = _archive_request_targets(body, actor)
         if not any(message_id == root for message_id, _ in targets):
             raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The reader’s request must explicitly name this dossier")
@@ -987,23 +1024,28 @@ class Stacks:
         self._acted_message(db, reader, {"message_id": root})
         if any(StackRoots(db, each).root(root) != root for each in (actor, reader)):
             raise Refusal("STACK_CHANGED", "This is no longer the first message of the requested dossier")
-        if message["seq"] > row["seq"]:
-            raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The archive request must follow the dossier")
         if (self._act_value(db, root, "trash", reader) or {}).get("trashed"):
             raise Refusal("ARCHIVE_UNAVAILABLE", "The requested dossier is in the reader’s Trash")
         if db.execute("SELECT 1 FROM message_acts WHERE message_id=? AND kind='aside' AND owner=? "
                       "AND json_extract(value,'$.request.id')=? LIMIT 1", (root, reader, request)).fetchone():
             raise Refusal("ARCHIVE_REQUEST_USED", "This request already archived the named dossier")
-        latest = db.execute("SELECT at_ms,revision FROM message_acts WHERE message_id=? AND kind='aside' AND owner=? "
+        grant_revision, request_seq, request_act, grant_ms, legacy_edit = _archive_grant(
+            db, request, current_revision, edited_ms, row, actor, root, topic["id"])
+        latest = db.execute("SELECT id,at_ms,revision FROM message_acts WHERE message_id=? AND kind='aside' AND owner=? "
                             "ORDER BY revision DESC LIMIT 1", (root, reader)).fetchone()
-        # A tie cannot prove the reader made that decision before the request.
-        if latest and latest["at_ms"] >= row["sent_ms"]:
+        # Without a recorded act boundary, a tie cannot prove the reader decided before the grant.
+        if latest and (latest["id"] > request_act if request_act is not None else latest["at_ms"] >= grant_ms):
             raise Refusal("ARCHIVE_REQUEST_STALE", "The reader changed this archive after the request")
-        through = db.execute(MEMBERS + " SELECT max(m.seq) FROM members p JOIN messages m ON m.id=p.id"
-                             " WHERE m.seq<=:request_seq AND (m.private_to IS NULL OR m.author_id=:agent OR m.private_to=:agent)",
-                             {"root": root, "actor": reader, "request_seq": row["seq"], "agent": actor}).fetchone()[0]
+        through, saw_root = db.execute(
+            MEMBERS + " SELECT max(m.seq), max(m.id=:root) FROM members p JOIN messages m ON m.id=p.id"
+            " WHERE (m.seq<=:request_seq OR m.sent_ms<:legacy_edit)"
+            " AND (m.private_to IS NULL OR m.author_id=:agent OR m.private_to=:agent)",
+            {"root": root, "actor": reader, "request_seq": request_seq, "legacy_edit": legacy_edit, "agent": actor},
+        ).fetchone()
+        if not saw_root:
+            raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The archive request must follow the dossier")
         revision = (latest["revision"] if latest else 0) + 1
-        proof = {"id": request, "revision": source["revision"], "quote": body, "agent_id": actor}
+        proof = {"id": request, "revision": current_revision, "authorized_revision": grant_revision, "quote": body, "agent_id": actor}
         version = self._record_act(db, "aside", message, reader, actor, {"through": through, "request": proof}, revision, tell=False)
         self._change(db, "actor", reader, "acts", topic["id"], version)
         result = {"message_id": root, "topic_id": topic["id"], "reader_id": reader, "archived_by": actor,
