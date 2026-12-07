@@ -1011,8 +1011,17 @@ class Runner:
             raise RunnerError("RUNNER_STORAGE_ERROR", "Runner schedule could not be confirmed") from error
 
     def _owner_signal_actionable(self, db, topic, message, recipient=owner_signal.RECIPIENT):
-        return (self._closed(db, topic["workspace_id"]) is None
-                and self._ask_waits(db, topic, message, recipient))
+        if self._closed(db, topic["workspace_id"]) is not None:
+            return False
+        if message["intent"] == "ask":
+            return self._ask_waits(db, topic, message, recipient)
+        return db.execute(
+            "SELECT 1 FROM deliveries d INDEXED BY ordinary_message_delivery "
+            "CROSS JOIN delivery_groups g ON g.id=d.group_id "
+            "WHERE d.message_id=? AND d.recipient_id=? AND d.revision=1 AND d.answer_id IS NULL "
+            "AND d.state='pending' AND g.active=1",
+            (message["id"], recipient),
+        ).fetchone() is not None
 
     def record_machine_health(self, guard, runner_token, sample, sender_revision=None):
         def action(db, now):
