@@ -57,9 +57,10 @@ export class TeamCardCalendar {
   }
 
   mount(card, row) {
-    const state = this.cards.get(row.actor_id) ?? { start: currentCalendarStart(this.today), started: -Infinity };
+    const state = this.cards.get(row.actor_id) ?? { start: currentCalendarStart(this.today), ranges: new Map() };
     const { doc } = this;
     const section = element(doc, 'section', 'agent-calendar');
+    section.tabIndex = -1;
     const header = element(doc, 'header', 'agent-calendar-header');
     const label = element(doc, 'h3', 'agent-card-label', 'Calendar');
     const range = element(doc, 'span', 'agent-calendar-range');
@@ -73,7 +74,7 @@ export class TeamCardCalendar {
     const status = element(doc, 'p', 'agent-card-empty agent-calendar-status');
     section.append(header, grid, status);
     card.append(section);
-    Object.assign(state, { actor: row.actor_id, name: row.name || row.actor_id, card, range, back, today, forward, grid,
+    Object.assign(state, { actor: row.actor_id, name: row.name || row.actor_id, card, section, range, back, today, forward, grid,
       status, buttons: new Map() });
     this.cards.set(row.actor_id, state);
     this.paint(state);
@@ -85,7 +86,7 @@ export class TeamCardCalendar {
 
   navigate(state, start) {
     if (state.start === start) return;
-    Object.assign(state, { start, value: undefined, started: -Infinity });
+    state.start = start;
     this.paint(state);
     void this.refresh();
   }
@@ -110,8 +111,9 @@ export class TeamCardCalendar {
         state.grid.append(day);
       }
     }
-    state.grid.setAttribute('aria-busy', String(!state.value));
-    const counts = new Map(state.value?.map(row => [row.date, row.post_count]) ?? []);
+    const value = state.ranges.get(state.start)?.days;
+    state.grid.setAttribute('aria-busy', String(!value));
+    const counts = new Map(value?.map(row => [row.date, row.post_count]) ?? []);
     for (const [date, day] of state.buttons) {
       const count = counts.get(date) ?? 0;
       const outside = date < this.recordsBegin || date > this.today;
@@ -121,7 +123,7 @@ export class TeamCardCalendar {
       day.dataset.dot = dotSize(count);
       day.setAttribute('aria-label', `${longDate.format(Date.parse(date))}${count ? `, ${count} ${count === 1 ? 'post' : 'posts'}` : ''}`);
     }
-    state.status.textContent = state.value && ![...counts.values()].some(Boolean)
+    state.status.textContent = value && ![...counts.values()].some(Boolean)
       ? state.today.disabled ? 'No posts in the last two weeks' : 'No posts in these two weeks'
       : '';
   }
@@ -135,18 +137,18 @@ export class TeamCardCalendar {
       this.today = today;
       for (const state of this.cards.values()) {
         if (state.start === previous && state.start !== currentCalendarStart(today)) {
-          Object.assign(state, { start: currentCalendarStart(today), started: -Infinity, value: undefined });
+          state.start = currentCalendarStart(today);
         }
         this.paint(state);
       }
     }
     const due = [...this.visible].map(actor => this.cards.get(actor))
-      .filter(state => state && now - state.started >= MINUTE);
+      .filter(state => state && now - (state.ranges.get(state.start)?.started ?? -Infinity) >= MINUTE);
     if (!due.length) return;
     const start = due[0].start;
     const requested = due.filter(state => state.start === start).slice(0, BATCH);
     const actor_ids = requested.map(state => state.actor);
-    for (const state of requested) state.started = now;
+    for (const state of requested) state.ranges.set(start, { ...state.ranges.get(start), started: now });
     this.reading = true;
     try {
       const answer = await this.read('workspace_team_card_calendar', {
@@ -157,9 +159,9 @@ export class TeamCardCalendar {
       this.today = answer.today;
       for (const item of answer.items) {
         const state = this.cards.get(item.actor_id);
-        if (!state || !actor_ids.includes(item.actor_id) || state.start !== start) continue;
-        state.value = item.days;
-        this.paint(state);
+        if (!state || !actor_ids.includes(item.actor_id) || !state.ranges.has(start)) continue;
+        state.ranges.get(start).days = item.days;
+        if (state.start === start) this.paint(state);
       }
     } catch {
       // The next visibility refresh can retry without disturbing the card.
@@ -189,8 +191,10 @@ export class TeamCardCalendar {
     dialog.addEventListener('close', () => {
       dialog.remove();
       if (this.dialog === dialog) this.dialog = null;
-      const current = this.cards.get(state.actor)?.buttons.get(date) ?? opener;
-      if (current.isConnected && !current.disabled) current.focus();
+      const current = this.cards.get(state.actor);
+      const target = current?.buttons.get(date) ?? opener;
+      if (target.isConnected && !target.disabled) target.focus();
+      else if (current?.section.isConnected) current.section.focus();
     });
     dialog.showModal();
     close.focus();

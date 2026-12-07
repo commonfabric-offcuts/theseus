@@ -14,10 +14,10 @@ test('calendar reads group visible card ranges and throttle each range to a minu
   context.mock.method(Date, 'now', () => now);
   const snapshots = [];
   const states = [
-    { actor: 'recent-a', start, started: -Infinity },
-    { actor: 'recent-b', start, started: -Infinity },
-    { actor: 'past', start: '2026-11-15', started: -Infinity },
-    { actor: 'offscreen', start, started: -Infinity },
+    { actor: 'recent-a', start, ranges: new Map() },
+    { actor: 'recent-b', start, ranges: new Map() },
+    { actor: 'past', start: '2026-11-15', ranges: new Map() },
+    { actor: 'offscreen', start, ranges: new Map() },
   ];
   const calendar = Object.assign(Object.create(TeamCardCalendar.prototype), {
     cards: new Map(states.map(state => [state.actor, state])),
@@ -35,16 +35,21 @@ test('calendar reads group visible card ranges and throttle each range to a minu
   });
   await calendar.refresh();
   assert.deepEqual(snapshots.map(row => row.actor_ids), [['recent-a', 'recent-b'], ['past']]);
-  assert.equal(states[3].value, undefined);
+  assert.equal(states[3].ranges.size, 0);
   assert.ok(snapshots.every(row => row.name === 'workspace_team_card_calendar' && row.time_zone === 'UTC'));
   now += 59_999;
   await calendar.refresh();
   assert.equal(snapshots.length, 2);
+  calendar.navigate(states[0], '2026-11-15');
+  assert.equal(snapshots.length, 3);
+  calendar.navigate(states[0], start);
+  await Promise.resolve();
+  assert.equal(snapshots.length, 3);
   calendar.doc.visibilityState = 'hidden';
   now += 1;
   await calendar.refresh();
-  assert.equal(snapshots.length, 2);
+  assert.equal(snapshots.length, 3);
   calendar.doc.visibilityState = 'visible';
   await calendar.refresh();
-  assert.equal(snapshots.length, 4);
+  assert.equal(snapshots.length, 5);
 });
