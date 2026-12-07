@@ -5,7 +5,10 @@ from unittest.mock import patch
 
 from aim_next import Store
 from aim_next.operation_records import record_operation
-from aim_next.team_calendar import FIRST_TIMED_POST, LEGACY_POSTS, TIMED_POST_BOUND, TIMED_POSTS, calendar_zone, day_start_ms
+from aim_next.team_calendar import (
+    FIRST_TIMED_POST, LEGACY_DAY_COUNTS, LEGACY_POSTS, TIMED_DAY_COUNTS, TIMED_POST_BOUND,
+    TIMED_POSTS, calendar_zone, day_start_ms,
+)
 import test_workspace_team_278 as team_fixture
 
 
@@ -118,14 +121,18 @@ class CalendarCase(unittest.TestCase):
         self.assertEqual(self.day_view(date="2026-02-30")["error"]["code"], "INVALID_ARGUMENT")
         self.assertEqual(self.day_view(time_zone="../UTC")["error"]["code"], "INVALID_ARGUMENT")
         scope = {"actor": "owner", "member": "agent-a", "members": '["agent-a"]',
-                 "since": CUTOVER - 1, "until": CUTOVER + 1, "before_seq": 20, "last_row": 20}
+                 "since": CUTOVER - 1, "until": CUTOVER + 1, "before_seq": 20, "last_row": 20,
+                 "days": f"[[{CUTOVER - 1},{CUTOVER + 1}]]"}
         plans = []
-        for sql in (TIMED_POSTS, LEGACY_POSTS, TIMED_POST_BOUND, FIRST_TIMED_POST):
+        for sql in (TIMED_POSTS, LEGACY_POSTS, TIMED_POST_BOUND, FIRST_TIMED_POST,
+                    TIMED_DAY_COUNTS, LEGACY_DAY_COUNTS):
             plans.append("\n".join(row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + sql, scope)))
         self.assertIn("operations_actor_recorded (actor_id=? AND recorded_ms>? AND recorded_ms<?)", plans[0])
         self.assertIn("sqlite_autoindex_messages_2 (author_id=? AND operation_id=?)", plans[0])
         self.assertIn("SEARCH m USING INTEGER PRIMARY KEY (rowid<?)", plans[1])
         self.assertIn("operations_recorded (recorded_ms>?)", plans[2])
         self.assertIn("SEARCH o USING INTEGER PRIMARY KEY (rowid<?)", plans[3])
+        self.assertIn("operations_actor_recorded (actor_id=? AND recorded_ms>? AND recorded_ms<?)", plans[4])
+        self.assertIn("SEARCH m USING INTEGER PRIMARY KEY (rowid<?)", plans[5])
         for plan in plans:
             self.assertNotIn("SCAN m\n", plan + "\n")
