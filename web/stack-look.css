@@ -1200,7 +1200,7 @@ button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent
 .cover-ask .cover-answer { min-block-size:var(--cover-ask-height); }
 .cover-ask-composer, .cover-ask-reply {
   grid-column:1; justify-self:start; border:0; padding:0; background:none; font:inherit;
-  font-size:13px; color:var(--muted); text-decoration:underline; cursor:pointer;
+  font-size:13px; color:var(--muted); text-decoration:underline; cursor:pointer; -webkit-tap-highlight-color:transparent;
 }
 .cover-ask-reply { min-block-size:var(--cover-ask-height); }
 .cover-ask :is(.cover-answer-status,.cover-ask-recovery) { grid-column:1 / -1; }
