@@ -356,6 +356,11 @@ export function rowsOf(stack, { level = 'folded', kept, writing = () => false, u
   return rows;
 }
 
+export function stackName(stack) {
+  const naming = stack.sourceStack ?? stack, position = positionOf(naming);
+  return position && position.root_id !== naming.head.id && 'name' in position ? position.name : actsOf(naming.head).name;
+}
+
 // A stack's head row: its name (the short name someone typed, else its first
 // message shown by one line, preview: message-preview.mjs), who replied in the order they first did,
 // and what is new: the head itself, or how many replies. The typed name is the dossier's (item 470): its
@@ -364,8 +369,7 @@ export function rowsOf(stack, { level = 'folded', kept, writing = () => false, u
 // message, its own acts say it. mintedBy: the agent that minted the name
 // (item 479), which the row says as "Named by"; null for a typed name or none.
 export function headOf(stack, { preview = item => String(item.body ?? '').split('\n')[0], unread = () => false } = {}) {
-  const naming = stack.sourceStack ?? stack, position = positionOf(naming);
-  const typed = position && position.root_id !== naming.head.id && 'name' in position ? position.name : actsOf(naming.head).name;
+  const typed = stackName(stack);
   const repliers = [];
   for (const item of stack.replies) if (!repliers.includes(item.author_id)) repliers.push(item.author_id);
   const headNew = unread(stack.head);

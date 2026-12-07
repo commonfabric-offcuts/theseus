@@ -121,7 +121,7 @@ def cover_answers(db, reader, root_id):
     return rows
 
 
-def cover_decision_words(db, reader, root_id, reply_id, cover_ms, *, agent_now=None):
+def cover_decision_words(db, reader, root_id, reply_id, cover_ms, *, decision_only_revision=None, agent_now=None):
     """Validate the one recorded choice named by a cover quotation."""
     link = db.execute(
         "SELECT l.ask_id,l.actor_id,l.value,l.active FROM messages m "
@@ -135,8 +135,28 @@ def cover_decision_words(db, reader, root_id, reply_id, cover_ms, *, agent_now=N
         return None
     question = json.loads(link["value"])
     answer = _answer(db, reader, ask, link, question)
-    if answer is None or answer["reply_id"] != reply_id or cover_ms - answer["at_ms"] < DECISION_RECENCY_MS:
+    if answer is None or answer["reply_id"] != reply_id:
         return None
+    age = cover_ms - answer["at_ms"]
+    if age < (0 if decision_only_revision is not None else DECISION_RECENCY_MS):
+        return None
+    if age == 0:
+        # The answer and the act clearing its wait can share a timestamp.
+        # Walk only this timestamp and its preceding revision so another
+        # wait clearing in the same tick cannot hide or antedate this one.
+        preceding = db.execute(
+            "WITH RECURSIVE recent(revision,at_ms,value) AS ("
+            "SELECT revision,at_ms,value FROM message_acts "
+            "WHERE message_id=:root AND kind='cover' AND owner='' AND revision=:revision "
+            "UNION ALL SELECT p.revision,p.at_ms,p.value FROM recent r "
+            "JOIN message_acts p ON p.message_id=:root AND p.kind='cover' AND p.owner='' AND p.revision=r.revision-1 "
+            "WHERE r.at_ms=:at_ms) "
+            "SELECT 1 FROM recent r, json_each(r.value,'$.waiting') w WHERE r.revision<:revision "
+            "AND json_extract(w.value,'$.ask_id')=:ask AND json_extract(w.value,'$.actor_id')=:actor LIMIT 1",
+            {"root": root_id, "revision": decision_only_revision, "at_ms": cover_ms,
+             "ask": ask["id"], "actor": link["actor_id"]}).fetchone()
+        if preceding is None:
+            return None
     if agent_now is not None:
         for message_id in (ask["id"], reply_id):
             if is_held(db, message_id, agent_now):
