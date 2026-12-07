@@ -312,6 +312,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   const stale = answer?.kind === 'stale';
   const canClose = !answer && row.can_close_stale === true && row.actor_id === viewer && Boolean(owner);
   const canReopen = stale && row.can_reopen_stale === true && Boolean(owner);
+  const lines = canClose ? text(doc, '', 'ask-choice-lines') : group;
+  if (canClose) group.append(lines);
   const actionable = !answer && row.can_choose === true && row.actor_id === viewer &&
     Number.isSafeInteger(row.revision) && row.revision > 0 && Boolean(owner);
   const edited = replyAfterEdit && row.can_reply_after_edit === true;
@@ -336,7 +338,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
         if (current()) return owner.choose(row, ordinal, () => showUpdate(doc, key), group);
       };
     } else chip.setAttribute('aria-disabled', 'true');
-    group.append(chip);
+    lines.append(chip);
     return { chip, suffix };
   });
   if (otherActionable) {
@@ -349,7 +351,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       if (edited && state?.request) return owner.checkEditedChoice(row, () => showUpdate(doc, key), group);
       if (!state?.request && !state?.reply && !owner.staleState(row)?.request) owner.other(row, other);
     };
-    controls.push(other); group.append(other);
+    controls.push(other); lines.append(other);
   }
   for (const button of controls) {
     button.onkeydown = event => {
@@ -362,7 +364,6 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     };
   }
   if (canClose) {
-    group.classList.add('ask-choice-can-close');
     close = staleButton(doc, '×', 'ask-choice-close');
     close.setAttribute('aria-label', 'Close as stale');
     close.title = 'Close as stale';
@@ -370,7 +371,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       event.stopPropagation();
       if (current()) return owner.changeStale(row, group, () => showUpdate(doc, key));
     };
-    group.append(close);
+    lines.append(close);
   }
   if (stale) {
     const status = text(doc, 'Closed as stale', 'ask-choice-status');

@@ -79,6 +79,12 @@ try {
       const inReader = page.locator('#reader-ask-choices').getByRole('group', { name: longQuestion });
       const measure = async group => {
         await group.locator('button[data-wrapped]').nth(1).waitFor();
+        const sameRow = await group.evaluate(element => {
+          const close = element.querySelector('.ask-choice-close').getBoundingClientRect();
+          const other = element.querySelector('.ask-choice-other').getBoundingClientRect();
+          return close.left >= other.right && close.top < other.bottom && close.bottom > other.top;
+        });
+        assert.equal(sameRow, true, 'Close remains beside Other on the final choice row');
         const view = await group.locator('button .ask-choice-label').evaluateAll(labels => labels.map(label => {
           const chip = label.parentElement, css = getComputedStyle(chip), box = chip.getBoundingClientRect();
           const range = document.createRange();

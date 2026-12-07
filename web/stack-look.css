@@ -1179,23 +1179,23 @@
 .cover-answer:disabled { opacity:.55; cursor:wait; }
 .cover-answer-status:empty { display:none; }
 .ask-choice-group { display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; min-width:0; inline-size:100%; margin-block:.2rem; }
-.ask-choice-can-close {
+.ask-choice-lines {
   --ask-close-space:30px; position:relative; box-sizing:border-box; min-block-size:24px;
-  padding-inline-end:var(--ask-close-space);
+  display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; min-width:0; inline-size:100%;
 }
-.ask-choice-can-close > .ask-choice-chip[data-wrapped] {
-  inline-size:calc(100% + var(--ask-close-space)); max-inline-size:none;
-  margin-inline-end:calc(-1 * var(--ask-close-space));
+/* Reserve the Close target beside the last controls. Choice labels keep the full measuring width. */
+.ask-choice-lines > :is(.ask-choice-other, .cover-answers) {
+  margin-inline-end:var(--ask-close-space);
 }
-.ask-choice-can-close:has(> .ask-choice-chip:first-child[data-wrapped]) {
-  padding-block-start:var(--ask-close-space);
+.ask-choice-lines:has(> .ask-choice-chip[data-wrapped]:nth-last-child(1 of .ask-choice-chip)) {
+  padding-block-end:var(--ask-close-space);
 }
 .ask-choice-close,.ask-choice-reopen {
   color:var(--muted); background:none; border:0; padding:0; font:inherit; cursor:pointer;
   -webkit-tap-highlight-color:transparent;
 }
 .ask-choice-close {
-  position:absolute; inset-block-start:0; inset-inline-end:0;
+  position:absolute; inset-block-end:0; inset-inline-end:0;
   display:grid; place-items:center; inline-size:24px; block-size:24px; border-radius:50%; font-size:1.15rem;
 }
 .ask-choice-close::before {
@@ -1208,7 +1208,7 @@
   .ask-choice-close:hover:not(:disabled)::before { box-shadow:inset 0 0 0 1px var(--line); }
 }
 @media (pointer:coarse) {
-  .ask-choice-can-close { --ask-close-space:50px; min-block-size:44px; }
+  .ask-choice-lines { --ask-close-space:50px; min-block-size:44px; }
   .ask-choice-close { inline-size:44px; block-size:44px; }
   .ask-choice-reopen { position:relative; }
   .ask-choice-reopen::before {
