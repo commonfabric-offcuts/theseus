@@ -713,9 +713,9 @@ check and candidate commit. Retrying the same commit beside the same live
 release keeps its recorded hold until the owner accepts it. A recurring
 finding replies to the opening message in its existing fix dossier with a
 quoted passage from that revision. A fresh finding opens a dossier.
-Before sending a speed hold, deploy saves its exact report beside the live
-instance. Retrying the same candidate finishes its Tell and records the
-original pair before checking anything new, even when the retry uses a new
+Deploy saves the first speed hold report beside the live instance before
+reading the fix dossier. Retrying the same candidate finishes its Tell and
+records the original pair before checking anything new, even when the retry uses a new
 evidence directory. If Core records a refusal because the opening was edited
 or is being edited, deploy reads the opening again and saves the passage
 before retrying. A fresh pair after the owner accepts a recorded hold

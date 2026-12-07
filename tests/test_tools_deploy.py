@@ -3040,7 +3040,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
                     fix_topics={check["check_id"]: {"topic_id": "t-open", "commit": "a" * 40}})
         first = self.pair({check["source"]: [150, 160, 170]}, {check["source"]: [100, 110, 120]})
         revised = dict(view, checks=[dict(check, source=UNITS_CHECK["source"])])
-        host = ChecksHost(self.config, checks=[(json.dumps(snapshot), 0) for snapshot in (view, view, revised, view)],
+        host = ChecksHost(self.config, checks=[(json.dumps(snapshot), 0) for snapshot in (view, view, view, revised, view)],
                           record_checks=2)
         opening = "\n  Café 📋 speed finding.\n\nOriginal details.\u2028Still the same opening."
         edited = "Updated speed finding."
@@ -3056,6 +3056,8 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
             if argv == [self.config.python, "-I", "-B", str(self.config.live / "bin/aim-next"), "--profile",
                         str(self.config.reporter_profile), "--json", "read", "t-open", "--limit", "1"]:
                 reads.append(argv)
+                if len(reads) == 1:
+                    return subprocess.CompletedProcess(argv, 1, "", "Opening unavailable on the first read")
                 revision, body = (5, edited) if rejected else (4, opening)
                 rows = [{"instance_id": "i-1", "topic": {"id": "t-open", "workspace_id": self.config.outcome}},
                         {"instance_id": "i-1", "items": [{"id": "m-opening", "topic_id": "t-open", "body": "Preview…",
@@ -3089,14 +3091,15 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
 
         with mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
                 mock.patch.object(deploy.release_speed, "measure", return_value=first) as measure:
+            self.assertIn("Opening unavailable on the first read", self.refused(run))
+            pending = deploy.pending_speed_hold(self.config, SHA)
+            original = pending.read_bytes()
             self.assertIn("MESSAGE_HELD", self.refused(run))
             self.assertIn("Response lost after committing the Tell", self.refused(run))
             self.assertEqual(host.recorded_runs, [])
-            pending = deploy.pending_speed_hold(self.config, SHA)
             alias = self.instance.with_name("instance-alias")
             alias.symlink_to(self.instance, target_is_directory=True)
             self.assertEqual(deploy.pending_speed_hold(self.config._replace(instance=alias), SHA), pending)
-            original = pending.read_bytes()
             self.evidence = self.evidence.with_name("retry-evidence")
             self.assertIn("the candidate's run of the outcome's checks was not written", self.refused(run))
             self.assertEqual(pending.read_bytes(), original)
@@ -3104,7 +3107,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
             self.assertIn("got worse in every run", self.refused(run))
             self.assertEqual(measure.call_count, 2, "a retry uses the first confirmed pair")
 
-        self.assertEqual(len(reads), 3)
+        self.assertEqual(len(reads), 4)
         self.assertEqual(len(rejected), 1)
         first_held, retried_held = held
         self.assertEqual(first_held, retried_held)

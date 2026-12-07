@@ -817,7 +817,10 @@ def speed_reply(config, topic_id, instance_id):
     return {"message": message, "revision": revision, "start": start, "end": start + len(line)}
 
 
-def tell_speed_hold(config, topic_id, instance_id, operation, passage, receipt_path, words):
+def tell_speed_hold(config, topic_id, instance_id, operation, receipt_path, words):
+    def reply_receipt(index):
+        return receipt_path.with_name("reply-" + releases.digest([receipt_path.name, operation, index]) + ".json")
+
     def send(op, source):
         reply = ["--reply-to", source["message"]]
         if source["end"] > source["start"]:
@@ -829,10 +832,16 @@ def tell_speed_hold(config, topic_id, instance_id, operation, passage, receipt_p
 
     attempt, successor = operation, 1
     try:
+        initial = reply_receipt(0)
+        try:
+            passage = json.loads(releases._read(initial, releases.MAX_FULL_BYTES))
+        except FileNotFoundError:
+            passage = speed_reply(config, topic_id, instance_id)
+            releases.publish_once(initial, releases.canonical(passage))
         while True:
-            # A successor is written before sending it. A retry can recover the
-            # exact request even if that send committed and lost its response.
-            path = receipt_path.with_name("reply-" + releases.digest([receipt_path.name, attempt]) + ".json")
+            # Each passage is saved before sending. A lost response can be
+            # retried with the same operation and quote.
+            path = reply_receipt(successor)
             try:
                 newer = json.loads(releases._read(path, releases.MAX_FULL_BYTES))
             except FileNotFoundError:
@@ -866,7 +875,7 @@ def tell_speed_hold(config, topic_id, instance_id, operation, passage, receipt_p
         send("%s-%d-r%d" % (operation, successor, newer["revision"]), newer)
 
 
-def tell_worse(config, sha, view, found, summary, *, replies=None, speed_ids=None, receipt_path=None):
+def tell_worse(config, sha, view, found, summary, *, speed_ids=None, receipt_path=None):
     """02-worse (D15): each worse check told to the coordinator in its open fix topic, or in one the reporter starts,
     each write named from (check, SHA) so a deploy run again for SHA finds the same topic and post. Returns
     {check_id: topic_id}."""
@@ -899,7 +908,7 @@ def tell_worse(config, sha, view, found, summary, *, replies=None, speed_ids=Non
                 # The rejected top-level operation from the previous tool
                 # cannot be reused for this in-stack request.
                 tell_speed_hold(config, known["topic_id"], view["instance_id"],
-                                "fix-reply-%s-%s" % (check_id, sha[:12]), replies[check_id], receipt_path, words)
+                                "fix-reply-%s-%s" % (check_id, sha[:12]), receipt_path, words)
             else:
                 as_reporter(config, "post", known["topic_id"], *words[:-1],
                             "--operation", "fix-post-%s-%s" % (check_id, sha[:12]), body)
@@ -930,11 +939,8 @@ def save_speed_hold(config, sha, head, view, measured, found, summary):
     if not speed_ids & found_ids:
         return None
     previous = {check_id: view["fix_topics"].get(check_id) for check_id in found_ids}
-    replies = {check_id: speed_reply(config, previous[check_id]["topic_id"], view["instance_id"])
-               for check_id in sorted(speed_ids & found_ids)
-               if previous[check_id] and previous[check_id]["commit"] != sha}
     receipt = {"identity": speed_hold_identity(config, sha, head, view), "measured": measured,
-               "found": found, "summary": str(summary), "fix_topics": previous, "replies": replies,
+               "found": found, "summary": str(summary), "fix_topics": previous,
                "speed_ids": sorted(speed_ids & found_ids)}
     pending = pending_speed_hold(config, sha)
     try:
@@ -950,8 +956,8 @@ def finish_speed_hold(config, sha, evidence, view, pending, receipt, *, held):
     found = receipt["found"]
     routing = dict(view, fix_topics=receipt["fix_topics"])
     report_key = releases.digest(receipt)
-    told = tell_worse(config, sha, routing, found, receipt["summary"], replies=receipt["replies"],
-                      speed_ids=receipt["speed_ids"], receipt_path=pending.with_name(report_key))
+    told = tell_worse(config, sha, routing, found, receipt["summary"], speed_ids=receipt["speed_ids"],
+                      receipt_path=pending.with_name(report_key))
     record(evidence, "02-worse", {"told": told})
     record_run(config, evidence, view, receipt["measured"], held, told)
     recorded = evidence.resolve() / ("speed-hold-%s-%s.recorded.json" % (sha, report_key))
