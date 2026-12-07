@@ -1,5 +1,5 @@
 #!/bin/bash
-# carry_ordinary.sh ITEM APPROVED_HEAD LIVE BRANCH [PR]
+# carry_ordinary.sh ITEM APPROVED_HEAD LIVE BRANCH [PR] [--prepare-only]
 # Carries an approved ordinary head onto the live commit: merges LIVE into the head in the landing folder's worktree
 # (SPEC wt), reuses that verified carry on the same source and base, pushes it to BRANCH (the PR's head branch), and fills SPEC.json (source,
 # tree, base, carry, files; pr when given). Then it runs the landing's preflight, so a file the landing may not change
@@ -7,8 +7,14 @@
 # Exit 0: carried and the preflight passed. 2: refused before the carry. 3: a conflict, or the SPEC or merge body
 # refused. 4: the push was refused. 5: carried, but the preflight refused.
 # 6: carried, but the approved comparison stopped (its receipts are under <folder>/comparisons).
+# --prepare-only leaves the approved comparison for the group scheduler.
 set +e
 . "$(dirname "$0")/kit.sh"
+PREPARE_ONLY=no
+if [ "${!#}" = "--prepare-only" ]; then
+  PREPARE_ONLY=yes
+  set -- "${@:1:$#-1}"
+fi
 ITEM="$1"; HEAD="$2"; LIVE="$3"; BR="$4"; PR="${5:-}"
 F="$(cfg work)/$ITEM-land"; REMOTE=$(cfg remote); RB=$(cfg release_branch); CLONE=$(cfg clone); SEAT=$(cfg seat)
 [ -f "$F/SPEC.json" ] || { echo "STOP: no $F/SPEC.json; make the folder with new_folder.sh"; exit 2; }
@@ -85,6 +91,7 @@ echo "CARRIED $ITEM $(date '+%-I:%M %p'): $NEW on $BR"
 /usr/bin/python3 -I "$K/land.py" "$F" --preflight --record-landing-path > "$F/carry-preflight.out" 2>&1; PRE=$?
 /usr/bin/grep -E "^(PREFLIGHT OK|STOP|AssertionError|RUNNER POLICY)" "$F/carry-preflight.out" | head -3
 [ "$PRE" = 0 ] && /usr/bin/grep -q "^PREFLIGHT OK" "$F/carry-preflight.out" || { echo "STOP: carried, but the preflight refused (exit $PRE); see $F/carry-preflight.out"; exit 5; }
+[ "$PREPARE_ONLY" = no ] || exit 0
 mkdir -p "$F/comparisons" || exit 6
 comparison=$(mktemp -d "$F/comparisons/compare-XXXXXXXX") || exit 6
 step "$comparison" node-suite "" /usr/bin/python3 -I "$K/../lane_lock.py" run --label "$ITEM approved Node comparison" -- \

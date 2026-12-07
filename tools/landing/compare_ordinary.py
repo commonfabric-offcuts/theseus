@@ -62,8 +62,10 @@ def compare(folder, receipts, early):
                      != (spec["base"], spec["source"], proposal["candidate"])):
         raise Refused("Read the current ordinary landing path for the approved carry before comparing Node")
 
+    started_ms = time.time_ns() // 1_000_000
     output = subprocess.run(("/bin/bash", str(KIT / "node_suite_check.sh"), str(carry), str(live),
                              str(receipts), str(spec_path)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    finished_ms = time.time_ns() // 1_000_000
     text = output.stdout.decode("utf-8", errors="replace")
     print(text, end="", flush=True)
     result = _result(output.returncode, text)
@@ -72,7 +74,8 @@ def compare(folder, receipts, early):
     receipts.mkdir(parents=True, exist_ok=True)
     receipt = receipts / "comparison.json"
     evidence = {"base_commit": spec["base"], "carry_commit": spec["source"], "candidate_commit": proposal["candidate"],
-                "observation": observation, "exit": output.returncode, **result}
+                "piece_id": spec["piece"], "observation": observation, "exit": output.returncode,
+                "started_ms": started_ms, "finished_ms": finished_ms, **result}
     _atomic_write(receipt, _json_bytes(evidence))
     saved = reading.get("node_comparison") or {}
     same_result = all(saved.get(key) == evidence[key] for key in ("base_commit", "carry_commit", "status", "reason"))

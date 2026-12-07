@@ -28,7 +28,7 @@ def readable(path):
 def kit_files():
     files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(KIT.iterdir())
              if p.is_file() and p.suffix in ('.py', '.sh', '.mjs')}
-    for name in ('../with_comparison.py', '../../aim_next/host_work.py'):
+    for name in ('../lane_lock.py', '../with_comparison.py', '../../aim_next/host_work.py'):
         path = KIT / name
         if not readable(path):
             stop('external helper %s is missing or unreadable' % path)

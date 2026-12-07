@@ -676,12 +676,16 @@ class Carry(Seat):
         self.assertFalse((self.landing / 'compared').exists())
 
         self.env.update(FIXTURE_APPROVED='yes', GIT_AUTHOR_DATE='2026-11-01T13:00:00Z', GIT_COMMITTER_DATE='2026-11-01T13:00:00Z')
+        prepared = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'piece-carry', '--prepare-only')
+        self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
+        self.assertIn('Reusing carry ' + saved['source'], prepared.stdout)
+        self.assertFalse((self.landing / 'compared').exists())
         second = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'piece-carry')
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertIn('Reusing carry ' + saved['source'], second.stdout)
         self.assertEqual(json.loads(path.read_text())['source'], saved['source'])
         self.assertEqual(git(self.root / 'remote.git', 'rev-parse', 'refs/heads/piece-carry'), saved['source'])
-        self.assertEqual((self.landing / 'preflight-reads').read_text().splitlines(), ['no', 'yes'])
+        self.assertEqual((self.landing / 'preflight-reads').read_text().splitlines(), ['no', 'yes', 'yes'])
         self.assertTrue((self.landing / 'compared').exists())
 
 
