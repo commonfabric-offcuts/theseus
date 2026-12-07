@@ -62,7 +62,7 @@ function topicRow(doc, item, viewer) {
   const { post } = item;
   const preview = element(doc, 'span', 'agent-card-topic-preview');
   if (post && !post.withheld) {
-    preview.textContent = post.opening ? `${post.opening} · ` : '';
+    if (post.opening) preview.append(element(doc, 'span', 'agent-card-opening', post.opening));
     if (Number.isFinite(post.sent_ms)) preview.append(timeNode(post.sent_ms, doc));
   }
   link.append(preview);

@@ -33,6 +33,7 @@
   height: 32px;
   flex: 0 0 32px;
   border-radius: 50%;
+  background: color-mix(in srgb, var(--agent-tag, var(--ink)) 68%, white);
   color: #07100e;
   font-size: .68rem;
   font-weight: 750;
@@ -55,7 +56,7 @@
   flex: 1;
   min-width: 0;
 }
-.agent-card-name, .agent-card-kind, .agent-card-where, .agent-card-topic-title, .agent-card-topic-preview {
+.agent-card-name, .agent-card-kind, .agent-card-where, .agent-card-topic-title, .agent-card-opening {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -149,7 +150,7 @@
   list-style: none;
   min-width: 0;
 }
-.agent-card-topics .agent-card-topic-list { min-height: 132px; }
+.agent-card-topics .agent-card-topic-list { grid-auto-rows: 44px; min-height: 132px; }
 .agent-card-topic-placeholder {
   display: flex;
   align-items: center;
@@ -183,6 +184,9 @@
 }
 .agent-card-topic-link:is(:hover, :focus-visible) .agent-card-topic-title { text-decoration: underline; }
 .agent-card-topic-title { font-size: .82rem; }
+.agent-card-topic-preview { display: flex; gap: .3em; min-width: 0; }
+.agent-card-topic-preview time { flex: 0 0 auto; white-space: nowrap; }
+.agent-card-opening + time::before { content: '· '; }
 .agent-card-waiting .team-hold-links { min-height: 1.35rem; }
 .agent-card-gear:is(:hover, :focus-visible), .agent-card-all:is(:hover, :focus-visible) { color: var(--ink); }
 .agent-card-all-sheet { max-width: min(460px, 100%); }
