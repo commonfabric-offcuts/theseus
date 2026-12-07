@@ -716,7 +716,9 @@ quoted passage from that revision. A fresh finding opens a dossier.
 Before sending a speed hold, deploy saves its exact report beside the live
 instance. Retrying the same candidate finishes its Tell and records the
 original pair before checking anything new, even when the retry uses a new
-evidence directory. A fresh pair after the owner accepts a recorded hold
+evidence directory. If Core records a refusal because the opening was edited
+or is being edited, deploy reads the opening again and saves the passage
+before retrying. A fresh pair after the owner accepts a recorded hold
 uses its own recording times. The duration check uses the times in the
 original local release-check summary. The browser trace and tools are in deploy evidence
 under `release-speed/`, referenced by `02-speed.json`. A refused or incomplete

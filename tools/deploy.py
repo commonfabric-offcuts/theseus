@@ -74,6 +74,12 @@ class Refused(Exception):
     """A step's result does not allow the next step."""
 
 
+class ReporterRefused(Refused):
+    def __init__(self, reason, receipt):
+        super().__init__(reason)
+        self.receipt = receipt
+
+
 def require(condition, reason):
     if not condition:
         raise Refused(reason)
@@ -764,9 +770,11 @@ def as_reporter(config, *argv):
             receipts.append(json.loads(line))
         except ValueError:
             pass
-    result = receipts[-1].get("result") if receipts and isinstance(receipts[-1], dict) else None
-    require(answer.returncode == 0 and isinstance(result, dict), "%s was not written (exit %s): %s" % (
-        argv[0], answer.returncode, (answer.stdout + answer.stderr).strip()[:300]))
+    receipt = receipts[-1] if receipts and isinstance(receipts[-1], dict) else {}
+    result = receipt.get("result")
+    if answer.returncode != 0 or not isinstance(result, dict):
+        raise ReporterRefused("%s was not written (exit %s): %s" % (
+            argv[0], answer.returncode, (answer.stdout + answer.stderr).strip()[:300]), receipt)
     return result
 
 
@@ -809,7 +817,56 @@ def speed_reply(config, topic_id, instance_id):
     return {"message": message, "revision": revision, "start": start, "end": start + len(line)}
 
 
-def tell_worse(config, sha, view, found, summary, *, replies=None, speed_ids=None):
+def tell_speed_hold(config, topic_id, instance_id, operation, passage, receipt_path, words):
+    def send(op, source):
+        reply = ["--reply-to", source["message"]]
+        if source["end"] > source["start"]:
+            reply += ["--quote-revision", str(source["revision"]),
+                      "--quote-start", str(source["start"]), "--quote-end", str(source["end"])]
+        else:
+            reply += ["--without-quote", "The fix dossier opening has no words to quote."]
+        as_reporter(config, "post", topic_id, *words[:-1], "--operation", op, *reply, words[-1])
+
+    attempt, successor = operation, 1
+    try:
+        while True:
+            # A successor is written before sending it. A retry can recover the
+            # exact request even if that send committed and lost its response.
+            path = receipt_path.with_name("reply-" + releases.digest([receipt_path.name, attempt]) + ".json")
+            try:
+                newer = json.loads(releases._read(path, releases.MAX_FULL_BYTES))
+            except FileNotFoundError:
+                break
+            require(newer["message"] == passage["message"]
+                    and (newer == passage or newer["revision"] > passage["revision"]),
+                    "the saved speed hold has an invalid replacement quote")
+            passage = newer
+            attempt = "%s-%d-r%d" % (operation, successor, passage["revision"])
+            successor += 1
+    except (KeyError, TypeError, ValueError, train_check.Refused, OSError) as error:
+        raise Refused("the speed hold reply could not be recovered: %s" % error) from None
+
+    try:
+        send(attempt, passage)
+    except ReporterRefused as error:
+        rejected = error.receipt
+        reason = (rejected.get("error") or {}).get("code")
+        if (rejected.get("kind") != "message.post" or rejected.get("instance_id") != instance_id
+                or rejected.get("operation_id") != attempt or rejected.get("status") != "rejected"
+                or rejected.get("recorded") is not True or reason not in ("REPLY_SOURCE_CHANGED", "MESSAGE_HELD")):
+            raise
+        newer = speed_reply(config, topic_id, instance_id)
+        require(newer["message"] == passage["message"] and (newer["revision"] > passage["revision"]
+                or (reason == "MESSAGE_HELD" and newer == passage)),
+                "the speed hold opening did not yield an updated quote")
+        try:
+            releases.publish_once(path, releases.canonical(newer))
+        except (train_check.Refused, OSError) as error:
+            raise Refused("the replacement speed hold quote could not be saved: %s" % error) from None
+        send("%s-%d-r%d" % (operation, successor, newer["revision"]), newer)
+
+
+def tell_worse(config, sha, view, found, summary, *, replies=None, speed_ids=None, receipt_path=None):
     """02-worse (D15): each worse check told to the coordinator in its open fix topic, or in one the reporter starts,
     each write named from (check, SHA) so a deploy run again for SHA finds the same topic and post. Returns
     {check_id: topic_id}."""
@@ -837,23 +894,15 @@ def tell_worse(config, sha, view, found, summary, *, replies=None, speed_ids=Non
             title = outcome_checks.fix_title(item, release)
             body = outcome_checks.fix_body(item, release, summary, not known)
         if known:
-            reply = []
+            words = ["--tells", view["coordinator"], "--subject", "check:" + check_id, body]
             if check_id in speed_ids:
-                passage = (replies or {}).get(check_id) or speed_reply(config, known["topic_id"], view["instance_id"])
-                message = passage["message"]
-                require(isinstance(message, str) and message.startswith("m-"),
-                        "the saved speed hold has no fix dossier opening")
-                reply = ["--reply-to", message]
-                if passage["end"] > passage["start"]:
-                    reply += ["--quote-revision", str(passage["revision"]),
-                              "--quote-start", str(passage["start"]), "--quote-end", str(passage["end"])]
-                else:
-                    reply += ["--without-quote", "The fix dossier opening has no words to quote."]
-            # Recurring speed reports use the in-stack operation. A rejected top-level operation
-            # from the previous tool cannot be reused for a different request.
-            verb = "reply" if reply else "post"
-            as_reporter(config, "post", known["topic_id"], "--tells", view["coordinator"], "--subject", "check:" + check_id,
-                        "--operation", "fix-%s-%s-%s" % (verb, check_id, sha[:12]), *reply, body)
+                # The rejected top-level operation from the previous tool
+                # cannot be reused for this in-stack request.
+                tell_speed_hold(config, known["topic_id"], view["instance_id"],
+                                "fix-reply-%s-%s" % (check_id, sha[:12]), replies[check_id], receipt_path, words)
+            else:
+                as_reporter(config, "post", known["topic_id"], *words[:-1],
+                            "--operation", "fix-post-%s-%s" % (check_id, sha[:12]), body)
             told[check_id] = known["topic_id"]
         else:
             result = as_reporter(config, "start", config.outcome, "--title", title, "--with",
@@ -871,7 +920,7 @@ def speed_hold_identity(config, sha, head, view):
 def pending_speed_hold(config, sha):
     # A train can use another evidence directory when it resumes the same instance and candidate.
     key = releases.digest({"outcome": config.outcome, "candidate": sha})
-    return config.instance / "deploy-speed-holds" / (key + ".json")
+    return config.instance.resolve() / "deploy-speed-holds" / (key + ".json")
 
 
 def save_speed_hold(config, sha, head, view, measured, found, summary):
@@ -900,11 +949,12 @@ def finish_speed_hold(config, sha, evidence, view, pending, receipt, *, held):
     """Retry the same Tell and candidate run, then keep the completed receipt."""
     found = receipt["found"]
     routing = dict(view, fix_topics=receipt["fix_topics"])
+    report_key = releases.digest(receipt)
     told = tell_worse(config, sha, routing, found, receipt["summary"], replies=receipt["replies"],
-                      speed_ids=receipt["speed_ids"])
+                      speed_ids=receipt["speed_ids"], receipt_path=pending.with_name(report_key))
     record(evidence, "02-worse", {"told": told})
     record_run(config, evidence, view, receipt["measured"], held, told)
-    recorded = evidence.resolve() / ("speed-hold-%s-%s.recorded.json" % (sha, releases.digest(receipt)))
+    recorded = evidence.resolve() / ("speed-hold-%s-%s.recorded.json" % (sha, report_key))
     try:
         releases.publish_once(recorded, releases.canonical(receipt))
         pending.unlink(missing_ok=True)
