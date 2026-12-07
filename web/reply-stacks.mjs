@@ -25,7 +25,7 @@ import { keepOnEscape } from './keep-on-escape.mjs';
 // the earlier ones, which shows them as rows for this visit (item 476): a way
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
-import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, stackCover, starredDossiers, dossierOf, trashedDossiers, newestReply } from './stack-order.mjs';
+import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, stackCover, stackName, starredDossiers, dossierOf, trashedDossiers, newestReply } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { paintRemoval } from './message-removal.mjs';
@@ -1437,7 +1437,7 @@ function paintStack(section, stack, byId, context) {
   if (separate) unhead(head);
   const cover = state.apart.has(stack.id) ? null : stackCover(stack, { alone: true, provenance: true });
   const rootId = dossierOf(stack);
-  const coverContext = { viewer: state.viewer, nameOf, topicId: stack.head.topic_id, rootId,
+  const coverContext = { viewer: state.viewer, nameOf, topicId: stack.head.topic_id, rootId, namer: cover && stackName(stack)?.by,
     privateRoot: stack.head.id === rootId && stack.head.whisper === true };
   const key = coverKey(cover, coverContext);
   const hasRecord = hasDossierRecord(state, stack, cover);

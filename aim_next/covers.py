@@ -82,7 +82,11 @@ class Covers:
             body = value.get("sections", {}).get(part[8:])
         elif part.startswith("decision.") and 9 < len(part) <= 209:
             now = _now_ms() if self._actor_kind(db, actor) == "agent" else None
-            body = cover_decision_words(db, actor, reply_to, part[9:], row["at_ms"], agent_now=now)
+            # Clearing the final linked wait records a cover revision even
+            # without authored words. Its saved decisions can be quoted at once.
+            decision_only = not has_cover_words(value) and "reply_id" not in (value.get("birth") or {})
+            body = cover_decision_words(db, actor, reply_to, part[9:], row["at_ms"],
+                                        decision_only_revision=revision if decision_only else None, agent_now=now)
         else:
             wait = re.fullmatch(r"(wait|default)\.(0|[1-9][0-9]{0,5})", part)
             if not wait:

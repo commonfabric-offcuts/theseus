@@ -80,6 +80,31 @@ class AskChoiceViewsCase(fixtures.ReaderCase):
             self.assertEqual([row["answer"]["reply_id"] for row in projection["answered_choices"]],
                              [final, first])
 
+        revision = dossier["cover_revision"]
+        excerpt = "Which option? → Second"
+        quote = {"source": {"kind": "cover", "id": root, "revision": revision, "part": "decision." + final},
+                 "start": 0, "end": len(excerpt), "excerpt": excerpt, "section": "Decided"}
+        follow_up = self.committed(self.command("message.post", {
+            "body": "What happens next?", "reply_to": root, "quotes": [quote],
+        }, {"topic_id": "t1"}))
+        self.assertEqual(self.source({"kind": "message", "id": follow_up["message_id"]}, "owner")["quotes"], [quote])
+
+        delivered = next(item for item in self.store.view("agent-a", "deliveries", {})["items"]
+                         if item["message_id"] == final)
+        self.committed(self.command("delivery.ack", target={"delivery_id": delivered["id"]}, actor="agent-a"))
+        with patch("aim_next.stacks._now_ms", return_value=at_ms), patch("aim_next.conversation._now_ms", return_value=at_ms):
+            later = self.ask(parent=root)
+            latest = self.choose_reply(later)
+        self.assertEqual(self.item("owner", latest)["sent_ms"], at_ms)
+        wrong_revision = dict(quote, source=dict(quote["source"], part="decision." + latest))
+        self.rejected(self.command("message.post", {
+            "body": "What about the newer decision?", "reply_to": root, "quotes": [wrong_revision],
+        }, {"topic_id": "t1"}), "INVALID_QUOTE")
+        still_quotable = dict(quote, source=dict(quote["source"], revision=self.cover(root)["cover_revision"]))
+        self.committed(self.command("message.post", {
+            "body": "The earlier decision still matters.", "reply_to": root, "quotes": [still_quotable],
+        }, {"topic_id": "t1"}))
+
     def test_held_and_retracted_choice_cannot_be_read_by_agent(self):
         ask = self.ask()
         reply = self.choose_reply(ask)
