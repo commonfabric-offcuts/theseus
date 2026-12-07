@@ -184,6 +184,16 @@ function fileGlyph(doc) {
   return icon;
 }
 
+export function paintFileTile(doc, link, { name, kind, words = name, time }) {
+  link.className = 'thumb file-tile';
+  link.title = name;
+  link.setAttribute('aria-label', name);
+  link.replaceChildren(element(doc, 'span', { className: 'file-kind' }, fileGlyph(doc), kind),
+    element(doc, 'span', { className: 'file-name' }, words));
+  if (time) link.append(time);
+  return link;
+}
+
 export class ThingsRail {
   constructor({ host, backdrop, storage = null, doc = host.ownerDocument, win = doc.defaultView }) {
     Object.assign(this, { host, backdrop, storage, doc, win });
@@ -1193,11 +1203,9 @@ export class ThingsRail {
       const attachment = image.attachment;
       if (attachment.content_type === 'application/pdf') {
         const name = attachment.name;
-        const link = element(doc, 'a', { className: 'thumb file-tile', title: name,
-          href: '?' + new URLSearchParams({ topic: image.topic_id, message: image.source_ref.id }) },
-          element(doc, 'span', { className: 'file-kind' }, fileGlyph(doc), 'PDF'),
-          element(doc, 'span', { className: 'file-name' }, name.replace(/\.pdf$/i, '')));
-        link.setAttribute('aria-label', name);
+        const link = paintFileTile(doc, element(doc, 'a', {
+          href: '?' + new URLSearchParams({ topic: image.topic_id, message: image.source_ref.id }),
+        }), { name, kind: 'PDF', words: name.replace(/\.pdf$/i, '') });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&
@@ -1223,11 +1231,9 @@ export class ThingsRail {
       }
       if (image.download) {
         const name = attachment.name ?? 'Attachment';
-        const link = this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, '',
-          element(doc, 'span', { className: 'file-kind' }, fileGlyph(doc), 'FILE'),
-          element(doc, 'span', { className: 'file-name' }, name));
-        link.className = 'thumb file-tile'; link.title = name;
-        link.setAttribute('aria-label', name); link.dataset.railFile = attachment.id;
+        const link = paintFileTile(doc, this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, ''),
+          { name, kind: 'FILE' });
+        link.dataset.railFile = attachment.id;
         link.railFile = image;
         return markFile(link, image);
       }

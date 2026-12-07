@@ -7520,6 +7520,7 @@ async function initializeTeamPage(route) {
   const { TeamCardViews } = await loadTeamCardViews();
   if (retired) return;
   const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor,
+    openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
   const page = new TeamPage({ host, workspace: route.id, member: route.member, cards, current: () => !retired, backHost: $('workspace-name'), color: colorShown,

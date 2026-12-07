@@ -19,12 +19,14 @@ test('Team card reads batch visible agents and retry no sooner than a minute', a
   context.mock.method(Date, 'now', () => now);
   const requests = [];
   const shown = [];
+  const outputReads = [];
   const views = Object.assign(Object.create(TeamCardViews.prototype), {
     workspace: 'work',
     doc: { visibilityState: 'visible' },
     visible: new Set(['one', 'two']),
     nodes: new Map([['one', 'view-one'], ['two', 'view-two'], ['offscreen', 'view-offscreen']]),
     cache: new Map(),
+    outputs: { async load(ids) { outputReads.push(ids); } },
     schedule() {},
     async read(name, args) {
       requests.push({ name, args });
@@ -38,6 +40,7 @@ test('Team card reads batch visible agents and retry no sooner than a minute', a
     name: 'workspace_team_cards', args: { workspace_id: 'work', actor_ids: ['one', 'two'] },
   }]);
   assert.deepEqual(shown, ['view-one', 'view-two']);
+  assert.deepEqual(outputReads, [['one', 'two']]);
   now += 59_999;
   await views.readVisible();
   assert.equal(requests.length, 1);
@@ -51,4 +54,5 @@ test('Team card reads batch visible agents and retry no sooner than a minute', a
   now += 60_000;
   await views.readVisible();
   assert.equal(requests.length, 2);
+  assert.deepEqual(outputReads, [['one', 'two'], ['one', 'two']]);
 });
