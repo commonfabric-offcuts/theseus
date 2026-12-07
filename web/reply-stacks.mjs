@@ -578,9 +578,13 @@ export function unkeep(list, pick) {
 // The live clone is instead a witness of DOM-only retargeting. A replacement
 // Selection Range or a direct edit of its boundaries must win over our restore.
 function keepRangeDuringMove(parent, node, ref) {
+  if (!node.isConnected) {
+    parent.insertBefore(node, ref);
+    return;
+  }
   const doc = parent.ownerDocument, selection = doc?.getSelection?.();
   const range = selection?.rangeCount === 1 && !selection.isCollapsed ? selection.getRangeAt(0) : null;
-  if (!range || !node.isConnected || !selection.setBaseAndExtent ||
+  if (!range || !selection.setBaseAndExtent ||
       ![selection.anchorNode, selection.focusNode].some(end => node.contains(end))) {
     parent.insertBefore(node, ref); return;
   }
