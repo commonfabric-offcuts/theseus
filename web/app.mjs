@@ -1145,6 +1145,19 @@ function stacksRedrawn() {
   if ($('reader').open && presentation?.core && registry.isSourceCurrent(presentation)) takeNeighbors(presentation, presentation.core);
   if (views) placeLine();
   if (views?.windowOptions) paintWindowGaps();
+  if (cardScroll) {
+    const feed = $('messages'), state = stackState(feed), full = new Map();
+    const messages = feedMessages();
+    if (!feed.hidden) for (const section of state.sections.values()) {
+      if (section.hidden || !section.isConnected) continue;
+      for (const id of [section.dataset.fullFirst, section.dataset.fullLatest]) {
+        if (!id || state.folded.has(id) || state.earlierRows.has(id) || !drawn(feed, id)) continue;
+        const item = messages.get(id), entry = messageEntries.get(id);
+        if (entry && item && !item.acts?.folded) full.set(cardIn(entry), item);
+      }
+    }
+    cardScroll.dossierEnds(full);
+  }
   if (openDossiers) {
     const feed = $('messages'), state = stackState(feed), sections = new Map();
     for (const stack of state.stacks) {
@@ -6181,7 +6194,8 @@ async function initialize() {
   mountFeedFences($('messages'));
   keepLineRoom($('main'), $('messages'));
   watchListAnchor();
-  cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item) });
+  cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item),
+    hold: paint => keepListAnchor(paint, null, { incoming: true }) });
   const act = work => run(async () => { try { await work; } finally { paintViews('reactions'); } });
   // ⌘C on a lit message: its words as written, the words the Reader's ⇧⌘C
   // copies; a cut-off card's whole message, read from its source (lighting it
