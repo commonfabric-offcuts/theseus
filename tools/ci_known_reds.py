@@ -335,12 +335,16 @@ def historical_openings_body(name, report, log, root, commit, checkout):
     if not report['bodyError'].startswith(f'Error: Fixture exited {code}: {error}\n    at '):
         return False
     assertion = f'AssertionError [ERR_ASSERTION]: {error.rstrip()}\n'
-    if assertion not in log:
+    if log.count(assertion) != 1:
         return False
     harness = NATIVE[name].harness
-    frame = re.search(r'^\s*' + re.escape(f'{code} !== 0') + r'\n\n    at file://'
-                      + re.escape(f'{checkout}/{harness}') + r':([1-9]\d*):\d+ \{\n',
-                      log.split(assertion, 1)[1], re.M)
+    frame = re.fullmatch(
+        r'\s*' + re.escape(f'{code} !== 0') + r'\n\n    at file://'
+        + re.escape(f'{checkout}/{harness}') + r':([1-9]\d*):\d+ \{\n'
+        + r"  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n"
+        + re.escape(f'  actual: {code},\n')
+        + r"  expected: 0,\n  operator: 'strictEqual'(?:,\n  diff: 'simple')?\n\}\n\nNode\.js v[\d.]+\n?",
+        log.split(assertion, 1)[1])
     if frame is None:
         return False
     lines = source(root, commit, harness).decode('utf-8').splitlines()

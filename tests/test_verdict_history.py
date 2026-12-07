@@ -160,7 +160,9 @@ class VerdictHistoryCase(unittest.TestCase):
         (evidence / 'body-error.txt').write_text(original)
         log = self.root / 'native-openings.log'
         terminal = (f'AssertionError [ERR_ASSERTION]: {stderr}\n1 !== 0\n\n'
-                    f'    at file://{checkout}/{harness}:2:1 {{\n')
+                    f'    at file://{checkout}/{harness}:2:1 {{\n'
+                    "  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: 1,\n"
+                    "  expected: 0,\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v26.14.0\n")
         log.write_text(terminal)
         step = {'name': 'native-openings', 'counts': {}, 'passed': False, 'exit': 1}
 
@@ -180,6 +182,9 @@ class VerdictHistoryCase(unittest.TestCase):
         with self.assertRaisesRegex(CONTROLLER.Refused, 'body error differs from retained log'):
             observe(history=True)
         log.write_text(terminal.replace(':2:1', ':1:1'))
+        with self.assertRaisesRegex(CONTROLLER.Refused, 'body error differs from retained log'):
+            observe(history=True)
+        log.write_text(terminal + 'unrelated later failure\n')
         with self.assertRaisesRegex(CONTROLLER.Refused, 'body error differs from retained log'):
             observe(history=True)
         log.write_text(terminal)
