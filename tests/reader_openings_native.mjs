@@ -259,7 +259,11 @@ try {
       await p.tap(`#messages [data-id="${message}"]`);
       await until(() => p.evaluate(`document.querySelector('#messages [data-id="${message}"]').classList.contains('lit')`), 'a first tap lights the opening message');
     }
-    await p[p.touch ? 'tap' : 'click'](`#messages [data-id="${message}"]`);
+    const card = `#messages [data-id="${message}"]`;
+    const press = p.touch ? p.tap : p.click;
+    await press(card);
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(`${card} .card-reply-composer`)}))`), 'the card reply editor opens');
+    await press(`${card} .message-preview`);
     await until(() => p.evaluate(`document.querySelector('#reader').open && document.querySelector('#source-body').textContent===${JSON.stringify(body)}`), 'Reader shows the exact opening message');
     await until(() => p.evaluate("document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(animation=>animation.playState!=='running')"), 'settled Reader');
     return message;
