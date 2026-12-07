@@ -122,7 +122,8 @@ class DayCoverCase(PipelineCase):
         result = self.cover()["cover"]
         self.assertEqual(result["by"], "theseus")
         self.assertEqual(result["stands"].splitlines()[:2],
-                         ["Next: 2 items left · No finish estimate yet", "Release status: Release 1 is Live."])
+                         [f"Next: 1 item can start · No finish estimate yet · 1 waits on {build}",
+                          "Release status: Release 1 is Live."])
         self.assertIn("Keep these notes.", result["stands"])
         self.assertEqual(_previous_chart(_parts(result["stands"])[1])["releases"][0]["release"], 1)
         sections = {row["key"]: row["text"] for row in result["sections"]}
@@ -141,6 +142,60 @@ class DayCoverCase(PipelineCase):
         self.assertEqual(self.committed(self.refresh(2)), {"status": "refreshed"})
         self.assertEqual(self.committed(self.refresh(1)), {"status": "superseded"})
         self.assertIn("Release 2 is Live.", self.cover()["cover"]["stands"])
+
+    def test_day_cover_keeps_all_ready_promises_and_grades_them_when_they_ship(self):
+        prerequisite = self.add("Prerequisite", section="now")
+        previous = self.add("Previous deployment pace", section="now")
+        blocked = self.add("Agent cards 1: Core read", needs=[prerequisite])
+        ready = [self.add(f"Ready {index}") for index in range(5)]
+        self.committed(self.bind(self.root))
+        self.deploy(1, items=[previous])
+
+        def chart(release, minute):
+            stamp = DEPLOYED_MS + minute * MINUTE_MS
+            with patch("aim_next.release_chart._now_ms", return_value=stamp), \
+                    patch("aim_next.prediction_miss._now_ms", return_value=stamp):
+                self.committed(self.refresh(release, chart=True))
+            return _previous_chart(_parts(self.cover()["cover"]["stands"])[1])
+
+        first = chart(1, 10)
+        self.assertEqual(first["day"]["items_left"], len(ready))
+        self.assertEqual(first["day"]["blocked_next"],
+                         [{"numbers": [blocked], "needs": [prerequisite], "title": "Agent cards 1: Core read"}])
+        self.assertEqual(len(first["day"]["up_next"]), 4)
+        promises = {number: stamp for stamp, numbers in first["day_promises"] for number in numbers}
+        self.assertEqual(set(promises), set(ready))
+        self.assertEqual(promises[ready[-1]], first["day"]["expected_ms"])
+
+        # A cover change and a restart must not require reconstructing its chart history.
+        self.write_cover(stands="Day notes")
+        self.restart()
+        latest_promise = promises[ready[-1]]
+        actual = latest_promise + 4 * MINUTE_MS
+        self.deploy(2, items=[prerequisite, ready[-1]], epoch=actual)
+        grade = {"number": ready[-1], "promised_ms": latest_promise, "miss_minutes": 4}
+        readings = self.store.view("owner", "check_readings", dict(WORKSPACE, check_id="prediction-miss"))
+        self.assertIn("prediction-miss", readings)
+        self.assertEqual(readings["prediction-miss"]["readings"],
+                         [{"release": 2, "deployed_ms": actual, "items": [grade]}])
+        refreshed = chart(2, (actual - DEPLOYED_MS) // MINUTE_MS + 1)
+        self.assertNotIn("blocked_next", refreshed["day"])
+        self.assertEqual(refreshed["day"]["up_next"][0]["number"], blocked)
+        self.assertEqual(refreshed["releases"][-1]["items"][-1]["prediction_miss"], grade)
+        self.assertIn(f"#{ready[-1]} promise: 4 min late", self.cover()["cover"]["stands"])
+
+    def test_an_item_without_a_cover_promise_is_graded_at_its_build_time(self):
+        item = self.add("Build without a published estimate", section="now")
+        topic = "build-without-promise"
+        self.build_topic(topic)
+        with patch("aim_next.pipeline._now_ms", return_value=DEPLOYED_MS):
+            self.committed(self.command("pipeline.piece_start",
+                                        {"numbers": [item], "topic_id": topic, "stage_id": "build"}, WORKSPACE))
+        self.deploy(1, minutes=42, items=[item])
+        grade = self.item(item)["prediction_miss"]
+        self.assertEqual(grade, {"number": item, "promised_ms": DEPLOYED_MS + 45 * MINUTE_MS, "miss_minutes": -3})
+        page = self.store.view("owner", "check_readings", WORKSPACE)
+        self.assertEqual(page["prediction-miss"]["readings"][0]["items"], [grade])
 
     def test_runner_uses_health_gap_cadence_and_recent_human_edit_across_restarts(self):
         self.committed(self.bind(self.root))

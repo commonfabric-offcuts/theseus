@@ -537,6 +537,8 @@ export class MeasurementsPage {
     }
     const disk = this.olderDisk ?? top;
     if (disk?.readings.length) parts.push(this.diskMeasurements(disk));
+    const predictions = readings['prediction-miss'];
+    if (predictions?.readings.length) parts.push(this.predictionMeasurements(predictions));
     for (const [name, checks] of byGroup) {
       parts.push(el('h2', { class: 'tg-section', text: name }));
       for (const check of checks) {
@@ -558,6 +560,47 @@ export class MeasurementsPage {
   keepDiskReadings(rows) {
     const byRelease = new Map([...this.olderDisk.readings, ...rows].map(row => [row.release, row]));
     this.olderDisk.readings = [...byRelease.values()].sort((a, b) => b.release - a.release);
+  }
+
+  predictionMeasurements(predictions) {
+    const rows = el('tbody');
+    const add = readings => rows.append(...readings.flatMap(reading => reading.items.map(item => {
+      const miss = item.miss_minutes;
+      const grade = miss === 0 ? 'On time' : `${Math.abs(miss)} min ${miss < 0 ? 'early' : 'late'}`;
+      return el('tr', null, el('th', { scope: 'row' }, `Release ${reading.release} · #${item.number}`),
+        el('td', null, time(item.promised_ms)), el('td', null, time(reading.deployed_ms)),
+        el('td', { text: grade }));
+    })));
+    add(predictions.readings);
+    const headings = ['Release and item', 'Promised', 'Live', 'Result'];
+    const panel = el('section', { class: 'tg-card tg-measure' }, el('h2', { text: 'Forecast accuracy' }),
+      el('div', { class: 'table-scroll' }, el('table', null,
+        el('thead', null, el('tr', null, headings.map(text => el('th', { scope: 'col', text })))), rows)));
+    if (predictions.next_cursor !== null) {
+      let cursor = predictions.next_cursor;
+      const button = el('button', { type: 'button', text: 'Older forecast results' });
+      const notice = el('p', { class: 'notice', hidden: true });
+      button.onclick = async () => {
+        button.disabled = true;
+        notice.hidden = true;
+        try {
+          const page = await this.read('check_readings', {
+            workspace_id: this.workspace, check_id: 'prediction-miss', cursor,
+          });
+          const next = page['prediction-miss'];
+          add(next?.readings ?? []);
+          cursor = next?.next_cursor ?? null;
+          button.hidden = cursor === null;
+        } catch (error) {
+          notice.textContent = error.message;
+          notice.hidden = false;
+        } finally {
+          button.disabled = false;
+        }
+      };
+      panel.append(button, notice);
+    }
+    return panel;
   }
 
   diskMeasurements(disk) {

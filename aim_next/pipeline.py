@@ -25,6 +25,7 @@ import re
 import sqlite3
 import uuid
 from bisect import bisect_left, bisect_right
+from itertools import islice
 
 from . import delegation
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _prefix
@@ -37,6 +38,7 @@ from .message_edit import held_refusal, is_held, words as message_words, withhel
 from .removal import value as removal_value
 from .day_cover import DayCover
 from .piece_freeze import PieceFreezes
+from . import prediction_miss
 from .release_chart import MAX_DATE_MS, UP_NEXT_COUNT
 from .piece_landing_path import PieceLandingPaths, UNCHECKED_FORECAST, forecast_wait
 from .ordinary_landing import (combined_group_offer, combined_offer, group_offer, landing_live_base,
@@ -428,6 +430,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths):
             ship_builds = self._settle(db, workspace_id, ship_release=live_ship)
             if live_ship is not None:
                 builder_wake.record_ship(db, workspace_id, release, ship_builds)
+                prediction_miss.record_release(self, db, workspace_id, release)
             from .source_item_covers import notify
             for number in release["items"] if ships else ():
                 notify(self, db, workspace_id, number)
@@ -2020,6 +2023,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths):
                 item["waiting_for"] = waiting_for
                 item["waiting_asks"] = waiting_asks
         if full:
+            if shipped and "release" in shipped and pipeline["ships_in_releases"]:
+                grade = prediction_miss.item_grade(db, workspace["id"], shipped["release"], number)
+                if grade is not None:
+                    item["prediction_miss"] = grade
             if pipeline["ships_in_releases"] and current_merge_gate(
                     read_plan(db, workspace["id"]), landing_live_base(db, cache)):
                 item["release_merge_pending"] = True
@@ -2207,8 +2214,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths):
                 break
             items.append(item)
             size += encoded
-        if forecast_at is not None and offset < UP_NEXT_COUNT:
-            upcoming = items[:UP_NEXT_COUNT - offset]
+        if forecast_at is not None:
+            ready = set(islice((row["number"] for row in rows
+                                if all(need in releases for need in json.loads(row["needs"]))), UP_NEXT_COUNT))
+            upcoming = [item for item in items if item["number"] in ready]
             allowances = self._typical_build_to_live(db, workspace["id"], {item["size"] for item in upcoming}, forecast_at)
             for item in upcoming:
                 item["chart_build_allowance_ms"] = allowances[item["size"]]

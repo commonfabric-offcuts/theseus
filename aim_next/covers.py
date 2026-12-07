@@ -24,6 +24,7 @@ from .blocking import ASK_COLUMNS, ask_waits
 from .contract import Refusal, _bounded_page, _page_size
 from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, done_of, has_cover_words, owners_word, shown, stored_value, written
 from .delivery import _now_ms
+from .prediction_miss import remember_cover
 from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, first_public_agent_reply
 from .whispers import STAYS, VISIBLE
 
@@ -279,7 +280,10 @@ class Covers:
         entry = {"changed_fields": changed_cover_fields(before, value)}
         if note is not None:
             entry["note"] = note
-        return self._record_act(db, "cover", message, "", actor, dict(value, revision_entry=entry), revision, tell=tell)
+        version = self._record_act(db, "cover", message, "", actor, dict(value, revision_entry=entry), revision, tell=tell)
+        if before.get("stands") != value.get("stands"):
+            remember_cover(db, message["id"], actor, value.get("stands"), revision)
+        return version
 
     def _command_stack_birth(self, db, actor, envelope):
         root, topic = self._acted_message(db, actor, envelope["target"])
