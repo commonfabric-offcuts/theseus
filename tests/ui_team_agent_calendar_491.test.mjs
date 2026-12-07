@@ -9,6 +9,20 @@ test('the current calendar shows last week and this week, starting on Sunday', (
   assert.equal(currentCalendarStart('2027-01-01'), '2026-12-20');
 });
 
+test('a recorded calendar day with no posts can be opened after its range loads', () => {
+  const doc = miniDocument();
+  const calendar = new TeamCardCalendar({ host: { ownerDocument: doc }, workspace: 'work' });
+  calendar.today = '2026-12-07';
+  calendar.mount(doc.createElement('article'), { actor_id: 'agent' });
+  const state = calendar.cards.get('agent');
+  assert.equal(state.buttons.get('2026-12-06').disabled, true);
+  state.ranges.set(state.start, { days: [{ date: '2026-12-06', post_count: 0 }] });
+  calendar.paint(state);
+  assert.equal(state.buttons.get('2026-12-06').disabled, false);
+  assert.equal(state.buttons.get('2026-12-08').disabled, true);
+  assert.equal(state.today.getAttribute('aria-label'), 'Today');
+});
+
 test('calendar reads group visible card ranges and throttle each range to a minute', async context => {
   const start = '2026-11-29';
   let now = Date.parse('2026-12-07T21:00:00Z');
@@ -111,7 +125,9 @@ test('a Saturday range response received on Sunday advances current calendars', 
   assert.equal(past.start, oldStart);
   past.forward.listeners.click();
   assert.equal(past.start, newStart);
-  assert.equal(past.forward.disabled, true);
-  assert.equal(past.today.disabled, true);
+  assert.equal(past.forward.getAttribute('aria-disabled'), 'true');
+  assert.equal(past.today.getAttribute('aria-disabled'), 'true');
+  past.forward.listeners.click();
+  assert.equal(past.start, newStart);
   await new Promise(resolve => setImmediate(resolve));
 });

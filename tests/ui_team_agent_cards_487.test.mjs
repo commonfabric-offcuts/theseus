@@ -37,7 +37,7 @@ test('Team card reads batch visible agents and retry no sooner than a minute', a
   });
   await views.readVisible();
   assert.deepEqual(requests, [{
-    name: 'workspace_team_cards', args: { workspace_id: 'work', actor_ids: ['one', 'two'] },
+    name: 'workspace_team_cards', args: { workspace_id: 'work', actor_ids: ['one', 'two'], allow_missing: true },
   }]);
   assert.deepEqual(shown, ['view-one', 'view-two']);
   assert.deepEqual(outputReads, [['one', 'two']]);

@@ -519,7 +519,15 @@ Team member limit. `time_zone` is an IANA zone name. The response gives
 `{instance_id, today, items}`, with the local date in `today`. Each item has
 `{actor_id, outputs, next_cursor, releases}`. The preview takes up to six
 visible outputs from the past 14 days in newest-first order. The separate
-`releases` list gives releases the agent shipped on the local date.
+`releases` list gives releases the agent shipped on the local date. The Team
+card and day summary show each release once, keeping its tile link when it
+is already in the outputs.
+
+The Team page sends `allow_missing: true` on its cards, calendar and output
+batches. A readable Team returns its valid agents in request order even if a
+roster entry has gone stale. A day within the recorded calendar opens even
+when its post count is zero, so the selected day's own read can show pages
+and releases.
 
 The output views look up candidate operations through indexed payload sources,
 file carriers and authored Notebook revisions. Larger candidate sets stay
@@ -545,9 +553,11 @@ outputs. The destination fields depend on the row kind.
 | Kind | Destination fields |
 | --- | --- |
 | `file` | `topic_id`, a message `source_ref` with `kind` and `id`, and the existing `attachment` descriptor for the file viewer |
-| `payload` | `topic_id`, a message `source_ref`, `payload_kind`, and a nullable `link` |
+| `payload` | `topic_id`, a message `source_ref`, the visible `cover_root_id`, `payload_kind`, and a nullable `link` |
 | `page` | `owner_scope` with `kind` and `id`, and a memory `source_ref` with `kind`, `id` and `revision` |
 | `release` | `release`, `deployed_ms`, `item_numbers`, and nullable `topic_id` and `message_id` for the release publication |
+
+A preview or day summary may omit `cover_root_id` to fit its response byte limit.
 
 ## Prompt versions
 

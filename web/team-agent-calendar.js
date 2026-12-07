@@ -30,7 +30,9 @@ function button(doc, label, text, action) {
   const node = element(doc, 'button', 'agent-calendar-button', text);
   node.type = 'button';
   node.setAttribute('aria-label', label);
-  node.addEventListener('click', action);
+  node.addEventListener('click', event => {
+    if (node.getAttribute('aria-disabled') !== 'true') action(event);
+  });
   return node;
 }
 
@@ -66,12 +68,15 @@ export class TeamCardCalendar {
     const range = element(doc, 'span', 'agent-calendar-range');
     const controls = element(doc, 'div', 'agent-calendar-controls');
     const back = button(doc, 'Previous two weeks', '‹', () => this.navigate(state, isoDay(state.start, -DAYS)));
-    const today = button(doc, 'Current two weeks', 'Today', () => this.navigate(state, currentCalendarStart(this.today)));
+    const today = button(doc, 'Today', 'Today', () => this.navigate(state, currentCalendarStart(this.today)));
     const forward = button(doc, 'Next two weeks', '›', () => {
       const next = isoDay(state.start, DAYS);
       const current = currentCalendarStart(this.today);
       this.navigate(state, next < current ? next : current);
     });
+    back.dataset.agentCardFocus = 'calendar:previous';
+    today.dataset.agentCardFocus = 'calendar:today';
+    forward.dataset.agentCardFocus = 'calendar:next';
     controls.append(back, today, forward);
     header.append(label, range, controls);
     const grid = element(doc, 'div', 'agent-calendar-days');
@@ -98,11 +103,13 @@ export class TeamCardCalendar {
   paint(state) {
     const { doc } = this;
     state.range.textContent = `${shortDate.format(Date.parse(state.start))}–${shortDate.format(Date.parse(isoDay(state.start, 13)))}`;
-    state.back.disabled = state.start <= this.recordsBegin;
-    state.back.title = state.back.disabled ? `Records begin ${shortDate.format(Date.parse(this.recordsBegin))}` : '';
+    const atStart = state.start <= this.recordsBegin;
+    state.back.setAttribute('aria-disabled', String(atStart));
+    state.back.title = atStart ? `Records begin ${shortDate.format(Date.parse(this.recordsBegin))}` : '';
     const current = currentCalendarStart(this.today);
-    state.forward.disabled = state.start >= current;
-    state.today.disabled = state.start === current;
+    state.forward.setAttribute('aria-disabled', String(state.start >= current));
+    state.today.setAttribute('aria-disabled', String(state.start === current));
+    const focusedDay = [...state.buttons].find(([, day]) => day === doc.activeElement)?.[0];
     const renderedStart = state.buttons.keys().next().value;
     if (renderedStart !== state.start) {
       state.grid.replaceChildren();
@@ -113,6 +120,7 @@ export class TeamCardCalendar {
           event => void this.openDay(state, date, event.currentTarget));
         day.classList.add('agent-calendar-day');
         day.dataset.calendarDate = date;
+        day.dataset.agentCardFocus = 'calendar:day:' + date;
         state.buttons.set(date, day);
         state.grid.append(day);
       }
@@ -123,11 +131,17 @@ export class TeamCardCalendar {
     for (const [date, day] of state.buttons) {
       const count = counts.get(date) ?? 0;
       const outside = date < this.recordsBegin || date > this.today;
-      day.disabled = outside || !count;
+      // Posts and outputs have independent histories. Read the selected day
+      // even when it has no posts, without refreshing output history here.
+      day.disabled = outside || !value;
       day.toggleAttribute('data-today', date === this.today);
       day.toggleAttribute('data-outside', outside);
       day.dataset.dot = dotSize(count);
       day.setAttribute('aria-label', `${longDate.format(Date.parse(date))}${count ? `, ${count} ${count === 1 ? 'post' : 'posts'}` : ''}`);
+    }
+    if (focusedDay && (state.buttons.get(focusedDay) !== doc.activeElement || doc.activeElement?.disabled)) {
+      const sameDay = state.buttons.get(focusedDay);
+      (sameDay && !sameDay.disabled ? sameDay : state.today).focus({ preventScroll: true });
     }
     state.status.textContent = value && ![...counts.values()].some(Boolean)
       ? 'No posts in these two weeks'
@@ -158,7 +172,7 @@ export class TeamCardCalendar {
     this.reading = true;
     try {
       const answer = await this.read('workspace_team_card_calendar', {
-        workspace_id: this.workspace, actor_ids, start_date: start, time_zone: this.zone,
+        workspace_id: this.workspace, actor_ids, start_date: start, time_zone: this.zone, allow_missing: true,
       });
       if (this.disposed || answer.start_date !== start) return;
       this.recordsBegin = answer.records_begin;
@@ -213,8 +227,8 @@ export class TeamCardCalendar {
       const topics = element(doc, 'ul', 'agent-card-topic-list');
       topics.append(...answer.topics.map(item => this.renderTopic(item)));
       const outputs = element(doc, 'div', 'agent-calendar-outputs');
-      content.append(element(doc, 'h3', 'agent-card-label', 'Topics'), topics,
-        element(doc, 'h3', 'agent-card-label', 'Outputs'), outputs);
+      if (answer.topics.length) content.append(element(doc, 'h3', 'agent-card-label', 'Topics'), topics);
+      content.append(element(doc, 'h3', 'agent-card-label', 'Outputs'), outputs);
       try {
         await this.renderOutputs(outputs, answer);
       } catch {

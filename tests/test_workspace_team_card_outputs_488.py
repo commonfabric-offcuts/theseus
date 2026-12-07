@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 from fixtures.scale_1250 import construction_batch
+from aim_next.contract import LIMITS, Refusal, _json
 from aim_next.operation_records import record_operation
 from aim_next.piece_clock import PREFIX as CLOCK_PREFIX
 from aim_next.team_outputs import PAYLOAD_CANDIDATES, RECENT_MS, RELEASE_OUTPUTS, TIMED_HISTORY_START_MS, TIMED_OUTPUTS
@@ -157,9 +158,23 @@ class TeamOutputCase(unittest.TestCase):
         second = self.history(limit=1, cursor=first["next_cursor"])
         row, = second["outputs"]
         self.assertEqual((row["kind"], row["payload_kind"], row["link"]), ("payload", "answer", None))
+        self.assertEqual(row["cover_root_id"], mid)
         self.assertIsNone(second["next_cursor"])
         self.write("stack.cover", {"payload": None}, {"message_id": mid}, {"cover_revision": result["cover_revision"]})
         self.assertEqual(self.history()["outputs"], [])
+
+    def test_output_bound_keeps_existing_rows_when_cover_focus_ids_fill_the_packet(self):
+        output = {"kind": "payload", "title": "Same payload", "source_ref": {"kind": "message", "id": "source"}}
+        for container in (lambda row: {"outputs": [row]}, lambda row: {"items": [{"outputs": [row]}]}):
+            original = container(dict(output))
+            enlarged = container(dict(output, cover_root_id="cover-root"))
+            original_size = len(_json(original).encode("utf-8"))
+            with patch.dict(LIMITS, summary_utf8_bytes=original_size):
+                self.assertEqual(self.store._team_output_bound(enlarged), original)
+            with patch.dict(LIMITS, summary_utf8_bytes=original_size - 1):
+                with self.assertRaises(Refusal) as refused:
+                    self.store._team_output_bound(original)
+                self.assertEqual(refused.exception.code, "VIEW_TOO_LARGE")
 
     def test_release_rows_attribute_only_the_agents_own_piece_and_respect_day_bounds(self):
         self.workspace()

@@ -253,21 +253,35 @@ def _day_bounds(now, name):
 
 
 class TeamOutputs:
-    def _team_output_agents(self, db, reader, workspace_id, actor_ids):
-        workspace = self._workspace(db, reader, workspace_id)
-        if not isinstance(actor_ids, list) or not 1 <= len(actor_ids) <= LIMITS["workspace_members"]:
+    def _team_batch_ids(self, args):
+        requested = args.get("actor_ids")
+        allow_missing = args.get("allow_missing", False)
+        if not isinstance(requested, list) or not 1 <= len(requested) <= LIMITS["workspace_members"]:
             raise Refusal("INVALID_ARGUMENT", "Name a bounded list of Team agent IDs")
-        actor_ids = [_identifier(identity, "agent ID") for identity in actor_ids]
+        if type(allow_missing) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Use a boolean for allow_missing")
+        actor_ids = []
+        for identity in requested:
+            try:
+                actor_ids.append(_identifier(identity, "agent ID"))
+            except Refusal:
+                if not allow_missing:
+                    raise
         if len(set(actor_ids)) != len(actor_ids):
             raise Refusal("INVALID_ARGUMENT", "Name each Team agent once")
-        count = db.execute(
-            "SELECT count(*) FROM json_each(?) requested "
+        return actor_ids, allow_missing
+
+    def _team_output_agents(self, db, reader, workspace_id, actor_ids, *, allow_missing=False):
+        workspace = self._workspace(db, reader, workspace_id)
+        members = db.execute(
+            "SELECT a.id FROM json_each(?) requested "
             "JOIN workspace_members member ON member.workspace_id=? AND member.actor_id=requested.value "
-            "JOIN actors a ON a.id=member.actor_id AND a.kind='agent'", (_json(actor_ids), workspace["id"]),
-        ).fetchone()[0]
-        if count != len(actor_ids):
+            "JOIN actors a ON a.id=member.actor_id AND a.kind='agent' ORDER BY requested.key",
+            (_json(actor_ids), workspace["id"]),
+        ).fetchall()
+        if not allow_missing and len(members) != len(actor_ids):
             raise Refusal("FORBIDDEN", "The requested outputs must belong to agents on this Team")
-        return actor_ids
+        return [member[0] for member in members]
 
     def _team_output_snapshot(self, now=None):
         return {"as_of_ms": (_now_ms() if now is None else now) + 1, "before": None}
@@ -328,7 +342,7 @@ class TeamOutputs:
                 payload = stored_value(act["value"])["payload"]
                 yield "1:" + act["root_id"], {
                     "kind": "payload", "title": payload["text"], "recorded_ms": recorded,
-                    "topic_id": row["topic_id"], "source_ref": source,
+                    "topic_id": row["topic_id"], "source_ref": source, "cover_root_id": act["root_id"],
                     "payload_kind": payload.get("kind"), "link": payload.get("link"),
                 }
 
@@ -432,14 +446,25 @@ class TeamOutputs:
         return self._team_output_bound(answer)
 
     def _team_output_bound(self, answer):
-        if len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+        limit = LIMITS["summary_utf8_bytes"]
+        if len(_json(answer).encode("utf-8")) <= limit:
+            return answer
+        # The focus identity is optional in larger previews and day answers.
+        # Keep the original rows and links when they fit without it.
+        for card in answer.get("items", [answer]):
+            for output in card["outputs"]:
+                output.pop("cover_root_id", None)
+        if len(_json(answer).encode("utf-8")) > limit:
             raise Refusal("VIEW_TOO_LARGE", "The Team outputs do not fit in one bounded response")
         return answer
 
     def _view_workspace_team_card_outputs(self, db, actor, args):
-        agents = self._team_output_agents(db, actor, args.get("workspace_id"), args.get("actor_ids"))
+        actor_ids, allow_missing = self._team_batch_ids(args)
+        agents = self._team_output_agents(db, actor, args.get("workspace_id"), actor_ids, allow_missing=allow_missing)
         now = _now_ms()
         today, start, end = _day_bounds(now, args.get("time_zone"))
+        if not agents:
+            return {"instance_id": self.instance_id, "today": today, "items": []}
         snapshot = self._team_output_snapshot(now)
         since = now - RECENT_MS
         payloads = self._team_payload_operations(db, actor, agents, since, now + 1, snapshot, PREVIEW_LIMIT)
@@ -456,7 +481,7 @@ class TeamOutputs:
         return self._team_output_bound({"instance_id": self.instance_id, "today": today, "items": items})
 
     def _view_workspace_team_card_output_history(self, db, actor, args):
-        member, = self._team_output_agents(db, actor, args.get("workspace_id"), [args.get("actor_id")])
+        member, = self._team_output_agents(db, actor, args.get("workspace_id"), [_identifier(args.get("actor_id"), "agent ID")])
         limit = _page_size(args)
         cursor = _output_cursor(args.get("cursor")) or self._team_output_snapshot()
         payloads = self._team_payload_operations(db, actor, [member], 0, MAX_POSITION, cursor, limit + 1)
