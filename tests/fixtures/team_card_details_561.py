@@ -19,7 +19,14 @@ def seed(case):
     now = datetime.now(timezone.utc)
     previous = now.date() - timedelta(days=1)
     previous_ms = int(datetime.combine(previous, datetime.min.time(), timezone.utc).timestamp() * 1000)
+    post_day = previous - timedelta(days=2)
+    empty_day = previous - timedelta(days=1)
+    post_ms = previous_ms - 2 * 24 * 60 * 60 * 1000
     case.create_topic()
+    with (patch("aim_next.delivery._now_ms", return_value=post_ms),
+          patch("aim_next.conversation._now_ms", return_value=post_ms)):
+        case.committed(case.command("message.post", {"body": "A post without outputs"},
+                                    {"topic_id": "t1"}, actor="agent-a"))
     case.sql("UPDATE actors SET name='Builder' WHERE id='agent-a'")
     extra = [f"agent-extra-{index}" for index in range(5)]
     for index, actor_id in enumerate(extra):
@@ -34,7 +41,7 @@ def seed(case):
     case.committed(case.on(ships_in_releases=True))
     case.stages({"stage_id": "build", "name": "Build"},
                 {"stage_id": "combine", "name": "Combine", "scope": "release"})
-    with patch("aim_next.delivery._now_ms", return_value=previous_ms - 1):
+    with patch("aim_next.delivery._now_ms", return_value=post_ms - 1):
         case.topic("card-details-build", "Synthetic build")
         case.topic("card-details-combine", "Synthetic release")
     number = case.add("Synthetic output", section="now", size="small")
@@ -51,6 +58,7 @@ def seed(case):
     })
     assert receipt["recorded"], receipt
     return {"page_date": previous.isoformat(), "release_date": now.date().isoformat(),
+            "post_date": post_day.isoformat(), "empty_date": empty_day.isoformat(),
             "release": release, "actors": ["agent-a", "agent-b", *extra]}
 
 

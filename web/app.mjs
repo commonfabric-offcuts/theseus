@@ -3926,7 +3926,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
       if (remote || pipelineRow?.on) items.push({ label: 'Add to pipeline', glyph: 'pipeline',
         act: () => fromSource(() => pipelineAddFor === null ? openPipelineAdd() : closePipelineAdd(true)) });
     }
-    if (remote || !messageEdit && item.topic_id === topic.id) items.push({ label: 'Start a new dossier', glyph: 'pencil',
+    if (remote || !messageEdit && item.topic_id === topic.id) items.push({ label: 'Start a new dossier', glyph: 'new-dossier',
       act: () => fromSource(p => startNewDossier(p, inReader)) });
   }
   return [...items, ...stack.last].map(choice => ({ ...choice, key: choice.key ?? choice.label,

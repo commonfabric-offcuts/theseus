@@ -77,6 +77,14 @@
 .agent-calendar-day[data-dot="2"] { --dot-size: 5px; --dot-opacity: .68; }
 .agent-calendar-day[data-dot="4"] { --dot-size: 6px; --dot-opacity: .84; }
 .agent-calendar-day[data-dot="8"] { --dot-size: 7px; --dot-opacity: 1; }
+.agent-calendar-day[data-output-only]::after {
+  content: '';
+  box-sizing: border-box;
+  width: 4px;
+  height: 4px;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+}
 .agent-calendar-status { min-block-size: 1.1rem; line-height: 1.1rem; }
 dialog.agent-calendar-dialog {
   inset: 0;

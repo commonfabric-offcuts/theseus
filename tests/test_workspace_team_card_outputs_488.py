@@ -60,6 +60,50 @@ class TeamOutputCase(unittest.TestCase):
         with patch("aim_next.team_outputs._now_ms", return_value=NOW):
             return self.store.view("owner", HISTORY, {"workspace_id": "w1", "actor_id": "agent-a", **args})
 
+    def calendar(self, actors=("agent-a",), start="2026-11-28", reader="owner"):
+        with patch("aim_next.team_calendar._now_ms", return_value=NOW):
+            result = self.store.view(reader, "workspace_team_card_calendar", {
+                "workspace_id": "w1", "actor_ids": list(actors), "start_date": start, "time_zone": "UTC",
+            })
+        return {card["actor_id"]: {day["date"]: day for day in card["days"]} for card in result["items"]}
+
+    def test_calendar_output_counts_match_readable_day_details(self):
+        self.create_topic()
+        prior_day = NOW - 24 * 60 * 60 * 1000
+        self.page("dated", "First revision", at=prior_day)
+        self.page("dated", "Second revision on the same day", at=prior_day + 1, revision=2)
+        self.page("dated", "Today's revision", revision=3)
+        hidden = self.write("workspace.create", {"id": "private", "title": "Private"}, {})["conversation_id"]
+        self.page("private-page", "Private Notebook", scope=("workspace", "private"))
+        with patch("aim_next.store.record_operation", side_effect=legacy_operation):
+            self.page("undated", "Undated Notebook")
+        media_id, _ = self.publish_file()
+        self.write("message.post", {"body": "Hidden file", "attachments": [{"id": media_id}]}, {"topic_id": hidden})
+        mid = self.write("message.post", {"body": "A file and cover", "attachments": [{"id": media_id}]},
+                         {"topic_id": "t1"})["message_id"]
+        revision = self.store.view("agent-a", "dossier_cover", {"message_id": mid})["cover_revision"]
+        cover = self.write("stack.cover",
+                           {"nature": "Build", "payload": {"text": "A result", "message_id": mid, "kind": "answer"}},
+                           {"message_id": mid}, {"cover_revision": revision})
+        result = self.calendar(("agent-a", "agent-b"))
+        for day, expected in (("2026-12-05", 0), ("2026-12-06", 1), ("2026-12-07", 3), ("2026-12-08", 0)):
+            self.assertEqual(result["agent-a"][day]["output_count"], expected, day)
+            self.assertEqual(result["agent-b"][day]["output_count"], 0, day)
+            with (patch("aim_next.team_calendar._now_ms", return_value=NOW),
+                  patch("aim_next.team_outputs._now_ms", return_value=NOW)):
+                detail = self.store.view("owner", "workspace_team_card_day", {
+                    "workspace_id": "w1", "actor_id": "agent-a", "date": day, "time_zone": "UTC",
+                })
+            self.assertEqual(len(detail["outputs"]), expected, day)
+        self.assertEqual(result["agent-a"]["2026-12-06"]["post_count"], 0)
+        with patch("aim_next.message_edit.held_ids", return_value={mid}):
+            held = self.calendar(reader="agent-b")
+        self.assertEqual(held["agent-a"]["2026-12-07"]["output_count"], 1)
+        self.sql("DELETE FROM message_file_carriers WHERE message_id=? AND media_id=?", (mid, media_id))
+        self.assertEqual(self.calendar()["agent-a"]["2026-12-07"]["output_count"], 2)
+        self.write("stack.cover", {"payload": None}, {"message_id": mid}, {"cover_revision": cover["cover_revision"]})
+        self.assertEqual(self.calendar()["agent-a"]["2026-12-07"]["output_count"], 1)
+
     def test_preview_caps_at_six_and_pages_the_same_order_across_equal_times(self):
         self.workspace()
         for index in range(9):
@@ -134,6 +178,7 @@ class TeamOutputCase(unittest.TestCase):
                          ("file", recorded, message))
         self.assertEqual(self.history()["outputs"], [output])
         self.assertEqual(self.history(cursor=card["next_cursor"])["outputs"], [])
+        self.assertEqual(self.calendar()["agent-a"]["2026-12-01"]["output_count"], 1)
         with sqlite3.connect(str(self.path)) as db, patch("aim_next.team_outputs._now_ms", return_value=NOW):
             db.row_factory = sqlite3.Row
             outputs = self.store._team_card_day_outputs
@@ -214,6 +259,9 @@ class TeamOutputCase(unittest.TestCase):
         self.assertEqual((release["release"], release["item_numbers"]), (combined["release_number"], [number]))
         self.assertEqual(cards[0]["outputs"], [release])
         self.assertEqual(cards[1]["releases"], [])
+        counted = self.calendar(("agent-a", "agent-b"))
+        self.assertEqual(counted["agent-a"]["2026-12-07"]["output_count"], 1)
+        self.assertEqual(counted["agent-b"]["2026-12-07"]["output_count"], 0)
         self.assertEqual(self.history(limit=1)["outputs"], [release])
         self.assertEqual(self.history(cursor=cards[0]["next_cursor"])["outputs"], [])
         self.sql("DELETE FROM metadata WHERE key=?", (CLOCK_PREFIX + "live:" + str(number),))
@@ -294,6 +342,7 @@ class TeamOutputCase(unittest.TestCase):
         self.assertEqual([(row["source_ref"]["id"], row["kind"]) for row in rows[:-1]],
                          [(mid, kind) for mid in reversed(mids) for kind in ("file", "payload")])
         self.assertEqual(rows[-1]["title"], "Earlier page")
+        self.assertEqual(self.calendar()["agent-a"]["2026-12-07"]["output_count"], len(rows))
 
     def test_authored_pages_continue_past_the_small_lookup(self):
         self.workspace()
