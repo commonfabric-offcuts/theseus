@@ -51,13 +51,14 @@ class TeamCase(unittest.TestCase):
             "workspace_team_card_calendar": {"start_date": "2026-11-29", "time_zone": "UTC"},
             "workspace_team_card_outputs": {"time_zone": "UTC"},
         }
-        self.private_workspace()
+        self.sql("INSERT INTO actors(id,kind,name) VALUES ('other-team-agent','agent','Other Team agent')")
+        self.private_workspace(["other-team-agent"])
         for view, options in views.items():
             with self.subTest(view=view):
                 args = {"workspace_id": "w1", "actor_ids": missing, **options}
                 refusal = self.store.view("owner", view, args)
                 self.assertEqual(refusal["error"]["code"], "FORBIDDEN")
-                for invalid in ("missing", ""):
+                for invalid in ("missing", "", "other-team-agent"):
                     shown = self.store.view("owner", view, dict(args, actor_ids=["agent-a", invalid, *expected[1:]],
                                                                allow_missing=True))
                     self.assertEqual([row["actor_id"] for row in shown["items"]], expected)
