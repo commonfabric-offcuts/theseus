@@ -1,6 +1,6 @@
-import { routeHref, topicTarget, WorkspacePages } from './topic-navigation.mjs';
+import { arrange, routeHref, topicTarget, WorkspacePages } from './topic-navigation.mjs';
 import { spokenTime } from './times.mjs';
-import { defaultColor } from './author-colors.mjs';
+import { AGENT_PALETTE, defaultColor } from './author-colors.mjs';
 import { TeamAdditions } from './team-additions.mjs';
 import { retiredName } from './retired-actors.mjs';
 import { TeamManagement } from './team-management.mjs';
@@ -197,8 +197,8 @@ function holdRowWords(category, row, ordinal) {
 }
 
 export class TeamPage {
-  constructor({ host, workspace, member, read, reload, add, send, current = () => true, doc = host.ownerDocument, backHost = host, color = defaultColor }) {
-    Object.assign(this, { host, workspace, member, read, reload, send, current, doc, color });
+  constructor({ host, workspace, member, read, reload, add, send, cards, current = () => true, doc = host.ownerDocument, backHost = host, color = defaultColor }) {
+    Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color });
     this.back = el(doc, 'a', 'team-back', '← Outcome');
     this.back.href = routeHref({ kind: 'workspace', id: workspace });
     this.summary = el(doc, 'p', 'team-summary');
@@ -263,7 +263,7 @@ export class TeamPage {
   async load() {
     if (!this.current()) return false;
     try {
-      const answer = await this.read('workspace_team', { workspace_id: this.workspace });
+      const answer = await this.read('workspace_team', { workspace_id: this.workspace, ...(this.cards && { card_locations: true }) });
       if (!this.current()) return false;
       if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items) || !answer.hosted_seats) {
         throw Error('Team could not be confirmed.');
@@ -320,6 +320,7 @@ export class TeamPage {
       this.back.textContent = '← Outcome';
       this.buttons.clear();
       this.grid.replaceChildren();
+      this.cards?.observe(this.grid);
       this.additions.paint(null);
       this.moreRetired.hidden = true;
       this.summary.textContent = '';
@@ -375,7 +376,10 @@ export class TeamPage {
     const active = this.doc.activeElement;
     const focused = this.grid.contains(active) ? active.dataset : null;
     this.buttons.clear();
-    this.grid.replaceChildren(...rows.map(row => this.card(row)));
+    const cards = rows.map(row => this.card(row));
+    if (this.cards) arrange(this.grid, cards);
+    else this.grid.replaceChildren(...cards);
+    this.cards?.observe(this.grid);
     this.note.textContent = retired && page.error ? page.error : rows.length ? ''
       : retired && page.loading ? 'Reading retired agents…' : retired && page.next ? '' : this.filter.empty;
     this.note.hidden = !this.note.textContent;
@@ -387,7 +391,7 @@ export class TeamPage {
   paintIdentityColors() {
     for (const dot of this.host.querySelectorAll('[data-team-identity], [data-team-agent]')) {
       const color = this.color(dot.dataset.teamIdentity ?? dot.dataset.teamAgent, dot.dataset.teamIdentityKind ?? 'agent');
-      dot.className = 'team-identity-dot' + (color ? ` agent-${color}` : '');
+      for (const name of AGENT_PALETTE) dot.classList.toggle(`agent-${name}`, name === color);
     }
   }
 
@@ -421,6 +425,7 @@ export class TeamPage {
       }
       return card;
     }
+    if (this.cards) return this.cards.render(this, row);
     const name = row.name || row.actor_id;
     const status = teamStatus(row);
     const card = el(doc, 'article', 'team-card');

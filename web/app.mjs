@@ -7509,12 +7509,19 @@ async function initializeTeamPage(route) {
   document.body.dataset.teamPage = '';
   const host = $('team-page');
   host.hidden = false;
+  // This deferred asset is served with the document's build, outside the startup archive.
+  const { TeamCardViews } = await import(new URL('./team-agent-cards.js', import.meta.url).href);
+  if (retired) return;
+  const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor,
+    read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
-  const page = new TeamPage({ host, workspace: route.id, member: route.member, current: () => !retired, backHost: $('workspace-name'), color: colorShown,
+  const page = new TeamPage({ host, workspace: route.id, member: route.member, cards, current: () => !retired, backHost: $('workspace-name'), color: colorShown,
     read: (name, args) => pipelineView(name, args), reload: () => teamRefresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
       { actor_id, present: true }, { workspace_revision }, operation) });
   teamRefresh = followTeamCommits({ load: () => page.load(), live, onError: failed });
+  const stop = teamRefresh.dispose;
+  teamRefresh.dispose = () => { stop(); cards.dispose(); };
   colors.listen(() => { if (!retired) page.paintIdentityColors(); });
   await Promise.all([colors.load('foreground').catch(() => {}), teamRefresh.refresh()]);
   document.body.dataset.ready = 'true';
