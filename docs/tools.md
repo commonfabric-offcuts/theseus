@@ -771,6 +771,38 @@ the Record of each speed fix. To rehearse the measurement without a deploy, run
 `tools/release_speed.py --repo REPO --base LIVE --candidate SHA --out DIR`.
 
 
+#### Agent-card comparison
+
+The agent-card slices reuse the topic probes from the release-speed check
+while a second Chrome for Testing context keeps Team visible. Run the same
+harness and eight-agent fixture recipe against both exact Git trees.
+
+```sh
+/usr/bin/python3 -I tools/agent_cards_speed.py --base BASE_SHA \
+  --candidate CANDIDATE_SHA --fixture-revision EIGHT_AGENT_FIXTURE_SHA \
+  --out EVIDENCE_DIR
+```
+
+Each side uses its own bound disposable fixture. The run applies 24 Core
+commits in each of two one-minute windows and 55 in the next minute.
+Writes are offered at regular intervals. Each write must start within one
+interval of its scheduled offer and commit before that minute ends.
+The three windows each include the same eleven topic measures, with a
+commit during the probes. The concurrent run activates the starred jump
+with Return and checks that the same resident dossier receives focus.
+Fifty traffic commands are posts and supply the
+median post time. Team read counts and server store time are reported by
+view. A tree whose roster view serves the cards in the same response
+reports the combined time for that view.
+
+The evidence also keeps waits observed in Core's read lanes, the elapsed
+SQLite write-lock acquisitions at BEGIN IMMEDIATE, and SQLite busy HTTP
+answers. Write-lock elapsed time includes SQLite's own call overhead.
+The harness leaves contention and request timings in the raw side reports.
+The review ask for each card slice attaches its comparison.json alongside
+the usual release-speed gate evidence. Use --quick to exercise the harness
+on short windows and a small fixture.
+
 ## Dev Mac login setup
 
 After [preparing the instance](first-use.md#prepare-one-instance), use its
