@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from .delegation import writer_for
-from .contract import Refusal, _json, _revision
+from .contract import Refusal, _identifier, _json, _revision
 from .cover_values import stored_value
 from .stacks import StackRoots
 
@@ -29,13 +29,34 @@ def literal(value, limit, name):
     return value
 
 
+def has_stale_choices(ask, question):
+    return bool(question["default"] if ask["go_ahead"] else question["options"])
+
+
+def is_closed_as_stale(db, ask_id, member):
+    return db.execute(
+        "SELECT 1 FROM ask_cover_links WHERE ask_id=? AND actor_id=? AND active=0 AND json_extract(value,'$.choice.kind')='stale'",
+        (ask_id, member)).fetchone() is not None
+
+
 class AskCover:
     def _command_message_choose(self, db, actor, envelope):
         args = envelope["args"]
         if set(args) != {"ordinal"} or type(args["ordinal"]) is not int or args["ordinal"] < 0:
             raise Refusal("INVALID_ARGUMENT", "Name the displayed position of one choice")
+        return self._answer_linked_choice(db, actor, envelope, args["ordinal"])
+
+    def _command_message_close_stale(self, db, actor, envelope):
+        args = envelope["args"]
+        if set(args) != {"generation"} or type(args["generation"]) is not int or args["generation"] < 0:
+            raise Refusal("INVALID_ARGUMENT", "Close one displayed Ask with its waiting generation")
+        return self._answer_linked_choice(db, actor, envelope, None, args["generation"])
+
+    def _answer_linked_choice(self, db, actor, envelope, ordinal, generation=None):
+        stale = ordinal is None
         ask = self._reacted_message(db, actor, envelope["target"], with_revision=True)
-        if self._actor_kind(db, actor) != "human" or actor not in json.loads(ask["addressees"]):
+        person = self._actor(db, actor)
+        if person["kind"] != "human" or actor not in json.loads(ask["addressees"]):
             raise Refusal("NOT_ASKED", "Only a person this question asks can choose")
         ask_id, topic_id = ask["id"], ask["topic_id"]
         topic = self._topic(db, actor, topic_id)
@@ -43,7 +64,7 @@ class AskCover:
         link = db.execute("SELECT active,value FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
                           (ask_id, actor)).fetchone()
         if (link is None or not link["active"] or topic["replaced_by"] is not None
-                or not self._reply_settles_ask(db, topic, ask, actor, None, False, False)
+                or not self._reply_settles_ask(db, topic, ask, actor, None, False, stale)
                 or not self._ask_waits(db, topic, ask, actor)):
             raise Refusal("QUESTION_NOT_WAITING", "This choice no longer answers an active question")
 
@@ -52,20 +73,60 @@ class AskCover:
         question = json.loads(link["value"])
         if question["revision"] != current:
             raise Refusal("CHOICE_REVISION_STALE", "The question was edited; answer its current words in a reply")
-        ordinal = args["ordinal"]
-        if ordinal >= len(question["options"]):
+        if stale:
+            if not has_stale_choices(ask, question):
+                raise Refusal("INVALID_ARGUMENT", "This Ask does not offer choices to close")
+            if question.get("stale_generation", 0) != generation:
+                raise Refusal("REVISION_CONFLICT", "This Ask started waiting again. Review the choices before closing it.")
+            option = f"{person['name']} thinks these choices are stale. Reopen if that’s wrong."
+        elif ordinal >= len(question["options"]):
             raise Refusal("INVALID_ARGUMENT", "That position is not a choice for this question")
-        option = question["options"][ordinal]
+        else:
+            option = question["options"][ordinal]
         reply, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
             "body": option, "attachments": [], "quotes": [], "addressees": [ask["author_id"]],
             "reply_to": ask_id, "intent": "tell",
-        })
+        }, decision_reply=stale, fold_answered=not stale)
         choice = {"reply_id": reply["message_id"], "option": option, "ordinal": ordinal}
+        if stale:
+            choice["kind"] = "stale"
         changed = db.execute("UPDATE ask_cover_links SET value=? WHERE ask_id=? AND actor_id=? AND active=0",
                              (_json(dict(question, choice=choice)), ask_id, actor)).rowcount
         if changed != 1:
             raise Refusal("QUESTION_NOT_WAITING", "The reply could not settle this question")
         return {"message_id": ask_id, "topic_id": topic_id, "choice": choice}, affected
+
+    def _command_message_reopen_stale(self, db, actor, envelope):
+        if set(envelope["args"]) != {"reply_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name the stale reply to reopen")
+        ask = self._reacted_message(db, actor, envelope["target"])
+        reply_id = _identifier(envelope["args"]["reply_id"], "reply_id")
+        reply = self._message_access(db, actor, reply_id)
+        member = reply["author_id"]
+        if actor not in (ask["author_id"], member):
+            raise Refusal("FORBIDDEN", "Only the asker or the person who closed the Ask can reopen it")
+        topic = self._topic(db, actor, ask["topic_id"])
+        self._refuse_if_closed(db, actor, topic["workspace_id"])
+        link = db.execute(
+            "SELECT 1 FROM ask_cover_links q JOIN messages m ON m.id=? AND m.reply_to=q.ask_id "
+            "AND m.author_id=q.actor_id AND m.topic_id=q.topic_id AND m.private_to IS NULL "
+            "WHERE q.ask_id=? AND q.actor_id=? AND q.active=0 AND json_extract(q.value,'$.choice.kind')='stale' "
+            "AND json_extract(q.value,'$.choice.reply_id')=m.id "
+            "AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM message_revisions WHERE message_id=m.id AND revision>1)",
+            (reply_id, ask["id"], member)).fetchone()
+        if (not link or topic["archived"] or topic["replaced_by"] is not None
+                or not self._reply_settles_ask(db, topic, ask, member, None, False, True)):
+            raise Refusal("STALE_ANSWER_CHANGED", "This stale reply no longer reopens the Ask")
+        if db.execute("SELECT 1 FROM message_edit_sessions WHERE message_id=? AND state='open'", (reply_id,)).fetchone():
+            raise Refusal("MESSAGE_HELD", "An open edit of the stale reply must be finished before it can be reopened.",
+                          recorded=False)
+        removed, affected = self._record_message_removal(db, actor, reply, envelope["operation_id"], "retracted")
+        if not db.execute("SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
+                          (ask["id"], member)).fetchone()[0]:
+            raise Refusal("STALE_ANSWER_CHANGED", "Another answer already settles this Ask")
+        return {"message_id": ask["id"], "topic_id": topic["id"], "reply_id": reply_id,
+                "removal": removed["removal"]}, affected
 
     def _check_ask_wait(self, db, actor, topic, snapshot, intent, private):
         # Notices use the existing internal publication boundary with a disabled
@@ -173,6 +234,8 @@ class AskCover:
         if active:
             waiting = json.loads(question)
             waiting.pop('choice', None)
+            if waiting["options"] or waiting["default"]:
+                waiting["stale_generation"] = waiting.get("stale_generation", 0) + 1
             waiting['revision'] = db.execute('SELECT coalesce(max(revision),1) FROM message_revisions WHERE message_id=?',
                                              (ask_id,)).fetchone()[0]
             question = _json(waiting)

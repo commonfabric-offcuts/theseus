@@ -3059,8 +3059,7 @@ function paintCardChoiceRows(card, item) {
     anchor.after(host);
   }
   const writable = !topic?.archived && !topic?.replaced_by && !outcomeReached && !topicUnavailable;
-  paintChoiceRows(host, writable ? rows : rows.map(row => ({ ...row, can_choose: false })),
-    { viewer: bootstrap.actor, nameOf: displayActor, replyAfterEdit: writable },
+  paintChoiceRows(host, rows, { viewer: bootstrap.actor, nameOf: displayActor, readOnly: !writable, replyAfterEdit: writable },
     { showQuestion: rows.length > 1 || item.preview || rows[0].text !== item.body.trim() });
 }
 function paintCardAuthor(author, item) {

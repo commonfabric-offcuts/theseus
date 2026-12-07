@@ -38,7 +38,9 @@ class AskChoiceViewsCase(fixtures.ReaderCase):
         self.assertEqual(self.item("agent-a", reply)["ask_choice"], selected)
         self.assertEqual(self.source({"kind": "message", "id": reply}, "agent-a")["ask_choice"], selected)
         answered = self.item("owner", ask)["question"]["choice_rows"]
-        self.assertEqual(answered, [dict(active, answer=selected, can_choose=False)])
+        self.assertEqual(answered, [dict({key: value for key, value in active.items()
+                                        if key not in ("can_close_stale", "stale_generation")},
+                                        answer=selected, can_choose=False)])
         self.assertIsNone(self.cover(ask)["cover"])
         self.assertEqual(self.cover(ask)["answered_choices"], answered)
         self.assertEqual(self.item("owner", reply)["stack_position"]["answered_choices"], answered)
