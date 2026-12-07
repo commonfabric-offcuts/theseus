@@ -1,0 +1,287 @@
+from __future__ import annotations
+
+from email.message import EmailMessage
+import hashlib
+import imaplib
+import json
+from pathlib import Path
+import plistlib
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import mail_watcher as watcher
+from aim_next.profile import write_profile
+from aim_next.store import Store, initialize
+
+
+def email_with_attachment():
+    message = EmailMessage()
+    message['From'] = 'Example <test@example.test>'
+    message['Subject'] = 'Fixture mail'
+    message['Date'] = 'Sun, 6 Dec 2026 12:00:00 +0000'
+    message.set_content('Hello from an isolated fixture.\n~~~\n')
+    message.add_attachment(b'attachment', maintype='application', subtype='octet-stream', filename='sample.pdf')
+    return message.as_bytes()
+
+
+class TestInbox:
+    def __init__(self):
+        self.validity = 7
+        self.mail = {uid: email_with_attachment() for uid in range(1, 21)}
+        self.fetched = []
+
+    def uid_validity(self):
+        return self.validity
+
+    def uids(self, after=None):
+        return [uid for uid in self.mail if after is None or uid > after]
+
+    def fetch_message(self, uid):
+        self.fetched.append(uid)
+        return self.mail[uid]
+
+
+class MailWatcherTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.state = Path(directory.name) / 'cursor.json'
+        self.inbox = TestInbox()
+        self.delivered = {}
+
+    def publish(self, operation, body):
+        previous = self.delivered.setdefault(operation, body)
+        self.assertEqual(previous, body)
+
+    def catch_up(self, publish=None):
+        publish = publish or self.publish
+        state, prefix = watcher.catch_up(self.inbox, self.state, 'fixture', publish)
+        watcher.deliver_new(self.inbox, self.state, state, prefix, publish)
+
+    def test_start_skips_20_and_restart_recovers_only_new_mail(self):
+        self.catch_up()
+        self.assertEqual(list(self.delivered.values()), ['Mail watcher is active from now. Earlier emails skipped: 20.'])
+        self.assertEqual(self.inbox.fetched, [])
+        for uid in (21, 24):
+            self.inbox.mail[uid] = email_with_attachment()
+        self.catch_up()
+        self.catch_up()
+        self.assertEqual(self.inbox.fetched, [21, 24])
+        self.assertEqual(len(self.delivered), 3)
+        post = self.delivered['mail-fixture-7-21']
+        self.assertIn('Subject: Fixture mail', post)
+        self.assertIn('Attachments: sample.pdf', post)
+        self.assertIn('Hello from an isolated fixture.', post)
+        self.assertNotIn('YXR0YWNobWVudA==', post)
+        self.assertEqual(stat_mode(self.state), 0o600)
+
+    def test_retries_exact_notice_and_expunged_email_after_a_lost_receipt(self):
+        def lose_receipt(operation, body):
+            self.publish(operation, body)
+            raise watcher.DeliveryUnavailable
+
+        with self.assertRaises(watcher.DeliveryUnavailable):
+            self.catch_up(lose_receipt)
+        self.catch_up()
+        self.assertEqual(len(self.delivered), 1)
+        self.inbox.mail[21] = email_with_attachment()
+
+        def unavailable(operation, body):
+            raise watcher.DeliveryUnavailable
+
+        with self.assertRaises(watcher.DeliveryUnavailable):
+            self.catch_up(unavailable)
+        del self.inbox.mail[21]
+        self.catch_up()
+        self.assertEqual(len(self.delivered), 2)
+        self.assertEqual(self.inbox.fetched, [21])
+        self.assertEqual(json.loads(self.state.read_text())['uid'], 21)
+        self.assertNotIn('pending', json.loads(self.state.read_text()))
+
+    def test_wrong_uidvalidity_does_not_replay_old_mail(self):
+        self.catch_up()
+        self.inbox.validity = 8
+        with self.assertRaisesRegex(watcher.SetupError, 'UIDVALIDITY changed'):
+            self.catch_up()
+        self.assertEqual(len(self.delivered), 1)
+
+    def test_idling_connection_recovers_a_message_on_reconnect(self):
+        first = Mock(wraps=self.inbox)
+        after_disconnect = TestInbox()
+        after_disconnect.mail[23] = email_with_attachment()
+        second = Mock(wraps=after_disconnect)
+        for connection in (first, second):
+            connection.capabilities = ('IMAP4REV1', 'IDLE')
+            connection.login = Mock()
+        first.wait_for_change = Mock(side_effect=imaplib.IMAP4.abort)
+        second.wait_for_change = Mock(side_effect=KeyboardInterrupt)
+        publisher = Mock(side_effect=self.publish)
+        publisher.instance = 'fixture'
+        args = SimpleNamespace(state_dir=self.state.parent, recipient='kalyan', topic='mail-fixture',
+                               host='localhost', account='fixture@example.test')
+        with patch.object(watcher, 'Mailbox') as connect, patch.object(watcher.time, 'sleep') as sleep:
+            connect.side_effect = [FixtureConnection(first), FixtureConnection(second)]
+            with self.assertRaises(KeyboardInterrupt):
+                watcher.watch(args, publisher, 'fixture')
+            self.assertEqual(connect.call_count, 2)
+            sleep.assert_called_once_with(3)
+        self.assertEqual(len(self.delivered), 2)
+        self.assertEqual(self.inbox.fetched, [])
+        self.assertEqual(after_disconnect.fetched, [23])
+
+    def test_password_is_normalized_and_exposed_or_missing_files_are_refused(self):
+        password = self.state.parent / 'app-password'
+        with self.assertRaisesRegex(watcher.SetupError, 'Missing app-password'):
+            watcher.read_password(password)
+        password.write_text('abcd efgh ijkl mnop\n')
+        password.chmod(0o640)
+        with self.assertRaisesRegex(watcher.SetupError, 'owner-only regular file'):
+            watcher.read_password(password)
+        password.chmod(0o600)
+        self.assertEqual(watcher.read_password(password), 'abcdefghijklmnop')
+
+    def test_launch_agent_keeps_credentials_out_of_the_plist(self):
+        root = self.state.parent.resolve()
+        password = root / 'app-password'
+        password.write_text('abcd efgh ijkl mnop\n')
+        password.chmod(0o600)
+        launch_agent = root / 'mail.plist'
+        wrote = watcher.main(['--account', 'fixture@example.test', '--mail-profile', str(root / 'mail.profile.json'),
+                              '--topic', 't-' + 'a' * 32, '--state-dir', str(root), '--password-file', str(password),
+                              '--write-launch-agent', str(launch_agent)])
+        self.assertEqual(wrote, 0)
+        job = plistlib.loads(launch_agent.read_bytes())
+        self.assertTrue(job['RunAtLoad'])
+        self.assertIn(str(password), job['ProgramArguments'])
+        self.assertNotIn('abcdefghijklmnop', launch_agent.read_text())
+        self.assertNotIn('abcd efgh', launch_agent.read_text())
+        self.assertEqual(stat_mode(launch_agent), 0o600)
+
+
+def stat_mode(path):
+    return path.stat().st_mode & 0o777
+
+
+class FixtureConnection:
+    def __init__(self, mailbox):
+        self.mailbox = mailbox
+
+    def __enter__(self):
+        return self.mailbox
+
+    def __exit__(self, *error):
+        pass
+
+
+class WireMailbox(watcher.Mailbox):
+    open = imaplib.IMAP4.open
+    _create_socket = imaplib.IMAP4._create_socket
+
+
+class IMAPFixture(socketserver.StreamRequestHandler):
+    def send(self, line):
+        self.wfile.write(line + b'\r\n')
+
+    def handle(self):
+        self.send(b'* OK isolated test server')
+        for line in self.rfile:
+            tag, command, *arguments = line.rstrip().split(b' ')
+            if command == b'CAPABILITY':
+                self.send(b'* CAPABILITY IMAP4rev1 IDLE')
+            elif command == b'EXAMINE':
+                self.send(b'* 20 EXISTS')
+                self.send(b'* OK [UIDVALIDITY 7]')
+            elif command == b'IDLE':
+                self.send(b'+ ready')
+                self.send(b'* 21 EXISTS')
+                self.server.done = self.rfile.readline().strip()
+            elif command == b'UID' and arguments[0] == b'SEARCH':
+                self.send(b'* SEARCH 20 21')
+            elif command == b'UID' and arguments[0] == b'FETCH':
+                raw = self.server.mail
+                self.wfile.write(b'* 21 FETCH (BODY[]<0> {' + str(len(raw)).encode() + b'}\r\n' + raw + b' UID 21)\r\n')
+            elif command == b'LOGOUT':
+                self.send(b'* BYE')
+                self.send(tag + b' OK done')
+                return
+            self.send(tag + b' OK done')
+
+
+class MailWireTest(unittest.TestCase):
+    def test_idle_leaves_the_protocol_ready_to_search_and_fetch(self):
+        with socketserver.ThreadingTCPServer(('127.0.0.1', 0), IMAPFixture) as server:
+            server.mail = email_with_attachment()
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with WireMailbox(*server.server_address, timeout=2) as mailbox:
+                    mailbox.login('fixture', 'fixture')
+                    self.assertEqual(mailbox.uid_validity(), 7)
+                    with patch.object(watcher, 'IDLE_SECONDS', 0.25):
+                        started = time.monotonic()
+                        mailbox.wait_for_change()
+                        self.assertLess(time.monotonic() - started, 2)
+                    self.assertEqual(server.done, b'DONE')
+                    self.assertEqual(mailbox.uids(after=20), [21])
+                    self.assertEqual(mailbox.fetch_message(21), server.mail)
+            finally:
+                server.shutdown()
+                thread.join()
+
+
+class MailCoreTest(unittest.TestCase):
+    def test_mail_actor_retry_records_one_addressed_tell_in_isolated_core(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            database = root / 'fixture.sqlite3'
+            instance = 'mail-fixture'
+            binding = initialize(database, instance, [
+                {'id': 'owner', 'kind': 'human'}, {'id': 'mail', 'kind': 'agent'}, {'id': 'kalyan', 'kind': 'agent'},
+            ], authority_path=root / 'control' / 'authority.json')['binding']
+            core = Store(database, instance, expected_binding=binding)
+            authority = {key: binding[key] for key in ('authority_id', 'authority_epoch')}
+            made = core.command('owner', {
+                'v': 1, 'instance_id': instance, 'kind': 'workspace.create', 'operation_id': 'workspace-mail-test',
+                'target': {}, 'expected': {'authority': authority},
+                'args': {'id': 'mail-fixture', 'title': 'Isolated Mail', 'team': ['mail', 'kalyan'], 'coordinator': 'kalyan'},
+            })
+            self.assertEqual(made['status'], 'committed', made)
+            owner = root / 'owner.json'
+            mail = root / 'mail.json'
+            for actor, profile in (('owner', owner), ('mail', mail)):
+                write_profile(profile, str(database), instance, actor, binding=binding)
+            cli = watcher.ROOT / 'bin' / 'aim-next'
+            opening = 'open-fixture-mail'
+            topic = 't-' + hashlib.sha256(opening.encode()).hexdigest()[:32]
+            opened = subprocess.run(['/usr/bin/python3', '-I', str(cli), '--profile', str(owner),
+                                     '--outbox', str(root / 'owner-outbox'), 'start', 'mail-fixture',
+                                     '--with', 'mail,kalyan', '--title', 'Mail', '--operation', opening, 'Isolated fixture'],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(opened.returncode, 0, opened.stderr)
+            outbox = root / 'outbox'
+            outbox.mkdir(mode=0o700)
+            publish = watcher.Publisher(cli, mail, outbox, topic, 'kalyan')
+            publish('mail-fixture-op', 'Fixture mail body')
+            publish('mail-fixture-op', 'A retry must use the saved body')
+            items = core.view('kalyan', 'deliveries', {})['items']
+            messages = [item for item in items if item['message']['author_id'] == 'mail']
+            self.assertEqual(len(messages), 1, items)
+            self.assertIn('addressed', messages[0]['reasons'])
+            source = core.view('kalyan', 'source', {'source_ref': {'kind': 'message', 'id': messages[0]['message_id']}})
+            self.assertEqual(source['body'], 'Fixture mail body')
+            self.assertEqual(source['addressees'], ['kalyan'])
+            self.assertEqual(source['intent'], 'tell')
+
+
+if __name__ == '__main__':
+    unittest.main()
