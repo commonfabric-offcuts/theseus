@@ -1,6 +1,7 @@
 """Reader-scoped output tiles and history for Team cards."""
 
 import json
+from bisect import bisect_right
 from contextlib import closing
 from datetime import datetime, time, timedelta, timezone
 from heapq import merge
@@ -10,8 +11,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size
 from .cover_values import stored_value
 from .delivery import _now_ms
-from .file_tags import file_carrier_pairs
-from .message_edit import withheld
+from .file_tags import FILE_AVAILABLE, FILE_CARRIER_UNHELD, file_carrier_pairs
+from .message_edit import reading, withheld
 from .piece_clock import PREFIX as CLOCK_PREFIX
 from .release_cards import identity_key
 from .removal import VISIBLE
@@ -108,11 +109,14 @@ KNOWN_LEGACY_OUTPUTS = OP_OUTPUTS.format(operations=_KNOWN_OPERATIONS, **_LEGACY
 TIMED_OUTPUTS = OP_OUTPUTS.format(operations=_EXPANDED_OPERATIONS, **_RECORDED)
 LEGACY_OUTPUTS = OP_OUTPUTS.format(operations=_EXPANDED_OPERATIONS, **_LEGACY)
 
-CURRENT_PAYLOAD = """
-    AND root.private_to IS NULL
+PUBLIC_PAYLOAD_ROOT = """
+    root.private_to IS NULL
     AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=root.id AND r.kind='unsent')
-    AND a.revision=(SELECT max(b.revision) FROM message_acts b
-                    WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='')
+"""
+
+CURRENT_COVER = """
+    AND NOT EXISTS (SELECT 1 FROM message_acts b WHERE b.message_id=a.message_id
+                    AND b.kind='cover' AND b.owner='' AND b.revision>a.revision)
 """
 
 POST_PAYLOADS = """
@@ -120,29 +124,91 @@ POST_PAYLOADS = """
     FROM messages m
     CROSS JOIN message_acts a INDEXED BY cover_payloads
     JOIN messages root ON root.id=a.message_id AND root.topic_id=m.topic_id
-    WHERE m.id=? AND """ + PAYLOAD_FOR_POST + """
-""" + CURRENT_PAYLOAD + """
+    WHERE m.id=? AND """ + PAYLOAD_FOR_POST + " AND " + PUBLIC_PAYLOAD_ROOT + CURRENT_COVER + """
     ORDER BY root.id DESC
 """
 
+# Day counts and output pages use the same recorded time and legacy fence.
+DATED_MESSAGE_OUTPUT = """
+    ((o.recorded_ms>=:since AND o.recorded_ms<:until) OR
+     (o.recorded_ms IS NULL AND m.sent_ms>=:since AND m.sent_ms<:legacy_until))
+"""
+
 # The cover index is global. Walk it once for the whole request, including
-# timed and legacy posts. Keep only the operations needed for this page.
-PAYLOAD_CANDIDATES = """
-    SELECT m.author_id,m.operation_id,m.id AS message_id,root.id AS root_id,
-           o.rowid AS ordinal,coalesce(o.recorded_ms,m.sent_ms) AS output_ms
+# timed and legacy posts.
+PAYLOAD_SOURCE = """
     FROM message_acts a INDEXED BY cover_payloads
     CROSS JOIN messages m ON m.id=json_extract(a.value,'$.payload.message_id')
     CROSS JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id
-    JOIN messages root ON root.id=a.message_id AND root.topic_id=m.topic_id
-    JOIN topics t ON t.id=m.topic_id
-    JOIN workspaces w ON w.id=t.workspace_id
+"""
+
+PAYLOAD_WINDOW = """
     WHERE a.kind='cover' AND a.owner='' AND json_extract(a.value,'$.payload.message_id')>''
       AND m.author_id IN (SELECT value FROM json_each(:members)) AND m.private_to IS NULL
-      AND ((o.recorded_ms>=:since AND o.recorded_ms<:until) OR
-           (o.recorded_ms IS NULL AND m.sent_ms>=:since AND m.sent_ms<:legacy_until))
-      AND output_ms<=:before_ms AND """ + READABLE + " AND " + VISIBLE + CURRENT_PAYLOAD + """
+      AND """ + DATED_MESSAGE_OUTPUT + " AND " + VISIBLE + CURRENT_COVER + """
+      AND (a.message_id=m.id OR EXISTS (
+        SELECT 1 FROM messages root WHERE root.id=a.message_id AND root.topic_id=m.topic_id
+          AND """ + PUBLIC_PAYLOAD_ROOT + """
+      ))
+"""
+
+PAYLOAD_CANDIDATES = """
+    SELECT m.author_id,m.operation_id,m.id AS message_id,a.message_id AS root_id,
+           o.rowid AS ordinal,coalesce(o.recorded_ms,m.sent_ms) AS output_ms
+""" + PAYLOAD_SOURCE + """
+    JOIN topics t ON t.id=m.topic_id
+    JOIN workspaces w ON w.id=t.workspace_id
+""" + PAYLOAD_WINDOW + """
+      AND output_ms<=:before_ms AND """ + READABLE + """
     ORDER BY m.author_id,output_ms DESC,o.rowid DESC
 """
+
+CALENDAR_WINDOWS = """
+    WITH windows AS MATERIALIZED (
+      SELECT key AS day_index,CAST(json_extract(value,'$[0]') AS INTEGER) AS start_ms,
+             CAST(json_extract(value,'$[1]') AS INTEGER) AS end_ms
+      FROM json_each(:windows)
+    )
+    SELECT m.author_id,m.topic_id,day.day_index,count(*)
+"""
+
+CALENDAR_OUTPUT_DAY = """
+    CROSS JOIN windows day ON coalesce(o.recorded_ms,m.sent_ms)>=day.start_ms
+      AND coalesce(o.recorded_ms,m.sent_ms)<day.end_ms
+"""
+
+CALENDAR_OUTPUT_GROUP = " GROUP BY m.author_id,m.topic_id,day.day_index"
+
+CALENDAR_PAYLOAD_COUNTS = CALENDAR_WINDOWS + PAYLOAD_SOURCE + CALENDAR_OUTPUT_DAY + PAYLOAD_WINDOW + """
+      AND (:held='[]' OR (
+        m.id NOT IN (SELECT value FROM json_each(:held))
+        AND a.message_id NOT IN (SELECT value FROM json_each(:held))
+      ))
+""" + CALENDAR_OUTPUT_GROUP
+
+CALENDAR_FILE_COUNTS = CALENDAR_WINDOWS + """
+    FROM json_each(:members) member
+    CROSS JOIN media_intents i INDEXED BY owned_media ON i.actor_id=member.value
+    CROSS JOIN message_file_carriers f ON f.media_id=i.id
+    CROSS JOIN messages m ON m.id=f.message_id AND m.author_id=i.actor_id AND m.topic_id=f.topic_id
+    CROSS JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id
+""" + CALENDAR_OUTPUT_DAY + """
+    WHERE m.private_to IS NULL AND """ + DATED_MESSAGE_OUTPUT + " AND " + VISIBLE + """
+      AND """ + FILE_CARRIER_UNHELD + " AND " + FILE_AVAILABLE + """
+      AND (:held='[]' OR m.id NOT IN (SELECT value FROM json_each(:held)))
+""" + CALENDAR_OUTPUT_GROUP
+
+CALENDAR_PAGE_ROWS = """
+    SELECT rev.author_id,page.id AS page_id,page.scope_kind,page.scope_id,o.recorded_ms AS output_ms
+    FROM json_each(:members) member
+    CROSS JOIN memory_revisions rev ON rev.author_id=member.value
+    CROSS JOIN operations o ON o.actor_id=rev.author_id AND o.id=rev.operation_id
+    JOIN memory_items page ON page.id=rev.item_id
+    JOIN memory_revisions current ON current.item_id=page.id AND current.revision=page.current_revision
+    WHERE o.kind IN (""" + PAGE_KINDS + """) AND o.recorded_ms>=:since AND o.recorded_ms<:until
+      AND rev.draft=0 AND rev.deleted=0 AND current.draft=0 AND current.deleted=0
+"""
+
 # Find owned Build pieces once for the requested agents. Only their items
 # reach the release ledger, by its existing item-to-release clock keys.
 # Older releases can have a retained stage or topic release instead.
@@ -376,17 +442,22 @@ class TeamOutputs:
                 return row["topic_id"], mid
         return topic, None
 
-    def _team_release_outputs(self, db, reader, members, since, until, cursor, *, limit=-1):
-        outputs = {member: [] for member in members}
+    def _team_release_scope(self, db, reader, members, since, until, cursor, limit):
         workspace = db.execute("SELECT workspace_id FROM pipelines WHERE ships_in_releases=1").fetchone()
         if workspace is None:
-            return outputs
+            return None
         before = cursor["before"]
-        scope = dict(release_workspace=workspace[0], actor=reader, members=_json(members),
-                     clock_prefix=CLOCK_PREFIX, live_prefix=CLOCK_PREFIX + "live:", since=since,
-                     until=min(until, cursor["as_of_ms"]), as_of_ms=cursor["as_of_ms"], limit=limit,
-                     before_ms=before[0] if before else MAX_POSITION,
-                     before_release=int(before[2]) if before and before[1] == 0 else None)
+        return dict(release_workspace=workspace[0], actor=reader, members=_json(members),
+                    clock_prefix=CLOCK_PREFIX, live_prefix=CLOCK_PREFIX + "live:", since=since,
+                    until=min(until, cursor["as_of_ms"]), as_of_ms=cursor["as_of_ms"], limit=limit,
+                    before_ms=before[0] if before else MAX_POSITION,
+                    before_release=int(before[2]) if before and before[1] == 0 else None)
+
+    def _team_release_outputs(self, db, reader, members, since, until, cursor, *, limit=-1):
+        outputs = {member: [] for member in members}
+        scope = self._team_release_scope(db, reader, members, since, until, cursor, limit)
+        if scope is None:
+            return outputs
         try:
             topic = self._topic(db, reader, RELEASES_TOPIC)["id"]
         except Refusal:
@@ -396,7 +467,7 @@ class TeamOutputs:
             for row in rows:
                 number, deployed = row["number"], row["deployed_ms"]
                 if number not in locations:
-                    locations[number] = self._team_release_location(db, reader, workspace[0], number, topic)
+                    locations[number] = self._team_release_location(db, reader, scope["release_workspace"], number, topic)
                 topic_id, message_id = locations[number]
                 key = (deployed, 0, f"{number:019d}", "")
                 output = {
@@ -431,6 +502,53 @@ class TeamOutputs:
         finally:
             for source in sources:
                 source.close()
+
+    def _team_calendar_output_counts(self, db, reader, members, boundaries, since, until, snapshot):
+        counts = {member: [0] * (len(boundaries) - 1) for member in members}
+        view = reading.get()
+        held = sorted(view.held) if view is not None and view.agent else []
+        scope = dict(actor=reader, members=_json(members), since=since, until=until,
+                     legacy_until=min(until, TIMED_HISTORY_START_MS), held=_json(held),
+                     windows=_json(list(zip(boundaries, boundaries[1:]))))
+
+        def day_index(timestamp):
+            return bisect_right(boundaries, timestamp) - 1
+
+        readable_scopes = {}
+
+        def readable(kind, owner):
+            scope_key = (kind, owner)
+            if scope_key not in readable_scopes:
+                try:
+                    self._memory_scope(db, reader, {"kind": kind, "id": owner})
+                except Refusal as error:
+                    if error.code != "FORBIDDEN":
+                        raise
+                    readable_scopes[scope_key] = False
+                else:
+                    readable_scopes[scope_key] = True
+            return readable_scopes[scope_key]
+
+        for query in (CALENDAR_FILE_COUNTS, CALENDAR_PAYLOAD_COUNTS):
+            for author, topic, day, count in db.execute(query, scope):
+                if readable("topic", topic):
+                    counts[author][day] += count
+
+        # Multiple revisions of one Notebook count as one output on each day.
+        pages = {(author, page, day_index(stamp))
+                 for author, page, kind, owner, stamp in db.execute(CALENDAR_PAGE_ROWS, scope)
+                 if readable(kind, owner)}
+        for author, _, day in pages:
+            counts[author][day] += 1
+
+        release_scope = self._team_release_scope(db, reader, members, since, until, snapshot, -1)
+        if release_scope and db.execute(
+            "SELECT 1 FROM releases WHERE deployed_ms>=:since AND deployed_ms<:until AND recorded_ms<:as_of_ms LIMIT 1",
+            release_scope,
+        ).fetchone():
+            for author, _, stamp, _ in db.execute(RELEASE_OUTPUTS, release_scope):
+                counts[author][day_index(stamp)] += 1
+        return counts
 
     def _team_card_day_outputs(self, db, reader, member, since_ms, until_ms):
         snapshot = self._team_output_snapshot()

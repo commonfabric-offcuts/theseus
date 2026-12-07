@@ -29,7 +29,7 @@ const offered=()=>[
   item('star','Star for me','star'),item('rename','Rename','pencil'),item('aside','Archive','archive',{keys:'⌘→'}),
   item('fold','Fold','fold'),item('Move to topic…'),item('Copy Link'),item('Ask for update','Ask for update','refresh'),
   item('Mark unread','Mark unread','unread'),item('Start a topic from this','Start a topic from this','topic'),
-  item('Start a new dossier','Start a new dossier','pencil'),item('Break out paragraphs · Off','Break out paragraphs · Off','layout'),
+  item('Start a new dossier','Start a new dossier','new-dossier'),item('Break out paragraphs · Off','Break out paragraphs · Off','layout'),
   item('move-up','Move its stack up','up',{keys:'⌘↑'}),item('join-down','Join the stack below','joindown',{keys:'⇧⌘↓'}),
 ];
 const buttons=root=>root.querySelectorAll('button');
