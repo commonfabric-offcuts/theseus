@@ -73,10 +73,10 @@ class RecoveryActivationCase(unittest.TestCase):
         finally:
             db.close()
 
-    def backup(self, store=None, name='bundle'):
+    def backup(self, store=None, name='bundle', **options):
         store = store or self.store
         return self.api().backup(store.path, store.instance_id, expected_binding=store.binding,
-                                 bundle_path=str(self.root / name))
+                                 bundle_path=str(self.root / name), **options)
 
     def request(self, backup=None, store=None, name='candidate', mode='normal', activation_id=None):
         store = store or self.store
@@ -1325,6 +1325,88 @@ recovery.activate(request)
         self.assertEqual(int(after['commit_seq']),int(before['commit_seq'])+1)
         self.assertEqual(manifest['metadata']['commit_id'],after['commit_id'])
         self.assertEqual(self.records(Path(bundle['bundle_path'])/'data.sqlite3'),self.records(self.path))
+
+    def backup_steps(self, between_steps, **options):
+        source_uri = self.path.as_uri() + '?mode=ro'
+        connect = sqlite3.connect
+
+        class ObservedCopy(sqlite3.Connection):
+            def backup(self, target, *, pages, progress, sleep):
+                def step(status, remaining, total):
+                    if status == 0:  # SQLITE_OK, another step is needed.
+                        between_steps()
+                    progress(status, remaining, total)
+
+                return super().backup(target, pages=pages, progress=step, sleep=sleep)
+
+        def connection(path, *args, **kwargs):
+            if path == source_uri:
+                kwargs['factory'] = ObservedCopy
+            return connect(path, *args, **kwargs)
+
+        self.sql(self.path, 'CREATE TABLE backup_fixture_padding (content BLOB)')
+        self.sql(self.path, 'INSERT INTO backup_fixture_padding VALUES (zeroblob(1048576))')
+        with mock.patch.object(sqlite3, 'connect', connection):
+            return self.backup(**options)
+
+    def test_online_backup_expires_during_successful_sqlite_steps_and_discards_its_partial_bundle(self):
+        backup = importlib.import_module('aim_next.backup')
+        copies = []
+        clock = [0.]
+
+        def write():
+            copies.append(len(copies))
+            self.create(self.store, 'commit-%s' % copies[-1])
+            self.assertTrue((self.root/'bundle'/'data.sqlite3').exists())
+            clock[0] += 5.
+            if clock[0] > 20.:
+                self.fail('SQLite kept making successful steps after the copy deadline')
+
+        with mock.patch.object(backup.time, 'perf_counter', side_effect=lambda: clock[0]):
+            error = self.refused(lambda: self.backup_steps(write, bounded_copy=True), 'DATABASE_BUSY')
+        self.assertTrue(error.retryable)
+        self.assertGreater(len(copies), 1)
+        self.assertFalse((self.root/'bundle').exists())
+        self.assertEqual(self.sql(self.path, 'SELECT count(*) FROM workspaces'), [(1 + len(copies),)])
+
+    def test_online_backup_captures_writer_burst_and_restores_the_snapshot(self):
+        commits = ['second', 'third', 'fourth']
+        self.ready_media()
+
+        def write():
+            if commits:
+                self.create(self.store, commits.pop(0))
+
+        bundle = self.backup_steps(write, bounded_copy=True)
+        self.assertEqual(commits, [])
+        manifest = self.api().inspect(bundle['bundle_path'], expected_digest=bundle['bundle_digest'])
+        self.assertEqual(len(manifest['media']), 1)
+        self.assertEqual(manifest['metadata']['commit_id'],
+                         dict(self.sql(self.path, 'SELECT key,value FROM metadata'))['commit_id'])
+        restored = self.opened(self.api().activate(self.request(bundle)))
+        self.assertEqual(self.sql(restored.path, 'SELECT id FROM workspaces ORDER BY id'),
+                         [('first',), ('fourth',), ('second',), ('third',)])
+
+    def test_stopped_backup_keeps_copying_when_progress_takes_over_twenty_seconds(self):
+        backup = importlib.import_module('aim_next.backup')
+        clock = [0.]
+
+        def progress():
+            clock[0] += 5.
+
+        with mock.patch.object(backup.time, 'perf_counter', side_effect=lambda: clock[0]):
+            bundle = self.backup_steps(progress)
+        self.assertGreater(clock[0], 20.)
+        self.api().inspect(bundle['bundle_path'], expected_digest=bundle['bundle_digest'])
+
+    def test_online_backup_removes_partial_bundle_on_attachment_lock_refusal(self):
+        from aim_next.media_removal import blob_lock
+
+        authority = Authority(self.path, self.store.instance_id, self.store.binding)
+        with blob_lock(authority, exclusive=True):
+            error = self.refused(lambda: self.backup(bounded_copy=True), 'MEDIA_BUSY')
+        self.assertTrue(error.retryable)
+        self.assertFalse((self.root/'bundle').exists())
 
     def test_published_live_database_busy_withholds_binding(self):
         request = self.request()
