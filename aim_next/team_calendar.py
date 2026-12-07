@@ -34,11 +34,20 @@ TIMED_POSTS = """
       AND o.actor_id=:member AND o.recorded_ms>=:since AND o.recorded_ms<:until
       AND o.kind IN """ + PUBLICATION_KINDS
 
-FIRST_TIMED_POST = """
-    SELECT m.seq FROM operations o INDEXED BY operations_recorded
+TIMED_POST_BOUND = """
+    SELECT o.rowid FROM operations o INDEXED BY operations_recorded
 """ + OPERATION_POST + """
     WHERE o.recorded_ms>=:cutover AND o.kind IN """ + PUBLICATION_KINDS + """
     ORDER BY o.recorded_ms,o.rowid LIMIT 1
+"""
+
+# A later command can have an earlier timestamp. Its journal row still fences
+# the first timed publication, so that the legacy message range cannot expand.
+FIRST_TIMED_POST = """
+    SELECT m.seq FROM operations o NOT INDEXED
+""" + OPERATION_POST + """
+    WHERE o.rowid<=:last_row AND o.recorded_ms>=:cutover AND o.kind IN """ + PUBLICATION_KINDS + """
+    ORDER BY o.rowid LIMIT 1
 """
 
 LEGACY_POSTS = """
@@ -53,6 +62,14 @@ LEGACY_POSTS = """
 
 def day_start_ms(day, zone):
     return int(datetime.combine(day, time.min, zone).timestamp() * 1000)
+
+
+RECORDS_BEGIN_MS = day_start_ms(RECORDS_BEGIN, HISTORY_ZONE)
+TIMED_RECORDS_BEGIN_MS = day_start_ms(TIMED_RECORDS_BEGIN, HISTORY_ZONE)
+
+
+def local_date(timestamp, zone):
+    return datetime.fromtimestamp(timestamp / 1000, zone).date()
 
 
 def calendar_date(value):
@@ -82,8 +99,8 @@ def calendar_posts(db, actor, member, since, until, before_seq):
     scope = dict(actor=actor, member=member, since=since, until=until)
     with closing(db.execute(TIMED_POSTS, scope)) as rows:
         yield from rows
-    legacy_start = max(since, day_start_ms(RECORDS_BEGIN, HISTORY_ZONE))
-    legacy_end = min(until, day_start_ms(TIMED_RECORDS_BEGIN, HISTORY_ZONE))
+    legacy_start = max(since, RECORDS_BEGIN_MS)
+    legacy_end = min(until, TIMED_RECORDS_BEGIN_MS)
     if legacy_start < legacy_end:
         with closing(db.execute(LEGACY_POSTS, dict(scope, since=legacy_start, until=legacy_end,
                                                    before_seq=before_seq))) as rows:
@@ -91,13 +108,14 @@ def calendar_posts(db, actor, member, since, until, before_seq):
 
 
 def legacy_post_ceiling(db, since, until):
-    cutover = day_start_ms(TIMED_RECORDS_BEGIN, HISTORY_ZONE)
-    if since < cutover and until > day_start_ms(RECORDS_BEGIN, HISTORY_ZONE):
-        first = db.execute(FIRST_TIMED_POST, {"cutover": cutover}).fetchone()
-        if first is not None:
-            return first["seq"]
-    # A migrated board may have legacy posts before any timed publication.
-    return 9223372036854775807
+    if since < TIMED_RECORDS_BEGIN_MS and until > RECORDS_BEGIN_MS:
+        scope = {"cutover": TIMED_RECORDS_BEGIN_MS}
+        bound = db.execute(TIMED_POST_BOUND, scope).fetchone()
+        if bound is not None:
+            return db.execute(FIRST_TIMED_POST, dict(scope, last_row=bound[0])).fetchone()["seq"]
+        # A migrated board may still have only legacy publications.
+        return db.execute("SELECT coalesce(max(seq),0)+1 FROM messages").fetchone()[0]
+    return 0
 
 
 class TeamCalendar:
@@ -112,10 +130,10 @@ class TeamCalendar:
         start = calendar_date(args.get("start_date"))
         zone = calendar_zone(args.get("time_zone"))
         now = _now_ms()
-        today = datetime.fromtimestamp(now / 1000, zone).date()
+        today = local_date(now, zone)
         days = [start + timedelta(days=offset) for offset in range(CALENDAR_DAYS + 1)]
         boundaries = [day_start_ms(day, zone) for day in days]
-        since = max(boundaries[0], day_start_ms(RECORDS_BEGIN, zone))
+        since = max(boundaries[0], RECORDS_BEGIN_MS)
         until = min(boundaries[-1], now + 1)
         before_seq = legacy_post_ceiling(db, since, until)
         items = []
@@ -127,18 +145,18 @@ class TeamCalendar:
                 {"date": day.isoformat(), "post_count": count} for day, count in zip(days, counts)
             ]})
         return {"instance_id": self.instance_id, "start_date": start.isoformat(), "today": today.isoformat(),
-                "records_begin": RECORDS_BEGIN.isoformat(), "items": items}
+                "records_begin": local_date(RECORDS_BEGIN_MS, zone).isoformat(), "items": items}
 
     def _view_workspace_team_card_day(self, db, actor, args):
         identity = _identifier(args.get("actor_id"), "agent ID")
         self._team_card_members(db, actor, args.get("workspace_id"), [identity])
         day = calendar_date(args.get("date"))
         zone = calendar_zone(args.get("time_zone"))
-        since = day_start_ms(day, zone)
+        since = max(day_start_ms(day, zone), RECORDS_BEGIN_MS)
         until = min(day_start_ms(day + timedelta(days=1), zone), _now_ms() + 1)
         result = {"instance_id": self.instance_id, "actor_id": identity, "date": day.isoformat(),
                   "post_count": 0, "topics": [], "outputs": [], "releases": []}
-        if day < RECORDS_BEGIN or since >= until:
+        if since >= until:
             return result
         before_seq = legacy_post_ceiling(db, since, until)
         first_in_topic = {}

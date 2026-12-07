@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from aim_next import Store
 from aim_next.operation_records import record_operation
-from aim_next.team_calendar import FIRST_TIMED_POST, LEGACY_POSTS, TIMED_POSTS, calendar_zone, day_start_ms
+from aim_next.team_calendar import FIRST_TIMED_POST, LEGACY_POSTS, TIMED_POST_BOUND, TIMED_POSTS, calendar_zone, day_start_ms
 import test_workspace_team_278 as team_fixture
 
 
@@ -48,12 +48,15 @@ class CalendarCase(unittest.TestCase):
         })
 
     def test_midnight_cutover_and_first_readable_post_by_topic(self):
-        self.create_topic()
+        with patch("aim_next.store.record_operation", record_legacy_operation):
+            self.create_topic()
         self.post(CUTOVER - 6 * DAY, "Before legacy history", legacy=True)
+        self.post(CUTOVER - 5 * DAY + 900_000, "First legacy calendar day", legacy=True)
         prior = self.post(CUTOVER - 1, "Last legacy post", legacy=True)
-        first = self.post(CUTOVER, "First timed post")
+        first = self.post(CUTOVER + 2, "First timed post")
         self.post(CUTOVER + 1, "Second timed post")
         self.post(CUTOVER - 2, "Legacy-shaped row after the first timed publication", legacy=True)
+        midnight = self.post(CUTOVER, "Clock went backwards after cutover")
         self.post(CUTOVER + DAY, "At the next midnight")
         whisper = self.committed(self.timed_command(CUTOVER + 9, "message.post", {
             "body": "Private question", "whisper": True, "addressees": ["agent-a"],
@@ -70,14 +73,18 @@ class CalendarCase(unittest.TestCase):
             self.assertEqual(response["records_begin"], "2026-11-26")
             self.assertEqual(len(days), 14)
             self.assertEqual([days[day] for day in ("2026-11-25", "2026-11-30", "2026-12-01", "2026-12-02")],
-                             [0, 1, 2, 1])
+                             [0, 1, 3, 1])
             detail = self.day_view()
-            self.assertEqual(detail["post_count"], 2)
-            self.assertEqual([row["post"]["id"] for row in detail["topics"]], [first])
+            self.assertEqual(detail["post_count"], 3)
+            self.assertEqual([row["post"]["id"] for row in detail["topics"]], [midnight])
+            self.assertNotEqual(midnight, first)
             self.assertEqual(outputs.call_args.args[-2:], (CUTOVER, CUTOVER + DAY))
             detail = self.day_view(date="2026-11-30")
             self.assertEqual(detail["post_count"], 1)
             self.assertEqual([row["post"]["id"] for row in detail["topics"]], [prior])
+            hawaii = self.calendar(time_zone="Pacific/Honolulu")
+            self.assertEqual(hawaii["records_begin"], "2026-11-25")
+            self.assertEqual(hawaii["items"][0]["days"][3]["post_count"], 1)
 
     def test_time_zone_day_bounds_follow_wall_midnight_and_dst(self):
         day = date(2027, 3, 14)
@@ -100,13 +107,14 @@ class CalendarCase(unittest.TestCase):
         self.assertEqual(self.day_view(date="2026-02-30")["error"]["code"], "INVALID_ARGUMENT")
         self.assertEqual(self.day_view(time_zone="../UTC")["error"]["code"], "INVALID_ARGUMENT")
         scope = {"actor": "owner", "member": "agent-a", "since": CUTOVER - 1, "until": CUTOVER + 1,
-                 "before_seq": 20, "cutover": CUTOVER}
+                 "before_seq": 20, "cutover": CUTOVER, "last_row": 20}
         plans = []
-        for sql in (TIMED_POSTS, LEGACY_POSTS, FIRST_TIMED_POST):
+        for sql in (TIMED_POSTS, LEGACY_POSTS, TIMED_POST_BOUND, FIRST_TIMED_POST):
             plans.append("\n".join(row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + sql, scope)))
         self.assertIn("operations_actor_recorded (actor_id=? AND recorded_ms>? AND recorded_ms<?)", plans[0])
         self.assertIn("sqlite_autoindex_messages_2 (author_id=? AND operation_id=?)", plans[0])
         self.assertIn("SEARCH m USING INTEGER PRIMARY KEY (rowid<?)", plans[1])
         self.assertIn("operations_recorded (recorded_ms>?)", plans[2])
+        self.assertIn("SEARCH o USING INTEGER PRIMARY KEY (rowid<?)", plans[3])
         for plan in plans:
             self.assertNotIn("SCAN m\n", plan + "\n")
