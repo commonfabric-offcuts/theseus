@@ -6,12 +6,36 @@
 // (tests/stack_native.mjs) press the real keys on the real page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gather, ordered, rowsOf, headOf, lineUnder, moveOf, joinOf, joinShown, readingOrder, foldStep, keyOf, shown, rowFolded, laterActs, LEVELS, sideOf, shownOrder, pageOf, stepTarget, positionOf, earlierOf, RECENT, starredDossiers, dossierOf, reheaded } from '../web/stack-order.mjs';
+import { gather, ordered, rowsOf, headOf, lineUnder, moveOf, joinOf, joinShown, readingOrder, foldStep, keyOf, shown, rowFolded, laterActs, LEVELS, sideOf, shownOrder, pageOf, stepTarget, positionOf, earlierOf, RECENT, starredDossiers, dossierOf, reheaded, importantOpenMessages } from '../web/stack-order.mjs';
 
 const message = (seq, extra = {}) => ({ id: 'm' + seq, seq, author_id: 'agent-a', body: `Message ${seq}\nmore`, ...extra });
 const ids = items => items.map(item => item.id);
 const stacksOf = items => ordered(gather(items));
 const words = rows => rows.map(row => row.kind === 'reply' ? row.item.id + (row.folded ? ' (folded)' : '') + (row.earlier ? ' (earlier)' : '') : row.kind === 'join' ? `join ${row.item.id}` : row.words + (row.fresh ? ` · ${row.fresh} new` : ''));
+
+test('556 an open dossier keeps its meaningful messages and folds each intervening run in place', () => {
+  const overrides = {
+    10: { acts: { starred: true } },
+    16: { reactions: { thumbs: [{ actor_id: 'reader' }] } },
+    20: { reply_to: 'm7', unread: true },
+    29: { reply_to: 'unloaded', unread: true },
+    32: { author_id: 'reader', reply_to: 'm5' },
+    33: { author_id: 'reader', reply_to: 'm21' },
+  };
+  const stack_position = { root_id: 'm1', at: { acts: 1, messages: 43 } };
+  const items = [message(1, { stack_position }), ...Array.from({ length: 42 }, (_, offset) => {
+    const seq = offset + 2;
+    return message(seq, { reply_to: 'm1', stack_position, ...overrides[seq] });
+  })];
+  const [stack] = gather(items, { viewer: 'reader' });
+  const openKeep = importantOpenMessages(stack, { viewer: 'reader', unread: item => item.unread === true });
+  assert.deepEqual([...openKeep].sort(), ['m1', 'm7', 'm10', 'm16', 'm20', 'm21', 'm29', 'm33', 'm43'].sort());
+  const rows = rowsOf(stack, { level: 'open', openKeep });
+  assert.deepEqual(rows.map(row => row.kind === 'reply' ? row.item.id : [row.items[0].id, row.items.at(-1).id]), [
+    ['m2', 'm6'], 'm7', ['m8', 'm9'], 'm10', ['m11', 'm15'], 'm16', ['m17', 'm19'], 'm20',
+    'm21', ['m22', 'm28'], 'm29', ['m30', 'm32'], 'm33', ['m34', 'm42'], 'm43',
+  ]);
+});
 
 test('a stack keeps its first message on top and reads its replies oldest first, replies to replies with them', () => {
   const items = [message(1), message(2, { reply_to: 'm1' }), message(3), message(4, { reply_to: 'm2' }), message(5, { reply_to: 'm1' })];
