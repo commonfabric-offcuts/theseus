@@ -429,18 +429,14 @@ def awaiting_fields(db, actor, topic, items):
             "SELECT m.id FROM messages m JOIN json_each(m.addressees) n JOIN actors a ON a.id=n.value "
             "WHERE m.id IN (%s) AND a.kind='agent'" % marks, ids)}
     unattended = {item["id"] for item in own} - received - named_agents
+    waiting_asks = (received - answered) & named_agents
     others = {}
     for item in items:
         item["no_agent_notified"] = item["id"] in unattended
         item["awaiting_reply"] = False
-        addressed_ask = item["author_id"] == actor and item.get("intent") == "ask" and item.get("addressees")
-        if addressed_ask:
-            item["awaiting_ask_reply"] = False
-        if item["id"] not in received or item["id"] in answered:
-            continue
-        if addressed_ask:
-            item["awaiting_ask_reply"] = item["id"] in named_agents
-        if named is not None and named > item["seq"]:
+        if item["author_id"] == actor and item.get("intent") == "ask" and item.get("addressees"):
+            item["awaiting_ask_reply"] = item["id"] in waiting_asks
+        if item["id"] not in received or item["id"] in answered or named is not None and named > item["seq"]:
             continue
         root = item["stack_position"]["root_id"]
         if root not in others:
