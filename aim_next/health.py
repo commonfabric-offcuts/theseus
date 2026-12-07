@@ -1079,10 +1079,9 @@ def report_lines(answer, at):
     if overloaded(machine):
         problems.append("The Mac is overloaded: its load is %s on %d cores, so everything here may be slow." % (machine["load"][0], machine["cpus"]))
     if machine and not machine.get("sample_stale"):
-        if machine.get("disk_free_bytes") is not None and machine["disk_free_bytes"] < machine["disk_floor_bytes"]:
-            free = machine_health.free_gb(machine["disk_free_bytes"])
-            floor = machine_health.floor_gb(machine["disk_floor_bytes"])
-            problems.append(f"The Mac has {free} GB free, under its {floor} GB floor.")
+        disk = machine_health.disk_warning(machine)
+        if disk is not None:
+            problems.append(disk)
         percent = machine.get("battery_percent")
         if percent is not None and percent < machine_health.LOW_BATTERY_PERCENT:
             subject = "The Mac is on battery" if machine.get("power_source") == "battery" else "The Mac battery is"

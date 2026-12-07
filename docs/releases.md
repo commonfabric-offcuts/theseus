@@ -547,7 +547,7 @@ stays with the cover prose. A replay of the same deployment leaves
 the cover as it is.
 The landing caller receives the result of the refresh without needing
 access to the dossier. A chart with an explicit calendar range keeps that
-range. Registration takes effect on the next deployment or qualifying gap.
+range. Registration takes effect on the next deployment or Health refresh.
 
 While Health reports a gap of more than 40 minutes, the runner updates only
 the release status. It names the first active item and its stage, the first
@@ -556,6 +556,11 @@ time, at most once every 20 minutes for the same release. An agent or person
 who edited the cover in the preceding 15 minutes keeps their words. The
 status and forecasts use existing cover revisions. Other cover fields
 remain available for the reader’s work.
+
+The runner also keeps a short Health warning line on the registered cover.
+It uses the same disk floor and past-minute read refusal counts as Health.
+Each warning clears when its reading clears. A recent cover edit delays the
+release-gap wording but does not suppress the disk or database warnings.
 
 Core exposes `pipeline_day_cover` with `workspace_id`, returning the selection
 revision and the dossier's first message when the caller can read it.
