@@ -127,20 +127,20 @@ try {
           reply_to: root, addressees: [agent], intent: 'ask', reply_without_quote: 'Ask about early access.',
         } });
         await pending.getByText('Can I open the room early?', { exact: true }).waitFor();
-        await post('-late-answer', 'Confirming the workshop starts at nine.', { sender: agent, post_args: {
+        const late = await post('-late-answer', 'Confirming the workshop starts at nine.', { sender: agent, post_args: {
           reply_to: root, addressees: [actor], intent: 'tell', reply_without_quote: 'Confirm the opening time.',
         } });
-        await dossier.getByText('Confirming the workshop starts at nine.', { exact: true }).waitFor({ state: 'attached' });
+        await dossier.locator(`[data-id="${late.message_id}"]`).waitFor({ state: 'attached' });
         await pending.getByText('Can I open the room early?', { exact: true }).waitFor();
         await post('-newer-answer', 'Yes, by eight.', { sender: agent, post_args: {
           reply_to: newer.message_id, addressees: [actor], intent: 'tell', reply_without_quote: 'Answer the access question.',
         } });
         await pair.getByText('Yes, by eight.', { exact: true }).waitFor();
         assert.equal(await pending.count(), 0);
-        await post('-last-old-answer', 'The opening time is still nine.', { sender: agent, post_args: {
+        const last = await post('-last-old-answer', 'The opening time is still nine.', { sender: agent, post_args: {
           reply_to: root, addressees: [actor], intent: 'tell', reply_without_quote: 'Confirm the older answer.',
         } });
-        await dossier.getByText('The opening time is still nine.', { exact: true }).waitFor({ state: 'attached' });
+        await dossier.locator(`[data-id="${last.message_id}"]`).waitFor({ state: 'attached' });
         assert.ok(await pair.getByText('Yes, by eight.', { exact: true }).isVisible());
         assert.equal(await pending.count(), 0);
       }
