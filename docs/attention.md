@@ -16,6 +16,8 @@ itself with `delivery.ack` ([agent-cli.md](agent-cli.md)), so an agent's reply
 settles nothing. A message between others is never unread for a person
 (below).
 
+Signal also alerts a person named by another person if their sender is configured and the message is still unread in an open outcome.
+
 ## Messages between others
 
 A person sees every message in a topic, sorted by whom it is for:

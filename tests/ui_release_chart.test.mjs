@@ -96,6 +96,27 @@ test('the day snapshot draws both past plots and keeps the saved release quote',
   assert.equal(oldCover.querySelectorAll('.release-chart-stop').length, 80);
 });
 
+test('day forecast separates blocked work and shows saved release grades', () => {
+  const at = deployed + 60000;
+  const item = { number: 9, title: 'Earlier work', first_build_ms: null, review_rounds: null,
+    prediction_miss: { number: 9, promised_ms: at + 2 * 60000, miss_minutes: -2 } };
+  const day = { at_ms: at, items_left: 1, shipped_items: 1, pace_per_hour: 1, time_zone: 'UTC',
+    recent_releases: [[1, at, [9]]], expected_ms: at + 60000, slow_ms: null,
+    blocked_next: [{ numbers: [[486, 491]], needs: [501, 502], title: 'Agent cards' }],
+    up_next: [{ number: 10, title: 'Can start', wait: null, hold: null,
+      first_ms: at + 60000, late_minutes: null }] };
+  const data = { ...snapshot([row(1, { items: [item] })]), version: 6, day_predictions: [],
+    prediction_workspace: 'w1', day_promises: [[at + 60000, [10]]], day };
+  assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
+  const cover = coverSheet(chartDocument(), { stands: fence(data), waiting: [] }, { nameOf: id => id });
+  assert.equal(cover.querySelector('.release-day-heading').text, 'Next · 1 of 7 items');
+  const waiting = cover.querySelector('[aria-label="Waiting on other work"]');
+  assert.equal(waiting.querySelector('.release-day-number').text, '#486–491');
+  assert.equal(waiting.querySelector('.release-day-wait').text, 'waits: 501, 502');
+  assert.equal(waiting.querySelector('.release-day-status'), null);
+  assert.match(cover.querySelector('.release-chart-stop').getAttribute('aria-label'), /#9 promise: 2 min early/);
+});
+
 test('the finish card shows the saved pace, release dots, waits and growing late times', () => {
   const at = Date.UTC(2026, 11, 6, 6, 30);
   const hour = 60 * 60000;

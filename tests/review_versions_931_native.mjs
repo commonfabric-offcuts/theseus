@@ -56,7 +56,7 @@ try {
     const editor = new Editor({ instanceId: b.instance_id, actor: b.actor, kind: 'reply', sourceRef: ref, topicId: 't1' }, state.draft);
     await journal.save({ ...editor.snapshot(), activeAuthority: b.authority, authorityRecovery: null, attempts: [] });
     const row = await journal.own(editor.key);
-    return { id: row.id, key: editor.key, format: row.snapshot.format, hasUploads: Object.hasOwn(row.snapshot, 'uploadState') };
+    return { id: row.id, key: editor.key, saved_ms: row.saved_ms, format: row.snapshot.format, hasUploads: Object.hasOwn(row.snapshot, 'uploadState') };
   }, facts.token);
   assert.equal(held.format, 1); assert.equal(held.hasUploads, false, 'plain reply row has no upload state');
   await page.reload(); await field.waitFor();
@@ -66,12 +66,15 @@ try {
     const b = await new Api(token).bootstrap(), journal = await openJournal({ instanceId: b.instance_id, actor: b.actor });
     try {
       const rows = await journal.current(held.key, [held.id]);
-      return { availability: rows[0]?.availability, hasSnapshot: Object.hasOwn(rows[0] ?? {}, 'snapshot'), uploadPresent: rows[0]?.uploadPresent };
+      return { availability: rows[0]?.availability, saved_ms: rows[0]?.saved_ms, hasSnapshot: Object.hasOwn(rows[0] ?? {}, 'snapshot'), uploadPresent: rows[0]?.uploadPresent };
     } finally { journal.close(); }
   }, { token: facts.token, held });
-  assert.deepEqual(heldShape, { availability: 'open-in-another-tab', hasSnapshot: false, uploadPresent: false });
+  assert.deepEqual(heldShape, { availability: 'open-in-another-tab', saved_ms: held.saved_ms, hasSnapshot: false, uploadPresent: false });
   await pill.click();
-  await page.locator('#review-content h3').filter({ hasText: /^Open in another tab$/ }).waitFor();
+  const caption = page.locator('#review-content h3').filter({ hasText: /^Kept in another tab · / });
+  await caption.waitFor();
+  assert.equal(await caption.locator('time').getAttribute('datetime'), new Date(held.saved_ms).toISOString());
+  assert.doesNotMatch(await page.locator('#review-content').textContent(), /Writer |[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i);
   assert.equal(await page.locator('#review-retry').isVisible(), true);
   assert.equal(await field.inputValue(), currentWords);
   await page.screenshot({ path: `${evidence}/other-tab-recovery.png` });
@@ -206,7 +209,13 @@ try {
       try { await journal.comparisonImages(image.key, candidate); } catch { staleDigestRefused = true; }
       finally { crypto.subtle.digest = digest; await write(before); }
       const restored = await read(image.id), restoredBytes = await read(image.bytesId);
+      let unreadable;
+      await write({ ...before, snapshot: { ...before.snapshot, draft: null } });
+      try { [unreadable] = await journal.current(image.key, [image.id]); }
+      finally { await write(before); }
       return { digests, snapshot: after.snapshot, entry: after.snapshot.uploadState.entries[0],
+        damaged: { availability: unreadable?.availability, saved_ms: unreadable?.saved_ms,
+          hasSnapshot: Object.hasOwn(unreadable ?? {}, 'snapshot'), originalSavedMs: before.saved_ms },
         rowUnchanged: JSON.stringify(before) === JSON.stringify(after), restored: JSON.stringify(before) === JSON.stringify(restored),
         data: [...new Uint8Array(afterBytes.data)], restoredData: [...new Uint8Array(restoredBytes.data)],
         metadataUnchanged: JSON.stringify(originalBytes.metadata) === JSON.stringify(afterBytes.metadata), changedDuringHash, staleDigestRefused };
@@ -218,6 +227,8 @@ try {
   assert.equal(bytes.entry.file.sha256, undefined, 'computed digests stay ephemeral');
   assert.deepEqual(Object.values(bytes.digests), [createHash('sha256').update(Buffer.from(imageBytes)).digest('hex')]);
   assert.equal(bytes.changedDuringHash, true); assert.equal(bytes.staleDigestRefused, true);
+  assert.deepEqual(bytes.damaged, { availability: 'unreadable', saved_ms: bytes.damaged.originalSavedMs,
+    hasSnapshot: false, originalSavedMs: bytes.damaged.originalSavedMs });
   results.push({ passed: true, scope: 'actual IDB missing image digest, native image-only comparison, retained bytes unchanged, applied/restored mid-digest stamp mutation', bytes });
   assert.deepEqual(pageErrors, []);
   results.push({ passed: true, scope: 'native typing/save/newer typing; real IDB identical-copy reload; different refused fixture, named pill, first comparison, explicit keep and new-document reload; unchanged frozen snapshot and failed stale/changed choices' });

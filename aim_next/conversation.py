@@ -655,6 +655,9 @@ class Conversation:
             if intent == "ask":
                 owner_signal.record_ask(db, topic_id, message_id, actor, snapshot["addressees"], sent_ms,
                                         db_path=self.path, instance_id=self.instance_id)
+            elif private is None and snapshot["addressees"] and self._actor_kind(db, writer) == "human":
+                owner_signal.record_mention(db, topic_id, message_id, actor, snapshot["addressees"], sent_ms,
+                                            db_path=self.path, instance_id=self.instance_id)
             self._sync_linked_attention(db, topic, actor)
         version = self._touch_topic(db, topic)
         for question in superseded:

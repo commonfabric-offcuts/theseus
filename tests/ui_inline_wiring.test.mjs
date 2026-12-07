@@ -711,7 +711,7 @@ test('a More versions page the registry applied is drawn even when its settle fa
   const first=all(f.get('review-content'),'More versions')[0];
   await first.onclick();
   assert.equal(f.get('review-status').textContent,'editor_state read failed');assert.equal(f.get('review-retry').hidden,false);
-  assert.equal(all(f.get('review-content'),'Open in another tab').length,2,'the applied page is drawn');
+  assert.equal(all(f.get('review-content'),'Kept in another tab').length,2,'the applied page is drawn');
   const more=all(f.get('review-content'),'More versions');
   assert.equal(more.length,1,'the spent button is replaced by the next page\'s');assert.notEqual(more[0],first);
   await more[0].onclick();
@@ -757,7 +757,7 @@ test('the first page of a review is drawn when the registry applied it and its s
   await f.showVersions(f.editor,f.get('opener'),f.p);
   const all=(element,text)=>[...(element.textContent===text?[element]:[]),...element.children.flatMap(child=>all(child,text))];
   assert.equal(f.get('review-status').textContent,'editor_state read failed');
-  assert.equal(all(f.get('review-content'),'Open in another tab').length,1,'the applied page is drawn');
+  assert.equal(all(f.get('review-content'),'Kept in another tab').length,1,'the applied page is drawn');
   assert.equal(all(f.get('review-content'),'More versions').length,1,'with its More versions');
   assert.equal(f.get('review-retry').hidden,false);
 });
@@ -8722,6 +8722,32 @@ test('1044 Check recovery keeps saved text readable after typing or quoting disa
     assert.equal(f.editor.draft.body.endsWith(change), true, 'review preserves current writing');
   }
 });
+test('510 shared saved-copy cards show provenance and local save time without writer IDs', () => {
+  const f = fixture();
+  const today = new Date(2026, 10, 5, 0, 14).getTime();
+  const previous = new Date(2026, 10, 3, 23, 52).getTime();
+  const copy = { writerId: 'raw-writer-uuid', snapshot: { draft: { body: 'Saved writing' } } };
+  const render = (row, options = {}) => f.runObservation(`savedWritingVersion(${JSON.stringify(row)}, ${JSON.stringify(options)})`);
+  const open = render({ writerId: copy.writerId, availability: 'open-in-another-tab', saved_ms: today });
+  const closed = render({ ...copy, availability: 'available', saved_ms: previous }, { destination: 'Ask from the cover' });
+  const prior = render({ ...copy, availability: 'available', saved_ms: previous }, { recovered: true });
+  const legacy = render({ availability: 'unreadable', saved_ms: Number.MAX_SAFE_INTEGER });
+  const damaged = render({ availability: 'unreadable', snapshot: { format: 1 }, saved_ms: previous });
+
+  assert.equal(open.firstElementChild.textContent, 'Kept in another tab');
+  assert.equal(open.querySelector('time').textContent, '12:14 AM');
+  assert.equal(closed.firstElementChild.textContent, 'From a closed tab');
+  assert.equal(closed.querySelector('time').textContent, '11:52 PM Tue Nov 3');
+  assert.equal(closed.querySelector('p').textContent, 'Ask from the cover');
+  assert.equal(prior.firstElementChild.textContent, 'Earlier version · already recovered');
+  assert.equal(prior.querySelector('p').textContent, 'From a closed tab');
+  assert.equal(prior.querySelector('time').dateTime, new Date(previous).toISOString());
+  assert.equal(legacy.firstElementChild.textContent, 'Kept on this device');
+  assert.equal(legacy.querySelector('time'), null);
+  assert.equal(damaged.querySelector('pre').textContent, 'Saved writing is unavailable.');
+  assert.equal(closed.querySelector('pre').textContent, 'Saved writing');
+});
+
 test('931 an empty upload state and ordinary newer typing ask for no version decision', () => {
   const { f, needs } = review931(); assert.equal(needs(), false);
   f.editor.draft.body += ' and more'; f.editor.localVersion++; assert.equal(needs(), false);

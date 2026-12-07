@@ -98,7 +98,9 @@ cell for one revision, then keep just the new value.
   full list, including existing prerequisites, to `item-edit OUTCOME ITEM --needs N[,M...]`.
   The guarded diff takes the judged route.
   Classify and land the product diff by its own paths.
-- Post in Build when a judged window opens and when it closes. Open it
+- Post in Build when a judged window opens and when it closes. Record the
+  same change with `aim-next audit-window OUTCOME open` or
+  `aim-next audit-window OUTCOME closed` so the Audit timer follows it. Open it
   when a judged item is approved or a judged run is about to start. Land
   already-approved ordinary pieces before starting the judged run. During
   the window, accept ordinary freezes and handoffs and hold ordinary Audit
