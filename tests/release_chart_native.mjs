@@ -110,6 +110,9 @@ try {
       if (terminal && chartMode === 'day-waiting') {
         await page.addInitScript(() => localStorage.setItem('theseus-type', 'terminal'));
       }
+      if (chartMode === 'calendar-day') {
+        await page.addInitScript(() => { Date.now = () => Date.UTC(2026, 11, 6, 8); });
+      }
       await page.addInitScript(({ root, releaseCount }) => {
         const observer = new MutationObserver(() => {
           const card = document.querySelector(`#messages .message-card[data-id="${root}"]`);
@@ -176,7 +179,7 @@ try {
         const date = await cover.locator('.release-chart-range').textContent();
         assert.equal(date, 'Saturday, December 5 · 5 releases');
         const audit = await lead.locator('.release-chart-audit-caption').textContent();
-        assert.equal(audit, 'First pass: 4 of 5 releases today');
+        assert.equal(audit, 'First pass: 4 of 5 releases that day');
         for (const card of [gap, lead]) {
           assert.deepEqual(await card.locator('[data-release]').evaluateAll(points =>
             points.map(point => Number(point.dataset.release))), [11, 12, 13, 14, 15]);
