@@ -134,7 +134,8 @@ try {
     const history = page.getByRole('dialog', { name: 'Outputs · Builder' });
     await history.waitFor();
     await page.keyboard.press('Escape');
-    await history.waitFor({ state: 'hidden' });
+    await page.locator('dialog.agent-card-output-sheet').waitFor({ state: 'detached' });
+    assert.ok(await isFocused(all), 'Closing Outputs returns focus to Outputs All');
 
     await page.evaluate(() => fixture.paintOutputs([fixture.file, {
       kind: 'page', title: 'Notebook', source_ref: { kind: 'memory', id: 'notes', revision: 1 },
@@ -214,12 +215,12 @@ try {
     assert.equal(await page.evaluate(() => window.previousCard.isConnected), false);
     assert.ok(await isFocused(card), 'A focused deep-linked card keeps focus when the member state changes');
     await page.keyboard.press('Tab');
-    assert.ok(await isFocused(page.getByRole('button', { name: 'Setup' })));
+    assert.ok(await isFocused(page.getByRole('button', { name: 'Setup for Builder', exact: true })));
   });
 
   await check('calendar-boundaries', async page => {
     const previous = page.getByRole('button', { name: 'Previous two weeks' });
-    const today = page.getByRole('button', { name: 'Current two weeks' });
+    const today = page.getByRole('button', { name: 'Today', exact: true });
     const next = page.getByRole('button', { name: 'Next two weeks' });
     await previous.focus();
     await page.keyboard.press('Enter');
@@ -240,12 +241,12 @@ try {
     assert.ok(await isFocused(next), 'Next keeps focus after reaching the current range');
   });
 
-  for (const { name, section, label, view } of [
-    { name: 'earlier-topics', section: '.agent-card-topics', label: 'Earlier topics', view: 'workspace_team_card_topics' },
-    { name: 'more-outputs', section: '.agent-card-outputs', label: 'More', view: 'workspace_team_card_output_history' },
+  for (const { name, section, opener, label, view } of [
+    { name: 'earlier-topics', section: '.agent-card-topics', opener: 'All topics for Builder', label: 'Earlier topics', view: 'workspace_team_card_topics' },
+    { name: 'more-outputs', section: '.agent-card-outputs', opener: 'All ›', label: 'More', view: 'workspace_team_card_output_history' },
   ]) {
     await check(name, async page => {
-      await page.locator(section).getByRole('button', { name: 'All ›' }).press('Enter');
+      await page.locator(section).getByRole('button', { name: opener, exact: true }).press('Enter');
       const more = page.getByRole('dialog').getByRole('button', { name: label });
       await more.waitFor();
       await more.focus();

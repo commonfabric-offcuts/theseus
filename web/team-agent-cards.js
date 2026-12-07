@@ -194,7 +194,7 @@ export class TeamCardViews {
         else this.openSetups.add(row.actor_id);
         gear.setAttribute('aria-expanded', String(!panel.hidden));
       }, 'agent-card-gear');
-      gear.setAttribute('aria-label', 'Setup');
+      gear.setAttribute('aria-label', `Setup for ${name}`);
       panel.id = `agent-card-setup-${row.actor_id}`;
       gear.setAttribute('aria-controls', panel.id);
       panel.hidden = !this.openSetups.has(row.actor_id);
@@ -210,6 +210,7 @@ export class TeamCardViews {
       const count = this.topicCounts.get(row.actor_id);
       const all = page.button(row, 'card-topics', count === undefined ? 'All ›' : `All ${count} ›`,
         event => void this.openTopics(row.actor_id, name, event.currentTarget), 'agent-card-all');
+      all.setAttribute('aria-label', `All topics for ${name}`);
       const topics = element(doc, 'ul', 'agent-card-topic-list');
       section.append(heading, all, topics);
       card.append(where, section);
@@ -241,14 +242,14 @@ export class TeamCardViews {
       container.append(element(this.doc, 'p', 'agent-card-empty', 'None recorded that day'));
       return;
     }
-    const { renderAgentOutputTiles, agentReleaseLine } = await import('./team-agent-outputs.js');
+    const { renderAgentOutputTiles, agentReleaseLine, releasesOutsideTiles } = await import('./team-agent-outputs.js');
     const notice = element(this.doc, 'p', 'agent-card-empty');
     notice.setAttribute('role', 'status');
     if (outputs.length) container.append(renderAgentOutputTiles(this.doc, outputs, {
       openPdf: this.outputs?.openPdf,
       onError: message => { notice.textContent = message; notice.hidden = !message; },
     }));
-    const line = agentReleaseLine(this.doc, releases, 'Releases');
+    const line = agentReleaseLine(this.doc, releasesOutsideTiles(outputs, releases), 'Releases');
     if (line) container.append(line);
     notice.hidden = true;
     container.append(notice);
@@ -359,7 +360,7 @@ export class TeamCardViews {
     for (const id of ids) this.cache.set(id, { ...this.cache.get(id), started: now });
     this.reading = true;
     try {
-      const answer = await this.read('workspace_team_cards', { workspace_id: this.workspace, actor_ids: ids });
+      const answer = await this.read('workspace_team_cards', { workspace_id: this.workspace, actor_ids: ids, allow_missing: true });
       if (this.disposed) return;
       for (const item of answer.items) {
         const actor = item.actor_id;

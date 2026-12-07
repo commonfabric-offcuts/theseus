@@ -39,6 +39,32 @@ class TeamCase(unittest.TestCase):
         with patch("aim_next.delivery._now_ms", return_value=ms):
             return self.command(kind, args, {"topic_id": topic} if topic else None, actor=actor)
 
+    def test_card_batches_can_omit_one_unavailable_agent(self):
+        self.workspace()
+        expected = ["agent-a", "agent-b", *[f"extra-{index}" for index in range(5)]]
+        for agent in expected[2:]:
+            self.sql("INSERT INTO actors(id,kind,name) VALUES (?,'agent',?)", (agent, agent))
+            self.sql("INSERT INTO workspace_members VALUES ('w1',?)", (agent,))
+        missing = ["agent-a", "missing", *expected[1:]]
+        views = {
+            "workspace_team_cards": {},
+            "workspace_team_card_calendar": {"start_date": "2026-11-29", "time_zone": "UTC"},
+            "workspace_team_card_outputs": {"time_zone": "UTC"},
+        }
+        self.sql("INSERT INTO actors(id,kind,name) VALUES ('other-team-agent','agent','Other Team agent')")
+        self.private_workspace(["other-team-agent"])
+        for view, options in views.items():
+            with self.subTest(view=view):
+                args = {"workspace_id": "w1", "actor_ids": missing, **options}
+                refusal = self.store.view("owner", view, args)
+                self.assertEqual(refusal["error"]["code"], "FORBIDDEN")
+                for invalid in ("missing", "", "other-team-agent"):
+                    shown = self.store.view("owner", view, dict(args, actor_ids=["agent-a", invalid, *expected[1:]],
+                                                               allow_missing=True))
+                    self.assertEqual([row["actor_id"] for row in shown["items"]], expected)
+                private = self.store.view("owner", view, dict(args, workspace_id="hidden-outcome", allow_missing=True))
+                self.assertEqual(private["error"]["code"], "FORBIDDEN")
+
     def test_only_open_outcome_organisers_get_the_add_affordance(self):
         self.workspace()
         args = {"workspace_id": "w1"}

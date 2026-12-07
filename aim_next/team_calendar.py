@@ -150,13 +150,9 @@ def legacy_posts(db, actor, members, since, until):
 
 class TeamCalendar:
     def _view_workspace_team_card_calendar(self, db, actor, args):
-        actor_ids = args.get("actor_ids")
-        if not isinstance(actor_ids, list) or not 1 <= len(actor_ids) <= LIMITS["workspace_members"]:
-            raise Refusal("INVALID_ARGUMENT", "Name a bounded list of Team agent IDs")
-        actor_ids = [_identifier(identity, "agent ID") for identity in actor_ids]
-        if len(set(actor_ids)) != len(actor_ids):
-            raise Refusal("INVALID_ARGUMENT", "Name each Team agent once")
-        self._team_card_members(db, actor, args.get("workspace_id"), actor_ids)
+        actor_ids, allow_missing = self._team_batch_ids(args)
+        members = self._team_card_members(db, actor, args.get("workspace_id"), actor_ids, allow_missing=allow_missing)
+        actor_ids = [member["id"] for member in members]
         start = calendar_date(args.get("start_date"))
         zone = calendar_zone(args.get("time_zone"))
         now = _now_ms()
@@ -165,10 +161,10 @@ class TeamCalendar:
         boundaries = [day_start_ms(day, zone) for day in days]
         since = max(boundaries[0], RECORDS_BEGIN_MS)
         until = min(boundaries[-1], now + 1)
-        windows = _json([(max(left, since), min(right, until)) for left, right in zip(boundaries, boundaries[1:])])
         counts = {identity: [0] * CALENDAR_DAYS for identity in actor_ids}
         items = []
-        if since < until:
+        if actor_ids and since < until:
+            windows = _json([(max(left, since), min(right, until)) for left, right in zip(boundaries, boundaries[1:])])
             for identity in actor_ids:
                 for day_index, posts in db.execute(TIMED_DAY_COUNTS, dict(actor=actor, member=identity, days=windows)):
                     counts[identity][day_index] = posts
