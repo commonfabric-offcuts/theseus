@@ -9,7 +9,7 @@ const FIELD = 'input,textarea,select,[contenteditable]:not([contenteditable=fals
 
 export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, close }) {
   const doc = dialog.ownerDocument;
-  const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const reduced = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)');
   let touch, wheel, wheelTimer, offset = 0;
 
   const clear = () => {

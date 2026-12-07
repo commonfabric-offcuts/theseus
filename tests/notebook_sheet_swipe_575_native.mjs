@@ -168,6 +168,8 @@ try {
   await open();
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  const paperFlight = page.locator('.paper-ghost');
+  await paperFlight.waitFor({ state: 'detached' });
   const rest = (await sheet.boundingBox()).x;
   pull = await finger(cdp, header);
   await pull.move(moreThanThird);
@@ -176,13 +178,14 @@ try {
   await pull.lift();
   await sheet.waitFor({ state: 'hidden' });
   assert.deepEqual(await destination(), escaped);
-  assert.equal(await page.locator('.paper-flight').count(), 0, 'reduced motion has no departure flight');
+  assert.equal(await paperFlight.count(), 0, 'reduced motion has no departure flight');
   assert.deepEqual(errors, []);
   await phone.close();
 
   const desktop = await browser.newContext({ viewport: { width: 1280, height: 850 }, colorScheme: 'dark' });
   const wideVisit = await visit(desktop, origin, false);
   await wideVisit.open();
+  assert.equal(await wideVisit.sheet.evaluate(node => node.classList.contains('notebook-docked')), true);
   await wideVisit.page.screenshot({ path: join(out, 'desktop-dark.png'), animations: 'disabled' });
   const deskHead = wideVisit.sheet.locator('.notebook-sheet-head');
   const deskX = (await wideVisit.sheet.boundingBox()).x;
