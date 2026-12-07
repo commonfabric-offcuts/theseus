@@ -1067,10 +1067,19 @@ export function adoptWordsRevision(host, revision) {
   if (options) MESSAGE_DRAWINGS.set(host, { ...options, revision });
 }
 
+export function placeInlineReplyMarker(preview, marker) {
+  const quote = preview.querySelector(':scope > .md-quote');
+  const line = quote?.querySelector(':scope > .md-p') ?? quote ?? preview.querySelector(':scope > .md-p') ?? preview;
+  if (line.firstChild !== marker) line.prepend(marker);
+}
+
 export function formatWords(host, text, options = {}) {
   if (deferFencePaint(host, () => formatWords(host, text, options))) return host;
+  // The card's leading context button is outside the message's source words.
+  const marker = host.classList.contains('message-preview') && host.querySelector?.('.reply-echo-marker');
   host.replaceChildren();
   for (const node of formatNodes(text, { doc: host.ownerDocument ?? globalThis.document, ...options })) host.append(node);
+  if (marker) placeInlineReplyMarker(host, marker);
   if (options.showChanges !== false) { strike(host, options.struck); mark(host, options.struck?.added); }
   host.classList.add('formatted');
   DRAWN.set(host, String(text ?? ''));

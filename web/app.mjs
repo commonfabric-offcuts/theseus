@@ -141,7 +141,7 @@ import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
-import { entries, entryOf, lineSeq, reveal, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading } from './reply-stacks.mjs';
+import { entries, entryOf, lineSeq, reveal, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, setInlineImageRatio } from './image-pick.mjs';
 import { newestNew } from './stack-order.mjs';
@@ -708,6 +708,7 @@ function placeSubmittedWriting(editor, item) {
   const task = (async () => {
     const id = item.receipt.result.message_id;
     if (!current()) return false;
+    const regroup = () => item.sourceRef?.kind === 'message' && regroupDossierAfterReply($('messages'), item.sourceRef.id);
     if (!views.messages.has(id)) {
       const placement = await foregroundRead(registry.cleanup, async options => {
         let seq = item.receipt.result.seq;
@@ -722,8 +723,10 @@ function placeSubmittedWriting(editor, item) {
         return { page, cursor };
       }, current);
       if (!placement || !current()) return false;
-      views.messagesPage(placement.page, { anchored: true, cursor: placement.cursor });
-    }
+      if (!views.messagesPage(placement.page, { anchored: true, cursor: placement.cursor, draw: false })) return false;
+      if (views.messages.has(id)) regroup();
+      views.paintMessages();
+    } else if (regroup()) keepListAnchor(() => stackFeed?.arrange());
     if (current()) {
       paintSubmittedWriting();
       if (messageEntries.get(id)?.isConnected && drawn($('messages'), id)) {
