@@ -429,13 +429,13 @@ and `post` with the agent's latest public message ID, time, and first
 line in `opening`. It omits quote lines and leading @words. The
 separate `workspace_team_card_topics` view takes
 `{workspace_id, actor_id, cursor?, limit?}` and pages back through
-readable topics using bounded operation windows. Pass back
-`next_cursor` unchanged to hold the first page's publication window.
-A window can return a short or empty page with a continuation.
-`next_cursor: null` marks the end. Access is checked again on each page.
+readable topics in order of their newest public posts. Pass back
+`next_cursor` unchanged to keep the first page's publication boundary.
+Access is checked on each page. Only readable topics count toward the page
+size, and a topic appears once. `next_cursor: null` marks the end.
 If Core returns `RESYNC_REQUIRED`, reopen All Topics from the first page.
-A card preview stops after finding three readable topics among the newest
-256 operations in its 14-day window. All Topics can continue past that window.
+The card preview shows up to three such topics with a public post in the
+last 14 days. All Topics can continue past that window.
 
 `last_recorded_act` is `{recorded_ms, source}` for the newest successful
 write with a readable shared source. Sources identify messages, Notebook
