@@ -236,6 +236,8 @@ REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
     **PEOPLE_VIEWS,
+    "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone"},
+    "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
     "agent_roles": {"actor_id", "before_version", "limit"},
     "role_stations": {"workspace_id"},
     "search": {"query", "workspace_id", "topic_id", "everywhere", "kinds", "limit", "more"},
