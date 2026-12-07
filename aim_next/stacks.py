@@ -182,15 +182,20 @@ def _value(kind, args):
             raise Refusal("INVALID_ARGUMENT", "Choose folded or open for this dossier, or none for its default")
         return {"level": args["level"]}
     if kind == "aside":
-        through = args.get("through", False) if "through" in args and not set(args) - {"through", "key", "clear_new"} else False
+        through = args.get("through", False) if not set(args) - {"through", "key", "clear_new", "keep"} else False
         if through is not None and (isinstance(through, bool) or not isinstance(through, int) or through < 1):
             raise Refusal("INVALID_ARGUMENT", "Name the last observed message sequence, or none to bring the dossier back")
         if "clear_new" in args and (not isinstance(args["clear_new"], bool) or args["clear_new"] and through is None):
             raise Refusal("INVALID_ARGUMENT", "Clear New is a boolean on Archive, not on Bring back")
-        key = _value("place", {"key": args["key"]}) if "key" in args else {}
-        # Clear New is an explicit reading act, not part of saved placement.
-        # Positional Undo continues to send only through/key.
-        return dict({"through": through}, **key)
+        value = {"through": through}
+        if "key" in args:
+            value.update(_value("place", {"key": args["key"]}))
+        if "keep" in args:
+            if args["keep"] is not True or through is None:
+                raise Refusal("INVALID_ARGUMENT", "Keep is true with a saved hide boundary")
+            value["keep"] = True
+        # Clear New is a reading act, separate from the saved placement.
+        return value
     if kind == "star":
         return _flag(args, "starred", "Name one message and whether it is starred")
     if kind == "trash":
@@ -833,7 +838,8 @@ def stack_positions(db, actor, items, *, context=None):
             order = dossier_order.rank(db, actor, topic, root)
             trash = {key: acts[key] for key in ("trashed", "trash_revision")} if "trash_revision" in acts else {}
             positions[root] = {**move_fields(db, actor, root), **trash,
-                               **{field: acts[field] for field in ("answered_choices", "answered_choices_at_ms", "archived_by") if field in acts},
+                               **{field: acts[field] for field in
+                                  ("answered_choices", "answered_choices_at_ms", "archived_by", "aside_keep") if field in acts},
                                "root_id": root, "through": through, "aside_revision": acts["aside_revision"],
                                "name": acts["name"], "name_revision": acts["name_revision"], "join_revision": acts["join_revision"],
                                "placed": acts["placed"], "place_revision": acts["place_revision"],
@@ -1066,6 +1072,8 @@ class Stacks:
         message, topic = self._acted_message(db, actor, envelope["target"])
         args = envelope["args"]
         value = _value(kind, args)
+        if kind == "aside" and value.get("keep") and topic["kind"] != "topic":
+            raise Refusal("INVALID_ARGUMENT", "A hidden dossier belongs to Open dossiers in a topic")
         # Dossier acts name its canonical first message as this reader's Core finds it.
         if kind in ("aside", "name", "level", "trash") and StackRoots(db, actor).root(message["id"]) != message["id"]:
             raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
@@ -1100,6 +1108,7 @@ class Stacks:
         if kind == "aside":
             prior = dict(prior)
             order_after = prior.pop("order_after", None)
+            hide_undo = prior.pop("hide_undo", None)
             if "key" in value:
                 current_order = dossier_order.rank(db, actor, message["topic_id"], message["id"])
                 moved = order_after is not None and current_order != order_after
@@ -1130,7 +1139,21 @@ class Stacks:
         # The newest act in the topic its reader had heard of before this one: a page that read the topic's places at
         # that act or later knows that only its own act came since (docs/reply-stacks.md, item 426).
         before = _seen_acts(db, actor, message["topic_id"])
-        version = self._record_act(db, kind, message, owner, actor, value, revision)
+        recorded = value
+        update_order = True
+        if kind == "aside":
+            mid, topic_id = message["id"], message["topic_id"]
+            if through is None and prior.get("keep"):
+                recorded = dict(value, hide_undo={
+                    "through": prior["through"], "order": dossier_order.rank(db, actor, topic_id, mid),
+                })
+            elif (hide_undo and value.get("keep") and through == hide_undo["through"]
+                  and value.get("key") == hide_undo["order"]["key"]):
+                # A matching Undo restores the entry position as well as an
+                # explicit placement. The revision and order fences above still apply.
+                dossier_order.restore_rank(db, actor, topic_id, mid, hide_undo["order"])
+                update_order = False
+        version = self._record_act(db, kind, message, owner, actor, recorded, revision, order=update_order)
         if kind in ("join", "trash"):
             self._refresh_dossier_tags(db, [message["id"]], actor=actor if kind == "trash" else None, version=version)
         return dict(result, **value, **{expected_name: revision, "changed": True, "acts_version": version, "acts_before": before}), [

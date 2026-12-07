@@ -156,3 +156,93 @@ class HideQuietCase(StackCase):
         acts = self.acts(root)
         self.assertFalse(acts.get("aside_keep"))
         self.assertIsNone(acts["aside"])
+
+    def position(self, root):
+        view = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+        self.assertNotIn("error", view, view)
+        return view["items"][0]["stack_position"]
+
+    def archived(self):
+        view = self.store.view("owner", "dossier_archive", {"topic_id": "t1"})
+        self.assertNotIn("error", view, view)
+        return {row["message_id"] for row in view["items"]}
+
+    def test_undo_back_to_feed_restores_the_hidden_row_and_its_order(self):
+        root = self.post("Hidden")
+        archived = self.post("Ordinary archive")
+        through_archive = self.position(archived)["order_tie"]
+        self.committed(self.command("stack.aside", {"through": through_archive}, {"message_id": archived},
+                                    {"aside_revision": 0}))
+        initial_entry = self.position(root)["order_entry_key"]
+        self.committed(self.act("stack.place", root, {"key": 99}))
+        self.committed(self.hide(root))
+        prior = self.position(root)
+        restore = self.committed(self.command("stack.aside", {"through": None}, {"message_id": root},
+                                             {"aside_revision": prior["aside_revision"]}))
+        self.assertFalse(self.rail()[root].get("kept"))
+        self.assertNotEqual(self.position(root)["order_key"], prior["order_key"])
+
+        undo_args = {"through": prior["through"], "key": prior["order_key"], "keep": True}
+        self.rejected(self.command("stack.aside", undo_args, {"message_id": root},
+                                   {"aside_revision": prior["aside_revision"]}), "REVISION_CONFLICT")
+        undo = self.committed(self.command("stack.aside", undo_args, {"message_id": root},
+                                           {"aside_revision": restore["aside_revision"]}))
+        restored = self.position(root)
+        self.assertTrue(prior["aside_keep"])
+        self.assertTrue(restored["aside_keep"])
+        self.assertTrue(undo["keep"])
+        self.assertTrue(self.rail()[root]["kept"])
+        for field in ("through", "order_key", "order_tie", "order_entry_key"):
+            self.assertEqual(restored[field], prior[field], field)
+        self.assertEqual(self.archived(), {archived})
+        self.assertFalse(self.rail("agent-a")[root].get("kept"))
+
+        reopened = self.committed(self.command("stack.aside", {"through": None}, {"message_id": root},
+                                              {"aside_revision": undo["aside_revision"]}))
+        self.committed(self.command("stack.aside", undo_args, {"message_id": root},
+                                    {"aside_revision": reopened["aside_revision"]}))
+        self.assertEqual(self.position(root)["order_key"], prior["order_key"])
+        self.assertTrue(self.rail()[root]["kept"])
+        self.assertEqual(self.archived(), {archived})
+        self.committed(self.act("stack.place", root, {"key": None}, revision=1))
+        self.assertEqual(self.position(root)["order_key"], initial_entry)
+
+    def test_undo_trash_preserves_the_previous_hide(self):
+        root = self.post("Hidden")
+        self.committed(self.hide(root))
+        prior = self.position(root)
+        trashed = self.command("stack.batch", {
+            "act": "stack.trash", "trashed": True,
+            "targets": [{"message_id": root, "through": prior["through"], "revision": 0}],
+        }, {"topic_id": "t1"})
+        act = self.committed(trashed)["changes"][0]["acts"][0]
+        self.assertEqual(act["previous_placement"]["aside"], {"through": prior["through"], "keep": True})
+        self.assertNotIn(root, self.rail())
+
+        self.committed(self.undo(trashed))
+        self.assertTrue(self.position(root)["aside_keep"])
+        self.assertTrue(self.rail()[root]["kept"])
+        self.assertNotIn(root, self.archived())
+
+    def test_keep_requires_true_and_a_saved_boundary(self):
+        root = self.post("Hidden")
+        through = self.position(root)["order_tie"]
+        for args in ({"through": None, "keep": True}, {"through": through, "keep": False},
+                     {"through": through, "keep": 1}):
+            self.rejected(self.command("stack.aside", args, {"message_id": root},
+                                       {"aside_revision": 0}), "INVALID_ARGUMENT")
+
+    def test_back_to_feed_undo_refuses_a_newer_reply_order(self):
+        root = self.post("Hidden")
+        self.committed(self.hide(root))
+        prior = self.position(root)
+        restore = self.committed(self.command("stack.aside", {"through": None}, {"message_id": root},
+                                             {"aside_revision": prior["aside_revision"]}))
+        self.post("New reply after Back to the feed", reply_to=root)
+        newer = self.position(root)
+        self.rejected(self.command("stack.aside",
+                                   {"through": prior["through"], "key": prior["order_key"], "keep": True},
+                                   {"message_id": root}, {"aside_revision": restore["aside_revision"]}),
+                      "REVISION_CONFLICT")
+        self.assertEqual(self.position(root)["order_key"], newer["order_key"])
+        self.assertFalse(self.rail()[root].get("kept"))

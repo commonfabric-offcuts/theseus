@@ -169,9 +169,19 @@ Already hidden or archived dossiers keep their existing aside. Hiding
 keeps the stars, unread state and waits. A newer eligible message by
 someone else puts the dossier back in the feed.
 
-Alternatively, the only argument is `quiet: true`. Core selects from the
-entire topic's current feed using the reader's unread deliveries, marks,
-Ask and cover waits. A dossier with any New or a wait on the reader stays
+A hidden row's root `stack_position` carries `aside_keep: true` while the
+latest aside retains its hide boundary. Back to the feed still sends
+`stack.aside {through: null}` with the observed `aside_revision`. For Undo,
+send the prior `through`, `key` (the saved `order_key`) and `keep: true`,
+fenced by the `aside_revision` in the successful Back to the feed result.
+Core restores that boundary and key and returns `keep: true` with the
+new aside revision. A keep value must be true and have a non-null
+boundary on an ordinary topic. The Archived shelf excludes these kept
+dossiers, including when Undo of Trash reveals the prior aside.
+
+For topic-wide Hide Quiet, send `stack.hide` with just `quiet: true`.
+Core selects from the entire topic's current feed using the reader's
+unread deliveries, marks, Ask and cover waits. A dossier with any New or a wait on the reader stays
 in the feed. The 100-root limit applies to the named form. A quiet hide
 and its Undo each commit as one operation even when more than 100
 dossiers are affected.

@@ -91,7 +91,8 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
         " JOIN actors author ON author.id=m.author_id"
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=a.message_id"
         " WHERE a.owner=:actor AND a.kind='aside' AND a.topic_id=:topic AND m.topic_id=:topic"
-        " AND json_extract(a.value,'$.through') IS NOT NULL AND " + VISIBLE + narrowed +
+        " AND json_extract(a.value,'$.through') IS NOT NULL AND json_type(a.value,'$.keep') IS NOT 'true'"
+        " AND " + VISIBLE + narrowed +
         " AND a.revision=(SELECT max(b.revision) FROM message_acts b"
         " WHERE b.message_id=a.message_id AND b.kind='aside' AND b.owner=:actor)"
         " AND coalesce((SELECT json_extract(b.value,'$.trashed') FROM message_acts b"
