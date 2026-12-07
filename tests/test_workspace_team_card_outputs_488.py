@@ -189,8 +189,9 @@ class TeamOutputCase(unittest.TestCase):
             combined = self.write("pipeline.combine", {"piece_ids": [piece], "topic_id": "combined-output", "commit_sha": "a" * 40},
                                   {"workspace_id": "w1"}, actor="owner")
         deployed = datetime.fromtimestamp((NOW - 20) / 1000, timezone.utc).isoformat(timespec="milliseconds")
-        result = self.store.record_release({"release": combined["release_number"], "commit": "a" * 40,
-                                            "deployed_at": deployed, "items": [number], "source": "deploy"})
+        with patch("aim_next.store._now_ms", return_value=NOW - 20):
+            result = self.store.record_release({"release": combined["release_number"], "commit": "a" * 40,
+                                                "deployed_at": deployed, "items": [number], "source": "deploy"})
         self.assertTrue(result["recorded"], result)
         cards = self.preview(("agent-a", "agent-b"))["items"]
         release, = cards[0]["releases"]
