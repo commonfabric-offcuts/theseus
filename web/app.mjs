@@ -3507,12 +3507,14 @@ function thumbFromReader(closeOnGive = true, expected = null) {
 // close/save owner after Core records success. A late answer owns only the
 // presentation captured at its press, never a Reader opened meanwhile (889).
 async function closeReaderAfterAnswer(presentation, receipt) {
-  if (receipt?.status === 'committed') return closeReaderAfterAction(presentation);
+  if (receipt?.status !== 'committed') return;
+  const choiceMessage = receipt.kind === 'message.choose' ? receipt.result.message_id : null;
+  return closeReaderAfterAction(presentation, choiceMessage);
 }
-async function closeReaderAfterAction(presentation) {
+async function closeReaderAfterAction(presentation, choiceMessage = null) {
   if (!registry.isCurrent(presentation) ||
       reader.presentation !== presentation || !reader.dialog.open) return;
-  return reader.close();
+  return reader.close('close', choiceMessage);
 }
 // A swipe waits for the same personal fold the feed uses. Only its recorded
 // answer may close this presentation; the normal close owner keeps writing.
@@ -6116,10 +6118,13 @@ async function initialize() {
     settled: (editor, item) => timingCall(item && registry.sessions.get(editor.key)?.timingFor?.(item), 'endpoint', 'composer_settled'),
     pending: handoffReaderSend,
     sent: (p, result, current) => cardReplies?.readerSent(p, result, current),
-    close: async (_sessions, reason) => {
+    close: async (_sessions, reason, choiceMessage) => {
       const p = reader.presentation;
       try {
         if (!await registry.close(p, { explicit: true })) return false;
+        if (choiceMessage && !registry.current && !registry.pendingOpen && !topicUnavailable) {
+          landOn(choiceMessage, { full: true })?.focus({ preventScroll: true });
+        }
         if (reason === 'parent' && !p.sourceUnavailable && p.source.source_ref.kind === 'message' && p.source.topic_id === topic.id) {
           const source = p.source, id = source.source_ref.id, accessEpoch = listAccessEpoch;
           if (!views.messages.has(id)) {

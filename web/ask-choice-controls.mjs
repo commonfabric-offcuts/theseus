@@ -294,16 +294,21 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     };
     const paint = (active = false) => {
       const state = owner.state(row), ordinal = state?.request?.args.ordinal;
-      for (const [index, { chip, label, suffix }] of (actionable ? buttons.entries() : [])) {
+      for (const [index, { chip, suffix }] of (actionable ? buttons.entries() : [])) {
         const sending = Boolean(state?.busy && ordinal === index);
         chip.dataset.sending = String(sending);
         chip.disabled = Boolean(state?.busy || state?.reply || state?.request && ordinal !== index);
+        suffix.textContent = sending ? ' · sending…' : index === defaultOrdinal ? defaultWords : '';
         const chosen = state?.chosenOrdinal;
+        if (chosen === undefined && chip.dataset.result === undefined) continue;
         if (chosen === undefined) delete chip.dataset.result;
-        else chip.dataset.result = chosen === index ? 'chosen' : 'other';
+        else {
+          chip.dataset.result = chosen === index ? 'chosen' : 'other';
+          suffix.textContent = '';
+        }
+        const { label } = buttons[index];
         const words = chosen === index ? '✓ ' + row.options[index] : row.options[index];
         if (label.textContent !== words) label.textContent = words;
-        suffix.textContent = sending ? ' · sending…' : chosen === undefined && index === defaultOrdinal ? defaultWords : '';
       }
       const other = controls.at(-1), check = edited && Boolean(state?.request);
       other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : 'Other…';

@@ -1538,12 +1538,12 @@ export class Reader {
     } catch (error) { this.callbacks.error?.(error); }
   }
 
-  async close(reason = 'close') {
+  async close(reason = 'close', choiceMessage = null) {
     if (this.pendingSource) { this.callbacks.cancelOpen?.(); this.finishClose(); return; }
     const token = this.viewToken;
     this.rememberPlace();
     if (this.editor) this.editor.draft.caret = this.caret();
-    if (await this.callbacks.close(this.sessions, reason) === false) return;
+    if (await this.callbacks.close(this.sessions, reason, choiceMessage) === false) return;
     if (this.viewToken !== token || !this.dialog.open) return;
     this.finishClose();
   }

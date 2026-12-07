@@ -426,11 +426,11 @@ try {
         })]);
       } finally { clearTimeout(commandTimeout); }
       try {
+        if (chooseInReader) assert.equal(await reader.isVisible(), true, 'the Reader stays open while the choice sends');
         await actionRow.getByRole('button', { name: /sending/ }).waitFor();
         assert.equal(await actionRow.locator('button:disabled').count(), 3);
         assert.equal(await row.locator('button:disabled').count(), 3);
         assert.equal(await cardRow.locator('button:disabled').count(), 3);
-        if (chooseInReader) assert.equal(await reader.isVisible(), true, 'the Reader stays open while the choice sends');
         await picture(choiceHost, 'sending');
       } finally { release(); }
       if (chooseInReader) {
