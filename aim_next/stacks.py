@@ -850,7 +850,7 @@ _ARCHIVE_SEPARATOR = r"(?:[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+)"
 _ARCHIVE_DIRECTIVE = re.compile(
     r"(?:please[ \t]+)?archive[ \t]+(?:(?:my[ \t]+)?dossiers?[ \t]+)?"
     rf"({_ARCHIVE_TARGET}(?:{_ARCHIVE_SEPARATOR}{_ARCHIVE_TARGET})*)",
-    re.I,
+    re.I | re.ASCII,
 )
 _ARCHIVE_LINK_IDS = re.compile(r"\?topic=([A-Za-z0-9_-]+)&message=(" + _ARCHIVE_ID + r")(?:&land=dossier)?\)?$")
 
@@ -866,7 +866,7 @@ def _archive_request_targets(body, agent):
         directive = _ARCHIVE_DIRECTIVE.fullmatch(line.strip().removesuffix("."))
         if not directive:
             return set()
-        for target in re.findall(_ARCHIVE_TARGET, directive[1], re.I):
+        for target in re.findall(_ARCHIVE_TARGET, directive[1], re.I | re.ASCII):
             link = _ARCHIVE_LINK_IDS.search(target)
             targets.add((link[2], link[1]) if link else (target.strip("\x60"), None))
     return targets

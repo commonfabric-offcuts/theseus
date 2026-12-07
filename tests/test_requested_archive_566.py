@@ -70,10 +70,12 @@ class RequestedArchive(StackCase):
         negation = self.request("Do not use this example.\n\nArchive %s" % root)
         wrong_author = self.request("Archive %s" % root, reader="other-reader")
         wrong_agent = self.request("Archive %s" % root, agent="agent-b")
+        other_spelling = self.request("Archıve %s" % root)
         wrong_link = self.request("Archive [A dossier](/?topic=elsewhere&message=%s)" % root)
         for target, message, reader in ((other, request, "owner"), (root, quote, "owner"),
                                          (root, negation, "owner"), (root, wrong_author, "owner"),
                                          (root, wrong_agent, "owner"), (root, wrong_link, "owner"),
+                                         (root, other_spelling, "owner"),
                                          (root, request, "other-reader")):
             with self.subTest(message=message, reader=reader, root=target):
                 self.rejected(self.archive(target, message, reader=reader), "ARCHIVE_REQUEST_REQUIRED")
