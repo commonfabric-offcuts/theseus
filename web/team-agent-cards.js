@@ -3,6 +3,7 @@ import { ROLE_LABELS, roleChips } from './role-chips.mjs';
 import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintWork } from './topic-state.mjs';
+import { TeamCardOutputs } from './team-agent-outputs.js';
 
 const MINUTE = 60_000;
 const MAX_BATCH = 8;
@@ -46,16 +47,16 @@ function initials(name) {
   return words.slice(0, 2).map(word => Array.from(word)[0]).join('').toLocaleUpperCase();
 }
 
-function topicLink(doc, { topic_id, title }, className) {
+function topicLink(doc, { topic_id, title }, className, at = null) {
   const link = element(doc, 'a', className, title);
-  link.href = routeHref(topicTarget(topic_id));
+  link.href = routeHref(topicTarget(topic_id, null, at));
   link.title = title;
   return link;
 }
 
 function topicRow(doc, item, viewer, openPost = false) {
   const row = element(doc, 'li', 'agent-card-topic');
-  const link = topicLink(doc, item, 'agent-card-topic-link');
+  const link = topicLink(doc, item, 'agent-card-topic-link', openPost ? null : 'latest');
   if (openPost && item.post?.id) link.href = routeHref(topicTarget(item.topic_id, item.post.id));
   const words = element(doc, 'span', 'agent-card-topic-title', item.title);
   words.title = item.title;
@@ -107,13 +108,14 @@ function cardSignature(row, page) {
 }
 
 export class TeamCardViews {
-  constructor({ host, workspace, reader, read }) {
+  constructor({ host, workspace, reader, read, openPdf }) {
     this.host = host;
     this.workspace = workspace;
     this.reader = reader;
     this.read = read;
     this.doc = host.ownerDocument;
     this.win = this.doc.defaultView;
+    this.outputs = new TeamCardOutputs({host, workspace, read, openPdf});
     this.nodes = new Map();
     this.mounts = new Map();
     this.observed = new Set();
@@ -213,6 +215,7 @@ export class TeamCardViews {
       view = { card, row, where, topics, all };
       this.nodes.set(row.actor_id, view);
       this.paintTopics(view, this.cache.get(row.actor_id)?.value);
+      card.append(this.outputs.section(page, row, name));
     }
     const waiting = element(doc, 'section', 'agent-card-waiting');
     waiting.append(element(doc, 'h3', 'agent-card-label', 'Waiting'));
@@ -302,6 +305,7 @@ export class TeamCardViews {
     for (const [actor, mount] of this.mounts) {
       if (!grid.contains(mount.card)) this.mounts.delete(actor);
     }
+    this.outputs.observe(grid);
   }
 
   refresh() {
@@ -343,6 +347,8 @@ export class TeamCardViews {
     } catch {
       // Keep the last good reading. The next interval can retry.
     } finally {
+      const visible = ids.filter(actor => this.visible.has(actor));
+      if (!this.disposed && this.doc.visibilityState === 'visible' && visible.length) await this.outputs.load(visible);
       this.reading = false;
       this.schedule();
     }
@@ -364,7 +370,7 @@ export class TeamCardViews {
     const list = element(doc, 'ul', 'agent-card-topic-list');
     const status = element(doc, 'p', 'agent-card-empty');
     status.setAttribute('role', 'status');
-    const more = element(doc, 'button', 'quiet', 'More');
+    const more = element(doc, 'button', 'quiet', 'Earlier topics');
     more.type = 'button';
     more.hidden = true;
     content.append(list, status, more);
@@ -380,6 +386,7 @@ export class TeamCardViews {
     dialog.showModal();
     let cursor;
     const load = async () => {
+      const earlier = Boolean(cursor);
       more.disabled = true;
       status.textContent = 'Reading topics…';
       try {
@@ -395,14 +402,27 @@ export class TeamCardViews {
           const cardButton = this.nodes.get(actor)?.all;
           if (cardButton) cardButton.textContent = `All ${result.topic_count} ›`;
         }
-        status.textContent = list.childElementCount ? '' : 'No topics recorded';
-        more.textContent = 'More';
+        status.textContent = '';
+        if (earlier && !result.items.length) {
+          status.textContent = cursor === null ? 'No earlier topics' : 'No earlier topics in this part of history';
+        } else if (cursor === null && !list.childElementCount) {
+          status.textContent = 'No topics recorded';
+        }
+        more.textContent = 'Earlier topics';
         more.hidden = cursor === null;
         if (more.hidden && doc.activeElement === more) close.focus();
-      } catch {
+      } catch (error) {
         if (!dialog.open) return;
-        status.textContent = 'Topics could not be read.';
-        more.textContent = 'Retry';
+        const code = error?.details?.error?.code ?? error?.code;
+        if (code === 'RESYNC_REQUIRED') {
+          cursor = undefined;
+          list.replaceChildren();
+          status.textContent = 'Topic history changed.';
+          more.textContent = 'Start again';
+        } else {
+          status.textContent = 'Topics could not be read.';
+          more.textContent = 'Retry';
+        }
         more.hidden = false;
       } finally {
         more.disabled = false;
@@ -420,6 +440,7 @@ export class TeamCardViews {
     if (this.scheduled) this.win.cancelAnimationFrame(this.scheduled);
     this.doc.removeEventListener('visibilitychange', this.visibility);
     this.dialog?.close();
+    this.outputs.dispose();
     this.style.remove();
   }
 }

@@ -200,6 +200,9 @@ dialog.agent-calendar-dialog {
   font-size: .95rem;
 }
 .agent-card-all { font-size: .73rem; }
+.team-agent-card :is(button, a), .agent-card-all-sheet :is(button, a) {
+  -webkit-tap-highlight-color: transparent;
+}
 .team-agent-card :is(button, a):focus-visible, .agent-card-all-sheet :is(button, a):focus-visible,
 .agent-calendar-dialog :is(button, a):focus-visible {
   outline: 2px solid #78b8ff;
@@ -243,6 +246,7 @@ dialog.agent-calendar-dialog {
   padding-top: .55rem;
   border-top: 1px solid var(--line);
 }
+.team-agent-card:not(:has(.agent-card-topics)) .agent-card-waiting { margin-top: .55rem; }
 .agent-card-topics {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -286,18 +290,83 @@ dialog.agent-calendar-dialog {
   top: .78rem;
   margin: 0;
 }
-.agent-card-topic-link:is(:hover, :focus-visible) {
+.agent-card-topic-link:focus-visible {
   background: var(--soft);
 }
-.agent-card-topic-link:is(:hover, :focus-visible) .agent-card-topic-title { text-decoration: underline; }
+.agent-card-topic-link:focus-visible .agent-card-topic-title { text-decoration: underline; }
 .agent-card-topic-title { font-size: .82rem; }
 .agent-card-topic-preview { display: flex; gap: .3em; min-width: 0; }
 .agent-card-topic-preview time { flex: 0 0 auto; white-space: nowrap; }
 .agent-card-opening + time::before { content: '· '; }
 .agent-card-waiting .team-hold-links { min-height: 1.35rem; }
-.agent-card-gear:is(:hover, :focus-visible), .agent-card-all:is(:hover, :focus-visible) { color: var(--ink); }
+.agent-card-gear:focus-visible, .agent-card-all:focus-visible { color: var(--ink); }
 .agent-card-all-sheet { max-width: min(460px, 100%); }
 
+.agent-card-outputs {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  padding-top: .55rem;
+  border-top: 1px solid var(--line);
+}
+.agent-output-body, .agent-output-release-slot, .agent-card-outputs > [role=status] { grid-column: 1 / -1; }
+.agent-output-body { position: relative; padding: .35rem 0; }
+.agent-output-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 124px));
+  grid-auto-rows: 96px;
+  gap: 6px;
+}
+@media (max-width: 370px) {
+  .agent-output-grid { grid-template-columns: repeat(2, minmax(0, 124px)); }
+}
+.agent-output-grid .file-tile, .agent-output-placeholder {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.agent-output-grid .file-tile {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: .4rem;
+  min-width: 0;
+  padding: .4rem .42rem .38rem;
+  color: inherit;
+  text-decoration: none;
+}
+.agent-output-grid a.file-tile, .agent-card-output-sheet a, .agent-output-releases a {
+  -webkit-tap-highlight-color: transparent;
+}
+.agent-output-grid a.file-tile:focus-visible { border-color: var(--muted); }
+.agent-output-grid .file-kind { display: flex; align-items: center; gap: .25rem; font-size: .62rem; font-weight: 600; }
+.agent-output-grid .file-kind svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.agent-output-grid .file-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: .68rem;
+  line-height: 1.25;
+}
+.agent-output-grid .file-date { color: var(--muted); font: .64rem ui-monospace, monospace; }
+.agent-output-empty { position: absolute; inset: .5rem 0 auto; }
+.agent-output-release-slot { min-height: 1.55rem; }
+.agent-output-releases { font-size: .75rem; }
+.agent-output-releases a { color: var(--muted); text-decoration: underline; }
+.agent-card-output-sheet { max-width: min(460px, 100%); }
+.agent-card-output-sheet a:focus-visible { outline: 2px solid #78b8ff; outline-offset: 2px; }
+
+@media (width > 43rem) {
+  .agent-card-all-sheet, .agent-card-output-sheet { height: fit-content; }
+}
+@media (hover: hover) {
+  .agent-card-topic-link:hover { background: var(--soft); }
+  .agent-card-topic-link:hover .agent-card-topic-title { text-decoration: underline; }
+  .agent-card-gear:hover, .agent-card-all:hover { color: var(--ink); }
+  .agent-output-grid a.file-tile:hover { border-color: var(--muted); }
+  .agent-output-releases a:hover { color: var(--ink); }
+}
 @media (any-pointer: coarse) {
   .agent-card-gear, .agent-card-all { min-width: 44px; min-height: 44px; }
 }
