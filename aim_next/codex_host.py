@@ -432,8 +432,9 @@ def recovery_fingerprint(config):
     values = {name:getattr(config, name) for name in (
         'profile_path', 'cli', 'codex_executable', 'cwd', 'model', 'writable_roots',
         'permission_mode', 'reasoning_effort', 'instructions', 'protected_homes')}
-    if config.mcp_servers:
-        values['mcp_servers'] = config.mcp_servers
+    servers = getattr(config, 'mcp_servers', None)
+    if servers:
+        values['mcp_servers'] = servers
     values['binding'] = broker_routes.profile_binding(config.profile)
     return hashlib.sha256(json.dumps(values, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
@@ -486,8 +487,9 @@ def thread_settings(config, endpoint=None):
         settings["developerInstructions"] += "\n\nStanding role:\n" + instructions
     if config.model is not None:
         settings["model"] = config.model
-    if config.mcp_servers:
-        settings["config"]["mcp_servers"] = config.mcp_servers
+    servers = getattr(config, 'mcp_servers', None)
+    if servers:
+        settings["config"]["mcp_servers"] = servers
     return settings
 
 
@@ -1061,6 +1063,7 @@ class Host:
 
     def _recover_thread(self, work, intent):
         thread, config = work.thread, work.thread.config
+        servers = getattr(config, 'mcp_servers', None)
         identity = {'intent_id':intent['id']}
         def record(action, extra=None):
             return self.core('hosted_recovery', thread.actor, config.destination, action,
@@ -1110,15 +1113,16 @@ class Host:
                 'type':'message', 'role':'developer', 'content':[{'type':'input_text', 'text':reason}]}]}, persisted)
         def verify_connectors(ready):
             self._verify_mcp(lambda method, params, handler: self._request(work, method, params, handler),
-                             intent['new']['thread_id'], config.mcp_servers, ready, unavailable)
+                             intent['new']['thread_id'], servers, ready, unavailable)
 
         def resume_candidate(ready):
             params = dict(thread_settings(config, thread.bridge.path if thread.bridge else None),
                           threadId=intent['new']['thread_id'], excludeTurns=True)
             def rechecked(result, error):
-                if (error is not None or type(result) is not dict or result.get('thread', {}).get('id') != intent['new']['thread_id']
-                        or not settings_applied(result, config.cwd, config.writable_roots,
-                        config.permission_mode, config.model, config.reasoning_effort, params.get('permissions'), thread.proxy_verified)):
+                candidate = result.get('thread') if type(result) is dict else None
+                if (error is not None or type(candidate) is not dict or candidate.get('id') != intent['new']['thread_id']
+                        or not settings_applied(result, config.cwd, config.writable_roots, config.permission_mode,
+                                                config.model, config.reasoning_effort, params.get('permissions'), thread.proxy_verified)):
                     return unavailable('recovery_settings_unconfirmed')
                 ready()
             self._request(work, 'thread/resume', params, rechecked)
@@ -1130,7 +1134,7 @@ class Host:
         if intent['phase'] == 'cancelled':
             return unavailable('recovery_cancelled')
         if intent['phase'] == 'prepared':
-            if config.mcp_servers:
+            if servers:
                 return resume_candidate(lambda: verify_connectors(activate))
             return activate()
         if intent['phase'] == 'created':
