@@ -183,7 +183,9 @@ selects1. The rail menu uses the same choice writer.
   topic's state stays words, not a column one letter wide. They are among the header's buttons, so ←
   and → move along them with Topic settings and New message (below), and Tab
   reaches them in that order. (item 465)
-  The label reads "Team", in that case. Pressing "+ Add" shows the possible
+  The "Team" label opens the outcome's Team page. Once the existing member read
+  confirms a member, their name opens and focuses that card. A topic-only
+  participant keeps their color control. Pressing "+ Add" shows the possible
   agent pills and the field, and the button reads "Done" while they show.
   Done, Escape in the field, or a click or tap outside the button and those
   controls closes them, keeping the filter and submitting no name. An outside

@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TopicPages, TopicNavigation, readTopicList, topicPosition, routeHref, parseRoute, topicTarget } from '../web/topic-navigation.mjs';
+
+test('Team links can name one member while retaining the plain Team route', () => {
+  const main = { kind: 'team', id: 'w1' };
+  const member = { ...main, member: 'agent+a' };
+  for (const route of [main, member])
+    assert.deepEqual(parseRoute(new URL(routeHref(route), 'https://example.test/')), route);
+  assert.throws(() => parseRoute(new URL('https://example.test/?team=w1&member=a&member=b')), /incomplete|ambiguous/);
+  assert.throws(() => parseRoute(new URL('https://example.test/?team=w1&member=')), /incomplete|ambiguous/);
+});
 import { EditorRegistry } from '../web/app-session.mjs';
 import { AttemptError, unreached } from '../web/api.mjs';
 

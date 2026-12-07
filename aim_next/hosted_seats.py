@@ -381,7 +381,7 @@ class HostedSeats:
         row = db.execute('SELECT * FROM hosted_seats WHERE workspace_id=? AND id=?', (workspace['id'], identity)).fetchone()
         if row is None:
             raise Refusal('NOT_FOUND', 'No such seat in this outcome')
-        return {'seat': _record(row)}
+        return {'instance_id': self.instance_id, 'seat': _record(row)}
 
     def _view_hosted_seats(self, db, actor, args):
         from .contract import _bounded_page, _page_size

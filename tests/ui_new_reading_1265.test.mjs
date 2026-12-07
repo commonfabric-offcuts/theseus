@@ -19,6 +19,7 @@ import { paintRemoval } from '../web/message-removal.mjs';
 import { rememberActorHistory } from '../web/retired-actors.mjs';
 import { paintWhisperAuthor } from '../web/whisper-choice.mjs';
 import { paintAsksYou } from '../web/outcome-conversation.mjs';
+import { adoptWordsRevision, drawnRevision } from '../web/message-format.mjs';
 import { revisionOf, wasEdited } from '../web/message-edit-writing.mjs';
 import { messageUpdateActivity, messageUpdateHost } from '../web/cover-refresh.mjs';
 import { captureArchivedNew } from '../web/archive-new.mjs';
@@ -39,8 +40,10 @@ function fixture(t,items=records()){
  return {...r,doc,state,feed,calls,openedIds,visit,marked,unread,update,arrangements:()=>arrangements,section:id=>state.sections.get(id),entry:id=>entries(r.list).find(e=>e.dataset.id===id)};
 }
 function appFixture(t,options={}){
- const f=fixture(t),queue=[],sent=[],ports={};let serial=0;const pin={authority_id:'authority',authority_epoch:1};
- const api={command:async envelope=>{sent.push(structuredClone(envelope));if(ports.refuse)return{recorded:true,operation_id:envelope.operation_id,status:'rejected'};return{recorded:true,operation_id:envelope.operation_id,status:'committed',instance_id:'isolated',result:envelope.kind==='message.mark'?{message_id:envelope.target.message_id,mark_revision:envelope.expected.mark_revision+1,topic_id:'isolated1265'}:{topic_id:'isolated1265',from_seq:envelope.args.from_seq,seq:envelope.args.seq}};}};
+ const f=fixture(t),queue=[],sent=[],ports={};
+ for (const [id, item] of f.messages) adoptWordsRevision(cardIn(f.entry(id)).querySelector(':scope > .message-preview'), item.revision);
+ let serial=0;const pin={authority_id:'authority',authority_epoch:1};
+ const api={command:async envelope=>{sent.push(structuredClone(envelope));if(ports.refuse)return{recorded:true,operation_id:envelope.operation_id,status:'rejected'};return{recorded:true,operation_id:envelope.operation_id,status:'committed',instance_id:'isolated',result:envelope.kind==='message.mark'?{message_id:envelope.target.message_id,mark_revision:envelope.expected.mark_revision+1,topic_id:'isolated1265'}:{topic_id:'isolated1265',from_seq:envelope.args.from_seq,seq:envelope.args.seq,seen_revisions:ports.stale?{}:envelope.args.seen_revisions}};}};
  const marks=new Marks({api,instanceId:'isolated',authority:()=>pin,doc:f.doc,win:{}});
  const main={inert:false},readerDialog={open:false},context={views:{messages:f.messages,topicId:'isolated1265'},topic:{id:'isolated1265'},retired:false,listAccessEpoch:1,topicUnavailable:false,registry:{disposed:false,runtime:{current:pin}},pressHold:{down:false},authorityReviewPending:()=>false,
  visitNew:f.visit,marks,document:f.doc,bootstrap:{actor:'reader',actor_kind:'human',instance_id:'isolated'},queueMicrotask:fn=>queue.push(fn),keepListAnchor:fn=>fn(),
@@ -49,7 +52,7 @@ function appFixture(t,options={}){
  rememberActorHistory,historicalActors:new Map(),messageEntries:new Map([...f.messages.keys()].map(id=>[id,f.entry(id)])),paintAuthor,delegationLabel,messageWriter,displayActor:id=>id,wasEdited,carriesOf,paintWithdrawal,paintRemoval,paintWhisperAuthor,paintAsksYou,
  cardScroll:{showFull:async()=>true,revisions:new Map(),wholes:new Set(),strikes:new Map()},messageChanges:null,toggleMessageChanges(){},here:null,
  messageUpdateActivity,messageUpdateHost,updateContext:()=>({viewer:'reader',nameOf:id=>id}),paintVisitNew,reader:null,visitNew:f.visit,
- revisionOf,captureArchivedNew,attention:{refresh(){}},commitReload:null,paintReaderMark(){},marksWords:n=>String(n),
+ revisionOf,drawnRevision,captureArchivedNew,attention:{refresh(){}},commitReload:null,paintReaderMark(){},marksWords:n=>String(n),
  releaseTopArrivals(){},revealSelection(){},menu:{light(){},paintMessage(){},paint(){},},onScreen:()=>true,api,crypto:{randomUUID:()=> 'read-'+ ++serial},checkDossierNew,
  stackMessages:()=>f.feed.arrange(),paintReaderThumb$(){},...ports};
  const markStart=app.includes('const paintedMarkStates =')?'const paintedMarkStates =':'function paintMarks() {';
@@ -97,6 +100,17 @@ test('1265 refused dossier New keeps the unread state and later exact writing',a
 test('1265 pending thumb is local, confirmed thumb updates read state, taking it back stays read',t=>{
  const f=appFixture(t),before=f.arrangements();f.owner.paintThumbMessage('a',true);assert.equal(f.arrangements(),before);f.messages.get('a').reactions={version:1,thumbs:['reader'],answers:[],thumb_revision:1,answer_revision:0};f.owner.paintThumbMessage('a',false);assert.equal(f.section('a').querySelector('.stack-new'),null);f.messages.get('a').reactions={version:2,thumbs:[],answers:[],thumb_revision:2,answer_revision:0};f.owner.paintThumbMessage('a',false);assert.equal(f.section('a').querySelector('.stack-new'),null);assert.equal(f.arrangements(),before);
 });
+test('526 header New keeps its unread mark when Core could not verify the visible revision', async t => {
+ const f = appFixture(t);
+ f.marks.learn('a2', 1, { topicId: 'isolated1265', seq: 2 });
+ f.ports.stale = true;
+ await f.owner.openDossierNew(f.state.stacks[0], f.section('a').querySelector('.stack-new-action'));
+ assert.equal(f.sent.length, 1);
+ assert.deepEqual(f.sent[0].args.seen_revisions, { a2: 1 });
+ assert.equal(f.marks.capture('a2').revision, 1);
+ assert.equal(f.owner.openedIds.has('a2'), false);
+});
+
 test('1265 Only new/folded rows update within affected folder and retain focused controls/images/writing',t=>{
  const f=fixture(t),section=f.section('a'),other=f.section('b'),name=other.querySelector('.stack-name'),image=f.doc.createElement('img'),writing=f.doc.createElement('textarea');writing.value='Later writing';f.entry('a').append(image,writing);f.entry('a').setAttribute('data-card-reply','true');f.state.only=f.unread;f.feed.arrange();name.focus();const before=f.arrangements();f.openedIds.add('a');f.openedIds.add('a2');f.update(['a','a2']);assert.equal(section.dataset.empty,'true');assert.equal(f.section('b'),other);assert.equal(f.doc.activeElement,name);assert.equal(image.isConnected,true);assert.equal(writing.value,'Later writing');assert.equal(f.arrangements(),before);
 });

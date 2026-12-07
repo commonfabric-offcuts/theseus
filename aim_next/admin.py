@@ -54,6 +54,9 @@ def _parser():
     release = verbs.add_parser("record-release", add_help=False)
     release.add_argument("--profile", required=True)
     release.add_argument("--record", required=True)
+    disk = verbs.add_parser("record-release-disk", add_help=False)
+    disk.add_argument("--profile", required=True)
+    disk.add_argument("--record", required=True)
     judgment = verbs.add_parser("attach-judgment", add_help=False)
     judgment.add_argument("--profile", required=True)
     judgment.add_argument("--release", type=int, required=True)
@@ -109,6 +112,8 @@ def _run(options):
         return profile.store().disable_passkey_person(options.person, profile.actor_id)
     if options.verb == "record-release":
         return profile.store().record_release(_record(options.record))
+    if options.verb == "record-release-disk":
+        return profile.store().record_release_disk(_record(options.record))
     if options.verb == "attach-judgment":
         return profile.store().attach_judgment(options.release, _record(options.record))
     if options.verb == "conversation-start":
@@ -147,6 +152,7 @@ def main(argv=None, *, stdout=None, stderr=None):
                      "       aim-next-admin person-disable --profile /abs/profile.json --person ID\n"
                      "       aim-next-admin dev-copy --bundle /abs/backup --bundle-digest SHA256 --destination /abs/new-copy\n"
                      "       aim-next-admin record-release --profile /abs/profile.json --record /abs/release.json\n"
+                     "       aim-next-admin record-release-disk --profile /abs/profile.json --record /abs/disk-freed.json\n"
                      "       aim-next-admin attach-judgment --profile /abs/profile.json --release N --judgment /abs/judgment.json\n"
                      "       aim-next-admin conversation-start --profile /abs/profile.json --outcome W [--coordinator NAME] [--replaces T1,T2]\n"
                      "       aim-next-admin pipeline-import --profile /abs/profile.json --seed /abs/seed.json --as ACTOR\n"
