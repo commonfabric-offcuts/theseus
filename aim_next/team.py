@@ -44,11 +44,18 @@ CARD_OPERATION_MESSAGES = """
     CROSS JOIN messages m INDEXED BY sqlite_autoindex_messages_2
       ON m.author_id=o.actor_id AND m.operation_id=o.id
 """
+CARD_PREVIEW_RANGE = "o.recorded_ms>=:since AND o.recorded_ms<=:now"
+CARD_PREVIEW_FLOOR = """
+    SELECT o.recorded_ms,o.rowid AS operation_order
+    FROM operations o INDEXED BY operations_actor_recorded
+    WHERE o.actor_id=:member AND """ + CARD_PREVIEW_RANGE + """
+    ORDER BY o.recorded_ms DESC,o.rowid DESC LIMIT 1 OFFSET :offset
+"""
 RECENT_CARD_TOPICS = """
     SELECT t.id AS topic_id,m.seq,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix
 """ + CARD_OPERATION_MESSAGES + """
     JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
-    WHERE o.actor_id=:member AND o.recorded_ms>=:since AND o.recorded_ms<=:now
+    WHERE o.actor_id=:member AND {position}
       AND """ + CARD_PUBLICATIONS + " AND " + READABLE + """
     ORDER BY o.recorded_ms DESC,o.rowid DESC
 """
@@ -427,6 +434,25 @@ class Team(TeamOutputs):
                           "work": works[row["topic_id"]], "post": posts[row["seq"]]})
         return items
 
+    def _team_card_recent_topics(self, db, actor, member, since, now):
+        scope = {"actor": actor, "member": member, "since": since, "now": now, "offset": CARD_HISTORY_WINDOW - 1}
+        floor = db.execute(CARD_PREVIEW_FLOOR, scope).fetchone()
+        positions = (CARD_PREVIEW_RANGE,)
+        if floor is not None:
+            scope.update(floor_ms=floor["recorded_ms"], floor_order=floor["operation_order"])
+            # The rowid range bounds reads even if the oldest timestamp in
+            # the window is shared by thousands of earlier operations.
+            positions = ("o.recorded_ms>:floor_ms AND o.recorded_ms<=:now",
+                         "o.recorded_ms=:floor_ms AND o.rowid>=:floor_order")
+        recent = {}
+        for position in positions:
+            with closing(db.execute(RECENT_CARD_TOPICS.format(position=position), scope)) as rows:
+                for row in rows:
+                    recent.setdefault(row["topic_id"], row)
+                    if len(recent) == CARD_TOPIC_LIMIT:
+                        return list(recent.values())
+        return list(recent.values())
+
     def _view_workspace_team_cards(self, db, actor, args):
         actor_ids = args.get("actor_ids")
         if not isinstance(actor_ids, list) or not 1 <= len(actor_ids) <= LIMITS["workspace_members"]:
@@ -440,14 +466,8 @@ class Team(TeamOutputs):
         rows, authors = [], []
         cards = {identity: {"actor_id": identity, "working_in": None, "topics": []} for identity in actor_ids}
         for identity in actor_ids:
-            recent = {}
-            scope = {"actor": actor, "member": identity, "now": now, "since": since}
-            with closing(db.execute(RECENT_CARD_TOPICS, scope)) as history:
-                for row in history:
-                    recent.setdefault(row["topic_id"], row)
-                    if len(recent) == CARD_TOPIC_LIMIT:
-                        break
-            rows.extend(recent.values())
+            recent = self._team_card_recent_topics(db, actor, identity, since, now)
+            rows.extend(recent)
             authors.extend([identity] * len(recent))
         for identity, topic in zip(authors, self._team_card_topic_rows(db, actor, rows)):
             cards[identity]["topics"].append(topic)
