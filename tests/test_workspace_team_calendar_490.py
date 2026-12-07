@@ -1,8 +1,10 @@
+from contextlib import nullcontext
 from datetime import date, timedelta
 import unittest
 from unittest.mock import patch
 
 from aim_next import Store
+from aim_next.operation_records import record_operation
 from aim_next.team_calendar import FIRST_TIMED_POST, LEGACY_POSTS, TIMED_POSTS, calendar_zone, day_start_ms
 import test_workspace_team_278 as team_fixture
 
@@ -11,6 +13,10 @@ ZONE = "America/Los_Angeles"
 DECEMBER = date(2026, 12, 1)
 CUTOVER = day_start_ms(DECEMBER, calendar_zone(ZONE))
 DAY = 24 * 60 * 60 * 1000
+
+
+def record_legacy_operation(db, actor, operation, fingerprint, kind, receipt, _, *, writer=None):
+    record_operation(db, actor, operation, fingerprint, kind, receipt, None, writer=writer)
 
 
 class CalendarCase(unittest.TestCase):
@@ -26,10 +32,9 @@ class CalendarCase(unittest.TestCase):
     private_workspace = team_fixture.TeamCase.private_workspace
 
     def post(self, timestamp, body, topic="t1", legacy=False, **words):
-        result = self.committed(self.timed_command(timestamp, "message.post", {"body": body, **words}, topic))
-        if legacy:
-            self.sql("UPDATE operations SET recorded_ms=NULL WHERE id=(SELECT operation_id FROM messages WHERE id=?)",
-                     (result["message_id"],))
+        journal = patch("aim_next.store.record_operation", record_legacy_operation) if legacy else nullcontext()
+        with journal, patch("aim_next.conversation._now_ms", return_value=timestamp):
+            result = self.committed(self.timed_command(timestamp, "message.post", {"body": body, **words}, topic))
         return result["message_id"]
 
     def day_view(self, reader="owner", **args):
@@ -50,7 +55,11 @@ class CalendarCase(unittest.TestCase):
         self.post(CUTOVER + 1, "Second timed post")
         self.post(CUTOVER - 2, "Legacy-shaped row after the first timed publication", legacy=True)
         self.post(CUTOVER + DAY, "At the next midnight")
-        self.post(CUTOVER + 10, "Private post", whisper=True, addressees=["owner"])
+        whisper = self.committed(self.timed_command(CUTOVER + 9, "message.post", {
+            "body": "Private question", "whisper": True, "addressees": ["agent-a"],
+        }, "t1", "owner"))
+        self.post(CUTOVER + 10, "Private post", whisper=True, addressees=["owner"],
+                  reply_to=whisper["message_id"], reply_without_quote="Synthetic private answer.")
         hidden = self.private_workspace()
         self.post(CUTOVER + 10, "Hidden post", hidden)
 

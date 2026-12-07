@@ -43,7 +43,7 @@ FIRST_TIMED_POST = """
 
 LEGACY_POSTS = """
     SELECT m.sent_ms AS posted_ms,m.seq,t.id AS topic_id
-    FROM messages m
+    FROM messages m NOT INDEXED
     LEFT JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id
 """ + READABLE_POST + """
       AND m.seq<:before_seq AND m.author_id=:member AND m.sent_ms>=:since AND m.sent_ms<:until
