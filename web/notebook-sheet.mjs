@@ -26,6 +26,7 @@ import { timeNode } from './times.mjs';
 import { DeckPage } from './deck-page.mjs';
 import { panes } from './panes.mjs';
 import { departing, railRowFor, land, rowRect, openFrom } from './paper-flight.mjs';
+import { notebookSheetSwipe } from './notebook-sheet-swipe.mjs';
 
 const RETURN = 'notebook-return';
 // The card box a page had open when it was let go (another page, a move, a reload), opened again with it.
@@ -162,6 +163,7 @@ export class NotebookSheet {
     if (remember) { this.beside = false; this.dockWanted = Boolean(wanted); keep(DOCKED, this.dockWanted); }
     const next = Boolean(this.showing && wanted && this.canDock());
     if (next !== this.docked) {
+      this.swipe?.reset();
       const focused = this.doc.activeElement;
       // Reading while docked may move the feed. The new modal freezes that
       // current place, so its eventual close never jumps to the old opener.
@@ -254,6 +256,7 @@ export class NotebookSheet {
   // opener: what takes the focus back on close. write: 'new' opens the first card of an empty page.
   async open(id, { opener = null, write = null, mode = null, beside = false, card = null } = {}) {
     if (!this.dialog) return false;
+    this.swipe?.reset();
     const serial = ++this.serial;
     // The New message sheet, popped up, goes back to its place in the feed first, its writing kept; a page opened from
     // the Reader's words takes the Reader's place, its reply kept, so one window stands over the feed.
@@ -312,15 +315,35 @@ export class NotebookSheet {
       // when only the dialog listens. Two fingers are a pinch, left to the browser.
       this.still = new AbortController();
       const options = { passive: false, signal: this.still.signal };
+      const passive = { ...options, passive: true };
+      const swipe = this.swipe = notebookSheetSwipe(this.dialog, this.root, {
+        signal: this.still.signal,
+        current: () => this.showing && this.dialog.open &&
+          ![...this.doc.querySelectorAll('dialog:modal')].some(modal => modal !== this.dialog),
+        scrolls: (target, dx, dy) => this.scrolls(target, dx, dy),
+        close: () => this.close(),
+      });
       let down = null;
-      globalThis.addEventListener('wheel', event => { if (this.docked && !this.dialog.contains(event.target)) return; if (!this.scrolls(event.target, event.deltaX, event.deltaY)) event.preventDefault(); }, options);
-      globalThis.addEventListener('touchstart', event => { const at = event.touches[0]; down = event.touches.length === 1 ? { x: at.clientX, y: at.clientY } : null; }, { passive: true, signal: this.still.signal });
-      globalThis.addEventListener('touchmove', event => {
+      globalThis.addEventListener('wheel', event => {
+        if (this.docked && !this.dialog.contains(event.target)) return;
+        swipe.onWheel(event);
+        if (!event.defaultPrevented && !this.scrolls(event.target, event.deltaX, event.deltaY)) event.preventDefault();
+      }, options);
+      globalThis.addEventListener('touchstart', event => {
         const at = event.touches[0];
-        if (!down || event.touches.length !== 1 || !event.cancelable || this.docked && !this.dialog.contains(event.target)) return;
+        down = event.touches.length === 1 ? { x: at.clientX, y: at.clientY } : null;
+        swipe.onTouchStart(event);
+      }, passive);
+      globalThis.addEventListener('touchmove', event => {
+        swipe.onTouchMove(event);
+        const at = event.touches[0];
+        if (event.defaultPrevented || !down || event.touches.length !== 1 || !event.cancelable ||
+            this.docked && !this.dialog.contains(event.target)) return;
         const dx = down.x - at.clientX, dy = down.y - at.clientY;
         if ((dx || dy) && !this.scrolls(event.target, dx, dy)) event.preventDefault();
       }, options);
+      globalThis.addEventListener('touchend', swipe.onTouchEnd, options);
+      globalThis.addEventListener('touchcancel', swipe.cancelTouch, passive);
     }
     page.host.hidden = false;
     // The cards' and the writing's own scroll places, kept while the page was closed.
@@ -452,7 +475,7 @@ export class NotebookSheet {
   }
   closed() {
     if (!this.showing) return;
-    this.still?.abort();
+    this.still?.abort(); this.swipe = null;
     const wasDocked = this.docked; this.docked = false; this.paintDock();
     const page = this.current;
     if (page) { this.keep(page); page.host.hidden = true; }
