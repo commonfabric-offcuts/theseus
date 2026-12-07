@@ -545,9 +545,11 @@ outputs. The destination fields depend on the row kind.
 | Kind | Destination fields |
 | --- | --- |
 | `file` | `topic_id`, a message `source_ref` with `kind` and `id`, and the existing `attachment` descriptor for the file viewer |
-| `payload` | `topic_id`, a message `source_ref`, `payload_kind`, and a nullable `link` |
+| `payload` | `topic_id`, a message `source_ref`, the visible `cover_root_id`, `payload_kind`, and a nullable `link` |
 | `page` | `owner_scope` with `kind` and `id`, and a memory `source_ref` with `kind`, `id` and `revision` |
 | `release` | `release`, `deployed_ms`, `item_numbers`, and nullable `topic_id` and `message_id` for the release publication |
+
+A preview or day summary may omit `cover_root_id` to fit its response byte limit.
 
 ## Prompt versions
 

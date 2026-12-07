@@ -328,7 +328,7 @@ class TeamOutputs:
                 payload = stored_value(act["value"])["payload"]
                 yield "1:" + act["root_id"], {
                     "kind": "payload", "title": payload["text"], "recorded_ms": recorded,
-                    "topic_id": row["topic_id"], "source_ref": source,
+                    "topic_id": row["topic_id"], "source_ref": source, "cover_root_id": act["root_id"],
                     "payload_kind": payload.get("kind"), "link": payload.get("link"),
                 }
 
@@ -432,7 +432,15 @@ class TeamOutputs:
         return self._team_output_bound(answer)
 
     def _team_output_bound(self, answer):
-        if len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+        limit = LIMITS["summary_utf8_bytes"]
+        if len(_json(answer).encode("utf-8")) <= limit:
+            return answer
+        # The focus identity is optional in larger previews and day answers.
+        # Keep the original rows and links when they fit without it.
+        for card in answer.get("items", [answer]):
+            for output in card["outputs"]:
+                output.pop("cover_root_id", None)
+        if len(_json(answer).encode("utf-8")) > limit:
             raise Refusal("VIEW_TOO_LARGE", "The Team outputs do not fit in one bounded response")
         return answer
 
