@@ -256,6 +256,9 @@
 .agent-card-output-sheet { max-width: min(460px, 100%); }
 .agent-card-output-sheet a:focus-visible { outline: 2px solid #78b8ff; outline-offset: 2px; }
 
+@media (width > 43rem) {
+  .agent-card-output-sheet { height: fit-content; }
+}
 @media (hover: hover) {
   .agent-output-grid a.file-tile:hover { border-color: var(--muted); }
   .agent-output-releases a:hover { color: var(--ink); }
