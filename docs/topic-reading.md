@@ -161,6 +161,18 @@ leaves it read), and as unread while it is marked unread (`readNow`, `web/card-r
 light and less than a third in dark, so read and unread differ at a glance on a
 phone's screen as well as a laptop's.
 
+The dossier header shows one red **N for you** count for the unread
+messages shown in that dossier. It uses Core's unread facts and unread
+marks. The existing on-screen read report clears its confirmed messages
+from the count, while the cards keep their visit's read appearance.
+The count opens the newest message still counted. Opening the topic
+needs no additional read for it. Seeing an active decision on the cover
+reports the linked original message. After an edit, the cover keeps
+its original question and the revised Record words remain unread until
+seen. The choices stay available until the person answers. The folded dossier
+shows an ordinary answer beside the reader’s question and keeps the
+decision’s quoted message in the Record.
+
 ## Talk between agents (31)
 
 A message an agent wrote by name to agents only, with the reader not among
@@ -305,7 +317,13 @@ inside one. What the page reports as read (`topic.read_through`) is only
 what was on screen. A range runs over messages in the topic's order and
 ends at a loaded message that was not seen (`seenRanges`). So a folded
 reply, or a message between a stack and its new place, is never reported
-read.
+read. A browser sighting includes the exact revisions in that range. Core
+settles each matching delivery in the same transaction and reports the
+matched revisions. If an edit arrives first, the older sighting leaves the
+edited delivery unread. An already-open older browser can settle first
+revisions with its legacy range but must reload to report edited words.
+The CLI's explicit read-through and the rail's Mark read act can still
+settle the whole selected range.
 
 ## Images in a card (474)
 

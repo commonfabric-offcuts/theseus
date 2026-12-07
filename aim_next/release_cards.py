@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from .contract import Refusal, _bounded_page, _identifier, _json, _page_size
 from .delivery import _now_ms
 from .message_edit import mark
+from .prediction_miss import release_grades
 from .releases import _commit, _moment
 
 FORMAT = "release-card-v1"
@@ -88,7 +89,7 @@ def forecast_grade(actual_ms, forecast_ms):
     return f"{minutes} min {'late' if difference > 0 else 'early'}"
 
 
-def render(value, revision, live, build_entry_ms=None):
+def render(value, revision, live, build_entry_ms=None, promise_grades=()):
     labels = {"going_out": "Going out", "live": "Live", "measured": "Measured", "failed": "Failed", "unknown": "Unknown"}
     lines = ["Release %d: %s" % (value["release"], value["title"]), "", labels[value["state"]]]
     if live is not None:
@@ -103,6 +104,10 @@ def render(value, revision, live, build_entry_ms=None):
             lines.append(label + ": " + deadline + grade)
     if build_entry_ms is not None:
         lines.append("Build-entry forecast: " + forecast_grade(live["deployed_ms"], build_entry_ms))
+    if promise_grades:
+        grades = [f"#{item['number']} {forecast_grade(live['deployed_ms'], item['promised_ms'])}"
+                  for item in promise_grades]
+        lines.append("Saved promises: " + " · ".join(grades))
     if value.get("summary"):
         lines += ["", value["summary"]]
     lines += ["", "Evidence: " + " · ".join(value["evidence"])] if value.get("evidence") else []
@@ -152,7 +157,7 @@ class ReleaseCards:
             for number in json.loads(live["items"])
         ]
         build_entry = max(deadlines) if deadlines and None not in deadlines else None
-        return render(value, revision, live, build_entry)
+        return render(value, revision, live, build_entry, release_grades(db, workspace_id, value["release"]))
 
     def _command_release_card_create(self, db, actor, envelope):
         args, target = envelope["args"], envelope["target"]

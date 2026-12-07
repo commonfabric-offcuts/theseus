@@ -1004,7 +1004,7 @@ try {
         const b = await page('cleanup-closed-b', null, true); await b.open(1);
         await until(() => b.evaluate('!document.querySelector("#review-versions").hidden'), 'live writer review');
         await b.point('#review-versions');
-        await until(() => b.evaluate('document.querySelector("#review-content").textContent.includes("Open in another tab")'), 'live writer boundary');
+        await until(() => b.evaluate('document.querySelector("#review-content").textContent.includes("Kept in another tab")'), 'live writer boundary');
         assert.equal(await b.evaluate('[...document.querySelectorAll("#review-content button")].some(b=>b.textContent==="Recover this version")'), false, 'no adoptable live version disclosed');
         assert.deepEqual((await rows(b)).find(row => row.id === original.id), original);
         await a.close(); await b.point('#review-retry');

@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import json
 
+from . import machine_health
 from .contract import Refusal, _json
 from .cover_echo import has_cover_steps, write_cover_steps
 from .cover_values import STANDS_CHARS, has_cover_words, stored_value
 from .health import HEALTH_ACTOR, MINUTE_MS, RELEASE_GAP_MS
-from .release_chart import WAIT_WORDS, _schema_step, snapshot, update_stands
+from .release_chart import HEALTH_WARNING, RELEASE_STATUS, WAIT_WORDS, _schema_step, snapshot, update_stands
 from .releases import COMMIT, DEPLOYMENT_ORDER
 from .stacks import StackRoots
 
 
 GAP_INTERVAL_MS = 20 * MINUTE_MS
 EDIT_GRACE_MS = 15 * MINUTE_MS
-STATUS = "Release status: "
 
 
 def _key(workspace_id):
@@ -42,10 +42,10 @@ def _status_line(stands, status):
     position = index
     while position < len(lines) and not lines[position].strip():
         position += 1
-    if position < len(lines) and lines[position].startswith(STATUS):
-        lines[position] = STATUS + status
+    if position < len(lines) and lines[position].startswith(RELEASE_STATUS):
+        lines[position] = RELEASE_STATUS + status
     else:
-        lines.insert(index, STATUS + status)
+        lines.insert(index, RELEASE_STATUS + status)
     return "\n".join(lines)
 
 
@@ -58,6 +58,23 @@ def _refresh_stands(stands, status, steps):
         except ValueError as error:
             raise Refusal("DAY_COVER_BLOCKED", str(error)) from error
     return stands
+
+
+def _health_line(stands, warning):
+    lines = stands.split("\n") if stands else []
+    index = int(bool(lines and lines[0].startswith("Next: ")))
+    while index < len(lines) and (not lines[index].strip() or lines[index].startswith(RELEASE_STATUS)):
+        index += 1
+    if index < len(lines) and lines[index].startswith(HEALTH_WARNING):
+        if warning:
+            lines[index] = HEALTH_WARNING + warning
+        else:
+            lines.pop(index)
+    elif warning:
+        lines.insert(index, HEALTH_WARNING + warning)
+    else:
+        return stands
+    return "\n".join(lines)
 
 
 class DayCover:
@@ -151,21 +168,28 @@ class DayCover:
         pipeline, _, releases, _, pieces, _, _ = self._pipeline_context(db, selection["registered_by"], workspace)
         item, _ = self._next_startable(db, pipeline, releases)
         next_step = _item(item["number"], item["title"]) if item else None
+        active = {}
         for piece in pieces:
-            number = next((number for number in piece["items"] if number not in releases), None)
-            if piece["stage"] and number is not None:
-                stage = " ".join(piece["stage"]["name"].split())
+            if not piece["stage"]:
+                continue
+            stage = " ".join(piece["stage"]["name"].split())
+            waiting_on = piece.get("forecast", {}).get("waiting_on")
+            wait = WAIT_WORDS.get(waiting_on) if waiting_on is not None else None
+            for number in piece["items"]:
+                if number in releases or number in active:
+                    continue
                 words = [_item(number, piece["titles"].get(str(number))), stage]
-                wait = piece.get("forecast", {}).get("waiting_on")
-                if wait in WAIT_WORDS and wait is not None:
-                    words.append(WAIT_WORDS[wait])
-                return " · ".join(words), next_step
+                if wait:
+                    words.append(wait)
+                active[number] = " · ".join(words)
+        if active:
+            return list(active.values()), next_step
         unstarted = next(self._unshipped_section_items(db, pipeline, "now", releases), None)
         if unstarted:
-            return _item(unstarted["number"], unstarted["title"]) + " · Waiting to start", next_step
-        return None, next_step
+            return [_item(unstarted["number"], unstarted["title"]) + " · Waiting to start"], next_step
+        return [], next_step
 
-    def _write_day_cover(self, db, message, status, steps=None, *, chart=None, chart_actor=None):
+    def _write_day_cover(self, db, message, status, steps=None, *, workspace_id, chart=None, chart_actor=None, warning=None):
         root = message["id"]
         before = stored_value(self._act_value(db, root, "cover", ""))
         value = dict(before)
@@ -180,6 +204,8 @@ class DayCover:
                 value.pop("chart_asks", None)
         else:
             value["stands"] = _refresh_stands(before["stands"], status, steps)
+        if warning is not None:
+            value["stands"] = _health_line(value["stands"], warning)
         if steps is not None:
             sections = dict(before.get("sections", {}))
             stands = value["stands"] or ""
@@ -193,6 +219,8 @@ class DayCover:
             if sum(map(len, sections.values())) > STANDS_CHARS:
                 raise Refusal("DAY_COVER_BLOCKED", "The forecast does not fit in the day cover sections")
             value["sections"] = sections
+        from .audit_handoff import day_cover_line
+        value["stands"] = day_cover_line(db, workspace_id, root, value["stands"], STANDS_CHARS)
         if len(value["stands"] or "") > STANDS_CHARS:
             raise Refusal("DAY_COVER_BLOCKED", "The release status does not fit on the day cover")
         if not has_cover_words(before) and not before.get("birth", {}).get("nature"):
@@ -227,12 +255,12 @@ class DayCover:
         return workspace, release, selection, message
 
     def _day_cover_live_words(self, db, workspace, release, selection):
-        now_step, next_step = self._day_cover_forecast(db, workspace, selection)
+        now_steps, next_step = self._day_cover_forecast(db, workspace, selection)
         last_gap = selection.get("last_gap")
         # A delayed landing refresh updates the forecast and keeps a later gap observation.
         newer_status = last_gap and last_gap[0] == release["number"] and last_gap[2]
         status = None if newer_status else f"Release {release['number']} is Live."
-        return status, (now_step or "No work is active", next_step or "No startable item in Next")
+        return status, (" • ".join(now_steps) or "No work is active", next_step or "No startable item in Next")
 
     def _day_chart_revision(self, db, workspace, root):
         pipeline = self._pipeline_row(db, workspace["id"])
@@ -290,7 +318,7 @@ class DayCover:
                     if step is not None:
                         row["schema_step"] = step
                 try:
-                    words = update_stands(stands, chart, advance_anchor=False)
+                    words = update_stands(stands, chart, advance_anchor=False, preserve_authored_next=True)
                     asks = chart.get("chart_asks", [])
                 except ValueError as failed:
                     error = str(failed)
@@ -316,41 +344,81 @@ class DayCover:
             if error is not None:
                 raise Refusal("DAY_COVER_BLOCKED", error)
             chart = stands, asks
-        self._write_day_cover(db, message, status, steps,
+        self._write_day_cover(db, message, status, steps, workspace_id=workspace["id"],
                               chart=chart, chart_actor=selection["registered_by"])
         _save(db, workspace["id"], dict(selection, last_refresh=release["number"]))
         return {"status": "refreshed"}, []
 
-    def _tick_day_cover(self, db, now):
+    def _refresh_audit_waits(self, db, workspace):
+        selection = _selection(db, workspace["id"])
+        if not selection.get("message_id"):
+            return
+        message = self._bound_day_cover(db, workspace, selection)
+        if message is not None:
+            try:
+                self._write_day_cover(db, message, None, workspace_id=workspace["id"])
+            except Refusal:
+                # The pending handoff is still retained for the next cover refresh.
+                pass
+
+    def _tick_day_cover(self, db, now, refused=0):
         row = db.execute("SELECT workspace_id FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
         if row is None:
             return
         workspace_id = row["workspace_id"]
-        selection = _selection(db, workspace_id)
-        if not selection.get("message_id") or self._closed(db, workspace_id):
+        previous = _selection(db, workspace_id)
+        if not previous.get("message_id") or self._closed(db, workspace_id):
             return
+        selection = dict(previous)
+        disk = machine_health.disk_warning(machine_health.read(db), now, include_cleanup=True)
+        busy = None
+        if refused:
+            reads = "read" if refused == 1 else "reads"
+            busy = f"The database was briefly busy: {refused} {reads} turned away."
+        warning = " ".join(words for words in (disk, busy) if words is not None)
         release = self._day_cover_latest_release(db)
-        if release is None or now - release["deployed_ms"] <= RELEASE_GAP_MS:
-            return
         last_gap = selection.get("last_gap")
-        if last_gap and last_gap[0] == release["number"] and now - last_gap[1] < GAP_INTERVAL_MS:
+        elapsed = 0 if release is None else now - release["deployed_ms"]
+        if elapsed <= RELEASE_GAP_MS and not warning and not selection.get("health_warning") and not last_gap:
             return
         workspace = db.execute("SELECT * FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
         message = self._bound_day_cover(db, workspace, selection)
-        if message is None or db.execute(
-            "SELECT 1 FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' AND at_ms>? AND actor_id<>? LIMIT 1",
-            (message["id"], now - EDIT_GRACE_MS, HEALTH_ACTOR),
-        ).fetchone():
+        if message is None:
             return
-        gap = self._release_gap(db, workspace_id, now - release["deployed_ms"])
-        if gap is None:
+        gap = self._release_gap(db, workspace_id, elapsed) if elapsed > RELEASE_GAP_MS else None
+        status = None
+        gap_due = gap is not None and (
+            not last_gap or last_gap[0] != release["number"] or now - last_gap[1] >= GAP_INTERVAL_MS)
+        if gap_due:
+            recent_edit = db.execute(
+                "SELECT 1 FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' AND at_ms>? AND actor_id<>? LIMIT 1",
+                (message["id"], now - EDIT_GRACE_MS, HEALTH_ACTOR),
+            ).fetchone()
+            if not recent_edit:
+                now_steps, next_step = self._day_cover_forecast(db, workspace, selection)
+                now_step = next(iter(now_steps), None)
+                status = f"{gap}. {now_step or (next_step and 'Next up · ' + next_step) or 'Waiting for startable work'}."
+        elif gap is None and last_gap:
+            stands = stored_value(self._act_value(db, message["id"], "cover", ""))["stands"] or ""
+            if release is not None and any(line.startswith(RELEASE_STATUS + "No release in ") for line in stands.splitlines()):
+                status = f"Release {release['number']} is Live."
+            selection.pop("last_gap", None)
+        if status is None and not warning and not selection.get("health_warning"):
+            if selection != previous:
+                _save(db, workspace_id, selection)
             return
-        now_step, next_step = self._day_cover_forecast(db, workspace, selection)
-        status = f"{gap}. {now_step or (next_step and 'Next up · ' + next_step) or 'Waiting for startable work'}."
-        written = True
         try:
-            self._write_day_cover(db, message, status)
+            self._write_day_cover(db, message, status, workspace_id=workspace_id, warning=warning)
         except Refusal:
             # A blocked cover backs off on the same cadence without holding the runner's lease.
-            written = False
-        _save(db, workspace_id, dict(selection, last_gap=[release["number"], now, written]))
+            if gap is not None and status is not None:
+                _save(db, workspace_id, dict(selection, last_gap=[release["number"], now, False]))
+            return
+        if warning:
+            selection["health_warning"] = True
+        else:
+            selection.pop("health_warning", None)
+        if gap is not None and status is not None:
+            selection["last_gap"] = [release["number"], now, True]
+        if selection != previous:
+            _save(db, workspace_id, selection)

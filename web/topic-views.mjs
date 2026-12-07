@@ -86,6 +86,8 @@ export class TopicViews {
     // entry for each range of cards it saw that reaches the line, kept until
     // the reader acts, unless its report is known to have settled nothing.
     this.sight = new Set(); this.sightHeld = false;
+    this.dossierSeen = new Map();
+    this.dossierSightings = new Map();
     this.currentItem = null; this.openingItem = null;
     // The message the Reader shows that no loaded page holds (opened alone,
     // from a link to an older message): { id, seq, acts }, its acts read with
@@ -185,6 +187,8 @@ export class TopicViews {
     if (this.windowOptions) this.rememberWindowHint(id, { removal });
     if (removal.kind === 'unsent') {
       this.messages.delete(id); this.runs.delete(id); this.starRoots.delete(id);
+      this.dossierSeen.delete(id);
+      this.dossierSightings.delete(id);
       this.edits.delete(id); this.quoted.delete(id); this.revised.delete(id);
       if (this.alone?.id === id) this.alone = null;
     } else {
@@ -433,6 +437,8 @@ export class TopicViews {
         acts: Object.fromEntries(Object.entries(item.acts ?? {}).filter(([key, value]) => key.endsWith('_revision') && integer(value))),
         position: item.stack_position?.at?.acts ?? 0, reactions: reactionsOf(item).version, yours: yoursVersion(item.yours) });
       this.messages.delete(item.id);
+      this.dossierSeen.delete(item.id);
+      this.dossierSightings.delete(item.id);
       for (const map of [this.runs, this.positions, this.edits, this.quoted]) map?.delete(item.id);
       for (const set of [this.revised, this.yours]) set.delete(item.id);
     }
@@ -491,6 +497,52 @@ export class TopicViews {
     const entry = { from, through };
     this.sight.add(entry);
     report.then(receipt => this.seen(entry, receipt));
+  }
+  // A read-through receipt can cover several coalesced ranges. Only the
+  // versions present at the actual sighting can leave the header count.
+  dossierReading(from, through, visible, unloaded = null) {
+    const revisions = new Map(), reopened = [];
+    for (const id of visible) {
+      const item = this.messages.get(id);
+      if (item?.unread !== true || item.author_id === this.reader || item.seq < from || item.seq > through) continue;
+      const revision = revisionOf(item);
+      if (revision > (this.dossierSightings.get(id) ?? 1)) reopened.push(item.seq);
+      this.dossierSightings.set(id, revision);
+      revisions.set(id, revision);
+    }
+    if (unloaded) revisions.set(unloaded.id, unloaded.revision);
+    return { from, through, revisions, reopened, unloaded };
+  }
+  confirmDossierReading({ from, through, revisions, unloaded }, receipt) {
+    const result = receipt?.result;
+    if (receipt?.recorded !== true || receipt.status !== 'committed' || result?.topic_id !== this.topicId ||
+        !integer(result.from_seq) || !integer(result.seq) || result.from_seq > from || result.seq < through) return [];
+    const changed = [];
+    for (const [id, revision] of revisions) {
+      if (result.seen_revisions && result.seen_revisions[id] !== revision) continue;
+      // A Record page in flight may admit the visible message after this receipt.
+      if (id === unloaded?.id && !this.messages.has(id)) this.dossierSeen.set(id, revision);
+      else if (this.settleDossierMessage(id, revision)) changed.push(id);
+    }
+    return changed;
+  }
+  settleDossierMessage(id, revision) {
+    const item = this.messages.get(id);
+    if (item?.unread !== true || revisionOf(item) !== revision || this.dossierSeen.get(id) === revision) return false;
+    this.dossierSeen.set(id, revision);
+    return true;
+  }
+  // Core settles a person's ordinary delivery when they reply to it.
+  // A reply already present when an agent edited the message cannot read the edit.
+  learnDossierReply(reply) {
+    const parent = this.messages.get(reply.reply_to);
+    if (reply.author_id !== this.reader || !parent || !integer(reply.sent_ms) ||
+        (revisionOf(parent) > 1 && !(reply.sent_ms > parent.edited_ms))) return;
+    this.settleDossierMessage(parent.id, revisionOf(parent));
+  }
+  dossierRead(item) { return this.dossierSeen.get(item.id) === revisionOf(item); }
+  unreadForDossier(item, marked) {
+    return item.author_id !== this.reader && (marked || item.unread === true && !this.dossierRead(item));
   }
   // Core's receipt for a sighted range (ReadThrough.seen). The range stops
   // holding only when its report is known to have settled nothing: Core
@@ -749,7 +801,10 @@ export class TopicViews {
       if (answer.membership_revision < at) throw behind();
       at = Math.max(at, answer.membership_revision);
       const kept = new Set(answer.message_ids);
-      for (const id of batch) if (!kept.has(id)) { this.messages.delete(id); this.runs.delete(id); this.positions?.delete(id); }
+      for (const id of batch) if (!kept.has(id)) {
+        this.messages.delete(id); this.runs.delete(id); this.positions?.delete(id);
+        this.dossierSeen.delete(id); this.dossierSightings.delete(id);
+      }
     }
     this.membershipRevision = at; this.movedPointers = pointers;
     // A moved dossier can predate the newest loaded message. Load its root by a bounded page,

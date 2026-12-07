@@ -142,7 +142,7 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
   return problems;
 }
 
-const freeGB = bytes => (Math.floor(bytes / 100_000_000) / 10).toFixed(1);
+export const freeGB = bytes => (Math.floor(bytes / 100_000_000) / 10).toFixed(1);
 const floorGB = bytes => Math.ceil(bytes / 100_000_000) / 10;
 
 function diskBelowFloor(machine) {
@@ -277,7 +277,8 @@ export function healthLines(answer, { now, feed } = {}) {
     : ['Waiting for a runner sample.'];
   const stale = machine.sample_stale ? ' · stale' : '';
   lines.push({ group: 'This Mac and releases', key: 'disk', label: 'Disk',
-    summary: `${free} · ${floor}${drop}${stale}`, details: sampled, bad: diskBelowFloor(machine) });
+    summary: `${free} · ${floor}${drop}${stale}`, details: sampled, bad: diskBelowFloor(machine),
+    diskHistory: machine.disk_history, diskFloor: machine.disk_floor_bytes });
   const source = { ac: machine.charging ? 'Charging' : 'Plugged in', battery: 'On battery' }[machine.power_source] ?? 'Source unavailable';
   const battery = Number.isFinite(machine.battery_percent) ? ` · ${machine.battery_percent}%` : '';
   lines.push({ group: 'This Mac and releases', key: 'power', label: 'Power',
@@ -417,6 +418,7 @@ export class HealthPage {
       const summary = this.el('summary');
       if (line.label) summary.append(this.el('span', `${line.label}: `, 'health-label'));
       summary.append(this.el('span', line.summary));
+      if (line.diskHistory?.length > 1) summary.append(this.diskTrend(line.diskHistory, line.diskFloor));
       if (line.roles?.length) summary.append(' ', roleChips(this.doc, line.roles));
       details.append(summary);
       if (this.control && line.execution?.can_control) {
@@ -448,5 +450,52 @@ export class HealthPage {
     }
     parts.push(lines);
     this.host.replaceChildren(...parts);
+  }
+
+  diskTrend(history, floor) {
+    const canvas = this.el('canvas', undefined, 'health-disk-trend');
+    canvas.width = 216;
+    canvas.height = 48;
+    const [start, first] = history[0], [end, last] = history[history.length - 1];
+    const values = history.map(([, bytes]) => bytes);
+    const hasFloor = Number.isFinite(floor);
+    if (hasFloor) values.push(floor);
+    const low = Math.min(...values), span = Math.max(1, Math.max(...values) - low);
+    const label = `Free disk space over ${plural(Math.max(1, Math.round((end - start) / 60_000)), 'minute', 'minutes')}: ${freeGB(first)} to ${freeGB(last)} GB${hasFloor ? `, ${floorGB(floor)} GB floor` : ''}`;
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', label);
+    canvas.title = label;
+    const context = canvas.getContext('2d');
+    if (context) {
+      const style = this.doc.defaultView.getComputedStyle(this.doc.documentElement);
+      const yAt = bytes => span === 1 ? canvas.height / 2 : canvas.height - 2 - (canvas.height - 4) * (bytes - low) / span;
+      if (hasFloor) {
+        context.save();
+        context.strokeStyle = style.getPropertyValue('--muted').trim() || '#647686';
+        context.globalAlpha = 0.65;
+        context.lineWidth = 1.5;
+        context.setLineDash([5, 5]);
+        context.beginPath();
+        context.moveTo(2, yAt(floor));
+        context.lineTo(canvas.width - 2, yAt(floor));
+        context.stroke();
+        context.restore();
+      }
+      context.strokeStyle = style.getPropertyValue('--chart-1').trim() || '#2f6db0';
+      context.fillStyle = context.strokeStyle;
+      context.lineWidth = 3;
+      context.beginPath();
+      let previous = -Infinity;
+      for (const [at, bytes] of history) {
+        const x = 2 + (canvas.width - 4) * (at - start) / (end - start);
+        const y = yAt(bytes);
+        if (at - previous > 180_000) context.moveTo(x, y);
+        else context.lineTo(x, y);
+        context.fillRect(x - 1, y - 1, 2, 2);
+        previous = at;
+      }
+      context.stroke();
+    }
+    return canvas;
   }
 }

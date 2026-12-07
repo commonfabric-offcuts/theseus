@@ -8,7 +8,7 @@ import { once } from 'node:events';
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
   ['legacy', 'schema', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short',
-    'forecast-waits', 'forecast-person', 'forecast-terminal', 'calendar-day', 'day-waiting'].includes(chartMode));
+    'forecast-waits', 'forecast-person', 'forecast-terminal', 'calendar-day', 'day-waiting', 'day-promises'].includes(chartMode));
 const terminal = chartMode === 'forecast-terminal' || process.env.AIM_RELEASE_CHART_TYPE === 'terminal';
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
@@ -110,6 +110,9 @@ try {
       if (terminal && chartMode === 'day-waiting') {
         await page.addInitScript(() => localStorage.setItem('theseus-type', 'terminal'));
       }
+      if (chartMode === 'calendar-day') {
+        await page.addInitScript(() => { Date.now = () => Date.UTC(2026, 11, 6, 8); });
+      }
       await page.addInitScript(({ root, releaseCount }) => {
         const observer = new MutationObserver(() => {
           const card = document.querySelector(`#messages .message-card[data-id="${root}"]`);
@@ -133,6 +136,29 @@ try {
         await page.getByRole('group', { name: 'Type', exact: true }).getByRole('button', { name: 'Terminal' }).click();
         if (phone) await page.locator('#rail-backdrop').tap({ position: { x: width - 10, y: 490 } });
         assert.equal(await page.locator('html').getAttribute('data-type'), 'terminal');
+      }
+      if (chartMode === 'day-promises') {
+        const day = cover.locator('.release-day-card');
+        assert.equal(await day.locator('.release-day-heading').textContent(), 'Next · 3 of 9 items');
+        const waiting = day.getByRole('list', { name: 'Waiting on other work' });
+        assert.deepEqual(await waiting.locator('.release-day-number').allTextContents(), ['#4–9']);
+        assert.deepEqual(await waiting.locator('.release-day-wait').allTextContents(), ['waits: 2, 3']);
+        assert.equal(await waiting.locator('.release-day-status').count(), 0);
+        assert.equal(await day.getByRole('list', { name: 'Up next' }).locator('li').count(), 3);
+        const grade = gap.locator('[data-release="2"]');
+        assert.match(await grade.getAttribute('aria-label'), /#10 promise: 4 min late/);
+        assert.ok(await day.evaluate(card => card.scrollWidth <= card.clientWidth + 1));
+        await day.screenshot({ path: join(output, `${width}-${colorScheme}-day-promises.png`) });
+        await page.goto(facts.origin + '/?measurements=w');
+        const measurements = page.locator('#measurements-page .tg-measure').filter({
+          has: page.getByRole('heading', { name: 'Forecast accuracy' }),
+        });
+        await measurements.getByText('4 min late', { exact: true }).waitFor();
+        assert.match(await measurements.locator('tbody').innerText(), /Release 2 · #10/);
+        await measurements.screenshot({ path: join(output, `${width}-${colorScheme}-prediction-miss.png`) });
+        assert.deepEqual(pageErrors, []);
+        report.cases.push({ width, colorScheme, firstCardMs, predictionMiss: 4 });
+        continue;
       }
       if (chartMode === 'day-waiting') {
         if (terminal) {
@@ -176,7 +202,7 @@ try {
         const date = await cover.locator('.release-chart-range').textContent();
         assert.equal(date, 'Saturday, December 5 · 5 releases');
         const audit = await lead.locator('.release-chart-audit-caption').textContent();
-        assert.equal(audit, 'First pass: 4 of 5 releases today');
+        assert.equal(audit, 'First pass: 4 of 5 releases that day');
         for (const card of [gap, lead]) {
           assert.deepEqual(await card.locator('[data-release]').evaluateAll(points =>
             points.map(point => Number(point.dataset.release))), [11, 12, 13, 14, 15]);

@@ -11,40 +11,87 @@
 // UNKNOWN when the report failed or answered nothing, since a lost answer is
 // no proof that Core did not record the report.
 const covers = (range, from, through) => range[0] <= from && through <= range[1];
+function withoutSequence(ranges, seq) {
+  return ranges.flatMap(range => !covers(range, seq, seq) ? [range]
+    : [[range[0], seq - 1], [seq + 1, range[1]]].filter(([from, through]) => from <= through));
+}
 export const UNKNOWN = Object.freeze({ recorded: false, status: 'unknown' });
 // Merges a range into sorted ranges; a wanted range's third element holds
 // the callers waiting on its receipt, which a merge joins.
-function merge(ranges, [from, through, waiting = []]) {
+function merge(ranges, [from, through, waiting = [], versions = null]) {
   const result = [];
   for (const range of ranges) {
     if (range[1] + 1 < from || through + 1 < range[0]) result.push(range);
-    else { from = Math.min(from, range[0]); through = Math.max(through, range[1]); waiting = [...waiting, ...range[2] ?? []]; }
+    else {
+      from = Math.min(from, range[0]); through = Math.max(through, range[1]);
+      waiting = [...waiting, ...range[2] ?? []];
+      if (range[3]) {
+        versions ??= new Map();
+        for (const [seq, entry] of range[3]) {
+          if (!versions.has(seq) || versions.get(seq).revision < entry.revision) versions.set(seq, entry);
+        }
+      }
+    }
   }
-  result.push([from, through, waiting]);
+  result.push([from, through, waiting, versions]);
   return result.sort((a, b) => a[0] - b[0]);
 }
+const coverage = range => range[3] ? [...range[3].keys()].map(seq => [seq, seq]) : [range.slice(0, 2)];
+export const sightingArgs = (from, seq, versions) => ({
+  from_seq: from, seq,
+  seen_revisions: Object.fromEntries([...versions.values()].map(({ id, revision }) => [id, revision])),
+});
 export class ReadThrough {
   constructor({ send }) {
     this.send = send;
     this.topics = new Map();
   }
-  seen(topicId, from, through) {
+  seenMessage(topicId, { id, seq, revision }) {
+    return this.seen(topicId, seq, seq, [], new Map([[seq, { id, revision }]]));
+  }
+  seen(topicId, from, through, reopened = [], versions = null) {
     if (typeof topicId !== 'string' || !Number.isSafeInteger(from) || !Number.isSafeInteger(through) || from < 1 || from > through) return Promise.resolve(null);
     let state = this.topics.get(topicId);
-    if (!state) { state = { confirmed: [], wanted: [], flight: null }; this.topics.set(topicId, state); }
-    const known = [...state.confirmed, ...state.wanted, state.flight].reduce((all, range) => range ? merge(all, range.slice(0, 2)) : all, []);
-    if (known.some(range => covers(range, from, through))) return Promise.resolve(null);
-    const receipt = new Promise(resolve => { state.wanted = merge(state.wanted, [from, through, [resolve]]); });
+    if (!state) { state = { confirmed: [], wanted: [], flight: null, edits: new Map() }; this.topics.set(topicId, state); }
+    // An edited delivery can become unread at the same sequence. Its old
+    // in-flight report must not certify the revised words or mask their retry.
+    const changed = new Set(reopened);
+    for (const [seq, { revision }] of versions ?? []) {
+      if (revision > (state.edits.get(seq) ?? 1)) {
+        changed.add(seq);
+        state.edits.set(seq, revision);
+      }
+    }
+    for (const seq of changed) {
+      state.confirmed = withoutSequence(state.confirmed, seq);
+      if (state.flight && covers(state.flight, seq, seq)) state.flightReopened.add(seq);
+    }
+    const flight = [...(state.flightReopened ?? [])].reduce(withoutSequence, state.flight ? coverage(state.flight) : []);
+    const known = [...state.confirmed, ...state.wanted.flatMap(coverage), ...flight]
+      .reduce((all, range) => merge(all, range.slice(0, 2)), []);
+    const already = versions ? [...versions.keys()].every(seq => known.some(range => covers(range, seq, seq)))
+      : known.some(range => covers(range, from, through));
+    if (!changed.size && already) return Promise.resolve(null);
+    const receipt = new Promise(resolve => {
+      state.wanted = merge(state.wanted, [from, through, [resolve], versions && new Map(versions)]);
+    });
     this.flush(topicId, state);
     return receipt;
   }
   flush(topicId, state) {
     if (state.flight || !state.wanted.length) return;
     const range = state.flight = state.wanted.shift();
-    Promise.resolve().then(() => this.send(topicId, range[0], range[1]))
+    const reopened = state.flightReopened = new Set();
+    Promise.resolve().then(() => this.send(topicId, range[0], range[1], range[3]))
       .then(receipt => receipt ?? UNKNOWN, () => UNKNOWN)
       .then(receipt => {
-        if (receipt?.recorded === true) state.confirmed = merge(state.confirmed, range.slice(0, 2));
+        if (receipt?.recorded === true && receipt.status !== 'rejected') {
+          const confirmed = range[3] ? [...range[3]].filter(([, { id, revision }]) =>
+            receipt.result?.seen_revisions?.[id] === revision).map(([seq]) => [seq, seq]) : coverage(range);
+          const settled = [...reopened].reduce(withoutSequence, confirmed);
+          state.confirmed = settled.reduce(merge, state.confirmed);
+        }
+        state.flightReopened = null;
         state.flight = null; this.flush(topicId, state);
         for (const resolve of range[2]) resolve(receipt);
       });

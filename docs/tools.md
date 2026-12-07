@@ -852,10 +852,12 @@ When the file contains `recipients`, the revision depends on each person's own e
 and script file. Editing another person's entry leaves Tony's queue and captured sends in place.
 The existing configuration without `recipients` keeps its startup behavior. Adding the map for the
 first time changes the revision of the legacy sender. A worker checks the current configuration,
-batch recipient and readable Ask again before starting a captured send.
+batch recipient and readable source again before starting a captured send.
 Every configured addressee gets their own notice when an Ask is committed. A
 batch sends to one person. Restart the runner to pick up new or changed sender
 settings.
+
+An unread non-Ask from a person to another configured person queues a Signal mention, including a reply published by a choice. With `ask_text` on, the notice includes its first line.
 
 ## Trials: `tools/checks.py trial`
 

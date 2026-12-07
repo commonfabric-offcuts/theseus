@@ -13,6 +13,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
+from aim_next import host_work
 from tools import release_check
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -218,7 +219,7 @@ else:
                    TMPDIR=str(inherited), TMP=str(inherited), TEMP=str(inherited))
         env.pop("THESEUS_INSTANCE", None)
         with mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(release_check.host_work, "TEST_TEMP", owned), \
+                mock.patch.object(host_work, "TEST_TEMP", owned), \
                 mock.patch.object(release_check, "REPO", self.root), \
                 mock.patch.object(release_check, "chrome_path", return_value="/x" + release_check.CHROME_SUFFIX), \
                 mock.patch.object(release_check, "playwright_path", return_value="/stub/playwright-core"), \

@@ -42,9 +42,7 @@ class Seat(unittest.TestCase):
         (package / '__init__.py').touch()
         host_work = (ROOT / 'aim_next' / 'host_work.py').read_text()
         test_temp = self.root / 'owned-test-temp'
-        (package / 'host_work.py').write_text(host_work.replace(
-            'TEST_TEMP = Path("/tmp") / f"theseus-tests-{os.getuid()}"',
-            f'TEST_TEMP = Path({str(test_temp)!r})'))
+        (package / 'host_work.py').write_text(host_work + f'\nTEST_TEMP = Path({str(test_temp)!r})\n')
         self.settings = {key: str(self.root / key) for key in config.KEYS}
         self.settings.update({'guard': 'guard.json', 'seat': 'tester', 'workspace': 'w', 'dossier_tells': 'tony',
                               'cards_note': 'n-1', 'releases_topic': 't-1', 'remote': 'r', 'repo': 'o/r', 'release_branch': 'b'})
@@ -315,6 +313,7 @@ class Landing(Seat):
         (self.kit / 'post_dossier.sh').write_text("printf 'posted fixture\\n'\n")
         (self.kit / 'cards_add.py').write_text("print('on the page: fixture')\n")
         (self.kit / 'verify_published_release.py').write_text("print('verified published release fixture')\n")
+        (self.kit / 'cleanup_released_work.py').write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
         posts = Path(self.settings['posts'])
         dossier = posts / 'dossier-1300.txt'
         for draft in (dossier, posts / 'card-1300.md', posts / 'card-1301.md'):
@@ -325,6 +324,8 @@ class Landing(Seat):
         for group in (False, True):
             with self.subTest(group=group):
                 folder = self.folder('1300-1301' if group else '1300')
+                specification = folder / 'SPEC.json'
+                specification.write_text(json.dumps(dict(json.loads(specification.read_text()), release=9)))
                 (folder / 'MERGE-BODY.txt').write_text('Fixture merge body\n')
                 argv = ['/bin/bash', str(self.kit / 'land_ordinary.sh'), '1300', str(worktree)]
                 if group:
@@ -338,6 +339,7 @@ class Landing(Seat):
                 self.assertEqual(land_args, [str(folder)] + (['--attempt', str(attempt)] if group else []))
                 expected = ['1300', str(dossier), str(attempt)]
                 self.assertEqual(evidence_args, expected)
+                self.assertEqual(json.loads((publication / 'cleanup.out').read_text()), ['1300', '9', str(attempt)])
                 if group:
                     publication.rename(folder / 'initial-publication')
                     out = subprocess.run(
@@ -674,12 +676,16 @@ class Carry(Seat):
         self.assertFalse((self.landing / 'compared').exists())
 
         self.env.update(FIXTURE_APPROVED='yes', GIT_AUTHOR_DATE='2026-11-01T13:00:00Z', GIT_COMMITTER_DATE='2026-11-01T13:00:00Z')
+        prepared = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'piece-carry', '--prepare-only')
+        self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
+        self.assertIn('Reusing carry ' + saved['source'], prepared.stdout)
+        self.assertFalse((self.landing / 'compared').exists())
         second = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'piece-carry')
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertIn('Reusing carry ' + saved['source'], second.stdout)
         self.assertEqual(json.loads(path.read_text())['source'], saved['source'])
         self.assertEqual(git(self.root / 'remote.git', 'rev-parse', 'refs/heads/piece-carry'), saved['source'])
-        self.assertEqual((self.landing / 'preflight-reads').read_text().splitlines(), ['no', 'yes'])
+        self.assertEqual((self.landing / 'preflight-reads').read_text().splitlines(), ['no', 'yes', 'yes'])
         self.assertTrue((self.landing / 'compared').exists())
 
 

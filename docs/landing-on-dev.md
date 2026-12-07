@@ -56,8 +56,10 @@
 
 ### Ordinary groups
 
-When two independent ordinary items are both approved, use the existing
-landing-path check and Node comparison for each source. Create their group
+When two independent ordinary items are both approved, prepare each carry
+with `carry_ordinary.sh ITEM APPROVED_HEAD LIVE BRANCH [PR] --prepare-only`.
+This records the landing path and leaves the Node comparison for the group.
+Create their group
 folder with `tools/landing/new_folder.sh FIRST-SECOND`. In its specification,
 keep the two numbers and source piece IDs in the same order. Set `piece`
 to the first source piece and fill in the landing topic, release number, PR,
@@ -65,9 +67,25 @@ title, file count, live base, candidate and tree. The candidate is the clean
 merge of the two exact carries in that order. Prepare one release dossier
 for the group, one card per item, and a merge body with both Pipeline numbers.
 
-Run `tools/landing/release_group.py compare FOLDER RECEIPTS --fallback-at-ms TIME`
-through lane admission. It records a whole Node comparison only if both
-approved sources are still current. The owner or coordinator selects the
+Run the group command directly.
+
+```sh
+/usr/bin/python3 -I tools/landing/release_group.py compare FOLDER RECEIPTS --fallback-at-ms TIME --with-sources
+```
+
+It admits the two source comparisons to separate lane slots, then
+admits the combined comparison after both sources pass. The individual
+checks still record their ordinary results and offers. The landing folder
+keeps a timing receipt with the start and finish of each comparison and the
+digest of the combined check. A failed source names the item
+and stops the group before the combined comparison. A failure that appears
+only in the combined tree keeps the two passing source receipts and the
+combined failure for those two items.
+
+When the individual comparisons were already recorded, `compare` without
+`--with-sources` checks only the group and runs through lane admission.
+In either case the approved sources must still be current to record a group.
+The owner or coordinator selects the
 group on Next release. Run `tools/landing/release_group.py offer FOLDER` to
 publish the bound detached command. The ordinary worker repeats the checks
 for the chosen group. It waits for any known runner boundary before asking
@@ -123,10 +141,20 @@ historical evidence.
 
 Set `cleanup_root` to the build-master seat’s work directory. In each
 `SPEC.json`, declare the seat’s own source and control checkout paths with
-their registered heads in `cleanup.worktrees`. Entries have `path` and
-`head` fields. List any separate evidence directories in `cleanup.evidence`.
-Paths are relative to that seat’s work directory. The landing kit already
-removes its carry checkout after publication.
+their checkout evidence in `cleanup.worktrees`. While setting up the landing,
+run `/usr/bin/python3 -I tools/landing/cleanup_released_work.py --describe-copy PATH`
+for each copy and put the resulting JSON object in the list. Use a path
+relative to the seat’s work directory. The entry binds the path, head, Git
+ref and directory identity; a detached checkout has a null ref. Keep this
+initial record when retrying a landing. Entries from older specifications
+with only a path and head stay in the retained-work list when the copy is
+still present. List separate evidence directories in `cleanup.evidence`.
+The ordinary landing attempt records the carry checkout’s path, head, ref
+and directory identity before running its checks. Publication removes that
+copy after verification, including on a publication retry, while the
+recorded checkout still matches. Both removal paths retain a checkout when
+another unshipped landing has a legacy declaration at its path or a carry
+receipt that identifies the same checkout.
 
 The final publication step verifies the item’s release record through the
 bound CLI. It removes the declared clean checkouts, records their removal and
@@ -135,6 +163,16 @@ evidence. Older evidence and disposable landing attempts are removed only
 after that release’s own dossier and card publication is recorded. The
 currently publishing release’s receipts and attempt stay available through
 that run. Publication records, backups and landing specifications are retained.
+
+After a source freeze is accepted, the CLI records the hosted checkout and
+Git ref for that piece. Pass `--work-copy PATH` to register
+a separate control checkout and `--keep-evidence PATH` to mark a separate
+evidence directory for archiving. These paths must be in the same seat's work
+folder. The kit reads these records after a verified release and confirms the
+piece, bound lane, freeze, and deployment before removing a clean registered
+worktree. It lists retained paths by seat. Marked evidence from older
+deployments follows the archive and retention window above. Evidence
+directories containing a Git checkout stay with the seat.
 
 Set `archive_root` to this instance's directory on the optional archive drive. Under
 `/Volumes` the kit checks the mount before creating the destination.
@@ -153,8 +191,10 @@ and cleanup continues with the other folders. Retire the old verify and
 evidence-move scripts after checking the landing kit’s receipts in use.
 
 Local lane runs, whole Node comparisons and direct release Checks use an owned
-temporary directory. Landing comparisons use the instance selected in the
-landing config even when the caller leaves `THESEUS_INSTANCE` unset.
+temporary directory under the account’s home, where wake replay can launch its
+stand-in through the normal executable checks. Landing comparisons use the
+instance selected in the landing config even when the caller leaves
+`THESEUS_INSTANCE` unset.
 The landing kit sweeps only this instance’s marked directory after publication,
 leaving recent or open paths in place. The receipt names removed paths and
 records available bytes before and after the sweep. Other applications’ temp
@@ -179,9 +219,11 @@ Keep the most recent ten verified releases in this archive. Leave it outside
 cleanup declarations and the disposable attempt folders.
 
 The seat’s `.released-work.jsonl` records free bytes and registered worktree
-counts after each cleanup. Use the most recent sample for each of ten
-consecutive releases to check disk use. Inspect the retained paths when a
-declared checkout has changed.
+counts after each cleanup. The kit measures available bytes on the landing
+volume with `df` before and after cleanup. Measurements shows the signed
+difference as `disk-freed` for that release. Resuming publication reuses the
+recorded pair of readings. Inspect the retained paths when a checkout has
+changed or its piece could not be verified.
 
 ## Start a detached landing
 

@@ -3,20 +3,25 @@ from __future__ import annotations
 """Check an exact two-source ordinary carry before Core can propose it."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import mkdtemp
+import time
 
 KIT = Path(__file__).resolve().parent
-sys.path.insert(0, str(KIT))
+sys.path[:0] = [str(KIT), str(KIT.parent)]
 import config  # noqa: E402
 import decisions  # noqa: E402
 import github_commands  # noqa: E402
 import migrate_record  # noqa: E402
 from compare_ordinary import _head, _result  # noqa: E402
-from landing_path_reading import Recorder, Refused, _json_bytes, _keep  # noqa: E402
+from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes, _keep  # noqa: E402
+from lane_lock import inside_admission, landing_lock  # noqa: E402
 
 
 def git(repository, *arguments):
@@ -85,7 +90,10 @@ def checked_group(folder, spec, options, *, require_message):
 
 
 def premerge_packet(folder, spec):
-    saved = json.loads((folder / "GROUP-PREMERGE.json").read_text())
+    return verify_premerge_packet(json.loads((folder / "GROUP-PREMERGE.json").read_text()), spec)
+
+
+def verify_premerge_packet(saved, spec):
     offer, comparison = saved["offer"], saved["comparison"]
     if (hashlib.sha256(_json_bytes(comparison)).hexdigest() != offer["comparison_sha256"]
             or (comparison["status"], comparison["base_commit"], comparison["candidate_commit"], comparison["tree"])
@@ -215,11 +223,23 @@ def resumed_group(folder, spec, recorder, merge):
 
 
 def run_suite(folder, receipts, carry, live):
+    started_ms = time.time_ns() // 1_000_000
     output = subprocess.run(("/bin/bash", str(KIT / "node_suite_check.sh"), str(carry), str(live),
                              str(receipts), str(folder / "SPEC.json")), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    finished_ms = time.time_ns() // 1_000_000
     words = output.stdout.decode("utf-8", errors="replace")
     print(words, end="", flush=True)
-    return _result(output.returncode, words), hashlib.sha256(output.stdout).hexdigest()
+    receipts.mkdir(parents=True, exist_ok=True)
+    _atomic_write(receipts / "comparison.out", output.stdout)
+    return dict(_result(output.returncode, words), started_ms=started_ms, finished_ms=finished_ms), hashlib.sha256(
+        output.stdout).hexdigest()
+
+
+def require_combined_pass(result, items, receipt):
+    if result["status"] != "passed":
+        first, second = items
+        raise Refused(f"The combined Node comparison failed for items {first} and {second} after both passed separately. "
+                      f"See {receipt}.")
 
 
 def compare_selected(settings, folder, receipts, spec):
@@ -238,18 +258,92 @@ def compare_selected(settings, folder, receipts, spec):
     live, carry = Path(settings["live"]), Path(spec["wt"])
     if (_head(live), _head(carry)) != (spec["base"], spec["source"]):
         raise Refused("The selected carry or live predecessor changed")
-    result, _ = run_suite(folder, receipts, carry, live)
-    if result["status"] != "passed" or (_head(live), _head(carry)) != (spec["base"], spec["source"]):
+    result, digest = run_suite(folder, receipts, carry, live)
+    _atomic_write(receipts / "comparison.json", _json_bytes(
+        dict(result, items=spec["items"], base_commit=spec["base"], candidate_commit=spec["source"],
+             node_output_sha256=digest)))
+    if (_head(live), _head(carry)) != (spec["base"], spec["source"]):
         raise Refused("The combined Node comparison must pass on the same candidate and live predecessor")
+    require_combined_pass(result, spec["items"], receipts / "comparison.json")
     if authority() != before:
         raise Refused("The selected group changed during the landing comparison")
     return 0
 
 
-def compare(folder, receipts, fallback_at_ms):
+def lane_command(label, tool, *args):
+    return [sys.executable, "-I", str(KIT.parent / "lane_lock.py"), "run", "--label", label, "--",
+            sys.executable, "-I", str(KIT / tool), *map(str, args)]
+
+
+def compare_with_sources(settings, folder, receipts, spec, fallback_at_ms):
+    """Admit each prepared source separately, then admit the combined check."""
+    if inside_admission():
+        raise Refused("Run group compare --with-sources directly so each check can take its own lane slot")
+    if folder != group_folder(settings["work"], spec):
+        raise Refused("Use the landing folder named by both ordered items")
+    base, candidate = spec["base"], spec["source"]
+    live, carry = Path(settings["live"]), Path(spec["wt"])
+    if (_head(live), _head(carry)) != (base, candidate):
+        raise Refused("The candidate and live checkouts must match the group specification")
+
+    sources = []
+    for item, piece in zip(spec["items"], spec["source_piece_ids"]):
+        single = Path(settings["work"]).resolve() / f"{item}-land"
+        source = json.loads((single / "SPEC.json").read_text())
+        if ((source["items"], source["piece"], source["kind"], source["base"]) != ([item], piece, "ordinary", base)
+                or _head(Path(source["wt"])) != source["source"]):
+            raise Refused(f"Prepare the exact ordinary carry for item {item} against this predecessor")
+        sources.append({"item": item, "piece_id": piece, "folder": single, "base": base, "carry": source["source"]})
+    if verify_carry(carry, candidate, base, sources) != spec["tree"]:
+        raise Refused("The group specification names a different tree")
+
+    receipts.mkdir(parents=True, exist_ok=True)
+    attempt = Path(mkdtemp(prefix="group-", dir=receipts))
+    print(f"Grouped comparison receipts at {attempt}", flush=True)
+    env = dict(os.environ, THESEUS_LANE_SEAT=settings["seat"])
+
+    def compare_source(source):
+        item = source["item"]
+        out = attempt / f"item-{item}"
+        out.mkdir()
+        command = lane_command(f"Group source {item} Node comparison", "compare_ordinary.py", source["folder"], out,
+                               "--early")
+        _keep(out / "comparison-command.json", _json_bytes(command))
+        report = {"item": item, "piece_id": source["piece_id"], "carry_commit": source["carry"], "status": "failed"}
+        try:
+            with (out / "comparison.out").open("wb") as log:
+                report["exit"] = subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT).returncode
+            receipt = json.loads((out / "comparison.json").read_bytes())
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            return dict(report, reason=str(error))
+        started_ms, finished_ms = receipt.get("started_ms"), receipt.get("finished_ms")
+        binding = (receipt.get("status"), receipt.get("piece_id"), receipt.get("base_commit"), receipt.get("carry_commit"))
+        passed = (report["exit"] == 0 and binding == ("passed", source["piece_id"], base, source["carry"])
+                  and type(started_ms) is int and type(finished_ms) is int and 0 < started_ms <= finished_ms)
+        return dict(report, status="passed" if passed else "failed", started_ms=started_ms, finished_ms=finished_ms,
+                    reason=receipt.get("reason"))
+
+    with ThreadPoolExecutor(max_workers=len(sources)) as pool:
+        comparisons = list(pool.map(compare_source, sources))
+    combined = attempt / "combined"
+    combined.mkdir()
+    _keep(combined / "source-comparisons.json", _json_bytes(
+        {"base_commit": base, "candidate_commit": candidate, "comparisons": comparisons}))
+    failed = ", ".join(f"item {row['item']}" for row in comparisons if row["status"] != "passed")
+    if failed:
+        raise Refused(f"Grouped landing stopped at the individual Node comparison for {failed}. See {attempt}.")
+    command = lane_command(f"Group {' and '.join(map(str, spec['items']))} Node comparison", "release_group.py", "compare",
+                           folder, combined, "--fallback-at-ms", fallback_at_ms)
+    _keep(combined / "comparison-command.json", _json_bytes(command))
+    return subprocess.run(command, env=env).returncode
+
+
+def compare(folder, receipts, fallback_at_ms, *, with_sources=False):
     settings = config.load()
-    recorder = Recorder(settings)
     spec = json.loads((folder / "SPEC.json").read_text())
+    if with_sources:
+        return compare_with_sources(settings, folder, receipts, spec, fallback_at_ms)
+    recorder = Recorder(settings)
     piece_ids = spec["source_piece_ids"]
     items = spec["items"]
     if folder != group_folder(settings["work"], spec):
@@ -265,13 +359,31 @@ def compare(folder, receipts, fallback_at_ms):
     tree = verify_carry(carry, candidate, base, sources)
     if spec["tree"] != tree:
         raise Refused("The group specification names a different tree")
+    source_evidence = receipts / "source-comparisons.json"
+    timings = None
+    if source_evidence.exists():
+        evidence = json.loads(source_evidence.read_bytes())
+        timings = evidence["comparisons"]
+        if ((evidence["base_commit"], evidence["candidate_commit"]) != (base, candidate)
+                or [(row["item"], row["piece_id"], row["carry_commit"], row["status"]) for row in timings]
+                   != [(source["number"], source["piece_id"], source["carry"], "passed") for source in sources]):
+            raise Refused("The individual Node comparison receipts belong to a different group")
     comparison, node_digest = run_suite(folder, receipts, carry, live)
-    if comparison["status"] != "passed" or (_head(live), _head(carry)) != (base, candidate):
+    if (_head(live), _head(carry)) != (base, candidate):
         raise Refused("The combined Node comparison must pass on the same candidate and live predecessor")
+    # Replaying the same checked group must leave its existing selection
+    # intact. Wall-clock measurements belong to the attempt, not its identity.
     receipt = {"base_commit": base, "candidate_commit": candidate, "tree": tree, "sources": sources,
-               "node_output_sha256": node_digest, **comparison}
+               "node_output_sha256": node_digest, "status": comparison["status"], "reason": comparison["reason"]}
     evidence = _json_bytes(receipt)
     digest = hashlib.sha256(evidence).hexdigest()
+    timed = _json_bytes(dict(receipt, started_ms=comparison["started_ms"], finished_ms=comparison["finished_ms"],
+                             comparison_sha256=digest, source_comparisons=timings or []))
+    _atomic_write(receipts / "comparison.json", timed)
+    if timings is not None:
+        timing_digest = hashlib.sha256(timed).hexdigest()
+        _keep(folder / f"GROUP-TIMING-{timing_digest}.json", timed)
+    require_combined_pass(comparison, items, receipts / "comparison.json")
     _keep(folder / f"GROUP-COMPARISON-{digest}.json", evidence)
     args = {"piece_ids": piece_ids, "sources": sources, "base_commit": base, "candidate_commit": candidate,
             "comparison_sha256": digest, "fallback_at_ms": fallback_at_ms}
@@ -361,6 +473,8 @@ def main():
     compare_args.add_argument("folder", type=Path)
     compare_args.add_argument("receipts", type=Path)
     compare_args.add_argument("--fallback-at-ms", required=True, type=int)
+    compare_args.add_argument("--with-sources", action="store_true",
+                              help="Admit both prepared source comparisons, then the combined comparison")
     offer_args = verbs.add_parser("offer")
     offer_args.add_argument("folder", type=Path)
     resume_args = verbs.add_parser("publish-recorded")
@@ -375,8 +489,6 @@ def main():
     try:
         folder = args.folder.resolve()
         if args.verb == "recover-restored":
-            sys.path.insert(0, str(KIT.parent))
-            from lane_lock import landing_lock
             settings = config.load()
             spec = json.loads((folder / "SPEC.json").read_text())
             with landing_lock(f"recover group release {spec['release']}"):
@@ -392,8 +504,11 @@ def main():
                 raise Refused("The requested attempt is not the verified group deployment")
             print(f"Recorded group release {spec['release']} verified.")
             return 0
-        result = (compare(folder, args.receipts.resolve(), args.fallback_at_ms) if args.verb == "compare"
+        result = (compare(folder, args.receipts.resolve(), args.fallback_at_ms, with_sources=args.with_sources)
+                  if args.verb == "compare"
                   else offer(folder))
+        if args.verb == "compare" and args.with_sources:
+            return result
         print(json.dumps(result))
     except (Refused, OSError, KeyError, ValueError, subprocess.SubprocessError, github_commands.CommandFailed) as error:
         print(str(error), file=sys.stderr)

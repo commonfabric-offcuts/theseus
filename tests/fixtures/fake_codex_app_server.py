@@ -79,6 +79,7 @@ import signal
 import subprocess
 import sys
 import uuid
+from urllib.parse import urlsplit
 
 
 HOME = os.environ["CODEX_HOME"]
@@ -113,6 +114,7 @@ class Fake:
             self.launch_config['features']['network_proxy'] = False
         self.state = _load("fake-state.json", {"threads": {}, "turn_index": 0})
         self.loaded = {}
+        self.mcp_servers = {}
         self.active = {}
         self.asked = {}
         self.server_ids = 0
@@ -255,6 +257,7 @@ class Fake:
                                             "instructions": params.get("developerInstructions")}
         self.save()
         self.load(thread_id, params.get("developerInstructions"))
+        self.mcp_servers[thread_id] = params.get('config', {}).get('mcp_servers', {})
         if self.script.get('recovery_start_answer_error') and len(self.state['threads']) > 1:
             return self.error(request, -32603, 'injected uncertain creation answer')
         if self.once('silence_thread_start_once'):
@@ -277,10 +280,25 @@ class Fake:
         record["resumes"] = record.get("resumes", 0) + 1
         self.save()
         self.load(thread_id, params.get("developerInstructions") or record["instructions"])
+        self.mcp_servers[thread_id] = params.get('config', {}).get('mcp_servers', {})
         self.send({"id": request["id"], "result": self.settings(params, thread_id, self.script.get("resume_status"),
                                                                 widened=record.get("closed") == "widened")})
         if self.once("mute_after_resume_once"):
             self.muted = True
+
+    def on_mcpServerStatus_list(self, request, params):
+        name = params['serverName']
+        server = self.mcp_servers[params['threadId']].get(name)
+        status = []
+        missing = self.script.get('missing_mcp_status') or (
+            self.script.get('missing_replacement_mcp_status') and len(self.state['threads']) > 1
+            and params['threadId'] != next(iter(self.state['threads'])))
+        if server is not None and not missing:
+            url = urlsplit(server['url']) if 'url' in server else None
+            origin = f'{url.scheme}://{url.netloc}' if url else None
+            status.append({'name': name, 'runtimeStatus': 'connected',
+                           'httpOrigin': self.script.get('mcp_status_origin', origin)})
+        self.send({'id': request['id'], 'result': {'data': status, 'nextCursor': None}})
 
     def on_thread_inject_items(self, request, params):
         record = self.state["threads"][params["threadId"]]

@@ -141,6 +141,8 @@ function validDay(day) {
     'recent_releases', 'up_next', 'expected_ms', 'slow_ms'];
   const hasHeld = day && Object.hasOwn(day, 'held_now');
   if (hasHeld) fields.push('held_now');
+  const hasBlocked = day && Object.hasOwn(day, 'blocked_next');
+  if (hasBlocked) fields.push('blocked_next');
   if (day && Object.hasOwn(day, 'time_zone')) {
     if (!validDayZone(day.time_zone)) return false;
     fields.push('time_zone');
@@ -155,6 +157,11 @@ function validDay(day) {
       Array.isArray(row) && row.length === 3 && id(row[0]) && timestamp(row[1]) &&
       Array.isArray(row[2]) && row[2].every(id)) &&
     Array.isArray(day.up_next) && day.up_next.length === Math.min(day.items_left, UP_NEXT_COUNT) && day.up_next.every(item) &&
+    (!hasBlocked || (Array.isArray(day.blocked_next) && day.blocked_next.length > 0 &&
+      day.blocked_next.every(row => objectWith(row, ['numbers', 'needs', 'title']) &&
+        Array.isArray(row.numbers) && row.numbers.length > 0 && row.numbers.every(numberOrRun) &&
+        Array.isArray(row.needs) && row.needs.length > 0 && row.needs.every(id) &&
+        typeof row.title === 'string' && row.title.length <= 150))) &&
     (!hasHeld || (Array.isArray(day.held_now) && day.held_now.length <= UP_NEXT_COUNT &&
       day.held_now.every(row => item(row) && row.waiting_for && row.wait &&
         (row.first_ms !== null || row.late_minutes === null))));
@@ -171,6 +178,17 @@ export function parseReleaseChart(source) {
   if (data?.version >= 3 && data.version <= 5) fields.push('projected_at_ms', 'projected');
   if (data?.version === 4 || data?.version === 5) fields.push('first_predictions', 'release_predictions');
   if (data?.version === 6) fields.push('day', predictionField);
+  if (data?.version === 6 && Object.hasOwn(data, 'day_promises')) {
+    if (typeof data.prediction_workspace !== 'string' || !data.prediction_workspace ||
+        !validPredictions(data, 'day_promises')) return null;
+    fields.push('day_promises', 'prediction_workspace');
+    if (Object.hasOwn(data, 'prediction_versions')) {
+      const versions = ['pipeline', 'pipeline_facts', 'workspace'];
+      if (!objectWith(data.prediction_versions, versions) || versions.some(key =>
+        !Number.isSafeInteger(data.prediction_versions[key]) || data.prediction_versions[key] < 0)) return null;
+      fields.push('prediction_versions');
+    }
+  }
   if (data?.version === 6 && data.build_allowance === true) fields.push('build_allowance');
   const scoped = data?.version === 6 && Object.hasOwn(data, 'range');
   if (scoped) {
@@ -199,7 +217,11 @@ export function parseReleaseChart(source) {
         (scoped && (row.deployed_ms < data.range.start_ms || row.deployed_ms >= data.range.end_ms)) ||
         !duration(row.gap_minutes) || !duration(row.median_10_minutes) || !duration(row.lead_minutes) ||
         !Array.isArray(row.items) || !row.items.every(item =>
-          objectWith(item, itemFields) && id(item.number) &&
+          objectWith(item, item?.prediction_miss === undefined ? itemFields : [...itemFields, 'prediction_miss']) &&
+          (item.prediction_miss === undefined || data.version === 6 &&
+            objectWith(item.prediction_miss, ['number', 'promised_ms', 'miss_minutes']) &&
+            item.prediction_miss.number === item.number && timestamp(item.prediction_miss.promised_ms) &&
+            Number.isSafeInteger(item.prediction_miss.miss_minutes)) && id(item.number) &&
           titleText(item.title) &&
           (item.first_build_ms === null || timestamp(item.first_build_ms) && item.first_build_ms <= row.deployed_ms) &&
           (data.version === 1 || item.review_rounds === null || id(item.review_rounds)))) return null;
@@ -244,6 +266,11 @@ function releaseRounds(row) {
 
 function releaseLabel(row, rounds) {
   const items = row.items.map(item => `#${item.number} ${item.title}`).join(' · ');
+  const grades = row.items.filter(item => item.prediction_miss).map(item => {
+    const minutes = item.prediction_miss.miss_minutes;
+    const result = minutes ? `${Math.abs(minutes)} min ${minutes > 0 ? 'late' : 'early'}` : 'on time';
+    return ` · #${item.number} promise: ${result}`;
+  }).join('');
   let prediction = '';
   if (row.prediction_ms !== undefined) {
     const difference = (row.deployed_ms - row.prediction_ms) / 60000;
@@ -256,7 +283,7 @@ function releaseLabel(row, rounds) {
   else if (rounds === 1) audit = ' · Audit: passed first time';
   else if (rounds !== undefined) audit = ` · Audit: ${rounds} rounds`;
   const schema = row.schema_step === undefined ? '' : row.schema_step ? ' · Schema step' : ' · No schema step';
-  return `Release ${row.release} · Live ${liveTime.format(row.deployed_ms)}${prediction} · Since previous release ${inMinutes(row.gap_minutes)} · Lead time ${inMinutes(row.lead_minutes)}${audit} · ${items || 'No pipeline items'}${schema}`;
+  return `Release ${row.release} · Live ${liveTime.format(row.deployed_ms)}${prediction}${grades} · Since previous release ${inMinutes(row.gap_minutes)} · Lead time ${inMinutes(row.lead_minutes)}${audit} · ${items || 'No pipeline items'}${schema}`;
 }
 
 function projectedLabel(row, time) {
@@ -529,18 +556,20 @@ function openAtForecast(doc, frames, historyWidth, forecastWidth) {
   observer.observe(gap.scroller);
 }
 
-function auditCaption(doc, rounds, dayScoped) {
+function auditCaption(doc, rounds, range) {
   const caption = doc.createElement('span');
   caption.className = 'release-chart-audit-caption';
   const known = rounds.filter(round => round !== null);
-  const sample = dayScoped ? known : rounds.slice(-10).filter(round => round !== null);
+  const sample = range ? known : rounds.slice(-10).filter(round => round !== null);
   const firstPass = values => values.filter(round => round === 1).length;
   const recent = doc.createElement('strong');
   const releaseWord = sample.length === 1 ? 'release' : 'releases';
-  const dayLabel = known.length < rounds.length ? 'today with audit history' : 'today';
-  const sampleLabel = dayScoped ? `${sample.length} ${releaseWord} ${dayLabel}` :
+  const dayEnded = range && Date.now() >= range.end_ms;
+  const dayLabel = (dayEnded ? 'that day' : 'today') + (known.length < rounds.length ? ' with audit history' : '');
+  const sampleLabel = range ? `${sample.length} ${releaseWord} ${dayLabel}` :
     sample.length === 10 ? 'the last 10 releases' : `${sample.length} recent ${releaseWord}`;
-  recent.textContent = `First pass: ${firstPass(sample)} of ${sampleLabel}`;
+  const noAudit = dayEnded ? 'No audit history for these releases' : "No audit history for today's releases yet";
+  recent.textContent = range && known.length === 0 ? noAudit : `First pass: ${firstPass(sample)} of ${sampleLabel}`;
   caption.append(recent);
   if (sample.length < known.length) caption.append(` · ${firstPass(known)} of ${known.length} shown`);
   return caption;
@@ -624,9 +653,11 @@ function dayForecastQuote(span, day, labels, item) {
   let words = span.text.slice(0, snapshot);
   if (!item) {
     if (day.expected_ms !== null) {
-      words = words.replace(/(, done about .*?)( at )/, `$1${labels.zoneSuffix(day.expected_ms)}$2`);
+      words = words.replace(/(, done about .*?)(?= at |, likely by | · |$)/, `$1${labels.zoneSuffix(day.expected_ms)}`);
     }
-    if (day.slow_ms !== null) words += labels.zoneSuffix(day.slow_ms);
+    if (day.slow_ms !== null) {
+      words = words.replace(/(, likely by [^·]*?)(?= · |$)/, `$1${labels.zoneSuffix(day.slow_ms)}`);
+    }
   } else if (item.first_ms !== null) {
     if (item.late_minutes !== null) {
       const start = words.lastIndexOf(` · ${item.late_minutes} min past its `);
@@ -728,7 +759,9 @@ function dayTimeline(doc, day, labels, start, historyWindow, finishSpan, finishQ
         }
       }
       const unit = day.items_left === 1 ? 'item' : 'items';
-      label((now + finish) / 2, 43, `${day.items_left} ${unit} at ${day.pace_per_hour.toFixed(1)} an hour`,
+      const pace = day.expected_ms - day.at_ms <= Math.round(day.items_left * HOUR_MS / day.pace_per_hour) + 1
+        ? ` at ${day.pace_per_hour.toFixed(1)} an hour` : '';
+      label((now + finish) / 2, 43, `${day.items_left} ${unit}${pace}`,
         'release-day-accent-label');
       line(finish, 62, finish, axis, 'release-day-finish-mark');
       label(finish, 128, labels.time(day.expected_ms, day.at_ms), 'release-day-accent-label', 'end');
@@ -805,8 +838,11 @@ function dayCard(doc, day, range, asks, passages) {
   card.setAttribute('aria-label', 'Next release finish');
   const head = doc.createElement('header');
   head.className = 'release-day-head';
+  const blockedCount = (day.blocked_next ?? []).reduce((total, group) => total +
+    group.numbers.reduce((count, value) => count + (Array.isArray(value) ? value[1] - value[0] + 1 : 1), 0), 0);
+  const nextCount = blockedCount ? `${day.items_left} of ${day.items_left + blockedCount}` : day.items_left;
   head.append(
-    text('h3', 'release-day-heading', `Next · ${day.items_left} ${day.items_left === 1 ? 'item' : 'items'}`),
+    text('h3', 'release-day-heading', `Next · ${nextCount} ${day.items_left + blockedCount === 1 ? 'item' : 'items'}`),
     text('span', 'release-day-snapshot', `At ${labels.clock.format(day.at_ms)} ${labels.weekday.format(day.at_ms)}${labels.zoneSuffix(day.at_ms)}`),
   );
   const finish = doc.createElement('p');
@@ -859,8 +895,8 @@ function dayCard(doc, day, range, asks, passages) {
     held.append(...day.held_now.map(nextRow));
     card.append(held);
   }
-  if (day.up_next.length) {
-    if (day.held_now?.length) card.append(text('h4', 'release-day-list-heading', 'Up next'));
+  if (day.up_next.length || blockedCount) {
+    if (day.held_now?.length || blockedCount) card.append(text('h4', 'release-day-list-heading', 'Up next'));
     const list = doc.createElement('ul');
     list.className = 'release-day-next';
     list.setAttribute('aria-label', 'Up next');
@@ -869,6 +905,22 @@ function dayCard(doc, day, range, asks, passages) {
   }
   const more = day.items_left - day.up_next.length;
   if (more > 0) card.append(text('p', 'release-day-more', `+${more} more in Next`));
+  if (blockedCount) {
+    const label = 'Waiting on other work';
+    card.append(text('h5', 'release-day-list-heading', label));
+    const waiting = doc.createElement('ul');
+    waiting.className = 'release-day-next';
+    waiting.setAttribute('aria-label', label);
+    for (const group of day.blocked_next) {
+      const row = doc.createElement('li');
+      row.className = 'release-day-row';
+      const numbers = group.numbers.map(value => Array.isArray(value) ? `#${value[0]}–${value[1]}` : `#${value}`).join(', ');
+      row.append(text('span', 'release-day-number', numbers), text('span', 'release-day-title', group.title),
+        dayWait(doc, { wait: group.needs.join(', ') }));
+      waiting.append(row);
+    }
+    card.append(waiting);
+  }
   return card;
 }
 
@@ -950,7 +1002,7 @@ export function releaseChart(source, doc, offset = null, askRefs = []) {
     const heading = doc.createElement('figcaption');
     heading.textContent = title;
     const audit = rolling ? null : rounds;
-    if (audit) heading.append(auditCaption(doc, audit, Boolean(range)));
+    if (audit) heading.append(auditCaption(doc, audit, range));
     const chart = plot(doc, rows, labels, title, field, cap, rolling, audit, forecast);
     const plotBox = plotFrame(doc, chart, cap);
     frames.push(plotBox);

@@ -294,12 +294,12 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
   // How a stored row is listed for an editor, or null when it is not listed.
   const listed = async (row, key, active) => {
     if (active === 1 && (row.superseded_by || row.writerId === writerId)) return null;
-    if (!valid(row, key)) {
+    if (!valid(row, key) || typeof row.snapshot.draft?.body !== 'string') {
       if (row.snapshot?.context && (row.snapshot.context.instanceId !== instanceId || row.snapshot.context.actor !== actor)) return null;
-      return { id: row.id, editorKey: key, stamp: row.stamp, availability: 'unreadable', uploadPresent: row.snapshot?.format === 2 };
+      return { id: row.id, editorKey: key, stamp: row.stamp, saved_ms: row.saved_ms, availability: 'unreadable', uploadPresent: row.snapshot?.format === 2 };
     }
     if (active === 0 || await free(row.writerId)) return { ...row, availability: 'available' };
-    return { id: row.id, editorKey: row.editorKey, writerId: row.writerId, stamp: row.stamp, availability: 'open-in-another-tab', uploadPresent: row.snapshot.format === 2 };
+    return { id: row.id, editorKey: row.editorKey, writerId: row.writerId, stamp: row.stamp, saved_ms: row.saved_ms, availability: 'open-in-another-tab', uploadPresent: row.snapshot.format === 2 };
   };
   const validBytes = (bytes, row) => {
     const size = bytes?.blob instanceof Blob ? bytes.blob.size : bytes?.data instanceof ArrayBuffer && bytes.blob === undefined ? bytes.data.byteLength : null;

@@ -75,12 +75,14 @@ cell for one revision, then keep just the new value.
   the changed action twice in a row.
   Run `/usr/bin/python3 -I tools/acts_anchors.py REPO CONTROL CANDIDATE` before
   every freeze or handoff, including ordinary items. Fix any lost quote first.
-- Freeze the exact candidate and ask the auditor once for your own and judged
-  pieces. Coder asks Audit after recording its ordinary freeze and supplying
-  the required evidence. Audit Tells both Coder and Build Master in that review
-  stack. Record the Review outcome from that verdict, then the carry and
-  landing. When Coder cannot run a required comparison, do that check and ask
-  Audit. On a hold, check the named delta in the next Review round.
+- Freeze the exact candidate and ask Audit once for judged pieces. Send
+  ordinary Audit requests for your own pieces outside any judged window.
+  Coder asks Audit after recording its ordinary freeze and supplying the
+  required evidence, also outside any judged window. Audit Tells both Coder
+  and Build Master in that review stack. Record the Review outcome from that
+  verdict, then the carry and landing. When Coder cannot run a required
+  ordinary comparison, do that check and ask Audit outside any judged
+  window. On a hold, check the named delta in the next Review round.
 - When two or more independent, Audit-approved ordinary items are ready
   together, land the first ready item and its next eligible companion as one
   release through [Ordinary groups](../landing-on-dev.md#ordinary-groups).
@@ -96,19 +98,24 @@ cell for one revision, then keep just the new value.
   full list, including existing prerequisites, to `item-edit OUTCOME ITEM --needs N[,M...]`.
   The guarded diff takes the judged route.
   Classify and land the product diff by its own paths.
-- Reserve the landing window for a judged release-tool run. Briefly hold
-  other approvals at Review while that run takes priority and builders keep
-  working. After the tooling change is live, refresh the landing kit and
-  resume ordinary approvals in queue order.
+- Post in Build when a judged window opens and when it closes. Record the
+  same change with `aim-next audit-window OUTCOME open` or
+  `aim-next audit-window OUTCOME closed` so the Audit timer follows it. Open it
+  when a judged item is approved or a judged run is about to start. Land
+  already-approved ordinary pieces before starting the judged run. During
+  the window, accept ordinary freezes and handoffs and hold ordinary Audit
+  requests. When the judged work is live, refresh the landing kit, confirm
+  the matching guard, and close the window once no approved judged item is
+  waiting and no judged run is active. Resume ordinary Audit requests in
+  queue order.
 - At 60 minutes from approval, move any still-unshipped item off the build
   lane and record the cause, exact candidate and next check in its topic.
   Build Master and Triage own the landing problem. Use the board's set-aside
   or held-release return where it applies and keep the next authorized build
   moving even when Core requires the previous item's placement to stay.
-- During a schema Checks pair, keep ordinary pieces in Build until the
-  schema step is live. Classify each piece by its own frozen base-to-head
-  diff. A piece whose diff changes only ordinary paths remains ordinary
-  even when it is based on the pending schema commit.
+- During a schema Checks pair, classify each piece by its own frozen
+  base-to-head diff. A piece whose diff changes only ordinary paths remains
+  ordinary even when it is based on the pending schema commit.
 - When a carry needed a conflict resolved, send the resolution to the auditor
   and land only after its word.
 - Land through the landing machine and report Live in the item's topic.

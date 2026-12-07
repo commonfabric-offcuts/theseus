@@ -386,6 +386,15 @@ written. Whether it whispers, tells or asks follows the composer's own rule
 (docs/whispers.md): a Tell unless the person presses Whisper or Ask, and a
 reply to a whisper, to its one agent, a whisper.
 
+Choosing a person in the @ picker inserts their registered one-word name
+when it uniquely names them under this rule. The picker uses actor IDs for
+agents, shared names, names that collide with another ID, and names the
+addressing rule cannot read as one word. It uses IDs while team or topic
+membership is still loading or being refreshed. Each choice leads with the
+token it inserts and shows the other form alongside it when it differs.
+If that token changes while the picker is open, choosing it refreshes the
+row so the changed token is visible before the next selection.
+
 **The line under the chip** says who it goes to as it is typed on a laptop,
 in the composer's quiet words: "To auditor", "To auditor and build-master", or the
 default, "To build-master" for a reply to build-master and "To everyone here" for the

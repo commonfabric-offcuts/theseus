@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from aim_next import Store
+from aim_next import Store, delegation
 from aim_next.health import report_lines
 from aim_next.machine_health import GB
 from aim_next.owner_signal import ACTIVE, NOTICE, PENDING, MAX_NOTICE_AGE_MS, SIGNAL_LIMIT, active_sender, format_batch
@@ -55,6 +55,128 @@ class OwnerSignalCase(ReaderCase):
             "recipients": {"other-reader": {"script": script, "ask_text": False}},
         }))
         self.sql("INSERT INTO workspace_members VALUES ('w1','other-reader')")
+
+    def post_addressed(self, author, addressees, body, *, op=None, intent=None):
+        args = {"body": body, "addressees": addressees}
+        if intent is not None:
+            args["intent"] = intent
+        return self.committed(self.command("message.post", args, target={"topic_id": "t1"}, actor=author, op=op))
+
+    def test_people_get_separate_signal_notices_without_duplicating_an_ask(self):
+        self.configure_second_wait_recipient()
+        self.post_addressed("agent-a", ["other-reader"], "An agent's update", intent="tell")
+        revisions = {recipient: active_sender(self.path, "test-instance", recipient=recipient).revision
+                     for recipient in ("tony", "other-reader")}
+        start = 10_000
+        with patch("aim_next.delivery._now_ms", return_value=start) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value), \
+                self.store.runner_guard("person-mention") as guard:
+            token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+            outgoing = self.post_addressed("tony", ["other-reader", "owner"], "A private Signal preview preference",
+                                           op="person-mention-to-other")["message_id"]
+            retried = self.post_addressed("tony", ["other-reader", "owner"], "A private Signal preview preference",
+                                          op="person-mention-to-other")["message_id"]
+            self.assertEqual(retried, outgoing)
+            incoming = self.post_addressed("other-reader", ["tony"], "> Older writing\n\nHere's a first line\nSecond line",
+                                           intent="tell")["message_id"]
+            ask = self.post_addressed("tony", ["other-reader"], "Can you check this?", intent="ask")["message_id"]
+            health = self.store.view("tony", "health", {})["owner_signal"]
+            self.assertEqual({person["recipient"]: person["queued"] for person in health["recipients"]},
+                             {"tony": 1, "other-reader": 2})
+            clock.return_value += 60_000
+            batches = {}
+            for _ in revisions:
+                result = self.store.claim_owner_signal(guard, token, revisions)
+                self.assertEqual(result["status"], "claimed")
+                batch = result["batch"]
+                batches[batch["recipient"]] = batch
+                self.store.finish_owner_signal(guard, token, batch["id"], batch["attempt"], "sent")
+            self.assertEqual(set(batches), set(revisions))
+            self.assertEqual(batches["tony"]["notice_ids"], [f"mention:{incoming}:tony"])
+            self.assertEqual(batches["tony"]["body"], "Other fixture reader mentioned you: Here's a first line "
+                             f"https://example.ts.net/?topic=t1&message={incoming}")
+            self.assertCountEqual(batches["other-reader"]["notice_ids"],
+                                  [f"mention:{outgoing}:other-reader", f"ask:{ask}:other-reader"])
+            self.assertIn(f"Tony mentioned you https://example.ts.net/?topic=t1&message={outgoing}",
+                          batches["other-reader"]["body"])
+            self.assertNotIn("preview preference", batches["other-reader"]["body"])
+            self.assertIsNone(self.store.claim_owner_signal(guard, token, revisions)["batch"])
+
+    def test_prepared_person_mention_queues_each_named_recipient(self):
+        self.configure_second_wait_recipient()
+        message = self.send("Both of you need this update", addressees=["tony", "other-reader"])["id"]
+        self.assertCountEqual(self.sql("SELECT key FROM metadata WHERE key GLOB 'owner_signal.notice.*'"),
+                              [(NOTICE + f"mention:{message}:{person}",) for person in ("tony", "other-reader")])
+
+    def test_go_ahead_answer_queues_the_published_reply_for_its_human_asker(self):
+        self.configure_second_wait_recipient()
+        ask = self.committed(self.command("message.post", {
+            "body": "Can we proceed?", "addressees": ["other-reader"], "intent": "ask", "go_ahead": True,
+        }, target={"topic_id": "t1"}, actor="tony"))["message_id"]
+        reply = self.committed(self.command("message.answer", {"answer": "yes"}, target={"message_id": ask},
+                                            expected={"answer_revision": 0}, actor="other-reader"))["reply_id"]
+        self.assertCountEqual(self.sql("SELECT key FROM metadata WHERE key GLOB 'owner_signal.notice.*'"),
+                              [(NOTICE + f"ask:{ask}:other-reader",), (NOTICE + f"mention:{reply}:tony",)])
+
+    @patch.object(delegation, "ENABLED", True)
+    def test_agent_writing_for_a_person_does_not_queue_a_mention(self):
+        self.configure_second_wait_recipient()
+        self.committed(self.command("workspace.delegation_set", {"writer_id": "agent-a", "present": True},
+                                    target={"workspace_id": "w1"}))
+        request = self.envelope("message.post", {"topic_id": "t1"}, {
+            "body": "An agent wrote this update for the person",
+            "addressees": ["other-reader"], "intent": "tell",
+            "divergence_reason": "Synthetic delegated mention",
+        })
+        request.update(for_actor="owner", for_workspace="w1")
+        message = self.committed(self.store.command("agent-a", request))["message_id"]
+        self.assertEqual(self.sql("SELECT author_id,writer_id FROM messages WHERE id=?", (message,)),
+                         [("owner", "agent-a")])
+        self.assertEqual(self.notices(), [])
+
+    def test_reading_settles_a_mention_in_the_queue_and_before_transport_start(self):
+        self.configure_second_wait_recipient()
+        recipient = "other-reader"
+        sender = active_sender(self.path, "test-instance", recipient=recipient)
+        revisions = {recipient: sender.revision}
+        start = 10_000
+        with patch("aim_next.delivery._now_ms", return_value=start) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value), \
+                self.store.runner_guard("read-person-mention") as guard:
+            token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+            first = self.post_addressed("tony", [recipient], "Read before claiming")
+            self.assertEqual(self.notices(), [("t1", first["message_id"], "tony")])
+            self.committed(self.command("topic.read_through", {"seq": first["seq"]},
+                                        target={"topic_id": "t1"}, actor=recipient))
+            clock.return_value += 60_000
+            self.assertIsNone(self.store.claim_owner_signal(guard, token, revisions)["batch"])
+
+            second = self.post_addressed("tony", [recipient], "Read after claiming")
+            self.store.renew_runner(guard, token, lease_ms=120_000)
+            clock.return_value += 60_000
+            batch = self.store.claim_owner_signal(guard, token, revisions)["batch"]
+            self.assertEqual(batch["notice_ids"], [f"mention:{second['message_id']}:{recipient}"])
+            start_args = (batch["id"], batch["attempt"], sender.origin, sender.script, sender.revision, lambda: None)
+            self.assertEqual(self.store.authorize_owner_signal_start(*start_args, recipient=recipient)[1], batch["body"])
+            self.committed(self.command("topic.read_through", {"seq": second["seq"]},
+                                        target={"topic_id": "t1"}, actor=recipient))
+            self.assertIsNone(self.store.authorize_owner_signal_start(*start_args, recipient=recipient)[1])
+
+    def test_a_queued_mention_is_dropped_when_its_outcome_closes(self):
+        self.configure_second_wait_recipient()
+        recipient = "other-reader"
+        revisions = {recipient: active_sender(self.path, "test-instance", recipient=recipient).revision}
+        with patch("aim_next.delivery._now_ms", return_value=10_000) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value), \
+                self.store.runner_guard("closed-person-mention") as guard:
+            token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+            message = self.post_addressed("tony", [recipient], "While the outcome is open")
+            self.assertEqual(self.notices(), [("t1", message["message_id"], "tony")])
+            workspace = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
+            self.committed(self.command("outcome.end_set", {"state": "archived"}, target={"workspace_id": "w1"},
+                                        expected={"workspace_revision": workspace["version"]}))
+            clock.return_value += 60_000
+            self.assertIsNone(self.store.claim_owner_signal(guard, token, revisions)["batch"])
 
     def notices(self):
         return self.sql("SELECT json_extract(value,'$.topic_id'),json_extract(value,'$.message_id'),"
@@ -353,6 +475,7 @@ class OwnerSignalCase(ReaderCase):
                 self.assertTrue(record(guard, token, 49 * GB, "battery", 29)["alert"])
                 after = self.store.view("tony", "health", {})
                 self.assertEqual(after["machine"]["disk_drop_gb_per_min"], 3)
+                self.assertEqual(after["machine"]["disk_history"], [[start, 52 * GB], [start + 60_000, 49 * GB]])
                 self.assertEqual(after["owner_signal"]["queued"], 3)
                 self.assertIn("Disk: 49.0 GB free, 50 GB floor, dropping 3 GB/min.", report_lines(after, str))
                 self.assertEqual(self.store.stop_runner(guard, token)["status"], "stopped")
@@ -364,6 +487,8 @@ class OwnerSignalCase(ReaderCase):
                 self.assertFalse(record(guard, token, None, None, None)["alert"])
                 clock.return_value += 59_999
                 self.assertFalse(record(guard, token, 45 * GB, "battery", 26)["alert"])
+                self.assertEqual(self.store.view("tony", "health", {})["machine"]["disk_history"],
+                                 [[start, 52 * GB], [start + 60_000, 49 * GB], [start + 120_000, 45 * GB]])
                 batch = self.claim(guard, token)["batch"]
                 self.assertEqual(batch["recipient"], "tony")
                 self.assertEqual(len(batch["notice_ids"]), 3)

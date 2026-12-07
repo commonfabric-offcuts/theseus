@@ -8,7 +8,7 @@ from .contract import Refusal, _page_size
 from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import words
-from .stacks import MEMBERS, StackRoots, _dossier_totals, dossier_starred, topic_stars
+from .stacks import MEMBERS, StackRoots, _dossier_totals, dossier_starred, human_reader, topic_stars
 from .topic_reading import unread_groups
 from .whispers import VISIBLE
 
@@ -100,12 +100,13 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
         " ORDER BY starred DESC,rank DESC,tie DESC,seq DESC LIMIT :budget", params).fetchall()
     items, at, following, last = [], 0, 0, None
     groups = json.dumps(unread_groups(db, actor, topic))
+    human = human_reader(db, actor, {})
     for row in candidates[:budget]:
         at += 1
         root = row["message_id"]
         if roots.root(root) != root:
             continue
-        latest, other, count = _dossier_totals(db, actor, root)
+        latest, other, count = _dossier_totals(db, actor, root, return_after=row["through"] if human else None)
         if other is not None and other > row["through"]:
             continue
         if len(items) == limit:

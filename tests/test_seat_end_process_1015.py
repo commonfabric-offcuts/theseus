@@ -92,7 +92,7 @@ class EndingHost(base.RunningSeatHost):
         self.assertEqual(self.sql("SELECT count(*) FROM hosted_seat_events WHERE seat_id=? AND state='ended'", (identity,)), [(1,)])
         self.stop_clean(second)
 
-    def test_operator_map_keeps_ended_route_but_does_not_stop_other_seats_on_restart(self):
+    def test_operator_map_ends_a_seat_with_an_offline_connector_and_keeps_peer_work(self):
         (self.home / 'fake-script.json').write_text(json.dumps({'turns': [
             {'reply':'Retain the original seat reply.', 'reply_to_delivery':True},
             {'reply':'Peer survives an ending route in the operator map.', 'reply_to_delivery':True},
@@ -103,6 +103,12 @@ class EndingHost(base.RunningSeatHost):
         self.stop_clean(first)
         # A supported explicit operator configuration, made only in this fixture.
         plan=json.loads(self.sql('SELECT plan FROM hosted_seats WHERE id=?',(identity,))[0][0])
+        route = Path(plan['config'])
+        config = json.loads(route.read_text())
+        config['mcp_servers'] = {'offline': {'url': 'https://mcp.example.org/mcp'}}
+        route.write_text(json.dumps(config))
+        script = json.loads((self.home / 'fake-script.json').read_text())
+        (self.home / 'fake-script.json').write_text(json.dumps(dict(script, missing_mcp_status=True)))
         table=json.loads(self.map.read_text());table['routes'][seat['agent_id']]=plan['config']
         self.map.write_text(json.dumps(table));self.route_bytes=self.map.read_bytes()
         self.end_seat(self.seat(identity))
