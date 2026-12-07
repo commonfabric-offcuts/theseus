@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 from __future__ import annotations
 
-"""Deploy a reviewed Theseus commit to a live instance: stop, back up, fast-forward, migrate, restart.
+"""Deploy a reviewed Theseus commit to a live instance with a pre-deploy backup.
 
 Usage: tools/deploy.py --config CONFIG.json (--release-check SUMMARY.json | --train TRAIN.json) SHA EVIDENCE_DIR
                        [--release N] [--live-since TIME] [--no-items] [--known-reds FILE] [--dry-run]
@@ -40,6 +40,7 @@ import select
 import subprocess
 import sys
 from tempfile import mkdtemp
+import time
 import urllib.error
 import urllib.request
 
@@ -47,7 +48,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aim_next.contract import Refusal
-from aim_next import passkey_helper, speed_checks
+from aim_next import backup, passkey_helper, speed_checks
 from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
@@ -285,6 +286,18 @@ def running_servers(config, rows):
     tail = r"(?: (?:--people-port [0-9]+ )?--tailnet-origin https://[a-z0-9.-]+(?::[0-9]+)?)?"
     expected = re.compile(re.escape(" ".join(base)) + tail + r"\Z")
     return [pid for pid, _, command in rows if "deploy.py" not in command and expected.search(command)]
+
+
+def live_processes(config, supervisor_args, runner_args):
+    rows = processes()
+    servers, supervisors = running_servers(config, rows), find(rows, supervisor_args[1:])
+    # A supervisor's child can use a different interpreter or checkout spelling.
+    children = [pid for pid, parent, _ in rows if parent in supervisors]
+    bare = [pid for pid in find(rows, ["/bin/aim-next-runner"] + runner_args[3:]) if pid not in children]
+    runners = children if supervisors else bare
+    return {"server": [(p, identity(p)) for p in servers],
+            "supervisor": [(p, identity(p)) for p in supervisors],
+            "runner": [(p, identity(p)) for p in runners]}, bare
 
 
 def wait_exit(pid):
@@ -874,6 +887,88 @@ def recheck_scoped_live(config, trained):
             'scoped release record moved before stop')
 
 
+def recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, stop):
+    current = run(['git', '-C', str(config.live), 'rev-parse', 'HEAD'])
+    dirty = run(['git', '-C', str(config.live), 'status', '--porcelain', '--untracked-files=no'])
+    require(current.returncode == 0 and current.stdout.strip() == head
+            and dirty.returncode == 0 and not dirty.stdout.strip(),
+            'the live checkout moved or became dirty before stop')
+    require(live_processes(config, supervisor_args, runner_args) == (live, bare)
+            and all(value for entries in live.values() for _, value in entries)
+            and live['server'][0][0] == recorded(config, 'server')
+            and stop in ([], [recorded(config, 'runner')]),
+            'the live processes or their run records changed before stop')
+
+
+def take_backup(config, destination, verify, candidate=None):
+    # Always use the deployed checkout, which understands the source DB.
+    if candidate is None:
+        script = "from aim_next import recovery\n"
+    else:
+        script = (
+            "import aim_next.recovery as recovery\n"
+            "if not hasattr(recovery, 'SQLITE_COPY_TIMEOUT_SECONDS'):\n"
+            "    print(json.dumps({'skip': 'online_backup_unavailable'}))\n"
+            "    sys.exit(0)\n"
+            "from aim_next import backup\n"
+            "from aim_next.contract import StoreError\n"
+            "from aim_next.store import SCHEMA_VERSION\n"
+            "from tools.runner_runtime import schema\n"
+            "if schema(%r, %r) != SCHEMA_VERSION:\n"
+            "    print(json.dumps({'skip': 'schema_change'}))\n"
+            "    sys.exit(0)\n"
+        ) % (str(config.live), candidate)
+    bounded_copy = ", bounded_copy=True" if candidate is not None else ""
+    copy = ("p = load_profile(%r)\n"
+            "r = recovery.backup(str(p.db_path), p.instance_id, expected_binding=p.binding, bundle_path=%r%s)\n"
+            % (str(config.server_profile), str(destination), bounded_copy))
+    if verify:
+        copy += "recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])\n"
+    if candidate is None:
+        script += copy
+    else:
+        # Loading the profile verifies the live schema and binding, and the
+        # snapshot checks both before publishing a complete bundle.
+        script += (
+            "r = None\n"
+            "try:\n"
+            + ''.join('    ' + line for line in copy.splitlines(keepends=True)) +
+            "except (ProfileError, StoreError) as error:\n"
+            "    if r is not None:\n"
+            "        backup.discard(r['bundle_path'], r['bundle_identity'])\n"
+            "    if getattr(error, 'code', None) == 'DATABASE_BUSY' and getattr(error, 'retryable', False):\n"
+            "        print(json.dumps({'skip': 'DATABASE_BUSY'}))\n"
+            "        sys.exit(0)\n"
+            "    raise\n")
+    script += "print(json.dumps(r, default=str))"
+    return run([config.python, '-I', '-B', '-c',
+                "import sys,json\nsys.path.insert(0, %r)\nfrom aim_next.profile import ProfileError, load_profile\n%s"
+                % (str(config.live), script)])
+
+
+def backup_evidence(destination, probe, mode, fallback_reason, **observations):
+    return dict(path=str(destination), exit=probe.returncode, stdout=probe.stdout, stderr=probe.stderr,
+                mode=mode, fallback_reason=fallback_reason, **observations)
+
+
+def online_backup_receipt(destination, probe):
+    if probe.returncode == 0:
+        try:
+            receipt = json.loads(probe.stdout)
+            if set(receipt) == {'skip'} and receipt['skip'] in (
+                    'schema_change', 'online_backup_unavailable', 'DATABASE_BUSY'):
+                return receipt
+            dest = destination.lstat()
+            if (receipt['bundle_path'] == str(destination)
+                    and receipt['bundle_identity'] == [dest.st_dev, dest.st_ino]
+                    and type(receipt['snapshot_at_ms']) is int
+                    and re.fullmatch(r'[0-9a-f]{64}', receipt['bundle_digest'])):
+                return receipt
+        except (OSError, KeyError, ValueError, TypeError):
+            pass
+    raise Refused('the online backup failed or could not be confirmed; nothing was stopped')
+
+
 def take_train(config, sha, evidence, train, known_reds, github):
     """00-train (items 481, 482): the merged train, each of its facts read again from the live checkout's git and from
     GitHub, or Refused before anything else is read. A record never claims a local check that did not run."""
@@ -1015,22 +1110,13 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
 
     # 1. The live processes, by exact command line, and nothing else matching. The runner runs
     # under its supervisor, or bare as one started before supervision did.
-    rows = processes()
-    server_pids, supervisors = running_servers(config, rows), find(rows, supervisor_args[1:])
-    # A supervised runner is its supervisor's child, found by parent rather than by command line: the
-    # supervisor starts it by its own interpreter and resolved checkout path, not the deploy's spelling.
-    children = [pid for pid, parent, _ in rows if parent in supervisors]
-    # Any other runner of this profile is found by its own arguments, however its interpreter and path are
-    # spelled: one a killed supervisor left behind keeps the spelling that supervisor gave it.
-    bare = [pid for pid in find(rows, ["/bin/aim-next-runner"] + runner_args[3:]) if pid not in children]
-    runner_pids = children if supervisors else bare
-    live = {"server": [(p, identity(p)) for p in server_pids], "supervisor": [(p, identity(p)) for p in supervisors],
-            "runner": [(p, identity(p)) for p in runner_pids]}
+    live, bare = live_processes(config, supervisor_args, runner_args)
+    server_pids, supervisors, runner_pids = ([p for p, _ in live[kind]] for kind in ("server", "supervisor", "runner"))
     record(evidence, "01-live", live)
     require(len(server_pids) == 1 and len(supervisors) <= 1 and len(runner_pids) <= 1,
             "expected one server and at most one runner: %s" % live)
     # A supervisor starts one process, the runner; a runner beside it is not its own.
-    require(not (supervisors and bare), "a runner is not its supervisor's own child: %s %s %s" % (supervisors, children, bare))
+    require(not (supervisors and bare), "a runner is not its supervisor's own child: %s %s %s" % (supervisors, runner_pids, bare))
     stop = supervisors or bare
     # Each must be the PID its own run record captured at start.
     require(server_pids == [recorded(config, "server")] and stop in ([], [recorded(config, "runner")]),
@@ -1132,15 +1218,62 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
     if trained is not None and 'scoped' in trained:
         recheck_scoped_live(config, trained)
 
-    # 2. Stop the runner, then the server, by captured PID; wait on each exit event. A supervisor
-    # passes the stop to its runner and exits only after the runner has.
-    stopped = {}
     if keep_host:
         kept_runner(config, host_policy, held_owner, runner_pids)
-    for name, pids in (("server", server_pids),) if keep_host else (("runner", stop), ("server", server_pids)):
-        for pid in pids:
-            os.kill(pid, 15)
-            stopped[name] = (pid, wait_exit(pid))
+
+    # 2. Take the last slow step while HTTP still serves a compatible schema.
+    backup_dir = config.instance / "backups" / ("pre-deploy-" + datetime.datetime.now().strftime("%Y%m%dT%H%M%S"))
+    require(not os.path.lexists(backup_dir), "the backup destination already exists; nothing was stopped")
+    verify_backup = planned is not None and config.release_branch
+    attempt = take_backup(config, backup_dir, verify_backup, candidate=sha)
+    online_evidence = backup_evidence(backup_dir, attempt, "online", None, snapshot_to_stop_seconds=None)
+    try:
+        receipt = online_backup_receipt(backup_dir, attempt)
+    except Refused:
+        record(evidence, "04-backup", online_evidence)
+        raise
+    skip_online = receipt.get('skip')
+    fallback_reason = None if skip_online == 'schema_change' else skip_online
+    online = skip_online is None
+    # 3. Re-read after the backup, then stop by captured PID. A supervisor
+    # passes the stop to its runner and exits only after the runner has.
+    stopped = {}
+    captured = dict(entry for entries in live.values() for entry in entries)
+    server_signaled = False
+    try:
+        if online:
+            record(evidence, "04-backup", online_evidence)
+        else:
+            if fallback_reason:
+                record(evidence, "04-backup", dict(online_evidence, fallback_reason=fallback_reason))
+            require(not os.path.lexists(backup_dir), 'the stopped backup destination is occupied; nothing was stopped')
+        recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, stop)
+        if trained is not None and 'scoped' in trained:
+            recheck_scoped_live(config, trained)
+        if keep_host:
+            kept_runner(config, host_policy, held_owner, runner_pids)
+        for name, pids in (("server", server_pids),) if keep_host else (("runner", stop), ("server", server_pids)):
+            for pid in pids:
+                require(identity(pid) == captured[pid], 'the live %s changed before stop' % name)
+                if name == 'server':
+                    server_stop_ms = time.time_ns() // 1_000_000
+                    server_stop = time.monotonic()
+                os.kill(pid, 15)
+                if name == 'server':
+                    server_signaled = True
+                stopped[name] = (pid, wait_exit(pid))
+    except BaseException:
+        if online and not server_signaled:
+            try:
+                backup.discard(backup_dir, receipt['bundle_identity'])
+            except (OSError, backup.RecoveryError) as error:
+                record(evidence, "04-backup", dict(online_evidence, discard_error=str(error)))
+            else:
+                record(evidence, "04-backup", dict(online_evidence, discarded=True))
+        raise
+    if online:
+        online_evidence['snapshot_to_stop_seconds'] = max(0, server_stop_ms - receipt['snapshot_at_ms']) / 1000
+        record(evidence, "04-backup", online_evidence)
     old_runner_dir = run_dirs(config, "runner")[-1]
     final = (old_runner_dir / "stdout.log").read_text().splitlines()[-1:] if runner_pids else []
     stopped["runner_final"] = final
@@ -1149,19 +1282,11 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
     require(keep_host or not runner_pids or (final and json.loads(final[0]).get("status") == "stopped"),
             "the runner did not stop cleanly; its last line: %s" % final)
 
-    # 3. A fresh backup with the code that wrote the database.
-    backup_dir = config.instance / "backups" / ("pre-deploy-" + datetime.datetime.now().strftime("%Y%m%dT%H%M%S"))
-    verify_backup = ("recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])\n"
-                     if planned is not None and config.release_branch else "")
-    probe = run([config.python, "-I", "-B", "-c", (
-        "import sys,json; sys.path.insert(0, %r)\n"
-        "from aim_next.profile import load_profile\nfrom aim_next import recovery\n"
-        "p = load_profile(%r)\n"
-        "r = recovery.backup(str(p.db_path), p.instance_id, expected_binding=p.binding, bundle_path=%r)\n"
-        "%s"
-        "print(json.dumps(r, default=str))") % (str(config.live), str(config.server_profile), str(backup_dir), verify_backup)])
-    record(evidence, "04-backup", {"path": str(backup_dir), "exit": probe.returncode, "stdout": probe.stdout, "stderr": probe.stderr})
-    require(probe.returncode == 0, "the backup failed")
+    if not online:
+        probe = take_backup(config, backup_dir, verify_backup)
+        record(evidence, "04-backup", backup_evidence(backup_dir, probe, "stopped", fallback_reason,
+                                                      snapshot_to_stop_seconds=None))
+        require(probe.returncode == 0, "the backup failed")
     if keep_host:
         kept_runner(config, host_policy, held_owner, runner_pids)
 
@@ -1190,8 +1315,14 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
     runner_dir = config.instance / ("run-runner-%02d" % (runs[-1] + 1))
     server = start(config, sha, server_args, server_dir, {"pid": server_pids[0], "identity": live["server"][0][1]})
     ready = wait_line(server_dir / "stdout.log", server)
-    record(evidence, "07-server", {"pid": server.pid, "run": str(server_dir), "ready": ready})
-    require(ready and json.loads(ready).get("status") == "ready", "the server did not report ready: %s" % ready)
+    server_ready = time.monotonic()
+    try:
+        ready_reported = ready and json.loads(ready).get("status") == "ready"
+    except (ValueError, AttributeError):
+        ready_reported = False
+    record(evidence, "07-server", {"pid": server.pid, "run": str(server_dir), "ready": ready,
+                                  "unreachable_seconds": server_ready - server_stop if ready_reported else None})
+    require(ready_reported, "the server did not report ready: %s" % ready)
     # The team is already in place; its setup matches topics by title, which a rename can change, so it does not run again.
     runner = None
     if keep_host:

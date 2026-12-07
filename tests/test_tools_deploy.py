@@ -261,7 +261,8 @@ class Refusals(DeployCase):
         host = FakeHost(self.config)
         self.assertIn("did not stop cleanly", self.refused(host))
         self.assertEqual(self.kills, [(222, 15), (111, 15)])
-        self.assertEqual(host.ran("-c"), [])
+        [probe] = host.ran("-c")
+        self.assertIn("online_backup_unavailable", probe[-1])
 
     def test_a_failed_backup_stops_before_the_fast_forward(self):
         host = FakeHost(self.config, backup=1)
@@ -3270,9 +3271,9 @@ class OutcomeChecksWithTheRelease(Restarting):
         host = ChecksHost(self.config, checks=[(json.dumps(live_view()) + "\n", 0)])
         self.completed(host)
         order = {name: [index for index, argv in enumerate(host.calls) if name in argv] for name in ("record-checks", "enter-stage", "-c", "record-release")}
-        self.assertEqual([len(found) for found in order.values()], [1, 1, 1, 1])
+        self.assertEqual([len(found) for found in order.values()], [1, 1, 2, 1])
         self.assertLess(order["record-checks"][0], order["enter-stage"][0])
-        self.assertLess(order["enter-stage"][0], order["-c"][0], "the piece moves before anything stops (the backup follows the stop)")
+        self.assertLess(order["enter-stage"][0], order["-c"][0], "the piece moves before the online backup attempt")
         self.assertEqual(host.wrote("enter-stage"), [["enter-stage", "p-release-20", "deploy", "--left", "passed"]])
         self.assertEqual(json.loads((self.evidence / "03-stage.json").read_text())["entered"], "deploy")
         self.assertEqual(len([argv for argv in host.calls if "--live" in argv]), 1, "nothing is read or written once the release is live")

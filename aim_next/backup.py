@@ -5,6 +5,7 @@ import fcntl
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import time
 
@@ -15,6 +16,7 @@ from .recovery_io import RecoveryError, require
 
 
 MANIFEST_LIMIT = 16 * 1024 * 1024
+SQLITE_COPY_TIMEOUT_SECONDS = 20.
 
 
 def media_rows(db):
@@ -45,6 +47,19 @@ def reading_bundle(bundle):
         except BlockingIOError as error:
             raise RecoveryError('BUNDLE_BUSY', retryable=True) from error
         yield
+
+
+def discard(bundle, identity):
+    """Discard an owned bundle while holding its directory lock."""
+    folder = io.canonical(str(bundle))
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        info = io.check_info(os.fstat(fd), directory=True, code='BUNDLE_INVALID')
+        require(io.identity(info) == io.identity(folder.lstat()) == identity, 'BUNDLE_INVALID')
+        shutil.rmtree(folder)
+    finally:
+        os.close(fd)
 
 
 def read_manifest(bundle, *, require_writer_record=False):
@@ -81,23 +96,26 @@ def inspect(bundle_path, *, expected_digest=None):
         raise RecoveryError('BUNDLE_INVALID') from error
 
 
-def backup(db_path, instance_id, *, expected_binding, bundle_path):
+def backup(db_path, instance_id, *, expected_binding, bundle_path, bounded_copy=False):
     """Online SQLite snapshot plus all ready immutable media; complete marker last."""
     timings = io.Timings()
     with timings.scope():
-        return _backup(db_path, instance_id, expected_binding, bundle_path, timings)
+        return _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounded_copy)
 
 
-def _backup(db_path, instance_id, expected_binding, bundle_path, timings):
+def _backup(db_path, instance_id, expected_binding, bundle_path, timings, bounded_copy):
     root = io.canonical(bundle_path)
     path = io.canonical(str(db_path))
     authority = Authority(path, instance_id, expected_binding)
     require(not root.exists(), 'BUNDLE_OCCUPIED')
     io.checked(root.parent, True, 'INVALID_REQUEST')
     require(not authority.path.is_relative_to(root) and not path.is_relative_to(root), 'INVALID_REQUEST')
+    bundle_identity = None
+    complete = False
+    discard_partial = bounded_copy
     try:
         root.mkdir(mode=0o700)
-        io.checked(root, True, 'BUNDLE_INVALID')
+        bundle_identity = io.identity(io.checked(root, True, 'BUNDLE_INVALID'))
         (root/'media').mkdir(mode=0o700)
         target = root/'data.sqlite3'
         fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -106,16 +124,18 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings):
             with io.connection(path, code='ORIGINAL_UNAVAILABLE', policy='live') as source:
                 snapshot = sqlite3.connect(str(target), isolation_level=None)
                 try:
-                    # A persistently locked source is a failed bounded attempt,
-                    # not sqlite.backup's otherwise unlimited retry loop.
                     started = time.perf_counter()
                     def progress(status, remaining, total):
                         # CPython 3.9 exposes callback result numbers, not the
                         # SQLITE_BUSY/LOCKED constants introduced later.
-                        if status in (5, 6) and time.perf_counter()-started >= .25:
+                        # A writer can restart the copy without a busy status.
+                        elapsed = time.perf_counter() - started
+                        if ((bounded_copy and elapsed >= SQLITE_COPY_TIMEOUT_SECONDS)
+                                or (status in (5, 6) and elapsed >= .25)):
                             raise RecoveryError('DATABASE_BUSY', retryable=True)
                     with timings.phase('copy'):
                         source.backup(snapshot, pages=64, progress=progress, sleep=.01)
+                    snapshot_at_ms = time.time_ns() // 1_000_000
                 finally:
                     snapshot.close()
                 fence.verify()
@@ -145,9 +165,21 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings):
             io.write_record(temporary, manifest, MANIFEST_LIMIT)
             os.replace(temporary, root/'manifest.json')
             io.flush_path(root, True)
-        return dict(bundle_path=str(root), bundle_digest=io.digest_record(manifest), timings_seconds=timings.seconds)
-    except RecoveryError:
+        result = dict(bundle_path=str(root), bundle_digest=io.digest_record(manifest), bundle_identity=bundle_identity,
+                      snapshot_at_ms=snapshot_at_ms, timings_seconds=timings.seconds)
+        complete = True
+        return result
+    except RecoveryError as error:
+        discard_partial = discard_partial or error.code == 'DATABASE_BUSY'
         raise
     except (OSError, sqlite3.Error, KeyboardInterrupt, ValueError, UnicodeError) as error:
         code = 'DATABASE_BUSY' if io.busy(error) else 'BACKUP_UNCONFIRMED'
+        discard_partial = discard_partial or code == 'DATABASE_BUSY'
         raise RecoveryError(code, retryable=code == 'DATABASE_BUSY', evidence={'bundle_path': str(root)}) from error
+    finally:
+        if discard_partial and not complete and bundle_identity is not None:
+            try:
+                discard(root, bundle_identity)
+            except (OSError, RecoveryError) as error:
+                raise RecoveryError('BACKUP_UNCONFIRMED', 'Could not discard the partial backup',
+                                    evidence={'bundle_path': str(root)}) from error
