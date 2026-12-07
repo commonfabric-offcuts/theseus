@@ -29,6 +29,7 @@ MESSAGE_WRITES = ("message.post", "message.send", "topic.create_and_send", "open
 CARD_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
 CARD_TOPIC_LIMIT = 3
 CARD_HISTORY_WINDOW = 256
+CARD_HISTORY_CATALOG_LIMIT = 256
 CARD_HISTORY_CURSOR_LIMIT = 256
 _CARD_HISTORY_CURSORS = OrderedDict()
 _CARD_HISTORY_CURSORS_LOCK = Lock()
@@ -69,6 +70,16 @@ CARD_HISTORY_POSTS = """
     JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
     WHERE o.actor_id=:member AND """ + CARD_PUBLICATIONS + " AND " + READABLE
 
+CARD_HISTORY_MORE_TOPICS = """
+    SELECT 1 FROM topics t JOIN workspaces w ON w.id=t.workspace_id
+    WHERE t.id NOT IN (SELECT value FROM json_each(:emitted)) AND """ + READABLE + """
+      AND EXISTS (
+          SELECT 1 FROM messages m INDEXED BY public_actor_writing
+          WHERE m.topic_id=t.id AND m.author_id=:member AND m.private_to IS NULL AND m.seq<=:through_seq
+      )
+    LIMIT 1
+"""
+
 CARD_POSTS = (
     "SELECT m.seq,m.id,m.author_id,m.sent_ms," + revision("m") + " AS revision,"
     " CASE WHEN r.kind='retracted' THEN '' ELSE " + words("m", chars=1024, plain=True) + " END AS body"
@@ -92,9 +103,10 @@ def card_history_position(stamp, order):
 class CardHistory:
     """One open All sheet, with one position per topic it has emitted."""
 
-    def __init__(self, identity, through):
+    def __init__(self, identity, through, through_seq):
         self.identity = identity
         self.through = through
+        self.through_seq = through_seq
         self.emitted = {}
         self.lock = Lock()
 
@@ -463,7 +475,8 @@ class Team:
             history, before_ms, before_order = CardHistory.resume(cursor["token"], owner)
         else:
             through = db.execute("SELECT coalesce(max(rowid),0) FROM operations").fetchone()[0]
-            history = CardHistory(owner, through)
+            through_seq = db.execute("SELECT coalesce(max(seq),0) FROM messages").fetchone()[0]
+            history = CardHistory(owner, through, through_seq)
             before_ms = before_order = None
         scope = {"actor": actor, "member": identity, "before_order": before_order, "before_ms": before_ms}
         operations = self._team_card_history_operations(db, scope)
@@ -498,7 +511,20 @@ class Team:
             if page["next_cursor"] is not None:
                 page["next_cursor"] = history.continuation(by_order[emitted[-1]["operation_order"]])
             elif len(operations) > len(window):
-                page["next_cursor"] = history.continuation(window[-1])
+                # A small catalog can prove there are no remaining topics
+                # with keyed existence probes. Otherwise keep walking in
+                # operation windows without scanning the topic catalog.
+                last = window[-1]
+                position = card_history_position(last["recorded_ms"], last["operation_order"])
+                full_catalog = (len(history.emitted) > CARD_HISTORY_CATALOG_LIMIT or db.execute(
+                    "SELECT rowid FROM topics ORDER BY rowid LIMIT 1 OFFSET ?", (CARD_HISTORY_CATALOG_LIMIT,),
+                ).fetchone() is not None)
+                if full_catalog or db.execute(
+                    CARD_HISTORY_MORE_TOPICS,
+                    dict(scope, emitted=_json([topic for topic, sent in history.emitted.items() if sent >= position]),
+                         through_seq=history.through_seq),
+                ).fetchone():
+                    page["next_cursor"] = history.continuation(last)
             return page
 
     def _team_card_history_operations(self, db, scope):

@@ -215,6 +215,16 @@ class CardReadCase(unittest.TestCase):
             refused = self.view(name, dict(scope, cursor=expired))
             self.assertEqual(refused["error"]["code"], "RESYNC_REQUIRED")
 
+    def test_history_finishes_early_when_a_small_catalog_has_no_unseen_topics(self):
+        self.create_topic()
+        self.topic("unrelated")
+        for offset in range(4):
+            self.post("t1", NOW - offset)
+        with patch("aim_next.team.CARD_HISTORY_WINDOW", 2):
+            page = self.view("workspace_team_card_topics", {"actor_id": "agent-a"})
+        self.assertEqual([row["topic_id"] for row in page["items"]], ["t1"])
+        self.assertIsNone(page["next_cursor"])
+
     def test_history_plans_seek_the_operation_range_and_probe_messages_by_key(self):
         self.create_topic()
         scope = {"actor": "owner", "member": "agent-a", "limit": 257,
