@@ -265,6 +265,11 @@ def _release_passage(row, predicted):
         difference = (row['deployed_ms'] - predicted) / MINUTE_MS
         result = 'on time' if difference == 0 else f'{_minutes(abs(difference))} {"late" if difference > 0 else "early"}'
         fields.append(f'Prediction: {result}')
+    for item in row['items']:
+        if 'prediction_miss' in item:
+            minutes = item['prediction_miss']['miss_minutes']
+            grade = f"{abs(minutes)} min {'late' if minutes > 0 else 'early'}" if minutes else 'on time'
+            fields.append(f"#{item['number']} promise: {grade}")
     fields.extend((f"Since previous release {_minutes(row.get('gap_minutes'))}",
                    f"Lead time {_minutes(row.get('lead_minutes'))}"))
     rounds = [item.get('review_rounds') for item in row['items']]
@@ -279,7 +284,8 @@ def _release_passage(row, predicted):
     fields.append((items[:149].rstrip() + '…' if len(items) > 150 else items) or 'No pipeline items')
     if 'schema_step' in row:
         fields.append('Schema step' if row['schema_step'] else 'No schema step')
-    return ' · '.join(fields)
+    words = ' · '.join(fields)
+    return words if len(words) <= 400 else words[:399].rstrip() + '…'
 
 
 def _projected_passage(row):
@@ -440,18 +446,20 @@ def snapshot(view, workspace, *, version=4, previous_stands='', release_day=None
                 item_args = {'workspace_id': workspace, 'number': number}
                 result = historical_item(item_args) if historical_item else view('pipeline_item', item_args)
                 if (window is not None or historical_item) and (result.get('error') or {}).get('code') == 'NOT_FOUND':
-                    items[number] = ('Title unavailable', None, None, None, ())
+                    items[number] = ('Title unavailable', None, None, None, (), None)
                 else:
                     item = result['item']
                     items[number] = (item['title'], _first_build(item), _review_rounds(item), item.get('size'),
-                                     item['pieces'] if version == 5 else ())
-            title, build, rounds, size, history = items[number]
+                                     item['pieces'] if version == 5 else (), item.get('prediction_miss'))
+            title, build, rounds, size, history, grade = items[number]
             sizes.append(size)
             if version == 5:
                 reviews.append(_approved_review(history, deployed))
             shipped.append({'number': number, 'title': title,
                             'review_rounds': rounds,
                             'first_build_ms': build if build is not None and build <= deployed else None})
+            if version == 6 and grade is not None:
+                shipped[-1]['prediction_miss'] = grade
         known_leads = [(deployed - item['first_build_ms']) / MINUTE_MS for item in shipped
                        if item['first_build_ms'] is not None]
         recent_gaps = [gap for gap in gaps[max(0, index + 1 - MEDIAN_WINDOW):index + 1] if gap is not None]
@@ -487,6 +495,22 @@ def _pace_window(at, window):
     return min(PACE_WINDOW_MS, max(0, at - window['start_ms'])) if window else PACE_WINDOW_MS
 
 
+def _blocked_next(groups):
+    rows = []
+    for needs, items in groups.items():
+        title = items[0]['title'].split()
+        for item in items[1:]:
+            shared = 0
+            for left, right in zip(title, item['title'].split()):
+                if left != right:
+                    break
+                shared += 1
+            title = title[:shared]
+        rows.append({'numbers': _compact_item_numbers(items), 'needs': list(needs),
+                     'title': ' '.join(title)[:150]})
+    return rows
+
+
 def _day_snapshot(view, workspace, now, releases, recent, pending, shipped, window):
     args = {'workspace_id': workspace, 'section': 'next', 'chart_forecast_at_ms': now}
     # Resolve any saved numbers the releases already in hand could not settle.
@@ -509,9 +533,13 @@ def _day_snapshot(view, workspace, now, releases, recent, pending, shipped, wind
         held.append({'number': item['number'], 'title': item['title'], 'waiting_for': names,
                      'wait': wait, 'hold': wait, 'first_ms': first, 'late_minutes': _past_due_minutes(first, now)})
         asks.extend(dict(ask, number=item['number']) for ask in item.get('waiting_asks', ()))
-    count = 0
+    queue, blocked = [], {}
     for item in _pipeline_items(view, args, page):
-        count += 1
+        needs = tuple(sorted({need['number'] for need in item.get('needs', ()) if not need['shipped']}))
+        if needs:
+            blocked.setdefault(needs, []).append(item)
+            continue
+        queue.append(item['number'])
         if len(upcoming) == UP_NEXT_COUNT:
             continue
         people = item.get('waiting_for')
@@ -543,9 +571,11 @@ def _day_snapshot(view, workspace, now, releases, recent, pending, shipped, wind
             'lead_cap_minutes': LEAD_CAP_MINUTES, 'releases': releases, 'build_allowance': True,
             **({'chart_asks': asks} if asks else {}),
             'recorded_shipments': sorted(shipped),
-            'day': {'at_ms': now, 'items_left': count, 'shipped_items': shipped_count,
+            'prediction_workspace': workspace, 'prediction_versions': page.get('relevant_versions'),
+            'day': {'at_ms': now, 'items_left': len(queue), 'queue': queue, 'shipped_items': shipped_count,
                     'pace_per_hour': shipped_count * (60 * MINUTE_MS) / sample if sample else 0, 'recent_releases': recent,
                     **({'held_now': held} if held else {}),
+                    **({'blocked_next': _blocked_next(blocked)} if blocked else {}),
                     'up_next': upcoming}}
 
 
@@ -704,7 +734,7 @@ def _day_at(chart, previous, at, zone):
     day = chart['day']
     count, shipped_count = day['items_left'], day['shipped_items']
     sample = _pace_window(day['at_ms'], chart.get('range'))
-    expected = at + round(count * sample / shipped_count) if shipped_count and sample else None
+    expected = at + round(count * sample / shipped_count) if count and shipped_count and sample else None
     gap = chart['releases'][-1]['median_10_minutes'] if chart['releases'] else None
     slow = at + round(count * gap * MINUTE_MS) if expected is not None and gap is not None else None
     if slow is not None and slow <= expected:
@@ -743,9 +773,22 @@ def _day_at(chart, previous, at, zone):
             else:
                 first = None
         rows.append(dict(item, first_ms=first, late_minutes=_past_due_minutes(first, day['at_ms'])))
-    data = dict(chart, day_predictions=_prediction_groups(pending + added),
-                day=dict(day, at_ms=at, expected_ms=expected, slow_ms=slow, up_next=rows,
-                          time_zone=getattr(zone, 'key', 'UTC')))
+    published = dict(day, at_ms=at, expected_ms=expected, slow_ms=slow, up_next=rows,
+                     time_zone=getattr(zone, 'key', 'UTC'))
+    queue = published.pop('queue', None)
+    data = dict(chart, day_predictions=_prediction_groups(pending + added), day=published)
+    if queue is not None:
+        data['day_promises'] = []
+        if expected is not None:
+            named = {row['number']: row['first_ms'] for row in rows if row['first_ms'] is not None}
+            promises = [(number, number, named.get(number, at + round(position * sample / shipped_count)))
+                        for position, number in enumerate(queue, 1)]
+            data['day_promises'] = _prediction_groups(promises)
+            # The finish promise covers the latest of the item times shown on this cover.
+            finish = max(expected, max(stamp for _, _, stamp in promises))
+            published.update(expected_ms=finish, slow_ms=slow if slow is not None and slow > finish else None)
+    if data.get('prediction_versions') is None:
+        data.pop('prediction_versions', None)
     data.pop('recorded_shipments', None)
     return data
 
@@ -797,16 +840,26 @@ def _finish_time(stamp, zone):
 
 def _day_summary(day, zone):
     count = day['items_left']
-    line = f"Next: {count} {'item' if count == 1 else 'items'} left"
+    blocked = day.get('blocked_next', ())
+    line = f"Next: {count} {'item' if count == 1 else 'items'} {'can start' if blocked else 'left'}"
     expected, slow = day['expected_ms'], day['slow_ms']
     if expected is None:
         line += ' · No finish estimate yet'
     else:
-        line += f", done about {_finish_time(expected, zone)} at {day['pace_per_hour']:.1f} items an hour"
+        line += f", done about {_finish_time(expected, zone)}"
+        pace = day['pace_per_hour']
+        if pace and expected - day['at_ms'] <= round(count * 60 * MINUTE_MS / pace) + 1:
+            line += f" at {pace:.1f} items an hour"
         if slow is not None:
             line += f", likely by {_finish_time(slow, zone)}"
-        line += '.'
-    return line
+    if blocked:
+        waiting = sum(value[1] - value[0] + 1 if isinstance(value, list) else 1
+                      for row in blocked for value in row['numbers'])
+        dependencies = sorted({need for row in blocked for need in row['needs']})
+        labels = [str(need) for need in dependencies]
+        names = ' and '.join(labels) if len(labels) <= 2 else ', '.join(labels[:-1]) + ' and ' + labels[-1]
+        line += f" · {waiting} {'waits' if waiting == 1 else 'wait'} on {names}"
+    return line + ('.' if expected is not None else '')
 
 
 def _day_forecast_passages(day):
@@ -888,6 +941,9 @@ def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True, pre
             old_show_next = not window or window['start_ms'] <= previous_at < window['end_ms']
             if show_next == old_show_next:
                 old_day = _day_at(chart, previous, previous_at, zone)
+                if 'prediction_versions' in previous:
+                    # A newer pipeline revision alone does not change the forecast.
+                    old_day['prediction_versions'] = previous['prediction_versions']
         chart = _day_at(chart, previous, now, zone)
         if show_next:
             keep_note = preserve_authored_next and _without_day_summary(before, previous_day) == before

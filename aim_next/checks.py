@@ -28,6 +28,7 @@ from . import check_reading, outcome_rules, speed_checks
 from .outcome_asks import release_held
 from .outcome_end import end_view
 from .releases import disk_freed_readings
+from . import prediction_miss
 from .whispers import private_source_refused
 from .message_edit import words, withheld
 from .work import work_by_topic
@@ -1080,6 +1081,10 @@ class Checks:
         answer = {"instance_id": self.instance_id, "workspace_id": workspace["id"], "workspace_title": workspace["title"],
                   "checks": checks, "next_cursor": oldest if more else None,
                   "relevant_versions": {"checks": self._target_revision(db, workspace["id"])}}
+        if wanted in (None, "prediction-miss"):
+            predictions = prediction_miss.readings(db, workspace["id"], before, limit)
+            if predictions["readings"]:
+                answer["prediction-miss"] = predictions
         if wanted is None:
             disk = disk_freed_readings(db, workspace["id"], before, limit)
             if disk["readings"]:

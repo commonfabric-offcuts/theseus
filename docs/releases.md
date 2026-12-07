@@ -496,6 +496,25 @@ named recipient with current read access gets a link to the Ask. The forecast
 uses the same open Ask records as Waiting on you, so a topic already counted
 there gains no extra count from appearing on the chart.
 
+The day chart's finish estimate covers the Next items whose prerequisites
+have shipped. The cover counts the other items separately and groups them by
+their outstanding prerequisite numbers under Waiting on other work. They
+receive no time until a later refresh sees that their prerequisites shipped.
+Each generated finish forecast keeps its covered item numbers and promised
+times in that cover revision. On the registered day cover, Core keeps an
+item's first published promise for grading. Publishing a fresh chart checks
+both its cover revision and the pipeline snapshot it read. A queue change
+between reading and writing asks the writer to refresh the chart. An item that reaches Build with
+no published promise uses its recorded Build-entry estimate or size allowance.
+Deployment grades each item against that saved time. The release chart and
+Measurements read the same per-release `prediction-miss` records. Positive
+minutes are late and negative minutes are early. Past releases without a
+recorded promise do not acquire a grade retrospectively.
+The `check_readings` view accepts `check_id: "prediction-miss"` for a
+machine reading. Its `prediction-miss` section pages by release number with
+its own `next_cursor` and gives each item's promised time and signed
+`miss_minutes` alongside the actual deployment time.
+
 New chart covers keep one plain release passage per history row after the
 `Release passages` line in the same fence. The chart and its passages come
 from the same snapshot and are trimmed together to fit the cover. Both plots
