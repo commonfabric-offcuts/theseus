@@ -506,6 +506,9 @@
 .stack-answer-question{color:var(--stack-meta-ink)}
 .stack-answer-question strong{flex:none;white-space:nowrap}
 .stack-answer-question span,.stack-answer-words{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stack-answer-waiting{display:flex;min-width:0;align-items:center;gap:.42rem}
+.stack-pending-recipients{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650}
+.stack-answer-waiting .item-waiting{flex:none}
 .stack-answer-reply{
   width:100%;min-height:2.75rem;padding:0;border:0;background:transparent;
   color:inherit;font-size:inherit;text-align:start
