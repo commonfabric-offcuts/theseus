@@ -52,3 +52,19 @@ test('Team previews retain unchanged links when the cursor or other section chan
   assert.equal(section.querySelector('.file-tile').title, 'Revised report');
   assert.ok(updatedRelease.isConnected, 'changing outputs leaves the release link in place');
 });
+
+test('a recent release appears once without hiding a newer release outside the tiles', async () => {
+  const doc = miniDocument();
+  const actor = { actor_id: 'agent' };
+  const tile = { kind: 'release', title: 'Release 477', release: 477, topic_id: 'releases', message_id: 'release-477' };
+  const other = { release: 478, topic_id: 'releases', message_id: 'release-478' };
+  const output = { ...actor, outputs: [tile], releases: [tile, other] };
+  const cards = new TeamCardOutputs({ host: { ownerDocument: doc }, workspace: 'team', read: async () => ({ items: [output] }) });
+  const section = cards.section({ button: () => doc.createElement('button') }, actor, 'Agent');
+  await cards.load([actor.actor_id]);
+  assert.equal(section.querySelector('.file-tile').href, '?topic=releases&message=release-477');
+  assert.equal(section.querySelector('.agent-output-releases').children[0].textContent, 'Releases today: 478');
+  output.releases = [tile];
+  await cards.load([actor.actor_id]);
+  assert.equal(section.querySelector('.agent-output-releases'), null);
+});

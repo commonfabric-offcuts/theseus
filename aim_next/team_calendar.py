@@ -121,13 +121,9 @@ def legacy_posts(db, actor, members, since, until):
 
 class TeamCalendar:
     def _view_workspace_team_card_calendar(self, db, actor, args):
-        actor_ids = args.get("actor_ids")
-        if not isinstance(actor_ids, list) or not 1 <= len(actor_ids) <= LIMITS["workspace_members"]:
-            raise Refusal("INVALID_ARGUMENT", "Name a bounded list of Team agent IDs")
-        actor_ids = [_identifier(identity, "agent ID") for identity in actor_ids]
-        if len(set(actor_ids)) != len(actor_ids):
-            raise Refusal("INVALID_ARGUMENT", "Name each Team agent once")
-        self._team_card_members(db, actor, args.get("workspace_id"), actor_ids)
+        actor_ids, allow_missing = self._team_batch_ids(args)
+        members = self._team_card_members(db, actor, args.get("workspace_id"), actor_ids, allow_missing=allow_missing)
+        actor_ids = [member["id"] for member in members]
         start = calendar_date(args.get("start_date"))
         zone = calendar_zone(args.get("time_zone"))
         now = _now_ms()
@@ -141,8 +137,9 @@ class TeamCalendar:
         for identity in actor_ids:
             for post in timed_posts(db, actor, identity, since, until):
                 counts[identity][bisect_right(boundaries, post["posted_ms"]) - 1] += 1
-        for post in legacy_posts(db, actor, actor_ids, since, until):
-            counts[post["author_id"]][bisect_right(boundaries, post["posted_ms"]) - 1] += 1
+        if actor_ids:
+            for post in legacy_posts(db, actor, actor_ids, since, until):
+                counts[post["author_id"]][bisect_right(boundaries, post["posted_ms"]) - 1] += 1
         for identity in actor_ids:
             items.append({"actor_id": identity, "days": [
                 {"date": day.isoformat(), "post_count": count} for day, count in zip(days, counts[identity])

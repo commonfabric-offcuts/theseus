@@ -238,7 +238,7 @@ REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
     **PEOPLE_VIEWS,
-    "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone"},
+    "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
     "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
     "agent_roles": {"actor_id", "before_version", "limit"},
     "role_stations": {"workspace_id"},
@@ -291,10 +291,10 @@ VIEWS = {
     "retirement": {"retirement_id"},
     "workspace_members": {"workspace_id", "cursor", "limit"},
     "workspace_team": {"workspace_id", "card_locations"},
-    "workspace_team_cards": {"workspace_id", "actor_ids"},
+    "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
-    "workspace_team_card_outputs": {"workspace_id", "actor_ids", "time_zone"},
+    "workspace_team_card_outputs": {"workspace_id", "actor_ids", "time_zone", "allow_missing"},
     "workspace_team_card_output_history": {"workspace_id", "actor_id", "limit", "cursor"},
     "workspace_retired": {"workspace_id", "cursor", "limit"},
     "agent_retirement_preview": {"workspace_id", "actor_id"},

@@ -92,6 +92,11 @@ export function agentReleaseLine(doc, releases, label = 'Releases today') {
   return line;
 }
 
+export function releasesOutsideTiles(outputs, releases) {
+  const tiled = new Set(outputs.filter(row => row.kind === 'release').map(row => row.release));
+  return releases.filter(row => !tiled.has(row.release));
+}
+
 export class TeamCardOutputs {
   constructor({host, workspace, read, openPdf}) {
     Object.assign(this, {host, workspace, read, openPdf, doc: host.ownerDocument});
@@ -121,7 +126,8 @@ export class TeamCardOutputs {
   paint(view, data) {
     const { doc } = this;
     const { body, notice, releases } = view;
-    const releaseRows = data?.releases ?? [];
+    const outputs = data?.outputs ?? null;
+    const releaseRows = releasesOutsideTiles(outputs ?? [], data?.releases ?? []);
     const releaseKey = JSON.stringify(releaseRows);
     if (view.releaseKey !== releaseKey) {
       const line = agentReleaseLine(doc, releaseRows);
@@ -129,8 +135,7 @@ export class TeamCardOutputs {
       view.releaseKey = releaseKey;
     }
 
-    const outputs = data?.outputs ?? null;
-    const outputKey = JSON.stringify(outputs);
+    const outputKey = JSON.stringify([outputs, outputs?.length === 0 && releaseRows.length > 0]);
     if (view.outputKey === outputKey) return;
     const tiles = renderAgentOutputTiles(doc, outputs ?? [], {
       openPdf: this.openPdf,
@@ -143,7 +148,7 @@ export class TeamCardOutputs {
     }
     body.setAttribute('aria-busy', String(!outputs));
     body.replaceChildren(tiles);
-    if (outputs && !outputs.length) {
+    if (outputs && !outputs.length && !releaseRows.length) {
       body.append(node(doc, 'p', 'agent-output-empty agent-card-empty', 'Nothing made in the last two weeks'));
     }
     view.outputKey = outputKey;
@@ -152,7 +157,7 @@ export class TeamCardOutputs {
   async load(ids) {
     try {
       const answer = await this.read('workspace_team_card_outputs', {
-        workspace_id: this.workspace, actor_ids: ids, time_zone: this.timeZone,
+        workspace_id: this.workspace, actor_ids: ids, time_zone: this.timeZone, allow_missing: true,
       });
       if (this.disposed) return;
       for (const item of answer.items) {

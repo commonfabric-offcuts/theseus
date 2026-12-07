@@ -400,7 +400,7 @@ class Team(TeamOutputs):
             idle["where"] = self._team_card_where(db, thread, row["turn_id"])
         return idle
 
-    def _team_card_members(self, db, reader, workspace_id, actor_ids):
+    def _team_card_members(self, db, reader, workspace_id, actor_ids, *, allow_missing=False):
         workspace = self._workspace(db, reader, workspace_id)
         rows = db.execute(
             "SELECT a.id,a.enabled,coalesce(s.end_state,s.state) AS seat_state "
@@ -409,7 +409,7 @@ class Team(TeamOutputs):
             "JOIN actors a ON a.id=member.actor_id AND a.kind='agent' "
             "LEFT JOIN hosted_seats s ON s.agent_id=a.id ORDER BY requested.key",
             (_json(actor_ids), workspace["id"])).fetchall()
-        if len(rows) != len(actor_ids):
+        if not allow_missing and len(rows) != len(actor_ids):
             raise Refusal("FORBIDDEN", "The requested cards must belong to agents on this Team")
         return rows
 
@@ -454,13 +454,9 @@ class Team(TeamOutputs):
         return list(recent.values())
 
     def _view_workspace_team_cards(self, db, actor, args):
-        actor_ids = args.get("actor_ids")
-        if not isinstance(actor_ids, list) or not 1 <= len(actor_ids) <= LIMITS["workspace_members"]:
-            raise Refusal("INVALID_ARGUMENT", "Name a bounded list of Team agent IDs")
-        actor_ids = [_identifier(identity, "agent ID") for identity in actor_ids]
-        if len(set(actor_ids)) != len(actor_ids):
-            raise Refusal("INVALID_ARGUMENT", "Name each Team agent once")
-        members = self._team_card_members(db, actor, args.get("workspace_id"), actor_ids)
+        actor_ids, allow_missing = self._team_batch_ids(args)
+        members = self._team_card_members(db, actor, args.get("workspace_id"), actor_ids, allow_missing=allow_missing)
+        actor_ids = [member["id"] for member in members]
         now = _now_ms()
         since = max(0, now - CARD_WINDOW_MS)
         rows, authors = [], []
