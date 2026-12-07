@@ -624,6 +624,16 @@ test('the page holds a fold or unfold until Core answers it, and an older answer
   assert.deepEqual(laterActs(known, { folded: false, fold_revision: 3, starred: false, star_revision: 0 }).folded, false, 'a later unfold, from another device, shows');
 });
 
+test('archive attribution follows its own aside revision', () => {
+  const archived = { aside: 3, aside_revision: 2, archived_by: 'agent-a' };
+  const personal = { aside: 3, aside_revision: 3 };
+  assert.deepEqual(laterActs(archived, { aside: null, aside_revision: 1 }), archived);
+  assert.deepEqual(laterActs(archived, { folded: true, fold_revision: 1 }),
+    { ...archived, folded: true, fold_revision: 1 });
+  assert.deepEqual(laterActs(archived, personal), personal);
+  assert.deepEqual(laterActs(personal, archived), personal);
+});
+
 // Item 476: an open dossier shows its newest seven messages and one row for the rest, which shows them all as rows
 // for this visit only. It is a way of showing the dossier: every message stays in it, in its place, and nothing is
 // recorded, so latest plus unread and a dossier of seven or fewer read as before.

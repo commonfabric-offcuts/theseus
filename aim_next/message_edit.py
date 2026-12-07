@@ -784,6 +784,9 @@ class MessageEdit:
         echo = write_edit_echo(db, message["id"], number, edited_ms, now_words, body)
         db.execute("INSERT INTO message_revisions(message_id,revision,author_id,operation_id,body,edited_ms,edit_echo) VALUES (?,?,?,?,?,?,?)",
                    (message["id"], number, actor, envelope["operation_id"], body, edited_ms, echo))
+        if len(body) <= 8000 and "archive" in body.lower() and self._actor_kind(db, actor) == "human":
+            from .stacks import record_archive_request_edit
+            record_archive_request_edit(db, message["id"], number, body)
         linked_cover = self._revise_linked_ask(db, actor, message["id"], number)
         # The holder's Save ends the edit session and releases the hold before any correction is queued, so released
         # deliveries are pending again when the corrections run. Any other Save leaves the session as it is.

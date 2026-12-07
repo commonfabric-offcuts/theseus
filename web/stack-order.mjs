@@ -46,6 +46,9 @@ export function laterActs(known, answer) {
     if (!known || !(revision in known)) continue;
     if (!(revision in answer) || answer[revision] < known[revision]) { acts[field] = known[field]; acts[revision] = known[revision]; }
   }
+  const aside = (answer.aside_revision ?? -1) >= (known?.aside_revision ?? 0) ? answer : known;
+  if (aside?.archived_by === undefined) delete acts.archived_by;
+  else acts.archived_by = aside.archived_by;
   const olderCoverRead = answer.cover_read_seq !== undefined &&
     compareCoverReads(known?.cover_read_seq, answer.cover_read_seq) > 0;
   if (olderCoverRead) {

@@ -83,6 +83,7 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
     candidates = db.execute(
         "WITH ranked AS ("
         " SELECT a.message_id, a.revision, json_extract(a.value,'$.through') AS through,"
+        " json_extract(a.value,'$.request.agent_id') AS archived_by,"
         " m.seq, m.author_id, author.kind AS author_kind,"
         " coalesce(o.key,m.seq) AS rank, coalesce(o.tie,m.seq) AS tie, coalesce(o.entry_key,m.seq) AS entry_key,"
         " " + starred + " AS starred"
@@ -125,6 +126,7 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
             "starred": bool(row["starred"]), "through": row["through"], "aside_revision": row["revision"],
             "order_key": row["rank"], "order_tie": row["tie"], "order_entry_key": row["entry_key"], "latest": latest,
             "unread": dossier_unread(db, actor, root, groups),
+            **({"archived_by": row["archived_by"]} if row["archived_by"] else {}),
         })
         last = row
     remaining = following if at == len(candidates) and following <= 8 else None
