@@ -155,8 +155,8 @@ try {
         const second = inReader.getByRole('button', { name: choices[1], exact: true });
         await press(second);
         await waitUntil(() => result.reopened, 'Core did not reopen the exact Ask after unsending the recorded choice');
-        await waitUntil(async () => (await inReader.locator('button:enabled').count()) === 3 &&
-          (await inCover.locator('button:enabled').count()) === 3, 'The reopened Ask did not regain all choices on both surfaces');
+        await waitUntil(async () => (await inReader.locator('button.ask-choice-chip:enabled').count()) === 3 &&
+          (await inCover.locator('button.ask-choice-chip:enabled').count()) === 3, 'The reopened Ask did not regain all choices on both surfaces');
         assert.equal(await page.locator('#messages [data-id="' + result.reopened.replyId + '"]').count(), 0);
         await press(inReader.getByRole('button', { name: /Use the north entrance/ }));
         await inReader.locator('[data-result=chosen]').waitFor();
