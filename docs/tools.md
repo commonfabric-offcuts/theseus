@@ -740,8 +740,16 @@ Targets describe what the outcome wants to keep. The Reader and
 authored-link ceilings subtract the requested improvement from the upper end
 of Triage's Release 389 readings. The existing owner acceptance applies to one
 check and candidate commit. Retrying the same commit beside the same live
-release keeps its recorded hold until the owner accepts it. A fresh pair on
-retry uses its own recording times. The duration check uses the times in the
+release keeps its recorded hold until the owner accepts it. A recurring
+finding replies to the opening message in its existing fix dossier with a
+quoted passage from that revision. A fresh finding opens a dossier.
+Deploy saves the first speed hold report beside the live instance before
+reading the fix dossier. Retrying the same candidate finishes its Tell and
+records the original pair before checking anything new, even when the retry uses a new
+evidence directory. If Core records a refusal because the opening was edited
+or is being edited, deploy reads the opening again and saves the passage
+before retrying. A fresh pair after the owner accepts a recorded hold
+uses its own recording times. The duration check uses the times in the
 original local release-check summary. The browser trace and tools are in deploy evidence
 under `release-speed/`, referenced by `02-speed.json`. A refused or incomplete
 browser run stops deployment before the live processes are stopped.
