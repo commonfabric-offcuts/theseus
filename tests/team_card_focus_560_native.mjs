@@ -158,15 +158,27 @@ try {
     await page.evaluate(() => {
       const { cover_root_id: _first, ...payload } = fixture.payload;
       const { cover_root_id: _second, ...other } = fixture.otherCover;
-      fixture.paintOutputs([fixture.file, { ...payload, title: 'Cover at the byte limit' }, other, fixture.page]);
+      fixture.paintOutputs([fixture.file, { ...payload, title: 'Cover at the byte limit', link: '/updated' }, other, fixture.page]);
     });
     assert.ok(await isFocused(page.getByRole('link', { name: 'Cover at the byte limit' })),
       'Focus follows the same cover when a larger preview omits cover IDs');
     await page.evaluate(() => fixture.paintOutputs([
-      fixture.page, { ...fixture.payload, title: 'Cover with its ID again' }, fixture.otherCover, fixture.file,
+      fixture.page, { ...fixture.payload, title: 'Cover with its ID again', link: '/updated' }, fixture.otherCover, fixture.file,
     ]));
     assert.ok(await isFocused(page.getByRole('link', { name: 'Cover with its ID again' })),
       'Focus follows the same cover when a smaller preview restores cover IDs');
+    await page.evaluate(() => {
+      fixture.later = { ...fixture.payload, cover_root_id: 'cover-three', title: 'Later cover', link: '/later' };
+      fixture.paintOutputs([fixture.otherCover, { ...fixture.payload, title: 'Cover with its ID again', link: '/updated' },
+        fixture.later, fixture.file]);
+    });
+    await page.evaluate(() => {
+      const { cover_root_id: _focused, ...focused } = fixture.payload;
+      const { cover_root_id: _later, ...later } = fixture.later;
+      fixture.paintOutputs([fixture.file, { ...focused, title: 'Same destination', link: '/updated' }, later]);
+    });
+    assert.ok(await isFocused(page.getByRole('link', { name: 'Same destination' })),
+      'Removing a different cover does not move focus to the next cover from the same source');
   });
 
   await check('card-replacement', async page => {

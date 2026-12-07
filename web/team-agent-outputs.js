@@ -73,7 +73,7 @@ export function renderAgentOutputTiles(doc, outputs, { openPdf, onError = () => 
     occurrences.set(identity, occurrence);
     const sourceKey = `output:${identity}:${occurrence}`;
     const key = row.cover_root_id ? `output:cover:${row.cover_root_id}` : sourceKey;
-    grid.append(cardFocusRow(tile, key, row, href ? tile : null, row.kind === 'payload' ? sourceKey : ''));
+    grid.append(cardFocusRow(tile, key, row, href ? tile : null, row.kind === 'payload' ? identity : ''));
   }
   return grid;
 }

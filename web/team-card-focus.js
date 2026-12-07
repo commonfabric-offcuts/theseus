@@ -2,11 +2,11 @@ import { arrange } from './topic-navigation.mjs';
 
 const revisions = new WeakMap();
 
-export function cardFocusRow(row, key, value, control = row, fallbackKey = '') {
+export function cardFocusRow(row, key, value, control = row, sourceKey = '') {
   row.dataset.agentCardRow = key;
   if (control) {
     control.dataset.agentCardFocus = key;
-    if (fallbackKey) control.dataset.agentCardFallback = fallbackKey;
+    if (sourceKey) control.dataset.agentCardSource = sourceKey;
   }
   revisions.set(row, JSON.stringify(value));
   return row;
@@ -14,13 +14,23 @@ export function cardFocusRow(row, key, value, control = row, fallbackKey = '') {
 
 const controlIn = row => row?.dataset.agentCardFocus ? row : row?.querySelector('[data-agent-card-focus]');
 
-// A preview near its response limit can omit cover IDs. Match the source
-// position in that case, but never substitute one known cover for another.
+const hasCoverId = node => node.dataset.agentCardFocus?.startsWith('output:cover:');
+
+// When an oversized preview omits cover IDs, restore the same link only
+// if its source and destination still identify it. Occurrence can change
+// if a cover disappears from that source.
 export function matchingCardControl(previous, controls) {
-  const { agentCardFocus: key, agentCardFallback: fallback } = previous.dataset;
-  return controls.find(node => node.dataset.agentCardFocus === key)
-    ?? (fallback && controls.find(node => node.dataset.agentCardFallback === fallback &&
-      (key === fallback || node.dataset.agentCardFocus === fallback)));
+  const { agentCardFocus: key, agentCardSource: source } = previous.dataset;
+  if (!source || hasCoverId(previous)) {
+    const exact = controls.find(node => node.dataset.agentCardFocus === key);
+    if (exact || !source) return exact;
+  }
+  const matching = controls.filter(node => node.dataset.agentCardSource === source
+    && (!hasCoverId(previous) || !hasCoverId(node)) && node.href === previous.href);
+  if (matching.length === 1) return matching[0];
+  const label = previous.getAttribute('aria-label');
+  const labeled = matching.filter(node => node.getAttribute('aria-label') === label);
+  return labeled.length === 1 ? labeled[0] : null;
 }
 
 export function arrangeCardFocusRows(doc, host, fresh, fallback) {
@@ -37,5 +47,6 @@ export function arrangeCardFocusRows(doc, host, fresh, fallback) {
   if (at < 0 || (active === doc.activeElement && active.isConnected)) return;
   if (doc.activeElement !== doc.body && doc.activeElement !== active && doc.activeElement) return;
   const controls = next.map(controlIn).filter(Boolean);
-  (matchingCardControl(active, controls) || controls[at] || controls.at(-1) || fallback)?.focus({ preventScroll: true });
+  const neighbor = active.dataset.agentCardSource ? fallback : controls[at] ?? controls.at(-1) ?? fallback;
+  (matchingCardControl(active, controls) ?? neighbor)?.focus({ preventScroll: true });
 }
