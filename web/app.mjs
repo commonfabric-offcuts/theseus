@@ -3068,9 +3068,17 @@ function whisperPeople() {
   // Who a leading @name can name (at-names.mjs), as Core reads them (aim_next/addressing.py):
   // the topic's participants and the outcome's team, switched on, never the reader. Writing
   // moved to the outcome's conversation goes to its team.
+  // Until the announced changes have been read, a new member could claim the name.
+  const rosterIsCurrent = () => outcomeMembers !== null && freshness?.enabled && !freshness.stopped &&
+    typeof freshness.hasUnclassifiedContent === 'function' && typeof freshness.dirty?.has === 'function' &&
+    !freshness.hasUnclassifiedContent() && !['topic', 'workspace_members', 'actors', 'availability'].some(key => freshness.dirty.has(key));
   const members = topicId => [...outcomeMembers ?? [], ...topicId === topic?.id ? views?.participants ?? [] : []]
     .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor)
-    .map(person => ({ id: person.actor_id, name: person.name ?? null, ...(actorSeatEnded(person.actor_id) ? { seat_ended: true } : {}) }));
+    .map(person => ({
+      id: person.actor_id, name: person.name ?? null,
+      preferName: person.kind === 'human' && !person.name_truncated && rosterIsCurrent(),
+      ...(actorSeatEnded(person.actor_id) ? { seat_ended: true } : {}),
+    }));
   return { kindOf: name => kinds.get(name), everyone, members };
 }
 // What the page knows of the person's marks: the topic's line, each loaded
@@ -5293,7 +5301,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     updateStatus({ kind: 'manual', message: 'Automatic updates need the updated server. Reload this page to see newer messages.' });
     return;
   }
-  const refreshKeys = () => [...views.refreshKeys(), { key: 'actors', version: 0 },
+  const refreshKeys = () => [...views.refreshKeys(), { key: 'actors', version: 0 }, { key: 'workspace_members', version: 0 },
     { key: 'dossier_draft', version: 0 }];
   const fileCheckpoint = shell.startFileChanges?.(actorCheckpoint) ?? actorCheckpoint;
   freshness = new Freshness({ api, bootstrap, topicId: topic.id, checkpoint,
@@ -5306,14 +5314,25 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
     actorRead: cursor => shell.fileChangesRead(cursor),
     changeGap: () => shell.fileChangesGap(),
     read: operation => registry.cleanup.read(operation), binding: () => ({ ...bootstrap, authority: registry.runtime.current }),
-    keys: item => views.keys(item), refreshKeys, status: updateStatus, live,
+    keys: item => [
+      ...(item.resource_kind === 'workspace' ? [{ key: 'workspace_members', version: item.version }] : []),
+      ...views.keys(item),
+    ], refreshKeys, status: updateStatus, live,
     authorityLost: (binding, failure) => {
       shell.fileChangesGap();
       return registry.parkAuthority(binding, failure.code);
     }, denied: checkAvailability,
     rebuild: async (_read, current) => { if (current()) for (const item of refreshKeys()) freshness.invalidate(item.key, item.version, true); },
     refresh: async (key, version, read, current) => {
-      if (key === 'actors') { await refreshDirectory(true); return current(); }
+      if (key === 'actors') {
+        if (version > 0) {
+          // An actor change can affect the enabled roster without a team or topic edit.
+          freshness.invalidate('workspace_members', 0, true);
+          freshness.invalidate('topic', 0, true);
+        }
+        await refreshDirectory(true); return current();
+      }
+      if (key === 'workspace_members') return refreshMembers({ view: read }, current);
       if (key === 'dossier_draft') {
         const result = await registry.refreshSharedReply(topic.id, read, current, true);
         if (result?.retired && current() && inline?.presentation === result.presentation) {
@@ -6692,16 +6711,24 @@ async function setPresence(kind, target, field, revision, args) {
   if (receipt?.error?.code !== 'REVISION_CONFLICT') return receipt;
   return { ...receipt, error: { ...receipt.error, message: 'Someone else changed this at the same moment. Try again.' } };
 }
-// The team behind the composer's names, read again whenever someone starts
-// naming a recipient, so a change to the team since the page opened shows. A
-// read that fails (busy, offline) keeps the team the page had; only a refusal
-// to list it says the reader can no longer know who is in it.
+// The team behind the composer's names. An admitted change needs a read
+// started after it, and a failed read leaves that change owing a refresh.
 let membersRead = null;
-function refreshMembers(memberApi = api) {
+function refreshMembers(memberApi = api, current = null) {
   if (!topic) return null;
+  if (current && membersRead) return membersRead.catch(() => {}).then(() => current() && refreshMembers(memberApi, current));
   membersRead ??= readMembers(memberApi, bootstrap.instance_id, topic.workspace_id)
-    .catch(error => error.details?.error?.code === 'FORBIDDEN' ? null : outcomeMembers)
-    .then(members => { if (!retired) { outcomeMembers = members; if (views?.participants) paintParticipants(topic, views.participants); } })
+    .catch(error => {
+      if (error.details?.error?.code === 'FORBIDDEN') return null;
+      if (current) throw error;
+      return outcomeMembers;
+    })
+    .then(members => {
+      if (retired || current && !current()) return false;
+      outcomeMembers = members;
+      if (views?.participants) paintParticipants(topic, views.participants);
+      return true;
+    })
     .finally(() => { membersRead = null; });
   return membersRead;
 }
@@ -6712,15 +6739,11 @@ async function refreshSeatPeople() {
     access === listAccessEpoch && !authorityReviewPending();
   if (topicUnavailable) return true;
   if (!currentRun()) return false;
-  const team = async () => {
-    try { return await readMembers(api, bootstrap.instance_id, topic.workspace_id); }
-    catch (error) { if (error.details?.error?.code === 'FORBIDDEN') return null; throw error; }
-  };
-  let answer, members;
+  let answer, teamRead;
   try {
-    [answer, members] = await Promise.all([
+    [answer, teamRead] = await Promise.all([
       api.view('topic', { topic_id: id }, { readClass: 'background' }).then(reply => checkedView(reply, bootstrap.instance_id)),
-      team(),
+      refreshMembers(api, currentRun),
     ]);
   } catch (error) {
     if (!currentRun()) return false;
@@ -6728,8 +6751,7 @@ async function refreshSeatPeople() {
     throw error;
   }
   if (topicUnavailable) return true;
-  if (!currentRun() || !Array.isArray(answer.participants) || !Array.isArray(current.participants)) return false;
-  outcomeMembers = members;
+  if (!currentRun() || teamRead === false || !Array.isArray(answer.participants) || !Array.isArray(current.participants)) return false;
   const ended = new Set(answer.participants.filter(person => person.seat_ended).map(person => person.actor_id));
   current.participants = current.participants.map(person => ended.has(person.actor_id) ? { ...person, seat_ended: true } : person);
   paintParticipants(topic, current.participants);
