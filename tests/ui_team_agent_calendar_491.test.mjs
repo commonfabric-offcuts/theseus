@@ -9,7 +9,7 @@ test('the current calendar shows last week and this week, starting on Sunday', (
   assert.equal(currentCalendarStart('2027-01-01'), '2026-12-20');
 });
 
-test('only days with posts or outputs can be opened after their range loads', () => {
+test('a recorded calendar day with no posts can be opened after its range loads', () => {
   const doc = miniDocument();
   const calendar = new TeamCardCalendar({ host: { ownerDocument: doc }, workspace: 'work' });
   calendar.today = '2026-12-07';
