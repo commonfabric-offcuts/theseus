@@ -67,8 +67,13 @@ title, file count, live base, candidate and tree. The candidate is the clean
 merge of the two exact carries in that order. Prepare one release dossier
 for the group, one card per item, and a merge body with both Pipeline numbers.
 
-Run `tools/landing/release_group.py compare FOLDER RECEIPTS --fallback-at-ms TIME --with-sources`
-directly. It admits the two source comparisons to separate lane slots, then
+Run the group command directly.
+
+```sh
+/usr/bin/python3 -I tools/landing/release_group.py compare FOLDER RECEIPTS --fallback-at-ms TIME --with-sources
+```
+
+It admits the two source comparisons to separate lane slots, then
 admits the combined comparison after both sources pass. The individual
 checks still record their ordinary results and offers. The landing folder
 keeps a timing receipt with the start and finish of each comparison and the
