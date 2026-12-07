@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from .ask_cover import has_stale_choices
 from .contract import READABLE
 from .message_edit import held_refusal, is_held, mark, revision, withheld
 from .outcome_asks import record_ask
@@ -42,19 +43,40 @@ def _answer(db, reader, ask, link, question):
             or reply["topic_id"] != ask["topic_id"]):
         return None
     return {
-        "kind": "choice", "ask_id": ask["id"], "question_revision": question["revision"],
+        "kind": choice.get("kind", "choice"), "ask_id": ask["id"], "question_revision": question["revision"],
         "actor_id": link["actor_id"], "reply_id": reply["id"], "option": mark(reply["id"], 1, choice["option"]),
         "ordinal": choice["ordinal"], "at_ms": reply["sent_ms"],
     }
 
 
 def _row(question, answer, actions):
-    return dict({key: question[key] for key in ("ask_id", "actor_id", "revision", "text", "options", "default", "reason")},
-                answer=answer, **actions)
+    row = dict({key: question[key] for key in ("ask_id", "actor_id", "revision", "text", "options", "default", "reason")},
+               answer=answer, **actions)
+    if answer and answer["kind"] == "stale":
+        row["stale_generation"] = question.get("stale_generation", 0)
+    return row
+
+
+def _reopen_actions(db, reader, ask, answer):
+    result = {"can_choose": False}
+    if (answer["kind"] != "stale" or reader not in (ask["author_id"], answer["actor_id"])
+            or not ask["topic_readable"] or ask["archived"] or ask["replaced_by"] is not None):
+        return result
+    can_reopen = db.execute(
+        "SELECT NOT EXISTS (SELECT 1 FROM question_closures WHERE message_id=:ask) "
+        "AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=:ask) "
+        "AND NOT EXISTS (SELECT 1 FROM message_revisions WHERE message_id=:reply AND revision>1) "
+        "AND NOT EXISTS (SELECT 1 FROM message_edit_sessions WHERE message_id=:reply AND state='open') "
+        "AND NOT EXISTS (SELECT 1 FROM outcome_reached WHERE workspace_id=:workspace) "
+        "AND NOT EXISTS (SELECT 1 FROM outcome_ends WHERE workspace_id=:workspace AND state<>'open')",
+        {"ask": ask["id"], "reply": answer["reply_id"], "workspace": ask["workspace_id"]}).fetchone()[0]
+    if can_reopen and not record_ask(db, ask["id"], ask["workspace_id"], ask["topic_id"]):
+        result["can_reopen_stale"] = True
+    return result
 
 
 def _actions(db, reader, ask, question):
-    if (reader != question["actor_id"] or not ask["topic_readable"] or ask["archived"] or ask["go_ahead"]
+    if (reader != question["actor_id"] or not ask["topic_readable"] or ask["archived"]
             or ask["replaced_by"] is not None
             or record_ask(db, ask["id"], ask["workspace_id"], ask["topic_id"])):
         return {"can_choose": False}
@@ -63,9 +85,14 @@ def _actions(db, reader, ask, question):
         "AND NOT EXISTS (SELECT 1 FROM outcome_reached WHERE workspace_id=?) "
         "AND NOT EXISTS (SELECT 1 FROM outcome_ends WHERE workspace_id=? AND state<>'open')",
         (ask["topic_id"], reader, ask["workspace_id"], ask["workspace_id"])).fetchone()[0] == 1
-    if active and ask["revision"] > question["revision"]:
+    if active and not ask["go_ahead"] and ask["revision"] > question["revision"]:
         return {"can_choose": False, "can_reply_after_edit": True}
-    return {"can_choose": active and ask["revision"] == question["revision"]}
+    current = active and ask["revision"] == question["revision"]
+    actions = {"can_choose": current and not ask["go_ahead"] and bool(question["options"])}
+    if current and has_stale_choices(ask, question):
+        actions["can_close_stale"] = True
+        actions["stale_generation"] = question.get("stale_generation", 0)
+    return actions
 
 
 def reply_choice(db, reader, reply_id, ask_id, author_id):
@@ -93,17 +120,17 @@ def ask_rows(db, reader, ask_id, waiting_on):
     rows = []
     for link in links:
         question = json.loads(link["value"])
-        if link["active"] and link["actor_id"] in waiting_on and question["options"]:
+        if link["active"] and link["actor_id"] in waiting_on and (question["options"] or has_stale_choices(ask, question)):
             rows.append(_row(question, None, _actions(db, reader, ask, question)))
         else:
             answer = _answer(db, reader, ask, link, question)
             if answer is not None:
-                rows.append(_row(question, answer, {"can_choose": False}))
+                rows.append(_row(question, answer, _reopen_actions(db, reader, ask, answer)))
     return rows
 
 
 def cover_wait_actions(db, reader, wait):
-    if not wait.get("ask_id") or not wait.get("options"):
+    if not wait.get("ask_id") or not (wait.get("options") or wait.get("default")):
         return {}
     ask = _public_message(db, reader, wait["ask_id"])
     return _actions(db, reader, ask, wait) if ask is not None else {}
@@ -117,7 +144,7 @@ def cover_answers(db, reader, root_id):
             question = json.loads(link["value"])
             answer = _answer(db, reader, ask, link, question)
             if answer is not None:
-                rows.append(_row(question, answer, {"can_choose": False}))
+                rows.append(_row(question, answer, _reopen_actions(db, reader, ask, answer)))
     return rows
 
 
@@ -135,7 +162,7 @@ def cover_decision_words(db, reader, root_id, reply_id, cover_ms, *, decision_on
         return None
     question = json.loads(link["value"])
     answer = _answer(db, reader, ask, link, question)
-    if answer is None or answer["reply_id"] != reply_id:
+    if answer is None or answer["kind"] != "choice" or answer["reply_id"] != reply_id:
         return None
     age = cover_ms - answer["at_ms"]
     if age < (0 if decision_only_revision is not None else DECISION_RECENCY_MS):

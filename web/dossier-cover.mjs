@@ -1012,7 +1012,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       continue;
     }
     const row = line('cover-wait', [wait]);
-    const choices = choiceControls(doc, wait, ctx);
+    const choices = choiceControls(doc, wait, { ...ctx, ...ctx.waitActions?.(wait) });
     if (choices) row.append(element(doc, 'span', 'cover-words', wait.text), choices);
   }
   if (decided.length) {

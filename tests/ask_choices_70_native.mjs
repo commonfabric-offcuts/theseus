@@ -282,7 +282,7 @@ try {
       const friday = row.getByRole('button', { name: options[1], exact: true });
       const other = row.getByRole('button', { name: 'Other…' });
       await morning.waitFor();
-      assert.equal(await row.locator('button').count(), 3);
+      assert.equal(await row.locator('button').count(), 4);
       const border = button => button.evaluate(el => {
         const css = getComputedStyle(el);
         return { color: css.borderTopColor, width: css.borderTopWidth };
@@ -313,7 +313,7 @@ try {
       if (!await cardDefault.isVisible()) await press(askCard.locator('.stack-head .stack-who'));
       await cardDefault.waitFor();
       await askCard.getByText(question, { exact: true }).waitFor();
-      assert.equal(await cardRow.locator('button').count(), 3);
+      assert.equal(await cardRow.locator('button').count(), 4);
       if (mobile) assert.ok((await cardFriday.boundingBox()).height >= 44);
       await picture(askCard, 'ask-card');
       const coverWait = cover.getByRole('link', { name: 'Waits on you' });
@@ -410,9 +410,9 @@ try {
       } finally { clearTimeout(commandTimeout); }
       try {
         await actionRow.getByRole('button', { name: /sending/ }).waitFor();
-        assert.equal(await actionRow.locator('button:disabled').count(), 3);
-        assert.equal(await row.locator('button:disabled').count(), 3);
-        assert.equal(await cardRow.locator('button:disabled').count(), 3);
+        assert.equal(await actionRow.locator('button:disabled').count(), 4);
+        assert.equal(await row.locator('button:disabled').count(), 4);
+        assert.equal(await cardRow.locator('button:disabled').count(), 4);
         await picture(choiceHost, 'sending');
       } finally { release(); }
       await cardRow.locator('[data-result=chosen]').waitFor({ state: 'attached' });

@@ -425,6 +425,9 @@ class Reactions:
             raise Refusal("NOT_A_GO_AHEAD", "This message does not ask for a go-ahead; reply to it instead")
         if actor not in json.loads(message["addressees"]) or self._actor(db, actor)["kind"] != "human":
             raise Refusal("NOT_ASKED", "Only a person this message asks can answer it")
+        from .ask_cover import is_closed_as_stale
+        if is_closed_as_stale(db, message["id"], actor):
+            raise Refusal("QUESTION_NOT_WAITING", "Reopen the stale Ask before answering")
         if self._withdrawal_value(db, message["id"]) is not None or removal_value(db, message["id"]) is not None:
             raise Refusal("QUESTION_WITHDRAWN", "This question was withdrawn; reply in words instead", recorded=False)
         if self._question_closed(db, message["id"]) is not None:

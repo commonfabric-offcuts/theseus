@@ -158,12 +158,15 @@ class Removal:
             return {'message_id': message['id'], 'topic_id': message['topic_id'], 'removal': existing, 'changed': False}, []
         if kind == 'unsent' and self._removal_action(db, actor, message['id']) != 'unsend':
             raise Refusal('MESSAGE_SEEN', 'This message has been seen, replied to, quoted elsewhere or opened in Edit. You can retract it instead.', recorded=False)
+        return self._record_message_removal(db, actor, message, envelope['operation_id'], kind)
+
+    def _record_message_removal(self, db, actor, message, operation_id, kind):
         from .delivery import _now_ms
         now = _now_ms()
         readers = self._message_readers(db, message, actor)
         if kind == 'unsent':
             affected_waits = self._cover_wait_roots(db, [message['id']])
-        db.execute('INSERT INTO message_removals VALUES (?,?,?,?,?)', (message['id'], kind, actor, now, envelope['operation_id']))
+        db.execute('INSERT INTO message_removals VALUES (?,?,?,?,?)', (message['id'], kind, actor, now, operation_id))
         joined = [row[0] for row in db.execute(
             "SELECT a.message_id FROM message_acts a INDEXED BY stack_joins "
             "WHERE a.kind='join' AND json_extract(a.value,'$.into')=? "
@@ -198,7 +201,7 @@ class Removal:
                     notices += 1
         topic = db.execute('SELECT * FROM topics WHERE id=?', (message['topic_id'],)).fetchone()
         affected = self._remove_decision(db, actor, message['id'], now)
-        affected += self._removed_waits(db, actor, topic, message['id'])
+        affected += self._removed_waits(db, message['author_id'], topic, message['id'], by=actor)
         db.execute('UPDATE conversation_items SET settled=1 WHERE message_id=?', (message['id'],))
         self._removed_conversation_answer(db, message['id'])
         if kind == 'unsent':
@@ -251,7 +254,7 @@ class Removal:
             self._change(db, 'actor', reader, 'reaction', parent, version)
         return [{'kind': 'reaction', 'id': parent, 'version': version}]
 
-    def _removed_waits(self, db, actor, topic, message_id):
+    def _removed_waits(self, db, actor, topic, message_id, *, by=None):
         from .outcome_asks import record_ask
         from .questions import exact_reply_start
         from .reactions import answered_yes
@@ -277,7 +280,8 @@ class Removal:
                           + (' AND m.id=?' if exact else '') + ' ORDER BY a.seq',
                           (topic['id'], actor, message['seq']) + ((message['reply_to'],) if exact else ())).fetchall()
         for ask in asks:
-            linked = db.execute("SELECT json_array_length(value, '$.options') FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
+            linked = db.execute("SELECT json_array_length(value, '$.options')>0 OR json_extract(value,'$.choice.kind')='stale' "
+                                "FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
                                 (ask['id'], actor)).fetchone()
             if (linked and message['reply_to'] != ask['id']
                     or message['private_to'] is not None and message['private_to'] != ask['author_id']
@@ -285,7 +289,7 @@ class Removal:
                     or self._answered_since(db, topic, actor, ask)
                     or answered_yes(self._reaction_row(db, actor, ask['id'], 'thumb'))):
                 continue
-            reopened = self._set_linked_wait(db, actor, ask['id'], True, by=actor)
+            reopened = self._set_linked_wait(db, actor, ask['id'], True, by=by)
             if reopened and linked[0]:
                 self._question_changed(db, actor, ask, topic['version'] + 1)
             affected.extend(reopened)

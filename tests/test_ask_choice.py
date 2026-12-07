@@ -24,7 +24,8 @@ class AskChoiceCase(fixtures.ReaderCase):
             with self.subTest(expected=expected[:80]):
                 self.assertEqual(_ask_wait_text(body), expected)
 
-    def ask(self, *, topic="t1", people=("owner",), options=("First", "Second"), go_ahead=False, parent=None, sender="agent-a"):
+    def ask(self, *, topic="t1", people=("owner",), options=("First", "Second"), go_ahead=False, parent=None, sender="agent-a",
+            default=None):
         cover = self.store.view(sender, "dossier_cover", {"message_id": parent}) if parent else None
         args = {
             "body": "Which option?", "addressees": list(people), "intent": "ask", "go_ahead": go_ahead,
@@ -33,7 +34,7 @@ class AskChoiceCase(fixtures.ReaderCase):
                 "cover_revision": cover["cover_revision"] if cover else 0,
                 "questions": [
                     {"actor_id": person, "text": "Which option?", "options": list(options),
-                     "default": options[0] if options else None, "reason": None if options else "An open question"}
+                     "default": options[0] if options else default, "reason": None if options else "An open question"}
                     for person in people
                 ],
             },
@@ -53,6 +54,94 @@ class AskChoiceCase(fixtures.ReaderCase):
     def waiting(self, ask):
         cover = self.store.view("owner", "dossier_cover", {"message_id": ask})["cover"]
         return {(row["ask_id"], row["actor_id"]) for row in cover["waiting"]} if cover else set()
+
+    def close_stale(self, ask, *, actor="owner", revision=1, generation=0, op=None):
+        return self.command("message.close_stale", {"generation": generation}, target={"message_id": ask},
+                            expected={"message_revision": revision}, actor=actor, op=op)
+
+    def reopen_stale(self, ask, reply, *, actor="owner", op=None):
+        return self.command("message.reopen_stale", {"reply_id": reply}, target={"message_id": ask},
+                            actor=actor, op=op)
+
+    def test_stale_reply_settles_only_its_wait_and_either_party_can_reopen_it(self):
+        self.participation("other-reader", True)
+        ask = self.ask(people=("owner", "other-reader"))
+        another = self.ask(parent=ask)
+        self.rejected(self.close_stale(ask, actor="agent-a"), "NOT_ASKED")
+        self.rejected(self.close_stale(ask, revision=0), "REVISION_CONFLICT")
+        first = self.close_stale(ask, op="close-for-testing")
+        choice = self.committed(first)["choice"]
+        reply = choice["reply_id"]
+        self.assertEqual(self.close_stale(ask, op="close-for-testing"), first)
+        self.assertEqual((choice["kind"], choice["ordinal"]), ("stale", None))
+        delivery = next(item for item in self.store.view("agent-a", "deliveries", {})["items"] if item["message_id"] == reply)
+        self.assertIn("thinks these choices are stale", delivery["message"]["body"])
+        self.assertEqual(delivery["message"]["ask_choice"]["kind"], "stale")
+        self.assertEqual(self.waiting(ask), {(ask, "other-reader"), (another, "owner")})
+        read = lambda actor: self.source({"kind": "message", "id": ask}, actor)["question"]
+        for actor in ("owner", "agent-a"):
+            row = next(row for row in read(actor)["choice_rows"] if row["actor_id"] == "owner")
+            self.assertTrue(row["can_reopen_stale"])
+            self.assertFalse(row["can_choose"])
+        self.rejected(self.reopen_stale(ask, reply, actor="other-reader"), "FORBIDDEN")
+        reopened = self.reopen_stale(ask, reply, actor="agent-a", op="reopen-for-testing")
+        self.assertEqual(self.committed(reopened)["removal"]["by"], "agent-a")
+        self.assertEqual(self.reopen_stale(ask, reply, actor="agent-a", op="reopen-for-testing"), reopened)
+        self.assertEqual(self.waiting(ask), {(ask, "owner"), (ask, "other-reader"), (another, "owner")})
+        row = next(row for row in read("owner")["choice_rows"] if row["actor_id"] == "owner")
+        self.assertTrue(row["can_choose"])
+        self.assertTrue(row["can_close_stale"])
+        self.assertIsNone(row["answer"])
+        self.assertEqual(self.sql("SELECT ask_message_id FROM topic_waiting WHERE topic_id='t1' AND actor_id='owner'"), [(ask,)])
+
+        self.rejected(self.close_stale(ask, op="delayed-other-device"), "REVISION_CONFLICT")
+        self.assertEqual(row["stale_generation"], 1)
+        next_reply = self.committed(self.close_stale(ask, generation=1))["choice"]["reply_id"]
+        self.rejected(self.reopen_stale(ask, reply), "STALE_ANSWER_CHANGED")
+        self.committed(self.reopen_stale(ask, next_reply))
+        normal = self.committed(self.choose(ask))["choice"]["reply_id"]
+        self.rejected(self.reopen_stale(ask, normal, actor="agent-a"), "STALE_ANSWER_CHANGED")
+
+    def test_stale_go_ahead_default_restores_the_wait_and_ordinary_answer(self):
+        formal = self.ask(options=(), go_ahead=True, default="Go ahead")
+        plain = self.ask(options=(), go_ahead=True)
+        self.rejected(self.close_stale(plain), "INVALID_ARGUMENT")
+        row = self.source({"kind": "message", "id": formal})["question"]["choice_rows"][0]
+        self.assertTrue(row["can_close_stale"])
+        self.assertFalse(row["can_choose"])
+        reply = self.committed(self.close_stale(formal))["choice"]["reply_id"]
+        answer = lambda: self.command("message.answer", {"answer": "yes"}, target={"message_id": formal},
+                                      expected={"answer_revision": 0})
+        self.rejected(answer(), "QUESTION_NOT_WAITING")
+        self.committed(self.reopen_stale(formal, reply))
+        self.assertIn((formal, "owner"), self.waiting(formal))
+        self.committed(answer())
+
+    def test_an_edited_stale_reply_cannot_be_withdrawn_by_the_asker(self):
+        ask = self.ask()
+        reply = self.committed(self.close_stale(ask))["choice"]["reply_id"]
+        self.committed(self.command("message.edit", {"body": "I now prefer the first option."},
+                                    target={"message_id": reply}, expected={"message_revision": 1}))
+        self.rejected(self.reopen_stale(ask, reply, actor="agent-a"), "STALE_ANSWER_CHANGED")
+        question = self.source({"kind": "message", "id": ask}, "agent-a")["question"]
+        self.assertFalse(question["choice_rows"][0].get("can_reopen_stale", False))
+        self.assertEqual(self.waiting(ask), set())
+
+    def test_reopen_keeps_an_open_reply_draft_and_a_later_written_answer(self):
+        ask = self.ask()
+        reply = self.committed(self.close_stale(ask))["choice"]["reply_id"]
+        self.committed(self.command("message.edit_open", {"holder": "open-draft"}, target={"message_id": reply}))
+        held = self.reopen_stale(ask, reply, actor="agent-a")
+        self.rejected(held, "MESSAGE_HELD")
+        self.assertFalse(held["recorded"])
+        self.assertEqual(self.sql("SELECT state FROM message_edit_sessions WHERE message_id=?", (reply,)), [("open",)])
+        self.committed(self.command("message.edit_close", {"holder": "open-draft"}, target={"message_id": reply}))
+        self.committed(self.command("message.post", {
+            "body": "The second option will work.", "reply_to": ask, "addressees": ["agent-a"], "intent": "tell",
+        }, {"topic_id": "t1"}))
+        self.rejected(self.reopen_stale(ask, reply, actor="agent-a"), "STALE_ANSWER_CHANGED")
+        self.assertEqual(self.waiting(ask), set())
+        self.assertIsNone(self.source({"kind": "message", "id": reply}).get("removal"))
 
     def test_literal_choice_exact_wait_and_retry(self):
         self.participation("other-reader", True)

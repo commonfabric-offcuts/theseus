@@ -15,8 +15,11 @@ function savedChoice(receipt, request, row) {
 let runtime = null;
 export const configureAskChoices = provide => { runtime = provide; };
 export const removeChoiceReply = id => runtime?.()?.removeReply(id);
-export const hasChoiceOptions = row => Boolean(row?.ask_id && Array.isArray(row.options) && row.options.length &&
-  (typeof row.can_choose === 'boolean' || row.answer?.kind === 'choice'));
+export const hasChoiceOptions = row => Boolean(row?.ask_id && Array.isArray(row.options) &&
+  (row.can_close_stale || row.answer?.kind === 'stale' || row.options.length &&
+    (typeof row.can_choose === 'boolean' || row.answer?.kind === 'choice')));
+
+const choiceSurface = group => group.closest('.dossier-cover, .cover-pills, .message-card, .sheet-dossier-ask, #reader');
 
 // One press and one saved operation belong to the Ask and addressed person,
 // whether they press in a cover or in the Reader.
@@ -24,11 +27,21 @@ export class AskChoices {
   constructor({ api, instanceId, authority, current = () => true, removed = () => false, refresh = () => {}, other = () => {} }) {
     Object.assign(this, { api, instanceId, authority, current, removed, refresh, other });
     this.states = new Map();
+    this.staleStates = new Map();
   }
   state(row) { return this.states.get(keyOf(row)); }
+  staleState(row) {
+    const state = this.staleStates.get(keyOf(row));
+    return state?.replyId === (row.answer?.reply_id ?? null) && state.generation === row.stale_generation ? state : null;
+  }
   learn(row) {
     const state = this.state(row);
     const confirmed = row.answer?.reply_id && !this.removed(row.answer.reply_id);
+    const stale = this.staleStates.get(keyOf(row));
+    if (stale && (row.stale_generation > stale.generation || stale.done && !this.staleState(row))) {
+      if (stale.replyId && this.reopenFocus?.key === keyOf(row)) this.reopenFocus.approved = true;
+      this.staleStates.delete(keyOf(row));
+    }
     if (state && (confirmed || state.request && row.revision > state.request.expected.message_revision)) {
       return this.states.delete(keyOf(row));
     }
@@ -42,7 +55,7 @@ export class AskChoices {
   }
   async choose(row, ordinal, changed, group) {
     const key = keyOf(row), previous = this.state(row);
-    if (!this.current() || row.can_choose !== true || previous?.busy || previous?.reply ||
+    if (!this.current() || row.can_choose !== true || this.staleState(row)?.request || previous?.busy || previous?.reply ||
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
     let request = previous?.request;
     if (request && (request.args.ordinal !== ordinal || request.expected.message_revision !== row.revision)) return;
@@ -81,6 +94,81 @@ export class AskChoices {
     if (this.current()) {
       changed();
       this.refresh(row.ask_id);
+    }
+  }
+
+  async changeStale(row, group, changed) {
+    const replyId = row.answer?.reply_id ?? null;
+    const reopening = replyId !== null;
+    const previous = this.staleState(row), choice = this.state(row);
+    if (!this.current() || previous?.busy || previous?.done || choice?.request || choice?.reply ||
+        !(reopening ? row.can_reopen_stale : row.can_close_stale)) return;
+    const key = keyOf(row), kind = reopening ? 'message.reopen_stale' : 'message.close_stale';
+    const generation = row.stale_generation;
+    const { authority_id, authority_epoch } = this.authority();
+    const expected = { authority: { authority_id, authority_epoch } };
+    if (!reopening) expected.message_revision = row.revision;
+    const request = previous?.request ?? { v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(), kind,
+      target: { message_id: row.ask_id }, expected, args: reopening ? { reply_id: replyId } : { generation } };
+    if (!samePin(request.expected.authority, expected.authority)) return;
+    const pending = { replyId, generation, request, busy: true, anchor: new WeakRef(group) };
+    if (reopening && group.contains(group.ownerDocument.activeElement)) {
+      this.reopenFocus = { key, group: pending.anchor, surface: choiceSurface(group), approved: false };
+    }
+    this.staleStates.set(key, pending); changed();
+    let receipt, failure;
+    try { receipt = await this.api.command(request); }
+    catch (error) { failure = error; receipt = attemptOf(error)?.details; }
+    if (this.staleStates.get(key) !== pending) return;
+    const exact = exactOperation(receipt, request) && receipt.kind === kind;
+    const result = receipt?.result;
+    const saved = exact && receipt.recorded === true && receipt.status === 'committed' && result?.message_id === row.ask_id &&
+      (reopening ? result.reply_id === replyId && result.removal?.kind === 'retracted'
+        : result.choice?.kind === 'stale' && result.choice.reply_id);
+    const missed = exact && ['rejected', 'retryable'].includes(receipt.status)
+      ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
+    const refused = (exact && receipt.recorded === true || !previous?.request) &&
+      ['busy', 'restarted', 'conflict', 'refused'].includes(missed?.kind);
+    if (saved) {
+      this.staleStates.set(key, { replyId, generation, done: true, anchor: pending.anchor });
+      if (reopening && this.reopenFocus?.key === key) this.reopenFocus.approved = true;
+    } else if (refused) {
+      this.staleStates.set(key, { replyId, generation, anchor: pending.anchor,
+        notice: missed.why || NOT_TAKEN[missed.kind] || 'The Ask could not be changed.',
+        ...(missed.kind === 'busy' ? { request } : {}) });
+      if (this.reopenFocus?.key === key) this.reopenFocus = null;
+    } else {
+      this.staleStates.set(key, { replyId, generation, request, anchor: pending.anchor,
+        notice: reopening ? 'Reopen unconfirmed. Press Reopen to check.' : 'Close unconfirmed. Press Close as stale to check.' });
+    }
+    if (this.current() && samePin(request.expected.authority, this.authority())) {
+      changed();
+      this.refresh(row.ask_id);
+      if (saved && reopening) this.restoreChoiceFocus(key, group.ownerDocument);
+    }
+  }
+
+  restoreChoiceFocus(key, doc) {
+    const hint = this.reopenFocus;
+    if (!hint?.approved || hint.key !== key) return;
+    const old = hint.group.deref(), focus = doc.activeElement;
+    if (focus !== doc.body && !old?.contains(focus)) {
+      this.reopenFocus = null;
+      return;
+    }
+    const oldSurface = hint.surface, reader = oldSurface?.closest('#reader');
+    const groups = [...doc.querySelectorAll(`[data-choice-key="${CSS.escape(key)}"]`)].filter(candidate =>
+      candidate.dataset.waitingChoice === 'true' && candidate.getClientRects().length &&
+      candidate.closest('#reader') === reader);
+    const replacement = groups.find(candidate => choiceSurface(candidate) === oldSurface) ??
+      groups.find(candidate => choiceSurface(candidate)?.className === oldSurface?.className);
+    if (!replacement) return;
+    const first = replacement.querySelector('button.ask-choice-chip:not(:disabled)') ??
+      choiceSurface(replacement)?.querySelector('button[data-react="yes"]:not(:disabled), button.cover-answer:not(:disabled)') ??
+      replacement.querySelector('.ask-choice-close:not(:disabled)');
+    if (first) {
+      first.focus({ preventScroll: true });
+      this.reopenFocus = null;
     }
   }
 
@@ -217,6 +305,9 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
+  const stale = answer?.kind === 'stale';
+  const canClose = !answer && row.can_close_stale === true && row.actor_id === viewer && Boolean(owner);
+  const canReopen = stale && row.can_reopen_stale === true && Boolean(owner);
   const actionable = !answer && row.can_choose === true && row.actor_id === viewer &&
     Number.isSafeInteger(row.revision) && row.revision > 0 && Boolean(owner);
   const edited = replyAfterEdit && row.can_reply_after_edit === true;
@@ -225,6 +316,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   group.setAttribute('role', 'group'); group.setAttribute('aria-label', row.text);
   const key = keyOf(row), settled = owner?.learn(row);
   const controls = [];
+  let other, close, reopen;
   const buttons = row.options.map((option, ordinal) => {
     const chip = doc.createElement(actionable ? 'button' : 'span');
     chip.className = 'ask-choice-chip';
@@ -244,14 +336,14 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     return { chip, suffix };
   });
   if (otherActionable) {
-    const other = doc.createElement('button');
+    other = doc.createElement('button');
     other.type = 'button'; other.className = 'ask-choice-chip ask-choice-other'; other.textContent = 'Other…';
     other.onclick = event => {
       event.stopPropagation();
       if (!current()) return;
       const state = owner.state(row);
       if (edited && state?.request) return owner.checkEditedChoice(row, () => showUpdate(doc, key), group);
-      if (!state?.request && !state?.reply) owner.other(row, other);
+      if (!state?.request && !state?.reply && !owner.staleState(row)?.request) owner.other(row, other);
     };
     controls.push(other); group.append(other);
   }
@@ -265,7 +357,30 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       if (cursor >= 0) enabled[(cursor + direction + enabled.length) % enabled.length].focus();
     };
   }
-  if (answer) {
+  if (canClose) {
+    group.classList.add('ask-choice-can-close');
+    close = staleButton(doc, '×', 'ask-choice-close');
+    close.setAttribute('aria-label', 'Close as stale');
+    close.title = 'Close as stale';
+    close.onclick = event => {
+      event.stopPropagation();
+      if (current()) return owner.changeStale(row, group, () => showUpdate(doc, key));
+    };
+    group.append(close);
+  }
+  if (stale) {
+    const status = text(doc, 'Closed as stale', 'ask-choice-status');
+    if (Number.isSafeInteger(answer.at_ms)) status.append(' · ', timeNode(answer.at_ms, doc));
+    if (canReopen) {
+      reopen = staleButton(doc, 'Reopen', 'ask-choice-reopen');
+      reopen.onclick = event => {
+        event.stopPropagation();
+        if (current()) return owner.changeStale(row, group, () => showUpdate(doc, key));
+      };
+      status.append(' · ', reopen);
+    }
+    group.append(status);
+  } else if (answer) {
     const attribution = text(doc, 'answered by ' + nameOf(answer.actor_id), 'ask-choice-detail');
     if (Number.isSafeInteger(answer.at_ms)) attribution.append(' · ', timeNode(answer.at_ms, doc));
     group.append(attribution);
@@ -275,32 +390,52 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     if (detail.length) group.append(text(doc, detail.join(' · '), 'ask-choice-detail'));
   }
   const layout = watchChoiceShape(group, buttons.map(({ chip }) => chip));
-  if (otherActionable) {
+  if (otherActionable || canClose || canReopen) {
     const status = text(doc, '', 'ask-choice-status'); status.setAttribute('role', 'status'); group.append(status);
     const words = () => {
       const state = owner.state(row);
+      const staleAct = owner.staleState(row);
+      if (staleAct?.notice) return staleAct.notice;
       if (!edited || !state?.request) return state?.notice ?? '';
       return state.checkFailed ? 'Couldn’t check the earlier choice. Try again.' : 'The earlier choice is unconfirmed.';
     };
     const paint = (active = false) => {
       const state = owner.state(row), ordinal = state?.request?.args.ordinal;
+      const staleAct = owner.staleState(row), stalePending = staleAct?.busy || staleAct?.done || staleAct?.request;
       for (const [index, { chip, suffix }] of (actionable ? buttons.entries() : [])) {
         const sending = Boolean(state?.busy && ordinal === index);
         chip.dataset.sending = String(sending);
-        chip.disabled = Boolean(state?.busy || state?.reply || state?.request && ordinal !== index);
+        chip.disabled = Boolean(stalePending || state?.busy || state?.reply || state?.request && ordinal !== index);
         suffix.textContent = sending ? ' · sending…' : index === defaultOrdinal ? defaultWords : '';
       }
-      const other = controls.at(-1), check = edited && Boolean(state?.request);
-      other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : 'Other…';
-      other.disabled = Boolean(state?.busy || state?.reply || state?.request && !check);
+      const check = edited && Boolean(state?.request);
+      if (other) {
+        other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : 'Other…';
+        other.disabled = Boolean(stalePending || state?.busy || state?.reply || state?.request && !check);
+      }
+      if (close) close.disabled = Boolean(staleAct?.busy || staleAct?.done || state?.busy || state?.request || state?.reply);
+      if (reopen) reopen.disabled = Boolean(staleAct?.busy || staleAct?.done);
       const notice = active ? words() : '';
       if (status.textContent !== notice) status.textContent = notice;
       layout();
     };
     group.dataset.choiceKey = key;
-    paintRow.set(group, { words, anchor: () => owner.state(row)?.anchor?.deref(), paint });
+    group.dataset.waitingChoice = String(!answer && row.actor_id === viewer && (actionable || canClose));
+    paintRow.set(group, { words, anchor: () => (owner.staleState(row) ?? owner.state(row))?.anchor?.deref(), paint });
     paint();
+    if (group.dataset.waitingChoice === 'true' && owner.reopenFocus?.key === key) {
+      queueMicrotask(() => owner.restoreChoiceFocus(key, doc));
+    }
   }
-  if (settled || otherActionable && owner.state(row)) queueMicrotask(() => showUpdate(doc, key));
+  if (settled || otherActionable && owner.state(row) || owner?.staleState(row)) queueMicrotask(() => showUpdate(doc, key));
   return group;
+}
+
+function staleButton(doc, label, className) {
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  button.className = className;
+  button.onkeydown = event => event.stopPropagation();
+  return button;
 }
