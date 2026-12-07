@@ -1154,6 +1154,8 @@ def report_lines(answer, at):
         rate = machine.get("disk_drop_gb_per_min")
         drop = f", dropping {rate:g} GB/min" if rate else ""
         lines.append(f"Disk: {disk}, {machine_health.floor_gb(floor)} GB floor{drop}.")
+        if machine.get("disk_deferred"):
+            lines.append("  Waiting for the current comparison to finish before sampling disk again.")
         source = {"ac": "Charging" if machine.get("charging") else "Plugged in",
                   "battery": "On battery"}.get(machine.get("power_source"), "Source unavailable")
         percent = machine.get("battery_percent")

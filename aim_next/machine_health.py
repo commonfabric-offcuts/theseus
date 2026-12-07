@@ -8,6 +8,8 @@ import re
 import subprocess
 import sys
 
+from . import host_work
+
 GB = 10 ** 9
 DEFAULT_DISK_FLOOR_BYTES = 50 * GB
 LOW_BATTERY_PERCENT = 30
@@ -53,14 +55,17 @@ def mac_power():
 
 
 def sample(directory):
-    free = None
+    free, deferred = None, False
     try:
-        filesystem = os.statvfs(directory)
-        free = filesystem.f_bavail * filesystem.f_frsize
+        with host_work.idle_disk():
+            filesystem = os.statvfs(directory)
+            free = filesystem.f_bavail * filesystem.f_frsize
+    except BlockingIOError:
+        deferred = True
     except OSError:
         pass
     source, percent, charging = mac_power() if sys.platform == "darwin" else (None, None, None)
-    return dict(disk_free_bytes=free, disk_floor_bytes=disk_floor(directory),
+    return dict(disk_free_bytes=free, disk_floor_bytes=disk_floor(directory), disk_deferred=deferred,
                 power_source=source, battery_percent=percent, charging=charging)
 
 
@@ -91,7 +96,8 @@ def record(db, now, sample):
     state = read(db)
     if now <= state.get("sample_ms", -1):
         return False, {}
-    disk = sample["disk_free_bytes"]
+    deferred = bool(sample.get("disk_deferred"))
+    disk = None if deferred else sample["disk_free_bytes"]
     floor = sample["disk_floor_bytes"]
     source = sample["power_source"]
     percent = sample["battery_percent"]
@@ -118,7 +124,9 @@ def record(db, now, sample):
         if state.get("last_percent", -1) >= LOW_BATTERY_PERCENT > percent:
             alerts["battery"] = f"The Mac battery fell below {LOW_BATTERY_PERCENT}% (now {percent}%)."
         state["last_percent"] = percent
-    state.update(sample, sample_ms=now, disk_drop_gb_per_min=rate)
+    visible_disk = previous_disk[0] if deferred and previous_disk else disk
+    state.update(sample, sample_ms=now, disk_drop_gb_per_min=rate, disk_deferred=deferred)
+    state["disk_free_bytes"] = visible_disk
     db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                (STATE_KEY, json.dumps(state, separators=(",", ":"))))
     return True, alerts
@@ -132,6 +140,9 @@ def view(db, now):
     visible["battery_floor_percent"] = LOW_BATTERY_PERCENT
     if "sample_ms" in state:
         visible["sample_stale"] = now - state["sample_ms"] > STALE_MS
+    if state.get("disk_deferred"):
+        last_disk = state.get("last_disk")
+        visible["disk_sample_stale"] = last_disk is None or now - last_disk[1] > STALE_MS
     # Sample commits leave board content unchanged. Only Health needs this refresh.
     visible["refresh_in_ms"] = SAMPLE_SECONDS * 1000
     return visible

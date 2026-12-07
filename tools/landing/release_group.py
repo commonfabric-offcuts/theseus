@@ -85,7 +85,10 @@ def checked_group(folder, spec, options, *, require_message):
 
 
 def premerge_packet(folder, spec):
-    saved = json.loads((folder / "GROUP-PREMERGE.json").read_text())
+    return verify_premerge_packet(json.loads((folder / "GROUP-PREMERGE.json").read_text()), spec)
+
+
+def verify_premerge_packet(saved, spec):
     offer, comparison = saved["offer"], saved["comparison"]
     if (hashlib.sha256(_json_bytes(comparison)).hexdigest() != offer["comparison_sha256"]
             or (comparison["status"], comparison["base_commit"], comparison["candidate_commit"], comparison["tree"])
