@@ -433,10 +433,14 @@ def awaiting_fields(db, actor, topic, items):
     for item in items:
         item["no_agent_notified"] = item["id"] in unattended
         item["awaiting_reply"] = False
-        waiting_directly = item["id"] in received and item["id"] not in answered
-        if item["author_id"] == actor and item.get("intent") == "ask" and item.get("addressees"):
-            item["awaiting_ask_reply"] = waiting_directly and item["id"] in named_agents
-        if not waiting_directly or named is not None and named > item["seq"]:
+        addressed_ask = item["author_id"] == actor and item.get("intent") == "ask" and item.get("addressees")
+        if addressed_ask:
+            item["awaiting_ask_reply"] = False
+        if item["id"] not in received or item["id"] in answered:
+            continue
+        if addressed_ask:
+            item["awaiting_ask_reply"] = item["id"] in named_agents
+        if named is not None and named > item["seq"]:
             continue
         root = item["stack_position"]["root_id"]
         if root not in others:
