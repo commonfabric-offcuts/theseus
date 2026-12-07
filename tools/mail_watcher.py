@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import argparse
 from email import policy
-from email.parser import BytesParser
+from email.errors import MultipartInvariantViolationDefect
+from email.parser import BytesHeaderParser, BytesParser
 import fcntl
 import hashlib
 from html.parser import HTMLParser
@@ -34,6 +35,12 @@ RETRY_SECONDS = 3
 RETRY_MAX_SECONDS = 60
 CLI_TEMPORARY_FAILURE = 75
 HEADER_BREAKS = str.maketrans({character: ' ' for character in '\r\n\v\f\x85\u2028\u2029'})
+HEADER_LIMIT = 64 * 1024
+GMAIL_HOSTS = {'imap.gmail.com', 'imap.googlemail.com'}
+ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+")
+AUTH_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\((?:\\.|[^()\\])*\)|[^;()"]+|;')
+AUTH_METHOD = re.compile(r'([a-z0-9_-]+)(?:/[0-9]+)?\s*=\s*([a-z0-9_-]+)(.*)', re.I)
+AUTH_PROPERTY = re.compile(r'\s+([a-z][a-z0-9_.-]*)\s*=\s*("(?:\\.|[^"\\])*"|[^\s"]+)', re.I)
 
 
 class SetupError(Exception):
@@ -54,7 +61,7 @@ def require_private(path, *, directory=False):
         raise SetupError(f'{path.name} must be an owner-only {"directory" if directory else "regular file"}.')
 
 
-def read_private(path, limit=8192):
+def read_private(path, limit=8192, *, mode=None):
     require_private(path.parent, directory=True)
     require_private(path)
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -62,6 +69,8 @@ def read_private(path, limit=8192):
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise SetupError(f'{path.name} must be an owner-only regular file.')
+        if mode is not None and stat.S_IMODE(info.st_mode) != mode:
+            raise SetupError(f'{path.name} must have mode {mode:04o}.')
         text = stream.read(limit + 1)
         if len(text) > limit:
             raise SetupError(f'{path.name} exceeds its size limit.')
@@ -179,6 +188,98 @@ def bounded_header(value, limit):
     return bounded(value.translate(HEADER_BREAKS), limit)
 
 
+def normalized_address(value):
+    if not ADDRESS.fullmatch(value):
+        return None
+    local, domain = value.rsplit('@', 1)
+    domain = domain.lower()
+    return (local.lower() if domain == 'gmail.com' else local) + '@' + domain
+
+
+def approved_senders(path):
+    addresses = {normalized_address(line.strip()) for line in read_private(path, mode=0o600).splitlines() if line.strip()}
+    if not addresses or None in addresses:
+        raise SetupError('approved-senders must contain one approved address per line.')
+    fingerprint = hashlib.sha256(('gmail-sender-policy-v1\n' + '\n'.join(sorted(addresses))).encode()).hexdigest()
+    return addresses, fingerprint
+
+
+def authentication_results(value):
+    # Read literal provider syntax. Comments and quoted strings cannot begin a method.
+    value = re.sub(r'\r?\n[ \t]+', ' ', value)
+    if not value.isascii() or '\r' in value or '\n' in value:
+        return []
+    clauses = ['']
+    end = 0
+    for token in AUTH_TOKEN.finditer(value):
+        if token.start() != end:
+            return []
+        end = token.end()
+        part = token.group()
+        if part == ';':
+            clauses.append('')
+        else:
+            clauses[-1] += ' ' if part.startswith('(') else part
+    if end != len(value) or not re.fullmatch(r'mx\.google\.com(?:[ \t]+[0-9]+)?', clauses[0].strip(), re.I):
+        return []
+    results = []
+    for clause in clauses[1:]:
+        method = AUTH_METHOD.fullmatch(clause.strip())
+        if method is None:
+            continue
+        name, outcome, remainder = method.groups()
+        properties = {}
+        while remainder.strip():
+            prop = AUTH_PROPERTY.match(remainder)
+            if prop is None or prop[1].lower() in properties:
+                break
+            key, item = prop.groups()
+            properties[key.lower()] = item.strip('"')
+            remainder = remainder[prop.end():]
+        if not remainder.strip() and outcome.lower() == 'pass':
+            results.append((name.lower(), properties))
+    return results
+
+
+def sender_envelope(raw):
+    boundary = re.search(rb'\r?\n\r?\n', raw[:HEADER_LIMIT])
+    if boundary is None:
+        return None, None, []
+    header = BytesHeaderParser(policy=policy.default).parsebytes(raw[:boundary.end()])
+    # The headers-only parser reports absent MIME parts for multipart messages.
+    if any(not isinstance(defect, MultipartInvariantViolationDefect) for defect in header.defects):
+        return None, None, []
+    auth = next((value for field, value in header.raw_items() if field.lower() == 'authentication-results'), '')
+    fields = header.get_all('From', [])
+    addresses = fields[0].addresses if len(fields) == 1 and not fields[0].defects else ()
+    address = addresses[0].addr_spec if len(addresses) == 1 else None
+    sender = normalized_address(address) if address else None
+    return address, sender, authentication_results(auth)
+
+
+def sender_may_post(sender, results, approved):
+    for method, facts in results:
+        if method == 'dmarc' and sender in approved and facts.get('header.from', '').lower() == sender.rsplit('@', 1)[1]:
+            return True
+        if method in ('spf', 'dkim'):
+            envelope = facts.get('smtp.mailfrom', '')
+            if envelope.startswith('<') and envelope.endswith('>'):
+                envelope = envelope[1:-1]
+            forwarded = normalized_address(envelope)
+            if forwarded is not None:
+                local, domain = forwarded.rsplit('@', 1)
+                account, marker, destination = local.partition('+caf_=')
+                if domain == 'gmail.com' and marker and destination and f'{account}@gmail.com' in approved:
+                    return True
+    return False
+
+
+def held_notice(address):
+    sender = ' '.join((address or 'an unavailable address').split())
+    sender = bounded_header(sender, 320)[:80]
+    return f'Held: an email from {sender}, not from an approved sender.'
+
+
 class MailHTML(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -286,6 +387,26 @@ class Publisher:
         # Preserve the pending UID and operation on a refused or unconfirmed post.
         raise DeliveryUnavailable('Mail delivery has no receipt yet.')
 
+    def already_posted(self, operation):
+        try:
+            (self.outbox / f'{operation}.request.json').lstat()
+        except FileNotFoundError:
+            return False
+        completed = self.call(['--json', '--outbox', str(self.outbox), 'reconcile', operation])
+        response = self.response(completed, operation)
+        receipt = response.get('result')
+        if completed.returncode == 0 and isinstance(receipt, dict):
+            state = response.get('recovery_state')
+            if state == 'pending_intent' and receipt.get('recorded') is False:
+                return False
+            if state in ('terminal', 'committed_unseen') and receipt.get('recorded') is True:
+                if receipt.get('status') == 'rejected':
+                    return False
+                result = receipt.get('result')
+                if receipt.get('status') == 'committed' and isinstance(result, dict) and result.get('message_id'):
+                    return True
+        raise DeliveryUnavailable('The earlier mail delivery has no confirmed outcome.')
+
 
 def save_cursor(state_path, cursor):
     write_atomic(state_path, json.dumps(cursor, ensure_ascii=False).encode())
@@ -318,38 +439,68 @@ def catch_up(mailbox, state_path, identity, publish):
     return saved, prefix
 
 
-def deliver_pending(state_path, saved, prefix, publish, status=None):
+def deliver_pending(state_path, saved, prefix, publish, fingerprint, status=None):
     pending = saved.get('pending')
-    if pending is not None:
-        publish(f'{prefix}-{pending["uid"]}', pending['body'])
+    if pending is None:
+        return
+    uid = pending['uid']
+    operation = f'{prefix}-{uid}'
+    kind = pending.get('kind')
+    if kind in ('held', 'approval-held'):
+        publish(operation + ('-approval-held' if kind == 'approval-held' else ''), pending['body'])
+    elif kind == 'preview' and pending.get('approval') == fingerprint:
+        publish(operation, pending['body'])
         if status is not None:
             status.posted()
-        saved['uid'] = pending['uid']
-        del saved['pending']
+    elif publish.already_posted(operation):
+        if status is not None:
+            status.posted()
+    else:
+        # Leave the earlier request intact. Only this separate, content-free
+        # notice can be retried after the earlier policy expires.
+        body = held_notice(None)
+        saved['pending'] = dict(uid=uid, body=body, kind='approval-held')
         save_cursor(state_path, saved)
+        publish(operation + '-approval-held', body)
+    saved['uid'] = uid
+    del saved['pending']
+    save_cursor(state_path, saved)
 
 
-def deliver_new(mailbox, state_path, saved, prefix, publish, status=None):
-    deliver_pending(state_path, saved, prefix, publish, status)
+def deliver_new(mailbox, state_path, saved, prefix, publish, approval, status=None):
+    approved, fingerprint = approval
+    deliver_pending(state_path, saved, prefix, publish, fingerprint, status)
     for uid in mailbox.uids(after=saved['uid']):
         raw = mailbox.fetch_message(uid)
         if raw is not None:
             try:
-                body = message_text(raw)
-            except Exception as error:
-                # The parser handles untrusted mail. Its error text can contain that mail.
-                body = f'Email UID {uid} could not be read ({type(error).__name__}).'
-            saved['pending'] = dict(uid=uid, body=body)
+                address, sender, results = sender_envelope(raw)
+            except Exception:
+                # Header parser errors can contain unapproved mail.
+                address, sender, results = None, None, []
+            if sender_may_post(sender, results, approved):
+                try:
+                    body = message_text(raw)
+                except Exception as error:
+                    body = f'Email UID {uid} could not be read ({type(error).__name__}).'
+                saved['pending'] = dict(uid=uid, body=body, kind='preview', approval=fingerprint)
+            else:
+                saved['pending'] = dict(uid=uid, body=held_notice(address), kind='held')
             save_cursor(state_path, saved)
-            deliver_pending(state_path, saved, prefix, publish, status)
+            deliver_pending(state_path, saved, prefix, publish, fingerprint, status)
         else:
             saved['uid'] = uid
             save_cursor(state_path, saved)
 
 
-def watch(args, publish, password, status=None):
+def watcher_identity(args, publish):
+    identity = f'{publish.instance}\n{args.topic}\n{args.recipient}\n{args.host}\n{args.account}'
+    return hashlib.sha256(identity.encode()).hexdigest()[:24]
+
+
+def watch(args, publish, password, approval, status=None):
     state_path = args.state_dir / 'inbox-cursor.json'
-    identity = hashlib.sha256(f'{publish.instance}\n{args.topic}\n{args.recipient}\n{args.host}\n{args.account}'.encode()).hexdigest()[:24]
+    identity = watcher_identity(args, publish)
     context = ssl.create_default_context()
     delay = RETRY_SECONDS
     while True:
@@ -367,7 +518,7 @@ def watch(args, publish, password, status=None):
                 if status is not None:
                     status.record('watching')
                 while True:
-                    deliver_new(mailbox, state_path, saved, prefix, publish, status)
+                    deliver_new(mailbox, state_path, saved, prefix, publish, approval, status)
                     mailbox.wait_for_change()
                     delay = RETRY_SECONDS
         except (OSError, imaplib.IMAP4.abort, DeliveryUnavailable) as error:
@@ -405,12 +556,21 @@ def run_watcher(args):
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise SetupError(unusable_lock)
             status.record('starting')
+            if args.host.lower() not in GMAIL_HOSTS:
+                raise SetupError('Use a Gmail IMAP host for approved-sender authentication.')
             password = read_password(args.password_file)
             outbox = args.state_dir / 'outbox'
             outbox.mkdir(mode=0o700, exist_ok=True)
             require_private(outbox, directory=True)
             publish = Publisher(args.cli, args.mail_profile, outbox, args.topic, args.recipient)
-            watch(args, publish, password, status)
+            try:
+                approval = approved_senders(args.state_dir / 'approved-senders')
+            except (SetupError, OSError, UnicodeError):
+                # The durable operation gives the recipient one setup notice.
+                operation = f'mail-{watcher_identity(args, publish)}-approved-senders-unavailable'
+                publish(operation, 'Mail held in Gmail. The private approved-senders list is unavailable.')
+                raise SetupError('The private approved-senders list is unavailable.') from None
+            watch(args, publish, password, approval, status)
         except SetupError as error:
             return stop_watcher(status, str(error))
         except Exception as error:
