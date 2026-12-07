@@ -4392,11 +4392,13 @@ function makeMessageEditWriting(id, source, store) {
 }
 async function editMessageInCard(id) {
   if (messageEdit) return;
-  const entry = messageEntries.get(id), shownTopic = topic, access = listAccessEpoch;
-  const current = () => !retired && topic === shownTopic && access === listAccessEpoch &&
+  const shownTopicId = topic?.id, shownViews = views, access = listAccessEpoch;
+  // The send can refresh the topic header and replace the visible row while
+  // Core opens the edit. Keep the request on the same topic and message.
+  const current = () => !retired && topic?.id === shownTopicId && views === shownViews && access === listAccessEpoch &&
     !authorityReviewPending() && !registry.disposed && !reader.dialog.open &&
-    messageEntries.get(id) === entry && mayEdit(feedMessages().get(id), editRights());
-  if (!entry || !current()) return;
+    messageEntries.has(id) && mayEdit(feedMessages().get(id), editRights());
+  if (!current()) return;
   const session = messageEdit = { id };
   const stillEditing = () => messageEdit === session && current();
   try {
@@ -4420,10 +4422,10 @@ async function editMessageInCard(id) {
     host.setAttribute('role', 'group');
     host.setAttribute('aria-label', 'Edit your message');
     keepListAnchor(() => {
-      reveal(entry, { full: true, open: true });
-      card = opened(entry);
-      card.dataset.cardEdit = '';
+      reveal(messageEntries.get(id), { full: true, open: true });
+      card = opened(messageEntries.get(id));
       card.querySelector(':scope > .message-preview').before(host);
+      card.dataset.cardEdit = '';
     });
     session.host = host;
     session.opener = card;
@@ -4445,7 +4447,7 @@ async function editMessageInCard(id) {
     view.field.setSelectionRange(view.field.value.length, view.field.value.length);
     await writing.resume();
   } catch (error) {
-    if (stillEditing()) status(error.message);
+    if (stillEditing()) status(error);
     await session.writing?.abandon();
     leaveEdit(session);
   } finally {

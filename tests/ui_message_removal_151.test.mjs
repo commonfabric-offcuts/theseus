@@ -132,6 +132,7 @@ test('late removal updates only its source and keeps newer private writing', () 
   const views = { learnRemoval: (...args) => removed.push(args), messages: new Map() };
   const learned = runInNewContext('(' + app.slice(start, end).trim() + ')', {
     questionStates, views, dossierHeads: null, feedMessages: () => views.messages, messageEntries: new Map(), cardIn: () => null,
+    messageEdit: null,
     clearVisitNew() {}, registry, menu: { paint() {} }, reader: { paintOrigin: item => painted.push(item) },
     paintReaderThumb$: () => decisions.push(source.source_ref.id),
   });
