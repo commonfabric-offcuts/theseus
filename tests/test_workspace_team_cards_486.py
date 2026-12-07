@@ -140,3 +140,37 @@ class CardReadCase(unittest.TestCase):
         self.assertEqual(history["items"][0]["post"]["id"], first["message_id"])
         page = self.view("workspace_team_card_topics", {"actor_id": "agent-a", "cursor": history["next_cursor"]})
         self.assertEqual([item["topic_id"] for item in page["items"]], ["t2"])
+
+    def test_card_team_only_shows_an_opening_for_one_visible_waiting_ask(self):
+        self.create_topic()
+        def holds(card_locations):
+            answer = self.view("workspace_team", {"card_locations": card_locations})
+            return next(item for item in answer["items"] if item["actor_id"] == "agent-a")["holds"]["asks"]
+
+        self.assertNotIn("opening", holds(True))
+        ask = self.committed(self.command("message.post", {
+            "body": "@agent-a Check the receipt. The longer background follows.",
+            "intent": "ask", "addressees": ["agent-a"],
+        }, {"topic_id": "t1"}))["message_id"]
+        self.assertNotIn("opening", holds(False))
+        self.assertEqual(holds(True)["opening"], "Check the receipt.")
+        self.store.register_actor("teammate", "human", "Teammate")
+        current = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "teammate", "present": True},
+                                    {"workspace_id": "w1"}, {"workspace_revision": current}))
+        self.assertEqual(self.sql("SELECT by FROM message_first_exposures WHERE message_id=?", (ask,)), [])
+        viewed = self.store.view("teammate", "workspace_team", {"workspace_id": "w1", "card_locations": True})
+        teammate_holds = next(item["holds"] for item in viewed["items"] if item["actor_id"] == "agent-a")
+        self.assertEqual(teammate_holds["asks"]["source_ref"], {"kind": "message", "id": ask})
+        self.assertEqual(self.sql("SELECT by FROM message_first_exposures WHERE message_id=?", (ask,)), [("teammate",)])
+        private = self.private_workspace(["agent-b"])
+        self.committed(self.command("message.post", {
+            "body": "A separate hidden Ask.", "intent": "ask", "addressees": ["agent-a"],
+        }, {"topic_id": private}, actor="agent-b"))
+        self.assertEqual(holds(True)["count"], 1)
+        self.assertEqual(holds(True)["opening"], "Check the receipt.")
+        self.committed(self.command("message.post", {
+            "body": "A second shared Ask.", "intent": "ask", "addressees": ["agent-a"],
+        }, {"topic_id": "t1"}))
+        self.assertEqual(holds(True)["count"], 2)
+        self.assertNotIn("opening", holds(True))

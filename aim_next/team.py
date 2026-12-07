@@ -12,8 +12,9 @@ from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _js
 from .delivery import _now_ms
 from .hosted_seats import ACTIVE_LIMIT
 from .message_edit import mark, revision, withheld, words
-from .removal import VISIBLE
+from .removal import ACTIVE, VISIBLE
 from .route_pins import RoutePinError
+from .standing_conversation import excerpt
 from .topic_preview import opening
 from .work import work_by_topic
 
@@ -502,15 +503,16 @@ class Team:
         return {"state": "saved", "version": row["version"], "recorded_ms": row["recorded_ms"],
                 "editor_name": _prefix(row["editor_name"], 80)[0], "applied_version": applied}
 
-    def _team_holds(self, db, workspace, reader, member, now):
+    def _team_holds(self, db, workspace, reader, member, now, card_openings=False):
         scope = {"actor": reader, "member": member}
         count, oldest = db.execute("SELECT count(*),min(recorded_ms) FROM (" + DELIVERY_HOLDS + ")", scope).fetchone()
-        asks, earliest = 0, None
+        asks, earliest, ask_id = 0, None, None
         for ask in self._team_asks(db, scope):
             at = ask["recorded_ms"]
             if at is not None and (earliest is None or at < earliest):
                 earliest = at
             asks += 1
+            ask_id = ask["message_id"]
         counts = {"deliveries": count, "asks": asks}
         counts["pieces"] = db.execute("SELECT count(*) FROM (" + PIECE_HOLDS + ")", scope).fetchone()[0]
         counts["teams"] = db.execute("SELECT count(*) FROM (" + TEAM_HOLDS + ")", scope).fetchone()[0]
@@ -519,6 +521,13 @@ class Team:
                  for category in HOLD_CATEGORIES}
         holds["deliveries"].update(oldest_ms=oldest, oldest_age_ms=max(0, now - oldest) if oldest is not None else None)
         holds["asks"]["oldest_ms"] = earliest
+        if card_openings and asks == 1:
+            row = db.execute("SELECT " + words("m", chars=1024, plain=True) + " AS body,"
+                             + revision("m") + " AS revision FROM messages m WHERE m.id=? AND " + ACTIVE,
+                             (ask_id,)).fetchone()
+            if row is not None and (text := excerpt(row["body"])):
+                holds["asks"]["opening"] = mark(ask_id, row["revision"], text)
+                holds["asks"]["source_ref"] = {"kind": "message", "id": ask_id}
         return holds, bool(count and self._team_stale(db, scope))
 
     def _view_workspace_team_holds(self, db, actor, args):
@@ -560,11 +569,12 @@ class Team:
             "FROM workspace_members m JOIN actors a ON a.id=m.actor_id LEFT JOIN hosted_seats s ON s.agent_id=a.id "
             "WHERE m.workspace_id=? ORDER BY m.actor_id LIMIT ?", (workspace["id"], LIMITS["workspace_members"]))
         now = _now_ms()
-        card_since = max(0, now - CARD_WINDOW_MS) if args.get("card_locations") else None
+        card_locations = args.get("card_locations", False)
+        card_since = max(0, now - CARD_WINDOW_MS) if card_locations else None
         items = []
         for row in rows:
             item = self._team_member(db, actor, row, card_since=card_since)
-            holds, stale = self._team_holds(db, workspace["id"], actor, row["actor_id"], now)
+            holds, stale = self._team_holds(db, workspace["id"], actor, row["actor_id"], now, card_openings=card_locations)
             prompt = self._team_prompt(db, row["actor_id"]) if item.get("can_edit_roles") else None
             item.update(holds=holds, stale=stale, prompt=prompt)
             if row['kind'] == 'agent' and row['enabled']:
