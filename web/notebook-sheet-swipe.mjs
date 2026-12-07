@@ -7,7 +7,7 @@ const FLICK_MS = 90;
 const FLICK_SPEED = 0.6;
 const FIELD = 'input,textarea,select,[contenteditable]:not([contenteditable=false])';
 
-export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, close }) {
+export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, dismiss }) {
   const doc = dialog.ownerDocument;
   const reduced = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)');
   let touch, offset = 0;
@@ -44,8 +44,8 @@ export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, 
     !scrolls(target, -1, 0);
   const settle = (gesture, flick = false) => {
     if (gesture && current() &&
-        (gesture.distance >= gesture.width / 3 || (!reduced?.matches && flick))) close();
-    else springBack();
+        (gesture.distance >= gesture.width / 3 || (!reduced?.matches && flick))) dismiss();
+    springBack();
   };
   const reset = () => {
     finishRailWheel(dialog, false);

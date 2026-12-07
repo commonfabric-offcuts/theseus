@@ -321,7 +321,7 @@ export class NotebookSheet {
         current: () => this.showing && this.dialog.open &&
           ![...(this.doc.querySelectorAll?.('dialog:modal') ?? [])].some(modal => modal !== this.dialog),
         scrolls: (target, dx, dy) => this.scrolls(target, dx, dy),
-        close: () => this.close(),
+        dismiss: () => this.dismissBySwipe(),
       });
       let down = null;
       globalThis.addEventListener('wheel', event => {
@@ -462,6 +462,15 @@ export class NotebookSheet {
     changes.append(this.node('summary', '', `What changed since you read revision ${since}`), shown);
     paintChanges(shown, earlier.body ?? '', source.body ?? '', this.doc);
     page.changes.replaceChildren(changes); page.changes.hidden = false;
+  }
+  dismissBySwipe() {
+    const page = this.current, editing = page?.editing;
+    // As with Escape in the card field, finish the card before closing the sheet.
+    if (editing && this.doc.activeElement === editing.field) {
+      if (!editing.history?.composing) page.finish();
+      return;
+    }
+    this.close();
   }
   close() {
     if (!this.showing) return;

@@ -53,7 +53,7 @@ async function visit(context, origin, phone) {
 }
 
 try {
-  const { origin } = await control({ method: 'ready' });
+  const { origin, actor } = await control({ method: 'ready' });
   const columns = Array.from({ length: 38 }, (_, index) => String(index + 1));
   const tableRow = cells => `| ${cells.join(' | ')} |`;
   const wideTable = [tableRow(columns), tableRow(columns.map(() => '---')),
@@ -97,6 +97,7 @@ try {
   assert.equal(await editor.inputValue(), draft, 'a swipe starting in the editor keeps the page and the draft');
 
   for (let repeat = 0; repeat < 2; repeat++) {
+    await close.focus();
     const left = (await sheet.boundingBox()).x;
     pull = await finger(cdp, header);
     if (repeat === 0) {
@@ -126,8 +127,43 @@ try {
     assert.equal(await editor.inputValue(), draft, 'reopening after swipe restores the same editor and words');
   }
 
-  await page.keyboard.press('Escape');
-  await editor.waitFor({ state: 'hidden' });
+  const finishFromEditor = async (method, action) => {
+    assert.equal(await editor.evaluate(node => document.activeElement === node), true, `${method} starts in the focused editor`);
+    assert.equal(await editor.inputValue(), draft);
+    await action();
+    assert.equal(await sheet.isVisible(), true, `${method} finishes the editor before closing the sheet`);
+    await editor.waitFor({ state: 'detached' });
+    const focused = await sheet.evaluate(node => {
+      const card = node.ownerDocument.activeElement;
+      return card.matches('.deck-card[aria-current=true]') && card.querySelector('.deck-title').textContent;
+    });
+    assert.equal(focused, draft, `${method} focuses the finished card with its exact words`);
+    return { open: true, editorFinished: true, focused };
+  };
+  const newCard = sheet.getByRole('button', { name: 'New card (Return)' });
+  const byEscape = await finishFromEditor('Escape', () => page.keyboard.press('Escape'));
+  await newCard.tap();
+  const saveDraft = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+    response.request().postDataJSON()?.kind === 'memory.revise');
+  saveDraft.catch(() => {});
+  await editor.fill(draft);
+  const bySwipe = await finishFromEditor('header swipe', async () => {
+    const swipe = await finger(cdp, header);
+    await swipe.move(moreThanThird);
+    await swipe.lift();
+  });
+  assert.deepEqual(bySwipe, byEscape);
+  assert.equal((await (await saveDraft).json()).status, 'committed');
+  const current = await control({ method: 'agent_view', actor, name: 'memory_current', args: { item_id: item } });
+  assert.equal(current.body.split(draft).length - 1, 2, 'Core keeps the exact card words from both paths');
+  await page.waitForFunction(() => !document.querySelector('#notebook-sheet-dialog').dataset.notebookSwipe);
+  pull = await finger(cdp, header);
+  await pull.move(moreThanThird);
+  await pull.lift();
+  await sheet.waitFor({ state: 'hidden' });
+  assert.deepEqual(await destination(), escaped, 'a second header swipe closes and restores feed focus');
+  await open();
+
   const table = scroller.locator('.md-table-wrap').first();
   await table.scrollIntoViewIfNeeded();
   const tableStart = await table.evaluate(node => {
@@ -157,7 +193,8 @@ try {
   await pull.lift();
   await page.waitForFunction(() => document.querySelector('#notebook-sheet-dialog .notebook-sheet-page').scrollTop > 20);
   assert.equal(await sheet.isVisible(), true, 'vertical touch scrolls the cards while the sheet stays open');
-  observations.push({ device: '390px Chrome for Testing touch', escaped, tableStart, tableAfterRightSwipe,
+  observations.push({ device: '390px Chrome for Testing touch', escaped, focusedEditor: { byEscape, bySwipe },
+    tableStart, tableAfterRightSwipe,
     verticalScroll: await scroller.evaluate(node => node.scrollTop), draft, closesAndReopens: 2 });
 
   pull = await finger(cdp, header);
