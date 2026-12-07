@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
-from threading import Event
+from threading import Barrier, Event
 import unittest
 from unittest.mock import Mock, patch
 
@@ -24,6 +24,135 @@ def _answer(value, exit_code=0):
 
 
 class LandingPathReadingCase(unittest.TestCase):
+    def test_group_admits_the_two_source_checks_together_then_checks_the_pair(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root).resolve()
+            items, pieces, carries = [4, 7], ["p-first", "p-second"], ["c" * 40, "d" * 40]
+            settings = {"work": str(work), "live": str(work / "live"), "seat": "landing-fixture"}
+            spec = {"kind": "ordinary", "items": items, "source_piece_ids": pieces, "base": BASE,
+                    "source": CANDIDATE, "tree": "e" * 40, "wt": str(work / "pair")}
+            folder = release_group.group_folder(work, spec)
+            folder.mkdir()
+            (folder / "SPEC.json").write_text(json.dumps(spec))
+            heads = {work / "live": BASE, work / "pair": CANDIDATE}
+            for item, piece, carry in zip(items, pieces, carries):
+                single = work / f"{item}-land"
+                single.mkdir()
+                heads[single] = carry
+                (single / "SPEC.json").write_text(json.dumps(
+                    {"kind": "ordinary", "items": [item], "piece": piece, "base": BASE, "source": carry,
+                     "wt": str(single)}))
+
+            snapshots = {piece: {"release_group_source": {"number": item, "piece_id": piece, "base": BASE, "carry": carry}}
+                         for piece, item, carry in zip(pieces, items, carries)}
+
+            def attempt(failed=None, combined_fails=False, pair_start=2100):
+                both_running = Barrier(2, timeout=5)
+                completed = set()
+                combined = []
+                recorder = Mock()
+                recorder.path_state.side_effect = snapshots.__getitem__
+                comparison = {"status": "failed" if combined_fails else "passed",
+                              "reason": "Only the combination regressed" if combined_fails else None,
+                              "started_ms": pair_start, "finished_ms": 3000}
+                prior_attempts = set((work / "receipts").glob("group-*"))
+
+                def run(argv, **kwargs):
+                    self.assertEqual(argv[3:5], ["run", "--label"])
+                    self.assertEqual(kwargs["env"]["THESEUS_LANE_SEAT"], "landing-fixture")
+                    if Path(argv[9]).name == "compare_ordinary.py":
+                        source, out = Path(argv[10]), Path(argv[11])
+                        item = int(source.name.split("-")[0])
+                        both_running.wait()
+                        completed.add(item)
+                        if item == failed:
+                            kwargs["stdout"].write(b"Current source approval could not be read\n")
+                            return subprocess.CompletedProcess(argv, 2)
+                        (out / "comparison.json").write_text(json.dumps(
+                            {"base_commit": BASE, "carry_commit": heads[source], "piece_id": pieces[items.index(item)],
+                             "status": "passed", "started_ms": 1000 + item, "finished_ms": 2000 + item}))
+                        return subprocess.CompletedProcess(argv, 0)
+                    self.assertEqual(completed, set(items))
+                    out = Path(argv[12])
+                    combined.append(out)
+                    try:
+                        release_group.compare(folder, out, 5000)
+                    except release_group.Refused as error:
+                        self.assertIn("items 4 and 7 after both passed separately", str(error))
+                        return subprocess.CompletedProcess(argv, 2)
+                    return subprocess.CompletedProcess(argv, 0)
+
+                with patch.object(release_group, "_head", side_effect=heads.__getitem__), \
+                        patch.object(release_group, "inside_admission", return_value=False), \
+                        patch.object(release_group, "verify_carry", return_value=spec["tree"]), \
+                        patch.object(release_group, "Recorder", return_value=recorder), \
+                        patch.object(release_group.config, "load", return_value=settings), \
+                        patch.object(release_group, "current_options", return_value={"revision": 7}), \
+                        patch.object(release_group, "run_suite", return_value=(comparison, "digest")) as suite, \
+                        patch.object(release_group.subprocess, "run", side_effect=run):
+                    if failed:
+                        with self.assertRaisesRegex(release_group.Refused, "item 7"):
+                            release_group.compare_with_sources(settings, folder, work / "receipts", spec, 5000)
+                        self.assertEqual(combined, [])
+                        suite.assert_not_called()
+                        [run_folder] = set((work / "receipts").glob("group-*")) - prior_attempts
+                        evidence = json.loads((run_folder / "combined" / "source-comparisons.json").read_text())
+                        self.assertEqual(evidence["comparisons"][1]["exit"], 2)
+                        self.assertIn("approval could not be read", (run_folder / "item-7" / "comparison.out").read_text())
+                        argv = json.loads((run_folder / "item-7" / "comparison-command.json").read_text())
+                        self.assertIn("Group source 7 Node comparison", argv)
+                    else:
+                        rc = release_group.compare_with_sources(settings, folder, work / "receipts", spec, 5000)
+                        self.assertEqual(rc, 2 if combined_fails else 0)
+                        [out] = combined
+                        receipt = json.loads((out / "comparison.json").read_text())
+                        self.assertEqual(receipt["base_commit"], BASE)
+                        self.assertEqual(receipt["candidate_commit"], CANDIDATE)
+                        self.assertEqual([(row["item"], row["started_ms"], row["finished_ms"])
+                                          for row in receipt["source_comparisons"]], [(4, 1004, 2004), (7, 1007, 2007)])
+                        self.assertEqual((receipt["started_ms"], receipt["finished_ms"]), (pair_start, 3000))
+                        self.assertEqual(receipt["status"], comparison["status"])
+                        suite.assert_called_once()
+                if failed or combined_fails:
+                    recorder.group.assert_not_called()
+                else:
+                    kind, args, expected = recorder.group.call_args.args
+                    self.assertEqual((kind, expected), ("pipeline.release_group_record", 7))
+                    saved = folder / f"GROUP-COMPARISON-{args['comparison_sha256']}.json"
+                    self.assertNotIn("started_ms", json.loads(saved.read_text()))
+                    self.assertEqual(receipt["comparison_sha256"], args["comparison_sha256"])
+                    self.assertIn(receipt, [json.loads(p.read_text()) for p in folder.glob("GROUP-TIMING-*.json")])
+                    return args["comparison_sha256"]
+
+            first = attempt()
+            self.assertEqual(attempt(pair_start=2200), first)
+            attempt(failed=7)
+            attempt(combined_fails=True)
+
+    def test_group_source_scheduler_refuses_inside_a_lane_admission(self):
+        with patch.object(release_group, "inside_admission", return_value=True):
+            with self.assertRaisesRegex(release_group.Refused, "directly"):
+                release_group.compare_with_sources({}, None, None, {}, 0)
+
+    def test_a_failed_final_group_recheck_names_both_items_and_keeps_timing(self):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root).resolve()
+            settings = {"work": str(work), "live": str(work / "live")}
+            spec = {"kind": "ordinary", "items": [4, 7], "source_piece_ids": ["p-first", "p-second"],
+                    "base": BASE, "source": CANDIDATE, "wt": str(work / "carry")}
+            folder = release_group.group_folder(work, spec)
+            folder.mkdir()
+            receipt = {"status": "failed", "reason": "A case failed", "started_ms": 100, "finished_ms": 200}
+            with patch.object(release_group, "Recorder"), patch.object(release_group, "current_options"), \
+                    patch.object(release_group, "checked_group", return_value=({}, {})), \
+                    patch.object(release_group, "_head", side_effect=[BASE, CANDIDATE] * 2), \
+                    patch.object(release_group, "run_suite", return_value=(receipt, "digest")):
+                with self.assertRaisesRegex(release_group.Refused, "items 4 and 7"):
+                    release_group.compare_selected(settings, folder, work, spec)
+            self.assertEqual(json.loads((work / "comparison.json").read_text()),
+                             dict(receipt, items=[4, 7], base_commit=BASE, candidate_commit=CANDIDATE,
+                                  node_output_sha256="digest"))
+
     def test_group_requires_both_approved_parents_and_the_unmodified_merge_tree(self):
         with tempfile.TemporaryDirectory() as folder:
             repo = Path(folder)

@@ -56,8 +56,10 @@
 
 ### Ordinary groups
 
-When two independent ordinary items are both approved, use the existing
-landing-path check and Node comparison for each source. Create their group
+When two independent ordinary items are both approved, prepare each carry
+with `carry_ordinary.sh ITEM APPROVED_HEAD LIVE BRANCH [PR] --prepare-only`.
+This records the landing path and leaves the Node comparison for the group.
+Create their group
 folder with `tools/landing/new_folder.sh FIRST-SECOND`. In its specification,
 keep the two numbers and source piece IDs in the same order. Set `piece`
 to the first source piece and fill in the landing topic, release number, PR,
@@ -65,9 +67,25 @@ title, file count, live base, candidate and tree. The candidate is the clean
 merge of the two exact carries in that order. Prepare one release dossier
 for the group, one card per item, and a merge body with both Pipeline numbers.
 
-Run `tools/landing/release_group.py compare FOLDER RECEIPTS --fallback-at-ms TIME`
-through lane admission. It records a whole Node comparison only if both
-approved sources are still current. The owner or coordinator selects the
+Run the group command directly.
+
+```sh
+/usr/bin/python3 -I tools/landing/release_group.py compare FOLDER RECEIPTS --fallback-at-ms TIME --with-sources
+```
+
+It admits the two source comparisons to separate lane slots, then
+admits the combined comparison after both sources pass. The individual
+checks still record their ordinary results and offers. The landing folder
+keeps a timing receipt with the start and finish of each comparison and the
+digest of the combined check. A failed source names the item
+and stops the group before the combined comparison. A failure that appears
+only in the combined tree keeps the two passing source receipts and the
+combined failure for those two items.
+
+When the individual comparisons were already recorded, `compare` without
+`--with-sources` checks only the group and runs through lane admission.
+In either case the approved sources must still be current to record a group.
+The owner or coordinator selects the
 group on Next release. Run `tools/landing/release_group.py offer FOLDER` to
 publish the bound detached command. The ordinary worker repeats the checks
 for the chosen group. It waits for any known runner boundary before asking

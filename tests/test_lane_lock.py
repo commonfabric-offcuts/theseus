@@ -92,6 +92,16 @@ class LaneLockTest(unittest.TestCase):
         self.assertEqual(proc.wait(WAIT), 3)
         self.assertNotIn('1174 green', self.status())
 
+    def test_commands_can_detect_an_inherited_run_or_landing_admission(self):
+        command = [sys.executable, '-I', '-c',
+                   'import sys; sys.path.insert(0, sys.argv[1]); '
+                   'from tools.lane_lock import inside_admission; print(inside_admission())', str(ROOT)]
+        self.assertEqual(subprocess.check_output(command, env=self.env, text=True).strip(), 'False')
+        for mode in ('run', 'landing'):
+            with self.subTest(mode=mode):
+                wrapped = [sys.executable, str(TOOL), mode, '--label', 'inherited fixture', '--', *command]
+                self.assertEqual(subprocess.check_output(wrapped, env=self.env, text=True).strip(), 'True')
+
     def test_a_fourth_run_waits_for_one_of_three_slots(self):
         # Use the hosted layout without opening a profile or sharing live locks.
         seat = self.dir / 'hosted-runner' / 'seats' / 'seat-fixture'
