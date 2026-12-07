@@ -77,6 +77,42 @@ test('leading completion retains recipient precedence; a middle mention leaves e
   f.type('@b');f.picker.pick('beta');assert.deepEqual(addressedTo(f.field.value,f.state.members,['alpha']),['beta']);
 });
 
+test('completion inserts a unique human name with its registered casing', () => {
+  const f = fixture();
+  const cynthia = { id: 'cynthia-person', name: 'Cynthia', preferName: true };
+  f.state.members = [cynthia, cynthia, { id: 'inactive', name: 'Cynthia', enabled: false }];
+  f.type('@cY');
+  assert.equal(f.key('Tab').handled, true);
+  assert.equal(f.field.value, '@Cynthia ');
+  assert.deepEqual(addressedTo(f.field.value, [cynthia], []), ['cynthia-person']);
+
+  f.type('Ask @cy after', 7);
+  f.picker.list.children[0].onclick();
+  assert.equal(f.field.value, 'Ask @Cynthia after');
+});
+
+test('completion keeps IDs for shared names, ID collisions, and names Core cannot read', () => {
+  const cynthia = { id: 'cynthia-person', name: 'Cynthia', preferName: true };
+  const cases = [
+    ['shared by another member', cynthia, { id: 'shared', name: 'cYnThIa' }],
+    ['matches another ID', cynthia, { id: 'cynthia', name: 'Other' }],
+    ['shared when name matches own ID', { ...cynthia, id: 'cynthia' }, { id: 'shared', name: 'cYnThIa' }],
+    ['multiword name', { ...cynthia, name: 'Cynthia Lee' }],
+    ['trailing period', { ...cynthia, name: 'Cynthia.' }],
+    ['trailing newline', { ...cynthia, name: 'Cynthia\n' }],
+    ['unsupported characters', { ...cynthia, name: 'Cynthía' }],
+    ['agent or incomplete roster', { ...cynthia, preferName: false }],
+  ];
+  for (const [label, person, other] of cases) {
+    const f = fixture();
+    f.state.members = other ? [person, other] : [person];
+    f.type('@cy');
+    f.picker.pick(person.id);
+    assert.equal(f.field.value, `@${person.id} `, label);
+    assert.deepEqual(addressedTo(f.field.value, f.state.members, []), [person.id], label);
+  }
+});
+
 test('999 ID and display-name prefixes match case-insensitively, with no interior matches',()=>{
   const members=[{id:'alpha',name:'Guide'},{id:'beta',name:'ALbert'},{id:'al-off',enabled:false},{id:'alpha',name:'Other'}];
   assert.deepEqual(mentionChoices(members,'AL').map(p=>p.id),['alpha','beta']);

@@ -1,3 +1,4 @@
+import { leadingNames } from './at-names.mjs';
 import { markSeatEnded } from './people.mjs';
 
 // Completion changes only writing. Core still owns leading-@ addressing.
@@ -14,6 +15,15 @@ export function mentionChoices(members, filter) {
   const prefix = filter.toLowerCase();
   return [...unique.values()].filter(({id, name}) => id.toLowerCase().startsWith(prefix) || name?.toLowerCase().startsWith(prefix))
     .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function mentionToken({ id, name, preferName }, members) {
+  if (!preferName || !name || /[^A-Za-z0-9_.-]/.test(name) || name.endsWith('.')) return id;
+  const enabled = members.filter(person => person.enabled !== false);
+  const key = name.toLowerCase();
+  // Keep the exact ID when the name is shared, even if the selected ID would win.
+  if (enabled.some(other => other.id !== id && (other.id.toLowerCase() === key || other.name?.toLowerCase() === key))) return id;
+  return leadingNames(`@${name}`, enabled)[0] === id ? name : id;
 }
 
 export class MentionPick {
@@ -85,9 +95,12 @@ export class MentionPick {
   }
   pick(id) {
     const query = this.current();
-    if (!query || !this.query || query.start !== this.query.start || !mentionChoices(this.members(), query.filter).some(person => person.id === id)) { this.close(); return; }
+    if (!query || !this.query || query.start !== this.query.start) { this.close(); return; }
+    const members = this.members();
+    const person = mentionChoices(members, query.filter).find(person => person.id === id);
+    if (!person) { this.close(); return; }
     const tail = this.field.value.slice(query.end);
-    const text = `@${id}${!tail || !/^[\s),:;!?\]}]/.test(tail) ? ' ' : ''}`;
+    const text = `@${mentionToken(person, members)}${!tail || !/^[\s),:;!?\]}]/.test(tail) ? ' ' : ''}`;
     this.close(); this.field.focus({preventScroll:true});
     this.field.setSelectionRange(query.start, query.end); this.insert(text);
     this.close();
