@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Recipient-bound notices for committed Asks."""
+"""Recipient-bound notices for committed Asks and host alerts."""
 
 import json
 import uuid
@@ -21,6 +21,7 @@ PENDING = "owner_signal.pending."
 PERSON_PENDING = "owner_signal.person_pending."
 ACTIVE = "owner_signal.active."
 SENT = "owner_signal.sent."
+MACHINE_ID_PREFIX = "machine:"
 WAIT_SOURCE = "owner_signal.wait_source."
 PERSON_WAIT_SOURCE = "owner_signal.person_wait_source."
 
@@ -52,9 +53,22 @@ def _record(db, topic_id, message_id, author, recipient, now):
     notice_id = f"{old_id}:{recipient}"
     value = dict(id=notice_id, topic_id=topic_id, message_id=message_id, author_id=author,
                  recipient=recipient, queued_ms=now)
+    _enqueue(db, value)
+
+
+def _enqueue(db, notice):
+    notice_id = notice["id"]
     if db.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES (?,?)",
-                  (NOTICE + notice_id, _json(value))).rowcount:
-        db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_pending_key(value), notice_id))
+                  (NOTICE + notice_id, _json(notice))).rowcount:
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_pending_key(notice), notice_id))
+
+
+def record_machine_alerts(db, alerts, now, *, db_path, instance_id, sender_revision):
+    if not alerts or not enabled_recipient(db) or not matching_sender(db_path, instance_id, sender_revision):
+        return
+    for condition, words in alerts.items():
+        _enqueue(db, dict(id=f"{MACHINE_ID_PREFIX}{condition}:{now}", recipient=RECIPIENT,
+                          queued_ms=now, machine_alert=words))
 
 
 def active_sender(db_path, instance_id, *, recipient=RECIPIENT):
@@ -145,26 +159,31 @@ def clear_said_wait(db, topic_id, recipient, message_id):
 
 
 def format_batch(notices, origin, *, ask_text=True):
-    """Fit consecutive notices in one Signal, preserving every reply link."""
+    """Fit consecutive notices in one Signal, preserving every source link."""
     entries, used = [], 0
     separator = " | "
     for notice in notices:
-        first = next(
-            (" ".join(line.split()) for line in (notice.get("body") or "").splitlines()
-             if line.strip() and not line.lstrip().startswith(">")),
-            "",
-        ) if ask_text else ""
-        author = " ".join((notice.get("author_name") or notice["author_id"]).split())[:80]
-        prefix = f"{author} needs you: " if ask_text else f"{author} asks you "
-        query = {"topic": notice["topic_id"], "message": notice["message_id"]}
-        link = f"{origin.rstrip('/')}/?{urlencode(query)}"
+        if "machine_alert" in notice:
+            first = notice["machine_alert"]
+            prefix = "Health: "
+            link = f"{origin.rstrip('/')}/?health="
+        else:
+            first = next(
+                (" ".join(line.split()) for line in (notice.get("body") or "").splitlines()
+                 if line.strip() and not line.lstrip().startswith(">")),
+                "",
+            ) if ask_text else ""
+            author = " ".join((notice.get("author_name") or notice["author_id"]).split())[:80]
+            prefix = f"{author} needs you: " if ask_text else f"{author} asks you "
+            query = {"topic": notice["topic_id"], "message": notice["message_id"]}
+            link = f"{origin.rstrip('/')}/?{urlencode(query)}"
         required = len(prefix) + len(link) + bool(first) + (len(separator) if entries else 0)
         if used + required > SIGNAL_LIMIT:
             break
         entries.append((notice["id"], prefix, first, link))
         used += required
     if not entries:
-        raise ValueError("A Signal notice needs a reply link that fits")
+        raise ValueError("A Signal notice needs a source link that fits")
     lines = []
     for index, (_, prefix, first, link) in enumerate(entries):
         allowance = (SIGNAL_LIMIT - used) // (len(entries) - index)
@@ -222,12 +241,28 @@ def _visible_notices(db, ids, is_actionable, cutoff, recipient=RECIPIENT):
         + " AND " + VISIBLE + " AND json_extract(n.value,'$.queued_ms')>=:cutoff ORDER BY i.key",
         {"ids": _json(ids), "notice": NOTICE, "actor": recipient, "legacy_recipient": RECIPIENT, "cutoff": cutoff},
     )
-    return [
+    visible = [
         dict(json.loads(row["notice"]), topic_id=row["topic_id"], author_id=row["author_id"],
              author_name=row["author_name"], body=row["current_body"])
         for row in rows if is_actionable(
             {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}, row)
     ]
+    if recipient != RECIPIENT:
+        return visible
+    machine_ids = [notice_id for notice_id in ids if notice_id.startswith(MACHINE_ID_PREFIX)]
+    if not machine_ids:
+        return visible
+    rows = db.execute(
+        "SELECT n.value FROM json_each(?) i JOIN metadata n ON n.key=?||i.value "
+        "WHERE json_extract(n.value,'$.recipient')=? AND json_extract(n.value,'$.queued_ms')>=? "
+        "AND json_type(n.value,'$.machine_alert')='text'",
+        (_json(machine_ids), NOTICE, recipient, cutoff),
+    )
+    by_id = {notice["id"]: notice for notice in visible}
+    for row in rows:
+        notice = json.loads(row[0])
+        by_id[notice["id"]] = notice
+    return [by_id[notice_id] for notice_id in ids if notice_id in by_id]
 
 
 def _current_body(db, batch, sender, is_actionable, cutoff):

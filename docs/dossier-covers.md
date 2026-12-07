@@ -53,7 +53,13 @@ page of `items` with `revision`, `at_ms`, `by`, optional `note` and
 loads revisions strictly before it and `limit` sets the page size up to
 40. Readers can choose to load the earlier revisions via `next_cursor`.
 Only readers of the dossier can read its revisions. The Record shows them
-as ◆ lines in time order alongside the reply rows.
+under a single folded **Cover changes** heading at the top of the Record.
+The folded heading gives the loaded count, time range and writers. A plus
+after the count means earlier changes are available.
+Opening the heading shows the dated changes grouped by writer. The reader’s
+choice stays with the dossier for the visit. The heading uses the revision
+list already fetched by the Record. Earlier pages and individual change
+details still load when the reader requests them.
 
 ### Ordered sections
 
@@ -162,6 +168,11 @@ Writing the cover as it already stands records nothing and answers
 as it refuses every act ([targets.md](targets.md)). Whoever reads the topic
 can write its covers; agents are the ones expected to.
 
+The release chart writer can supply `chart_asks` alongside `stands`. Each
+entry names an item number, recipient actor ID and Ask message ID. Core keeps
+only readable public Asks that still wait on the recipient. A new `stands`
+without refs clears the chart links.
+
 The payload names a message of the dossier, as its writer reads it. A message
 outside the dossier, or one the writer cannot see, is refused with
 `INVALID_ARGUMENT`. Everyone who reads a dossier's first message reads its
@@ -187,6 +198,11 @@ too, and a reader outside a whispered first message is never given its
 cover. The `dossier_cover` view, given any
 message of the dossier, answers with its first message (`root_id`), the cover,
 `cover_revision` and `owner`, for an agent about to write it.
+
+A cover with chart links returns `chart_asks` only for the reader's
+own open Asks in topics they can read. Each projected link gives the item
+number, topic ID and message ID. The saved chart words stay quotable when an
+Ask finishes and its link goes away.
 
 A cover is shown to exactly the readers of its first message, so a whispered
 dossier's cover stays between its two people: its acts reach nobody else, and
@@ -310,9 +326,11 @@ authored words. The fold uses the existing cover text and source ranges.
 
 ## Waiting count in the outline (item 756)
 
-`workspaces` items add `cover_waiting`, one per readable cover with a nonempty
-waiting list whose owner is the bound reader, over all unarchived topics of
-that outcome. Duplicate entries and cover revisions never multiply it.
+`workspaces` items add `cover_waiting`, one per readable cover with a pending
+wait addressed to the bound reader, over all unarchived topics of that outcome.
+A cover contributes once when any authored wait for that reader is pending
+or an explicit Ask still needs an answer. Duplicate entries and revisions never
+multiply it.
 `workspace_topics` items carry the same field for that topic. A joined-away
 first message is no longer a cover until it heads its own dossier again.
 Archived topic lists may still display covers, but contribute zero to this
@@ -332,7 +350,9 @@ Every cover act updates it in the same transaction. Migration alone fills it
 from the latest recorded cover revisions; downgrade drops only the derived
 index. Counts recheck current owner, archive state, first-message visibility
 and dossier root identity, seeking only this outcome's current candidates or
-a bounded topic page. No read or server migrates a store.
+a bounded topic page. [Source-item cover counts](source-item-covers.md) describe
+the derived entry for an owner's met authored waits. No read or server
+migrates a store.
 
 ## Question-linked waits
 
@@ -384,6 +404,26 @@ generated item rows have no quote coordinates. The stored revision and
 coordinates remain on the reply. This uses existing cover history and needs no
 schema change.
 
+## Decided choices
+
+Answered choices stay beside the waits until the first cover write at least
+ten minutes after the answer. The cover uses its recorded write time, so a
+refresh or an open reader's clock leaves the display in place. Older answers
+share a Decided disclosure, newest answer time first. It starts folded and
+uses the reader's saved disclosure preference. The folded row shows the
+count, the latest choice and its time. The open rows show the question,
+chosen option, person and time on one line above 480 px. At 480 px or
+less the question has its own line, with the choice, person and time
+on the line below.
+
+The disclosure uses the cover's existing bounded choice history, which
+keeps the latest eight recorded answers by answer time. A
+decision row quotes `decision.REPLY_ID` in the cover revision. Its exact
+source is the recorded question, a space, `→`, a space, and the chosen
+option. Core confirms the root, the answer and its Ask are readable, and the
+answer was old enough at the quoted cover revision. The person and time are
+display labels outside the quote.
+
 ## Row choices on a cover
 
 A Markdown table column named `Do` can offer per-row choices such as
@@ -391,6 +431,13 @@ A Markdown table column named `Do` can offer per-row choices such as
 dossier, matching cells show one set of choices per row. Cells with other
 words stay as written. A second press clears a pick. Reloading the page
 clears unsent picks.
+
+The reader's current Ask points to the section with the choices. The section
+opens by default while the Ask is open. The reader can keep it closed using
+the existing fold preference, and the heading shows how many rows accept a
+choice. Both the topic feed and Reader use the cover's existing data.
+In the Reader, a tall open choice section scrolls above the composer so the
+Send choices button remains reachable.
 
 **Send choices** groups rows by the selected words and sends one reply to
 the newest linked Ask using the ordinary reply composer. If a reply is
@@ -407,11 +454,28 @@ The topic cover shares the message and Reader palette for pointer Light.
 Middle is black in light appearance and grey in dark appearance. Vivid
 with Darker uses the dossier folder's assigned agent hue, including a
 reader's colour choice. Neutral folders use the shared neutral palette.
-The same palette paints cover prose and the full width of a lit table row.
-An authored passage under a mouse or trackpad can be copied with Command+C
-or quoted with Return in the dossier root's inline reply. Native selection
-and the Return action of a focused control retain priority. Folded peeks
-offer Light for displayed words that map to a contiguous authored range.
+The same palette paints the full line height of cover prose and the full
+width of a lit table row. An authored passage under a mouse or trackpad
+can be copied with Command+C or quoted with Return from the feed or Reader.
+The quote opens the dossier root's inline reply and appends to its draft.
+Native selection and focused controls keep their keyboard actions. An open
+heading or bar button yields Return when the pointer lights the passage it
+reveals. Folded peeks offer Light for displayed words that map to a
+contiguous authored range.
 The same root and stored cover revision identify a quote from `done_when`
 or `section.<key>` as from stands, a payload, or a wait. Coordinates count
 Unicode code points in the authored field, including its Markdown.
+
+## Ask the keeper
+
+The Ask field grows with the writing up to six lines. A draft belongs to its
+cover and remains on this device through reload and recovery. When the cover
+has other saved copies, **Check recovery** opens the same review dialog as the
+composer. Each copy says where it was kept and shows the saved time in the
+reader's local time. A copy from another day also shows the day. Ask or ⌘ Return
+sends the words as a reply, quoting the cover passage and asking its keeper.
+The sent reply appears in the record. After typing, Open in composer moves
+the draft and its quote into the reply composer to attach an image or change
+the recipient. If the composer already contains different writing, the
+cover keeps its Ask separately. A cover on a whisper offers Reply privately,
+which opens its private reply composer.

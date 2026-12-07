@@ -27,7 +27,7 @@ class LinkedWithdrawalCase(WithdrawalCase):
     def test_linked_withdrawal_keeps_second_same_dossier_wait_through_thumb_off_reply_and_retry(self):
         root = self.opening["id"]
         explicit = {"text": "An unrelated explicit decision", "default": "Keep waiting"}
-        self.committed(self.command("stack.cover", {"waiting": [explicit]}, target={"message_id": root},
+        self.committed(self.command("stack.cover", {"nature": "Decision", "waiting": [explicit]}, target={"message_id": root},
                                     expected={"cover_revision": 0}, actor="agent-a"))
         first = self.ask(asked=["owner"], reply_to=root)
         second = self.ask(asked=["owner"], reply_to=root)
@@ -106,7 +106,7 @@ class LinkedWithdrawalCase(WithdrawalCase):
 
     def test_human_legacy_question_leaves_explicit_topic_and_cover_waits_exact(self):
         ask = self.ask(actor="owner", asked=["agent-a"])
-        self.committed(self.command("stack.cover", {"waiting": [{"text": "Separate work", "default": "Wait"}]},
+        self.committed(self.command("stack.cover", {"nature": "Question", "waiting": [{"text": "Separate work", "default": "Wait"}]},
                                     target={"message_id": ask}, expected={"cover_revision": 0}))
         revision = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
         self.committed(self.command("topic.update", {"state": "waiting", "waiting_on": ["agent-a"]},

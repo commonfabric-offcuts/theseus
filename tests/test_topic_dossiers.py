@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from aim_next.contract import Refusal
-from aim_next.dossier_feed import recent_members
+from aim_next.dossier_feed import _archived, recent_members
 from aim_next.stacks import StackRoots
 from aim_next.store import _connect
 from test_stacks import StackCase
@@ -102,6 +102,51 @@ class TopicDossiersCase(StackCase):
         seq = self.sql("SELECT max(seq) FROM messages WHERE topic_id='t1'")[0][0]
         self.committed(self.command("stack.aside", {"through": seq}, target={"message_id": root},
                                     expected={"aside_revision": 0}, actor="owner"))
+
+    def test_front_pages_share_the_scan_across_a_read_through(self):
+        kept = self.post("An archived root that stays in Open dossiers")
+        self.archive(kept)
+        self.committed(self.star(kept))
+        latest = self.post("Newest visible dossier", addressees=["owner"], intent="tell")
+        args = {"topic_id": "t1"}
+        with patch("aim_next.dossier_feed._archived", wraps=_archived) as classified:
+            opening = self.store.view("owner", "topic_opening", args)["feed"]
+            first_scan = classified.call_count
+            self.assertGreater(first_scan, 0)
+            self.committed(self.command("topic.read_through", {"seq": opening["newest_seq"]},
+                                        {"topic_id": "t1"}, actor="owner"))
+            listing = self.store.view("owner", "topic_open_dossiers", args)
+            self.assertEqual(listing["counts"], opening["counts"])
+            self.assertEqual([row["root_id"] for row in listing["items"]][:2], [latest, kept])
+            self.assertEqual(classified.call_count, first_scan, "both views reuse the same reader checkpoint")
+
+            self.committed(self.join(latest, opening["dossiers"][-1]["root_id"]))
+            joined = self.store.view("owner", "topic_opening", args)["feed"]
+            self.assertGreater(classified.call_count, first_scan)
+            self.assertNotIn(latest, [row["root_id"] for row in joined["dossiers"]])
+            self.assertEqual(joined["counts"]["open"], opening["counts"]["open"] - 1)
+
+    def test_cached_front_is_reader_specific_and_topic_access_is_checked_again(self):
+        private = self.post("Private root", actor="owner", addressees=["agent-a"], whisper=True)
+        args = {"topic_id": "t1"}
+        for actor, can_see in (("agent-a", True), ("agent-b", False), ("agent-a", True)):
+            result = self.store.view(actor, "topic_open_dossiers", args)
+            self.assertEqual(private in [row["root_id"] for row in result["items"]], can_see)
+            self.assertEqual(result["counts"]["open"], 2 if can_see else 1)
+        self.committed(self.command("workspace.member_set", {"actor_id": "agent-b", "present": False},
+                                    {"workspace_id": "w1"},
+                                    {"workspace_revision": self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]}))
+        self.assertEqual(self.store.view("agent-b", "topic_open_dossiers", args)["error"]["code"], "FORBIDDEN")
+
+    def test_counts_rescan_when_the_content_stamp_is_malformed(self):
+        self.post("Another visible root")
+        expected = self.counts()
+        stamp = json.loads(self.sql("SELECT value FROM metadata WHERE key='health_light'")[0][0])
+        stamp["seq"] = float(stamp["seq"])
+        self.sql("UPDATE metadata SET value=? WHERE key='health_light'", (json.dumps(stamp),))
+        with patch("aim_next.dossier_feed._archived", wraps=_archived) as classified:
+            self.assertEqual(self.counts(), expected)
+            self.assertGreater(classified.call_count, 0)
 
     def test_opening_matches_point_reads_on_a_branching_dossier(self):
         parent = self.post("A single opening")
@@ -271,6 +316,26 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(denied["counts"], self.store.view("agent-b", "topic_dossier_counts", args)["counts"])
         visible = self.store.view("agent-a", "topic_open_dossiers", args)
         self.assertIn(hidden, [row["root_id"] for row in visible["items"]])
+
+    def test_open_list_displays_kinds_without_replacing_legacy_birth_words(self):
+        recorded = {}
+        expected = {}
+        for prior, label in (("Feature", "Build"), ("research", "Question"),
+                             ("This case follows the first release.", None), ("Other", None), ("Hand-off", "Hand-off")):
+            root = self.post(prior, actor="owner")
+            self.committed(self.command("stack.cover", {"nature": "Build", "stands": "Work in progress."},
+                                        target={"message_id": root}, expected={"cover_revision": 0}))
+            self.sql("UPDATE message_acts SET value=json_set(value,'$.birth.nature',?) "
+                     "WHERE message_id=? AND kind='cover'", (prior, root))
+            recorded[root] = prior
+            expected[root] = label
+        empty = self.post("A card without a cover", actor="owner")
+        expected[empty] = None
+        rows = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1", "limit": 20})["items"]
+        self.assertEqual({row["root_id"]: row["kind"] for row in rows if row["root_id"] in expected}, expected)
+        for root, prior in recorded.items():
+            read = self.store.view("owner", "dossier_cover", {"message_id": root})
+            self.assertEqual(read["cover"]["birth"]["nature"], prior)
 
     def test_dossier_unread_lookup_matches_joined_delivery_and_mark_without_changing_rail_rows(self):
         root = self.post("Water gauge", actor="owner")

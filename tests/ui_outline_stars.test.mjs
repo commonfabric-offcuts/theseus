@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dossierRows, dossierTitle, OutlineDossiers } from '../web/outline-dossiers.mjs';
+import { dossierRows, dossierTitle, OutlineDossiers, OutlineStarPages } from '../web/outline-dossiers.mjs';
+import { TopicOpeningTiming } from '../web/action-timing.mjs';
+import { Api } from '../web/api.mjs';
+import { Shell } from '../web/in-place-navigation.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const star = (n, id, name='') => ({star:n,topic_id:'t',dossier:{id,name,body:'**First words**\nMore'}});
 test('outline dossiers preserve star order and real identity, and use the feed title rule', () => {
@@ -10,6 +14,28 @@ test('outline dossiers preserve star order and real identity, and use the feed t
   assert.equal(dossierTitle(stars[0].dossier),'Same title');
   assert.equal(dossierTitle(star(1,'z').dossier),'First words');
   assert.equal(dossierTitle({name:'',body:'',attachments:[]}),'Untitled dossier');
+});
+test('448 an outline star can reuse the drawn dossier only while its navigation stays current', () => {
+  const doc = miniDocument(), box = doc.byId('dossiers'), opened = [];
+  const outline = { doc, handles: {}, open: target => opened.push(target) };
+  const subject = Object.assign(Object.create(OutlineDossiers.prototype), { outline, epoch: 1 });
+  const state = { id: 't', stars: [star(1, 'root')], box, links: new Map(), next: null };
+  const click = () => state.links.get('root').onclick({ button: 0, preventDefault() {} });
+  subject.paint(state);
+  click();
+  const first = opened[0].drawnStarredDossier;
+  assert.equal(first(), true);
+  assert.deepEqual(structuredClone(opened[0]), { kind: 'topic', id: 't', message: 'root', land: 'dossier' });
+  state.stale = true;
+  assert.equal(first(), false, 'known stale stars must use the anchored read');
+  click();
+  assert.equal(opened[1].drawnStarredDossier, undefined);
+  state.stale = false;
+  click();
+  const deferred = opened[2].drawnStarredDossier;
+  assert.equal(deferred(), true);
+  subject.epoch++;
+  assert.equal(deferred(), false, 'a queued navigation cannot reuse a different outline run');
 });
 const fixture = () => {
   const queue=[], calls=[];
@@ -77,3 +103,214 @@ test('1005 navigation retains starred nodes and fences a late read before a fres
   release(f.page([star(2,'old-run')])());await old;assert.equal(f.state.stars[0].dossier.id,'kept');
   f.queue.push(f.page([star(3,'fresh')]));await f.subject.load(f.state);assert.equal(f.state.stars[0].dossier.id,'fresh');
 });
+
+test('the two visible star projections share one read and follow a byte-limited prefix', async () => {
+  const handles = { bootstrap: { instance_id: 'instance' } }, calls = [];
+  const outline = { handles, async read(name, { topic_ids }) {
+    calls.push({ name, topic_ids });
+    const topic_id = topic_ids[0];
+    return { instance_id: 'instance', items: [{ topic_id, stars: topic_id + '-dossiers', memory_stars: topic_id + '-pages' }],
+      next_cursor: topic_ids.length > 1 ? topic_id : null };
+  } };
+  const pages = new OutlineStarPages(outline);
+  const answers = await Promise.all([
+    pages.first(handles, 'stars', 't', () => true),
+    pages.first(handles, 'memory_stars', 't', () => true),
+    pages.first(handles, 'memory_stars', 'u', () => true),
+  ]);
+  assert.deepEqual(answers, ['t-dossiers', 't-pages', 'u-pages']);
+  assert.deepEqual(calls, [
+    { name: 'outline_star_pages', topic_ids: ['t', 'u'] },
+    { name: 'outline_star_pages', topic_ids: ['u'] },
+  ]);
+});
+
+test('scrolling a star page away while it waits for transport quietly defers it', async () => {
+  const handles = { bootstrap: { instance_id: 'instance' } };
+  let visible = true;
+  const pages = new OutlineStarPages({ handles, async read(_name, _args, _lane, current) {
+    assert.equal(current(), true);
+    visible = false;
+    assert.equal(current(), false);
+    throw Object.assign(Error('Retired read'), { code: 'READ_SUPERSEDED' });
+  } });
+  assert.equal(await pages.first(handles, 'stars', 't', () => visible), null);
+});
+
+for (const pendingAtDeadline of [null, 'queued', 'in flight']) {
+  const result = pendingAtDeadline ? `is unavailable while the batch is ${pendingAtDeadline}` : 'counts the batch once after it settles';
+  test(`456 opening star timing ${result} behind a held rail read`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let clock = 0;
+    const advance = ms => { clock += ms; t.mock.timers.tick(ms); };
+    const opening = new TopicOpeningTiming('switch', {
+      clock: () => clock, perf: null, Observer: null, later: callback => callback(), paint: callback => callback(),
+    });
+    const railRead = Promise.withResolvers(), starRead = Promise.withResolvers();
+    const batchQueued = Promise.withResolvers(), batchDispatched = Promise.withResolvers();
+    const requests = [], reports = [];
+    const api = new Api('fixture-token', async (_url, options) => {
+      const { name } = JSON.parse(options.body);
+      requests.push(name);
+      if (name === 'workspace_topics') {
+        await railRead.promise;
+        return Response.json({ instance_id: 'instance', items: [] });
+      }
+      assert.equal(name, 'outline_star_pages');
+      batchDispatched.resolve();
+      await starRead.promise;
+      return Response.json({ instance_id: 'instance', items: [{
+        topic_id: 't', stars: { instance_id: 'instance', items: [], next_cursor: null },
+      }], next_cursor: null });
+    });
+    api.openingTiming = opening;
+    const shell = new Shell({ doc: null, win: null });
+    shell.page = {};
+    shell.ready({
+      api, initialRoute: { kind: 'topic', id: 't' },
+      bootstrap: {
+        instance_id: 'instance', read_formats: { outline_star_pages: ['outline-star-pages-v1'] },
+        transport: { read_admission: { version: 1, header: 'X-AIM-Read-Class',
+          foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 },
+          background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 },
+        } },
+      },
+      view: (name, args, readClass) => api.view(name, args, { readClass }),
+    }, { deferNavigation: true });
+    const { subject, state } = fixture();
+    Object.assign(subject.outline, { handles: shell.handles, read(name, args, lane, current) {
+      assert.equal(lane, 'background');
+      const queued = shell.view(name, args, lane, current);
+      batchQueued.resolve();
+      return queued;
+    } });
+    subject.outline.starPages = new OutlineStarPages(subject.outline);
+    Object.assign(state, { visible: true, inViewport: true });
+
+    const ordinary = shell.view('workspace_topics', { workspace_id: 'w' }, 'background');
+    advance(50);
+    opening.burstAnswered();
+    advance(10);
+    opening.cardsShown();
+    advance(40);
+    opening.finish({ topicId: 't', messageCount: 1, build: 'fixture', current: () => true,
+      starsStarted: Promise.resolve(true), send: report => reports.push(report) });
+    const stars = subject.load(state);
+    await Promise.resolve(); // OutlineDossiers gives its batch to OutlineStarPages.
+    advance(1);
+    await batchQueued.promise;
+    advance(399);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(requests, ['workspace_topics'], 'the batch is waiting behind the ordinary rail request');
+    assert.equal(reports.length, 0, 'the quiet window cannot close while the deferred batch is queued');
+
+    if (pendingAtDeadline !== 'queued') {
+      railRead.resolve();
+      await ordinary;
+      await batchDispatched.promise;
+    }
+    if (!pendingAtDeadline) {
+      starRead.resolve();
+      await stars;
+      advance(350);
+    } else {
+      advance(1100); // The 1,500 ms deadline is measured from writing ready.
+    }
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].star_reads, pendingAtDeadline ? null : 1);
+    assert.equal(reports[0].ready_ms, 100, 'reporting later keeps the original ready endpoint');
+    assert.equal(reports[0].first_card_ms, 60);
+    railRead.resolve();
+    starRead.resolve();
+    await stars;
+    assert.deepEqual(requests, ['workspace_topics', 'outline_star_pages']);
+    assert.equal(reports.length, 1, 'a late batch does not send a second report');
+  });
+}
+
+for (const pages of [false, true]) {
+  const view = pages ? 'memory_stars' : 'stars';
+  const retained = () => {
+    const f = fixture();
+    f.subject.pageStars = pages;
+    f.subject.outline.starsPaused = true;
+    f.subject.outline.starMove = 0;
+    const parent = { dataset: { topicId: 't' }, getClientRects: () => [{}] };
+    Object.assign(f.state, { parent, loaded: true, visible: true, inViewport: true, next: 9, extent: 9 });
+    f.subject.states = new Map([['t', f.state]]);
+    f.subject.place = () => {};
+    return f;
+  };
+  test(`${view} carries a More press through recovery and uses the exact retained cursor once`, async () => {
+    const f = retained();
+    const item = pages ? { star: 8, topic_id: 't', item_id: 'next-page' } : star(8, 'next-dossier');
+    f.queue.push(f.page([item]));
+    await f.subject.load(f.state, true);
+    await f.subject.load(f.state, true);
+    assert.deepEqual(f.calls, []);
+    f.subject.outline.starsPaused = false;
+    f.subject.reveal(f.state);
+    await f.state.busy;
+    assert.deepEqual(f.calls, [{ name: view, args: { topic_id: 't', limit: 50, cursor: 9 }, lane: 'foreground' }]);
+    assert.deepEqual(f.state.stars, [item]);
+  });
+  test(`${view} retains More while the new run installs its readers`, async () => {
+    const f = retained(), { handles } = f.subject.outline;
+    f.subject.outline.sender = { bootstrap: handles.bootstrap };
+    f.subject.outline.handles = null;
+    await f.subject.load(f.state, true);
+    assert.deepEqual(f.calls, []);
+    f.subject.outline.handles = { ...handles };
+    f.subject.outline.starsPaused = false;
+    f.queue.push(f.page([]));
+    f.subject.reveal(f.state);
+    await f.state.busy;
+    assert.deepEqual(f.calls, [{ name: view, args: { topic_id: 't', limit: 50, cursor: 9 }, lane: 'foreground' }]);
+  });
+  test(`${view} keeps a waiting press when the current run lands on its own card`, async () => {
+    const f = retained();
+    let landing = true;
+    f.subject.outline.handles.navigationCurrent = () => () => landing;
+    await f.subject.load(f.state, true);
+    f.subject.outline.starsPaused = false;
+    f.queue.push(f.page([]));
+    f.subject.reveal(f.state);
+    landing = false;
+    await f.state.busy;
+    assert.equal(f.calls[0].args.cursor, 9);
+  });
+  test(`${view} drops a press from before the handles if a new move wins before dispatch`, async () => {
+    const f = retained(), { handles } = f.subject.outline;
+    f.subject.outline.sender = { bootstrap: handles.bootstrap };
+    f.subject.outline.handles = null;
+    await f.subject.load(f.state, true);
+    f.subject.outline.handles = handles;
+    f.subject.outline.starsPaused = false;
+    f.subject.reveal(f.state);
+    f.subject.outline.starMove++;
+    await f.state.busy;
+    assert.deepEqual(f.calls, []);
+  });
+  for (const changed of ['another run', 'queued switch', 'authority', 'access', 'cursor', 'parent']) {
+    test(`${view} retires a waiting More press on ${changed}`, async () => {
+      const f = retained(), { handles } = f.subject.outline;
+      await f.subject.load(f.state, true);
+      if (changed === 'another run') {
+        f.subject.begin();
+        f.state.stale = false;
+      }
+      if (changed === 'queued switch') handles.starContinuationCurrent = () => false;
+      if (changed === 'authority') handles.bootstrap.authority = { authority_id: 'new', authority_epoch: '2' };
+      if (changed === 'access') handles.topicReadAllowed = () => false;
+      if (changed === 'cursor') f.state.next = 7;
+      if (changed === 'parent') f.state.parent.dataset.topicId = 'somewhere-else';
+      f.subject.outline.starsPaused = false;
+      f.subject.reveal(f.state);
+      assert.deepEqual(f.calls, []);
+      assert.equal(f.state.pendingMore, null);
+    });
+  }
+}

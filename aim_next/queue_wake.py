@@ -55,8 +55,10 @@ def _active_hosted_routes(store, db, now):
     return set(snapshot["actors"])
 
 
-def record_hosted_routes(db, runner_token, actors):
+def record_hosted_routes(db, runner_token, actors, live_revision=None):
     snapshot = dict(runner_token=runner_token, actors=actors)
+    if live_revision is not None:
+        snapshot["live_revision"] = live_revision
     if _record(db, ROUTES_KEY) == snapshot:
         return False
     _save(db, ROUTES_KEY, snapshot)
@@ -127,22 +129,39 @@ def _candidate(store, db, actor, legacy):
     return item["number"], placement["seq"], placement["ms"]
 
 
-def _available(store, db, actor):
-    schedule = db.execute(
-        "SELECT s.claim_token,s.claim_until_ms FROM actors a LEFT JOIN recipient_schedule s ON s.recipient_id=a.id "
-        "WHERE a.id=? AND a.kind='agent' AND a.enabled=1 AND coalesce(s.enabled,1)=1 AND coalesce(s.pending_count,0)=0",
-        (actor,),
-    ).fetchone()
-    control = store._hosted_control_read(db, actor) or {"desired": "running"}
-    if schedule is None or control["desired"] != "running" or control.get("ending"):
-        return None
+def _available(store, db, actor, *, allow_pending=False):
     thread = store._hosted_thread(db, actor)
-    if thread is None or db.execute(
+    schedule, _ = _availability(store, db, actor, allow_pending=allow_pending, thread=thread)
+    return schedule
+
+
+def _availability(store, db, actor, *, allow_pending, thread):
+    schedule = db.execute(
+        "SELECT s.claim_token,s.claim_until_ms,coalesce(s.pending_count,0) AS pending_count, "
+        "EXISTS (SELECT 1 FROM hosted_seats h WHERE h.agent_id=a.id AND h.end_state IS NOT NULL) AS ending "
+        "FROM actors a LEFT JOIN recipient_schedule s ON s.recipient_id=a.id "
+        "WHERE a.id=? AND a.kind='agent' AND a.enabled=1 AND coalesce(s.enabled,1)=1 "
+        "AND (? OR coalesce(s.pending_count,0)=0)", (actor, allow_pending),
+    ).fetchone()
+    if schedule is None:
+        return None, "schedule_unavailable"
+    if schedule["ending"]:
+        return None, "seat_ending"
+    control = store._hosted_control_read(db, actor) or {"desired": "running"}
+    if control.get("fault"):
+        return None, control["fault"].lower()
+    if control.get("ending"):
+        return None, "seat_ending"
+    if control["desired"] != "running":
+        return None, "operator_stopped"
+    if thread is None:
+        return None, "no_hosted_pin"
+    if db.execute(
         "SELECT 1 FROM hosted_turns INDEXED BY hosted_turns_open WHERE thread_id=? AND final_status IS NULL LIMIT 1",
         (thread,),
     ).fetchone():
-        return None
-    return schedule
+        return None, "turn_active"
+    return schedule, None
 
 
 def offer(store, db, started_ms, routed, now):

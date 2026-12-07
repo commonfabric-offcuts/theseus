@@ -36,11 +36,13 @@ class KeptStarredDossiersCase(StackCase):
         self.archive(root)
         self.archive(archived)
         expected = {"open": 2, "archived": 1, "open_dossiers": 3}
-        for view in ("topic_dossiers", "topic_dossier_counts", "topic_open_dossiers", "dossier_archive"):
-            # The feed's stack positions share the same stars as its root selection.
+        for view, lookups in (("topic_dossiers", 1), ("topic_dossier_counts", 0),
+                              ("topic_open_dossiers", 1), ("dossier_archive", 1)):
+            # The feed shares the star lookup with its stack positions. The
+            # next counts read reuses the classified roots from that feed.
             with patch.object(stacks, "starred_in", wraps=stacks.starred_in) as stars:
                 answer = self.read(view)
-                self.assertEqual(stars.call_count, 1, view)
+                self.assertEqual(stars.call_count, lookups, view)
             if view != "dossier_archive":
                 self.assertEqual(answer["counts"], expected)
         rail = self.read("topic_open_dossiers")
@@ -79,6 +81,63 @@ class KeptStarredDossiersCase(StackCase):
         self.archive(root, "agent-a")
         self.assertEqual(self.ids(self.read("dossier_archive", "agent-a"), field="message_id"), [root])
         self.assertEqual(self.read("topic_open_dossiers")["counts"], expected)
+
+    def test_quiet_work_preserves_the_archive_and_only_relevant_replies_return_it(self):
+        for starred in (False, True):
+            for addressed, answers_owner in ((True, False), (False, True), (False, False)):
+                with self.subTest(starred=starred, addressed=addressed, answers_owner=answers_owner):
+                    root = self.post("A dossier from an agent")
+                    own = self.post("A note from the reader", actor="owner", reply_to=root)
+                    if starred:
+                        self.committed(self.star(root))
+                    self.archive(root)
+                    before = self.position(root)
+                    self.post("Quiet agent coordination", reply_to=root, addressees=["agent-b"], intent="tell")
+                    cover_revision = self.acts(root)["cover_revision"]
+                    self.committed(self.command("stack.cover", {"stands": "The agent updated the cover."},
+                                               {"message_id": root}, {"cover_revision": cover_revision}, actor="agent-a"))
+                    after = self.position(root)
+                    self.assertTrue(after["below"])
+                    self.assertEqual(after["order_key"], before["order_key"])
+                    self.assertEqual(after["through"], before["through"])
+                    self.assertGreater(after["at"]["messages"], before["at"]["messages"])
+                    self.assertNotIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
+                    rail = {row["root_id"]: row for row in self.read("topic_open_dossiers")["items"]}
+                    self.assertEqual(root in rail, starred)
+                    if starred:
+                        self.assertTrue(rail[root]["kept"])
+                    shelf = self.ids(self.read("dossier_archive"), field="message_id")
+                    self.assertEqual(root in shelf, not starred)
+
+                    recipient = {"addressees": ["owner" if addressed else "agent-b"], "intent": "tell"}
+                    if not (addressed or answers_owner):
+                        recipient = {}
+                    self.post("A message that matters to the reader",
+                              reply_to=own if answers_owner else root, **recipient)
+                    self.post("A newer quiet agent reply", reply_to=root, addressees=["agent-b"], intent="tell")
+                    self.assertFalse(self.position(root)["below"])
+                    self.assertIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
+                    self.assertNotIn(root, self.ids(self.read("dossier_archive"), field="message_id"))
+
+    def test_agents_keep_the_existing_archive_return_rule(self):
+        root = self.post("An agent's archived dossier")
+        self.archive(root, actor="agent-b")
+        self.post("A visible reply naming a different reader", reply_to=root,
+                  addressees=["owner"], intent="tell")
+        self.assertFalse(self.position(root, "agent-b")["below"])
+
+    def test_a_returning_reply_older_than_the_recent_topic_window_still_counts(self):
+        root = self.post("An older archived dossier")
+        self.archive(root)
+        visible = self.post("For the reader", reply_to=root, addressees=["owner"], intent="tell")
+        # Move the returning reply out of the shared descending window.
+        unrelated = self.post("An unrelated dossier")
+        for _ in range(64):
+            self.post("Unrelated coordination", reply_to=unrelated, addressees=["agent-b"], intent="tell")
+        counts = self.read("topic_dossier_counts")["counts"]
+        self.assertEqual(counts["archived"], 0)
+        self.assertFalse(self.position(visible)["below"])
+        self.assertNotIn(root, self.ids(self.read("dossier_archive"), field="message_id"))
 
     def test_reply_and_unstar_reclassify_the_same_saved_archive(self):
         root = self.post("A recurring dossier")

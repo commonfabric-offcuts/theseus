@@ -85,6 +85,83 @@ async function fixture(t) {
   return { api, transport, calls, editor, session, storage, context, state, authority, advance, command, pin, runtime };
 }
 
+for (const outcome of ['ready', 'cancelled', 'denied', 'unsent during keeping', 'signed out', 'timeout during keeping', 'timeout before source']) test(`450 admitted Reader body waits for local keeping and the composer waits for its editor state (${outcome})`, async t => {
+  const f = await fixture(t), editorRead = deferred(), kept = deferred(), keepStarted = deferred(), drawn = deferred();
+  const sourceRead = deferred(), sourceArrived = deferred(), previews = [];
+  const shown = [], reads = [];
+  const registry = new EditorRegistry({ api: f.transport, journal: f.storage,
+    bootstrap: { instance_id: f.context.instanceId, actor: f.context.actor, authority: f.authority },
+    present: presentation => shown.push(presentation),
+  });
+  t.after(() => registry.dispose());
+  const keepBeforeStep = registry.keepBeforeStep.bind(registry);
+  let checks = 0, discarded = 0, available = true;
+  registry.keepBeforeStep = async presentation => {
+    await keepBeforeStep(presentation);
+    if (++checks === 2) { keepStarted.resolve(); await kept.promise; }
+  };
+  f.transport.view = async (name, args) => {
+    reads.push(name);
+    const answer = await f.api.view(name, args);
+    if (name !== 'editor_state') {
+      sourceArrived.resolve();
+      if (outcome === 'timeout before source') await sourceRead.promise;
+      return answer;
+    }
+    await editorRead.promise;
+    return outcome === 'denied' ? { ...answer, source_available: false } : answer;
+  };
+  const ref = f.context.sourceRef;
+  const timesOut = outcome.startsWith('timeout');
+  if (timesOut) t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const open = registry.open(ref, { topicId: f.context.topicId, currentSource: source => !source || available,
+    previewSource: source => {
+      previews.push(source);
+      drawn.resolve(source);
+      return () => { discarded++; };
+    } });
+  if (timesOut) {
+    const refused = assert.rejects(open, /Reader request timed out/);
+    await (outcome === 'timeout before source' ? sourceArrived.promise : keepStarted.promise);
+    t.mock.timers.tick(registry.runtime.readTimeoutMs);
+    await refused;
+    assert.equal(registry.pendingOpen, null);
+    assert.equal(registry.current, null);
+    assert.deepEqual(previews, []);
+
+    sourceRead.resolve();
+    kept.resolve();
+    editorRead.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(previews, [], 'the late read or save cannot bring the Reader in front of the topic');
+    assert.deepEqual(shown, []);
+    assert.equal(checks, outcome === 'timeout before source' ? 1 : 2);
+    return;
+  }
+  await keepStarted.promise;
+  assert.deepEqual(shown, []);
+  assert.equal(registry.current, null);
+  if (outcome === 'unsent during keeping') available = false;
+  kept.resolve();
+  if (available) assert.equal((await drawn.promise).body, 'Source words');
+  assert.deepEqual(shown, [], 'admitted text does not install writing');
+  assert.equal(registry.current, null);
+  assert.deepEqual(reads.sort(), ['editor_state', 'source']);
+  if (outcome === 'cancelled') assert.equal(registry.cancelOpen(), true);
+  if (outcome === 'signed out') await registry.parkPeopleWriting();
+  editorRead.resolve();
+  if (outcome === 'denied') await assert.rejects(open, /not available/);
+  else if (outcome !== 'ready') assert.equal(await open, null);
+  else {
+    const reader = await open;
+    assert.deepEqual(shown, [reader]);
+    assert.equal(reader.editors.reply.context.sourceRef.id, ref.id);
+    assert.ok(registry.isCurrent(reader, reader.editors.reply));
+  }
+  if (outcome !== 'ready') assert.deepEqual(shown, []);
+  assert.equal(discarded, available ? 1 : 0);
+});
+
 test('send drains the in-flight A save, prepares exact A and lets B save while public send waits', async t => {
   const f = await fixture(t), saved = deferred(), releaseSave = deferred(), sending = deferred(), releaseSend = deferred();
   let held = false;

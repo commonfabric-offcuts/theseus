@@ -219,8 +219,11 @@ def _identity(record, full):
     train = full.get("train")
     if isinstance(train, dict):
         _require(train.get("merge_commit") == record["commit"], "train head differs from release head")
-        _require(sorted(item["item"] for item in train["items"]) == sorted(record["items"]),
-                 "train items differ from shipped items")
+        items = [item["item"] for item in train["items"]]
+        if "group_head" in train:
+            _require(items == record["items"], "group items differ from the approved release order")
+        else:
+            _require(sorted(items) == sorted(record["items"]), "train items differ from shipped items")
     else:
         judged = full.get("judged_tree") or full.get("release_check") or {}
         _require(judged.get("commit") == record["commit"], "measurement head differs from release head")
@@ -285,9 +288,10 @@ def trailer_reverts(values):
     return reverts
 
 
-def log_argv(checkout, head, sha):
+def log_argv(checkout, head, sha, *, topo_order=False):
     """Every commit the deploy ships, oldest first, merges and the commits they bring in included."""
-    return ["git", "-C", str(checkout), "log", "--reverse", LOG_FORMAT, "%s..%s" % (head, sha)]
+    return ["git", "-C", str(checkout), "log", "--reverse", *(["--topo-order"] if topo_order else []),
+            LOG_FORMAT, "%s..%s" % (head, sha)]
 
 
 def shipped(log_text):
@@ -295,7 +299,43 @@ def shipped(log_text):
     reverts}]) from log_argv's output.
 
     Raises Malformed naming the commit whose Pipeline or Train-Item: Revert trailer does not name item numbers."""
-    commits, items = [], []
+    commits = _pipeline_commits(log_text)
+    return _active_items(commits), commits
+
+
+def shipped_group(log_text, merge, group_head, approved, carry_logs):
+    """Read the verified group merge in approval order, with source claims checked separately."""
+    expected = set(approved)
+    if len(expected) < 2 or len(expected) != len(approved) or len(carry_logs) != len(approved):
+        raise Malformed("a group must name each approved Pipeline item and its source once")
+    commits = _pipeline_commits(log_text)
+    if (not commits or commits[-1]["commit"] != merge
+            or any(commit["commit"] == merge for commit in commits[:-1])
+            or commits[-1]["items"] != approved or commits[-1]["reverts"]):
+        raise Malformed("group merge %s must name exactly the approved Pipeline items %s in order, with no reverts"
+                        % (merge, approved))
+    candidates = [commit for commit in commits[:-1] if commit["commit"] == group_head]
+    if len(candidates) != 1 or candidates[0]["reverts"]:
+        raise Malformed("group carry %s must be in the merge history and have no reverts" % group_head)
+    unexpected = {item for commit in commits[:-1] for item in commit["items"]} - expected
+    if unexpected:
+        raise Malformed("group source history has unexpected Pipeline items %s" % sorted(unexpected))
+    missing = []
+    for item, carry_log in zip(approved, carry_logs):
+        source = _pipeline_commits(carry_log)
+        other_items = {named for commit in source for named in commit["items"] + commit["reverts"]} & (expected - {item})
+        if other_items:
+            raise Malformed("source for approved item %s claims or reverts other approved items %s"
+                            % (item, sorted(other_items)))
+        if item not in _active_items(source):
+            missing.append(item)
+    if missing:
+        raise Malformed("group source history is missing approved items %s" % missing)
+    return list(approved), commits
+
+
+def _pipeline_commits(log_text):
+    commits = []
     for entry in log_text.split(END):
         entry = entry.strip("\n")
         if not entry:
@@ -307,9 +347,15 @@ def shipped(log_text):
             raise Malformed("commit %s (%s) has a trailer %r that does not name pipeline item numbers"
                             % (commit[:12], subject, str(error)))
         commits.append({"commit": commit, "subject": subject, "items": named, "reverts": reverts})
-        items.extend(item for item in named if item not in items)
-        items = [item for item in items if item not in reverts]
-    return items, commits
+    return commits
+
+
+def _active_items(commits):
+    items = []
+    for commit in commits:
+        items.extend(item for item in commit["items"] if item not in items)
+        items = [item for item in items if item not in commit["reverts"]]
+    return items
 
 
 def reverted(commits, flagged=()):
@@ -361,6 +407,8 @@ def train_measurements(train):
                                                   "items", "hosted_run", "judgment")}}
     if "base_move" in train:
         result["train"]["base_move"] = train["base_move"]
+    if "group_head" in train:
+        result["train"]["group_head"] = train["group_head"]
     if "scoped" in train:
         result["scoped"] = train["scoped"]
     return result

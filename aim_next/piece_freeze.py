@@ -7,6 +7,10 @@ from pathlib import PurePosixPath
 from .contract import Refusal, _json
 from .delivery import _now_ms
 from .judgment import SHA, guarded, validate_test_sources
+from .queue_wake import _record, _save
+
+HANDOFF = "pipeline_build_handoff.v1:"
+HANDOFF_OFFER = "builder_handoff_offer.v1:"
 
 FREEZE_SCHEMA = [
     "CREATE TABLE pipeline_piece_freezes (seq INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -61,14 +65,15 @@ class PieceFreezes:
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "piece_id": piece["id"],
                 "piece_revision": piece["version"], "freeze": self._piece_freeze(db, piece["id"])}
 
-    def _piece_source_writer(self, db, actor, piece_id, operation, release_refusal):
+    def _piece_source_writer(self, db, actor, piece_id, operation, release_refusal, *, allow_bound_lane=False):
         piece, workspace = self._piece(db, actor, piece_id)
         self._pipeline_on(db, workspace["id"])
         if piece["kind"] != "piece":
             raise Refusal("INVALID_ARGUMENT", release_refusal)
         creator = db.execute("SELECT creator_id FROM topics WHERE id=?", (piece["topic_id"],)).fetchone()[0]
         if not self._steers(workspace, actor) and actor != creator:
-            raise Refusal("FORBIDDEN", "The builder, coordinator or owner records this piece's " + operation)
+            if not allow_bound_lane or actor != self._clock_state(db, piece_id)["lane"]:
+                raise Refusal("FORBIDDEN", "The builder, coordinator or owner records this piece's " + operation)
         return piece, workspace
 
     def _command_pipeline_freeze(self, db, actor, envelope):
@@ -77,7 +82,8 @@ class PieceFreezes:
                 or "piece_revision" not in envelope["expected"]):
             raise Refusal("INVALID_ARGUMENT", "A freeze names its piece, version, exact base/head and changed files")
         piece, workspace = self._piece_source_writer(db, actor, target["piece_id"], "freeze",
-                                                    "Freeze an item piece before combining its release")
+                                                    "Freeze an item piece before combining its release",
+                                                    allow_bound_lane=True)
         self._check_revision(envelope, "piece_revision", piece["version"])
         entry = self._moving_entry(db, piece)
         if any(not isinstance(args[k], str) or SHA.fullmatch(args[k]) is None for k in ("base_commit", "head_commit")):
@@ -92,16 +98,30 @@ class PieceFreezes:
         judged = bool(guarded(files))
         old = self._piece_freeze(db, piece["id"])
         same_source = old is not None and all(old[k] == args[k] for k in ("base_commit", "head_commit")) and old["files"] == files
-        if same_source and old["judged"] == judged:
+        handoff_key = HANDOFF + piece["id"]
+        lane = self._clock_state(db, piece["id"])["lane"]
+        previous_handoff = _record(db, handoff_key) or {}
+        # A send-back opens a new entry. It must occupy the lane even if a
+        # previous round froze the same commit in the same millisecond.
+        handoff = (entry["stage_id"] == "build" and lane is not None
+                   and (previous_handoff.get("entry"), previous_handoff.get("lane")) != (entry["seq"], lane))
+        if same_source and old["judged"] == judged and not handoff:
             return {"changed": False, "piece_id": piece["id"], "freeze": old, "piece_revision": piece["version"]}, []
         stages = [s for s in self._stages(db, workspace["id"]) if s["scope"] == "piece"]
         if old is not None and not same_source and stages and entry["stage_id"] == stages[-1]["stage_id"]:
             raise Refusal("PIECE_APPROVED", "Return this approved piece to review before changing its frozen source")
         version = piece["version"] + 1
+        now = _now_ms()
         db.execute("UPDATE pipeline_pieces SET version=? WHERE id=?", (version, piece["id"]))
         db.execute("INSERT INTO pipeline_piece_freezes(piece_id,piece_revision,base_commit,head_commit,files,judged,by_actor,ms) "
                    "VALUES (?,?,?,?,?,?,?,?)", (piece["id"], version, args["base_commit"], args["head_commit"], _json(files),
-                    int(judged), actor, _now_ms()))
+                    int(judged), actor, now))
+        if handoff:
+            _save(db, handoff_key, {"entry": entry["seq"], "at_ms": now, "lane": lane})
+            offer_key = HANDOFF_OFFER + lane
+            pending = _record(db, offer_key) or {}
+            pending[workspace["id"]] = {"piece": piece["id"], "entry": entry["seq"], "at_ms": now}
+            _save(db, offer_key, pending)
         pipeline_version = self._bump(db, workspace["id"], piece["id"])
         return {"changed": True, "piece_id": piece["id"], "freeze": self._piece_freeze(db, piece["id"]),
                 "piece_revision": version,

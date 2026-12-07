@@ -24,6 +24,8 @@ COMMANDS = {
     "performance.record": "_command_performance_record",
     "current_rule.update": "_command_current_rule_update",
     "pipeline.clock_record": "_command_pipeline_clock_record",
+    "pipeline.day_cover_set": "_command_pipeline_day_cover_set",
+    "pipeline.day_cover_refresh": "_command_pipeline_day_cover_refresh",
     **{"assessment."+name: "_command_assessment_"+name for name in ("request","attach","finish","renew","abandon")},
     "agent.execution": "_command_agent_execution",
     "agent_prompt.save": "_command_agent_prompt_save",
@@ -89,6 +91,10 @@ COMMANDS = {
     "pipeline.piece_move": "_command_pipeline_piece_move",
     "pipeline.stage_enter": "_command_pipeline_stage_enter",
     "pipeline.stage_note": "_command_pipeline_stage_note",
+    "pipeline.release_group_offer": "_command_pipeline_release_group_offer",
+    "pipeline.release_group_merge_gate": "_command_pipeline_release_group_merge_gate",
+    "pipeline.release_group_record": "_command_pipeline_release_group_record",
+    "pipeline.release_plan_choose": "_command_pipeline_release_plan_choose",
     "pipeline.combine": "_command_pipeline_combine",
     "pipeline.piece_finish": "_command_pipeline_piece_finish",
     "target.propose": "_command_target_propose",
@@ -150,6 +156,10 @@ EXPECTED = {"release_card.create": set(), "release_card.update": {"message_revis
             "pipeline.piece_move": {"piece_revision"},
             "pipeline.stage_enter": {"piece_revision"},
             "pipeline.stage_note": {"piece_revision"},
+            "pipeline.release_group_offer": {"release_plan_revision"},
+            "pipeline.release_group_merge_gate": {"release_plan_revision"},
+            "pipeline.release_group_record": {"release_plan_revision"},
+            "pipeline.release_plan_choose": {"release_plan_revision"},
             "pipeline.combine": set(),
             "pipeline.piece_finish": {"piece_revision"},
             "target.propose": {"target_revision"},
@@ -198,15 +208,23 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "stack.move": "move_revision", "stack.cover": "cover_revision", "stack.cover_refresh": "cover_revision"}
 EXPECTED["workspace.delegation_set"] = set()
 EXPECTED["pipeline.clock_record"] = {"clock_revision"}
+EXPECTED["pipeline.day_cover_set"] = {"day_cover_revision"}
+EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}
 EXPECTED["performance.record"] = set()
 EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
 EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
+REQUIRED_EXPECTED["pipeline.day_cover_set"] = "day_cover_revision"
+REQUIRED_EXPECTED["pipeline.day_cover_refresh"] = "day_cover_revision"
 REQUIRED_EXPECTED["pipeline.landing_path_record"] = "piece_revision"
 REQUIRED_EXPECTED["pipeline.landing_path_compare"] = "piece_revision"
 REQUIRED_EXPECTED["pipeline.landing_path_offer"] = "piece_revision"
+REQUIRED_EXPECTED["pipeline.release_group_offer"] = "release_plan_revision"
+REQUIRED_EXPECTED["pipeline.release_group_merge_gate"] = "release_plan_revision"
+REQUIRED_EXPECTED["pipeline.release_group_record"] = "release_plan_revision"
+REQUIRED_EXPECTED["pipeline.release_plan_choose"] = "release_plan_revision"
 REQUIRED_EXPECTED["stack.birth"] = "name_revision"
 REQUIRED_EXPECTED["schedule.save"] = "schedule_revision"
 REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
@@ -223,6 +241,7 @@ VIEWS = {
     "current_rule": {"workspace_id", "history"},
     "work_context": {"workspace_id", "piece_id", "topic_id", "topic_ids"},
     "pipeline_clock": {"piece_id"},
+    "pipeline_day_cover": {"workspace_id"},
     "pipeline_predictions": {"workspace_id", "piece_ids", "from_ms", "until_ms", "work_class"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
@@ -250,6 +269,7 @@ VIEWS = {
     "topic_pages_by_tag": {"topic_id", "name", "cursor", "limit"},
     "topic_links_by_tag": {"topic_id", "name", "cursor", "limit"},
     "memory_stars": {"topic_id", "cursor", "limit"},
+    "outline_star_pages": {"topic_ids"},
     "memory_items": {"owner_scope", "cursor", "limit"}, "memory_current": {"item_id"}, "memory_status": {"item_id"},
     "memory_selection": {"topic_id", "item_ids"},
     "media": {"media_id", "source_ref"},
@@ -273,11 +293,11 @@ VIEWS = {
     "source_topics": {"message_id", "cursor", "limit"},
     "wakes": set(),
     "health": set(),
-    "topic_open_timings": {"workspace_id"},
+    "topic_open_timings": {"workspace_id", "reader"},
     "health_light": set(),
-    "releases": {"cursor", "limit", "order"},
+    "releases": {"cursor", "limit", "order", "before_deployed_ms"},
     "conversation": {"workspace_id"},
-    "pipeline": {"workspace_id", "section", "cursor", "limit"},
+    "pipeline": {"workspace_id", "section", "cursor", "limit", "shipment_ranges", "waiting_now_limit", "chart_forecast_at_ms"},
     "pipeline_events": {"workspace_id", "window", "cursor", "limit", "include_writing", "include_commands", "include_tool_usage", "include_lanes", "lane_after"},
     "pipeline_item": {"workspace_id", "number"},
     "pipeline_row": {"workspace_id"},
@@ -287,8 +307,10 @@ VIEWS = {
     "check_readings": {"workspace_id", "check_id", "cursor", "limit"},
     "outcome_live": {"workspace_id", "commit"},
     "topic_membership": {"topic_id", "message_ids"}, "dossier_move_targets": {"message_id", "cursor", "limit", "build"}, "dossier_moves": {"topic_id", "cursor", "limit"},
-    "stack_positions": {"topic_id", "message_ids", "position_format"}, "stack_namer": {"message_id"}, "dossier_cover": {"message_id"},
+    "stack_positions": {"topic_id", "message_ids", "position_format"},
+    "stack_namer": {"message_id", "include_examples"}, "dossier_cover": {"message_id"},
     "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit"}, "stars": {"topic_id", "cursor", "limit"},
+    "dossier_cover_revision": {"message_id", "revision"},
     "post_edit_hint": {"message_id", "topic_id", "reply_to"},
     "open_ask_replies": {"topic_id"},
     "dossier_trash": {"topic_id", "cursor", "limit", "message_ids"},
@@ -368,6 +390,10 @@ def _view_arguments(name, args):
     # No public or private view can substitute an actor from a JSON field.
     if set(args) - VIEWS[name]:
         raise Refusal("INVALID_ARGUMENT", "Unsupported view arguments, including actor or owner overrides")
+    if name == "topic_open_timings" and "reader" in args:
+        _identifier(args["reader"], "reader")
+        if "workspace_id" in args:
+            raise Refusal("INVALID_ARGUMENT", "Choose reader or workspace_id")
     if name in ("topic_messages", "stack_positions") and "position_format" in args:
         from .dossier_positions import FORMAT
         if args["position_format"] != FORMAT:
@@ -377,6 +403,8 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "Invalid message audience or direction")
     if name == "topic_messages" and args.get("items") not in (None, "open"):
         raise Refusal("INVALID_ARGUMENT", "items is \"open\" or absent")
+    if name == "stack_namer" and type(args.get("include_examples", False)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "include_examples is true or false")
     if name == "topic_messages" and "dossier_id" in args:
         _identifier(args["dossier_id"], "dossier_id")
         if set(args) - {"topic_id", "dossier_id", "cursor", "limit", "position_format"}:

@@ -49,7 +49,7 @@ test('item 769 the shared sheet draws literal stands lines without parsing label
 test('the sheet says where it stands, its payload with its label, pill and the message that delivered it, and what waits on the owner with its default', () => {
   const doc = miniDocument(), sheet = coverSheet(doc, COVER, context());
   assert.equal(sheet.className, 'dossier-cover');
-  assert.deepEqual(sheet.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-payload', 'cover-line cover-wait', 'cover-footer']);
+  assert.deepEqual(sheet.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-line cover-payload', 'cover-footer']);
   assert.equal(sheet.children[0].text, 'Answered: the second weekend');
   assert.equal(of(sheet, 'cover-label')[0].text, 'Payload · answer');
   assert.equal(of(sheet, 'row-pill')[0].dataset.state, 'proposed');
@@ -61,7 +61,7 @@ test('the sheet says where it stands, its payload with its label, pill and the m
   const acceptance = of(sheet, 'cover-payload-acceptance')[0];
   assert.deepEqual(acceptance.children, [of(sheet, 'row-pill')[0], ' ', cite]);
   assert.match(cite.getAttribute?.('href') ?? cite.href, /m-answer/, 'a link that opens that message');
-  const wait = sheet.children[2];
+  const wait = sheet.children[1];
   assert.equal(of(wait, 'topic-state')[0].text, 'Waits on you', 'the owner reads "you"');
   assert.ok(of(wait, 'topic-state')[0].classList.contains('mine'));
   assert.equal(of(wait, 'cover-note')[0].text, 'Default: booked Friday.');
@@ -79,7 +79,7 @@ test('a sheet holds only the lines its cover says, and one done with nothing wai
   assert.equal(of(bare, 'cover-label')[0].text, 'Payload', 'no kind, no kind in the label');
   assert.equal(bare.dataset.done, 'true');
   const waits = coverSheet(doc, { ...COVER, payload: null }, context());
-  assert.deepEqual(waits.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-wait', 'cover-footer']);
+  assert.deepEqual(waits.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-footer']);
   assert.equal(waits.dataset.done, 'false');
   assert.equal(of(waits, 'row-pill').length, 0, 'no payload, no pill');
 });
@@ -174,6 +174,22 @@ test('an act read late never puts back a cover Core has moved past, and a newer 
   assert.equal(laterActs(known, newer).cover_revision, 4);
 });
 
+test('a cover read keeps its answers, write time and revision together', () => {
+  const answered_choices = [{ ask_id: 'm-ask', answer: { reply_id: 'm-answer' } }];
+  const history = { cover: null, cover_revision: 4, cover_read_seq: 12, answered_choices_at_ms: 600_000, answered_choices };
+  const expected = { waiting: [], at_ms: 600_000, revision: 4, answered_choices };
+  const head = { id: 'm-root', acts: history };
+  assert.deepEqual(coverOf(head), expected);
+  assert.deepEqual(stackCover({ head, replies: [] }, { alone: true, provenance: true }), expected);
+  const reply = { id: 'm-reply', reply_to: head.id,
+    stack_position: { ...history, root_id: head.id, at: { acts: 12, messages: 2 } } };
+  assert.deepEqual(stackCover({ head: reply, replies: [] }, { provenance: true }), expected);
+  const stale = { ...history, cover_revision: 3, cover_read_seq: 11, answered_choices_at_ms: 200, answered_choices: [] };
+  assert.deepEqual(coverOf({ acts: laterActs(history, stale) }), expected);
+  const cleared = { cover: null, cover_revision: 5, cover_read_seq: 13 };
+  assert.equal(coverOf({ acts: laterActs(history, cleared) }), null);
+});
+
 // Item 624: the cover rides with the dossier's place (stack_position), as its name does, so a page whose first
 // message is above what is loaded shows it on the reply heading the dossier; where the first message is loaded, its
 // own acts say it; a message on its own takes pills, never a sheet.
@@ -206,6 +222,18 @@ test('Reader cover lookup uses the actual unloaded-root dossier position', () =>
   assert.deepEqual(result,{cover:COVER,topicId:'actual-topic',rootId:'unloaded-root'},'Reader must use the retained dossier cover above the loaded page');
 });
 
+test('Reader cover lookup marks a whispered root when reading one of its replies', () => {
+  const root = { id: 'root', topic_id: 'topic', acts: { cover: COVER, cover_revision: 1 }, whisper: false };
+  const reply = { id: 'reply', reply_to: root.id, topic_id: root.topic_id, whisper: true };
+  const stack = { id: root.id, head: root, replies: [reply], dossier: root.id };
+  const feed = { state: { stacks: [stack] } };
+  const lookup = () => StackFeed.prototype.dossierCover.call(feed, reply.id, { alone: true });
+  const publicCover = { cover: COVER, topicId: root.topic_id, rootId: root.id };
+  assert.deepEqual(lookup(), publicCover);
+  root.whisper = true;
+  assert.deepEqual(lookup(), { ...publicCover, privateRoot: true });
+});
+
 test('864 cover written query link stays active alongside 963 formatted words', t => {
   const previous = globalThis.location; globalThis.location = new URL('https://theseus.example/?topic=t1');
   t.after(() => { globalThis.location = previous; });
@@ -214,6 +242,7 @@ test('864 cover written query link stays active alongside 963 formatted words', 
   const words = of(sheet, 'cover-stands')[0], links = [...words.descendants()].filter(node => node.tag === 'a');
   assert.equal(links.length, 1, 'the accepted written query target is a cover link');
   assert.equal(links[0].text, 'The smoke checks');
-  assert.equal(words.text, 'Discussed: literal\nNext: The smoke checks', 'labels and link words remain exact');
+  const authored = words.querySelector('.md-p');
+  assert.equal(authored.text, 'Discussed: literal\nNext: The smoke checks', 'labels and link words remain exact');
   assert.equal([...words.descendants()].find(node => node.tag === 'strong').text, 'literal');
 });

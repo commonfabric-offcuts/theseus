@@ -18,6 +18,34 @@
   font-size: .88rem;
 }
 .team-back:hover { text-decoration: underline; }
+.topic-team-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  min-height: 2rem;
+  padding-inline: .45rem;
+  border-radius: .55rem;
+  color: var(--accent);
+  letter-spacing: normal;
+  text-decoration: none;
+}
+.topic-team-link::after { content: '›' / ''; }
+.topic-team-link:is(:hover, :focus-visible) { background: var(--soft); }
+@media (any-pointer: coarse) {
+  #topic-people .topic-team-link,
+  #topic-people .person-pill .pill-name { min-height: 44px; min-width: 44px; }
+  #topic-people .person-pill:has([data-topic-team]) { height: auto; min-height: 44px; }
+}
+.team-card-arrival {
+  animation: team-card-arrival 1.8s ease-out both;
+}
+@keyframes team-card-arrival {
+  0%, 45% { box-shadow: 0 0 0 2px var(--accent); }
+  100% { box-shadow: 0 0 0 2px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .team-card-arrival { animation-timing-function: step-end; }
+}
 .team-summary, .team-note { color: var(--muted); font-size: .94rem; margin-bottom: 1rem; }
 .team-filters:not([hidden]) { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .85rem; }
 .team-filter {

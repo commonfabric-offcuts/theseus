@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import uuid
 
-from . import delivery, owner_signal, queue_wake
+from . import delivery, machine_health, owner_signal, queue_wake
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
-from .database_contention import WriteHold
+from .database_contention import WriteHold, read_refusals
 from . import work
 from .wake_health import ANSWERING
 from .health import REASON
+from . import builder_wake
 from . import runner_faults
 from . import wake_diagnostics
 
@@ -90,6 +92,7 @@ CLIENT_PREFIX = "theseus:"
 # Conservative until probe P5 shows whether Codex echoes clientUserMessageId
 # on steered input: an unseen steer re-arms, which costs at most one extra turn.
 UNSEEN_REARM_MODES = frozenset(("steer",))
+UNCOUNTED_START = "hosted_uncounted_start.v1:"
 MAX_SEQ = 9223372036854775807
 
 
@@ -169,7 +172,7 @@ def _usage(value):
 
 
 class Runner:
-    def _effect(self, guard, action):
+    def _effect(self, guard, action, *, content_unchanged=False):
         from .store import _connect
         if (not isinstance(guard, RunnerGuard) or guard.binding != dict(self.binding, instance_id=self.instance_id, db_path=str(self.path))):
             raise RunnerError("INVALID_GUARD", "Use the actual held guard for this authority")
@@ -194,7 +197,7 @@ class Runner:
             result, changed = action(db, now)
             if changed:
                 # What is red may have changed with this act (health.py).
-                self._health_commit(db, now)
+                self._health_commit(db, now, content_unchanged=content_unchanged)
                 guard.verify()
                 commit_started = True
                 db.commit()
@@ -284,6 +287,7 @@ class Runner:
 
     def renew_runner(self, guard, runner_token, lease_ms=30000):
         _bounded(lease_ms, 1000, 120000, "lease_ms")
+        refused = read_refusals(self.path)
         def action(db, now):
             state = self._runner_state(db)
             ownership = self._ownership(state, guard, runner_token, now)
@@ -294,17 +298,21 @@ class Runner:
             if claim and claim[0] > until:
                 raise RunnerError("LEASE_TOO_SHORT", "The singleton must outlast every outstanding claim", retryable=True)
             db.execute("UPDATE runner_state SET lease_until_ms=? WHERE id=1", (until,))
+            self._tick_day_cover(db, now, refused)
             return {"status": "renewed", "lease_until_ms": until}, True
         return self._effect(guard, action)
 
-    def publish_queue_hosted_routes(self, guard, runner_token, recipients):
+    def publish_queue_hosted_routes(self, guard, runner_token, recipients, live_revision=None):
         """Record the host's installed routes for this acquisition only."""
+        if live_revision not in (None, "") and (
+                not isinstance(live_revision, str) or not re.fullmatch("[0-9a-f]{40}", live_revision)):
+            raise RunnerError("INVALID_ARGUMENT", "Use a full Live checkout revision")
         actors = json.loads(_routed(recipients))
         def action(db, now):
             ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
             if ownership != "running":
                 return {"status": ownership}, False
-            return {"status": "ok"}, queue_wake.record_hosted_routes(db, runner_token, actors)
+            return {"status": "ok"}, queue_wake.record_hosted_routes(db, runner_token, actors, live_revision)
         return self._effect(guard, action)
 
     def _execution_allowed(self, db):
@@ -313,7 +321,12 @@ class Runner:
         db.create_function("hosted_execution_allowed", 2, self._hosted_execution_allowed)
         return "NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=recipient_schedule.recipient_id AND end_state IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM metadata WHERE key='hosted_control.v1:'||recipient_schedule.recipient_id AND NOT hosted_execution_allowed(value,recipient_schedule.recipient_id))"
 
-    def _next_due(self, db, now, routed=None, *, queue_started_ms=None):
+    def _next_due(self, db, now, routed=None, *, queue_started_ms=None, restart_skips=None):
+        builds = []
+        if queue_started_ms is not None:
+            builds = builder_wake.offers(self, db, self._runner_state(db), json.loads(routed), now,
+                                         restart_skips=restart_skips)
+            routed = builder_wake.routes_ready_for_release(routed, builds, now)
         if routed is None:
             row = db.execute("SELECT next_due_ms FROM recipient_schedule INDEXED BY due_recipients WHERE enabled=1 AND pending_count>0 AND next_due_ms IS NOT NULL AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT 1").fetchone()
         else:
@@ -330,7 +343,11 @@ class Runner:
             end += LIMITS["edit_hold_ms"]
             due = end if due is None else min(due, end)
         if queue_started_ms is not None:
-            offer = queue_wake.offer(self, db, queue_started_ms, json.loads(routed or '[]'), now)
+            actors = json.loads(routed or '[]')
+            ready = next(iter(builds), None)
+            if ready is not None:
+                due = ready["due"] if due is None else min(due, ready["due"])
+            offer = queue_wake.offer(self, db, queue_started_ms, actors, now)
             if offer is not None:
                 due = offer[0] if due is None else min(due, offer[0])
         return due
@@ -351,15 +368,31 @@ class Runner:
             # A hold that has lapsed is released before anything is chosen (docs/message-edit.md): its work is pending
             # again and due now, so this same claim can hand it.
             released = self._release_lapsed(db, now) > 0
-            # Each routed recipient is one primary-key probe; people and agents
-            # without a route are never read, claimed or attempted here.
-            rows = db.execute("SELECT * FROM recipient_schedule INDEXED BY sqlite_autoindex_recipient_schedule_1 WHERE recipient_id IN (SELECT value FROM json_each(?)) AND enabled=1 AND pending_count>0 AND next_due_ms<=? AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT ?", (routed, now, limit)).fetchall()
             queue_started = state["runner_started_ms"] if queue_hint else None
             queue_item = None
+            builds = (builder_wake.offers(self, db, state, json.loads(routed), now)
+                      if queue_started is not None else [])
+            ready_routes = builder_wake.routes_ready_for_release(routed, builds, now)
+            ready_builds = {offer["actor"]: offer for offer in builds if offer["due"] <= now}
+            restart = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "restart"), None)
+            ship = next((offer for offer in ready_builds.values() if offer["notice"]["kind"] == "ship"), None)
+            wake_first = restart or ship
+            # Each routed recipient is one primary-key probe; people and agents
+            # without a route are never read, claimed or attempted here. A
+            # sustained inbox at another seat must not starve a restart or ship.
+            rows = []
+            if wake_first is None:
+                rows = db.execute("SELECT * FROM recipient_schedule INDEXED BY sqlite_autoindex_recipient_schedule_1 WHERE recipient_id IN (SELECT value FROM json_each(?)) AND enabled=1 AND pending_count>0 AND next_due_ms<=? AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT ?", (ready_routes, now, limit)).fetchall()
             if not rows and queue_started is not None:
-                offer = queue_wake.offer(self, db, queue_started, json.loads(routed), now)
-                if offer is not None and offer[0] <= now:
-                    _, queue_item, placement, actor = offer
+                ready = wake_first or next(iter(ready_builds.values()), None)
+                if ready is not None:
+                    actor = ready["actor"]
+                else:
+                    offer = queue_wake.offer(self, db, queue_started, json.loads(ready_routes), now)
+                    actor = None
+                    if offer is not None and offer[0] <= now:
+                        _, queue_item, placement, actor = offer
+                if actor is not None:
                     self._ensure_recipient_schedule(db, actor)
                     rows = db.execute("SELECT * FROM recipient_schedule WHERE recipient_id=?", (actor,)).fetchall()
             claims, settled = [], False
@@ -393,6 +426,13 @@ class Runner:
                 if queue_item is not None:
                     queue_wake.record_claim(db, row["recipient_id"], queue_item, placement, attempt, claim, now)
                     claims[-1]["queue_item"] = queue_item
+                elif row["recipient_id"] in ready_builds:
+                    build = ready_builds[row["recipient_id"]]
+                    builder_wake.record_claim(db, build, attempt, claim, now)
+                    notice = build["notice"]
+                    if notice["kind"] == "restart":
+                        notice = dict(notice, source=build["source"])
+                    claims[-1]["builder_wake"] = notice
             due = self._next_due(db, now, routed, queue_started_ms=queue_started)
             return {"status": "ok", "claims": claims, "scanned": len(rows), "next_due_ms": due}, bool(claims) or settled or released
         return self._effect(guard, action)
@@ -446,6 +486,14 @@ class Runner:
                 return {"status": "stale"}, False
             if outcome == "handed":
                 return self._hand(db, now, attempt, row, turn), True
+            reconciled = outcome == "queued" and reason == "builder_wake_delivered"
+            if reconciled:
+                selected = builder_wake.selected_claim(db, attempt["recipient_id"], claim_token)
+                if selected is None or not builder_wake.was_delivered(db, attempt["recipient_id"], selected["source"]):
+                    raise RunnerError("INVALID_ARGUMENT", "Reconciliation needs the exact confirmed builder wake")
+            superseded = outcome == "unavailable" and reason == "builder_restart_pending"
+            if superseded and not builder_wake.consume_superseded(db, attempt["recipient_id"], claim_token):
+                raise RunnerError("INVALID_ARGUMENT", "A pending restart must have superseded this claim at native start")
             retry, delay = _backoff(row["retry_count"]) if outcome in {"busy", "error"} else (0, delivery.REWAKE_MS)
             head = self._pending_head(db, row["recipient_id"])
             if row["pending_count"] == 0:
@@ -456,12 +504,13 @@ class Runner:
                 due = now + delay
             db.execute("INSERT INTO wake_results VALUES (?,?,?)", (attempt["id"], outcome, now))
             # One attempt to reach the agent (health.py): an accepted notice with work waiting stays unanswered until it acts.
-            self._claim_settled(db, attempt["id"], outcome, now, reason, work=row["pending_count"], from_turn=from_turn)
+            if not (reconciled or superseded):
+                self._claim_settled(db, attempt["id"], outcome, now, reason, work=row["pending_count"], from_turn=from_turn)
             db.execute("UPDATE recipient_schedule SET claim_token=NULL,claim_until_ms=NULL,next_due_ms=?,retry_count=? WHERE recipient_id=?", (due, retry, row["recipient_id"]))
             if outcome == "accepted" and row["pending_count"]:
                 # The notice reached the agent's chat; it stays unanswered until the agent acts.
                 self._wake_unanswered(db, row["recipient_id"], now, attempt["captured_seq"])
-            elif outcome == "queued" and row["pending_count"]:
+            elif outcome == "queued" and row["pending_count"] and not reconciled:
                 # The notice already waiting unread leads the agent to this work too.
                 self._wake_named(db, row["recipient_id"], attempt["captured_seq"])
             db.execute("UPDATE runner_state SET child_pid=NULL,child_started_at=NULL,child_claim_token=NULL WHERE id=1 AND child_claim_token=?", (claim_token,))
@@ -531,11 +580,8 @@ class Runner:
         if pending and row["last_seq"] > attempt["captured_seq"] and self._pending_above(db, attempt["recipient_id"], attempt["captured_seq"]):
             due = now
         db.execute("INSERT INTO wake_results VALUES (?,?,?)", (attempt["id"], "handed", now))
-        db.execute("INSERT INTO hosted_turns(attempt_id,recipient_id,thread_id,turn_id,mode,client_id,announced_seq,handed_ms,final_status,error_code,finished_ms) "
-                   "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                   (attempt["id"], attempt["recipient_id"], turn["thread_id"], turn["turn_id"], turn["mode"], turn["client_id"],
-                    turn["announced_seq"], now, ended["final_status"] if ended else None, ended["error_code"] if ended else None,
-                    now if ended else None))
+        self._insert_hosted_hand(db, now, attempt, turn, ended)
+        builder_wake.record_hand(db, attempt["recipient_id"], attempt["claim_token"])
         self._recovery_handed(db, attempt, turn)
         self._record_hosted_prompt_hand(db, attempt['recipient_id'], turn)
         if not ended:
@@ -545,13 +591,54 @@ class Runner:
         # retry_count is otherwise kept: a turn that fails again backs off further, and only a clean turn end resets it.
         db.execute("UPDATE recipient_schedule SET claim_token=NULL,claim_until_ms=NULL,next_due_ms=?,handed_seq=?,retry_count=? WHERE recipient_id=?",
                    (due, handed, retry, attempt["recipient_id"]))
-        if handed is not None and turn["mode"] == "start":
-            # A turn started with this work; a steer joins a turn already counted.
-            self._wake_unanswered(db, attempt["recipient_id"], now, handed)
+        if turn["mode"] == "start":
+            if handed is not None:
+                self._wake_unanswered(db, attempt["recipient_id"], now, handed)
+            elif not ended:
+                self._record_uncounted_start(db, attempt["id"])
         elif handed is not None:
             self._wake_named(db, attempt["recipient_id"], handed)
         db.execute("UPDATE runner_state SET child_pid=NULL,child_started_at=NULL,child_claim_token=NULL WHERE id=1 AND child_claim_token=?", (attempt["claim_token"],))
         return {"status": "settled", "wake_status": "handed", "next_due_ms": due, "pending_count": pending, "handed_seq": handed}
+
+    def _record_uncounted_start(self, db, attempt_id):
+        # A synthetic or otherwise empty start cannot withdraw a wake counted
+        # for another attempt if this turn later fails or is reconciled.
+        db.execute("INSERT INTO metadata VALUES (?,'1')", (UNCOUNTED_START + attempt_id,))
+
+    def _insert_hosted_hand(self, db, now, attempt, turn, ended=None):
+        db.execute("INSERT INTO hosted_turns(attempt_id,recipient_id,thread_id,turn_id,mode,client_id,announced_seq,handed_ms,final_status,error_code,finished_ms) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                   (attempt["id"], attempt["recipient_id"], turn["thread_id"], turn["turn_id"], turn["mode"], turn["client_id"],
+                    turn["announced_seq"], now, ended["final_status"] if ended else None, ended["error_code"] if ended else None,
+                    now if ended else None))
+
+    def _recover_builder_hand(self, db, now, actor, thread, pending, observation):
+        """Adopt an exact native start without settling any newer delivery claim."""
+        client = pending["client_id"]
+        attempt = db.execute("SELECT * FROM wake_attempts WHERE id=? AND recipient_id=?",
+                             (client[len(CLIENT_PREFIX):], actor)).fetchone()
+        if attempt is None:
+            raise RunnerError("INVALID_ARGUMENT", "The reserved builder start has no matching claim")
+        turn = dict(thread_id=thread, turn_id=observation["turn_id"], client_id=client, mode="start",
+                    announced_seq=pending["announced_seq"])
+        known = db.execute("SELECT thread_id,turn_id,final_status FROM hosted_turns WHERE attempt_id=?",
+                           (attempt["id"],)).fetchone()
+        if known and (known["thread_id"], known["turn_id"]) != (thread, turn["turn_id"]):
+            raise RunnerError("INVALID_ARGUMENT", "The reserved builder start names a different turn")
+        ended = db.execute("SELECT final_status,error_code FROM hosted_turns INDEXED BY hosted_turns_turn "
+                           "WHERE thread_id=? AND turn_id=? AND final_status IS NOT NULL LIMIT 1",
+                           (thread, turn["turn_id"])).fetchone()
+        if known is None:
+            self._insert_hosted_hand(db, now, attempt, turn, ended)
+            if ended is None:
+                self._record_uncounted_start(db, attempt["id"])
+                self._turn_handed(db, attempt, turn, now, False)
+        if ended is not None or observation["active"] or observation.get("replay_end"):
+            return
+        status = observation["turn_status"]
+        self._turn_ended(db, now, thread, turn["turn_id"], "lost" if status == "inProgress" else status,
+                         observed=False)
 
     def hosted_turn_seen(self, guard, runner_token, client_id):
         """Record when a handed input appeared in its thread as a userMessage item."""
@@ -600,19 +687,20 @@ class Runner:
         db.execute("UPDATE hosted_turns SET final_status=?,error_code=?,finished_ms=? WHERE thread_id=? AND turn_id=? AND final_status IS NULL",
                    (status, error_code, now, thread_id, turn_id))
         queue_wake.record_turn_end(db, now, {row["recipient_id"] for row in rows})
+        builder_wake.record_turn_end(db, rows, now, status, error_code, observed,
+                                     self._runner_state(db)["runner_token"])
         if counts:
             # Usage is the turn's, so it lands once: on the first handed row.
             db.execute("UPDATE hosted_turns SET " + ",".join(key + "=?" for key in sorted(counts)) + " WHERE attempt_id=?",
                        [counts[key] for key in sorted(counts)] + [rows[0]["attempt_id"]])
-        if status == "completed":
-            for row in rows:
-                work.turn_completed(db, row["attempt_id"], row["recipient_id"], now)
-        else:
-            # A turn that did not complete never gave the agent its wake to
-            # answer, so the scheduler wakes it again.
-            for row in rows:
-                if row["mode"] == "start":
+        for row in rows:
+            if row["mode"] == "start":
+                uncounted = db.execute("DELETE FROM metadata WHERE key=?",
+                                       (UNCOUNTED_START + row["attempt_id"],)).rowcount
+                if status != "completed" and not uncounted:
                     self._wake_withdrawn(db, row["recipient_id"])
+            if status == "completed":
+                work.turn_completed(db, row["attempt_id"], row["recipient_id"], now)
         # The turn, with every hand it took, was one attempt to reach the agent: it settles once (health.py).
         self._turn_settled(db, thread_id, turn_id, status, error_code, now)
         rearmed = False
@@ -890,13 +978,17 @@ class Runner:
                     state = self._runner_state(db)
                     queue_started = state["runner_started_ms"] if queue_hint else None
                     now = delivery._now_ms()
+                    restart_skips = [] if queue_hint else None
                     result = {"instance_id": self.instance_id, "state": state["state"],
                               "version": state["version"], "lease_until_ms": state["lease_until_ms"],
-                              "next_due_ms": self._next_due(db, now, routed, queue_started_ms=queue_started),
+                              "next_due_ms": self._next_due(db, now, routed, queue_started_ms=queue_started,
+                                                           restart_skips=restart_skips),
                               "hosted_seats": self._seat_schedule(db),
                               "hosted_controls": {agent: self._hosted_control_read(db, agent) for agent in json.loads(routed)}}
                     if state["reason_code"] is not None:
                         result["reason_code"] = state["reason_code"]
+                    if restart_skips:
+                        result["restart_skips"] = restart_skips
                     revisions = (signal_sender_revisions if signal_sender_revisions is not None
                                  else {owner_signal.RECIPIENT: signal_sender_revision})
                     senders = owner_signal.matching_senders(self.path, self.instance_id, revisions)
@@ -920,6 +1012,17 @@ class Runner:
     def _owner_signal_actionable(self, db, topic, message, recipient=owner_signal.RECIPIENT):
         return (self._closed(db, topic["workspace_id"]) is None
                 and self._ask_waits(db, topic, message, recipient))
+
+    def record_machine_health(self, guard, runner_token, sample, sender_revision=None):
+        def action(db, now):
+            ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
+            if ownership != "running":
+                return {"status": ownership}, False
+            changed, alerts = machine_health.record(db, now, sample)
+            owner_signal.record_machine_alerts(db, alerts, now, db_path=self.path,
+                                               instance_id=self.instance_id, sender_revision=sender_revision)
+            return {"status": "recorded", "alert": bool(alerts)}, changed
+        return self._effect(guard, action, content_unchanged=True)
 
     def claim_owner_signal(self, guard, runner_token, sender_revision):
         revisions = (sender_revision if isinstance(sender_revision, dict)

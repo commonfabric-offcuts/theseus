@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import sqlite3
@@ -8,6 +7,7 @@ import threading
 
 from .contract import StoreError
 from .effects_watch import NativeWatch, WatchError
+from .health import committed_health_light
 from . import delivery
 from .passkey_sign_in import SESSION_MAX_IDLE, require_person_session, session_refusal
 from .store import StoreOpenError, _connect
@@ -371,16 +371,9 @@ class LiveFeed:
 
 def _light(text, seq, reading):
     """The commit's red lights and optional browser refresh stamps from Core's kept value."""
-    try:
-        value = json.loads(text) if isinstance(text, str) else None
-    except ValueError:
-        return None, None
-    if (not isinstance(value, dict) or type(value.get("seq")) is not int or value["seq"] != seq
-            or not isinstance(value.get("red"), list) or not all(isinstance(key, str) for key in value["red"])):
-        return None, None
-    content = value.get("browser_content")
+    light, content = committed_health_light(text, seq)
     versions = None
-    if (type(content) is int and 0 <= content <= seq and isinstance(reading, str)
+    if (content is not None and isinstance(reading, str)
             and len(reading) <= 19 and reading.isascii() and reading.isdigit() and int(reading) <= seq):
         versions = {"content": content, "reading": int(reading)}
-    return {"red": value["red"], "seq": seq}, versions
+    return light, versions

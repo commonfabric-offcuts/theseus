@@ -19,8 +19,11 @@ fenced on.
 import json
 import re
 
+from .ask_choice_views import cover_decision_words
+from .blocking import ASK_COLUMNS, ask_waits
 from .contract import Refusal, _bounded_page, _page_size
-from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, done_of, owners_word, shown, stored_value, written
+from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, done_of, has_cover_words, owners_word, shown, stored_value, written
+from .delivery import _now_ms
 from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, first_public_agent_reply
 from .whispers import STAYS, VISIBLE
 
@@ -36,6 +39,17 @@ COVER_WAIT_BACKFILL = [
     "AND a.revision=(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='')"
 ]
 COVER_WAIT_DOWN = ["DROP TABLE cover_waiting"]
+_MET_OWNER_KEY = "cover_waiting_met_owner:"
+_MET_COUNTS_READY = "cover_waiting_met_counts_v1"
+
+
+def _met_candidates(waiting):
+    from .source_item_covers import wait_reference
+
+    # Manual waits are addressed to the current owner. Explicit asks retain
+    # their own answer lifecycle, including on a mixed cover.
+    words = [wait for wait in waiting if not wait.get("ask_id") and wait.get("actor_id") is None]
+    return words if all(wait_reference(wait["text"]) is not None for wait in words) else []
 
 
 class Covers:
@@ -51,7 +65,7 @@ class Covers:
         message, _ = self._acted_message(db, actor, {"message_id": reply_to})
         if message["topic_id"] != topic_id or StackRoots(db, actor).root(reply_to) != reply_to:
             raise Refusal("INVALID_QUOTE", "The cover must belong to this reply's dossier")
-        row = db.execute("SELECT value FROM message_acts "
+        row = db.execute("SELECT value,at_ms FROM message_acts "
                          "WHERE message_id=? AND kind='cover' AND owner='' AND revision=?",
                          (reply_to, revision)).fetchone()
         if row is None:
@@ -65,6 +79,9 @@ class Covers:
             body = (value.get("birth") or {}).get("done_when")
         elif part.startswith("section.") and part[8:] in COVER_SECTIONS:
             body = value.get("sections", {}).get(part[8:])
+        elif part.startswith("decision.") and 9 < len(part) <= 209:
+            now = _now_ms() if self._actor_kind(db, actor) == "agent" else None
+            body = cover_decision_words(db, actor, reply_to, part[9:], row["at_ms"], agent_now=now)
         else:
             wait = re.fullmatch(r"(wait|default)\.(0|[1-9][0-9]{0,5})", part)
             if not wait:
@@ -89,6 +106,99 @@ class Covers:
         if value.get("waiting"):
             db.execute("INSERT INTO cover_waiting SELECT ?,id,workspace_id FROM topics WHERE id=?",
                        (message["id"], message["topic_id"]))
+        self._index_met_owner(db, message["id"], self._cover_owner(db, message["topic_id"]),
+                              _met_candidates(value.get("waiting", [])))
+
+    def _index_met_owner(self, db, root, owner, waiting, *, relations=None):
+        from .source_item_covers import project
+
+        key = _MET_OWNER_KEY + root
+        if waiting:
+            projected = project(db, owner, root, {"waiting": waiting}, relations=relations)["waiting"]
+            if all(wait.get("met") for wait in projected):
+                db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET "
+                           "value=excluded.value WHERE value<>excluded.value", (key, owner))
+                return
+        db.execute("DELETE FROM metadata WHERE key=?", (key,))
+
+    def _cover_wait_roots(self, db, source_ids, *, owner=None):
+        """Resolve only affected source keys to the current cover reader's roots."""
+        rows = db.execute("SELECT m.id,w.owner_id FROM json_each(:sources) s CROSS JOIN messages m ON m.id=s.value "
+                          "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
+                          "WHERE (:owner IS NULL OR w.owner_id=:owner) AND EXISTS "
+                          "(SELECT 1 FROM cover_waiting c WHERE c.topic_id=m.topic_id) AND "
+                          + VISIBLE.replace(":actor", "w.owner_id"),
+                          {"sources": json.dumps(list(dict.fromkeys(source_ids))), "owner": owner})
+        roots = {}
+        affected = set()
+        for row in rows:
+            reader = row["owner_id"]
+            if reader not in roots:
+                roots[reader] = StackRoots(db, reader)
+            affected.add(roots[reader].root(row["id"]))
+        return affected
+
+    def _refresh_cover_wait_roots(self, db, roots=None, *, workspace=None):
+        if roots is not None and not roots:
+            return
+        scope = ""
+        params = ()
+        if roots is not None:
+            scope = " WHERE c.message_id IN (SELECT value FROM json_each(?))"
+            params = (json.dumps(sorted(roots)),)
+        elif workspace is not None:
+            scope = " WHERE c.workspace_id=?"
+            params = (workspace,)
+        from .source_item_covers import sources_by_root
+
+        rows = db.execute("SELECT c.message_id,c.topic_id,w.owner_id,(SELECT a.value FROM message_acts a "
+                          "WHERE a.message_id=c.message_id AND a.kind='cover' AND a.owner='' "
+                          "ORDER BY a.revision DESC LIMIT 1) AS words "
+                          "FROM cover_waiting c JOIN workspaces w ON w.id=c.workspace_id" + scope, params)
+        by_owner_topic = {}
+        for row in rows:
+            root, owner = row["message_id"], row["owner_id"]
+            candidates = _met_candidates(stored_value(row["words"])["waiting"])
+            if candidates:
+                by_owner_topic.setdefault((owner, row["topic_id"]), {})[root] = candidates
+            else:
+                self._index_met_owner(db, root, owner, [])
+        for (owner, topic), requested in by_owner_topic.items():
+            sources = sources_by_root(db, owner, topic, requested, StackRoots(db, owner))
+            for root, candidates in requested.items():
+                self._index_met_owner(db, root, owner, candidates, relations=sources.get(root, []))
+
+    def _met_wait_backfill_fence(self, db):
+        # On the first release, keep the existing change boundary so backfill
+        # can reuse a refresh already sent by the item transitions.
+        row = db.execute("SELECT coalesce((SELECT max(seq) FROM changes),0) "
+                         "WHERE NOT EXISTS (SELECT 1 FROM metadata WHERE key=?)", (_MET_COUNTS_READY,)).fetchone()
+        return row[0] if row else None
+
+    def _initialize_met_wait_counts(self, db, release_fence):
+        # The ordinary release record provides a transactional rollout point
+        # for old covers, without a schema step or request-time backfill.
+        topics_by_owner = {}
+        for row in db.execute("SELECT DISTINCT w.owner_id,c.topic_id FROM cover_waiting c "
+                              "JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=c.workspace_id "
+                              "WHERE t.archived=0 ORDER BY w.owner_id,c.topic_id"):
+            topics_by_owner.setdefault(row["owner_id"], []).append(row["topic_id"])
+        before = {owner: self._cover_wait_counts(db, owner, topics=topics)
+                  for owner, topics in topics_by_owner.items()}
+        self._refresh_cover_wait_roots(db)
+        # Use the rendered count so an open Ask or dormant cover does not
+        # produce a refresh when only its stored met entry changes.
+        for owner, topics in topics_by_owner.items():
+            after = self._cover_wait_counts(db, owner, topics=topics)
+            for topic in topics:
+                if before[owner].get(topic, 0) == after.get(topic, 0):
+                    continue
+                announced = db.execute("SELECT 1 FROM changes INDEXED BY source_cover_changes "
+                                       "WHERE scope_kind='actor' AND scope_id=? AND resource_kind='source_cover' "
+                                       "AND resource_id=? AND seq>? LIMIT 1", (owner, topic, release_fence)).fetchone()
+                if announced is None:
+                    self._change(db, "actor", owner, "source_cover", topic, 1)
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,'1')", (_MET_COUNTS_READY,))
 
     def _cover_wait_counts(self, db, actor, workspace_id=None, topics=None):
         """Only current candidates of one listed outcome or a bounded topic page, never act history.
@@ -96,14 +206,18 @@ class Covers:
         if topics is not None and not topics:
             return {}
         scope = "c.workspace_id=:workspace" if topics is None else "c.topic_id IN (SELECT value FROM json_each(:topics))"
-        params = {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics)}
+        params = {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY}
         rows = db.execute("SELECT c.message_id,c.topic_id FROM cover_waiting c "
                           + ("INDEXED BY outcome_cover_waiting " if topics is None else "INDEXED BY topic_cover_waiting ")
                           + "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=t.workspace_id "
                           "JOIN messages m ON m.id=c.message_id WHERE " + scope + " AND t.archived=0 AND EXISTS ("
                           "SELECT 1 FROM json_each((SELECT a.value FROM message_acts a WHERE a.message_id=c.message_id "
                           "AND a.kind='cover' AND a.owner='' ORDER BY a.revision DESC LIMIT 1), '$.waiting') wait "
-                          "WHERE coalesce(json_extract(wait.value,'$.actor_id'),w.owner_id)=:actor) AND " + VISIBLE,
+                          "WHERE coalesce(json_extract(wait.value,'$.actor_id'),w.owner_id)=:actor "
+                          "AND (json_extract(wait.value,'$.ask_id') IS NOT NULL "
+                          "OR json_extract(wait.value,'$.actor_id') IS NOT NULL OR NOT EXISTS "
+                          "(SELECT 1 FROM metadata h WHERE h.key=:met_key||c.message_id AND h.value=:actor))) "
+                          "AND " + VISIBLE,
                           params)
         counts, roots = {}, StackRoots(db, actor)
         for row in rows:
@@ -143,6 +257,24 @@ class Covers:
         if not seen:
             raise Refusal("DONE_BY_OWNER", DONE_REFUSED)
 
+    def _chart_ask_ref(self, db, actor, ref, release_by_workspace):
+        """Check the chart writer's source, the open wait and its item association."""
+        from .pipeline import chart_ask_matches_item
+
+        try:
+            source = self._message_access(db, actor, ref["message_id"])
+        except Refusal:
+            return False
+        if source["private_to"] is not None:
+            return False
+        ask = db.execute("SELECT " + ASK_COLUMNS + ",t.kind AS topic_kind,t.workspace_id "
+                         "FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?",
+                         (source["id"],)).fetchone()
+        workspace = ask["workspace_id"]
+        topic = {"id": ask["topic_id"], "kind": ask["topic_kind"], "workspace_id": workspace}
+        return (ask_waits(db, topic, ask, ref["actor_id"])
+                and chart_ask_matches_item(db, workspace, ask["id"], ref["number"], release_by_workspace))
+
     def _record_cover(self, db, actor, message, before, value, revision, note=None, *, tell=True):
         entry = {"changed_fields": changed_cover_fields(before, value)}
         if note is not None:
@@ -170,18 +302,21 @@ class Covers:
             raise Refusal("REVISION_CONFLICT", "The name or cover changed; read both again", revisions)
 
         before = stored_value(self._act_value(db, root["id"], "cover", ""))
-        if before.get("birth"):
+        old_birth = before.get("birth", {})
+        if "reply_id" in old_birth:
             raise Refusal("BIRTH_RECORDED", "The dossier already has its birth facts")
         if reply["author_id"] != actor or first_public_agent_reply(db, root["id"]) != reply["id"]:
             raise Refusal("NOT_FIRST_RESPONDER", "The first agent to reply on the record writes the birth facts")
 
-        birth = {"reply_id": reply["id"]}
-        for field, label, limit in (("nature", "The dossier's nature", 200), ("done_when", "What counts as completion", 500)):
-            if field in args:
-                birth[field] = _line(args[field], label, limit)
+        new_nature = cover_nature(args["nature"]) if "nature" in args else None
+        birth = dict(old_birth)
+        if "done_when" in args:
+            birth["done_when"] = _line(args["done_when"], "What counts as completion", 500)
         stands = written({"stands": args["stands"]})["stands"] if "stands" in args else None
-        if len(birth) == 1 and stands is None:
+        if new_nature is None and "done_when" not in args and stands is None:
             raise Refusal("INVALID_ARGUMENT", "Supply a nature, completion criterion or rough cover")
+        birth["nature"] = old_birth.get("nature") or cover_nature(new_nature)
+        birth["reply_id"] = reply["id"]
         value = dict(before, birth=birth, stands=before["stands"] or stands)
 
         if "name" in args and revisions["name_revision"] == 0:
@@ -220,7 +355,16 @@ class Covers:
         if "waiting" in fields:
             fields["waiting"] += [w for w in before["waiting"] if w.get("ask_id")]
         section_patch = fields.pop("sections", None)
+        nature = fields.pop("nature", None)
+        if "chart_asks" in fields:
+            release_by_workspace = {}
+            fields["chart_asks"] = [ref for ref in fields["chart_asks"]
+                                    if self._chart_ask_ref(db, actor, ref, release_by_workspace)]
         value = dict(before, **fields)
+        if "stands" in fields and not fields.get("chart_asks"):
+            value.pop("chart_asks", None)
+        if nature is not None:
+            value["birth"] = dict(before.get("birth", {}), nature=nature)
         if section_patch is not None:
             combined = dict(before.get("sections", {}), **section_patch)
             sections = {key: combined[key] for key in COVER_SECTIONS if combined.get(key)}
@@ -243,14 +387,20 @@ class Covers:
                 self._cover_done_by(db, actor, owner, payload)
             # Done is the owner's record, read now, whoever writes: never what the writer says.
             value["payload"] = dict(payload, done=done_of(db, owner, payload["message_id"], payload.get("done_by")))
+        if has_cover_words(value) and not has_cover_words(before) and not value.get("birth", {}).get("nature"):
+            cover_nature(None)
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"]}
         if value == before and note is None:
             acts = current_acts(db, actor, [message["id"]]).get(message["id"], EMPTY)
+            if "cover_nature" in acts:
+                result["nature"] = acts["cover_nature"]
             return dict(result, cover=acts["cover"], cover_revision=current, changed=False), []
         version = self._record_cover(db, actor, message, before, value, current + 1, note)
         version = self._cover_refreshed(db, actor, message, before, value, current + 1, version)
-        cover = current_acts(db, actor, [message["id"]])[message["id"]]["cover"]
-        return dict(result, cover=cover, cover_revision=current + 1, changed=True, acts_version=version), [
+        acts = current_acts(db, actor, [message["id"]])[message["id"]]
+        if "cover_nature" in acts:
+            result["nature"] = acts["cover_nature"]
+        return dict(result, cover=acts["cover"], cover_revision=current + 1, changed=True, acts_version=version), [
             {"kind": "acts", "id": message["topic_id"], "version": version}]
 
     def _cover_settle(self, db, actor, message_id):
@@ -289,15 +439,20 @@ class Covers:
         root = StackRoots(db, actor).root(message["id"])
         acts = current_acts(db, actor, [root]).get(root, EMPTY)
         return {"instance_id": self.instance_id, "message_id": message["id"], "topic_id": message["topic_id"], "root_id": root,
-                **({"answered_choices": acts["answered_choices"]} if "answered_choices" in acts else {}),
+                **{field: acts[field] for field in ("answered_choices", "answered_choices_at_ms") if field in acts},
+                **({"nature": acts["cover_nature"]} if "cover_nature" in acts else {}),
                 "cover": acts["cover"], "cover_revision": acts["cover_revision"], "owner": self._cover_owner(db, message["topic_id"]),
                 "refresh": acts.get("cover_refresh"), "refresh_revision": acts.get("cover_refresh_revision", 0)}
 
-    def _view_dossier_cover_revisions(self, db, actor, args):
-        message, _ = self._acted_message(db, actor, {"message_id": args.get("message_id")})
-        root = message["id"]
-        if StackRoots(db, actor).root(root) != root:
+    def _cover_history_root(self, db, actor, message_id):
+        message, _ = self._acted_message(db, actor, {"message_id": message_id})
+        if StackRoots(db, actor).root(message["id"]) != message["id"]:
             raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
+        return message
+
+    def _view_dossier_cover_revisions(self, db, actor, args):
+        message = self._cover_history_root(db, actor, args.get("message_id"))
+        root = message["id"]
         cursor = args.get("cursor")
         if cursor is not None and (type(cursor) is not int or not 1 <= cursor <= 2**63 - 1):
             raise Refusal("INVALID_ARGUMENT", "Invalid cover revision cursor")
@@ -322,3 +477,45 @@ class Covers:
 
         return _bounded_page({"instance_id": self.instance_id, "topic_id": message["topic_id"], "root_id": root},
                              range(len(rows)), limit, item, "revision")
+
+    def _view_dossier_cover_revision(self, db, actor, args):
+        message = self._cover_history_root(db, actor, args.get("message_id"))
+        revision = args.get("revision")
+        if type(revision) is not int or not 1 <= revision <= 2**63 - 1:
+            raise Refusal("INVALID_ARGUMENT", "Invalid cover revision")
+        root = message["id"]
+        rows = db.execute(
+            "SELECT revision,value FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' "
+            "AND revision<=? ORDER BY revision DESC LIMIT 2", (root, revision),
+        ).fetchall()
+        if not rows or rows[0]["revision"] != revision:
+            raise Refusal("COVER_REVISION_NOT_FOUND", "This cover revision is unavailable")
+
+        def words(row):
+            value = stored_value(row["value"] if row else None)
+            birth, sections = value.get("birth", {}), value.get("sections", {})
+            waits = []
+            for wait in value["waiting"]:
+                lines = [wait["text"]]
+                if wait.get("options"):
+                    lines.append("Options: " + ", ".join(wait["options"]))
+                if wait.get("default"):
+                    lines.append("Default: " + wait["default"])
+                if wait.get("reason"):
+                    lines.append("Reason: " + wait["reason"])
+                waits.append("\n\n".join(lines))
+            return {
+                "stands": value["stands"],
+                "waiting": "\n\n".join(waits) or None,
+                "payload": (value["payload"] or {}).get("text"),
+                **{key: birth.get(key) for key in ("nature", "done_when")},
+                **{"section." + key: sections.get(key) for key in COVER_SECTIONS},
+            }
+
+        before, after = words(rows[1] if len(rows) == 2 else None), words(rows[0])
+        # A stored wait or payload can carry message, actor and answer references.
+        # Expose only the authored cover words of the permitted dossier.
+        fields = [{"field": key, "before": before[key], "after": value}
+                  for key, value in after.items() if before[key] != value]
+        return {"instance_id": self.instance_id, "topic_id": message["topic_id"], "root_id": root,
+                "revision": revision, "fields": fields}

@@ -278,14 +278,20 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
                     "JOIN workspaces w ON w.id=t.workspace_id LEFT JOIN actors a ON a.id=w.owner_id WHERE t.id=?",
                     (row["topic_id"],)).fetchone()
             owner = owners[row["topic_id"]]
-            acts["cover"] = cover_values.shown(db, actor, cover_values.stored_value(row["value"]), row["actor_id"],
+            value = cover_values.stored_value(row["value"])
+            acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
                                                row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
                                                owner_name=owner["owner_name"])
+            if acts["cover"] is None and (nature := value.get("birth", {}).get("nature")):
+                acts["cover_nature"] = nature
             if source_items:
                 from .ask_choice_views import cover_answers
                 answers = cover_answers(db, actor, row["message_id"])
                 if answers:
                     acts["answered_choices"] = answers
+                    if acts["cover"] is None:
+                        # Clearing the last linked wait still records a cover revision.
+                        acts["answered_choices_at_ms"] = row["at_ms"]
         elif kind in ("cover_refresh", "message_refresh"):
             acts[kind] = json.loads(row["value"])
         else:
@@ -324,7 +330,7 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
                 # still overtakes the admitted snapshot even if its rows disappear.
                 if (acts['cover'] or {}).get('items') or member_sequence:
                     if mid not in dossiers:
-                        dossiers[mid] = _dossier(db, actor, mid, archive_roots=roots if acts['aside'] is not None else None)
+                        dossiers[mid] = _position_dossier(db, actor, mid, acts, roots, context)
                     latest = dossiers[mid][0] or 0
             acts['cover_read_seq'] = [snapshots[topic], sequence, latest]
     for message_id, acts in found.items():
@@ -526,9 +532,34 @@ def dossier_members(seed, *, carried=()):
 MEMBERS = dossier_members("SELECT :root")
 
 
-def _dossier_totals(db, actor, root):
-    return db.execute(MEMBERS + " SELECT max(m.seq), max(CASE WHEN m.author_id<>:actor THEN m.seq END), count(*)"
-                      " FROM members p CROSS JOIN messages m ON m.id=p.id", {"root": root, "actor": actor}).fetchone()
+# With m bound to a visible message, use the same recipient and reply rules as delivery.
+ARCHIVE_RETURN = ("m.seq>:through AND m.author_id<>:actor AND (m.addressees='[]' OR "
+                  "EXISTS (SELECT 1 FROM message_addressees a "
+                  "WHERE a.topic_id=m.topic_id AND a.actor_id=:actor AND a.seq=m.seq) OR "
+                  "EXISTS (SELECT 1 FROM messages parent WHERE parent.id=m.reply_to AND parent.author_id=:actor))")
+
+
+def human_reader(db, actor, context):
+    if "human_reader" not in context:
+        context["human_reader"] = bool(db.execute(
+            "SELECT 1 FROM actors WHERE id=? AND kind='human'", (actor,)).fetchone())
+    return context["human_reader"]
+
+
+def _dossier_totals(db, actor, root, *, return_after=None):
+    latest_other = "max(CASE WHEN m.author_id<>:actor THEN m.seq END)"
+    if return_after is not None:
+        latest_other = "max(CASE WHEN " + ARCHIVE_RETURN + " THEN m.seq END)"
+    return db.execute(MEMBERS + " SELECT max(m.seq), " + latest_other + ", count(*)"
+                      " FROM members p CROSS JOIN messages m ON m.id=p.id",
+                      {"root": root, "actor": actor, "through": return_after}).fetchone()
+
+
+def _position_dossier(db, actor, root, acts, roots, context):
+    through = acts["aside"]
+    if through is not None and not acts.get("trashed") and human_reader(db, actor, context):
+        return _dossier_totals(db, actor, root, return_after=through)[:2]
+    return _dossier(db, actor, root, archive_roots=roots if through is not None else None)
 
 
 def _dossier(db, actor, root, *, archive_roots=None):
@@ -781,7 +812,7 @@ def stack_positions(db, actor, items, *, context=None):
             acts = root_acts.get(root, EMPTY)
             through, starred = acts["aside"], stars[topic].get(root, [])
             if through is not None and root not in aggregates:
-                aggregates[root] = _dossier(db, actor, root, archive_roots=roots)
+                aggregates[root] = _position_dossier(db, actor, root, acts, roots, context)
             latest, others = aggregates[root] if through is not None else (0, None)
             # The dossier's name and its cover (items 470, 624) ride with its place, so a page holding only its
             # replies shows them; read as this reader reads its first message, the root they can see.
@@ -789,7 +820,7 @@ def stack_positions(db, actor, items, *, context=None):
             order = dossier_order.rank(db, actor, topic, root)
             trash = {key: acts[key] for key in ("trashed", "trash_revision")} if "trash_revision" in acts else {}
             positions[root] = {**move_fields(db, actor, root), **trash,
-                               **({"answered_choices": acts["answered_choices"]} if "answered_choices" in acts else {}),
+                               **{field: acts[field] for field in ("answered_choices", "answered_choices_at_ms") if field in acts},
                                "root_id": root, "through": through, "aside_revision": acts["aside_revision"],
                                "name": acts["name"], "name_revision": acts["name_revision"], "join_revision": acts["join_revision"],
                                "placed": acts["placed"], "place_revision": acts["place_revision"],
@@ -937,7 +968,9 @@ class Stacks:
                 boundary = prior["through"]
                 if not moved and boundary is not None and current_order["tie"] > boundary:
                     # A retained rank can name a reply that has since been unsent or split out.
-                    _, latest_reply = _dossier(db, actor, message["id"], archive_roots=StackRoots(db, actor))
+                    trashed = self._act_value(db, message["id"], "trash", actor) or {}
+                    _, latest_reply = _position_dossier(db, actor, message["id"],
+                                                       {"aside": boundary, **trashed}, StackRoots(db, actor), {})
                     moved = latest_reply is not None and latest_reply > boundary
                 if moved:
                     raise Refusal("REVISION_CONFLICT", "The dossier order changed after this archive action")
@@ -984,17 +1017,23 @@ class Stacks:
             if order and value["through"] is None:
                 dossier_order.returning(db, actor, topic, root, value.get("key"))
             elif order and "key" in value:
-                _, others = _dossier(db, actor, root)
+                trashed = self._act_value(db, root, "trash", actor) or {}
+                _, others = _position_dossier(db, actor, root, {"aside": value["through"], **trashed}, None, {})
                 if others is not None and others > value["through"]:
                     dossier_order.returning(db, actor, topic, root, value["key"])
             # An archive boundary and its order can change independently.
             # Bind positional Undo to the actual rank left by this act.
             value = {**value, "order_after": dossier_order.rank(db, actor, topic, root)}
+        if kind == "join":
+            affected_waits = self._cover_wait_roots(db, [message["id"]])
         version = db.execute("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) VALUES (?,?,?,?,?,?,?,?,?)",
                              (kind, message["id"], message["topic_id"], message["seq"], owner, actor,
                               json.dumps(value, separators=(",", ":"), ensure_ascii=False), _now_ms(), revision)).lastrowid
         if kind == "cover":
             self._index_cover_wait(db, message, value)
+        if kind == "join":
+            affected_waits.update(self._cover_wait_roots(db, [message["id"]]))
+            self._refresh_cover_wait_roots(db, affected_waits)
         if kind == "place":
             dossier_order.placed(db, actor, message, value)
         if not tell:
@@ -1072,10 +1111,13 @@ class Stacks:
         result = {"instance_id": self.instance_id, "message_id": message["id"], "topic_id": message["topic_id"], "root_id": root,
                   "name": acts["name"], "name_revision": acts["name_revision"], "namer": namer, "why": why}
         if (message["id"] != root and message["author_id"] == actor and message["reply_to"]
-                and message["private_to"] is None and "birth" not in (acts["cover"] or {})
-                and self._closed(db, topic["workspace_id"]) is None and first_public_agent_reply(db, root) == message["id"]):
+                and message["private_to"] is None and self._closed(db, topic["workspace_id"]) is None
+                and first_public_agent_reply(db, root) == message["id"]
+                and "reply_id" not in (self._act_value(db, root, "cover", "") or {}).get("birth", {})):
             result["birth_it"] = {"root_id": root, "reply_id": message["id"], "name_revision": acts["name_revision"],
                                   "cover_revision": acts["cover_revision"], "can_name": namer == actor}
+            if args.get("include_examples"):
+                result["birth_it"]["examples"] = self._birth_examples(db, actor, topic["workspace_id"], root)
         return result
 
     def _name_it(self, db, recipient, message_id):

@@ -715,6 +715,65 @@ export function inlineNodes(input, options = {}) {
   return line.draw(line.items, 0, m.text.length);
 }
 
+// The reply classifier needs the authored words with paired emphasis removed.
+// Leave other markup, including the literal contents of code spans, intact.
+export function withoutInlineEmphasis(text) {
+  if (!/[*_]/u.test(text)) return text;
+  const source = Mapped.of(text);
+  const marks = new Uint8Array(source.text.length);
+  for (const span of readInlineSpans(source)) {
+    if (span?.kind !== 'em' && span?.kind !== 'strong') continue;
+    marks.fill(1, span.start, span.inner[0]);
+    marks.fill(1, span.inner[1], span.end);
+  }
+  return source.text.split('').filter((_, index) => !marks[index]).join('');
+}
+
+export function firstSentenceEnd(text) {
+  const ending = /[.!?]["'”’»›)\]}]*(?=\s|$)/u.exec(text);
+  return ending ? ending.index + ending[0].length : null;
+}
+
+// Keep the source maps on either side of a sentence boundary. An authored
+// link remains one control, even if its label contains several sentences.
+export function splitInlineSentence(doc, nodes) {
+  const boundary = firstSentenceEnd(nodes.map(displayedInline).join(''));
+  return boundary === null ? [nodes, []] : splitInlineAt(doc, nodes, boundary);
+}
+
+const displayedInline = node => node.textContent || node.text || '';
+
+export function splitInlineAt(doc, nodes, boundary, keepLinkInTail = false) {
+  const before = [], after = [];
+  for (const node of nodes) {
+    const length = displayedInline(node).length;
+    if (boundary <= 0) after.push(node);
+    else if (boundary >= length) before.push(node);
+    else if (node.tagName === 'A' || keepLinkInTail && SOURCE.get(node)?.link)
+      (keepLinkInTail ? after : before).push(node);
+    else if (node.nodeType === 3) {
+      before.push(sliceFormattedText(doc, node, 0, boundary));
+      after.push(sliceFormattedText(doc, node, boundary, length));
+    } else {
+      const [lead, rest] = splitInlineAt(doc, [...(node.childNodes ?? node.children)], boundary, keepLinkInTail);
+      if (!rest.length) before.push(node);
+      else if (!lead.length) after.push(node);
+      else {
+        const span = SOURCE.get(node);
+        const end = endOf(lead.at(-1));
+        const continuation = doc.createElement(node.tagName.toLowerCase());
+        continuation.className = node.className;
+        node.replaceChildren(...lead);
+        continuation.append(...rest);
+        before.push(placed(node, { ...span, end }));
+        after.push(placed(continuation, { ...span, start: end }));
+      }
+    }
+    boundary -= length;
+  }
+  return [before, after];
+}
+
 // Literal fields keep every character outside explicit authored links. Reuse
 // the same bracket/code/escape reader, without enabling unrelated formatting.
 export function literalLinkNodes(input, options = {}) {
@@ -1100,7 +1159,7 @@ export function composeFormattedWords(host, text, revision, parts) {
       }
       for (const child of at.childNodes) shift(child);
     };
-    shift(node);
+    if (delta) shift(node);
     SOURCE.set(node, { start, end });
     PART_OFFSETS.set(node, { offset, first: node.firstChild, last: node.lastChild, text: drawnText(node), revision });
   }

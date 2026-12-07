@@ -412,8 +412,10 @@ export class Api {
       read: true, current: options?.whileBusy,
     });
     const ended = foreground && this.openingTiming?.read(path === '/api/bootstrap' ? 'bootstrap' : data.name);
+    const starEnded = path === '/api/view' && this.openingTiming?.starRequest?.(data.name);
     const answer = read ? this.confirmedPeopleRead(retryBusyRead, options?.signal) : send();
-    return ended ? answer.finally(ended) : answer;
+    const timed = ended ? answer.finally(ended) : answer;
+    return starEnded ? timed.finally(starEnded) : timed;
   }
   acceptPeopleRead(answer, signal) {
     if (this.signedOut) throw signInNeeded();
@@ -430,6 +432,7 @@ export class Api {
     const url = request ? path + '?__aim_timing=' + encodeURIComponent(request) : path;
     if (path === '/api/view') timingCall(timing, 'mark', 'followup_read', fields);
     timingCall(timing, 'mark', 'fetch_dispatch', fields);
+    if (path === '/api/view') this.openingTiming?.starAttempt?.(data.name);
     let response;
     try {
       response = await this.fetcher(url, {

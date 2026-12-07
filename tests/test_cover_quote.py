@@ -83,7 +83,7 @@ class CoverQuoteCase(CoverCase):
     def test_structured_quote_keeps_the_exact_field_and_revision(self):
         root, reply, _ = self.dossier()
         criterion = "Finish **the report**."
-        self.committed(self.command("stack.birth", {"reply_id": reply, "nature": "Feature", "done_when": criterion},
+        self.committed(self.command("stack.birth", {"reply_id": reply, "nature": "Build", "done_when": criterion},
                                     target={"message_id": root}, expected={"name_revision": 0, "cover_revision": 0},
                                     actor="agent-a"))
         keys = ("why", "what", "how", "when", "who", "where", "settled", "log")

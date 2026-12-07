@@ -18,7 +18,7 @@ import json
 
 from .contract import Refusal, _identifier, _prefix
 from .outcome_asks import held_ask, record_ask
-from .reactions import answered_yes
+from .reactions import answered_since, answered_yes, reaction_row
 from .standing_conversation import is_conversation
 from .message_edit import current_words, withheld
 
@@ -78,6 +78,50 @@ def _shape(blocks):
     return "piece", _identifier(ref, "blocks.ref")
 
 
+class AskWaits:
+    """Read a wait from the same records in both Store and cover projections."""
+
+    _reaction_row = staticmethod(reaction_row)
+    _answered_since = staticmethod(answered_since)
+
+    def ask_waits(self, db, topic, message, member, include_archived=False):
+        """Whether message, an ask in topic, still waits on member: the one rule that clears an ask, read where it is kept.
+
+        The topic waits on member from an ask (its topic_waiting row) only while some ask there does, so none
+        waits without that row: losing the topic or a Reached outcome ends it. An
+        archived topic counts nowhere (docs/attention.md), so while it is archived its asks wait on no one here
+        either, and unarchiving it brings them back, its row kept. In a
+        conversation each ask's own wait is kept (conversation_waits). In a topic an ask an open record still
+        needs waits (outcome_asks.held_ask), one a settled record answered does not, and otherwise it waits
+        until a direct eligible reply, explicit decision or 👍 that answered it. Older writing retains its
+        previous answer effect."""
+        if (message["intent"] != "ask" or member == message["author_id"]
+                or member not in json.loads(message["addressees"])):
+            return False
+        if db.execute(
+                "SELECT 1 FROM topic_waiting WHERE topic_id=? AND actor_id=? AND "
+                + ("ask_message_id IS NOT NULL" if include_archived else WAITS_FROM_AN_ASK)
+                + " AND NOT EXISTS (SELECT 1 FROM question_closures WHERE message_id=?)"
+                  " AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=?)"
+                  " AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=?)",
+                (topic["id"], member, message["id"], message["id"], message["id"])).fetchone() is None:
+            return False
+        linked = db.execute("SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (message["id"], member)).fetchone()
+        if linked is not None and not linked["active"]:
+            return False
+        if is_conversation(topic):
+            return db.execute("SELECT 1 FROM conversation_waits WHERE ask_id=? AND actor_id=?", (message["id"], member)).fetchone() is not None
+        if held_ask(db, topic["id"], member) == message["id"]:
+            return True
+        if record_ask(db, message["id"], topic["workspace_id"], topic["id"]):
+            return False
+        return not (answered_yes(self._reaction_row(db, member, message["id"], "thumb"))
+                    or self._answered_since(db, topic, member, message))
+
+
+ask_waits = AskWaits().ask_waits
+
+
 class Blocking:
     """Store mixin: recording what an ask blocks, and reading which blocking asks still wait."""
 
@@ -106,33 +150,7 @@ class Blocking:
                    (message["id"], workspace_id, message["topic_id"], message["seq"], kind, str(ref)))
         return {"kind": kind, "ref": ref}
 
-    def _ask_waits(self, db, topic, message, member, include_archived=False):
-        """Whether message, an ask in topic, still waits on member: the one rule that clears an ask, read where it is kept.
-
-        The topic waits on member from an ask (its topic_waiting row) only while some ask there does, so none
-        waits without that row: losing the topic or a Reached outcome ends it. An
-        archived topic counts nowhere (docs/attention.md), so while it is archived its asks wait on no one here
-        either, and unarchiving it brings them back, its row kept. In a
-        conversation each ask's own wait is kept (conversation_waits). In a topic an ask an open record still
-        needs waits (outcome_asks.held_ask), one a settled record answered does not, and otherwise it waits
-        until a direct eligible reply, explicit decision or 👍 that answered it. Older writing retains its
-        previous answer effect."""
-        if (message["intent"] != "ask" or self._question_closed(db, message["id"]) is not None or self._withdrawal_value(db, message["id"]) is not None or db.execute('SELECT 1 FROM message_removals WHERE message_id=?', (message['id'],)).fetchone() is not None or member == message["author_id"] or member not in json.loads(message["addressees"])
-                or db.execute("SELECT 1 FROM topic_waiting WHERE topic_id=? AND actor_id=? AND "
-                              + ("ask_message_id IS NOT NULL" if include_archived else WAITS_FROM_AN_ASK),
-                              (topic["id"], member)).fetchone() is None):
-            return False
-        linked = db.execute("SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (message["id"], member)).fetchone()
-        if linked is not None and not linked["active"]:
-            return False
-        if is_conversation(topic):
-            return db.execute("SELECT 1 FROM conversation_waits WHERE ask_id=? AND actor_id=?", (message["id"], member)).fetchone() is not None
-        if held_ask(db, topic["id"], member) == message["id"]:
-            return True
-        if record_ask(db, message["id"], topic["workspace_id"], topic["id"]):
-            return False
-        return not (answered_yes(self._reaction_row(db, member, message["id"], "thumb"))
-                    or self._answered_since(db, topic, member, message))
+    _ask_waits = staticmethod(ask_waits)
 
     def _blocked_words(self, db, kind, ref):
         """What an ask blocks, for a reader: {kind: release, release: N} or {kind: piece, piece_id, items}."""

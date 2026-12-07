@@ -250,11 +250,17 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     if (name === 'tools') return { instance_id: 'fixture', workspace_id: args.workspace_id, own: [], used: [], offer: [], reader_may_use: false };
     if (name === 'dossier_tag_names') return { instance_id: 'fixture', workspace_id: args.workspace_id, items: [], next_cursor: null };
     return { instance_id: 'fixture', items: [], next_cursor: null };
-  }, command: async envelope => { calls.push({ kind: envelope.kind, envelope }); return { recorded: true }; } };
+  }, command: async envelope => {
+    calls.push({ kind: envelope.kind, envelope });
+    if (envelope.kind === 'topic.read_through') return { recorded: true, status: 'committed',
+      result: { ...envelope.args, topic_id: envelope.target.topic_id, acknowledged: 0 } };
+    return { recorded: true };
+  } };
   const editor = { key: 'inline', dirty: true, submissions: [], draft: { body: 'kept', addressees: [], attachments: [], caret: { start: 0, end: 0 } }, context: { kind: 'reply', topicId: 't1', sourceRef: { kind: 'topic', id: 't1' } } };
   const p = { surface: 'inline', initialized: true, topic, mode: 'reply', editors: { reply: editor } };
   const uploads = { current: () => [], running: new Map(), status: () => 'Ready' };
   const registry = { cards: new Map(), inline: p, current: null, sessions: new Map([[editor.key, { editor, underWay: () => false }]]), disposed: false,
+    useJournal: EditorRegistry.prototype.useJournal,
     get interactive() { return this.current ?? this.inline; },
     isCurrent(p) { return !!p && this.interactive === p; }, isSourceCurrent(p) { return !!p && this.current?.source === p.source; },
     cancelSave(e) { events.push(['cancel', e.key]); }, schedule(e) { events.push(['schedule', e.key]); }, resumeHeld() { events.push(['resume-held']); return Promise.resolve(); },
@@ -551,17 +557,38 @@ test('inline startup failure disables ownerless input but paints lists, enables 
   assert.equal(f.get('inline-retry').hidden, true);
   assert.equal(f.events.filter(e => e[0] === 'registry').length, 1); assert.equal(f.events.filter(e => e[0] === 'journal').length, 1);
 });
-test('the rail\'s reads begin after the primary composer is initialized, and a topic page reads no list of outcomes and no outcome Notebook',async()=>{
+test('the rail\'s reads begin before the primary composer is initialized, and a topic page reads no list of outcomes and no outcome Notebook',async()=>{
   const f=fixture(),order=[],read=f.api.view;
   f.api.view=async(name,args)=>{order.push(name==='memory_items'?name+':'+args.owner_scope?.kind:name);return read(name,args);};
   f.registry.initializeInline=async()=>{order.push('composer');f.registry.inline=f.p;return f.p;};
   await f.initialize();await new Promise(resolve=>setImmediate(resolve));
   assert.ok(order.includes('workspace_topics'));
-  assert.ok(order.indexOf('composer')<order.indexOf('workspace_topics'));
+  assert.ok(order.indexOf('workspace_topics')<order.indexOf('composer'));
   assert.equal(order.includes('workspaces'),false,'inside an outcome the rail shows only that outcome');
   // Item 464: the side rail lists no Notebook; the right rail reads the outcome's when it shows it (things-rail.mjs).
   assert.equal(order.includes('memory_items:workspace'),false,'the page reads no outcome Notebook for the side rail');
   assert.deepEqual(f.get('outcome-references-list').children,[],'and lists none');
+});
+test('a reconnected topic unlocks the feed after the composer recovers', async () => {
+  const f = fixture();
+  f.registry.inline = null;
+  let attempts = 0;
+  f.registry.initializeInline = async () => {
+    if (!attempts++) throw new AttemptError('The first editor read could not reach Theseus');
+    f.registry.inline = f.p;
+    f.owners().inline.show(f.p);
+    return f.p;
+  };
+  await f.initialize();
+  assert.equal(f.get('messages').inert, true);
+  assert.equal(f.get('inline-writing-body').disabled, true);
+  apiExports.answered();
+  await drain();
+  assert.equal(attempts, 2);
+  assert.equal(f.get('messages').inert, false);
+  assert.equal(f.get('things').inert, false);
+  assert.equal(f.get('messages').getAttribute('aria-busy'), null);
+  assert.equal(f.get('inline-writing-body').value, 'kept');
 });
 test('a recheck replaces only the rechecked rows the page lists, at once, and only for an editor the registry still holds',async()=>{
   const f=fixture(),applied=[],validation=new Promise(()=>{});let holds=true;
@@ -684,7 +711,7 @@ test('a More versions page the registry applied is drawn even when its settle fa
   const first=all(f.get('review-content'),'More versions')[0];
   await first.onclick();
   assert.equal(f.get('review-status').textContent,'editor_state read failed');assert.equal(f.get('review-retry').hidden,false);
-  assert.equal(all(f.get('review-content'),'Open in another tab').length,2,'the applied page is drawn');
+  assert.equal(all(f.get('review-content'),'Kept in another tab').length,2,'the applied page is drawn');
   const more=all(f.get('review-content'),'More versions');
   assert.equal(more.length,1,'the spent button is replaced by the next page\'s');assert.notEqual(more[0],first);
   await more[0].onclick();
@@ -730,7 +757,7 @@ test('the first page of a review is drawn when the registry applied it and its s
   await f.showVersions(f.editor,f.get('opener'),f.p);
   const all=(element,text)=>[...(element.textContent===text?[element]:[]),...element.children.flatMap(child=>all(child,text))];
   assert.equal(f.get('review-status').textContent,'editor_state read failed');
-  assert.equal(all(f.get('review-content'),'Open in another tab').length,1,'the applied page is drawn');
+  assert.equal(all(f.get('review-content'),'Kept in another tab').length,1,'the applied page is drawn');
   assert.equal(all(f.get('review-content'),'More versions').length,1,'with its More versions');
   assert.equal(f.get('review-retry').hidden,false);
 });
@@ -1937,7 +1964,7 @@ test('a topic page reports read-through only for what the person sees, and never
   assert.equal(reads().length, 1);
   const [first] = reads();
   assert.deepEqual({ ...first, operation_id: typeof first.operation_id }, { v: 1, instance_id: 'fixture', operation_id: 'string', kind: 'topic.read_through',
-    target: { topic_id: 't1' }, expected: { authority: { authority_id: 'a1', authority_epoch: 'e1' } }, args: { from_seq: 29, seq: 31 } });
+    target: { topic_id: 't1' }, expected: { authority: { authority_id: 'a1', authority_epoch: 'e1' } }, args: { from_seq: 29, seq: 31, seen_revisions: { m29: 1, m30: 1, m31: 1 } } });
   f.paintViews('messages'); await settle();
   assert.equal(reads().length, 1, 'repainting the same messages is not a new read');
 
@@ -2182,7 +2209,7 @@ test('an act on what the New line marks releases every card read on screen befor
     f.api.command = envelope => {
       assert.equal(envelope.kind, 'topic.read_through');
       const answer = defer();
-      sends.push({ range: [envelope.args.from_seq, envelope.args.seq], settles: n => answer.resolve({ recorded: true, status: 'committed', result: { topic_id: 't1', acknowledged: n } }) });
+      sends.push({ range: [envelope.args.from_seq, envelope.args.seq], settles: n => answer.resolve({ recorded: true, status: 'committed', result: { topic_id: 't1', acknowledged: n, seen_revisions: envelope.args.seen_revisions } }) });
       return answer.promise;
     };
     // #20..#26 loaded; #22 is the oldest unread, so the line is under it.
@@ -3460,9 +3487,11 @@ test('the reader\'s agent colors are read with the page, in the foreground, so t
   assert.deepEqual(classes, ['foreground'], 'not in the background lane, which turns a busy start away');
 });
 
-test('the participants’ names open their color pickers, with defaults only for agents', async () => {
+test('the topic participants’ names target their Team cards and retain their pill colors', async () => {
   const opened = [];
   const f = fixture(undefined, { openColorPicker: options => { opened.push(options); return {}; } });
+  pickerApi(f);
+  f.pickers.members.push({ actor_id: 'fable', kind: 'agent', enabled: true });
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
@@ -3472,26 +3501,17 @@ test('the participants’ names open their color pickers, with defaults only for
   const chips = f.get('participants').children[0].children;
   const names = chips.map(chip => chip.children[0]);
   assert.deepEqual(names.map(n => n.textContent), ['dan', 'fable', 'fixture-person']);
-  const agent = names[1];
-  assert.equal(names[0].type, 'button', 'another person can be selected');
-  assert.equal(names[2].type, undefined, 'your own name stays plain');
-  assert.equal(agent.type, 'button');
+  assert.deepEqual(names.map(name => name.type), ['button', 'button', 'button']);
+  assert.deepEqual(names.map(name => name.dataset.topicTeam), [undefined, 'fable', 'fixture-person']);
   // Each person is one pill in their colour: an agent's as the reader sees it,
   // the reader's own black, another person's the plain one.
   assert.deepEqual(chips.map(chip => chip.className), ['person-pill', 'person-pill agent-green', 'person-pill own-pill'], 'in the agent\'s color');
-  assert.equal(agent['aria-haspopup'], 'dialog');
-  await agent.onclick(); await settle();
-  assert.deepEqual([opened.length, opened[0]?.anchor, opened[0]?.agent], [1, agent, 'fable']);
-  f.api.command = async () => ({ status: 'committed', recorded: true, result: { actor_id: 'fable', color: 'olive', color_revision: 1 } });
-  await opened[0].choose('olive');
-  await names[0].onclick(); await settle();
-  assert.deepEqual([opened[1]?.agent, opened[1]?.own, opened[1]?.resetLabel], ['dan', null, 'No color']);
-  const now = f.get('participants').children[0].children[1].children[0];
-  assert.equal(now.parent.className, 'person-pill agent-olive', 'the pill takes the choice at once');
-  // The choice repainted the participants; the picker gives the focus back to
-  // the name it opened from, so that name is still the one on the page.
-  assert.equal(now, agent, 'the name that opened the picker is the one in the participants after the repaint');
-  assert.equal(opened[0].back, agent);
+  assert.equal(names[0]['aria-haspopup'], 'dialog');
+  assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && !name.onclick));
+  assert.deepEqual(opened, []);
+  f.paintViews('topic');
+  const repainted = f.get('participants').children[0].children.map(chip => chip.children[0]);
+  for (const [index, name] of names.entries()) assert.equal(repainted[index], name);
 });
 
 test('a message between others is one quiet line that opens and folds its card; one for the person stays a card', async () => {
@@ -4758,12 +4778,14 @@ async function reviewRun(seed, tally, steps = 30) {
   let registry;
   const made = defer();
   const f = fixture('https://fixture/?topic=t1', {
-    EditorRegistry: class { constructor(options) { registry = new EditorRegistry({ ...options, api: core.api, bootstrap: BOOT, journal, pendingPageSize: 2,
+    openJournal: async () => journal,
+    EditorRegistry: class { constructor(options) { registry = new EditorRegistry({ ...options, api: core.api, bootstrap: BOOT, pendingPageSize: 2,
       timers: { setTimeout: () => 0, clearTimeout() {}, now: () => 0 } }); made.resolve(); return registry; } },
     Reader: class { constructor(callbacks) { reader.callbacks = callbacks; return reader; } },
   });
   reader.host = f.get('pending-submissions');
   // The page's own HTML hides the composer until it loads or fails.
+  f.api.bootstrap = async () => structuredClone(BOOT);
   f.get('inline-composer').hidden = true;
   const started = f.initialize();
   const trail = [], replaced = [];
@@ -5657,7 +5679,13 @@ function startup880(t, { answers = {}, journalError = null, prerequisites = fals
       sourceClickable: typeof entryIn(f, 'm880')?.onclick, memoryClickable: typeof f.get('memory-items').querySelector('[data-id=n880]')?.onclick,
       ready: f.get('body').dataset.ready };
   };
-  return { f, names, asked, gates, opened, started, release, releaseAll, unpublished, page, closes: () => closes, settled: () => settled };
+  const staged = () => {
+    assert.deepEqual(page(), { ...expected880, ready: undefined });
+    assert.equal(f.get('messages').inert, true);
+    assert.equal(f.get('inline-composer').inert, true);
+    assert.equal(f.registry.journal, undefined);
+  };
+  return { f, names, asked, gates, opened, started, release, releaseAll, unpublished, staged, page, closes: () => closes, settled: () => settled };
 }
 const expected880 = { title: 'Fixture', messages: [['m880', 'Message words 880']], memory: [['n880', 'Notebook 880', 'Notebook words 880', 2]],
   messageText: 'Message words 880', memoryText: '', sourceClickable: 'function', memoryClickable: 'undefined', ready: 'true' };
@@ -5678,17 +5706,21 @@ test('880 all four startup reads are already asked while messages are held, with
   s.release('topic_messages'); assert.equal((await s.started).ok, true); await drain();
   assert.deepEqual(s.page(), expected880); assert.equal(s.closes(), 0, 'successful startup keeps its journal');
   assert.equal(s.f.events.filter(e => e[0] === 'registry').length, 1);
-  assert.equal(s.f.registry.options.journal === s.opened, true, 'the startup owner adopts this exact journal');
+  assert.equal(s.f.registry.journal, s.opened, 'the startup owner adopts this exact journal');
   assert.deepEqual(s.asked.map(x => x.name).sort(), ['colors', 'journal', 'memory_items', 'topic_messages'], 'no extra startup read was introduced');
 });
 
 const permutations880 = values => values.length ? values.flatMap((value, index) => permutations880(values.filter((_, at) => at !== index)).map(rest => [value, ...rest])) : [[]];
 for (const order of permutations880(['topic_messages', 'memory_items', 'colors', 'journal'])) {
-  test('880 release order ' + order.join(' > ') + ' paints the same page without early sources', async t => {
+  test('880 release order ' + order.join(' > ') + ' stages the admitted page with writing fenced', async t => {
     const s = startup880(t); await drain(); s.unpublished();
     for (const [index, name] of order.entries()) {
       s.release(name); await drain();
-      if (index < order.length - 1) { assert.equal(s.settled(), false); s.unpublished(); }
+      if (index < order.length - 1) {
+        assert.equal(s.settled(), false);
+        if (index === order.length - 2 && order.at(-1) === 'journal') s.staged();
+        else s.unpublished();
+      }
     }
     assert.equal((await s.started).ok, true); await drain(); assert.deepEqual(s.page(), expected880);
     assert.equal(s.closes(), 0); assert.equal(s.f.events.filter(e => e[0] === 'registry').length, 1);
@@ -5709,10 +5741,14 @@ for (const name of ['topic_messages', 'memory_items']) for (const failure of ['r
   });
 }
 
-test('880 rejected journal refuses startup; rejected colors keep their existing fallback', async t => {
+test('880 rejected journal leaves the admitted feed visible with writing fenced', async t => {
   const error = Error('Device journal refused880'), failed = startup880(t, { journalError: error });
   failed.releaseAll(); const result = await failed.started;
-  assert.equal(result.ok, false); assert.equal(result.error, error); failed.unpublished();
+  assert.equal(result.ok, true);
+  assert.deepEqual(failed.page(), expected880);
+  assert.equal(failed.f.get('messages').inert, true);
+  assert.equal(failed.f.get('inline-writing-body').disabled, true);
+  assert.match(failed.f.get('inline-notice').textContent, /Device journal refused880/);
   const colorFailure = startup880(t, { answers: { colors: Error('Color read refused880') } });
   colorFailure.releaseAll(); assert.equal((await colorFailure.started).ok, true); await drain();
   assert.deepEqual(colorFailure.page(), expected880); assert.equal(colorFailure.closes(), 0);
@@ -5756,11 +5792,13 @@ test('886 all independent topic reads start before any answer, after topic and b
   assert.deepEqual(s.page(), expected880); assert.equal(s.asked.length, 7, 'no duplicate color or other startup request');
 });
 for (const held of ['workspace', 'wakes', 'workspace_members', 'topic_messages', 'memory_items', 'colors', 'journal']) {
-  test('886 held ' + held + ' does not stop sibling reads or admit early sources', async t => {
+  test('886 held ' + held + ' does not stop sibling reads', async t => {
     const s = startup886(t); await drain();
     assert.equal(s.asked.length, 7);
     for (const name of s.names) if (name !== held) s.release(name);
-    await drain(); assert.equal(s.settled(), false); s.unpublished();
+    await drain(); assert.equal(s.settled(), false);
+    if (held === 'journal') s.staged();
+    else s.unpublished();
     s.release(held); assert.equal((await s.started).ok, true); await drain();
     assert.deepEqual(s.page(), expected880); assert.equal(s.closes(), 0);
   });
@@ -7714,7 +7752,129 @@ test('891 fold, Earlier and Only new cannot restore a hidden question while repl
   }
 });
 
+test('450 a refreshed topic keeps the Reader request but an observed Unsend fences its source', async () => {
+  const f = fixture(), opened = defer(), options = defer();
+  const ref = { kind: 'message', id: 'm450' }, source = { source_ref: ref };
+  f.reader.showAdmittedSource = () => assert.fail('only the source owner can choose when to show the body');
+  f.registry.open = (_ref, request) => { options.resolve(request); return opened.promise; };
+  const pending = f.openSource(ref, f.get('main'));
+  const request = await options.promise;
+  assert.equal(request.currentSource(source), true);
+  f.inject({ ...f, freshness: f.fresh, topic: { ...f.topic, title: 'New title after a poll' } });
+  assert.equal(request.currentSource(source), true);
+  f.views.removals = new Map([[ref.id, { kind: 'unsent' }]]);
+  assert.equal(request.currentSource(source), false);
+  assert.equal(request.currentSource(), true, 'a denial can still keep the private draft reachable');
+  opened.resolve(null);
+  await pending;
+});
+
 const sourcePosition891 = { root_id: 'q891', order_key: 100, order_tie: 1, at: { acts: 0, messages: 8 }, name: null, cover: null };
+test('448 a drawn outline jump keeps its stack and confirms uncertain targets with the anchored page', async () => {
+  const root = 'root448', reply = 'reply448', position = { ...sourcePosition891, root_id: root };
+  const p = await questionPage891([
+    { id: root, seq: 1, author_id: 'dan', body: 'Starred dossier', stack_position: position },
+    { id: reply, seq: 2, author_id: 'dan', body: 'An unread reply', reply_to: root, unread: true, stack_position: position },
+  ]);
+  const { f } = p, anchored = [];
+  Object.assign(f.fresh, { enabled: true, stopped: false, dirty: new Map(), actorCheckpoint: { after_seq: 0 },
+    hasUnclassifiedContent: Freshness.prototype.hasUnclassifiedContent });
+  const view = f.api.view;
+  f.api.view = async (name, args, options) => {
+    if (name !== 'topic_messages' || args.dossier_id !== root) return view(name, args, options);
+    anchored.push(structuredClone(args));
+    return { instance_id: 'fixture', items: [...p.sources.values()], next_cursor: null };
+  };
+  f.views.messagesPage = () => true;
+  const jump = () => f.runObservation(`landOnMessage('${root}', undefined, undefined, true, false, false, () => true)`);
+  for (let repeat = 0; repeat < 2; repeat++) {
+    assert.equal(await jump(), true);
+    assert.equal(f.document.activeElement?.dataset.id, root);
+    assert.deepEqual(p.ids(), [[root, reply]]);
+    assert.equal(f.views.messages.get(reply).unread, true);
+  }
+  assert.deepEqual(anchored, [], 'the current visible root lands with no dossier read');
+  const request = { topic_id: 't1', limit: 30, dossier_id: root };
+  for (const freshness of [
+    { dirty: new Map([['dossier_move', { version: 1 }]]) },
+    { stopped: true },
+    { enabled: false },
+    { failures: 1 },
+  ]) {
+    Object.assign(f.fresh, { enabled: true, stopped: false, failures: 0, dirty: new Map() }, freshness);
+    assert.equal(await jump(), true);
+    assert.deepEqual(anchored.splice(0), [request]);
+  }
+});
+
+test('448 a star clicked before either scope classifies an announced move uses the anchored read', async () => {
+  const root = 'root448-live', position = { ...sourcePosition891, root_id: root };
+  const p = await questionPage891([{ id: root, seq: 1, author_id: 'dan', body: 'Starred dossier', stack_position: position }]);
+  const { f } = p, reads = [], topicPage = defer(), actorPage = defer(), enteredActor = defer();
+  const enteredRefresh = defer(), refreshMove = defer();
+  const admission = { version: 1, header: 'X-AIM-Read-Class',
+    foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 },
+    background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 } };
+  const authority = { authority_id: 'a', authority_epoch: 'e' };
+  const boot = { ...f.bootstrap, authority, transport: { read_admission: admission } };
+  const topicScope = { kind: 'topic', id: f.topic.id }, actorScope = { kind: 'actor', id: boot.actor };
+  const cursor = (scope, seq) => ({ v: 1, kind: 'checkpoint', instance_id: boot.instance_id,
+    actor_id: boot.actor, ...authority, scope, after_seq: seq });
+  const response = (scope, items) => ({ instance_id: boot.instance_id, scope, items, baseline: false,
+    has_more: false, continuation: null, checkpoint: cursor(scope, 4011),
+    covered_versions: scope.kind === 'actor' ? {} : { topic: 1, notebook: 0 } });
+  const stream = { seq: 1000, connected: true, browserVersions: { content: 1000, reading: 0 } };
+  const freshness = new Freshness({ bootstrap: boot, topicId: f.topic.id, live: stream,
+    checkpoint: cursor(topicScope, 4010), actorCheckpoint: cursor(actorScope, 4010),
+    api: { view: (_name, args) => {
+      if (args.scope.kind === 'topic') return topicPage.promise;
+      enteredActor.resolve();
+      return actorPage.promise;
+    } },
+    read: action => action({}), keys: () => [],
+    refresh: async () => { enteredRefresh.resolve(); return refreshMove.promise; },
+    timers: { setTimeout: () => 0, clearTimeout() {} },
+  });
+  f.inject({ ...f, freshness });
+  const view = f.api.view;
+  f.api.view = async (name, args, options) => {
+    if (name !== 'topic_messages' || args.dossier_id !== root) return view(name, args, options);
+    reads.push(args.dossier_id);
+    return { instance_id: boot.instance_id, items: [], next_cursor: null };
+  };
+  const jump = () => f.runObservation(`landOnMessage('${root}', undefined, undefined, true, false, false, () => true)`);
+  assert.equal(await jump(), true);
+  assert.deepEqual(reads, []);
+  f.get('main').focus();
+  stream.seq = stream.browserVersions.content = 1001;
+  const pending = freshness.request({ contentChanged: true });
+  const unfocused = async () => {
+    await assert.rejects(jump(), /dossier could not be confirmed/);
+    assert.equal(f.document.activeElement, f.get('main'));
+  };
+  await unfocused();
+  topicPage.resolve(response(topicScope, []));
+  await Promise.race([enteredActor.promise, pending.then(() => assert.fail('the actor change read never started'))]);
+  await unfocused();
+  actorPage.resolve(response(actorScope, [{ resource_kind: 'dossier_move', resource_id: f.topic.id, version: 1, seq: 4011 }]));
+  await Promise.race([enteredRefresh.promise, pending.then(() => assert.fail('the dossier move was not classified'))]);
+  assert.ok(freshness.dirty.has('dossier_move'), 'the classified move still requires reconciliation');
+  await unfocused();
+  assert.deepEqual(reads, [root, root, root]);
+  refreshMove.resolve(true);
+  await pending;
+  stream.seq = stream.browserVersions.reading = 1002;
+  assert.equal(await jump(), true, 'reading-only commits do not suspend a settled root');
+  assert.deepEqual(reads, [root, root, root]);
+  f.get('main').focus();
+  freshness.checkpoint = cursor(topicScope, 4012);
+  await unfocused();
+  freshness.actorCheckpoint = cursor(actorScope, 4012);
+  assert.equal(await jump(), true, 'polling can safely reuse only after the actor scope catches up');
+  assert.deepEqual(reads, [root, root, root, root]);
+  freshness.dispose();
+});
+
 test('891 supplemental withdrawn root never promotes back into head or generated reply excerpt', async () => {
   const p = await questionPage891([reply891('r891', 8, { stack_position: sourcePosition891 })], { heads: [ask891({ stack_position: sourcePosition891 })] });
   assert.ok(p.reads.some(([name, args]) => name === 'topic_messages' && args.message_ids?.includes('q891')));
@@ -8562,6 +8722,32 @@ test('1044 Check recovery keeps saved text readable after typing or quoting disa
     assert.equal(f.editor.draft.body.endsWith(change), true, 'review preserves current writing');
   }
 });
+test('510 shared saved-copy cards show provenance and local save time without writer IDs', () => {
+  const f = fixture();
+  const today = new Date(2026, 10, 5, 0, 14).getTime();
+  const previous = new Date(2026, 10, 3, 23, 52).getTime();
+  const copy = { writerId: 'raw-writer-uuid', snapshot: { draft: { body: 'Saved writing' } } };
+  const render = (row, options = {}) => f.runObservation(`savedWritingVersion(${JSON.stringify(row)}, ${JSON.stringify(options)})`);
+  const open = render({ writerId: copy.writerId, availability: 'open-in-another-tab', saved_ms: today });
+  const closed = render({ ...copy, availability: 'available', saved_ms: previous }, { destination: 'Ask from the cover' });
+  const prior = render({ ...copy, availability: 'available', saved_ms: previous }, { recovered: true });
+  const legacy = render({ availability: 'unreadable', saved_ms: Number.MAX_SAFE_INTEGER });
+  const damaged = render({ availability: 'unreadable', snapshot: { format: 1 }, saved_ms: previous });
+
+  assert.equal(open.firstElementChild.textContent, 'Kept in another tab');
+  assert.equal(open.querySelector('time').textContent, '12:14 AM');
+  assert.equal(closed.firstElementChild.textContent, 'From a closed tab');
+  assert.equal(closed.querySelector('time').textContent, '11:52 PM Tue Nov 3');
+  assert.equal(closed.querySelector('p').textContent, 'Ask from the cover');
+  assert.equal(prior.firstElementChild.textContent, 'Earlier version · already recovered');
+  assert.equal(prior.querySelector('p').textContent, 'From a closed tab');
+  assert.equal(prior.querySelector('time').dateTime, new Date(previous).toISOString());
+  assert.equal(legacy.firstElementChild.textContent, 'Kept on this device');
+  assert.equal(legacy.querySelector('time'), null);
+  assert.equal(damaged.querySelector('pre').textContent, 'Saved writing is unavailable.');
+  assert.equal(closed.querySelector('pre').textContent, 'Saved writing');
+});
+
 test('931 an empty upload state and ordinary newer typing ask for no version decision', () => {
   const { f, needs } = review931(); assert.equal(needs(), false);
   f.editor.draft.body += ' and more'; f.editor.localVersion++; assert.equal(needs(), false);

@@ -148,7 +148,7 @@ class WithdrawalCase(fixtures.ReaderCase):
     def test_cover_and_unrelated_dossier_question_remain_and_notifications_are_scoped(self):
         root = self.ask()
         self.committed(self.command("message.post", {"body": "A reply", "reply_to": root}, target={"topic_id": "t1"}))
-        self.committed(self.command("stack.cover", {"waiting": [{"text": "Cover decision?", "default": "Keep waiting"}]},
+        self.committed(self.command("stack.cover", {"nature": "Decision", "waiting": [{"text": "Cover decision?", "default": "Keep waiting"}]},
             target={"message_id": root}, expected={"cover_revision": self.store.view("owner", "dossier_cover", {"message_id": root})["cover_revision"]}, actor="agent-a"))
         other = self.ask(actor="agent-b", asked=["owner"])
         cover = self.store.view("owner", "dossier_cover", {"message_id": root})

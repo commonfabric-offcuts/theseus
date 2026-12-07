@@ -50,6 +50,10 @@ function page(t, kept, viewport = 1800, instance = 'width-instance', { denyGette
     el.showModal = el.show = () => { el.open = true; };
     el.close = () => { el.open = false; el.fire('close'); };
     el.before = () => {}; el.getClientRects = () => [el.getBoundingClientRect()];
+    el.contains = node => {
+      for (let current = node; current; current = current.parent) if (current === el) return true;
+      return false;
+    };
     el.getBoundingClientRect = () => {
       const property = el.id === 'reader' ? `--composer-width-${el.dataset.layout === 'wide' ? 'wide' : 'stacked'}` : '--composer-width';
       const maximum = win.innerWidth <= 760 ? win.innerWidth : Math.min(el.dataset.layout === 'wide' ? 1600 : 1152, win.innerWidth - 48);
@@ -224,4 +228,22 @@ test('872 denied localStorage getter does not prevent opening or keeping a curre
   const inline = current.inline; inline.fail('Unavailable'); inline.pop();
   current.drag(inline.sheet, 126); inline.sheet.close(); inline.pop();
   assert.equal(current.width(inline.sheet), 900);
+});
+
+test('composer close restores its opener only while it still owns focus', t => {
+  const current = page(t, storage()), { doc, sheet } = current;
+  const opener = doc.byId('new-message'), input = doc.createElement('textarea');
+  sheet.append(input);
+  opener.focus();
+  current.openNew();
+  input.focus();
+  sheet.close();
+  assert.equal(doc.activeElement, opener);
+
+  current.openNew();
+  const unread = doc.createElement('button');
+  doc.body.append(unread);
+  unread.focus();
+  sheet.close();
+  assert.equal(doc.activeElement, unread);
 });

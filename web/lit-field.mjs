@@ -116,3 +116,30 @@ export function fieldLayers(host, lines, height) {
   }
   return [...layers, ...joins];
 }
+
+// Paint the same line fill on a card or a cover, behind the CSS highlight.
+// The caller owns when to clear it as the hit or its layout changes.
+export function paintLitField(range, surface) {
+  const lines = wordLines(range, surface);
+  const height = lines.length && readerField(surface.ownerDocument);
+  if (!height) return [];
+  const boxes = new Map();
+  for (const line of lines) boxes.set(line.box, [...(boxes.get(line.box) ?? []), line]);
+  const fill = 'var(--pointer-lit-field,var(--lit-field))';
+  for (const [box, inside] of boxes) {
+    const layers = fieldLayers(box, inside, height);
+    Object.assign(box.style, {
+      backgroundImage: layers.map(() => `linear-gradient(${fill},${fill})`).join(','),
+      backgroundPosition: layers.map(layer => `${layer.x}px ${layer.y}px`).join(','),
+      backgroundSize: layers.map(layer => `${layer.width}px ${layer.height}px`).join(','),
+      backgroundRepeat: 'no-repeat',
+      backgroundAttachment: 'local',
+    });
+  }
+  return [...boxes.keys()];
+}
+
+export function clearLitField(boxes) {
+  for (const box of boxes.splice(0)) for (const name of ['background-image', 'background-position', 'background-size',
+    'background-repeat', 'background-attachment']) box.style.removeProperty(name);
+}

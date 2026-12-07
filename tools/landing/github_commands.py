@@ -73,6 +73,19 @@ class RetryingClient:
         return retry_read(lambda: self.client.get(path), self.failure)
 
 
+def verified_merge(pr, *, number, branch, base, head, tree, read_merge):
+    if (pr.get('number'), pr.get('baseRefName'), pr.get('headRefOid'), pr.get('state')) != (number, branch, head, 'MERGED'):
+        raise RuntimeError(f'PR #{number} does not name the merged approved head and release branch: {pr}')
+    oid = (pr.get('mergeCommit') or {}).get('oid')
+    if not SHA.fullmatch(oid or ''):
+        raise RuntimeError(f'PR #{number} reports MERGED without a full merge commit: {pr}')
+    parents, merged_tree = read_merge(oid)
+    if list(parents) != [base, head] or merged_tree != tree:
+        raise RuntimeError(f'PR #{number} merge {oid} has unexpected merge parents or tree: '
+                           f'{parents}, {merged_tree}. Expected {[base, head]}, {tree}.')
+    return oid
+
+
 def merge_pull(argv, read_pr, *, number, branch, base, head, tree, read_merge, before_merge):
     """Recover a committed merge, or retry once after a transient failure and a fresh OPEN read."""
     for attempt in range(2):
@@ -97,13 +110,7 @@ def merge_pull(argv, read_pr, *, number, branch, base, head, tree, read_merge, b
             raise RuntimeError(f'PR #{number} no longer names the approved head: {pr}')
         state = pr.get('state')
         if state == 'MERGED':
-            oid = (pr.get('mergeCommit') or {}).get('oid')
-            if not SHA.fullmatch(oid or ''):
-                raise RuntimeError(f'PR #{number} reports MERGED without a full merge commit: {pr}')
-            parents, merged_tree = read_merge(oid)
-            if list(parents) != [base, head] or merged_tree != tree:
-                raise RuntimeError(f'PR #{number} merge {oid} has unexpected merge parents or tree: '
-                                   f'{parents}, {merged_tree}. Expected {[base, head]}, {tree}.')
+            verified_merge(pr, number=number, branch=branch, base=base, head=head, tree=tree, read_merge=read_merge)
             return pr
         if state != 'OPEN' or failure is None:
             raise RuntimeError(f'PR #{number} reports {state} after the merge attempt: {pr}')

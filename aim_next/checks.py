@@ -24,9 +24,10 @@ import uuid
 
 from .contract import Refusal, _identifier, _json, _prefix
 from .delivery import _now_ms
-from . import check_reading, outcome_rules
+from . import check_reading, outcome_rules, speed_checks
 from .outcome_asks import release_held
 from .outcome_end import end_view
+from .releases import disk_freed_readings
 from .whispers import private_source_refused
 from .message_edit import words, withheld
 from .work import work_by_topic
@@ -100,7 +101,7 @@ CHECKS_OCCUPIED = ("SELECT EXISTS (SELECT 1 FROM outcome_targets) OR EXISTS (SEL
                    "OR EXISTS (SELECT 1 FROM check_allowances) OR EXISTS (SELECT 1 FROM outcome_kinds) OR EXISTS (SELECT 1 FROM outcome_reached)")
 
 SOURCES = ("release-check:units", "release-check:native", "release-check:deploy-refusals", "release-check:duration",
-           "release-check:wake-replay", "found-problems", "reported")
+           "release-check:wake-replay", "found-problems", "reported") + speed_checks.SOURCES
 CHECK_FIELDS = ("check_id", "group_name", "position", "name", "kind", "source", "unit", "better", "target_value", "target_words",
                 "tolerance", "repeats", "counted_since_ms", "explain", "pending_words", "record_memory_item_id", "left_by_topic_id",
                 "retired_why", "proves")
@@ -244,12 +245,16 @@ class Checks:
             for check_id, row in readings.get(run["id"], {}).items():
                 if check_id in by_check:
                     by_check[check_id].append(self._reading(run, row, places[run["id"]]))
-        bases = {run["base_for_commit"]: run for run in runs if run["base_for_commit"] is not None}
+        reruns = [run for run in runs if run["base_for_commit"] is not None]
+        latest_base = {run["base_for_commit"]: run for run in reversed(reruns)}
+        paired = {(run["base_for_commit"], run["started_ms"]): run for run in reruns}
+        base_runs = {run["id"]: paired.get((run["commit_sha"], run["started_ms"]), latest_base.get(run["commit_sha"]))
+                     for run in runs if run["base_for_commit"] is None}
         for check_id, items in by_check.items():
             for older, newer in zip(items[1:], items[:-1]):
                 newer["tools_changed"] = outcome_rules.tools_changed(older["tools"], newer["tools"])
             for item in items:
-                base_run = bases.get(item["commit"]) if item["candidate"] else None
+                base_run = base_runs.get(item["run_id"]) if item["candidate"] else None
                 if base_run is not None and check_id in readings.get(base_run["id"], {}):
                     base = self._reading(base_run, readings[base_run["id"]][check_id], places[base_run["id"]])
                     base["label"] = "Release %s, rerun" % (releases[-1]["number"] if releases else "live")
@@ -282,7 +287,8 @@ class Checks:
             settled = rounds[check["check_id"]]
             previous.append(outcome_rules.check_status(check, settled, settled[0] if settled else None, check["check_id"] in asks))
         return {"checks": checks, "statuses": statuses, "previous": previous, "readings": by_check, "rounds": rounds, "runs": runs,
-                "readings_by_run": readings, "places": places, "releases": releases, "asks": asks, "ships": ships, "problems": problems}
+                "readings_by_run": readings, "base_runs": base_runs, "places": places, "releases": releases,
+                "asks": asks, "ships": ships, "problems": problems}
 
     def _check_asks(self, db, workspace):
         """{check_id: ask} open asks to the owner whose subject is one of this outcome's checks."""
@@ -813,7 +819,7 @@ class Checks:
             return None
         checks = self._checks_at(db, workspace_id, allowance["allowed_ms"])
         now = context["readings_by_run"].get(run["id"], {})
-        base_run = next((other for other in context["runs"] if other["base_for_commit"] == run["commit_sha"]), None)
+        base_run = context["base_runs"].get(run["id"])
         base = context["readings_by_run"].get(base_run["id"], {}) if base_run else {}
         return outcome_rules.trade(checks, {k: dict(v) for k, v in base.items()}, {k: dict(v) for k, v in now.items()})
 
@@ -830,7 +836,7 @@ class Checks:
 
     def _run_regressions(self, db, workspace_id, context, run):
         _, base = self._live_baseline(context)
-        rerun_run = next((other for other in context["runs"] if other["base_for_commit"] == run["commit_sha"]), None)
+        rerun_run = context["base_runs"].get(run["id"])
         rerun = {}
         if rerun_run is not None:
             rerun = {check_id: dict(row, tools=rerun_run["tools"]) for check_id, row in context["readings_by_run"].get(rerun_run["id"], {}).items()}
@@ -935,7 +941,7 @@ class Checks:
             candidate["worse"] = worse
             open_worse = [item for item in worse if not item.get("accepted")]
             candidate["state"] = "stopped" if open_worse else ("accepted" if worse else "passed")
-            rerun_run = next((other for other in context["runs"] if other["base_for_commit"] == run["commit_sha"]), None)
+            rerun_run = context["base_runs"].get(run["id"])
             candidate["tools_same_as_base"] = outcome_rules.comparable(rerun_run, run) if rerun_run else None
             trials = []
             stopped_ids = [item["check_id"] for item in open_worse]
@@ -1053,6 +1059,8 @@ class Checks:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
             raise Refusal("INVALID_ARGUMENT", "limit is 1 to 50 releases")
         before = args.get("cursor")
+        if before is not None and (type(before) is not int or not 1 <= before <= 2 ** 31):
+            raise Refusal("INVALID_ARGUMENT", "Use the previous release number as the Measurements cursor")
         checks = []
         oldest = None
         for check, status in zip(context["checks"], context["statuses"]):
@@ -1069,9 +1077,14 @@ class Checks:
             checks.append(dict(view, group_name=check["group_name"]))
         more = oldest is not None and any(item["release"] is not None and item["release"] < oldest and not item["candidate"]
                                           for check in context["checks"] for item in context["readings"][check["check_id"]])
-        return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "workspace_title": workspace["title"],
-                "checks": checks, "next_cursor": oldest if more else None,
-                "relevant_versions": {"checks": self._target_revision(db, workspace["id"])}}
+        answer = {"instance_id": self.instance_id, "workspace_id": workspace["id"], "workspace_title": workspace["title"],
+                  "checks": checks, "next_cursor": oldest if more else None,
+                  "relevant_versions": {"checks": self._target_revision(db, workspace["id"])}}
+        if wanted is None:
+            disk = disk_freed_readings(db, workspace["id"], before, limit)
+            if disk["readings"]:
+                answer["disk-freed"] = disk
+        return answer
 
     def _outcome_target_line(self, db, actor, workspace_id):
         """D10: the topic view's closed target line, or None when the outcome has no target and no checks (to keep)."""
@@ -1089,6 +1102,28 @@ class Checks:
 
     # ---- the deploy's read (7.2) and its operator write (7.3) ------------------------
 
+    def _speed_holds(self, db, workspace_id, context, commit):
+        """A recorded speed refusal of this commit stays held on retry."""
+        live = context["releases"][-1]["commit_sha"] if context["releases"] else None
+        active = {check["check_id"]: check["name"] for check in context["checks"]
+                  if check["source"] in speed_checks.SOURCES and not check["retired_why"]}
+        holds = {}
+        for run in context["runs"]:
+            if run["commit_sha"] != commit or run["source"] != "release-check" or run["trial_of"] or run["base_for_commit"]:
+                continue
+            base = context["base_runs"].get(run["id"])
+            if not base or base["commit_sha"] != live:
+                continue
+            readings = context["readings_by_run"].get(run["id"], {})
+            if not any(check_id in active and row["fix_topic_id"] for check_id, row in readings.items()):
+                continue
+            regressions = self._run_regressions(db, workspace_id, context, run)["worse"]
+            for item in regressions:
+                check_id = item["check_id"]
+                if item["kind"] == "failed" and check_id in active and readings[check_id]["fix_topic_id"]:
+                    holds.setdefault(check_id, {"check_id": check_id, "name": active[check_id], "run_id": run["id"]})
+        return list(holds.values())
+
     def _view_outcome_live(self, db, actor, args):
         """What the deploy reads before it measures (7.2 step 3): who reads (the reporter, D27), the checks, the coordinator,
         the live baseline, the owner's allowances bearing on SHA, each check's open fix topic, the number the candidate
@@ -1105,7 +1140,11 @@ class Checks:
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "reader": actor, "coordinator": workspace["coordinator_id"],
                 "members": [row[0] for row in db.execute("SELECT actor_id FROM workspace_members WHERE workspace_id=?", (workspace["id"],))],
                 "checks": context["checks"], "live": {"run_id": run["id"], "commit": run["commit_sha"], "tools": run["tools"]} if run else None,
-                "readings": readings, "allowances": allowances, "candidate_release": self._next_release(db),
+                "readings": readings, "allowances": allowances,
+                "speed_holds": self._speed_holds(db, workspace["id"], context, commit) if commit is not None else [],
+                "candidate_release": self._next_release(db),
+                "has_deploy_stage": any(stage["stage_id"] == "deploy" and stage["scope"] == "release"
+                                        for stage in self._stages(db, workspace["id"])),
                 "release_piece": {"id": piece["id"], "release": piece["release_number"], "stage": piece["stage_id"], "round": piece["round"]} if piece else None,
                 "fix_topics": {check_id: self._open_fix_topic(db, workspace["id"], check_id) for check_id in (c["check_id"] for c in context["checks"])}}
 

@@ -938,6 +938,7 @@ VIEW_PATHS = {
                      "each checked by visible(), and the root's cover as message_acts reads it, under the whisper rule; a word that made "
                      "its payload Done shows its message only to a reader who may see it",
     "dossier_cover_revisions": "the named root must pass _acted_message visibility and the current StackRoots check; only its own cover acts are read",
+    "dossier_cover_revision": "uses the same root and visibility checks as the list and returns only the words of those cover acts",
     "stars": "the reader's own stars on messages they may see: the whisper rule and READABLE in the query",
     "tools": "no message words: the records, what each check found and which outcomes said they use each",
     "tool": "no message words; a went-back line names its topic's title only when READABLE to the reader",
@@ -1015,7 +1016,8 @@ MESSAGE_READS = {
     "aim_next/marks.py": ("the reader's own marks, or a row checked by visible()", 4),
     "aim_next/reactions.py": ("a row checked by visible() before a reaction or its view, the occupied probe, and go-ahead flags of messages the caller checked; "
                               "exact replies by the addressed actor on the record or by whisper to the asker, earlier public writing within the compatibility boundary, and the actor's next public ask; "
-                              "answer existence is used only for wait state and returns no private message id or words", 9),
+                              "answer existence is used only for wait state and returns no private message id or words; "
+                              "an explicit acknowledgement reads the one public ambiguous Ask joined by its exact marker, then checks its addressed agent and topic before clearing its wait", 10),
     "aim_next/blocking.py": ("the message just posted, and asks that name what they block, which only an ask can and a whisper never is", 3),
     "aim_next/store.py": ("the latest message on the record from topic_summaries; the exposure boundary additionally reads ids/revisions only for bounded content identities actually returned by admitted projections, after unsent refusal and excluding held ids; no new words or identities are projected by this read", 2),
     "aim_next/topic_preview.py": ("only the returned topics' public summary messages, additionally private_to IS NULL and removal.VISIBLE; current words use the edit/hold helper and final opening words mark their exact revision", 1),

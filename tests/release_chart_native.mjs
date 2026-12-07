@@ -7,8 +7,9 @@ import { once } from 'node:events';
 
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
-  ['legacy', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short',
-    'forecast-waits', 'forecast-person'].includes(chartMode));
+  ['legacy', 'schema', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short',
+    'forecast-waits', 'forecast-person', 'forecast-terminal', 'calendar-day', 'day-waiting'].includes(chartMode));
+const terminal = chartMode === 'forecast-terminal' || process.env.AIM_RELEASE_CHART_TYPE === 'terminal';
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale, chartMode]);
@@ -18,6 +19,70 @@ let errors = '';
 fixture.stderr.on('data', chunk => { errors += chunk; });
 const report = { engine, scale, chartMode, cases: [] };
 let browser;
+
+async function checkSchema(page, gap, lead, { width, colorScheme, forcedColors }) {
+  const legend = gap.locator('.release-chart-schema-legend');
+  assert.deepEqual(await legend.locator(':scope > span').allTextContents(), ['Schema step', 'No schema step']);
+  assert.equal(await lead.locator('.release-chart-schema-legend').count(), 0);
+  const schemaPatterns = await gap.locator('pattern').evaluateAll(patterns => patterns.map(pattern => ({
+    height: pattern.getAttribute('height'),
+    transform: pattern.getAttribute('patternTransform'),
+    line: pattern.querySelector('path').getAttribute('d'),
+  })));
+  const horizontal = { height: '3', transform: null, line: 'M0 1.5H3' };
+  assert.deepEqual(schemaPatterns, [horizontal, horizontal], 'the bars and legend use the same horizontal stripes');
+  assert.equal(await lead.locator('pattern').getAttribute('patternTransform'), 'rotate(45)');
+  const keyTops = await legend.locator(':scope > span').evaluateAll(keys => keys.map(key => key.getBoundingClientRect().top));
+  assert.equal(keyTops[0], keyTops[1], 'both schema keys fit on one line');
+  const step = gap.locator('[data-release="153"]');
+  const steady = gap.locator('[data-release="154"]');
+  const neutral = gap.locator('[data-release="155"]');
+  assert.match(await step.getAttribute('aria-label'), / · Schema step$/);
+  assert.match(await steady.getAttribute('aria-label'), / · No schema step$/);
+  assert.doesNotMatch(await neutral.getAttribute('aria-label'), /schema step/i);
+  assert.equal(await neutral.locator('.release-chart-schema-neutral').count(), 1);
+  assert.equal(await steady.locator('.release-chart-schema-hatching').count(), 0);
+  const paints = await gap.evaluate(chart => {
+    const styles = selector => getComputedStyle(chart.querySelector(selector));
+    const palette = document.createElement('span');
+    palette.style.color = 'CanvasText';
+    palette.style.backgroundColor = 'Canvas';
+    chart.append(palette);
+    const { color: systemInk, backgroundColor: systemCanvas } = getComputedStyle(palette);
+    palette.remove();
+    const hatch = styles('[data-release="153"] .release-chart-schema-hatching');
+    const step = styles('[data-release="153"] .release-chart-schema-step');
+    const steady = styles('[data-release="154"] .release-chart-schema-steady');
+    const neutral = styles('[data-release="155"] .release-chart-schema-neutral');
+    const stripe = styles('.release-chart-schema-stripe');
+    return {
+      forced: matchMedia('(forced-colors: active)').matches,
+      hatch: hatch.fill, step: step.fill, steady: steady.fill, neutral: neutral.fill,
+      outline: step.stroke, stripe: stripe.stroke, systemInk, systemCanvas,
+    };
+  });
+  assert.equal(paints.forced, forcedColors === 'active');
+  assert.match(paints.hatch, /url\(/, 'SVG hatching survives forced colors');
+  assert.notEqual(paints.step, paints.steady, 'the hatched and solid interiors are distinguishable');
+  assert.equal(paints.stripe, paints.outline);
+  assert.notEqual(paints.stripe, paints.step);
+  assert.notEqual(paints.neutral, paints.steady);
+  if (paints.forced) {
+    assert.equal(paints.step, paints.systemCanvas);
+    assert.equal(paints.steady, paints.systemInk);
+  }
+  if (width === 390) await step.tap();
+  else await step.focus();
+  await gap.locator('.chart-readout').filter({ hasText: / · Schema step$/ }).waitFor();
+  await gap.screenshot({ path: join(output, `${width}-${colorScheme}-${forcedColors}-schema.png`) });
+  if (width === 1280) {
+    await page.locator('#messages .dev-release-charts').screenshot({
+      path: join(output, `${width}-${colorScheme}-${forcedColors}-schema-and-audit.png`),
+    });
+  }
+  return paints;
+}
+
 try {
   const line = await lines.next();
   assert.equal(line.done, false, errors);
@@ -25,11 +90,13 @@ try {
   report.unrelated = { dossiers: facts.unrelated_dossiers, pages: facts.unrelated_pages };
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.version = browser.version();
-  const variants = scale === 'large' ? Array.from({ length: 4 }, () => [1280, 'light'])
-    : [1280, 390].flatMap(width => ['light', 'dark'].map(theme => [width, theme]));
-  for (const [width, colorScheme] of variants) {
+  const variants = chartMode === 'schema'
+    ? ['none', 'active'].flatMap(colors => [[1280, 'light', colors], [390, 'dark', colors]])
+    : scale === 'large' ? Array.from({ length: 4 }, () => [1280, 'light'])
+      : [1280, 390].flatMap(width => ['light', 'dark'].map(theme => [width, theme]));
+  for (const [width, colorScheme, forcedColors] of variants) {
     const phone = width === 390;
-    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme,
+    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme, forcedColors,
       reducedMotion: 'reduce', isMobile: phone, hasTouch: phone, locale: 'en-US', timezoneId: 'UTC' });
     try {
       const page = await context.newPage(), requests = [], pageErrors = [];
@@ -40,10 +107,16 @@ try {
         if (path === '/api/view') requests.push(request.postDataJSON().name);
         if (path === '/interactive-html') requests.push(path);
       });
+      if (terminal && chartMode === 'day-waiting') {
+        await page.addInitScript(() => localStorage.setItem('theseus-type', 'terminal'));
+      }
+      if (chartMode === 'calendar-day') {
+        await page.addInitScript(() => { Date.now = () => Date.UTC(2026, 11, 6, 8); });
+      }
       await page.addInitScript(({ root, releaseCount }) => {
         const observer = new MutationObserver(() => {
           const card = document.querySelector(`#messages .message-card[data-id="${root}"]`);
-          const plotted = document.querySelectorAll('#messages .dev-release-charts [data-release]').length;
+          const plotted = document.querySelectorAll('#messages .dev-release-charts figure [data-release]').length;
           if (!card?.getClientRects().length || plotted !== 2 * releaseCount) return;
           observer.disconnect();
           requestAnimationFrame(() => requestAnimationFrame(() => { window.firstChartCard = performance.now(); }));
@@ -58,8 +131,108 @@ try {
       const cards = cover.locator('figure');
       assert.equal(await cards.count(), 2);
       const gap = cards.first(), lead = cards.nth(1);
+      if (terminal && chartMode !== 'day-waiting') {
+        if (phone) await page.locator('#rail-open').tap();
+        await page.getByRole('group', { name: 'Type', exact: true }).getByRole('button', { name: 'Terminal' }).click();
+        if (phone) await page.locator('#rail-backdrop').tap({ position: { x: width - 10, y: 490 } });
+        assert.equal(await page.locator('html').getAttribute('data-type'), 'terminal');
+      }
+      if (chartMode === 'day-waiting') {
+        if (terminal) {
+          const timeline = cover.locator('.release-day-timeline');
+          await timeline.locator('svg text').first().waitFor();
+          assert.deepEqual(await timeline.locator('svg text').evaluateAll(labels =>
+            [...new Set(labels.map(label => getComputedStyle(label).fontSize))]), ['10px']);
+          assert.equal(await timeline.locator('.release-day-readout').evaluate(label => getComputedStyle(label).fontSize), '13px');
+        }
+        for (const title of ['Waiting now', 'Up next']) {
+          assert.ok(await cover.getByRole('heading', { name: title, exact: true }).isVisible(),
+            `${title} has a visible heading`);
+        }
+        const waiting = cover.getByRole('list', { name: 'Waiting now' });
+        assert.equal(await waiting.locator('.release-day-number').textContent(), '#1');
+        assert.match(await waiting.locator('.release-day-overdue').textContent(), /^7 min past its .* time$/);
+        assert.deepEqual(await cover.getByRole('list', { name: 'Up next' }).locator('.release-day-number').allTextContents(), ['#2', '#3']);
+        assert.equal(await cover.locator('.release-day-heading').textContent(), 'Next · 2 items');
+        const rows = cover.locator('.release-day-next .release-day-row');
+        const labels = rows.locator('.release-day-wait');
+        assert.deepEqual(await labels.allTextContents(), ['on reader', 'on worker', 'on 2']);
+        assert.equal(await labels.nth(1).getAttribute('href'), null);
+        const [first, , shared] = facts.waiting_asks;
+        const target = ask => '?' + new URLSearchParams({ topic: ask.topic, message: ask.message });
+        assert.equal(await labels.first().getAttribute('href'), target(first));
+        assert.equal(await labels.first().evaluate(chip => chip.getClientRects().length), 1,
+          'the overdue row keeps the recipient link in one box');
+        assert.equal(await labels.last().getAttribute('href'), target(shared));
+        assert.ok(!requests.includes('releases') && requests.filter(name => name === 'pipeline').length <= 1,
+          JSON.stringify(requests));
+        await cover.screenshot({ path: join(output, `${width}-${colorScheme}-day-waiting.png`) });
+        if (phone) await labels.last().tap();
+        else await labels.first().press('Enter');
+        const selected = phone ? shared : first;
+        await page.locator('#source-body').filter({ hasText: selected.question }).waitFor();
+        assert.deepEqual(pageErrors, []);
+        report.cases.push({ width, colorScheme, firstCardMs, requests, opened: selected });
+        continue;
+      }
+      if (chartMode === 'calendar-day') {
+        const date = await cover.locator('.release-chart-range').textContent();
+        assert.equal(date, 'Saturday, December 5 · 5 releases');
+        const audit = await lead.locator('.release-chart-audit-caption').textContent();
+        assert.equal(audit, 'First pass: 4 of 5 releases that day');
+        for (const card of [gap, lead]) {
+          assert.deepEqual(await card.locator('[data-release]').evaluateAll(points =>
+            points.map(point => Number(point.dataset.release))), [11, 12, 13, 14, 15]);
+          const columns = await card.locator('.release-chart-scroll').evaluate(scroll => {
+            const left = scroll.getBoundingClientRect().left;
+            const releases = Array.from(scroll.querySelectorAll('[data-release]'));
+            return {
+              first: releases[0].getBoundingClientRect().left - left,
+              last: releases.at(-1).getBoundingClientRect().right - left,
+              scaleGap: scroll.nextElementSibling.getBoundingClientRect().left -
+                scroll.querySelector('.chart').getBoundingClientRect().right,
+              width: scroll.clientWidth,
+            };
+          });
+          assert.ok(Math.abs(columns.first) < 1, `First release starts at ${columns.first}px`);
+          assert.ok(columns.last <= columns.width + 1, 'All five releases fit');
+          assert.ok(Math.abs(columns.scaleGap) < 1, `Right scale is ${columns.scaleGap}px from the plot`);
+        }
+        assert.equal(await cover.locator('.release-day-card').count(), 0);
+        const first = gap.locator('[data-release="11"]');
+        if (phone) await first.tap();
+        else await first.hover();
+        await gap.locator('.chart-readout').filter({ hasText: 'Release 11' }).waitFor();
+        const passage = await gap.locator('.chart-readout').textContent();
+        assert.match(passage, /Since previous release 5 min/);
+        assert.doesNotMatch(passage, /forecast|\bmin late\b/i);
+        assert.equal(await cover.locator('.release-chart-prediction-tick, .release-chart-prediction-key').count(), 0);
+        const median = gap.locator('.release-chart-median');
+        assert.match(await median.getAttribute('d'), /^M22 111\.33/);
+        await cover.screenshot({ path: join(output, `${width}-${colorScheme}-calendar-day.png`) });
+        const narrow = await cards.evaluateAll(cards => cards.map(card => {
+          card.style.maxWidth = '230px';
+          const scroll = card.querySelector('.release-chart-scroll');
+          const newest = scroll.querySelector('[data-release="15"]').getBoundingClientRect();
+          const edge = scroll.nextElementSibling.getBoundingClientRect().left;
+          return { scrolls: scroll.scrollWidth > scroll.clientWidth, newestAtScale: Math.abs(newest.right - edge) < 1 };
+        }));
+        assert.deepEqual(narrow, Array(2).fill({ scrolls: true, newestAtScale: true }));
+        assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
+        assert.deepEqual(pageErrors, []);
+        report.cases.push({ width, colorScheme, date, audit, passage, firstCardMs, requests });
+        continue;
+      }
       const releaseCount = chartMode.startsWith('forecast-sparse') ? 1 : 40;
       for (const card of [gap, lead]) assert.equal(await card.locator('[data-release]').count(), releaseCount);
+      if (chartMode === 'schema') {
+        const paints = await checkSchema(page, gap, lead, { width, colorScheme, forcedColors });
+        assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
+        assert.deepEqual(pageErrors, []);
+        report.cases.push({ width, colorScheme, forcedColors, paints, firstCardMs, requests });
+        continue;
+      }
+      if (chartMode === 'legacy') assert.equal(await gap.locator('.release-chart-schema-legend').count(), 0);
       const scales = () => cover.locator('.release-chart-frame').evaluateAll(frames => frames.map(frame => {
         const boxes = [...frame.querySelectorAll('.release-chart-scale')];
         const scroll = frame.querySelector('.release-chart-scroll').getBoundingClientRect();
@@ -107,12 +280,18 @@ try {
             return { value: label.textContent, fits: text.x >= hit.x && text.x + text.width <= hit.x + hit.width };
           }));
           for (const { value, fits } of times) {
-            if (person && value === 'Waiting') {
-              assert.ok(fits, 'Waiting fits in its column');
+            if (person && value === 'on Tony') {
+              assert.ok(fits, 'The wait label fits in its column');
               continue;
             }
             assert.match(value, /^~?(?:[1-9]|1[0-2]):[0-5][0-9]$/, 'en-US axis uses the local hour without a day period');
             assert.ok(fits, value + ' fits in its column');
+          }
+          if (chartMode === 'forecast-terminal') {
+            assert.deepEqual(times.slice(-count).slice(0, 2).map(time => time.value), ['~11:12', '~11:24']);
+            const size = element => getComputedStyle(element).fontSize;
+            assert.equal(await card.locator('.release-chart-forecast-label').first().evaluate(size), '9px');
+            assert.equal(await card.locator('.chart-readout').evaluate(size), '13px');
           }
         }
         const first = gap.locator('[data-projected="0"]');
@@ -120,7 +299,8 @@ try {
         if (waits) {
           assert.match(await first.getAttribute('aria-label'), /about .* · waiting for the auditor's approval · projected gap 12 min/);
         } else {
-          assert.deepEqual(await first.locator('text').allTextContents(), ['#192', '~' + stamp.replace(/\s[AP]M$/, '')]);
+          const time = chartMode === 'forecast-terminal' ? '~11:12' : '~' + stamp.replace(/\s[AP]M$/, '');
+          assert.deepEqual(await first.locator('text').allTextContents(), ['#192', time]);
           assert.match(await first.getAttribute('aria-label'), /Projected · #192 Review the field notes · medium · #203 File the summary · unsized · about .* · projected gap 12 min/);
         }
         if (person) {
@@ -172,7 +352,8 @@ try {
           assert.match(await composer.inputValue(),
             /^> Projected · #192 Review the field notes · #203 File the summary · waiting for the auditor's approval · projected gap 12 min\s*$/);
         } else {
-          assert.ok(readout.includes('about ' + stamp), 'the readout shows the full local clock');
+          const time = chartMode === 'forecast-terminal' ? '11:12 AM' : stamp;
+          assert.ok(readout.includes('about ' + time), 'the readout shows the full local clock');
         }
         assert.ok(await gapReadout.evaluate(node => node.getBoundingClientRect().height) === initialHeight);
         const leadFirst = lead.locator('[data-projected="0"]');
@@ -197,7 +378,7 @@ try {
       } else if (chartMode === 'audit-partial') {
         const unknown = lead.locator('[data-release="154"]'), first = lead.locator('[data-release="155"]');
         assert.equal(await lead.locator('.release-chart-audit-caption').textContent(),
-          'First pass: 1 of 2 recent releases · 1 of 2 shown');
+          'First pass: 1 of 2 recent releases');
         assert.equal(await lead.locator('[data-release="152"] .release-chart-round-count').textContent(), '4');
         assert.equal(await unknown.locator('.chart-mark.hollow').count(), 1);
         assert.equal(await unknown.locator('.release-chart-round-count').count(), 0);

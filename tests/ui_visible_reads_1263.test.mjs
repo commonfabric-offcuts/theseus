@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { seenRanges } from '../web/card-reading.mjs';
-import { ReadThrough } from '../web/read-through.mjs';
+import { ReadThrough, sightingArgs } from '../web/read-through.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
+import { revisionOf } from '../web/message-edit-writing.mjs';
+import { SheetDossier, conversationReadThrough } from '../web/sheet-dossier.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const cut = (start, end) => { const a = app.indexOf(start), b = app.indexOf(end, a); assert.ok(a >= 0 && b > a); return app.slice(a, b); };
 const reading = cut('function readingAllowed()', 'function revokeMedia()');
+const refreshOpeningUnread = cut('  const refreshOpeningUnread = receipt => {', '  // After any recorded answer to a mark');
 const setup = cut('  readThrough = new ReadThrough(', "  document.addEventListener('visibilitychange', noteRead);");
 const release = cut('function releaseWindowReferences()', 'async function readWindowGap(');
 const registration = app.split('\n').findIndex(line => line.trim() === 'messageEntries.set(item.id, entry);');
@@ -23,29 +26,35 @@ function fixture(count = 3) {
   const list = { hidden: false }, main = { inert: false };
   const document = { visibilityState: 'visible', focused: true, hasFocus() { return this.focused; } };
   let receipt = { recorded: true, status: 'committed', result: { acknowledged: 1 } };
-  const context = { retired: false, readingStopped: false, unreadLandingBusy: false, topicUnavailable: false, denied: false,
-    laidOut: true, innerHeight: 800, halfShown: new Set(), atMiddle: new Set(), seenEntries: new Map(),
+  const context = { retired: false, readingStopped: false, unreadLandingBusy: false, topicUnavailable: false, denied: false, atUnread: false,
+    laidOut: true, innerHeight: 800, listAccessEpoch: 0, halfShown: new Set(), atMiddle: new Set(), seenEntries: new Map(),
+    coverReadEntries: new Map(),
     bootstrap: { instance_id: 'fixture1263', actor: 'viewer', authority: { authority_id: 'a', authority_epoch: 'e' } },
     topic: { id: 't' }, registry: { disposed: false, cards: new Map(), current: null }, review: { open: false },
     authorityReviewPending: () => context.denied, document,
     $: () => list, entries: () => { walks++; return { *[Symbol.iterator]() { for (const entry of nodes) { visits++; yield entry; } } }; },
     messageEntries: entries, views: { messages: records, runOf: id => records.get(id)?.run ?? 'run',
       opened: seq => opened.push(seq), sighted: (...args) => sighted.push(args), windowRoots: new Set(), windowHints: new Map() },
-    newAbove: new Set(), paintNewAbove() {}, openedHere: id => opened.push(id), seenRanges, ReadThrough,
-    crypto: { randomUUID: () => 'operation-' + ++operations }, api: { command: async envelope => { envelopes.push(envelope); return receipt; } },
+    newAbove: new Set(), paintNewAbove() {}, openedHere: id => opened.push(id), seenRanges, ReadThrough, sightingArgs, revisionOf,
+    crypto: { randomUUID: () => 'operation-' + ++operations }, api: { command: async envelope => {
+      envelopes.push(envelope);
+      const answer = await receipt;
+      return !answer?.result ? answer : { ...answer, result: { seen_revisions: envelope.args.seen_revisions, ...answer.result } };
+    } },
     IntersectionObserver: class { constructor(callback, options) { this.callback = callback; this.options = options; this.targets = new Set(); observers.push(this); }
       observe(entry) { this.targets.add(entry); } unobserve(entry) { this.targets.delete(entry); } disconnect() { this.targets.clear(); } },
     window: { addEventListener: (name, fn) => { events[name] = fn; } }, anchorWatch: null, live: null, unheard() {}, stackFeed: null, stopDays() {},
     windowEvictions: new Set(), coldArrivals: null, openedIds: new Set(), dropCardDocuments() {}, dropCardImages() {}, cardScroll: null,
-    cardIn: x => x, cardReplies: null, messageChanges: null, questionStates: null, visitNew: null,
+    cardIn: x => x, drawnRevision: face => face.revision, cardReplies: null, messageChanges: null, questionStates: null, visitNew: null,
     reader: null, messageEdit: null, forgetStackMessages() {}, anchorHold: null,
   };
   context.$ = id => id === 'main' ? main : list;
-  const actions = vm.runInNewContext(reading + setup + release + '\n' + dispose + '\n' +
+  const actions = vm.runInNewContext(reading + refreshOpeningUnread + setup + release + '\n' + dispose + '\n' +
     '({ noteRead, register: (item, entry) => {' + register + '}, releaseWindowReferences });', context);
   function add(id, seq, extra = {}) {
     const item = { id, seq, topic_id: 't', author_id: 'outside', ...extra }; records.set(id, item);
     const entry = { dataset: { id, seq: String(seq) }, isConnected: true, top: 20, height: 100, hidden: false,
+      face: { revision: revisionOf(item) }, querySelector() { return this.face; },
       getBoundingClientRect() { geometry++; return this.hidden ? { top: 0, bottom: 0, height: 0 } : { top: this.top, bottom: this.top + this.height, height: this.height }; },
       remove() { this.isConnected = false; const index = nodes.indexOf(this); if (index >= 0) nodes.splice(index, 1); } };
     nodes.push(entry); actions.register(item, entry); return entry;
@@ -60,6 +69,87 @@ function fixture(count = 3) {
     counts: () => ({ walks, visits, geometry }), async flush() { await new Promise(setImmediate); await new Promise(setImmediate); },
   };
 }
+
+test('526 a Reader still showing earlier words does not report the newer loaded revision', async () => {
+  const f = fixture(1), item = f.records.get('m1');
+  item.revision = 2;
+  f.context.topic.kind = 'topic';
+  f.context.revisionOf = revisionOf;
+  f.context.views.dossierReading = () => ({ reopened: [], revisions: new Map() });
+  f.context.registry.current = { source: { source_ref: { kind: 'message', id: item.id },
+    author: item.author_id, topic_id: item.topic_id, seq: item.seq, revision: 1 } };
+  f.actions.noteRead();
+  await f.flush();
+  assert.equal(f.envelopes.length, 0);
+  f.context.registry.current.source.revision = 2;
+  f.actions.noteRead();
+  await f.flush();
+  assert.equal(f.envelopes.length, 1);
+  assert.equal(f.envelopes[0].args.seen_revisions.m1, 2);
+});
+
+test('526 a standalone Reader receipt also settles the count when the Record later admits its source', async () => {
+  const f = fixture(0);
+  f.context.topic.kind = 'topic';
+  const views = new TopicViews({ instanceId: 'fixture1263', topicId: 't', reader: 'viewer', paint() {}, invalidate() {} });
+  f.context.views = views;
+  const source = { source_ref: { kind: 'message', id: 'outside' }, author: 'agent', topic_id: 't', seq: 8, revision: 2 };
+  f.context.registry.current = { source };
+  f.receipt({ recorded: true, status: 'committed', result: { topic_id: 't', from_seq: source.seq, seq: source.seq, acknowledged: 1 } });
+  f.actions.noteRead();
+  await f.flush();
+  assert.deepEqual(f.envelopes[0].args.seen_revisions, { outside: 2 });
+  const admitted = { id: 'outside', seq: source.seq, author_id: 'agent', topic_id: 't', revision: 2, unread: true };
+  views.messages.set(admitted.id, admitted);
+  assert.equal(views.unreadForDossier(admitted, false), false);
+});
+
+test('526 a card awaiting repaint cannot report the newer revision', async () => {
+  const f = fixture(1), item = f.records.get('m1');
+  item.revision = 2;
+  f.half([f.nodes[0]]);
+  await f.flush();
+  assert.equal(f.envelopes.length, 0);
+  f.nodes[0].face.revision = 2;
+  f.actions.noteRead();
+  await f.flush();
+  assert.equal(f.envelopes.length, 1);
+  assert.equal(f.envelopes[0].args.seen_revisions.m1, 2);
+});
+
+test('526 cover sightings report only the visible revision of the linked decision', async () => {
+  const f = fixture(3), item = f.records.get('m2');
+  item.unread = true;
+  item.revision = 2;
+  const cover = {
+    dataset: { dossierAsk: item.id, askSeq: String(item.seq), askRevision: '1', waitMet: 'false' },
+    isConnected: true,
+    getBoundingClientRect: () => ({ top: 20, bottom: 120, height: 100 }),
+  };
+  f.context.topic.kind = 'topic';
+  f.context.revisionOf = revisionOf;
+  f.context.views.dossierReading = () => ({ reopened: [], revisions: new Map() });
+  f.context.coverReadEntries.set(cover, new Set());
+  f.half([cover]);
+  await f.flush();
+  assert.equal(f.envelopes.length, 0);
+  cover.dataset.askRevision = '2';
+  f.actions.noteRead();
+  await f.flush();
+  assert.deepEqual(f.envelopes.map(e => [e.args.from_seq, e.args.seq]), [[2, 2]]);
+  cover.dataset.dossierAsk = 'older-decision';
+  cover.dataset.askSeq = '4';
+  cover.dataset.waitMet = 'true';
+  f.actions.noteRead();
+  await f.flush();
+  assert.equal(f.envelopes.length, 1, 'a met cover wait cannot read a delivery');
+  cover.dataset.waitMet = 'false';
+  f.actions.noteRead();
+  await f.flush();
+  assert.deepEqual(f.envelopes.map(e => [e.args.from_seq, e.args.seq]), [[2, 2], [4, 4]]);
+  assert.equal(f.envelopes[0].args.seen_revisions.m2, 2);
+  assert.equal(f.envelopes[1].args.seen_revisions['older-decision'], 2);
+});
 
 for (const count of [1, 40, 300]) test(`1263 ${count} retained cards: observer/read processing visits only its current candidates`, async () => {
   const f = fixture(count); f.half([f.nodes[0]]); await f.flush();
@@ -183,4 +273,23 @@ test('1263 refused unrecorded report and an in-flight report preserve original o
   gate.resolve({ recorded: false, status: 'refused' }); await f.flush();
   f.receipt({ recorded: true, status: 'committed', result: { acknowledged: 0 } }); f.actions.noteRead(); await f.flush();
   assert.equal(f.envelopes.length, 2); assert.equal(f.context.readThrough.topics.get('t').confirmed.length, 1);
+});
+
+test('526 a visible Conversation sheet reply sends its displayed revision', async () => {
+  const commands = [];
+  const reading = conversationReadThrough({ command: async envelope => {
+    commands.push(envelope);
+    return { recorded: true, status: 'committed', result: { seen_revisions: envelope.args.seen_revisions } };
+  } }, { instance_id: 'fixture', authority: { authority_id: 'a', authority_epoch: 'e' } });
+  const box = (top, bottom) => ({ getBoundingClientRect: () => ({ top, bottom, height: bottom - top }) });
+  const sheet = { host: { hidden: false }, current: () => true, posted: { topicId: 'sheet-topic' },
+    window: { innerHeight: 800 }, document: { visibilityState: 'visible', hasFocus: () => true }, scroll: box(0, 250),
+    entries: new Map([
+      ['visible', { item: { id: 'visible', seq: 2, revision: 3 }, card: box(80, 180), mayRead: true }],
+      ['below', { item: { id: 'below', seq: 3, revision: 5 }, card: box(260, 360), mayRead: true }],
+    ]), seen: (topicId, item) => reading.seenMessage(topicId, item) };
+  SheetDossier.prototype.noteRead.call(sheet);
+  await new Promise(setImmediate);
+  assert.equal(commands.length, 1);
+  assert.deepEqual(commands[0].args, { from_seq: 2, seq: 2, seen_revisions: { visible: 3 } });
 });

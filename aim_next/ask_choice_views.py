@@ -5,14 +5,18 @@ from __future__ import annotations
 import json
 
 from .contract import READABLE
-from .message_edit import mark, revision, withheld
+from .message_edit import held_refusal, is_held, mark, revision, withheld
 from .outcome_asks import record_ask
 
 
 ANSWERED = "active=0 AND json_type(value,'$.choice')='object'"
 MAX_COVER_ANSWERS = 8
-COVER_ANSWERS = ("SELECT ask_id,actor_id,value,active FROM ask_cover_links WHERE root_id=? AND " + ANSWERED +
-                 " ORDER BY ask_seq DESC,actor_id LIMIT %d" % MAX_COVER_ANSWERS)
+DECISION_RECENCY_MS = 10 * 60 * 1000
+COVER_ANSWERS = ("SELECT l.ask_id,l.actor_id,l.value,l.active FROM messages root "
+                 "CROSS JOIN ask_cover_links l ON l.topic_id=root.topic_id AND l.root_id=root.id "
+                 "CROSS JOIN messages m ON m.id=json_extract(l.value,'$.choice.reply_id') "
+                 "WHERE root.id=? AND " + ANSWERED +
+                 " ORDER BY m.sent_ms DESC,m.seq DESC LIMIT %d" % MAX_COVER_ANSWERS)
 
 
 def _public_message(db, reader, message_id):
@@ -115,3 +119,26 @@ def cover_answers(db, reader, root_id):
             if answer is not None:
                 rows.append(_row(question, answer, {"can_choose": False}))
     return rows
+
+
+def cover_decision_words(db, reader, root_id, reply_id, cover_ms, *, agent_now=None):
+    """Validate the one recorded choice named by a cover quotation."""
+    link = db.execute(
+        "SELECT l.ask_id,l.actor_id,l.value,l.active FROM messages m "
+        "JOIN ask_cover_links l ON l.ask_id=m.reply_to AND l.actor_id=m.author_id "
+        "WHERE m.id=? AND l.root_id=? AND l.active=0", (reply_id, root_id),
+    ).fetchone()
+    if link is None:
+        return None
+    ask = _public_message(db, reader, link["ask_id"])
+    if ask is None or ask["intent"] != "ask":
+        return None
+    question = json.loads(link["value"])
+    answer = _answer(db, reader, ask, link, question)
+    if answer is None or answer["reply_id"] != reply_id or cover_ms - answer["at_ms"] < DECISION_RECENCY_MS:
+        return None
+    if agent_now is not None:
+        for message_id in (ask["id"], reply_id):
+            if is_held(db, message_id, agent_now):
+                raise held_refusal(message_id)
+    return f"{question['text']} → {answer['option']}"

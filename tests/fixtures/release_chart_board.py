@@ -7,17 +7,87 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 
-from aim_next.release_chart import update_stands
+from aim_next.release_chart import snapshot, update_stands
 from fixtures.scale_1250 import Seed
 from tools.scale_1250 import served
 
 
+def calendar_day_snapshot():
+    from datetime import datetime, timezone
+    from unittest.mock import patch
+
+    start = int(datetime(2026, 12, 5, 8, tzinfo=timezone.utc).timestamp() * 1000)
+    end = start + 86_400_000
+    minutes = (-90, -80, -70, -60, -50, -40, -30, -20, -10, -5, 0, 30, 75, 180, 540)
+    stamps = [start + minute * 60_000 for minute in minutes]
+    records = [{'release': number, 'deployed_ms': stamp, 'items': [number]}
+               for number, stamp in enumerate(stamps + [end], 1)]
+
+    def view(name, args):
+        if name == 'releases':
+            rows = [row for row in reversed(records) if row['deployed_ms'] < args['before_deployed_ms']]
+            return {'items': rows, 'next_cursor': None}
+        if name == 'pipeline_item':
+            number = args['number']
+            build = stamps[number - 1] - (number - 7) * 10 * 60_000
+            return {'item': {'title': f"Verified change {number}", 'pieces': [
+                {'kind': 'piece', 'started': {'ms': build}, 'stages_so_far': [
+                    {'stage_id': 'build', 'entered_ms': build},
+                    {'stage_id': 'review', 'round': 2 if number == 14 else 1},
+                ]},
+            ]}}
+        assert name == 'pipeline'
+        return {'items': [], 'next_cursor': None}
+
+    with patch.dict('os.environ', {'TZ': 'America/Los_Angeles'}), patch('aim_next.release_chart._now_ms', return_value=end):
+        return snapshot(view, 'w', version=6, release_day='2026-12-05')
+
+
 class ChartBoard(Seed):
+    def day_waits(self):
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+
+        pipeline = self.command('pipeline.configure', {'enabled': True, 'ships_in_releases': True},
+                                {'workspace_id': 'w'}, {'pipeline_revision': 0})
+        self.command('pipeline.stages_set', {'stages': [{'stage_id': 'build', 'name': 'Build'}]},
+                     {'workspace_id': 'w'}, {'pipeline_revision': pipeline['pipeline_revision']})
+        now = int(datetime(2026, 12, 5, 9, tzinfo=timezone.utc).timestamp() * 1000)
+        self.waiting_asks = []
+        for index, (title, recipients) in enumerate((
+                ('Check the phone', ['reader']), ('Confirm the draft', ['worker']),
+                ('Choose the landing window', ['reader', 'worker'])), 1):
+            topic = f'waiting-{index}'
+            section = 'now' if index == 1 else 'next'
+            self.topic(topic, actor='worker' if section == 'now' else 'owner')
+            item = self.command('pipeline.item_add', {'title': title, 'section': section, 'size': 'small',
+                                'sources': [{'note': 'Fixture waiting item'}]}, {'workspace_id': 'w'})
+            question = f'Is it time to {title.lower()}?'
+            args = {'body': question, 'intent': 'ask', 'addressees': recipients}
+            if section == 'now':
+                with patch('aim_next.pipeline._now_ms', return_value=now - 52 * 60_000):
+                    piece = self.command('pipeline.piece_start', {'numbers': [item['number']], 'topic_id': topic,
+                                         'stage_id': 'build'}, {'workspace_id': 'w'})
+                args['blocks'] = {'kind': 'piece', 'ref': piece['piece_id']}
+            else:
+                args['subjects'] = [{'kind': 'item', 'ref': item['number']}]
+            result = self.command('message.post', args, {'topic_id': topic})
+            self.waiting_asks.append({'topic': topic, 'message': result['message_id'], 'question': question})
+        for number in (1, 2):
+            self.store.record_release({'release': number, 'commit': f'{number:040x}', 'items': [],
+                                       'source': 'backfill', 'deployed_at': f'2026-12-05T08:{15 * number}:00+00:00'})
+        with patch.dict('os.environ', {'TZ': 'UTC'}), patch('aim_next.release_chart._now_ms', return_value=now):
+            data = snapshot(self.view, 'w', version=6, release_day='2026-12-05')
+        return {'nature': 'Tracking', 'stands': update_stands('', data), 'chart_asks': data['chart_asks']}, data
+
     def populate(self):
         self.command('workspace.create', {'id': 'w', 'title': 'Release charts', 'team': ['reader', 'worker']})
         self.first = self.topic('target')
-        intro = '' if DATA['version'] == 3 else 'Dev delivery across the last 40 releases.'
-        self.command('stack.cover', {'stands': update_stands(intro, DATA)},
+        intro = '' if DATA['version'] == 3 or mode == 'calendar-day' else 'Dev delivery across the last 40 releases.'
+        cover, data = self.day_waits() if mode == 'day-waiting' else (
+            {'nature': 'Tracking', 'stands': update_stands(intro, DATA)}, DATA)
+        self.release_count = len(data['releases'])
+        self.command('stack.cover', cover,
                      {'message_id': self.first}, {'cover_revision': 0})
         self.topic('surrounding')
         for index in range(self.dossiers):
@@ -49,6 +119,13 @@ for release in range(116, 156):
 output, scale, *chart_modes = sys.argv[1:]
 mode = chart_modes[0] if chart_modes else 'legacy'
 forecast = mode.startswith('forecast')
+if mode == 'schema':
+    DATA.update(version=5, projected_at_ms=live, projected=[])
+    for row in DATA['releases']:
+        if row['release'] != 155:
+            row['schema_step'] = row['release'] % 4 == 1
+        for item in row['items']:
+            item['review_rounds'] = 3 if row['release'] == 153 else None
 if mode in ('audit', 'audit-partial') or forecast:
     DATA['version'] = 2
     first_pass = set(range(116, 124)) | {146, 148, 150, 151, 153, 155}
@@ -71,6 +148,12 @@ if mode in ('forecast-waits', 'forecast-person'):
              'build', 'holding_ask', 'landing_offer', None, 'auditor')
     for row, waiting_on in zip(DATA['projected'], waits):
         row['waiting_on'] = waiting_on
+if mode == 'forecast-terminal':
+    next_day = (live // 86_400_000 + 1) * 86_400_000
+    DATA.update(version=5, projected_at_ms=next_day + 11 * 3_600_000)
+    for row in DATA['projected']:
+        row['waiting_on'] = None
+    DATA['projected'][1]['gap_minutes'] = 12
 if mode == 'forecast-person':
     DATA['projected'][1].update(gap_minutes=0, waiting_on='holding_ask', waiting_for=['Tony'])
     DATA['projected'][1]['items'][0]['title'] = 'Check on the phone'
@@ -83,10 +166,12 @@ if mode == 'forecast-person-overflow':
                                  items=[{'number': 211, 'title': 'Build the next change', 'size': 'small'}])
 if mode in ('forecast-sparse', 'forecast-sparse-short'):
     DATA['releases'] = DATA['releases'][-1:]
+if mode == 'calendar-day':
+    DATA = calendar_day_snapshot()
 count = 3000 if scale == 'large' else 2
 fixture = ChartBoard(output, dossiers=count)
 with served(fixture.root) as facts:
     print(json.dumps({'origin': facts['origin'], 'root': fixture.first,
                       'unrelated_dossiers': count, 'unrelated_pages': count,
-                      'release_count': len(DATA['releases'])}), flush=True)
+                      'release_count': fixture.release_count, 'waiting_asks': getattr(fixture, 'waiting_asks', None)}), flush=True)
     sys.stdin.read()

@@ -504,7 +504,7 @@ tools/deploy.py --config INSTANCE/deploy.json --train TRAIN.json MERGE_COMMIT EV
 
 The deploy ships only a commit that was checked: one the release check passed, or the merge commit of a train merged into the release branch, which GitHub judges (below, "A merged train"). `SHA` must be the full 40-character commit, and the summary must name that commit, or another full commit whose tree, read from the live checkout's git, is `SHA`'s (below, "A merged head its pull request's run judged"), show every required step passed and the checkout unchanged during the run. A summary that skipped the browser modes and the wake replay (`--live`, above) is taken only for a change whose paths since the live HEAD, read by the deploy itself, none of them could see, and never with an `outcome`; `00-release-check.json` keeps its `skipped` words. A small fix's scoped summary (`--scoped`, above) is taken only when the deploy, choosing the steps the change touches again from its live checkout, finds each of them run whole and passed and the change inside the small-fix bound, and never with an `outcome`; `00-release-check.json` keeps its `scoped` words. A summary that is unreadable, of a commit with another tree or one git cannot read, or of a checkout that changed is recorded in `00-release-check.json` and refused before anything else is read. One of this commit whose steps failed is measured first (below) and refused after the checks, before anything stops, unless every failure in it is a known red (below). Run it from the release-check worktree at `SHA`, so the deploy's list of required steps is that commit's own.
 
-With `outcome` in the config, the deploy measures the summary as a run of that outcome's checks before anything stops ([targets.md](targets.md#what-got-worse)), as `reporter_profile`'s actor through the live CLI: `02-checks` reads the checks, live baseline, allowances, fix topics and release piece (`checks OUTCOME --live SHA`) and refuses a reporter who is the coordinator or not a member, and, when a check reads a replayed measure, a summary whose `base.commit` is not the live head ("the replay was measured beside …, but release N is live; run the release check again"); `02-worse` posts each worse check into its open fix topic or starts one (`post … --operation fix-post-CHECK-SHA12`, `start … --operation fix-CHECK-SHA12`); `02-run` writes the run with `bin/aim-next-admin record-checks --as REPORTER` and notes "Held: … got worse." on the release piece. The verdict follows: anything worse refuses first, then a summary that did not pass. After `02-release`, `03-stage` moves the outcome's release, the one `02-checks` read ([pipeline.md](pipeline.md#the-release)), from `checks` into `deploy`; its gate reads the readings `02-run` linked to that piece, whatever commit the piece was combined with (or none). When the live code keeps no outcome checks, `02-checks.json` says so and keeps the run, which the checks import writes from the release record.
+With `outcome` in the config, the deploy measures that outcome's checks before anything stops. It reads the local summary when supplied and runs the paired release speed checks when configured ([targets.md](targets.md#what-got-worse)), as `reporter_profile`'s actor through the live CLI: `02-checks` reads the checks, live baseline, allowances, fix topics and release piece (`checks OUTCOME --live SHA`) and refuses a reporter who is the coordinator or not a member, and, when a check reads a replayed measure, a summary whose `base.commit` is not the live head ("the replay was measured beside …, but release N is live; run the release check again"); `02-worse` posts each worse check into its open fix topic or starts one (`post … --operation fix-post-CHECK-SHA12`, `start … --operation fix-CHECK-SHA12`); `02-run` writes the run with `bin/aim-next-admin record-checks --as REPORTER` and notes "Held: … got worse." on the release piece. The verdict follows: anything worse refuses first, then a summary that did not pass. When the pipeline has a separate Deploy stage, after `02-release` the `03-stage` step moves the outcome's release, the one `02-checks` read ([pipeline.md](pipeline.md#the-release)), from `checks` into `deploy`; its gate reads the readings `02-run` linked to that piece, whatever commit the piece was combined with (or none). When the live code keeps no outcome checks, `02-checks.json` says so and keeps the run, which the checks import writes from the release record.
 
 Before stopping anything it also works out the release records it will write (docs/releases.md) and writes them to `02-release.json`. This release's record holds the pipeline items named by `Pipeline:` trailers (the last paragraph, as git reads trailers) in every commit from the live HEAD to `SHA`, merges included and oldest first; each commit and the items it named; the release check's counts; and the release number, one past the latest release. The latest release is found from what the system keeps, so the number is never typed:
 
@@ -568,6 +568,16 @@ Before it lists a process, the deploy reads each fact again, from the live check
 8. An `ordinary` train changes none of the deploy tool (`tools/deploy.py` and every `tools/` module it loads: `tools/release_check.py`, `tools/known_reds.py`, `tools/releases.py`, `tools/train.py`, `tools/checks.py`, the host-source policy `tools/runner_runtime.py`, GitHub's classifier `tools/ci_known_reds.py` with its input-read audit `tools/ci_input_reads.py`, which the known reds reuse, the release check's quarantine `tools/quarantine.py`, and the selection of the steps a small fix touches, `tools/steps_for.py`), the files that classifier requires to equal the event base (those modules and `tools/ci-input-reads.json`), the controller (`.github/`) or the service's data migrations (`aim_next/migrations.py`, where every schema step is a row of `STEPS`), read as the paths that differ between the live HEAD and the merge commit, so an earlier train merged but not deployed counts too. `tests/test_tools_train.py` reads the modules the deploy loads and the classifier's pinned files from the code itself, so one that starts being loaded is guarded or that test fails. The service's own modules (`aim_next/`, apart from its migrations) are what trains ship, and are not guarded. Such a train is `judged-first`. An ordinary train's `judgment` may be `null`; when it is given, each run and check must be completed and name the merge commit as its head.
 9. A `judged-first` train comes with its judgment: every listed run and check is completed and names one head, a parent of the merge commit whose tree is the merge commit's. Each conclusion is recorded as GitHub gives it, beside the audit that read it, whatever it is (train 1 merged with the App check red, on its audit).
 
+Set `"ordinary_group": true` when the ordinary train combines two independently
+approved pieces. List those items once each and in approval order. Before a
+new release, the first merge parent must be the Live predecessor and the
+merge must preserve the pull request head's tree. The pull request head must
+join the two approved sources in order. Release planning checks each source
+history for its own approved item and refuses a source that claims or
+reverts the other group's item. It verifies the final merge's Pipeline
+trailer and keeps approval order even when Git lists the source claims in
+a different order.
+
 `tools/base_move.py` validates an explicit version 4 `base_move` record when the live base has moved.
 It binds the PR head, tested merge, controller-produced App Verdict and audit records for every original red.
 It requires a passing own-case run per engine at the assembly before reusing judgment for its different tree.
@@ -578,7 +588,7 @@ Missing or mismatched evidence refuses; a merged train passes its validated merg
 
 `tools/ci_known_reds.py` matches failure identities and fingerprints against the policy at the event base.
 
-The deploy prints one line for the train and writes what it read to `00-train.json`. The live HEAD the paths were read from must still be the live HEAD when the deploy reads the checkout again before stopping anything. Everything after that is unchanged: the processes, the checkout, the release plan, stop, backup, fast-forward to the merge commit, migrate, restart and verify, then the record. A deploy that measures an `outcome`, and `--known-reds`, are refused with a train: both stand for a local release check's summary.
+The deploy prints one line for the train and writes what it read to `00-train.json`. The live HEAD the paths were read from must still be the live HEAD when the deploy reads the checkout again before stopping anything. Everything after that is unchanged: the processes, the checkout, the release plan, stop, backup, fast-forward to the merge commit, migrate, restart and verify, then the record. The train can run [release speed checks](#release-speed-checks) before stopping. Checks that require a local summary and `--known-reds` still require `--release-check`.
 
 The release record keeps the train in `measurements.train` ([releases.md](releases.md#the-record)), the steps beyond the live policy as any deploy does, and none of a release check's counts, so it never claims a local check passed when none ran. An ordinary train's `judgment` there is `"pending"` beside its `pr`. When the hosted judgment lands, attach it:
 
@@ -676,7 +686,113 @@ The config is a JSON object. Paths for profiles and routes are relative to `inst
 
 An unknown or missing key is refused. Keep the live config beside the instance it describes, not in the repository.
 
+### Release speed checks
+
+The release speed measures in Theseus Build use the usual outcome checks and
+owner acceptance. Before stopping any process, deploy archives the live and
+candidate Git trees and runs both on the same Chrome for Testing installation.
+The installed deploy guard owns the harness and its fixture sources.
+Each receives its own disposable database with at least 30,000 messages, 7,085
+dossiers and 14,800 Notebook pages. The measured topics have 6,235 and 1,458
+messages. The fixture adds 890 dossier stars and 2,752 Notebook stars through
+Core. Every view has 25 ms of added delay. A second Reader open adds 80 ms to its
+editor-state read with the ordinary open as its control.
+
+Each measure has three samples per tree. Measurements shows the median and
+keeps the first and replay samples from both sides. When the application,
+web and tools Git trees and their archived contents match Live, the deploy
+records that match and lets the speed check pass. For changed trees, a
+timing can hold a candidate only if it exceeds the timing floor in both
+pairs. Each side's replay uses the same tools and archived contents as the
+first comparison. Read counts use their initial comparison. The timing
+floor and owner acceptance are described in [What got worse](targets.md#what-got-worse).
+Targets describe what the outcome wants to keep. The Reader and
+authored-link ceilings subtract the requested improvement from the upper end
+of Triage's Release 389 readings. The existing owner acceptance applies to one
+check and candidate commit. Retrying the same commit beside the same live
+release keeps its recorded hold until the owner accepts it. A fresh pair on
+retry uses its own recording times. The duration check uses the times in the
+original local release-check summary. The browser trace and tools are in deploy evidence
+under `release-speed/`, referenced by `02-speed.json`. A refused or incomplete
+browser run stops deployment before the live processes are stopped.
+
+Land the speed rule through the installed predecessor guard. Install the
+reviewed guard after the matching Core is live so the release check and
+Measurements agree on the recorded decision.
+
+Land this deploy change through the judged train path and install and verify the
+updated deploy guard and its speed harness. After the live Core recognizes these
+sources, the outcome coordinator
+or owner defines the checks from
+`/usr/bin/python3 -I tools/release_speed.py --definitions` (each array entry goes
+in its own file for `aim-next check-define first-steps FILE`). Set the deploy
+config's `outcome` to `first-steps` and `reporter_profile` to a non-coordinator
+member of that outcome. Use the updated deploy tool for each subsequent release.
+The deploy uses the same Chrome and Playwright settings as the release check
+(`AIM_CHROME_FOR_TESTING`, `AIM_PLAYWRIGHT_CORE`), with Node on its PATH. A
+merged train supplies the two Git heads. For Theseus Build, which verifies
+deployment in its Checks stage, the deploy proceeds from that stage once the
+gate clears. If another outcome has active checks that need a local
+release-check summary, give deploy that summary instead.
+
+`aim-next checks first-steps --readings` and the outcome's Measurements page
+show the recorded readings by release. Cite the live and candidate readings in
+the Record of each speed fix. To rehearse the measurement without a deploy, run
+`tools/release_speed.py --repo REPO --base LIVE --candidate SHA --out DIR`.
+
+
+## Dev Mac login setup
+
+After [preparing the instance](first-use.md#prepare-one-instance), use its
+existing deploy configuration to install the login launchers and the owner
+Signal sender. The server and runner profiles must bind the same instance.
+Run the tool from the checkout that Dev deploys from.
+
+```sh
+/usr/bin/python3 -I /absolute/live/tools/setup_instance.py \
+  --config /absolute/instance/deploy.json install \
+  --signal-private /absolute/private/signal-settings.json \
+  --seat /absolute/instance/coder.profile.json
+```
+
+The two LaunchAgents run once per login from the user's
+`~/Library/LaunchAgents`. The installer writes the files for the next login.
+The jobs read the current deploy configuration and pin the selected instance
+and service actors. Reinstall after an authority change. The server uses the
+deploy tool's listener settings. The runner uses its recorded source when
+there is a source pin. Both services use the deploy tool's run records. The
+login jobs use the current port after the previous bound server has stopped
+and refuse startup while a conflicting bound server is running. The jobs
+share the landing lock so startup waits for a deployment already in
+progress. Launchd has no KeepAlive policy for either job, so it leaves an
+intentional stop alone. Within its own run the runner supervisor retains
+its usual recovery behavior. A saved pause still needs deliberate operator
+resume.
+
+After server readiness and runner acquisition, the runner job uses the
+configured server profile for the bound Health read. Its latest successful
+report is `INSTANCE/login/health.json`. The startup logs are
+`INSTANCE/login/server.log` and `INSTANCE/login/runner.log`. A successful
+login check does not create a release record.
+
+Omit `--seat` to install no CLI wrappers. Repeat it for each explicit seat
+profile. Wrappers are named `aim-next-ACTOR` in `~/.local/bin` unless
+`--wrappers` names another directory. They use the fixed profile selected at
+setup. An existing wrapper for a different instance stays in place.
+Use `--launch-agents` to write a set of property lists to a staging directory.
+
 ## Signal sender settings on the Mac
+
+The login installer copies its repository sender template into the private
+instance login directory and writes `owner-signal.json`. Supply a private,
+operator-owned JSON file with mode `0600` containing `signal_cli` (the
+absolute executable path), `account` and `recipient` (international phone
+numbers), and optionally `data_dir` (the absolute path of the already
+configured Signal account state). Keep the phone numbers in that file. The
+installer writes a private copy beside each version of the sender and leaves
+the source file alone. A settings change installs a new sender path so an
+invocation already authorized cannot switch recipients. The board origin comes from the deploy configuration's
+`tailnet_origin`, or from an explicit `--signal-origin`.
 
 The optional `owner-signal.json` sits beside the instance database. Keep the instance's `instance_id`,
 the board's HTTPS `origin` and the existing Tony sender in `script`. To configure another person, add
@@ -696,8 +812,8 @@ their actor ID to `recipients`.
 }
 ```
 
-Put each person's number in their own sender script on the Mac. The configuration stores the absolute
-path to that script. The runner must own the file. It must be executable and unavailable for group or
+For a separately configured recipient, the configuration stores the absolute
+path to their sender script. The runner must own the file. It must be executable and unavailable for group or
 other users to write. With `ask_text` off, the notice gives the author's name and reply link.
 An explicit `tony` entry supplies Tony's settings. Otherwise, the runner uses the top-level script
 with ask text enabled.

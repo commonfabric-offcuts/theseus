@@ -1,0 +1,568 @@
+from __future__ import annotations
+
+from contextlib import redirect_stderr
+from datetime import datetime, timezone
+import io
+import json
+from pathlib import Path
+import subprocess
+import time
+from unittest.mock import patch
+
+from aim_next import cli, machine_health
+from aim_next.day_cover import update_stands
+from aim_next.profile import write_profile
+from aim_next.cover_values import STANDS_CHARS
+from aim_next.database_contention import publish_read_refusals
+from aim_next.release_chart import _parts, _previous_chart, snapshot
+from aim_next.store import Store
+from test_pipeline_steering import PipelineCase
+from tools.landing.landing_path_reading import Recorder, Refused
+
+
+MINUTE_MS = 60_000
+DEPLOYED_MS = 1_800_000_000_000
+WORKSPACE = {"workspace_id": "w1"}
+STANDS = "Next: A forecast.\n\nKeep these notes.\n\n```theseus-chart\n{}\n```"
+HOW = "Daily notes\n\n| Slot | Work |\n| --- | --- |\n| Now | Old |\n| Next | Old |"
+
+
+class DayCoverCase(PipelineCase):
+    def setUp(self):
+        super().setUp()
+        self.committed(self.on(ships_in_releases=True, sized=False))
+        self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"})
+        self.root = self.opening["id"]
+
+    def bind(self, root, revision=0, actor="owner"):
+        return self.command("pipeline.day_cover_set", {"message_id": root}, WORKSPACE,
+                            {"day_cover_revision": revision}, actor=actor)
+
+    def deploy(self, number, minutes=0, *, items=(), epoch=DEPLOYED_MS):
+        self.store.record_release({
+            "release": number, "commit": f"{number:040x}", "items": list(items), "source": "deploy",
+            "deployed_at": datetime.fromtimestamp((epoch + minutes * MINUTE_MS) / 1000, timezone.utc).isoformat(),
+        })
+
+    def refresh(self, number, actor="agent-a", revision=1, **args):
+        return self.command("pipeline.day_cover_refresh", {"release": number, "commit": f"{number:040x}", **args},
+                            WORKSPACE, {"day_cover_revision": revision}, actor=actor)
+
+    def cover(self):
+        return self.store.view("owner", "dossier_cover", {"message_id": self.root})
+
+    def write_cover(self, **args):
+        return self.committed(self.command("stack.cover", args, {"message_id": self.root},
+                                           {"cover_revision": self.cover()["cover_revision"]}))
+
+    def restart(self):
+        self.store = Store(self.path, "test-instance", expected_binding=self.binding)
+
+    def tick(self, minutes, offset=0, *, machine=None):
+        time = DEPLOYED_MS + minutes * MINUTE_MS + offset
+        with patch("aim_next.delivery._now_ms", return_value=time), patch("aim_next.stacks._now_ms", return_value=time):
+            with self.store.runner_guard("test-runner") as guard:
+                token = self.store.acquire_runner(guard)["runner_token"]
+                if machine is not None:
+                    self.assertEqual(self.store.record_machine_health(guard, token, machine)["status"], "recorded")
+                self.assertEqual(self.store.renew_runner(guard, token)["status"], "renewed")
+                self.store.stop_runner(guard, token)
+
+    def profile(self, actor):
+        path = Path(self.temp.name).resolve() / (actor + ".json")
+        write_profile(path, str(self.path.resolve()), "test-instance", actor, binding=self.binding)
+        return path
+
+    def recorder(self, actor, **settings):
+        recorder = object.__new__(Recorder)
+        executable = Path(__file__).resolve().parents[1] / "bin" / "aim-next"
+        recorder.cli = ["/usr/bin/python3", "-I", str(executable), "--profile", str(self.profile(actor))]
+        recorder.binding = json.loads(subprocess.check_output([*recorder.cli, "binding"], text=True))["binding"]
+        recorder.settings = {"workspace": "w1", **settings}
+        recorder.work = Path(self.temp.name) / "landing"
+        return recorder
+
+    def open_private_day_cover(self):
+        self.committed(self.command("workspace.create", {"id": "today", "title": "The day", "team": []}))
+        source = {"kind": "new_topic", "id": "day-draft", "workspace_id": "today"}
+        self.committed(self.save_draft("day-draft", source, "day", "Today's notes",
+                                      opening={"workspace_id": "today", "title": "Day", "participants": []}))
+        self.committed(self.prepare("day-draft", "day", submission="open-day", send_op="send-day"))
+        self.root = self.committed(self.command("topic.create_and_send", {"submission_id": "open-day"},
+                                               {"topic_id": "day"}, op="send-day"))["message_id"]
+
+    def test_landing_refreshes_a_cross_outcome_cover_once_and_keeps_reader_words(self):
+        self.open_private_day_cover()
+        self.rejected(self.bind(self.root, actor="agent-a"), "FORBIDDEN")
+        self.write_cover(nature="Tracking", stands=STANDS, sections={"how": HOW, "why": "Keep the reason"},
+                         waiting=[{"text": "Keep the question", "default": "Keep the default"}])
+        self.committed(self.bind(self.root))
+        selection = self.store.view("agent-a", "pipeline_day_cover", WORKSPACE)
+        self.assertIsNone(selection["message_id"])
+        self.assertEqual(selection["revision"], 1)
+        self.assertIn("error", self.store.view("agent-a", "dossier_cover", {"message_id": self.root}))
+        self.deploy(1)
+        build = self.add("Build | the first piece", section="now")
+        stalled = self.add("Later, with prerequisite", needs=[build])
+        eligible = self.add("Can start now")
+        self.build_topic("building")
+        self.committed(self.command("pipeline.piece_start", {"numbers": [build], "topic_id": "building", "stage_id": "build"},
+                                    WORKSPACE))
+        self.assertEqual(self.section("next"), [stalled, eligible])
+
+        recorder = self.recorder("agent-a")
+        send = recorder._send
+
+        def lose_answer(*args):
+            self.assertEqual(send(*args)["status"], "committed")
+            raise Refused("Simulate losing the committed answer")
+
+        with patch.object(recorder, "_send", side_effect=lose_answer), redirect_stderr(io.StringIO()):
+            self.assertFalse(recorder.refresh_chart(release=True))
+        result = self.cover()["cover"]
+        self.assertEqual(result["by"], "theseus")
+        self.assertEqual(result["stands"].splitlines()[:2],
+                         ["Next: 2 items left · No finish estimate yet", "Release status: Release 1 is Live."])
+        self.assertIn("Keep these notes.", result["stands"])
+        self.assertEqual(_previous_chart(_parts(result["stands"])[1])["releases"][0]["release"], 1)
+        sections = {row["key"]: row["text"] for row in result["sections"]}
+        self.assertIn(f"| Now | #{build} Build \\| the first piece · Build", sections["how"])
+        self.assertIn(f"| Next | #{eligible} Can start now |", sections["how"])
+        self.assertTrue(sections["how"].startswith("Daily notes"))
+        self.assertEqual(sections["why"], "Keep the reason")
+        self.assertEqual(result["waiting"][0]["text"], "Keep the question")
+
+        with patch.object(recorder, "_send", side_effect=AssertionError("The committed answer should be recovered")):
+            self.assertTrue(recorder.refresh_chart(release=True))
+        self.assertEqual(len(self.sql("SELECT id FROM operations WHERE kind='pipeline.day_cover_refresh'")), 1)
+        self.assertEqual(self.committed(self.refresh(1)), {"status": "already refreshed"})
+        self.assertEqual(result, self.cover()["cover"])
+        self.deploy(2, minutes=10)
+        self.assertEqual(self.committed(self.refresh(2)), {"status": "refreshed"})
+        self.assertEqual(self.committed(self.refresh(1)), {"status": "superseded"})
+        self.assertIn("Release 2 is Live.", self.cover()["cover"]["stands"])
+
+    def test_runner_uses_health_gap_cadence_and_recent_human_edit_across_restarts(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        item = self.add("A build in progress", section="now")
+        self.build_topic("building")
+        self.committed(self.command("pipeline.piece_start", {"numbers": [item], "topic_id": "building", "stage_id": "build"},
+                                    WORKSPACE))
+        self.write_cover(nature="Tracking", stands="Original", sections={"how": HOW})
+        self.tick(40)
+        self.assertEqual(self.cover()["cover"]["stands"], "Original")
+        self.tick(40, offset=1)
+        first = self.cover()
+        self.assertIn(f"No release in 40 min; 0 approved items waiting. #{item} A build in progress · Build",
+                      first["cover"]["stands"])
+        self.assertEqual(first["cover"]["sections"], [{"key": "how", "text": HOW}])
+        self.restart()
+        self.tick(60)
+        self.assertEqual(self.cover()["cover_revision"], first["cover_revision"])
+        with patch("aim_next.stacks._now_ms", return_value=DEPLOYED_MS + 58 * MINUTE_MS):
+            self.write_cover(stands="Owner's update")
+        manual = self.cover()["cover_revision"]
+        self.tick(60, offset=1)
+        self.restart()
+        self.tick(72)
+        self.assertEqual(self.cover()["cover_revision"], manual)
+        self.tick(73)
+        second = self.cover()
+        self.assertEqual(second["cover_revision"], manual + 1)
+        self.assertIn("No release in 73 min", second["cover"]["stands"])
+        self.assertTrue(second["cover"]["stands"].endswith("\nOwner's update"))
+        self.tick(73)
+        self.assertEqual(self.cover()["cover_revision"], second["cover_revision"])
+
+    def test_health_warnings_follow_disk_and_refusals_across_agent_edits(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.write_cover(nature="Tracking", stands=STANDS, sections={"how": HOW})
+        topic_id = "t-" + "a" * 32
+        directory = Path(self.path).parent
+        (directory / "machine-health.json").write_text(json.dumps({"disk_cleanup_topic": topic_id}))
+        machine = dict(machine_health.sample(directory), disk_free_bytes=49_400_000_000, disk_deferred=False)
+        disk = f"The Mac has 49.4 GB free, under its 50 GB floor ([test-file cleanup](?topic={topic_id}))."
+        busy = "The database was briefly busy: 7 reads turned away."
+        self.assertTrue(publish_read_refusals(self.path, {int(time.monotonic()): 7}))
+        self.tick(1, machine=machine)
+        first = self.cover()["cover"]
+        self.assertIn(f"Health warning: {disk} {busy}", first["stands"])
+        self.assertIn("Keep these notes.", first["stands"])
+        self.assertEqual(first["sections"], [{"key": "how", "text": HOW}])
+
+        revision = self.cover()["cover_revision"]
+        with patch("aim_next.stacks._now_ms", return_value=DEPLOYED_MS + MINUTE_MS):
+            self.committed(self.command("stack.cover", {"stands": "Agent's words."},
+                                       {"message_id": self.root}, {"cover_revision": revision}, actor="agent-a"))
+        self.assertTrue(publish_read_refusals(self.path, {int(time.monotonic()) - 60: 7}))
+        self.tick(2)
+        self.assertEqual(self.cover()["cover"]["stands"], f"Health warning: {disk}\nAgent's words.")
+        self.tick(3, machine=dict(machine, disk_free_bytes=51_000_000_000))
+        self.assertEqual(self.cover()["cover"]["stands"], "Agent's words.")
+        cleared_revision = self.cover()["cover_revision"]
+        self.tick(4)
+        self.assertEqual(self.cover()["cover_revision"], cleared_revision)
+
+    def test_gap_warning_clears_when_there_is_no_startable_work(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        item = self.add("A queued item")
+        self.write_cover(nature="Tracking", stands="A note to keep.")
+        self.tick(41)
+        self.assertIn("No release in 41 min; 0 approved items waiting", self.cover()["cover"]["stands"])
+        self.committed(self.move(item, section="later"))
+        self.tick(42)
+        self.assertEqual(self.cover()["cover"]["stands"], "Release status: Release 1 is Live.\nA note to keep.")
+
+    def test_first_forecast_keeps_an_existing_health_warning_clearable(self):
+        self.committed(self.bind(self.root))
+        self.add("Queued work")
+        note = "Next: Call the reviewer after lunch."
+        self.write_cover(nature="Tracking", stands=note + "\n\nKeep the day's notes.")
+        low = dict(disk_free_bytes=49_400_000_000, disk_floor_bytes=50_000_000_000,
+                   disk_deferred=False, power_source="ac", battery_percent=60, charging=True,
+                   disk_cleanup_topic="t-" + "a" * 32)
+        self.tick(1, machine=low)
+        self.assertEqual(self.cover()["cover"]["stands"].count("Health warning:"), 1)
+        self.deploy(1, minutes=2)
+        recorder = self.recorder("owner", release_chart_cover=self.root)
+        self.assertTrue(recorder.refresh_chart(release=True))
+        self.tick(3, machine=low)
+        stands = self.cover()["cover"]["stands"]
+        warning = "Health warning: The Mac has 49.4 GB free"
+        self.assertEqual(stands.count(warning), 1)
+        self.assertEqual(stands.count(note), 1)
+        self.assertLess(stands.index("Release status:"), stands.index(warning))
+        self.assertLess(stands.index(warning), stands.index(note))
+        self.tick(4, machine=dict(low, disk_free_bytes=51_000_000_000))
+        stands = self.cover()["cover"]["stands"]
+        self.assertNotIn("Health warning:", stands)
+        self.assertEqual(stands.count(note), 1)
+
+    def test_day_cover_expires_deferred_disk_reads_while_power_stays_fresh(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.write_cover(nature="Tracking", stands=STANDS)
+        low = dict(disk_free_bytes=49_400_000_000, disk_floor_bytes=50_000_000_000,
+                   disk_deferred=False, power_source="ac", battery_percent=60, charging=True)
+        deferred = dict(low, disk_free_bytes=None, disk_deferred=True)
+        warning = "The Mac has 49.4 GB free, under its 50 GB floor."
+        self.tick(1, machine=low)
+        self.assertIn(warning, self.cover()["cover"]["stands"])
+        for minute in (2, 3, 4):
+            self.tick(minute, machine=deferred)
+            self.assertIn(warning, self.cover()["cover"]["stands"])
+        for minute in (5, 6):
+            self.tick(minute, machine=deferred)
+            self.assertEqual(self.cover()["cover"]["stands"], STANDS)
+        self.tick(7, machine=low)
+        self.assertIn(warning, self.cover()["cover"]["stands"])
+        self.tick(8, machine=dict(low, disk_free_bytes=51_000_000_000))
+        self.assertEqual(self.cover()["cover"]["stands"], STANDS)
+
+    def test_registered_chart_and_existing_what_strip_follow_two_releases(self):
+        self.open_private_day_cover()
+        self.write_cover(nature="Tracking", stands="Keep the day's notes.",
+                         sections={"what": HOW, "why": "Keep the reason"})
+        self.committed(self.bind(self.root))
+        self.assertIsNone(self.store.view("agent-a", "pipeline_day_cover", WORKSPACE)["message_id"])
+        first = self.add("First release", section="now")
+        second = self.add("Second release", section="now")
+        pending = self.add("Next work", needs=[first])
+        self.add("Following work")
+        now = int(datetime.now(timezone.utc).timestamp() * 1000) - 30 * MINUTE_MS
+        recorder = self.recorder("agent-a")
+        self.deploy(1, items=[700], epoch=now)
+
+        for number, items, now_words in ((2, [first], f"#{second} Second release"),
+                                         (3, [second], "No work is active")):
+            self.deploy(number, minutes=number, items=items, epoch=now)
+            self.assertTrue(recorder.refresh_chart(release=True))
+            cover = self.cover()["cover"]
+            forecast, status = [line for line in cover["stands"].splitlines() if line][:2]
+            self.assertRegex(forecast, r"^Next: 2 items left, done about .* at .* items an hour")
+            self.assertEqual(status, f"Release status: Release {number} is Live.")
+            self.assertIn("Keep the day's notes.", cover["stands"])
+            releases = _previous_chart(_parts(cover["stands"])[1])["releases"]
+            self.assertEqual([release["release"] for release in releases], list(range(1, number + 1)))
+            self.assertEqual(releases[0]["items"][0]["title"], "Title unavailable")
+            sections = {row["key"]: row["text"] for row in cover["sections"]}
+            self.assertIn(f"| Now | {now_words}", sections["what"])
+            self.assertIn(f"| Next | #{pending} Next work |", sections["what"])
+            self.assertNotIn("how", sections)
+            self.assertEqual(sections["why"], "Keep the reason")
+            self.assertTrue(recorder.refresh_chart(release=True))
+            self.assertEqual(cover, self.cover()["cover"])
+
+    def test_registered_day_chart_refreshes_when_another_chart_is_configured(self):
+        configured = self.root
+        self.open_private_day_cover()
+        self.committed(self.bind(self.root))
+        first = self.add("First deployment")
+        second = self.add("Second deployment")
+        third = self.add("Third deployment")
+        day = datetime(2026, 11, 24, 12, tzinfo=timezone.utc)
+        epoch = int(day.timestamp() * 1000)
+        self.deploy(1, items=[first], epoch=epoch)
+        with patch("aim_next.release_chart._day_zone", return_value=timezone.utc):
+            opening = snapshot(lambda name, args: self.store.view("owner", name, args), "w1",
+                               version=6, release_day=day.date().isoformat())
+        self.write_cover(nature="Tracking", stands=update_stands("Keep the day's notes.", opening),
+                         sections={"what": HOW, "why": "Keep the reason"})
+        fixtures = self.recorder("owner", release_chart_cover=configured)
+
+        for release, shipped in ((2, second), (3, third)):
+            self.deploy(release, minutes=release, items=[shipped], epoch=epoch)
+            self.assertTrue(fixtures.refresh_chart(release=True))
+            registered = self.cover()["cover"]
+            separate = self.store.view("owner", "dossier_cover", {"message_id": configured})["cover"]
+            chart = _previous_chart(_parts(registered["stands"])[1])
+            separate_chart = _previous_chart(_parts(separate["stands"])[1])
+            self.assertEqual([row["release"] for row in chart["releases"]], list(range(1, release + 1)))
+            self.assertEqual(separate_chart["releases"][-1]["release"], release)
+            self.assertEqual(chart["range"], opening["range"])
+            self.assertIn("Keep the day's notes.", registered["stands"])
+            self.assertIn(f"Release status: Release {release} is Live.", registered["stands"])
+            self.assertIn({"key": "why", "text": "Keep the reason"}, registered["sections"])
+
+    def test_day_chart_keeps_an_authored_next_note_below_the_forecast_and_status(self):
+        configured = self.root
+        self.open_private_day_cover()
+        self.committed(self.bind(self.root))
+        self.add("Queued work")
+        note = "Next: Call the reviewer after lunch"
+        self.write_cover(nature="Tracking", stands=note + "\n\nKeep the day's notes.")
+        recorder = self.recorder("owner", release_chart_cover=configured)
+
+        for release in (1, 2):
+            self.deploy(release, minutes=release)
+            self.assertTrue(recorder.refresh_chart(release=True))
+            stands = self.cover()["cover"]["stands"]
+            lines = [line for line in stands.splitlines() if line]
+            self.assertTrue(lines[0].startswith("Next: 1 item left"))
+            self.assertEqual(lines[1:4], [f"Release status: Release {release} is Live.", note, "Keep the day's notes."])
+            self.assertEqual(stands.count(note), 1)
+
+    def test_shared_day_chart_keeps_one_authored_next_note_across_releases(self):
+        self.committed(self.bind(self.root))
+        self.add("Queued work")
+        note = "Next: Call the reviewer after lunch."
+        self.write_cover(nature="Tracking", stands=note + "\n\nKeep the day's notes.")
+        recorder = self.recorder("owner", release_chart_cover=self.root)
+
+        for release in (1, 2):
+            self.deploy(release, minutes=release)
+            self.assertTrue(recorder.refresh_chart(release=True))
+            cover = self.cover()["cover"]
+            stands = cover["stands"]
+            lines = [line for line in stands.splitlines() if line]
+            self.assertTrue(lines[0].startswith("Next: 1 item left"))
+            self.assertEqual(lines[1:4], [f"Release status: Release {release} is Live.", note, "Keep the day's notes."])
+            self.assertEqual(stands.count(note), 1)
+            chart = _previous_chart(_parts(stands)[1])
+            self.assertEqual([row["release"] for row in chart["releases"]], list(range(1, release + 1)))
+            self.assertTrue(recorder.refresh_chart(release=True))
+            self.assertEqual(self.cover()["cover"], cover)
+
+    def test_now_lists_active_pipeline_members_and_next_skips_a_blocked_item(self):
+        self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"},
+                    {"stage_id": "wait", "name": "Wait to combine"})
+        self.write_cover(nature="Tracking", stands=STANDS, sections={"what": HOW})
+        self.committed(self.bind(self.root))
+
+        def start(topic, titles):
+            numbers = [self.add(title, section="now") for title in titles]
+            self.build_topic(topic)
+            piece = self.committed(self.command(
+                "pipeline.piece_start", {"numbers": numbers, "topic_id": topic, "stage_id": "build"}, WORKSPACE))
+            return numbers, {"piece_id": piece["piece_id"]}
+
+        (waiting,), waiting_piece = start("waiting", ["Earlier waiting work"])
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"}, waiting_piece))
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "approved"}, waiting_piece))
+        (reviewing,), review_piece = start("reviewing", ["Work in Review"])
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"}, review_piece))
+        (building, shipped), _ = start("building", ["Work in Build", "Work already shipped"])
+        self.add("Blocked Next work", needs=[building])
+        next_item = self.add("Startable Next work")
+        self.deploy(1, items=[shipped])
+        self.assertEqual(self.committed(self.refresh(1)), {"status": "refreshed"})
+
+        cover = self.cover()["cover"]
+        rows = next(row["text"] for row in cover["sections"] if row["key"] == "what").splitlines()
+        now = next(row for row in rows if row.startswith("| Now |"))
+        expected = (f"#{waiting} Earlier waiting work", f"#{reviewing} Work in Review", f"#{building} Work in Build")
+        for words in expected:
+            self.assertIn(words, now)
+        offsets = [now.index(words) for words in expected]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertNotIn(f"#{shipped} ", now)
+        self.assertIn(f"| Next | #{next_item} Startable Next work |", rows)
+        self.assertTrue(cover["stands"].startswith("Next: A forecast.\nRelease status: Release 1 is Live."))
+
+    def test_prepared_chart_cannot_overwrite_a_concurrent_cover_edit(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.write_cover(nature="Tracking", stands="The original note")
+
+        def edit_after_read(*args, **kwargs):
+            self.write_cover(stands="The owner's new note")
+            return update_stands(*args, **kwargs)
+
+        with patch("aim_next.day_cover.update_stands", side_effect=edit_after_read):
+            self.rejected(self.refresh(1, chart=True), "REVISION_CONFLICT")
+        self.assertEqual(self.cover()["cover"]["stands"], "The owner's new note")
+        self.assertEqual(self.committed(self.refresh(1, chart=True)), {"status": "refreshed"})
+        self.assertIn("The owner's new note", self.cover()["cover"]["stands"])
+
+    def test_prepared_chart_cannot_save_an_older_queue(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.add("First up")
+
+        def change_queue_after_read(*args, **kwargs):
+            self.add("Another item")
+            return update_stands(*args, **kwargs)
+
+        with patch("aim_next.day_cover.update_stands", side_effect=change_queue_after_read):
+            self.rejected(self.refresh(1, chart=True), "REVISION_CONFLICT")
+        self.assertEqual(self.cover()["cover_revision"], 0)
+        self.assertEqual(self.committed(self.refresh(1, chart=True)), {"status": "refreshed"})
+        self.assertTrue(self.cover()["cover"]["stands"].startswith("Next: 2 items left"))
+
+    def test_chart_budget_includes_the_new_status_line(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.deploy(2, minutes=10)
+        with patch("aim_next.release_chart._now_ms", return_value=DEPLOYED_MS + 20 * MINUTE_MS):
+            chart = snapshot(lambda name, args: self.store.view("owner", name, args), "w1", version=6)
+            note = "x" * (STANDS_CHARS - len(update_stands("x", chart)) + 1)
+            self.write_cover(nature="Tracking", stands=note)
+            self.assertEqual(self.committed(self.refresh(2, chart=True)), {"status": "refreshed"})
+        stands = self.cover()["cover"]["stands"]
+        self.assertIn("Release status: Release 2 is Live.", stands)
+        self.assertIn(note, stands)
+        self.assertLessEqual(len(stands), STANDS_CHARS)
+        releases = _previous_chart(_parts(stands)[1])["releases"]
+        self.assertEqual([release["release"] for release in releases], [2])
+
+    def test_a_settled_error_can_be_retried_and_the_chart_keeps_refreshing(self):
+        self.add("Next work")
+        self.committed(self.bind(self.root))
+        self.write_cover(nature="Tracking", sections={"how": HOW + "\n\n" + HOW})
+        self.deploy(1)
+        recorder = self.recorder("owner", release_chart_cover=self.root)
+        with redirect_stderr(io.StringIO()) as stderr:
+            self.assertFalse(recorder.refresh_chart(release=True))
+        self.assertIn("more than one Now/Next strip", stderr.getvalue())
+        self.assertIn("```theseus-chart", self.cover()["cover"]["stands"])
+        self.write_cover(sections={"how": HOW})
+        self.assertTrue(recorder.refresh_chart(release=True))
+        self.assertIn("Release status: Release 1 is Live.", self.cover()["cover"]["stands"])
+
+    def test_a_lost_refusal_from_one_release_cannot_delay_the_next_release(self):
+        self.committed(self.bind(self.root))
+        self.write_cover(nature="Tracking", sections={"how": HOW + "\n\n" + HOW})
+        self.deploy(1)
+        recorder = self.recorder("owner")
+        send = recorder._send
+
+        def lose_refusal(*args):
+            receipt = send(*args)
+            self.assertEqual(receipt["error"]["code"], "DAY_COVER_BLOCKED")
+            self.assertTrue(receipt["recorded"])
+            raise Refused("Simulate losing a recorded refusal")
+
+        with patch.object(recorder, "_send", side_effect=lose_refusal), redirect_stderr(io.StringIO()):
+            self.assertFalse(recorder.refresh_chart(release=True))
+        self.write_cover(sections={"how": HOW})
+        self.deploy(2, minutes=12)
+        self.assertTrue(recorder.refresh_chart(release=True))
+        self.assertIn("Release status: Release 2 is Live.", self.cover()["cover"]["stands"])
+
+    def test_legacy_chart_header_and_empty_cover_keep_one_status_line(self):
+        self.add("Next work")
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        recorder = self.recorder("owner", release_chart_cover=self.root)
+        self.assertTrue(recorder.refresh_chart(release=True))
+        first = self.cover()["cover"]
+        self.assertEqual(first["birth"]["nature"], "Tracking")
+        self.assertTrue(first["stands"].startswith("Next:"))
+        self.assertIn("\n\nRelease status: Release 1 is Live.", first["stands"])
+        self.deploy(2, minutes=12)
+        self.assertTrue(recorder.refresh_chart(release=True))
+        lines = self.cover()["cover"]["stands"].splitlines()
+        self.assertEqual([line for line in lines if line.startswith("Release status: ")],
+                         ["Release status: Release 2 is Live."])
+
+    def test_a_pending_refresh_cannot_write_to_a_new_selection(self):
+        original = self.root
+        self.committed(self.bind(original))
+        self.deploy(1)
+        self.root = self.post("The next day", actor="owner")
+        self.committed(self.bind(self.root, revision=1))
+        self.rejected(self.refresh(1, revision=1), "REVISION_CONFLICT")
+        self.assertEqual(self.cover()["cover_revision"], 0)
+        self.assertEqual(self.committed(self.refresh(1, revision=2)), {"status": "refreshed"})
+        self.assertEqual(self.store.view("owner", "dossier_cover", {"message_id": original})["cover_revision"], 0)
+
+    def test_runner_names_unstarted_now_and_delayed_landing_keeps_the_gap(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        item = self.add("Approved to start", section="now")
+        self.add("Later item")
+        self.tick(41)
+        old = self.cover()["cover"]
+        self.assertIn(f"#{item} Approved to start · Waiting to start", old["stands"])
+        self.assertEqual(self.committed(self.refresh(1)), {"status": "refreshed"})
+        refreshed = self.cover()["cover"]
+        self.assertEqual(refreshed["stands"], old["stands"])
+        self.assertIn(f"| Now | #{item} Approved to start · Waiting to start |",
+                      next(row["text"] for row in refreshed["sections"] if row["key"] == "how"))
+
+    def test_a_stage_with_multiple_lines_is_one_cover_step(self):
+        self.stages({"stage_id": "build", "name": "Building\nin progress"})
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        item = self.add("Active work", section="now")
+        self.build_topic("building")
+        self.committed(self.command("pipeline.piece_start", {"numbers": [item], "topic_id": "building", "stage_id": "build"},
+                                    WORKSPACE))
+        self.assertEqual(self.committed(self.refresh(1)), {"status": "refreshed"})
+        self.assertIn("Building in progress", self.cover()["cover"]["sections"][0]["text"])
+        self.tick(41)
+        self.tick(61)
+        stands = self.cover()["cover"]["stands"]
+        self.assertEqual(stands.count("Building in progress"), 1)
+        self.assertEqual(len(stands.splitlines()), 1)
+
+    def test_runner_stops_writing_when_registrant_no_longer_manages_the_day(self):
+        self.committed(self.bind(self.root, actor="agent-a"))
+        self.deploy(1)
+        self.add("Next work")
+        revision = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]
+        self.committed(self.command("workspace.coordinator_set", {"actor_id": "agent-b"},
+                                    WORKSPACE, {"workspace_revision": revision}))
+        self.tick(41)
+        self.assertEqual(self.cover()["cover_revision"], 0)
+        self.assertEqual(self.committed(self.refresh(1, actor="agent-b")), {"status": "unavailable"})
+        self.assertIsNone(self.store.view("agent-b", "pipeline_day_cover", WORKSPACE)["refresh_due"])
+
+    def test_cli_selection_survives_restart_and_clear_retains_its_revision(self):
+        profile = self.profile("owner")
+
+        def run(*args):
+            out, err = io.StringIO(), io.StringIO()
+            code = cli.main(["--profile", str(profile), "day-cover", "w1", *args], stdout=out, stderr=err)
+            self.assertEqual(code, 0, out.getvalue() + err.getvalue())
+            return out.getvalue().strip()
+
+        self.assertEqual(run(self.root), f"{self.root} (revision 1)")
+        self.restart()
+        self.assertEqual(run(), f"{self.root} (revision 1)")
+        self.assertEqual(run("--clear"), "no visible day dossier (revision 2)")
+        self.rejected(self.bind(self.root, revision=1), "REVISION_CONFLICT")
+        self.assertEqual(run(self.root, "--expected", "2"), f"{self.root} (revision 3)")

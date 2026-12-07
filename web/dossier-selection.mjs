@@ -1,10 +1,10 @@
 import { followsRailMenuPress } from './menu-door.mjs';
+import { writing } from './pane-keys.mjs';
 
 const DOSSIER_SELECTION_LIMIT = 100;
 const ROWS = [
   ['button[data-open-dossier]', 'openDossier', 'open'],
   ['.archive-shelf-row .shelf-dossier', 'id', 'archived'],
-  ['a[data-tag-dossier]', 'tagDossier', 'tags'],
   ['a[data-page-id]', 'pageId', 'notebook'],
   ['a[data-rail-image]', 'railImage', 'images'],
   ['a[data-rail-file]', 'railFile', 'images'],
@@ -14,7 +14,6 @@ const ROW = ROWS.map(([selector]) => selector).join(', ');
 const COUNTERS = {
   open: '.things-sec[data-key=dossiers] .sum',
   archived: '.archive-shelf-head .archive-shelf-count',
-  tags: '.tag-shelf-count',
   notebook: '.things-sec[data-key=notebook] .sum',
   images: '.things-sec[data-key=images] .sum',
   previews: '.things-sec[data-key=previews] .sum',
@@ -104,10 +103,30 @@ export class DossierSelection {
     if (el && (this.ids.size || !LINK_NOUNS[itemFor(el).section])) event.preventDefault();
   }
 
+  endSweep() { this.pointerRange = null; }
+
+  sweep(event, moved) {
+    if (!event.shiftKey) { this.endSweep(); return; }
+    if (!event.isTrusted || event.altKey || event.ctrlKey || event.metaKey || event.buttons !== 0 ||
+        event.pointerType === 'touch' || !moved || this.phone?.() ||
+        writing(event.target) || writing(this.host.ownerDocument.activeElement)) return;
+    const el = this.target(event), target = el && itemFor(el);
+    if (target?.section !== 'open') return;
+    const tree = this.tree(), rows = tree.list(), row = tree.rowOf(el, rows);
+    if (!row || row.key === this.pointerRange?.end) return;
+    const anchorKey = this.pointerRange?.anchor ?? this.pressed;
+    const anchor = rows.find(each => each.key === anchorKey && itemFor(each.el)?.section === 'open')?.key ?? row.key;
+    this.pointerRange = { anchor, end: row.key };
+    this.range(target, row.key, anchor, rows);
+    tree.visit(row);
+    row.el.focus({ preventScroll: true });
+  }
+
   click(event) {
     if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey) return;
     const el = this.target(event);
     if (!el || followsRailMenuPress(el, event)) return;
+    this.endSweep();
     const target = itemFor(el);
     if (this.ids.size && this.phone?.() && event.detail > 0 && !event.shiftKey && !event.metaKey) {
       const rows = this.tree().list();
@@ -245,6 +264,7 @@ export class DossierSelection {
   }
 
   clear(resetAnchor = false) {
+    this.endSweep();
     if (resetAnchor) this.pressed = null;
     this.keyboardAnchor = null;
     if (!this.section) return false;

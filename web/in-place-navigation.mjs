@@ -213,6 +213,7 @@ export class Shell {
     this.page = null; this.scope = null; this.moving = false; this.runs = 1; this.installed = false; this.popping = null;
     this.handles = null; this.listeners = new Set(); this.at = null; this.feed = false; this.makers = [];
     this.fileCheckpoint = null;
+    this.tagReader = null; this.tagPicks = new Map();
     // What was asked while no run was up to take it (a back, a forward, a
     // place chosen): the run on its way takes it up as soon as it is up.
     this.owed = null; this.checkingBuild = false; this.begun = null; this.placeOfRun = 0; this.up = null;
@@ -290,6 +291,7 @@ export class Shell {
     this.install();
     this.scope = new Scope();
     this.queuedBeforeReady = false;
+    this.deferredNavigation = false;
     this.page = page; this.handles = null; this.guards = [];
     const route = this.begun = this.route();
     this.placeOfRun = this.places?.index ?? 0;
@@ -315,12 +317,13 @@ export class Shell {
   // right rail) reads and opens through, for as long as this run is the page.
   // A read the run asked for that reaches its turn once a newer run is the
   // page is never sent (Superseded).
-  ready(handles) {
+  ready(handles, { deferNavigation = false } = {}) {
     if (!this.page) return;
     this.dropOpening();
     // A newer choice queued while this run started owns the next action even
     // after owed is handed to its microtask, including a departure it refuses.
     this.queuedBeforeReady ||= Boolean(this.owed);
+    this.deferredNavigation = deferNavigation;
     // A topic can keep its full message link in the address while its Reader
     // loads. The published page is still the topic. A newer choice is owed below.
     const route = handles.initialRoute ?? (this.owed ? this.begun : this.route());
@@ -333,11 +336,19 @@ export class Shell {
     }), () => current() && wanted(), () => new Superseded()) });
     this.handles = mine; this.read = handles.view;
     for (const listener of this.listeners) listener.ready?.(mine);
+    const waiting = this.up; this.up = null; waiting?.resolve();
+    if (!deferNavigation) this.finishReady(this.page);
+  }
+  // The rails can read through a run while its writing is still being kept.
+  // A queued move or compose waits for the existing departure guard.
+  finishReady(page) {
+    if (this.page !== page || !this.handles) return;
+    this.deferredNavigation = false;
+    this.queuedBeforeReady ||= Boolean(this.owed);
     if (this.landing === 'page') this.land();
     this.landing = null;
     if (this.writing) this.compose();
     this.writing = false;
-    const waiting = this.up; this.up = null; waiting?.resolve();
     // What was asked meanwhile, once the run has finished starting.
     this.settleOwed();
   }
@@ -348,6 +359,18 @@ export class Shell {
     if (!this.handles) {
       if (!this.up) { let resolve; const promise = new Promise(done => { resolve = done; }); this.up = { promise, resolve }; }
       await this.up.promise;
+    }
+    const handles = this.handles;
+    // The unread badge must follow a confirmed read even if the other rail
+    // has a background read waiting on the same lane as draft recovery.
+    // The API still gives the list read its usual foreground turn.
+    if (name === 'workspace_topics' && readClass === 'foreground' && handles?.prioritizeTopicList?.() &&
+        args.workspace_id === handles.workspaceId) {
+      const wanted = () => this.handles === handles && current();
+      return repeatBusyRead(() => {
+        if (!wanted()) throw new Superseded();
+        return this.read(name, args, readClass);
+      }, wanted, () => new Superseded());
     }
     return repeatBusyRead(() => this.inTurn(() => { if (!current()) throw new Superseded(); return this.read(name, args, readClass); }), current, () => new Superseded());
   }
@@ -387,7 +410,7 @@ export class Shell {
   // is opened first, through the page's guard, and its box opens once its
   // run is up. Answers whether it was asked.
   write(target = null, title = 'that topic') {
-    if (!this.handles || this.moving) return false;
+    if (!this.handles || this.moving || this.deferredNavigation) return false;
     if (!target || routeKey(target) === this.at) return this.compose();
     this.writeTo = routeKey(target);
     this.open(target, title).finally(() => { this.writeTo = null; });
@@ -440,6 +463,15 @@ export class Shell {
   notebookTagsChanged() {
     if (this.handles) for (const listener of this.listeners) listener.notebookTagsChanged?.();
   }
+  railTags(reader) {
+    const identity = reader.actor_kind === 'human' ? JSON.stringify([reader.instance_id, reader.actor]) : null;
+    if (identity !== this.tagReader) {
+      this.tagReader = identity;
+      this.tagPicks.clear();
+    }
+    return identity ? this.tagPicks : null;
+  }
+  tagChanged() { if (this.handles) for (const listener of this.listeners) listener.tagChanged?.(); }
   // listener: { begin(feed, route), ready(handles), topicChanged(), filesChanged(id), messageEdited(id), leaving(from) }; each hears
   // every run, and leaving(from) every move in place as it begins, from what began it (null for back and forward).
   follow(listener) {
@@ -499,7 +531,7 @@ export class Shell {
   get restoringHistory() { return this.places?.restoring != null; }
   // While a move or a history correction is under way, choices wait on the
   // current run, as they do while a new run is starting.
-  get between() { return this.installed && this.feed && (this.moving || this.restoringHistory || (!this.handles && Boolean(this.page))); }
+  get between() { return this.installed && this.feed && (this.moving || this.restoringHistory || this.deferredNavigation || (!this.handles && Boolean(this.page))); }
   // The page's guard said the person may go: true when the move is made in
   // place, false when the caller loads the destination as before. Asked
   // before the run is up, the move waits for it. still: the guard's last look
@@ -509,7 +541,7 @@ export class Shell {
     this.popping = null;
     if (this.peopleFenced) return true;
     if (!this.installed || !this.page || !movesInPlace(from, target) || (this.moving && !this.checkingBuild)) return false;
-    if (this.checkingBuild || this.restoringHistory || !this.handles) { this.owe({ go: target, still, title, started }); return true; }
+    if (this.checkingBuild || this.restoringHistory || this.deferredNavigation || !this.handles) { this.owe({ go: target, still, title, started }); return true; }
     // Return on a row (the keys, in a rail) keeps the keys there, and so does
     // a click or a tap on a row of the outline, which selected it as the keys
     // would. A press on a row of the right rail, a link in the page, a tap in
@@ -688,7 +720,8 @@ export class Shell {
   // run is on its way, it waits for that run; with no feed page, it loads.
   open(target, title) {
     if (this.peopleFenced) return Promise.resolve(false);
-    if (this.page && this.handles && !this.moving && !this.restoringHistory) return Promise.resolve(this.page.open(target, title));
+    if (this.page && this.handles && !this.moving && !this.restoringHistory && !this.deferredNavigation)
+      return Promise.resolve(this.page.open(target, title));
     if (!this.between) { this.leave(routeHref(target)); return Promise.resolve(false); }
     return new Promise(resolve => this.owe({ open: target, title, resolve }));
   }
@@ -736,7 +769,7 @@ export class Shell {
   // Wait for the browser's own history correction before taking the queue.
   settleOwed() {
     const owed = this.owed;
-    if (!owed || this.restoringHistory) return;
+    if (!owed || this.restoringHistory || this.deferredNavigation) return;
     this.places?.restore(owed.index ?? this.placeOfRun);
     if (this.restoringHistory) return;
     this.owed = null;

@@ -74,7 +74,7 @@ class CoverRecipient1206(ReaderCase):
         self.assertEqual(self.sql('SELECT count(*) FROM refresh_requests')[0][0], before)
 
     def test_existing_written_cover_keeps_its_recorded_writer(self):
-        self.committed(self.command('stack.cover', {'stands': 'Written cover'},
+        self.committed(self.command('stack.cover', {'nature': 'Tracking', 'stands': 'Written cover'},
                                     target={'message_id': self.root}, expected={'cover_revision': 0}, actor='agent-a'))
         self.reply('agent-b')
         self.assertEqual(self.recipient(revision=1), 'agent-a')

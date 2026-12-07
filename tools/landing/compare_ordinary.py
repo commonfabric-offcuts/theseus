@@ -38,6 +38,9 @@ def compare(folder, receipts, early):
     spec_path = folder / "SPEC.json"
     spec = json.loads(spec_path.read_text())
     carry, live = Path(spec["wt"]), Path(settings["live"])
+    if "source_piece_ids" in spec:
+        from release_group import compare_selected
+        return compare_selected(settings, folder, receipts, spec)
     if spec["kind"] != "ordinary" or spec["approved_head"] != spec["review_head"]:
         raise Refused("The Node comparison needs the reviewed ordinary carry")
     if (_head(carry), _head(live)) != (spec["source"], spec["base"]):

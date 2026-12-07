@@ -161,6 +161,46 @@ wake); while none does, each agent with a route pin here and work waiting, as
 `why: "wakes_paused"`, so no agent is blamed for wakes that are not being sent.
 Proof: `tests/test_wake_health.py`.
 
+## When builders continue
+
+A graceful stop records when the runner itself interrupts a hosted turn. At
+startup, the host also reconciles open turns left by the previous runner
+against the pinned thread. An interrupted turn is eligible to resume on the
+new runner as soon as the thread is idle and available. This includes seats
+whose piece shipped, seats in Review or waiting on a reply, and seats with no
+piece. The wake names the verified release and the seat's lane. The item's
+number and topic are included when the seat can still read its bound work.
+A deployment launches the runner before it writes the verified release record.
+A managed runner waits for the record of the Live checkout it started from.
+After 30 seconds it can resume interrupted work with no release number. A
+completed turn qualifies for the idle path after four quiet minutes if that
+builder still has work in Build or a recorded lane.
+
+The piece clock supplies the binding. For an unbound Build entry in first-steps,
+the queue's Build recipient can also resume an entry they started. The piece's Review
+stage and the builder's open waits on Audit or Designer in the outcome defer
+an idle builder wake.
+The builder can set a hold by explicitly setting the piece topic to Waiting
+with `aim-next state TOPIC waiting`. A note can record the reason. Setting the
+topic to Active clears that hold. An outgoing Ask to the outcome owner does
+not by itself defer an idle builder wake.
+
+The private hosted runner event log writes `restart_resume` with the lane,
+source attempt, release number when verified, outcome and reason. It records a wake after
+Core confirms the hand or reconciles a native start. It also records why a
+continuation was skipped, including waiting for a release record, unavailable
+routes and seats stopped by the operator.
+
+The source turn's start attempt identifies the continuation. A ready restart
+wake gets a claim before other seats' inbox deliveries and carries any pending
+deliveries for its own seat. Before starting, Core checks the binding and
+eligibility again. A durable
+native-start reservation keeps a lost response from starting a second wake
+until the original client identity has been reconciled. A confirmed hand consumes that source turn. If the native history proves an
+earlier start whose hand response was lost, Core records the physical turn
+and its observed status before considering any later wake. Checks in `tests/test_builder_wake_494.py` exercise
+the scheduler, a lost start answer, and a full restart with two pinned seats.
+
 ## When the runner stops
 
 Core records how the runner ended, so a page can say so from facts rather than
