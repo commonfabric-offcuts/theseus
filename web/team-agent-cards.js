@@ -367,7 +367,7 @@ export class TeamCardViews {
           const cardButton = this.nodes.get(actor)?.all;
           if (cardButton) cardButton.textContent = `All ${result.topic_count} ›`;
         }
-        status.textContent = list.childElementCount ? '' : 'No topics recorded';
+        status.textContent = cursor === null && !list.childElementCount ? 'No topics recorded' : '';
         more.textContent = 'More';
         more.hidden = cursor === null;
         if (more.hidden && doc.activeElement === more) close.focus();
