@@ -11,9 +11,12 @@ const [chrome, playwright, evidence, base, candidate, quick] = process.argv.slic
 const { chromium } = await import(pathToFileURL(join(playwright, 'index.mjs')));
 const starViews = ['stars', 'memory_stars', 'outline_star_pages'];
 const repetitions = quick ? 1 : 3;
+const tempLease = process.env.AIM_SPEED_TEMP_LEASE;
+if (tempLease !== undefined) assert.match(tempLease, /^(?:[3-9]|[1-9]\d+)$/);
+const fixtureStdio = ['pipe', 'pipe', 'pipe', ...(tempLease === undefined ? [] : [Number(tempLease)])];
 
 async function fixture(checkout, name) {
-  const child = spawn('/usr/bin/python3', ['-B', fixtureScript, checkout, join(evidence, name), ...(quick ? ['--quick'] : [])]);
+  const child = spawn('/usr/bin/python3', ['-B', fixtureScript, checkout, join(evidence, name), '--routine', ...(quick ? ['--quick'] : [])], { stdio: fixtureStdio });
   const stopped = once(child, 'close');
   child.stderr.pipe(process.stderr, { end: false });
   const lines = createInterface({ input: child.stdout });
@@ -115,7 +118,25 @@ async function settledStars(page, since, expected) {
     row.started >= since && starViews.includes(row.name)).length, { since, starViews });
 }
 
+async function revealTopicFold(area) {
+  if (await area.getAttribute('data-topic-fold') === null ||
+      await area.getAttribute('data-topic-revealed') !== null ||
+      await area.getAttribute('data-topic-keys') !== null) return;
+  const projected = await area.getAttribute('data-topic-current') !== null;
+  const peek = area.locator(projected ? 'a[data-topic-id][aria-current="page"]' : 'a[data-rail-fold="peek"]');
+  await peek.hover();
+  await area.locator('xpath=self::*[@data-topic-revealed]').waitFor();
+}
+
 async function action(page, kind, id, button, { topic = null } = {}) {
+  if (kind === 'jump' || kind === 'switch') {
+    const clipped = await button.evaluate(node => {
+      const list = node.closest('.ol-topic-list');
+      return list?.parentElement.matches('.ol-own[data-topic-fold]:not([data-topic-keys],[data-topic-revealed])') &&
+        node.getBoundingClientRect().bottom > list.getBoundingClientRect().bottom;
+    });
+    if (clipped) await revealTopicFold(button.locator('xpath=ancestor::div[contains(@class,"ol-own")][1]'));
+  }
   await button.evaluate(node => node.scrollIntoView({ block: 'center' }));
   await page.evaluate(({ kind, id, topic }) => {
     window.speedTrace.action = { kind, id, topic }; window.speedTrace.endpoint = null;
@@ -196,8 +217,8 @@ let browser;
 try {
   servers.base = await fixture(base, 'base-fixture');
   servers.candidate = base === candidate ? servers.base : await fixture(candidate, 'candidate-fixture');
-  const shape = ({ messages, dossiers, topics, notebooks, stars, notebook_stars, large_messages, medium_messages }) =>
-    ({ messages, dossiers, topics, notebooks, stars, notebook_stars, large_messages, medium_messages });
+  const shape = ({ messages, dossiers, topics, notebooks, stars, notebook_stars, large_messages, medium_messages, agent_activity }) =>
+    ({ messages, dossiers, topics, notebooks, stars, notebook_stars, large_messages, medium_messages, agent_activity });
   report.fixture = shape(servers.base);
   assert.deepEqual(shape(servers.candidate), report.fixture);
   browser = await chromium.launch({ executablePath: chrome });
@@ -210,10 +231,12 @@ try {
     }
   }
 } finally {
-  try { await browser?.close(); }
+  let browserClosed = false;
+  try { await browser?.close(); browserClosed = true; }
   finally {
     const closed = await Promise.allSettled([...new Set(Object.values(servers))].map(value => value.close()));
     await writeFile(join(evidence, 'speed.json'), JSON.stringify(report, null, 2) + '\n');
     for (const result of closed) if (result.status === 'rejected') throw result.reason;
+    if (browserClosed) await writeFile(join(evidence, 'closed'), '1\n');
   }
 }

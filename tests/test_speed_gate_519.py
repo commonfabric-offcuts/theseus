@@ -1,15 +1,183 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
+import os
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from aim_next import speed_checks
-from tools import release_speed
+from aim_next import host_work, speed_checks
+from fixtures.scale_1250 import open_seed
+from tools import release_speed, release_speed_fixture
 
 
 class SpeedGateCase(unittest.TestCase):
+    def test_release_speed_fixture_surfaces_agent_activity_and_outputs(self):
+        checkout = Path(__file__).resolve().parents[1]
+        with TemporaryDirectory(prefix="speed-agents-") as folder:
+            root = Path(folder) / "seed"
+            output = subprocess.check_output([
+                sys.executable, "-I", str(checkout / "tools/release_speed_fixture.py"),
+                str(checkout), str(root), "--quick", "--seed-only",
+            ])
+            fixture = json.loads(output)
+            store, ledger = open_seed(root)
+
+            def fixture_view(name, **args):
+                answer = store.view("reader", name, args)
+                self.assertNotIn("error", answer, answer)
+                return answer
+
+            rail = fixture_view("workspace_topics", workspace_id="w", limit=7)["items"]
+            self.assertLessEqual({fixture["target_topic"], fixture["medium_topic"]},
+                                 {row["id"] for row in rail})
+
+            routine = subprocess.run([
+                sys.executable, "-I", str(checkout / "tools/release_speed_fixture.py"),
+                str(checkout), str(root), "--quick", "--seed-only", "--routine",
+            ], capture_output=True, text=True)
+            self.assertNotEqual(routine.returncode, 0)
+            self.assertIn("does not match the requested history", routine.stderr)
+
+            agents = fixture["agent_activity"]
+            self.assertEqual(len(agents), 8)
+            plan = release_speed_fixture.activity_plan(quick=False)
+            self.assertEqual(plan["scale-triage"], {"commands": 50_000, "posts": 6500, "hosted_turns": 6000})
+            self.assertEqual(plan["scale-builder"], {"commands": 25_000, "posts": 7500, "hosted_turns": 3000})
+            self.assertEqual(agents, release_speed_fixture.activity_plan(quick=True))
+            shares = [entry["posts"] / entry["commands"] for entry in agents.values()]
+            self.assertEqual((min(shares), max(shares)), (.13, .74))
+            team = {row["actor_id"]: row for row in fixture_view("workspace_team", workspace_id="w")["items"]}
+            self.assertEqual(set(team) - {"owner", "reader"}, set(agents))
+            self.assertEqual({actor for actor in agents if team[actor]["kind"] == "hosted"},
+                             {actor for actor, entry in agents.items() if entry["hosted_turns"]})
+            self.assertEqual(team["scale-triage"]["now"]["state"], "working")
+            self.assertTrue(all(team[actor]["last_recorded_act"] for actor in agents))
+            self.assertEqual(team["scale-triage"]["holds"]["deliveries"]["count"], 1)
+            self.assertEqual(team["scale-reviewer"]["holds"]["deliveries"]["count"], 0)
+
+            set_aside = fixture["set_aside_dossiers"]
+            cases = set_aside["cases"]
+            self.assertEqual({(case["starred"], case["trigger"]) for case in cases},
+                             {(starred, trigger) for starred in (False, True) for trigger in (
+                                 "agent discussion", "cover change", "names reader", "answers reader", "unaddressed")})
+            positions = fixture_view("stack_positions", topic_id=set_aside["topic_id"],
+                                     message_ids=[case["root_id"] for case in cases])
+            saved = {row["message_id"]: row["stack_position"] for row in positions["items"]}
+            for case in cases:
+                position = saved[case["root_id"]]
+                self.assertEqual(position["aside_revision"], 1)
+                self.assertEqual(position["through"], case["through"])
+
+            builder = "scale-builder"
+            topic = f"{builder}-work"
+            summary = next(row for row in ledger["messages"]
+                           if row["topic_id"] == topic and "signed field summary" in row["body"])
+            cover = fixture_view("dossier_cover", message_id=summary["id"])["cover"]
+            self.assertEqual((cover["by"], cover["payload"]["message_id"]), (builder, summary["id"]))
+            page = fixture_view("source", source_ref={"kind": "memory", "id": f"{builder}-page-0", "revision": 1})
+            self.assertEqual(page["author"], builder)
+            self.assertEqual([entry["id"] for entry in page["attachments"]], [f"{builder}-field-log"])
+            [release] = fixture_view("releases", limit=1)["items"]
+            self.assertEqual(len(release["items"]), 2)
+            for number in release["items"]:
+                item = fixture_view("pipeline_item", workspace_id="w", number=number)["item"]
+                [piece] = [piece for piece in item["pieces"] if piece["kind"] == "piece"]
+                self.assertEqual((item["glyph"], piece["started"]["by"]), ("shipped", builder))
+
+    def test_routine_speed_fixture_keeps_the_existing_board(self):
+        checkout = Path(__file__).resolve().parents[1]
+        with TemporaryDirectory(prefix="speed-routine-") as folder:
+            root = Path(folder) / "seed"
+            command = [sys.executable, "-I", str(checkout / "tools/release_speed_fixture.py"),
+                       str(checkout), str(root), "--quick", "--seed-only"]
+            fixture = json.loads(subprocess.check_output([*command, "--routine"]))
+            self.assertEqual(
+                (fixture["messages"], fixture["topics"], fixture["notebooks"], fixture["stars"], fixture["notebook_stars"],
+                 fixture["large_messages"], fixture["medium_messages"]),
+                (402, 13, 50, 25, 30, 95, 82),
+            )
+            self.assertEqual(fixture["resident"], "m-00000000000000000000000000000547")
+            self.assertNotIn("agent_activity", fixture)
+            self.assertNotIn("set_aside_dossiers", fixture)
+            store, _ = open_seed(root)
+            team = store.view("reader", "workspace_team", {"workspace_id": "w"})
+            self.assertNotIn("error", team, team)
+            self.assertEqual({row["actor_id"] for row in team["items"]}, {"owner", "reader", "worker"})
+
+            mismatched = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(mismatched.returncode, 0)
+            self.assertIn("does not match the requested history", mismatched.stderr)
+
+    def test_landing_receipt_refuses_dedicated_agent_history(self):
+        for field in ("agent_activity", "set_aside_dossiers"):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(ValueError, "used the dedicated agent fixture"):
+                    release_speed.steps({"repetitions": speed_checks.REPEATS, "version": "test",
+                                         "fixture": {field: {}}})
+
+    def test_speed_comparison_puts_disposable_data_in_the_selected_instance_temp(self):
+        with TemporaryDirectory(prefix="speed-owned-") as directory:
+            root = Path(directory)
+            playwright = root / "playwright"
+            playwright.mkdir()
+            (playwright / "package.json").write_text('{"version":"fixture"}')
+            receipt = {"version": "fixture"}
+
+            for returncode in (0, 1, -9, None):
+                with self.subTest(returncode=returncode):
+                    evidence = root / str(returncode)
+                    instance = root / ("selected-%s" % returncode)
+
+                    def browser(argv, **options):
+                        scratch = Path(argv[4]).parent
+                        expected, _ = host_work.temp_scope(instance)
+                        self.assertEqual(scratch.parent, expected)
+                        self.assertEqual({options["env"][name] for name in ("TMPDIR", "TMP", "TEMP")}, {str(expected)})
+                        self.assertEqual(options["pass_fds"], (int(options["env"]["AIM_SPEED_TEMP_LEASE"]),))
+                        self.assertEqual(host_work.sweep_test_temp(instance)["status"], "in use")
+                        browser_path = Path(argv[4])
+                        browser_path.mkdir()
+                        (browser_path / "instance.sqlite3").write_bytes(b"disposable")
+                        (browser_path / "speed.json").write_text(json.dumps(receipt))
+                        options["stdout"].write("browser record\n")
+                        if returncode in (0, 1):
+                            (browser_path / "closed").write_text("1\n")
+                        if returncode is None:
+                            raise subprocess.TimeoutExpired(argv, options["timeout"])
+                        return subprocess.CompletedProcess(argv, returncode)
+
+                    with patch.dict(os.environ, {"THESEUS_LOCK_DIR": str(root / "locks")}), \
+                            patch.object(host_work, "TEST_TEMP", root / "owned"), \
+                            patch.object(release_speed.release_check, "chrome_path", return_value="chrome"), \
+                            patch.object(release_speed.release_check, "playwright_path", return_value=str(playwright)), \
+                            patch.object(release_speed, "archive", return_value="archive"), \
+                            patch.object(release_speed, "steps", return_value={"base": {}, "candidate": {}}), \
+                            patch.object(release_speed.subprocess, "check_output", return_value="node"), \
+                            patch.object(release_speed.subprocess, "run", side_effect=browser):
+                        os.environ.pop("THESEUS_INSTANCE", None)
+                        if returncode is None:
+                            with self.assertRaises(subprocess.TimeoutExpired):
+                                release_speed.measure(root, "base", "candidate", evidence, node="node", instance=instance)
+                        elif returncode:
+                            with self.assertRaisesRegex(ValueError, "browser check failed"):
+                                release_speed.measure(root, "base", "candidate", evidence, node="node", instance=instance)
+                        else:
+                            result = release_speed.measure(root, "base", "candidate", evidence, node="node", instance=instance)
+                            self.assertEqual(result["commit"], "candidate")
+                        owned, _ = host_work.temp_scope(instance)
+                        leftovers = [path for path in owned.iterdir() if path.name != host_work.OWNER_FILE]
+                        if returncode in (-9, None):
+                            self.assertEqual(len(leftovers), 1)
+                            self.assertTrue((leftovers[0] / "browser/instance.sqlite3").is_file())
+                        else:
+                            self.assertEqual(leftovers, [])
+                    self.assertEqual(json.loads((evidence / "speed.json").read_text()), receipt)
+                    self.assertEqual((evidence / "browser.log").read_text(), "browser record\n")
+
     def test_timing_floor_uses_separated_samples_and_the_live_median(self):
         timing = speed_checks.definitions()[0]
         for live, candidate, tripped in (

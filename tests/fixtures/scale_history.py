@@ -61,6 +61,7 @@ def notes(randomizer, paragraphs):
 class History(Seed):
     target_topic = "target"
     target_last = False
+    team = ("reader", "worker")
 
     def __init__(self, root, shape=Shape()):
         self.shape = shape
@@ -69,7 +70,7 @@ class History(Seed):
         super().__init__(root, count=shape.target_messages)
 
     def populate(self):
-        self.command("workspace.create", {"id": "w", "title": "Synthetic field operations", "team": ["reader", "worker"]})
+        self.command("workspace.create", {"id": "w", "title": "Synthetic field operations", "team": list(self.team)})
         other = [f"field-{n:03}" for n in range(self.shape.topics - 1)]
         weights = [self.randomizer.randrange(1, 13) for _ in other]
         budget = self.shape.messages - self.shape.target_messages - len(other)
@@ -78,11 +79,11 @@ class History(Seed):
         for n in range(self.shape.messages - self.shape.target_messages - sum(allocations)):
             allocations[n] += 1
         if not self.target_last:
-            self.first = self.history(self.target_topic, self.shape.target_messages)
+            self.first = self.target_history()
         for topic, count in zip(other, allocations):
             self.history(topic, count)
         if self.target_last:
-            self.first = self.history(self.target_topic, self.shape.target_messages)
+            self.first = self.target_history()
         topics = [self.target_topic, *other]
         for n in range(self.shape.notebooks):
             topic = topics[n % len(topics)]
@@ -98,6 +99,9 @@ class History(Seed):
                          {"item_id": f"scale-page-{n}", "owner_scope": {"kind": "topic", "id": topic}},
                          {"item_revision": 0})
         self.dossiers = sum(row["reply_to"] is None for row in self.ledger)
+
+    def target_history(self):
+        return self.history(self.target_topic, self.shape.target_messages)
 
     def history(self, topic, count):
         randomizer = self.randomizer
