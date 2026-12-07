@@ -23,7 +23,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
 import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading } from './reply-stacks.mjs';
-import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, dossierOf } from './stack-order.mjs';
+import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf } from './stack-order.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -1574,6 +1574,8 @@ export class StackFeed {
     if (!cover) return null;
     const rootId = positionOf(stack)?.root_id ?? stack.head.id;
     const result = { cover, topicId: stack.head.topic_id, rootId };
+    const namer = stackName(stack)?.by;
+    if (namer) result.namer = namer;
     if (stack.head.id === rootId && stack.head.whisper === true) result.privateRoot = true;
     return result;
   }

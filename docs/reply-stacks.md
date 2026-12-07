@@ -413,9 +413,8 @@ their acts.
     replies also show here, read or not (item 413). Joins do not force
     additional read messages into this view; a join the reader makes opens
     the stack it went into instead (see Doing it).
-  - Open (↓): the original message and every reply; a dossier of more than
-    seven messages shows its newest seven and one row for the rest
-    (Earlier messages, below).
+  - Open (↓): the first message and the replies kept in view, with closed
+    runs of read replies in between (Open dossiers, below).
 
   A stack whose replies are all read shows its latest reply and the reader's
   starred replies when folded. A quiet agent dossier (below, 359) still begins as its header
@@ -505,7 +504,22 @@ their acts.
   the reply, attributed to the real agent. Other readers, human replies,
   agent thumbs, Conversations and whispers keep their existing behavior.
   There is no backfill.
-- **Earlier messages (item 476).** Open, a dossier of more than seven
+- **Open dossiers (item 556).** On a topic page the first message, the newest
+  message, starred or reacted messages, and unread messages stay visible.
+  So do the reader's newest message and the loaded parents of it and the
+  unread messages. A saved fold still has its own row. The page groups the
+  remaining replies into consecutive runs. Each run shows its count, authors
+  in their order of appearance and time range. While the first run has older
+  pages and the count is unknown, it says “earlier replies” and gives the last
+  time it covers. Opening that run uses the existing earlier-replies load.
+  Opening or refolding the other runs is local to the visit. The button keeps
+  focus. A read leaves the current cards in place. A send in the dossier
+  works out the runs again and keeps each on-screen run in place. A missing
+  parent of an unread reply stays unloaded. Repeated reply context starts
+  with one full row per parent, with the parent's time linking each later
+  reply to it. In a folded dossier, opening “Answers you” shows only that
+  answer beneath the pair and leaves the dossier folded.
+- **Earlier messages (item 476).** In the legacy Conversation feed, open, a dossier of more than seven
   messages shows its newest seven as cards and one row at the top of the
   folder for the rest: "8 earlier messages", with how many of them are new
   in red. The seven are the last seven as the dossier reads (its first message,

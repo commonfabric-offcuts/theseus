@@ -132,7 +132,14 @@ try {
         assert.match(await sent.locator('.folded-words').textContent(), /My confirmed reply/);
         assert.match(await section.locator(':scope > .dossier-cover').textContent(), /planning session has its own cover/);
         for (const id of arrived) assert.equal(await card(id).isVisible(), true);
-        assert.equal(await sent.evaluate(el => el.previousElementSibling?.classList.contains('reply-echo')), true);
+        const sharedContext = section.locator('.reply-echo').filter({
+          has: page.locator('[data-words="The notes from the planning session."]'),
+        });
+        assert.equal(await sharedContext.count(), 1);
+        assert.equal(await section.locator('.reply-echo-marker').count(), arrived.length);
+        const sentHasContext = await sent.evaluate(el =>
+          el.previousElementSibling?.classList.contains('reply-echo') || Boolean(el.querySelector('.reply-echo-marker')));
+        assert.equal(sentHasContext, true);
         await page.waitForFunction(() => !document.querySelector('.fold-ghost'));
         const after = (await sent.boundingBox()).y;
         Object.assign(observation, { before, after, arrived: arrived.length, focused: true });

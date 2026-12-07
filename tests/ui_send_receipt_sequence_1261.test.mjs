@@ -13,8 +13,8 @@ const start = app.indexOf('function placeSubmittedWriting(editor, item) {');
 const end = app.indexOf('\nfunction paintReview()', start);
 assert.ok(start > 0 && end > start);
 const owner = app.slice(start, end);
-function fixture(seq, {loaded = false, source = {}, block = null} = {}) {
-  const calls = [], messages = new Map(), entries = new Map(), notices = [], list = {};
+function fixture(seq, {loaded = false, source = {}, block = null, admit = true} = {}) {
+  const calls = [], placement = [], messages = new Map(), entries = new Map(), notices = [], list = {};
   let release = 0, paint = 0, unblock;
   const gate = new Promise(done => { unblock = done; });
   const item = {id:'submission',presentPending:true,topicId:'t',status:'confirmed',
@@ -27,7 +27,18 @@ function fixture(seq, {loaded = false, source = {}, block = null} = {}) {
     api:{view:async(name,args)=>{ calls.push({name,args}); if (name === block) await gate;
       return name === 'source' ? {instance_id:'i',source_ref:{kind:'message',id:'m'},topic_id:'t',seq:7,...source} : {instance_id:'i',items:[{id:'m',seq:args.cursor-1}]}; }},
     timingCall, bootstrap:{instance_id:'i'},checkedView,foregroundRead,messageEntries:entries,
-    views:{messages,messagesPage:(page,options)=>{ assert.equal(options.anchored,true); messages.set('m',page.items[0]); entries.set('m',{isConnected:true}); }},
+    views:{messages,messagesPage:(page,options)=>{
+      assert.equal(options.anchored,true); assert.equal(options.draw,false);
+      placement.push('admit');
+      if (!admit) return false;
+      messages.set('m',page.items[0]);
+      return true;
+    }, paintMessages:()=>{ placement.push('paint'); entries.set('m',{isConnected:true}); }},
+    regroupDossierAfterReply:(container,id)=>{
+      assert.equal(container,list); assert.equal(id,'parent'); assert.equal(messages.has('m'),true);
+      placement.push('regroup');
+      return true;
+    },
     $:name=>{ assert.equal(name,'messages'); return list; },
     stackFeed:null,dossierSends:new WeakMap(),
     drawn:(container,id)=>{ assert.equal(container,list); return messages.has(id); },
@@ -35,7 +46,7 @@ function fixture(seq, {loaded = false, source = {}, block = null} = {}) {
   };
   vm.createContext(context);
   vm.runInContext('const submittedPlacements = new Map();\n'+owner+'\nglobalThis.place=placeSubmittedWriting;',context);
-  return {context,item,calls,notices,unblock,place:()=>context.place({},item),released:()=>release,painted:()=>paint};
+  return {context,item,calls,placement,notices,unblock,place:()=>context.place({},item),released:()=>release,painted:()=>paint};
 }
 
 test('1261 usable committed receipt seq avoids only source and still reads the canonical topic page', async () => {
@@ -70,4 +81,16 @@ for (const block of ['source','topic_messages']) test('1261 authority/navigation
   const f=fixture(block === 'source' ? undefined : 42,{block}); const running=f.place();
   f.context.registry.generation++; f.unblock(); assert.equal(await running,false);
   assert.deepEqual(f.calls.map(x=>x.name),[block]); assert.equal(f.released(),1); assert.equal(f.painted(),0);
+});
+
+test('556 a local reply regroups after its page is admitted and before its cards are painted', async () => {
+  for (const admit of [true, false]) {
+    const f = fixture(42, {block:'topic_messages', admit});
+    f.item.sourceRef = {kind:'message', id:'parent'};
+    const running = f.place();
+    assert.deepEqual(f.placement, []);
+    f.unblock();
+    assert.equal(await running, admit);
+    assert.deepEqual(f.placement, admit ? ['admit', 'regroup', 'paint'] : ['admit']);
+  }
 });

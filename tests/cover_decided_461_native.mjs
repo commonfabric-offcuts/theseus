@@ -231,7 +231,7 @@ try {
       const answerOnlyStart = base + 1_000_000;
       await writeFile(clockFile, String(answerOnlyStart));
       const answerOnlyTopic = topic + '-answers';
-      await control({ method: 'navigation_topics', topics: [{ id: answerOnlyTopic, title: 'Choice-only cover' }] });
+      await control({ method: 'navigation_topics', topics: [{ id: answerOnlyTopic, title: 'Open dossiers that stay short' }] });
       const { message_id: answerOnlyRoot } = await commit({
         method: 'agent_message', operation_id: topic + '-answer-only-root', sender: 'person', topic_id: answerOnlyTopic,
         whole_topic: true, body: 'A cover with choices only.',
@@ -245,16 +245,61 @@ try {
       const firstId = await ask('answer-only-first', 'Where do the notes go?', 'In the Notebook', answerOnlyRoot, answerOnlyTopic);
       await visitAnswerOnly();
       await pick(firstId, 'In the Notebook', answerOnly, answerOnlyRoot);
-      const finalId = await ask('answer-only-final', 'When do we check again?', 'After the build', answerOnlyRoot, answerOnlyTopic);
+      const fallback = answerOnly.getByRole('button', { name: 'Reply below', exact: true });
+      await fallback.waitFor();
+      assert.equal(await answerOnly.locator('.cover-ask-field').isVisible(), false);
+      assert.equal(await fallback.isEnabled(), true);
+      assert.equal((await fallback.boundingBox()).height, width === 390 ? 44 : 28);
+      await answerOnly.screenshot({ path: join(out, `${width}-reply-below.png`), animations: 'disabled' });
+      await (width === 390 ? fallback.tap() : fallback.click());
+      const normalReply = page.locator(`#reply-${answerOnlyRoot}-writing-body`);
+      await normalReply.waitFor();
+      assert.equal(await normalReply.inputValue(), '');
+
+      const namer = 'fixture-outside-agent';
+      await commit({ method: 'agent_message', operation_id: topic + '-namer-join', sender: namer,
+        topic_id: answerOnlyTopic, join: true, whole_topic: true, body: 'I can check the venue.',
+        post_args: { reply_to: answerOnlyRoot, reply_without_quote: 'This covers the whole fixture dossier.' } });
+      await commit({ method: 'stack_act', kind: 'stack.name', operation_id: topic + '-name-answer-only',
+        sender: namer, message_id: answerOnlyRoot, args: { name: 'Open dossiers that stay short' } });
+      const finalQuestion = 'How should open dossiers work?\n\nKeep the record readable.', finalOption = 'B · Keep what matters';
+      const fullDecision = `${finalQuestion} → ${finalOption}`;
+      const quotedDecision = fullDecision.split('\n').map(line => '> ' + line).join('\n');
+      const finalId = await ask('answer-only-final', finalQuestion, finalOption, answerOnlyRoot, answerOnlyTopic);
       await visitAnswerOnly();
       assert.equal(await answerOnly.locator('.cover-decided').count(), 0);
       const answerOnlyEnd = answerOnlyStart + 600_000;
       await writeFile(clockFile, String(answerOnlyEnd));
       await page.clock.setFixedTime(new Date(answerOnlyEnd));
-      await pick(finalId, 'After the build', answerOnly, answerOnlyRoot);
+      await pick(finalId, finalOption, answerOnly, answerOnlyRoot);
+      const askField = answerOnly.locator('.cover-ask-field:enabled');
+      await askField.waitFor();
+      assert.equal(await askField.getAttribute('placeholder'), `Ask ${namer} about this…`);
       const afterFinalWait = await view('dossier_cover', { message_id: answerOnlyRoot });
       assert.equal(afterFinalWait.cover, null, 'only the recorded choices remain');
       assert.equal(afterFinalWait.answered_choices_at_ms, answerOnlyEnd);
+      const chosenReply = afterFinalWait.answered_choices.find(choice => choice.ask_id === finalId).answer.reply_id;
+      const sendAsk = async followUp => {
+        await askField.fill(followUp);
+        const send = answerOnly.getByRole('button', { name: 'Ask', exact: true });
+        await (width === 390 ? send.tap() : send.click());
+        let asks = [];
+        for (let attempt = 0; attempt < 50 && !asks.length; attempt++) {
+          const recorded = await view('topic_messages', { topic_id: answerOnlyTopic, direction: 'before', limit: 20 });
+          asks = recorded.items.filter(item => item.body === `${quotedDecision}\n\n${followUp}`);
+          if (!asks.length) await page.waitForTimeout(100);
+        }
+        assert.equal(asks.length, 1, 'the decision-only Ask sends exactly once');
+        assert.equal(asks[0].reply_to, answerOnlyRoot);
+        const sent = await view('source', { source_ref: { kind: 'message', id: asks[0].id } });
+        assert.equal(sent.intent, 'ask');
+        assert.deepEqual(sent.addressees, [namer]);
+        assert.deepEqual(sent.quotes, [{ source: { kind: 'cover', id: answerOnlyRoot,
+          revision: afterFinalWait.cover_revision, part: `decision.${chosenReply}` },
+          start: 0, end: Array.from(fullDecision).length, excerpt: fullDecision, section: 'Decided' }]);
+      };
+      await sendAsk('Can you confirm the schedule?');
+
       await visitAnswerOnly();
       const folded = answerOnly.locator('.cover-decided summary');
       await folded.waitFor();
@@ -263,10 +308,13 @@ try {
       assert.equal(await answerOnly.getAttribute('data-cover-quote-revision'), String(afterFinalWait.cover_revision));
       const inline = answerOnly.locator('.cover-wait .ask-choice-chip[data-result=chosen]');
       assert.equal(await inline.count(), 1);
-      assert.match(await inline.textContent(), /After the build/);
+      assert.match(await inline.textContent(), /Keep what matters/);
       await answerOnly.screenshot({ path: join(out, `${width}-answer-only.png`), animations: 'disabled' });
+      await askField.waitFor();
+      assert.equal(await askField.getAttribute('placeholder'), `Ask ${namer} about this…`);
+      await sendAsk('Can you confirm the venue?');
       report.push({ width, foldedDefault: true, savedOpen: true, recentInline: true, newestFirst: true,
-        decisionLines: width === 390 ? 2 : 1, answerOnly: true, sentQuote: width === 1280 });
+        decisionLines: width === 390 ? 2 : 1, answerOnly: true, answerOnlyAsk: true, sentQuote: width === 1280 });
     } finally {
       await context.close();
     }
