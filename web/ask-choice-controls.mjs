@@ -30,6 +30,7 @@ export class AskChoices {
     const state = this.state(row);
     const confirmed = row.answer?.reply_id && !this.removed(row.answer.reply_id);
     if (state && (confirmed || state.request && row.revision > state.request.expected.message_revision)) {
+      if (confirmed && state.busy) state.confirmedReply = row.answer.reply_id;
       return this.states.delete(keyOf(row));
     }
   }
@@ -60,16 +61,21 @@ export class AskChoices {
     let receipt, failure;
     try { receipt = await this.api.command(request); }
     catch (error) { failure = error; receipt = attemptOf(error)?.details; }
-    if (this.state(row) !== pending) return;
+    const reply = savedChoice(receipt, request, row);
+    const accepted = reply && !this.removed(reply);
+    if (this.state(row) !== pending) {
+      // A fresh read can paint this same answer before its command returns.
+      if (accepted && pending.confirmedReply === reply && this.current()) return receipt;
+      return;
+    }
     const exact = exactOperation(receipt, request) && receipt.kind === request.kind;
     const recorded = exact && receipt.recorded === true;
-    const reply = savedChoice(receipt, request, row);
     const refused = exact && ['rejected', 'retryable'].includes(receipt.status);
     const missed = refused ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
     if (reply) {
       // An unsend can reach this page before the old choice receipt does.
-      if (this.removed(reply)) this.states.delete(key);
-      else this.states.set(key, { reply, changed, notice: 'Answer saved.', anchor });
+      if (accepted) this.states.set(key, { reply, chosenOrdinal: ordinal, changed, notice: 'Answer saved.', anchor });
+      else this.states.delete(key);
     } else if (refused && recorded || !previous?.request && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
       const notice = missed.why || NOT_TAKEN[missed.kind] || 'The answer was refused.';
       this.states.set(key, { notice, anchor, ...(missed.kind === 'busy' ? { retry: request } : {}) });
@@ -81,6 +87,7 @@ export class AskChoices {
     if (this.current()) {
       changed();
       this.refresh(row.ask_id);
+      if (accepted) return receipt;
     }
   }
 
@@ -213,7 +220,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true } = {
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false } = {}) {
+  current = () => true, replyAfterEdit = false, answering } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
@@ -235,13 +242,16 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     chip.append(label, suffix);
     if (actionable) {
       chip.type = 'button'; controls.push(chip);
-      chip.onclick = event => {
+      chip.onclick = async event => {
         event.stopPropagation();
-        if (current()) return owner.choose(row, ordinal, () => showUpdate(doc, key), group);
+        if (!current()) return;
+        const recorded = answering?.();
+        const receipt = await owner.choose(row, ordinal, () => showUpdate(doc, key), group);
+        if (receipt) return recorded?.(receipt);
       };
     } else chip.setAttribute('aria-disabled', 'true');
     group.append(chip);
-    return { chip, suffix };
+    return { chip, label, suffix };
   });
   if (otherActionable) {
     const other = doc.createElement('button');
@@ -284,11 +294,16 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     };
     const paint = (active = false) => {
       const state = owner.state(row), ordinal = state?.request?.args.ordinal;
-      for (const [index, { chip, suffix }] of (actionable ? buttons.entries() : [])) {
+      for (const [index, { chip, label, suffix }] of (actionable ? buttons.entries() : [])) {
         const sending = Boolean(state?.busy && ordinal === index);
         chip.dataset.sending = String(sending);
         chip.disabled = Boolean(state?.busy || state?.reply || state?.request && ordinal !== index);
-        suffix.textContent = sending ? ' · sending…' : index === defaultOrdinal ? defaultWords : '';
+        const chosen = state?.chosenOrdinal;
+        if (chosen === undefined) delete chip.dataset.result;
+        else chip.dataset.result = chosen === index ? 'chosen' : 'other';
+        const words = chosen === index ? '✓ ' + row.options[index] : row.options[index];
+        if (label.textContent !== words) label.textContent = words;
+        suffix.textContent = sending ? ' · sending…' : chosen === undefined && index === defaultOrdinal ? defaultWords : '';
       }
       const other = controls.at(-1), check = edited && Boolean(state?.request);
       other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : 'Other…';

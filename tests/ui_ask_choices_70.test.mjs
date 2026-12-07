@@ -43,6 +43,21 @@ test('a refreshed canonical answer clears pending and a late unconfirmed result 
   assert.equal(choices.state(row), undefined);
 });
 
+for (const learned of ['answer', 'another-answer']) {
+  test('a choice completing after a refresh reports only its own accepted answer: ' + learned, async () => {
+    let finish, saved;
+    const choices = setup(request => new Promise(resolve => {
+      saved = receipt(request);
+      finish = () => resolve(saved);
+    }));
+    const pending = choices.choose(row, 1, () => {});
+    choices.learn({ ...row, answer: { reply_id: learned } });
+    finish();
+    assert.equal(await pending, learned === 'answer' ? saved : undefined);
+    assert.equal(choices.state(row), undefined);
+  });
+}
+
 test('a newer open Ask enables fresh choices without accepting stale events', async () => {
   const sent = [], choices = setup(async request => {
     sent.push(request); throw Error('Connection lost');
@@ -136,7 +151,8 @@ for (const order of ['before', 'after']) test('an unsend observed ' + order + ' 
   const unsend = () => { removed.add('answer'); choices.removeReply('answer'); };
   if (order === 'before') unsend();
   finish();
-  await choose;
+  const accepted = await choose;
+  assert.equal(Boolean(accepted), order === 'after');
   if (order === 'after') unsend();
   assert.equal(choices.state(row), undefined);
   assert.ok(repaints >= 2);
