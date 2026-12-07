@@ -5,7 +5,7 @@ from __future__ import annotations
 from bisect import bisect_right
 import json
 
-from .contract import _json
+from .contract import Refusal, _json
 from .delivery import _now_ms
 from .release_chart import MINUTE_MS, _parts, _pending_predictions, _previous_chart, _timestamp
 
@@ -19,23 +19,28 @@ def _read(db, key):
     return json.loads(row[0]) if row else None
 
 
-def remember_cover(db, message_id, actor, stands, revision):
+def _forecast(stands):
     if not stands or '"day_promises":' not in stands:
-        return
+        return {}
     try:
-        chart = _previous_chart(_parts(stands)[1])
+        return _previous_chart(_parts(stands)[1])
     except ValueError:
-        return
+        return {}
+
+
+def remember_cover(store, db, message_id, before, stands, revision):
+    chart = _forecast(stands)
     workspace = chart.get('prediction_workspace')
-    if chart.get('version') != 6 or not isinstance(workspace, str):
+    if chart.get('version') != 6 or not isinstance(workspace, str) or chart == _forecast(before):
         return
     binding = _read(db, 'release_day_cover.v1:' + workspace)
     if not binding or binding.get('message_id') != message_id:
         return
-    owner = db.execute("SELECT w.owner_id,w.coordinator_id FROM workspaces w JOIN pipelines p ON p.workspace_id=w.id "
-                       "WHERE w.id=? AND p.enabled=1 AND p.ships_in_releases=1", (workspace,)).fetchone()
-    if owner is None or actor not in (*owner, binding.get('registered_by'), 'theseus'):
-        return
+    pipeline = store._pipeline_row(db, workspace)
+    version = db.execute("SELECT version FROM workspaces WHERE id=?", (workspace,)).fetchone()
+    current = dict(store._pipeline_snapshot_versions(db, pipeline), workspace=version[0])
+    if chart.get('prediction_versions') != current:
+        raise Refusal("REVISION_CONFLICT", "The pipeline changed while preparing the day forecast. Refresh it from the current queue.")
     try:
         day = chart['day']
         at = day['at_ms']

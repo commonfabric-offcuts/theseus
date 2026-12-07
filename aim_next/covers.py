@@ -280,10 +280,9 @@ class Covers:
         entry = {"changed_fields": changed_cover_fields(before, value)}
         if note is not None:
             entry["note"] = note
-        version = self._record_act(db, "cover", message, "", actor, dict(value, revision_entry=entry), revision, tell=tell)
         if before.get("stands") != value.get("stands"):
-            remember_cover(db, message["id"], actor, value.get("stands"), revision)
-        return version
+            remember_cover(self, db, message["id"], before.get("stands"), value.get("stands"), revision)
+        return self._record_act(db, "cover", message, "", actor, dict(value, revision_entry=entry), revision, tell=tell)
 
     def _command_stack_birth(self, db, actor, envelope):
         root, topic = self._acted_message(db, actor, envelope["target"])

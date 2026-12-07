@@ -487,6 +487,52 @@ class DayCoverCase(PipelineCase):
         self.assertEqual(self.committed(self.refresh(1, chart=True)), {"status": "refreshed"})
         self.assertTrue(self.cover()["cover"]["stands"].startswith("Next: 2 items left"))
 
+    def test_cli_chart_resnapshots_when_a_lane_takes_next_before_publication(self):
+        previous = self.add("Previous deployment", section="now")
+        taken = self.add("Taken before the forecast can publish")
+        remaining = self.add("Still ready to start")
+        topic = "forecast-race-build"
+        self.build_topic(topic)
+        self.committed(self.bind(self.root))
+        self.deploy(1, items=[previous])
+        stamp = DEPLOYED_MS + 10 * MINUTE_MS
+        profile = self.profile("owner")
+
+        def write_chart():
+            out, err = io.StringIO(), io.StringIO()
+            code = cli.main(["--profile", str(profile), "cover", self.root, "--release-chart", "w1"],
+                            stdout=out, stderr=err)
+            return code, out.getvalue() + err.getvalue()
+
+        def take_after_snapshot(*args, **kwargs):
+            chart = snapshot(*args, **kwargs)
+            self.committed(self.command("pipeline.piece_start", {
+                "numbers": [taken], "topic_id": topic, "stage_id": "build", "take_next": True,
+                "clock": {"lane": "agent-a", "work_class": "core", "forecasts": [],
+                          "source": {"kind": "message", "id": self.root, "revision": 1}},
+            }, WORKSPACE, actor="agent-a"))
+            return chart
+
+        with patch("aim_next.release_chart._now_ms", return_value=stamp), \
+                patch("aim_next.prediction_miss._now_ms", return_value=stamp), \
+                patch("aim_next.pipeline._now_ms", return_value=stamp):
+            with patch("aim_next.cli_covers.snapshot", side_effect=take_after_snapshot):
+                code, words = write_chart()
+            self.assertEqual(code, 2, words)
+            self.assertIn("REVISION_CONFLICT", words)
+            self.assertEqual(self.cover()["cover_revision"], 0)
+            code, words = write_chart()
+            self.assertEqual(code, 0, words)
+
+        chart = _previous_chart(_parts(self.cover()["cover"]["stands"])[1])
+        self.assertEqual(chart["day"]["up_next"][0]["number"], remaining)
+        promises = {number: at for at, numbers in chart["day_promises"] for number in numbers}
+        self.assertEqual(set(promises), {remaining})
+        self.deploy(2, items=[taken, remaining], epoch=promises[remaining])
+        self.assertEqual(self.item(taken)["prediction_miss"]["promised_ms"], stamp + 45 * MINUTE_MS)
+        self.assertEqual(self.item(remaining)["prediction_miss"],
+                         {"number": remaining, "promised_ms": promises[remaining], "miss_minutes": 0})
+
     def test_chart_budget_includes_the_new_status_line(self):
         self.committed(self.bind(self.root))
         self.deploy(1)

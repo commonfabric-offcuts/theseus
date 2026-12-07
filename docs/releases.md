@@ -502,7 +502,9 @@ their outstanding prerequisite numbers under Waiting on other work. They
 receive no time until a later refresh sees that their prerequisites shipped.
 Each generated finish forecast keeps its covered item numbers and promised
 times in that cover revision. On the registered day cover, Core keeps an
-item's first published promise for grading. An item that reaches Build with
+item's first published promise for grading. Publishing a fresh chart checks
+both its cover revision and the pipeline snapshot it read. A queue change
+between reading and writing asks the writer to refresh the chart. An item that reaches Build with
 no published promise uses its recorded Build-entry estimate or size allowance.
 Deployment grades each item against that saved time. The release chart and
 Measurements read the same per-release `prediction-miss` records. Positive

@@ -571,7 +571,7 @@ def _day_snapshot(view, workspace, now, releases, recent, pending, shipped, wind
             'lead_cap_minutes': LEAD_CAP_MINUTES, 'releases': releases, 'build_allowance': True,
             **({'chart_asks': asks} if asks else {}),
             'recorded_shipments': sorted(shipped),
-            'prediction_workspace': workspace,
+            'prediction_workspace': workspace, 'prediction_versions': page.get('relevant_versions'),
             'day': {'at_ms': now, 'items_left': len(queue), 'queue': queue, 'shipped_items': shipped_count,
                     'pace_per_hour': shipped_count * (60 * MINUTE_MS) / sample if sample else 0, 'recent_releases': recent,
                     **({'held_now': held} if held else {}),
@@ -777,16 +777,18 @@ def _day_at(chart, previous, at, zone):
                      time_zone=getattr(zone, 'key', 'UTC'))
     queue = published.pop('queue', None)
     data = dict(chart, day_predictions=_prediction_groups(pending + added), day=published)
-    if queue is not None and expected is not None:
-        named = {row['number']: row['first_ms'] for row in rows if row['first_ms'] is not None}
-        promises = [(number, number, named.get(number, at + round(position * sample / shipped_count)))
-                    for position, number in enumerate(queue, 1)]
-        data['day_promises'] = _prediction_groups(promises)
-        # The finish promise must cover the latest of the item times shown on this cover.
-        finish = max(expected, max(stamp for _, _, stamp in promises))
-        published.update(expected_ms=finish, slow_ms=slow if slow is not None and slow > finish else None)
-    else:
-        data.pop('prediction_workspace', None)
+    if queue is not None:
+        data['day_promises'] = []
+        if expected is not None:
+            named = {row['number']: row['first_ms'] for row in rows if row['first_ms'] is not None}
+            promises = [(number, number, named.get(number, at + round(position * sample / shipped_count)))
+                        for position, number in enumerate(queue, 1)]
+            data['day_promises'] = _prediction_groups(promises)
+            # The finish promise covers the latest of the item times shown on this cover.
+            finish = max(expected, max(stamp for _, _, stamp in promises))
+            published.update(expected_ms=finish, slow_ms=slow if slow is not None and slow > finish else None)
+    if data.get('prediction_versions') is None:
+        data.pop('prediction_versions', None)
     data.pop('recorded_shipments', None)
     return data
 
@@ -939,6 +941,9 @@ def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True, pre
             old_show_next = not window or window['start_ms'] <= previous_at < window['end_ms']
             if show_next == old_show_next:
                 old_day = _day_at(chart, previous, previous_at, zone)
+                if 'prediction_versions' in previous:
+                    # A newer pipeline revision alone does not change the forecast.
+                    old_day['prediction_versions'] = previous['prediction_versions']
         chart = _day_at(chart, previous, now, zone)
         if show_next:
             keep_note = preserve_authored_next and _without_day_summary(before, previous_day) == before

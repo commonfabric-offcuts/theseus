@@ -182,6 +182,12 @@ export function parseReleaseChart(source) {
     if (typeof data.prediction_workspace !== 'string' || !data.prediction_workspace ||
         !validPredictions(data, 'day_promises')) return null;
     fields.push('day_promises', 'prediction_workspace');
+    if (Object.hasOwn(data, 'prediction_versions')) {
+      const versions = ['pipeline', 'pipeline_facts', 'workspace'];
+      if (!objectWith(data.prediction_versions, versions) || versions.some(key =>
+        !Number.isSafeInteger(data.prediction_versions[key]) || data.prediction_versions[key] < 0)) return null;
+      fields.push('prediction_versions');
+    }
   }
   if (data?.version === 6 && data.build_allowance === true) fields.push('build_allowance');
   const scoped = data?.version === 6 && Object.hasOwn(data, 'range');
