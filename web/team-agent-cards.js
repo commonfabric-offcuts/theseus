@@ -1,8 +1,8 @@
+import { TeamCardCalendar } from './team-agent-calendar.js';
 import { ROLE_LABELS, roleChips } from './role-chips.mjs';
 import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintWork } from './topic-state.mjs';
-import { TeamCardCalendar } from './team-agent-calendar.js';
 
 const MINUTE = 60_000;
 const MAX_BATCH = 8;
@@ -282,6 +282,7 @@ export class TeamCardViews {
   }
 
   observe(grid) {
+    this.calendar.retain(grid);
     for (const card of this.observed) {
       if (grid.contains(card)) continue;
       this.observer.unobserve(card);
@@ -301,7 +302,6 @@ export class TeamCardViews {
     for (const [actor, mount] of this.mounts) {
       if (!grid.contains(mount.card)) this.mounts.delete(actor);
     }
-    this.calendar.retain(grid);
   }
 
   refresh() {
@@ -414,12 +414,12 @@ export class TeamCardViews {
 
   dispose() {
     this.disposed = true;
+    this.calendar.dispose();
     this.observer.disconnect();
     this.win.clearInterval(this.tick);
     if (this.scheduled) this.win.cancelAnimationFrame(this.scheduled);
     this.doc.removeEventListener('visibilitychange', this.visibility);
     this.dialog?.close();
-    this.calendar.dispose();
     this.style.remove();
   }
 }
