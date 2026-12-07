@@ -113,9 +113,10 @@ selects1. The rail menu uses the same choice writer.
   on the current page, without navigating. Hovering a rail topic is not
   selecting it; hidden, clipped or unringed focus takes no Return. A button
   or link showing its actual focus ring keeps its activation. Return in
-  writing stays owned by that field. Click a dossier's name or ✎ to rename;
-  Return or Escape in its title field saves. Space still folds and
-  opens the dossier. (`web/pane-keys.mjs`, `web/message-menu.mjs`, item 784)
+  writing stays owned by that field. Double-click or double-tap a dossier
+  title, or press its pencil, to rename. Return in the title field saves
+  and Escape cancels. Space on the dossier's chevron still folds and opens
+  it. (`web/pane-keys.mjs`, `web/message-menu.mjs`, items 784 and 565)
 - **⌘C** (Ctrl-C off a Mac, as ⌘A is, `web/writing-input.mjs`) with no words
   selected copies the lit message's words as written: the message the pointer
   or the keys lit last, the one Return answers, and a cut-off message whole.
