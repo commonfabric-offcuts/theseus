@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, variant = 'all'] = process.argv.slice(2);
+const before = process.argv.includes('--before');
+await mkdir(output, { recursive: true });
+const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const commits = async request => {
+  const receipt = await control(request);
+  assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  return receipt.result;
+};
+const report = [];
+let browser;
+
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
+    const name = [width, theme].join('-');
+    if (variant !== 'all' && variant !== name) continue;
+    const topic = 'pending-ask-' + name;
+    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop questions' }] });
+    const post = (key, body, fields) => commits({
+      method: 'agent_message', operation_id: topic + key, topic_id: topic,
+      whole_topic: true, body, ...fields,
+    });
+    const { message_id: root } = await post('-first', 'When does the workshop open?', { sender: 'person' });
+    await post('-old-answer', 'The workshop opens at nine.', { sender: agent, join: true, post_args: {
+      reply_to: root, addressees: [actor], intent: 'tell', reply_without_quote: 'The workshop opening time.',
+    } });
+    await commits({
+      method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: root,
+      operation_id: topic + '-cover', args: { nature: 'Question', stands: 'The workshop opens at nine.' },
+    });
+    await commits({
+      method: 'stack_act', kind: 'stack.level', sender: actor, message_id: root,
+      operation_id: topic + '-fold', args: { level: 'folded' },
+    });
+    const inline = width === 1280;
+    const reducedMotion = theme === 'dark' ? 'reduce' : 'no-preference';
+    const context = await browser.newContext({
+      viewport: { width, height: 980 }, colorScheme: theme, reducedMotion, hasTouch: width === 390,
+    });
+    try {
+      if (theme === 'light') await context.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
+      const page = await context.newPage();
+      const views = [];
+      const pageErrors = [];
+      page.setDefaultTimeout(8_000);
+      page.on('pageerror', error => pageErrors.push(error.message));
+      page.on('request', request => {
+        if (new URL(request.url()).pathname === '/api/view') views.push(request.postDataJSON()?.name);
+      });
+      await page.goto(origin + '/?topic=' + topic);
+      await page.locator('body[data-ready=true]').waitFor();
+      const dossier = page.locator(`#messages .reply-stack[data-dossier="${root}"]`);
+      const pair = dossier.locator('.stack-answer-pair');
+      await pair.getByText('The workshop opens at nine.', { exact: true }).waitFor();
+      assert.equal(await dossier.getAttribute('data-fold'), 'folded');
+
+      const cover = dossier.locator('.dossier-cover');
+      const field = cover.locator('.cover-ask-field:enabled');
+      const question = 'Which room is the workshop in?';
+      await field.fill(question);
+      let send = cover.getByRole('button', { name: 'Ask', exact: true });
+      if (inline) {
+        await cover.getByRole('button', { name: 'Open in composer ↗', exact: true }).click();
+        await page.locator(`#reply-${root}-writing-body`).waitFor();
+        send = page.locator(`#reply-${root}-send`);
+      }
+      const response = page.waitForResponse(receipt => {
+        if (receipt.request().method() !== 'POST') return false;
+        return receipt.request().postDataJSON()?.kind === 'message.send';
+      });
+      if (width === 390) await send.tap();
+      else await send.click();
+      const sent = await (await response).json();
+      assert.equal(sent.status, 'committed', JSON.stringify(sent));
+      const pending = dossier.locator('.stack-pending-question');
+      if (before) {
+        await dossier.locator('.stack-record-preview').getByText(question, { exact: true }).waitFor();
+        assert.ok(await pair.getByText('The workshop opens at nine.', { exact: true }).isVisible());
+        assert.equal(await pending.count(), 0);
+        assert.equal(await pair.getByText('The workshop opens at nine.', { exact: true }).count(), 1);
+      } else {
+        await pending.waitFor();
+        assert.match(await pending.textContent(), /You asked:.*Which room is the workshop in\?/);
+        assert.ok((await pending.textContent()).includes(agent));
+        assert.equal(await pending.locator('.item-waiting > span').count(), 3);
+        assert.equal(await pending.locator('.item-waiting > span').first().evaluate(dot => getComputedStyle(dot).animationName),
+          reducedMotion === 'reduce' ? 'none' : 'item-waiting');
+        assert.equal(await dossier.getByText(question, { exact: true }).filter({ visible: true }).count(), 1);
+        assert.equal(await pair.getByText('The workshop opens at nine.', { exact: true }).count(), 0);
+        assert.ok(await pending.evaluate(row => row.previousElementSibling.classList.contains('stack-replies')));
+      }
+      assert.equal(await dossier.getAttribute('data-fold'), 'folded');
+      const throughSend = [...views];
+      await dossier.screenshot({ path: join(output, name + '-pending.png') });
+
+      await post('-answer', 'The workshop is in Room Four.', { sender: agent, post_args: {
+        reply_to: sent.result.message_id, addressees: [actor], intent: 'tell',
+        reply_without_quote: 'Answer the most recent workshop question.',
+      } });
+      await pair.getByText('The workshop is in Room Four.', { exact: true }).waitFor();
+      assert.equal(await pending.count(), 0);
+      assert.match(await pair.textContent(), /You asked:.*Which room is the workshop in\?/);
+      if (!before && width === 1280 && theme === 'dark') {
+        const other = 'fixture-outside-agent';
+        await post('-second-agent', 'I can help with the workshop.', { sender: other, join: true, post_args: {
+          reply_to: root, reply_without_quote: 'Join the workshop dossier.',
+        } });
+        await post('-both', 'Can you both check the projector?', { sender: 'person', post_args: {
+          reply_to: root, addressees: [agent, other], intent: 'ask', reply_without_quote: 'Ask both workshop agents.',
+        } });
+        await pending.getByText('Can you both check the projector?', { exact: true }).waitFor();
+        const names = await pending.locator('.stack-pending-recipients').textContent();
+        assert.ok(names.includes(agent) && names.includes(other));
+        await dossier.screenshot({ path: join(output, name + '-two-agents.png') });
+        const newer = await post('-newer', 'Can I open the room early?', { sender: 'person', post_args: {
+          reply_to: root, addressees: [agent], intent: 'ask', reply_without_quote: 'Ask about early access.',
+        } });
+        await pending.getByText('Can I open the room early?', { exact: true }).waitFor();
+        const late = await post('-late-answer', 'Confirming the workshop starts at nine.', { sender: agent, post_args: {
+          reply_to: root, addressees: [actor], intent: 'tell', reply_without_quote: 'Confirm the opening time.',
+        } });
+        await dossier.locator(`[data-id="${late.message_id}"]`).waitFor({ state: 'attached' });
+        await page.reload();
+        await page.locator('body[data-ready=true]').waitFor();
+        await dossier.locator(`[data-id="${late.message_id}"]`).waitFor({ state: 'attached' });
+        await pending.getByText('Can I open the room early?', { exact: true }).waitFor();
+        await post('-newer-answer', 'Yes, by eight.', { sender: agent, post_args: {
+          reply_to: newer.message_id, addressees: [actor], intent: 'tell', reply_without_quote: 'Answer the access question.',
+        } });
+        await pair.getByText('Yes, by eight.', { exact: true }).waitFor();
+        assert.equal(await pending.count(), 0);
+        const last = await post('-last-old-answer', 'The opening time is still nine.', { sender: agent, post_args: {
+          reply_to: root, addressees: [actor], intent: 'tell', reply_without_quote: 'Confirm the older answer.',
+        } });
+        await dossier.locator(`[data-id="${last.message_id}"]`).waitFor({ state: 'attached' });
+        assert.ok(await pair.getByText('Yes, by eight.', { exact: true }).isVisible());
+        assert.equal(await pending.count(), 0);
+      }
+      assert.deepEqual(pageErrors, []);
+      report.push({ name, inline, reducedMotion, throughSend });
+    } finally {
+      await context.close();
+    }
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null }, errors());
+  await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+}

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 from collections import OrderedDict
-from contextlib import closing
 from heapq import nsmallest
 from secrets import token_urlsafe
 from threading import Lock
@@ -29,9 +28,8 @@ MESSAGE_WRITES = ("message.post", "message.send", "topic.create_and_send", "open
 
 CARD_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
 CARD_TOPIC_LIMIT = 3
-CARD_HISTORY_WINDOW = 256
-CARD_HISTORY_CATALOG_LIMIT = 256
 CARD_HISTORY_CURSOR_LIMIT = 256
+CARD_HISTORY_TOKEN_BYTES = 24
 _CARD_HISTORY_CURSORS = OrderedDict()
 _CARD_HISTORY_CURSORS_LOCK = Lock()
 CARD_PUBLICATION_KINDS = ("message.post", "message.send", "topic.create_and_send", "opening.publish",
@@ -39,53 +37,48 @@ CARD_PUBLICATION_KINDS = ("message.post", "message.send", "topic.create_and_send
 CARD_MENTIONS = re.compile(r"^(?:@[A-Za-z0-9_.-]+(?=[\s,:;!?]|$)[\s,:;]*)+")
 CARD_PUBLICATIONS = ("o.kind IN (" + ",".join(repr(kind) for kind in CARD_PUBLICATION_KINDS)
                      + ") AND m.private_to IS NULL AND " + VISIBLE)
-CARD_OPERATION_MESSAGES = """
-    FROM operations o INDEXED BY operations_actor_recorded
-    CROSS JOIN messages m INDEXED BY sqlite_autoindex_messages_2
-      ON m.author_id=o.actor_id AND m.operation_id=o.id
-"""
-CARD_PREVIEW_RANGE = "o.recorded_ms>=:since AND o.recorded_ms<=:now"
-CARD_PREVIEW_FLOOR = """
-    SELECT o.recorded_ms,o.rowid AS operation_order
-    FROM operations o INDEXED BY operations_actor_recorded
-    WHERE o.actor_id=:member AND """ + CARD_PREVIEW_RANGE + """
-    ORDER BY o.recorded_ms DESC,o.rowid DESC LIMIT 1 OFFSET :offset
-"""
-RECENT_CARD_TOPICS = """
-    SELECT t.id AS topic_id,m.seq,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix
-""" + CARD_OPERATION_MESSAGES + """
-    JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
-    WHERE o.actor_id=:member AND {position}
-      AND """ + CARD_PUBLICATIONS + " AND " + READABLE + """
-    ORDER BY o.recorded_ms DESC,o.rowid DESC
+# Ownership keeps a workspace membership row. An ordinary topic keeps
+# its creator's participation row, even if inactive. An agent can create a
+# standing Conversation without a participation row, so include that route.
+CARD_READER_TOPICS = """
+    SELECT t.id
+    FROM workspace_members member INDEXED BY actor_workspaces
+    CROSS JOIN topics t INDEXED BY workspace_topics ON t.workspace_id=member.workspace_id
+    WHERE member.actor_id=:actor
+    UNION
+    SELECT t.id
+    FROM topic_participants p INDEXED BY participant_topics
+    CROSS JOIN topics t ON t.id=p.topic_id
+    WHERE p.actor_id=:actor AND (p.active=1 OR t.creator_id=:actor)
+    UNION
+    SELECT t.id FROM topics t INDEXED BY outcome_conversation
+    WHERE (SELECT kind FROM actors WHERE id=:actor)='agent'
+      AND t.kind='conversation' AND t.creator_id=:actor
 """
 
-# Read a fixed-size operation window before looking at any message or
-# topic. A separate rowid seek resumes efficiently even within a tied time.
-CARD_HISTORY_OPERATIONS = """
-    SELECT o.rowid AS operation_order,o.recorded_ms,o.kind
-    FROM operations o INDEXED BY operations_actor_recorded
-    WHERE o.actor_id=:member AND {position}
-    ORDER BY o.recorded_ms DESC,o.rowid DESC LIMIT :limit
-"""
-CARD_HISTORY_POSTS = """
-    SELECT o.rowid AS operation_order,m.seq,t.id AS topic_id,
-           substr(CAST(t.title AS BLOB),1,1025) AS title_prefix
-    FROM json_each(:orders) requested
-    CROSS JOIN operations o ON o.rowid=requested.value
-    CROSS JOIN messages m INDEXED BY sqlite_autoindex_messages_2
-      ON m.author_id=o.actor_id AND m.operation_id=o.id
-    JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
-    WHERE o.actor_id=:member AND """ + CARD_PUBLICATIONS + " AND " + READABLE
-
-CARD_HISTORY_MORE_TOPICS = """
-    SELECT 1 FROM topics t JOIN workspaces w ON w.id=t.workspace_id
-    WHERE t.id NOT IN (SELECT value FROM json_each(:emitted)) AND """ + READABLE + """
-      AND EXISTS (
-          SELECT 1 FROM messages m INDEXED BY public_actor_writing
-          WHERE m.topic_id=t.id AND m.author_id=:member AND m.private_to IS NULL AND m.seq<=:through_seq
-      )
-    LIMIT 1
+CARD_TOPIC_ROWS = """
+    WITH reader_topics AS (""" + CARD_READER_TOPICS + """)
+    SELECT t.id AS topic_id,post.seq,substr(CAST(t.title AS BLOB),1,1025) AS title_prefix,
+           publication.recorded_ms,publication.rowid AS operation_order
+    FROM reader_topics reader
+    CROSS JOIN topics t ON t.id=reader.id
+    CROSS JOIN workspaces w ON w.id=t.workspace_id
+    CROSS JOIN operations publication ON publication.rowid=(
+        SELECT o.rowid
+        FROM messages m INDEXED BY public_actor_writing
+        CROSS JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id
+        WHERE m.topic_id=t.id AND m.author_id=:member
+          AND """ + CARD_PUBLICATIONS + """
+          AND (:since IS NULL OR o.recorded_ms BETWEEN :since AND :now)
+          AND (:through IS NULL OR o.rowid<=:through)
+          AND (:before_order IS NULL OR
+              (o.recorded_ms IS NOT NULL,coalesce(o.recorded_ms,0),o.rowid)
+                < (:before_timed,:before_ms,:before_order))
+        ORDER BY o.recorded_ms DESC,o.rowid DESC LIMIT 1
+    )
+    CROSS JOIN messages post ON post.author_id=publication.actor_id AND post.operation_id=publication.id
+    WHERE t.id NOT IN (SELECT value FROM json_each(:excluded)) AND """ + READABLE + """
+    ORDER BY publication.recorded_ms DESC,publication.rowid DESC LIMIT :count
 """
 
 CARD_POSTS = (
@@ -111,10 +104,9 @@ def card_history_position(stamp, order):
 class CardHistory:
     """One open All sheet, with one position per topic it has emitted."""
 
-    def __init__(self, identity, through, through_seq):
+    def __init__(self, identity, through):
         self.identity = identity
         self.through = through
-        self.through_seq = through_seq
         self.emitted = {}
         self.lock = Lock()
 
@@ -128,9 +120,9 @@ class CardHistory:
             return cursor
 
     def continuation(self, operation):
-        token = token_urlsafe(24)
-        # Raw journal positions stay inside Core, including when an entire
-        # window contains hidden material. Old bookmarks expire on restart.
+        token = token_urlsafe(CARD_HISTORY_TOKEN_BYTES)
+        # The publication position stays inside Core. Bookmarks expire
+        # when the bounded cache evicts them or Core restarts.
         with _CARD_HISTORY_CURSORS_LOCK:
             _CARD_HISTORY_CURSORS[token] = (self, operation["recorded_ms"], operation["operation_order"])
             while len(_CARD_HISTORY_CURSORS) > CARD_HISTORY_CURSOR_LIMIT:
@@ -434,24 +426,12 @@ class Team(TeamOutputs):
                           "work": works[row["topic_id"]], "post": posts[row["seq"]]})
         return items
 
-    def _team_card_recent_topics(self, db, actor, member, since, now):
-        scope = {"actor": actor, "member": member, "since": since, "now": now, "offset": CARD_HISTORY_WINDOW - 1}
-        floor = db.execute(CARD_PREVIEW_FLOOR, scope).fetchone()
-        positions = (CARD_PREVIEW_RANGE,)
-        if floor is not None:
-            scope.update(floor_ms=floor["recorded_ms"], floor_order=floor["operation_order"])
-            # The rowid range bounds reads even if the oldest timestamp in
-            # the window is shared by thousands of earlier operations.
-            positions = ("o.recorded_ms>:floor_ms AND o.recorded_ms<=:now",
-                         "o.recorded_ms=:floor_ms AND o.rowid>=:floor_order")
-        recent = {}
-        for position in positions:
-            with closing(db.execute(RECENT_CARD_TOPICS.format(position=position), scope)) as rows:
-                for row in rows:
-                    recent.setdefault(row["topic_id"], row)
-                    if len(recent) == CARD_TOPIC_LIMIT:
-                        return list(recent.values())
-        return list(recent.values())
+    def _team_card_topic_page(self, db, actor, member, count, *, since=None, now=None,
+                              through=None, before=(False, 0, None), excluded=()):
+        return db.execute(CARD_TOPIC_ROWS, {
+            "actor": actor, "member": member, "count": count, "since": since, "now": now, "through": through,
+            "before_timed": before[0], "before_ms": before[1], "before_order": before[2], "excluded": _json(excluded),
+        }).fetchall()
 
     def _view_workspace_team_cards(self, db, actor, args):
         actor_ids, allow_missing = self._team_batch_ids(args)
@@ -462,7 +442,7 @@ class Team(TeamOutputs):
         rows, authors = [], []
         cards = {identity: {"actor_id": identity, "working_in": None, "topics": []} for identity in actor_ids}
         for identity in actor_ids:
-            recent = self._team_card_recent_topics(db, actor, identity, since, now)
+            recent = self._team_card_topic_page(db, actor, identity, CARD_TOPIC_LIMIT, since=since, now=now)
             rows.extend(recent)
             authors.extend([identity] * len(recent))
         for identity, topic in zip(authors, self._team_card_topic_rows(db, actor, rows)):
@@ -492,76 +472,28 @@ class Team(TeamOutputs):
             history, before_ms, before_order = CardHistory.resume(cursor["token"], owner)
         else:
             through = db.execute("SELECT coalesce(max(rowid),0) FROM operations").fetchone()[0]
-            through_seq = db.execute("SELECT coalesce(max(seq),0) FROM messages").fetchone()[0]
-            history = CardHistory(owner, through, through_seq)
+            history = CardHistory(owner, through)
             before_ms = before_order = None
-        scope = {"actor": actor, "member": identity, "before_order": before_order, "before_ms": before_ms}
-        operations = self._team_card_history_operations(db, scope)
-        window = operations[:CARD_HISTORY_WINDOW]
-        by_order = {row["operation_order"]: row for row in window}
-        orders = [order for order, row in by_order.items()
-                  if order <= history.through and row["kind"] in CARD_PUBLICATION_KINDS]
-        posts = {row["operation_order"]: row for row in db.execute(CARD_HISTORY_POSTS, dict(scope, orders=_json(orders)))}
-        anchor = card_history_position(before_ms, before_order) if cursor else None
+        anchor = card_history_position(before_ms, before_order)
         with history.lock:
-            seen, rows = set(), []
-            for order in orders:
-                row = posts.get(order)
-                if row is None or row["topic_id"] in seen:
-                    continue
-                topic = row["topic_id"]
-                seen.add(topic)
-                prior = history.emitted.get(topic)
-                if prior is not None and anchor is not None and prior >= anchor:
-                    continue
-                rows.append(row)
-                if len(rows) > limit:
-                    break
+            # A topic already emitted before this bookmark stays emitted if
+            # its newest post disappears. Later emissions do not affect a retry.
+            excluded = [topic for topic, prior in history.emitted.items() if prior >= anchor]
+            rows = self._team_card_topic_page(db, actor, identity, limit + 1, through=history.through,
+                                              before=anchor, excluded=excluded)
             shaped = self._team_card_topic_rows(db, actor, rows[:limit])
             items = {row["seq"]: dict(item, position=row["seq"]) for row, item in zip(rows, shaped)}
-            page = _bounded_page({"instance_id": self.instance_id}, rows, limit, lambda row: items[row["seq"]], "position")
+            cursor_shape = {"token": "x" * (CARD_HISTORY_TOKEN_BYTES * 4 // 3)}
+            page = _bounded_page({"instance_id": self.instance_id}, rows, limit, lambda row: items[row["seq"]],
+                                 lambda _: cursor_shape)
             emitted = rows[:len(page["items"])]
             for row in emitted:
-                order = row["operation_order"]
-                position = card_history_position(by_order[order]["recorded_ms"], order)
-                history.emitted[row["topic_id"]] = max(history.emitted.get(row["topic_id"], position), position)
+                position = card_history_position(row["recorded_ms"], row["operation_order"])
+                topic = row["topic_id"]
+                history.emitted[topic] = max(history.emitted.get(topic, position), position)
             if page["next_cursor"] is not None:
-                page["next_cursor"] = history.continuation(by_order[emitted[-1]["operation_order"]])
-            elif len(operations) > len(window):
-                # A small catalog can prove there are no remaining topics
-                # with keyed existence probes. Otherwise keep walking in
-                # operation windows without scanning the topic catalog.
-                last = window[-1]
-                position = card_history_position(last["recorded_ms"], last["operation_order"])
-                full_catalog = (len(history.emitted) > CARD_HISTORY_CATALOG_LIMIT or db.execute(
-                    "SELECT rowid FROM topics ORDER BY rowid LIMIT 1 OFFSET ?", (CARD_HISTORY_CATALOG_LIMIT,),
-                ).fetchone() is not None)
-                if full_catalog or db.execute(
-                    CARD_HISTORY_MORE_TOPICS,
-                    dict(scope, emitted=_json([topic for topic, sent in history.emitted.items() if sent >= position]),
-                         through_seq=history.through_seq),
-                ).fetchone():
-                    page["next_cursor"] = history.continuation(last)
+                page["next_cursor"] = history.continuation(emitted[-1])
             return page
-
-    def _team_card_history_operations(self, db, scope):
-        rows = []
-
-        def take(position):
-            if len(rows) <= CARD_HISTORY_WINDOW:
-                rows.extend(db.execute(CARD_HISTORY_OPERATIONS.format(position=position),
-                                       dict(scope, limit=CARD_HISTORY_WINDOW + 1 - len(rows))))
-
-        if scope["before_ms"] is not None:
-            take("o.recorded_ms=:before_ms AND o.rowid<:before_order")
-            take("o.recorded_ms<:before_ms")
-        elif scope["before_order"] is None:
-            take("o.recorded_ms IS NOT NULL")
-        if scope["before_order"] is not None and scope["before_ms"] is None:
-            take("o.recorded_ms IS NULL AND o.rowid<:before_order")
-        else:
-            take("o.recorded_ms IS NULL")
-        return rows
 
     def _team_member(self, db, reader, row, card_since=None):
         identity = row["actor_id"]

@@ -392,7 +392,9 @@ def awaiting_fields(db, actor, topic, items):
     names it wherever it is stacked (as the Conversation's Answered reads an answer), a message on the record by
     someone else after it that names the reader (an Ask or a Tell to them), or an agent's thumbs-up on it, its "got
     it" (one given counts after it is taken back: the first reply was made). False on every other message. It is read
-    from what is stored, never stored: showing it changes nothing."""
+    from what is stored, never stored: showing it changes nothing. An addressed Ask's folded summary additionally
+    uses awaiting_ask_reply, based on the same delivery facts, direct reply links and agent thumbs. A later
+    unrelated message can end the general card wait while this Ask still awaits its answer."""
     start = db.execute("SELECT value FROM metadata WHERE key=?", (WAIT_FROM_KEY,)).fetchone()
     own = [item for item in items if item["author_id"] == actor and not item.get("whisper") and not item.get('removal')
            and start is not None and item["seq"] >= int(start[0])]
@@ -427,10 +429,13 @@ def awaiting_fields(db, actor, topic, items):
             "SELECT m.id FROM messages m JOIN json_each(m.addressees) n JOIN actors a ON a.id=n.value "
             "WHERE m.id IN (%s) AND a.kind='agent'" % marks, ids)}
     unattended = {item["id"] for item in own} - received - named_agents
+    waiting_asks = (received - answered) & named_agents
     others = {}
     for item in items:
         item["no_agent_notified"] = item["id"] in unattended
         item["awaiting_reply"] = False
+        if item["author_id"] == actor and item.get("intent") == "ask" and item.get("addressees"):
+            item["awaiting_ask_reply"] = item["id"] in waiting_asks
         if item["id"] not in received or item["id"] in answered or named is not None and named > item["seq"]:
             continue
         root = item["stack_position"]["root_id"]

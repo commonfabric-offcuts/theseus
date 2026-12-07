@@ -344,15 +344,15 @@ export async function visibleReturn784Checks({ check, page, until, control, shot
         assert.equal(await p.evaluate(`document.querySelector(${q(replyField)}).value`), 'Alpha\n', 'current Reply writing Return inserts newline');
         await closeReader();
         await compact();
-        const pen = stack784(ids.head) + (phone ? ' .stack-name' : ' .stack-pen');
+        const pen = stack784(ids.head) + ' .stack-pen';
         if (phone && !await p.evaluate(`document.querySelector(${q(card784(ids.head))}).classList.contains('lit')`)) await press(card784(ids.head) + ' > .stack-head .stack-who');
         await aim(p, stack784(ids.head) + ' .stack-name', 'move');
         await press(pen);
         await until(() => p.evaluate(`document.activeElement?.matches('.stack-rename-input')`), 'click pen still renames');
         await p.key('a', 4); await p.send('Input.insertText', { text: '784 renamed' }); await p.key('Enter');
         await until(() => p.evaluate(`!document.querySelector('.stack-rename-input')`), 'title field Return saves');
-        await press(pen); await p.send('Input.insertText', { text: '784 saved on Escape' }); await p.key('Escape');
-        await until(() => p.evaluate(`!document.querySelector('.stack-rename-input') && document.querySelector(${q(stack784(ids.head) + ' .stack-name')}).textContent==='784 saved on Escape'`), 'title Escape saves the typed name and finishes the field');
+        await press(pen); await p.send('Input.insertText', { text: '784 discarded on Escape' }); await p.key('Escape');
+        await until(() => p.evaluate(`!document.querySelector('.stack-rename-input') && document.querySelector(${q(stack784(ids.head) + ' .stack-name')}).textContent==='784 renamed'`), 'title Escape cancels the typed name and finishes the field');
         await press('#people-heading'); await tabTo(p, card784(ids.a));
         await tabTo(p, '.message-bar button[data-act="more"]'); await p.key('Enter');
         await until(() => p.evaluate(`Boolean(document.activeElement?.closest('[role="menu"]'))`), 'message menu owns native focus');

@@ -512,6 +512,13 @@ their acts.
   with one full row per parent, with the parent's time linking each later
   reply to it. In a folded dossier, opening “Answers you” shows only that
   answer beneath the pair and leaves the dossier folded.
+- **Pending questions in folded dossiers (item 569).** The newest outgoing
+  question with `awaiting_ask_reply` replaces the older answer pair when it is
+  newer than that answer. The bottom row shows “You asked”, the addressed
+  names and the waiting dots. A reply to another message leaves this Ask
+  waiting. The question appears once. The dots stay still
+  under reduced motion. When the answer arrives, the usual answer pair draws
+  from the loaded dossier messages. The page makes no extra reads.
 - **Earlier messages (item 476).** In the legacy Conversation feed, open, a dossier of more than seven
   messages shows its newest seven as cards and one row at the top of the
   folder for the rest: "8 earlier messages", with how many of them are new
@@ -601,8 +608,10 @@ their acts.
   words quoted. With nothing outlined, Return opens New message on this page,
   without navigating; rail hover is not selection. A button or link showing
   its focus ring, and writing in a field, retain their own Return.
-  Click the name or ✎ to rename: Return in its title field saves and Escape
-  cancels. (Item 784 supersedes the Return-to-rename entry point.)
+  Double-click or double-tap the title, or press its pencil, to rename
+  (item 565). The title stays selectable and a single press leaves the
+  dossier alone. The pencil takes Enter or Space. Return in the title
+  field saves and Escape cancels. Rename in the ⋯ menu opens the same editor.
   A reply of yours that arrives while this page is open, sent here or from
   another device, stays visible when its answer arrives, even in the same
   update, just as unread replies already in view stay visible. Only your
