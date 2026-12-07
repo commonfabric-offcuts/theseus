@@ -37,6 +37,7 @@ async function exercise(facts, width, theme, surface, api) {
     const ask = await control({ method: 'agent_message', operation_id: topic, topic_id: topic, join: true,
       whole_topic: true, read: true, body: question, post_args: {
         addressees: [facts.actor], intent: 'ask', go_ahead: formal,
+        divergence_reason: 'Keep the route decision in its own dossier.',
         ask_wait: { root_id: null, cover_revision: 0, questions: [{
           actor_id: facts.actor, text: question, options: formal ? [] : options,
           default: formal ? 'Go ahead' : options[0], reason: formal ? 'Uses the go-ahead buttons.' : null,
@@ -86,8 +87,8 @@ async function exercise(facts, width, theme, surface, api) {
     const reply = await api.view('source', { kind: 'message', id: selected.reply_id });
     assert.equal(reply.reply_to, id);
     assert.match(reply.body, /thinks these choices are stale\. Reopen if that’s wrong\./);
-    await reopen.focus();
-    await page.keyboard.press('Enter');
+    if (mobile) await press(reopen);
+    else await reopen.press('Enter');
     const first = formal ? group.locator('button.cover-answer').first() : group.getByRole('button', { name: /East entrance/ });
     await first.waitFor();
     await page.waitForFunction(el => el === document.activeElement, await first.elementHandle());
