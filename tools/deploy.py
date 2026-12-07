@@ -52,14 +52,14 @@ from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
-from tools import backup_retention, release_speed
+from tools import backup_retention, release_speed, release_speed_seed
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
 PYTHON = "/usr/bin/python3"
 Config = collections.namedtuple(
     "Config", "live instance python server_profile port tailnet_origin runner_profile runner_id routes outcome reporter_profile "
-    "release_branch repository pipeline_outcome pipeline_instance pipeline_broker pipeline_profile seat_template people_port",
-    defaults=(None, None, None, None, None, None))
+    "release_branch repository pipeline_outcome pipeline_instance pipeline_broker pipeline_profile seat_template people_port speed_seed_dir",
+    defaults=(None, None, None, None, None, None, None))
 REQUIRED_KEYS = ("live", "instance", "server_profile", "port", "runner_profile", "runner_id", "routes")
 # outcome: the outcome whose checks this deploy measures (docs/targets.md); reporter_profile: the profile of a member, not
 # its coordinator, that reads them, opens fix topics, writes the candidate's run and moves the release piece (D27).
@@ -67,7 +67,8 @@ REQUIRED_KEYS = ("live", "instance", "server_profile", "port", "runner_profile",
 # read from (owner/name), which --train needs (tools/train.py). After recording a verified new release,
 # release_branch is also fast-forwarded on the live checkout's origin and read back from that remote.
 OPTIONAL_KEYS = ("python", "tailnet_origin", "outcome", "reporter_profile", "release_branch", "repository",
-                 "pipeline_outcome", "pipeline_instance", "pipeline_broker", "pipeline_profile", "seat_template", "people_port")
+                 "pipeline_outcome", "pipeline_instance", "pipeline_broker", "pipeline_profile", "seat_template", "people_port",
+                 "speed_seed_dir")
 
 
 class Refused(Exception):
@@ -129,7 +130,9 @@ def load_config(path):
             raise Refused("deploy config: use a canonical HTTPS tailnet origin") from error
     require('seat_template' not in raw or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', raw['seat_template']),
             'deploy config: seat_template must name an existing actor')
-    for key in ("live", "instance") + (("python",) if "python" in raw else ()):
+    for key in ("live", "instance", "python", "speed_seed_dir"):
+        if key not in raw:
+            continue
         require(os.path.isabs(raw[key]), "deploy config: %s must be an absolute path" % key)
     instance = Path(raw["instance"])
     require(("outcome" in raw) == ("reporter_profile" in raw), "deploy config: outcome and reporter_profile go together")
@@ -154,7 +157,8 @@ def load_config(path):
                   pipeline_outcome=raw.get('pipeline_outcome'), pipeline_instance=raw.get('pipeline_instance'),
                   pipeline_broker=Path(raw['pipeline_broker']) if raw.get('pipeline_broker') else None,
                   pipeline_profile=Path(raw['pipeline_profile']) if raw.get('pipeline_profile') else None,
-                  seat_template=raw.get('seat_template'), people_port=raw.get('people_port'))
+                  seat_template=raw.get('seat_template'), people_port=raw.get('people_port'),
+                  speed_seed_dir=raw.get("speed_seed_dir"))
 
 
 def server_argv(config):
@@ -916,7 +920,7 @@ def admit(config, candidate, *, started_landing=False, trained=None, producer=No
         raise Refused(str(error))
 
 
-def outcome_summary(config, sha, head, evidence, summary, view):
+def outcome_summary(config, sha, head, evidence, summary, view, *, seeds=None):
     """Return the summary, its evidence path and the times of any fresh speed pair."""
     if view is None:
         if config.outcome:
@@ -930,6 +934,8 @@ def outcome_summary(config, sha, head, evidence, summary, view):
         require(not needs_summary, "the merged train has no release check summary for %s; nothing was stopped"
                 % ", ".join(needs_summary))
     written = json.loads(Path(summary).read_text()) if summary is not None else None
+    if isinstance(written, dict):
+        written.pop("speed_seed", None)
     paired = [check for check in active if check["source"] in speed_checks.SOURCES]
     if not paired:
         return written, (Path(summary).resolve() if summary is not None else None), None
@@ -941,7 +947,7 @@ def outcome_summary(config, sha, head, evidence, summary, view):
     directory.mkdir(exist_ok=True)
     place = Path(mkdtemp(prefix="run-", dir=directory))
     try:
-        speed = release_speed.confirm(config.live, head, sha, place, paired, instance=config.instance)
+        speed = release_speed.confirm(config.live, head, sha, place, paired, instance=config.instance, seeds=seeds)
         written = speed if written is None else release_speed.append(written, speed)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, release_check.Refused) as error:
         record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place), "refused": str(error)})
@@ -950,12 +956,19 @@ def outcome_summary(config, sha, head, evidence, summary, view):
     require(current.returncode == 0 and current.stdout.strip() == head,
             "the live checkout changed during the release speed check; nothing was stopped")
     record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place),
-                                  "tools": speed["tools"], "gate": speed["speed_gate"]})
+                                  "tools": speed["tools"], "gate": speed["speed_gate"],
+                                  **({"seed": speed["speed_seed"]} if "speed_seed" in speed else {})})
     return written, (place / "speed.json").resolve(), (speed["started_at"], speed["finished_at"])
 
 
 def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, live_since=None, known_reds=None,
            train=None, github=None, revert=()):
+    with release_speed_seed.for_deploy(None if dry else config.speed_seed_dir) as seeds:
+        return _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds,
+                       train, github, revert, seeds)
+
+
+def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds, train, github, revert, seeds):
     require(re.fullmatch(r"[0-9a-f]{40}", sha or ""), "give the full 40-character commit, not %r" % sha)
     require((summary is None) != (train is None), "the deploy takes a release check's summary or a merged train, one of them")
     evidence.mkdir(parents=True, exist_ok=True)
@@ -1069,7 +1082,8 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
                     "the reporter, %s, must be a member of %s and not its coordinator (%s); nothing was stopped"
                     % (view["reader"], config.outcome, view["coordinator"]))
         try:
-            written, reading_evidence, record_times = outcome_summary(config, sha, head, evidence, summary, view)
+            written, reading_evidence, record_times = outcome_summary(config, sha, head, evidence, summary, view,
+                                                                     seeds=seeds if sha != head else None)
         except train_check.Refused as error:
             raise Refused(str(error)) from None
     if written is not None:
@@ -1107,6 +1121,8 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
         measured['train']['admission'] = trained['admission']
     if record_times is not None:
         measured["speed_gate"] = {key: written["speed_gate"][key] for key in ("rule", "replayed")}
+        if "speed_seed" in written:
+            measured["speed_seed"] = written["speed_seed"]
     measured = dict(measured, **steps_beyond_policy(config, head))
     group = ((trained["group_head"], trained["group_carries"], [item["item"] for item in trained["items"]])
              if trained and "group_head" in trained else None)
@@ -1256,6 +1272,16 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
         raise Refused("%s is live but the record of release %d was not written (%s); write it, and those after it, "
                       "with: %s" % (this, failed["release"], (failed["stdout"] or failed["stderr"]).strip()[:300],
                                     " && ".join(" ".join(argv) for argv in commands[len(writes) - 1:])))
+
+    # Retain only the seed of a verified, recorded new release. Remote publication can
+    # fail independently of what is already live, so it does not decide which seed to keep.
+    seed = written.get("speed_seed") if record_times is not None else None
+    if planned is not None and seeds is not None and seed is not None and "capture_ms" in seed["boards"]["candidate"]:
+        try:
+            seeds.publish(planned["commit"], seed["candidate_key"], seed.get("qualification_proof"))
+            record(evidence, "12-speed-seed", {"commit": planned["commit"], "retained": True})
+        except (OSError, ValueError) as error:
+            print("The verified release could not complete speed seed publication: %s" % error)
 
     # 9. Publish only a verified, recorded NEW release; a restart never moves the remote branch.
     if planned is not None:

@@ -109,7 +109,10 @@ def main():
     parser.add_argument("--quick", action="store_true", help="Exercise the fixture without recording a release reading")
     parser.add_argument("--seed-only", action="store_true")
     parser.add_argument("--routine", action="store_true", help="Seed the routine landing board")
+    parser.add_argument("--copy-from", type=Path, help="Copy a pristine seed into a new fixture directory")
     args = parser.parse_args()
+    if args.copy_from is not None and not (args.seed_only and args.routine):
+        parser.error("--copy-from requires --seed-only and --routine")
     checkout = args.checkout.resolve(strict=True)
     sys.path[:0] = [str(checkout), str(HARNESS / "tests")]
     if args.fixture is not None:
@@ -125,7 +128,7 @@ def main():
 def run_fixture(checkout, root, args):
     from aim_next import Store, store as core
     from aim_next.server import create_server
-    from fixtures.scale_1250 import Seed, open_seed
+    from fixtures.scale_1250 import Seed, copy_seed, open_seed
     from fixtures.scale_history import History, Shape, notes
 
     shape = (Shape(messages=318, notebooks=50, topics=12, target_messages=93) if args.quick
@@ -361,7 +364,9 @@ def run_fixture(checkout, root, args):
             if not receipt["recorded"]:
                 raise AssertionError(receipt)
 
-    if not root.exists():
+    if args.copy_from is not None:
+        copy_seed(args.copy_from, root, keep_ledger=True)
+    elif not root.exists():
         history = SpeedHistory if args.routine else AgentSpeedHistory
         history(root, shape)
     store, ledger = open_seed(root)

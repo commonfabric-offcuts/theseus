@@ -92,6 +92,15 @@ pairs. The deploy evidence retains both fingerprints and the original
 reports.
 See [What got worse](targets.md#what-got-worse).
 
+Where the optional SSD seed cache is configured, `measurements.speed_seed`
+records how each board was prepared, the comparison that qualified reuse,
+the milliseconds saved preparing the Live seed, and the speed step's full
+elapsed time. The saved time compares the cost of the original seed with
+the cost of copying it into the current run's scratch. The elapsed time
+includes candidate seed capture, qualification and any confirmation. The
+first pair's duration is recorded separately, so it can be compared with
+the first pair on each of the next five landings when they reuse the seed.
+
 Hosted Python jobs are partitions of one `python-units` step, not extra release
 checks. The combined summary adds their disjoint test counts once; a missing
 partition leaves that required step missing and the deploy refuses it
