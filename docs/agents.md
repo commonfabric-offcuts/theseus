@@ -510,6 +510,34 @@ directory was read, Core refuses the new membership and the page removes
 its outside card. The regular Team roster and its filter counts change
 only after Core confirms the updated snapshot.
 
+### Agent outputs
+
+`workspace_team_card_outputs` takes `{workspace_id, actor_ids, time_zone}`.
+The IDs name distinct agents on a Team the reader can access, within the
+Team member limit. `time_zone` is an IANA zone name. The response gives
+`{instance_id, today, items}`, with the local date in `today`. Each item has
+`{actor_id, outputs, next_cursor, releases}`. The preview takes up to six
+visible outputs from the past 14 days in newest-first order. The separate
+`releases` list gives releases the agent shipped on the local date.
+
+`workspace_team_card_output_history` takes
+`{workspace_id, actor_id, limit?, cursor?}` and returns
+`{instance_id, actor_id, outputs, next_cursor}`. Omit the cursor to start at
+the newest result. To continue after the preview or a history page, send
+its cursor unchanged. Undated Notebook pages appear after dated outputs.
+Dated posts before the Dec 1 timestamp cutover use their message send
+time in Recent, history, and a selected calendar day.
+
+Each row has `kind`, `title` and `recorded_ms`, which is null for undated
+outputs. The destination fields depend on the row kind.
+
+| Kind | Destination fields |
+| --- | --- |
+| `file` | `topic_id`, a message `source_ref` with `kind` and `id`, and the existing `attachment` descriptor for the file viewer |
+| `payload` | `topic_id`, a message `source_ref`, `payload_kind`, and a nullable `link` |
+| `page` | `owner_scope` with `kind` and `id`, and a memory `source_ref` with `kind`, `id` and `revision` |
+| `release` | `release`, `deployed_ms`, `item_numbers`, and nullable `topic_id` and `message_id` for the release publication |
+
 ## Prompt versions
 
 Schema 81 gives each agent a separate prompt history. Its migration copies

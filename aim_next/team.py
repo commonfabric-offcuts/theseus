@@ -18,6 +18,7 @@ from .message_edit import mark, revision, withheld, words
 from .removal import ACTIVE, VISIBLE
 from .route_pins import RoutePinError
 from .standing_conversation import excerpt
+from .team_outputs import TeamOutputs
 from .topic_preview import opening
 from .work import work_by_topic
 
@@ -289,7 +290,7 @@ VISIBLE_UNANSWERED_WAKE = """
 """
 
 
-class Team:
+class Team(TeamOutputs):
     def _legacy_freeze_piece(self, db, member, result):
         # Old receipts omit the piece ID. Require a unique match to the
         # append-only freeze facts before checking the viewer's access.

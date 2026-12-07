@@ -290,6 +290,8 @@ VIEWS = {
     "workspace_team_cards": {"workspace_id", "actor_ids"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
+    "workspace_team_card_outputs": {"workspace_id", "actor_ids", "time_zone"},
+    "workspace_team_card_output_history": {"workspace_id", "actor_id", "limit", "cursor"},
     "workspace_retired": {"workspace_id", "cursor", "limit"},
     "agent_retirement_preview": {"workspace_id", "actor_id"},
     "workspace_retired_name": {"workspace_id", "name"},
@@ -433,6 +435,9 @@ def _view_arguments(name, args):
         if name == "changes":
             from .changes import _cursor
             _cursor(cursor)
+        elif name == "workspace_team_card_output_history":
+            from .team_outputs import _output_cursor
+            _output_cursor(cursor)
         elif name == "pipeline_events":
             if not isinstance(cursor, dict):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
