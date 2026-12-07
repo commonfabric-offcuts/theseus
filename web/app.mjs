@@ -3508,7 +3508,7 @@ function thumbFromReader(closeOnGive = true, expected = null) {
 // presentation captured at its press, never a Reader opened meanwhile (889).
 async function closeReaderAfterAnswer(presentation, receipt) {
   if (receipt?.status !== 'committed') return;
-  const choiceMessage = receipt.kind === 'message.choose' ? receipt.result.message_id : null;
+  const choiceMessage = ['message.choose', 'message.answer'].includes(receipt.kind) ? receipt.result?.message_id : null;
   return closeReaderAfterAction(presentation, choiceMessage);
 }
 async function closeReaderAfterAction(presentation, choiceMessage = null) {

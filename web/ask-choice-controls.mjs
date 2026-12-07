@@ -31,6 +31,7 @@ export class AskChoices {
     const confirmed = row.answer?.reply_id && !this.removed(row.answer.reply_id);
     if (state && (confirmed || state.request && row.revision > state.request.expected.message_revision)) {
       if (confirmed && state.busy) state.confirmedReply = row.answer.reply_id;
+      if (confirmed && row.answer.reply_id === state.reply && state.afterPaint) queueMicrotask(state.afterPaint);
       return this.states.delete(keyOf(row));
     }
   }
@@ -41,7 +42,7 @@ export class AskChoices {
       if (this.current()) state.changed();
     }
   }
-  async choose(row, ordinal, changed, group) {
+  async choose(row, ordinal, changed, group, answered) {
     const key = keyOf(row), previous = this.state(row);
     if (!this.current() || row.can_choose !== true || previous?.busy || previous?.reply ||
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
@@ -63,9 +64,12 @@ export class AskChoices {
     catch (error) { failure = error; receipt = attemptOf(error)?.details; }
     const reply = savedChoice(receipt, request, row);
     const accepted = reply && !this.removed(reply);
+    const afterPaint = accepted && answered ? () => {
+      if (this.current() && !this.removed(reply)) return answered(receipt);
+    } : null;
     if (this.state(row) !== pending) {
       // A fresh read can paint this same answer before its command returns.
-      if (accepted && pending.confirmedReply === reply && this.current()) return receipt;
+      if (pending.confirmedReply === reply) return afterPaint?.();
       return;
     }
     const exact = exactOperation(receipt, request) && receipt.kind === request.kind;
@@ -74,7 +78,7 @@ export class AskChoices {
     const missed = refused ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
     if (reply) {
       // An unsend can reach this page before the old choice receipt does.
-      if (accepted) this.states.set(key, { reply, chosenOrdinal: ordinal, changed, notice: 'Answer saved.', anchor });
+      if (accepted) this.states.set(key, { reply, changed, notice: 'Answer saved.', anchor, afterPaint });
       else this.states.delete(key);
     } else if (refused && recorded || !previous?.request && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
       const notice = missed.why || NOT_TAKEN[missed.kind] || 'The answer was refused.';
@@ -87,7 +91,6 @@ export class AskChoices {
     if (this.current()) {
       changed();
       this.refresh(row.ask_id);
-      if (accepted) return receipt;
     }
   }
 
@@ -242,16 +245,14 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     chip.append(label, suffix);
     if (actionable) {
       chip.type = 'button'; controls.push(chip);
-      chip.onclick = async event => {
+      chip.onclick = event => {
         event.stopPropagation();
         if (!current()) return;
-        const recorded = answering?.();
-        const receipt = await owner.choose(row, ordinal, () => showUpdate(doc, key), group);
-        if (receipt) return recorded?.(receipt);
+        return owner.choose(row, ordinal, () => showUpdate(doc, key), group, answering?.());
       };
     } else chip.setAttribute('aria-disabled', 'true');
     group.append(chip);
-    return { chip, label, suffix };
+    return { chip, suffix };
   });
   if (otherActionable) {
     const other = doc.createElement('button');
@@ -299,16 +300,6 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
         chip.dataset.sending = String(sending);
         chip.disabled = Boolean(state?.busy || state?.reply || state?.request && ordinal !== index);
         suffix.textContent = sending ? ' · sending…' : index === defaultOrdinal ? defaultWords : '';
-        const chosen = state?.chosenOrdinal;
-        if (chosen === undefined && chip.dataset.result === undefined) continue;
-        if (chosen === undefined) delete chip.dataset.result;
-        else {
-          chip.dataset.result = chosen === index ? 'chosen' : 'other';
-          suffix.textContent = '';
-        }
-        const { label } = buttons[index];
-        const words = chosen === index ? '✓ ' + row.options[index] : row.options[index];
-        if (label.textContent !== words) label.textContent = words;
       }
       const other = controls.at(-1), check = edited && Boolean(state?.request);
       other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : 'Other…';
