@@ -85,7 +85,7 @@ test('875 actual starred rail handler and app landing draw newest seven and the 
     shell: { drawer: { isOpen: () => false } } });
   vm.runInContext(landingSource, context);
   const rail = { pageStars: false, outline: { doc: f.doc, open(target) {
-    requested = target; result = context.landOnMessage(target.message, undefined, undefined, target.land === 'dossier');
+    requested = target; result = context.landOnMessage(target.message, { dossier: target.land === 'dossier' });
   } } };
   const state = { id: 'isolated-topic', stars: [{ dossier: { id: 'm1', name: 'Named dossier' } }],
     box: f.doc.createElement('div'), links: new Map(), next: null, loaded: true };
