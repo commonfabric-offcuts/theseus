@@ -112,7 +112,7 @@ class Seed:
         for n in range(3):
             self.command("pipeline.item_add", {"title": "Linked item %d" % n, "section": "now",
                          "sources": [{"message_id": self.first}]}, {"workspace_id": "w"})
-        self.command("stack.cover", {"stands": "## Done {folded}\nFixed cover words", "waiting": [], "payload": None},
+        self.command("stack.cover", {"nature": "Tracking", "stands": "## Done {folded}\nFixed cover words", "waiting": [], "payload": None},
                      {"message_id": self.first}, {"cover_revision": 0}, actor="worker")
         self.command("message.star", {"starred": True}, {"message_id": self.first}, {"star_revision": 0}, actor="reader")
         target = [row for row in self.ledger if row["topic_id"] == "target"]
@@ -142,21 +142,21 @@ class Seed:
                             "body": body, "reply_to": parent, "addressees": addressees or []})
         return result["message_id"]
 
-    def topic(self, name):
+    def topic(self, name, actor="owner"):
         source = {"kind": "new_topic", "id": "opening-" + name, "workspace_id": "w"}
         self.command("draft.save", {"source_ref": source, "topic_id": name, "generation": "seed",
                      "body": "Opening " + name, "attachments": [], "quotes": [], "addressees": [],
                      "opening": {"workspace_id": "w", "title": name, "participants": ["reader"]}},
-                     {"draft_id": name}, {"draft_revision": 0})
+                     {"draft_id": name}, {"draft_revision": 0}, actor=actor)
         send_op = "open-" + name
         self.command("submission.prepare", {"draft_id": name, "submission_id": name, "send_operation_id": send_op},
-                     {"topic_id": name}, {"draft_revision": 1})
+                     {"topic_id": name}, {"draft_revision": 1}, actor=actor)
         # The prepared operation identity is part of the public send contract.
         envelope = {"v": 1, "instance_id": self.instance, "operation_id": send_op,
                     "kind": "topic.create_and_send", "target": {"topic_id": name},
                     "expected": {"authority": {k: self.binding[k] for k in ("authority_id", "authority_epoch")}},
                     "args": {"submission_id": name}}
-        receipt = self.store.command("owner", envelope)
+        receipt = self.store.command(actor, envelope)
         if receipt.get("status") != "committed":
             raise AssertionError(receipt)
         return self.remember(name, "Opening " + name, receipt["result"])

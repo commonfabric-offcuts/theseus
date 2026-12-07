@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from . import delegation
 from . import reply_passages
 
@@ -20,6 +21,70 @@ from .topic_reading import reading_fields, unread_groups, writing_fields
 from .stacks import MEMBERS, StackRoots, current_acts, act_fields, awaiting_fields, record_wait_start, source_dossier, topic_stars
 from .message_edit import (current_words, edit_echo_for_source, edit_echo_summaries, edited, is_held, mark, plain, quoted_revision, reading, record_agent_exposure_start, revision,
                            struck, words, withheld)
+
+
+def _json_bytes(value):
+    return len(_json(value).encode("utf-8"))
+
+
+def _trim_topic_messages(answer, byte_limit, *, named, backwards, dossier, preview_ids):
+    items = answer["items"]
+    measured = plain(answer)
+    item_bytes = [_json_bytes(item) for item in measured["items"]]
+    envelope = dict(measured, items=[])
+    envelope_bytes = _json_bytes(envelope)
+    # The compact JSON envelope includes the empty list's brackets. Every
+    # additional item beyond the first contributes one comma.
+    list_bytes = sum(item_bytes) + max(0, len(items) - 1)
+
+    if envelope_bytes + list_bytes > byte_limit:
+        from .file_tags import FILE_MARK_PREVIEW
+
+        optional_bytes = {}
+        for index, item in enumerate(items):
+            marks = item.get("file_tags")
+            if not marks:
+                continue
+            full_marks = measured["items"][index]["file_tags"]
+            item["file_tag_counts"] = {media: len(tags) for media, tags in marks.items()}
+            item["file_tags"] = {media: tags[:FILE_MARK_PREVIEW] for media, tags in marks.items()}
+            # Each property in a nonempty row contributes its encoded key and
+            # value plus a comma. The one-property object has two braces.
+            fields = {key: _json_bytes(plain({key: item[key]})) - 1
+                      for key in ("file_tags", "file_tag_counts")}
+            optional_bytes[index] = fields
+            delta = sum(fields.values()) - (_json_bytes({"file_tags": full_marks}) - 1)
+            item_bytes[index] += delta
+            list_bytes += delta
+        for key in ("file_tags", "file_tag_counts"):
+            if envelope_bytes + list_bytes <= byte_limit:
+                break
+            for index, fields in optional_bytes.items():
+                del items[index][key]
+                item_bytes[index] -= fields[key]
+                list_bytes -= fields[key]
+
+    while envelope_bytes + list_bytes > byte_limit:
+        if named:
+            raise Refusal("VIEW_TOO_LARGE", "The named messages cannot fit in one bounded response")
+        if len(items) <= 1:
+            raise Refusal("VIEW_TOO_LARGE", "A preview cannot fit in the bounded response")
+        if preview_ids is not None:
+            farthest = next(mid for mid in reversed(preview_ids) if any(item["id"] == mid for item in items))
+            drop = next(index for index, item in enumerate(items) if item["id"] == farthest)
+        elif dossier is not None:
+            drop = next(index for index, item in enumerate(items) if item["id"] != dossier)
+        else:
+            drop = 0 if backwards else -1
+        items.pop(drop)
+        list_bytes -= item_bytes.pop(drop) + 1
+        if preview_ids is None:
+            if dossier is not None:
+                cursor = next((item["seq"] for item in items if item["id"] != dossier), items[0]["seq"])
+            else:
+                cursor = items[0 if backwards else -1]["seq"]
+            answer["next_cursor"] = envelope["next_cursor"] = cursor
+            envelope_bytes = _json_bytes(envelope)
 
 
 CONVERSATION_SCHEMA = [
@@ -102,7 +167,7 @@ IMAGE_WINDOW = 200
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
 
 
-POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason"}
+POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
 
 
 def _preview(value, size=1024):
@@ -269,7 +334,12 @@ class Conversation:
         if set(target) != {"topic_id"} or "body" not in args or set(args) - POST_FIELDS:
             raise Refusal("INVALID_ARGUMENT", "A post names one topic and carries its body, and optionally attachments, addressees, intent, reply_to, quotes and whisper")
         subjects, blocks = args.get("subjects"), args.get("blocks")
-        snapshot = self._writing({key: value for key, value in args.items() if key not in ("subjects", "go_ahead", "blocks")})
+        confirmation = args.get("no_decision")
+        if "no_decision" in args and (args.get("intent") != "tell" or args.get("whisper")
+                or not isinstance(confirmation, str) or not confirmation.strip() or len(confirmation) > 300):
+            raise Refusal("INVALID_ARGUMENT", "A no-decision confirmation names a reason of up to 300 characters for a public Tell")
+        snapshot = self._writing({key: value for key, value in args.items()
+                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision")})
         # An Ask that asks for a go-ahead offers its people ✅ and 🚫 (reactions.py); only a post says so.
         snapshot["go_ahead"] = go_ahead_flag(args)
         if snapshot.get("reply_to") is not None:
@@ -282,11 +352,13 @@ class Conversation:
         if blocks is not None:
             # What an ask holds is written with it, so the ask and the piece or release it holds never come apart (blocking.py).
             result = dict(result, blocks=self._record_blocks(db, result["message_id"], blocks))
+        if confirmation is not None:
+            result = dict(result, no_decision=confirmation)
         return result, affected
 
     def _command_topic_read_through(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"topic_id"} or "seq" not in args or set(args) - {"seq", "from_seq"}:
+        if set(target) != {"topic_id"} or "seq" not in args or set(args) - {"seq", "from_seq", "seen_revisions"}:
             raise Refusal("INVALID_ARGUMENT", "Name one topic and the sequence read through")
         through, start = args["seq"], args.get("from_seq", 0)
         if any(type(value) is not int or not 0 <= value <= 9223372036854775807 for value in (through, start)) or start > through:
@@ -303,11 +375,31 @@ class Conversation:
                           "AND g.pending_count>0 AND m.seq>=? AND m.seq<=?",
                           (topic["id"], actor, start, through)).fetchall()
         rows = sorted(rows + self._pending_addressed(db, actor, topic["id"], start, through), key=lambda row: row["seq"])
+        seen = None
+        if "seen_revisions" in args or "from_seq" in args:
+            # Older browser tabs cannot prove that they saw an edit. Their
+            # ranged sightings can still settle messages at the first revision.
+            versions = args["seen_revisions"] if "seen_revisions" in args else {row["message_id"]: 1 for row in rows}
+            if not isinstance(versions, dict) or any(type(value) is not int or not 1 <= value <= 9223372036854775807
+                                                     for value in versions.values()):
+                raise Refusal("INVALID_ARGUMENT", "Give the message ids and positive revisions seen")
+            versions = {_identifier(identity, "message_id"): value for identity, value in versions.items()}
+            # Sightings apply only to the exact words still current in this
+            # transaction. An edit can reopen the delivery at the same seq.
+            seen = dict(db.execute("SELECT m.id,v.value FROM json_each(:versions) v CROSS JOIN messages m ON m.id=v.key "
+                                   "WHERE m.topic_id=:topic AND m.seq BETWEEN :start AND :through AND " + whispers.VISIBLE +
+                                   " AND " + revision() + "=v.value",
+                                   {"versions": _json(versions), "topic": topic["id"], "start": start,
+                                    "through": through, "actor": actor}))
+        if seen is not None:
+            rows = [row for row in rows if row["message_id"] in seen]
         for row in rows:
             self._acknowledge(db, actor, row)
         result = {"topic_id": topic["id"], "seq": through, "acknowledged": len(rows)}
         if "from_seq" in args:
             result["from_seq"] = start
+        if "seen_revisions" in args:
+            result["seen_revisions"] = seen
         return result, []
 
     def _pending_addressed(self, db, actor, topic_id, start, through):
@@ -362,6 +454,12 @@ class Conversation:
         left open from an earlier release, or a preparation it froze, says
         neither, and its writing still goes."""
         intent = snapshot.get("intent")
+        if intent == DEFAULT_REPLY:
+            if not snapshot.get("reply_to") or self._actor_kind(db, actor) != "human" or whispers.whispering(snapshot):
+                raise Refusal("INVALID_ARGUMENT", "Default reply intent belongs to a person's public reply")
+            if not snapshot["addressees"]:
+                return None
+            return reply_intent(snapshot["body"], snapshot["attachments"]) or "ask"
         # A whisper neither asks nor tells.
         if whispers.whispering(snapshot):
             return intent
@@ -392,12 +490,14 @@ class Conversation:
                 raise Refusal("INVALID_REPLY", "Reply context must belong to the destination topic")
         private = whispers.check_publish(db, actor, snapshot, parent)
         basis = reply_passages.validate(self, db, writer, snapshot)
+        intent = self._intent(db, actor, snapshot)
+        ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
+            snapshot["body"], snapshot["attachments"]) is None
         reply_passages.insert(snapshot, basis)
         divergence = (root_posts.check(db, actor, topic, snapshot)
                       if not internal_notice and self._actor(db, actor)["kind"] == "agent" else None)
         # In an outcome's conversation an agent answers only the items it answers (standing_conversation.py).
         self._conversation_check_publish(db, actor, topic, snapshot, snapshot.get("reply_to"), private)
-        intent = self._intent(db, actor, snapshot)
         self._check_unread_answers(db, actor, topic, snapshot, intent)
         if snapshot["addressees"] and intent is None and private is None:
             raise Refusal("INTENT_REQUIRED", INTENT_REQUIRED, recorded=False)
@@ -462,6 +562,8 @@ class Conversation:
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        if ambiguous:
+            db.execute("INSERT INTO metadata VALUES (?, '1')", (AMBIGUOUS + message_id,))
         if snapshot["attachments"]:
             self._refresh_file_tags(db, [item["id"] for item in snapshot["attachments"]], topics=[topic_id])
             if not counts:
@@ -473,13 +575,16 @@ class Conversation:
         if divergence is not None:
             root = db.execute("SELECT id,topic_id,seq,author_id,private_to FROM messages WHERE id=?", (message_id,)).fetchone()
             cover_version = self._record_cover(db, actor, root, {},
-                                               {"stands": divergence, "waiting": [], "payload": None}, 1)
+                                               {"stands": divergence, "waiting": [], "payload": None,
+                                                "birth": {"nature": "Question" if intent == "ask" else "Tracking"}}, 1)
             cover_affected = [{"kind": "acts", "id": topic_id, "version": cover_version}]
         covered, superseded = self._supersede_questions(db, actor, topic, message_id) if not record_only else ([], [])
         covered += self._link_ask_cover(db, actor, topic, message_id, linked)
         # Positions are part of publication, not a browser observation (item 731).
         from .dossier_order import published
-        positioned = {"id": message_id, "topic_id": topic_id, "seq": sequence, "author_id": actor, "private_to": private}
+        answers = parent["author_id"] if parent else None
+        positioned = {"id": message_id, "topic_id": topic_id, "seq": sequence, "author_id": actor, "private_to": private,
+                      "addressees": snapshot["addressees"], "answers": answers}
         published(db, set(self._message_readers(db, positioned, actor)) | set(audience), positioned)
         db.executemany("INSERT INTO message_addressees VALUES (?,?,?)", [(topic_id, recipient, sequence) for recipient in snapshot["addressees"]])
         # The first post of a release that holds item 475 says where its waiting dots begin (stacks.py).
@@ -508,7 +613,6 @@ class Conversation:
         # named nor the author of the message it answers: their delivery is
         # recorded settled, so it counts nowhere and holds no New line. An
         # agent's deliveries are its work, queued as ever.
-        answers = parent["author_id"] if parent else None
         for recipient, reasons in audience.items():
             between = bool(snapshot["addressees"]) and "addressed" not in reasons and recipient != answers
             settled = recipient in settled_for or record_only and "addressed" not in reasons or between and self._actor(db, recipient)["kind"] == "human"
@@ -538,7 +642,8 @@ class Conversation:
             waited = []
         elif topic["kind"] == "conversation":
             # A conversation keeps its items, what became of each, and its waits ask by ask.
-            waited = self._conversation_record(db, actor, topic, message_id, snapshot, intent, private, settles_ask=settles)
+            waited = self._conversation_record(db, actor, topic, message_id, snapshot, intent, private,
+                                               settles_ask=settles, ambiguous_reply=ambiguous)
         else:
             waited = []
             if settles:
@@ -791,7 +896,7 @@ class Conversation:
         from .dossier_feed import page_roots, window_scope
         topic = self._topic(db, actor, args.get("topic_id"))
         window = window_scope(args["window"]) if "window" in args else None
-        _, counts, gaps = page_roots(db, actor, topic, window=window)
+        _, counts, gaps = page_roots(db, actor, topic, window=window, binding=self.binding)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         result = {"instance_id": self.instance_id, "topic_id": topic["id"], "counts": counts, "commit_seq": int(commit)}
         if window is not None:
@@ -804,7 +909,7 @@ class Conversation:
         limit = min(PAGE_SIZE, _page_size(args))
         context = {}
         roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
-                                     cursor_key(args.get("through")), context=context)
+                                     cursor_key(args.get("through")), context=context, binding=self.binding)
         members = recent_members(db, actor, topic["id"], roots[:limit])
         preview_ids = []
         for root, replies in members.items():
@@ -847,7 +952,7 @@ class Conversation:
             roots, counts = [], {"open": 0, "archived": 0}
         else:
             roots, counts, _ = page_roots(db, actor, topic, limit, before,
-                                         include_kept=True, context=context, tag=tag)
+                                         include_kept=True, context=context, tag=tag, binding=self.binding)
         stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots and topic["kind"] == "topic" else None
         items = open_list_items(db, actor, topic, roots[:limit], self._ask_waits, stars=stars)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
@@ -1017,34 +1122,8 @@ class Conversation:
         # envelope too, dropping only the far end of this traversal. Markers
         # from dropped rows never reach the shared exposure boundary.
         byte_limit = LIMITS["summary_utf8_bytes"] - (4096 if dossier_preview_ids is not None else 0)
-        marked_files = [item for item in items if item.get("file_tags")]
-        if marked_files and len(_json(plain(answer)).encode("utf-8")) > byte_limit:
-            from .file_tags import FILE_MARK_PREVIEW
-
-            for item in marked_files:
-                marks = item["file_tags"]
-                item["file_tag_counts"] = {media: len(tags) for media, tags in marks.items()}
-                item["file_tags"] = {media: tags[:FILE_MARK_PREVIEW] for media, tags in marks.items()}
-            for optional_field in ("file_tags", "file_tag_counts"):
-                if len(_json(plain(answer)).encode("utf-8")) <= byte_limit:
-                    break
-                for item in marked_files:
-                    del item[optional_field]
-        while len(_json(plain(answer)).encode("utf-8")) > byte_limit:
-            if args.get("message_ids") is not None:
-                raise Refusal("VIEW_TOO_LARGE", "The named messages cannot fit in one bounded response")
-            if len(items) <= 1:
-                raise Refusal("VIEW_TOO_LARGE", "A preview cannot fit in the bounded response")
-            if dossier_preview_ids is not None:
-                farthest = next(mid for mid in reversed(dossier_preview_ids) if any(row["id"] == mid for row in items))
-                items[:] = [row for row in items if row["id"] != farthest]
-            elif dossier is not None:
-                oldest = next(index for index, item in enumerate(items) if item["id"] != dossier)
-                items.pop(oldest)
-                answer["next_cursor"] = next((item["seq"] for item in items if item["id"] != dossier), items[0]["seq"])
-            else:
-                items.pop(0 if backwards else -1)
-                answer["next_cursor"] = items[0 if backwards else -1]["seq"]
+        _trim_topic_messages(answer, byte_limit, named=args.get("message_ids") is not None,
+                             backwards=backwards, dossier=dossier, preview_ids=dossier_preview_ids)
         from .dossier_positions import pack_positions
         return pack_positions(answer, args, byte_limit=LIMITS["summary_utf8_bytes"])
 

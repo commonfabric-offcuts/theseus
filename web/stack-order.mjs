@@ -1,4 +1,4 @@
-import { currentQuestionCover } from './question-state.mjs';
+import { coverWithChoices, currentQuestionCover } from './question-state.mjs';
 // How a topic's loaded messages read as reply stacks (docs/reply-stacks.md):
 // which stack each message is in, the order inside a stack and of the stacks,
 // what a fold shows, which messages read as one line because the reader
@@ -46,8 +46,15 @@ export function laterActs(known, answer) {
     if (!known || !(revision in known)) continue;
     if (!(revision in answer) || answer[revision] < known[revision]) { acts[field] = known[field]; acts[revision] = known[revision]; }
   }
-  if (answer.cover_read_seq !== undefined && compareCoverReads(known?.cover_read_seq, answer.cover_read_seq) > 0) {
+  const olderCoverRead = answer.cover_read_seq !== undefined &&
+    compareCoverReads(known?.cover_read_seq, answer.cover_read_seq) > 0;
+  if (olderCoverRead) {
     acts.cover = known.cover; acts.cover_read_seq = known.cover_read_seq;
+  }
+  const coverFields = olderCoverRead || (answer.cover_revision ?? -1) < (known?.cover_revision ?? 0) ? known : answer;
+  for (const field of ['answered_choices', 'answered_choices_at_ms']) {
+    if (coverFields?.[field] === undefined) delete acts[field];
+    else acts[field] = coverFields[field];
   }
   if (answer.cover_read_seq === undefined) delete acts.cover_read_seq;
   if (acts.cover) acts.cover = { ...acts.cover, refresh: acts.cover_refresh ?? acts.cover.refresh,
@@ -382,16 +389,15 @@ export function newestNew(stack, unread) {
 export function stackCover(stack, { alone = false, provenance = false } = {}) {
   if (stack.sourceStack) return stackCover(stack.sourceStack, { alone, provenance });
   const position = positionOf(stack), acts = actsOf(stack.head);
-  const shown = (value, revision, answers) => {
-    const available = answers?.length ? { ...(value ?? { waiting: [] }), answered_choices: answers } : value;
-    const cover = currentQuestionCover(available ?? null);
-    return provenance && cover ? { ...cover, revision } : cover;
+  const shown = projection => {
+    const cover = currentQuestionCover(coverWithChoices(projection));
+    return provenance && cover ? { ...cover, revision: projection.cover_revision } : cover;
   };
-  if (position && position.root_id !== stack.head.id) return shown(position.cover, position.cover_revision, position.answered_choices);
+  if (position && position.root_id !== stack.head.id) return shown(position);
   if (!stack.replies.length && !alone) return null;
   if (position?.cover_read_seq !== undefined && compareCoverReads(position.cover_read_seq, acts.cover_read_seq) >= 0 && position.cover_revision >= (acts.cover_revision ?? 0))
-    return shown(position.cover, position.cover_revision, position.answered_choices);
-  return shown(acts.cover, acts.cover_revision, acts.answered_choices);
+    return shown(position);
+  return shown(acts);
 }
 
 // The index, in the stacks as shown, of the lowest one holding anything new

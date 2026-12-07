@@ -48,6 +48,182 @@ class AgentVerbCase(test_agent_cli.AgentCLIBase):
 
 
 class PostAndOutboxCase(AgentVerbCase):
+    def test_tell_with_a_choice_prompts_before_saving_or_uploading(self):
+        root = self.opening["id"]
+        before = self.latest()
+        options = "| Option | Effect |\n| --- | --- |\n| A | Ship now |\n| B | Wait |"
+        for command, body in (
+            (("post", "t1"), options),
+            (("reply", root, "--quote", "Opening message"), "The timing is **your call**."),
+            (("reply", root, "--quote", "Opening message"), "The timing is *your* call."),
+            (("reply", root, "--quote", "Opening message"), "The timing is _your_ call."),
+            (("reply", root, "--quote", "Opening message"), "The timing is **_your_** call."),
+            (("reply", root, "--quote", "Opening message"), "D and E are yours to choose."),
+            (("reply", root, "--quote", "Opening message"), "The remaining options are yours."),
+            (("reply", root, "--quote", "Opening message"), "Those paths remain yours to choose."),
+            (("post", "t1", "--reply-to", root, "--quote", "Opening message"), "Which do you want?"),
+        ):
+            with self.subTest(command=command):
+                code, out, _ = self.run_cli("--json", *command, "--tells", "owner", "--attach", "/missing", body)
+                self.assertEqual(code, 2)
+                error = json.loads(out.splitlines()[-1])["error"]
+                self.assertEqual(error["code"], "CONFIRM_TELL_INTENT")
+                for flag in ("--decide", "--option", "--default", "--no-decision"):
+                    self.assertIn(flag, error["message"])
+        self.assertEqual(self.saved(), [])
+        self.assertEqual(self.latest(), before)
+
+    def test_corrected_decision_ask_records_the_cover_wait_with_options(self):
+        root = self.opening["id"]
+        question = "When should we ship?"
+        code, out, err = self.run_cli("reply", root, "--quote", "Opening message", "--decide", "owner",
+                                      "--option", "Ship both fixes", "--option", "Wait for review", "--default", "Wait for review",
+                                      question + "\n\nBoth fixes are ready. What happens after review?")
+        self.assertEqual(code, 0, err)
+        ask = self.latest()[0]
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+        [wait] = cover["waiting"]
+        self.assertEqual(wait["ask_id"], ask)
+        self.assertEqual(wait["actor_id"], "owner")
+        self.assertEqual(wait["text"], question)
+        self.assertEqual(wait["options"], ["Ship both fixes", "Wait for review"])
+        self.assertEqual(wait["default"], "Wait for review")
+        answer = self.envelope("message.choose", {"message_id": ask}, {"ordinal": 0},
+                               {"message_revision": 1}, op="decision-answer")
+        self.committed(self.store.command("owner", answer))
+        settled = self.store.view("owner", "dossier_cover", {"message_id": root})
+        self.assertEqual((settled["cover"] or {}).get("waiting", []), [])
+        source = self.store.view("owner", "source", {"source_ref": {"kind": "message", "id": ask}})
+        self.assertEqual(source["question"]["choice_rows"][0]["answer"]["option"], "Ship both fixes")
+
+    def test_reading_a_cover_decision_leaves_both_waits_and_each_answer_is_exact(self):
+        root = self.opening["id"]
+        self.participation("agent-b", True)
+
+        def decide(agent, words):
+            code, _, err = self.run_cli("reply", root, "--quote", "Opening message", "--decide", "owner",
+                                        "--option", "Tuesday", "--option", "Wednesday", "--default", "Tuesday",
+                                        words, actor=agent)
+            self.assertEqual(code, 0, err)
+            return self.latest()[:2]
+
+        def waits():
+            cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+            return {wait["ask_id"] for wait in (cover or {}).get("waiting", [])}
+
+        def unread():
+            page = self.store.view("owner", "topic_messages", {"topic_id": "t1", "limit": 20})
+            return {item["id"] for item in page["items"] if item["unread"]}
+
+        earlier, _ = decide("agent-a", "When should the volunteers arrive?")
+        decision, seq = decide("agent-b", "When should the doors open?")
+        self.assertEqual(waits(), {earlier, decision})
+        self.assertEqual(unread() & {earlier, decision}, {earlier, decision})
+        self.committed(self.command("topic.read_through", {"from_seq": seq, "seq": seq},
+                                    target={"topic_id": "t1"}))
+        self.assertEqual(unread() & {earlier, decision}, {earlier})
+        self.assertEqual(waits(), {earlier, decision})
+        self.committed(self.command("message.post", {"body": "A note about the original topic.", "reply_to": root},
+                                    target={"topic_id": "t1"}))
+        self.assertEqual(waits(), {earlier, decision})
+        self.committed(self.command("message.choose", {"ordinal": 0}, target={"message_id": decision},
+                                    expected={"message_revision": 1}))
+        self.assertEqual(waits(), {earlier})
+        self.committed(self.command("message.post", {"body": "Wednesday works for our volunteers.",
+                                    "reply_to": earlier, "addressees": ["agent-a"], "intent": "tell"},
+                                    target={"topic_id": "t1"}))
+        self.assertEqual(waits(), set())
+
+    def test_decide_keeps_the_whole_question_with_literal_question_marks(self):
+        root = self.opening["id"]
+        for question in ("Should we file item No. 518 as a Fix or a Build?",
+                         "Should Dr. Lee review the memo today?",
+                         "Should Prof. Ng ask Acme Inc. to review the U.S. release at 3 p.m. today?",
+                         "Should the button say ‘Ready?’ or ‘Continue’?",
+                         'Should the banner say "Ready?" or "Continue"?',
+                         "Should the label be ``Use `ready?` now?`` or `Continue`?"):
+            with self.subTest(question=question):
+                code, _, err = self.run_cli("reply", root, "--quote", "Opening message", "--decide", "owner",
+                                            "--option", "Ready", "--option", "Continue", "--default", "Continue",
+                                            question + "\n\nThe footer stays as written.")
+                self.assertEqual(code, 0, err)
+                ask = self.latest()[0]
+                cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+                wait = next(row for row in cover["waiting"] if row["ask_id"] == ask)
+                self.assertEqual(wait["text"], question)
+
+    def test_decide_go_ahead_keeps_the_permission_path_and_default(self):
+        root = self.opening["id"]
+        code, _, err = self.run_cli("reply", root, "--quote", "Opening message", "--decide", "owner",
+                                    "--go-ahead", "--default", "Keep the release on hold", "May I ship?")
+        self.assertEqual(code, 0, err)
+        ask = self.latest()[0]
+        source = self.store.view("owner", "source", {"source_ref": {"kind": "message", "id": ask}})
+        self.assertTrue(source["go_ahead"])
+        [wait] = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]["waiting"]
+        self.assertEqual((wait["ask_id"], wait["default"]), (ask, "Keep the release on hold"))
+
+    def test_decide_requires_a_person_question_choices_and_default(self):
+        cases = (
+            (("--decide", "owner", "--option", "Ship"), "When should we ship?", "DECISION_DETAILS_REQUIRED"),
+            (("--decide", "owner", "--default", "Wait"), "When should we ship?", "DECISION_DETAILS_REQUIRED"),
+            (("--decide", "owner", "--option", "Ship", "--default", "Wait"), "Ship.\n\nIs that clear?", "DECISION_QUESTION_REQUIRED"),
+            (("--decide", "owner", "--option", "Ship", "--default", "Wait"),
+             "Dr. Lee reviewed the memo. Should we ship?", "DECISION_QUESTION_REQUIRED"),
+            (("--decide", "owner", "--option", "Ship", "--default", "Wait"), "No. Should we ship?", "DECISION_QUESTION_REQUIRED"),
+            (("--decide", "owner", "--option", "Ship", "--default", "Wait"),
+             "The incident banner reads ‘Retry now?’ while the relay is offline.", "DECISION_QUESTION_REQUIRED"),
+            (("--decide", "owner", "--option", "Ship", "--default", "Wait"),
+             "The fallback is \u0060Retry now?\u0060 while the relay is offline.", "DECISION_QUESTION_REQUIRED"),
+            (("--decide", "agent-b", "--option", "Ship", "--default", "Wait"), "When should we ship?", "INVALID_ARGUMENT"),
+        )
+        for flags, body, expected in cases:
+            with self.subTest(flags=flags, body=body):
+                code, out, _ = self.run_cli("--json", "post", "t1", *flags, body)
+                self.assertEqual(code, 2)
+                self.assertEqual(json.loads(out.splitlines()[-1])["error"]["code"], expected)
+        self.assertEqual(self.saved(), [])
+
+    def test_tell_exception_and_saved_retry_leave_outgoing_text_unchanged(self):
+        body = "The log originally said: the timing is yours. The launch already happened."
+        kwargs = ("reply", self.opening["id"], "--quote", "Opening message", "--tells", "owner", "--operation", "saved-info")
+        confirmed = (*kwargs, "--no-decision", "Reporting a past decision", body)
+        code, _, err = self.run_cli(*confirmed)
+        self.assertEqual(code, 0, err)
+        sent = self.latest()
+        self.assertEqual(sent[3], "> Opening message\n\n" + body)
+        operation = self.store.view("agent-a", "operation", {"operation_id": "saved-info"})
+        self.assertEqual(operation["result"]["no_decision"], "Reporting a past decision")
+        code, _, err = self.run_cli(*confirmed)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.latest(), sent)
+        code, out, _ = self.run_cli("--json", "post", "t1", "--tells", "owner", "--no-decision", "  ", body)
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out)["error"]["code"], "INVALID_ARGUMENT")
+
+    def test_tell_guard_ignores_quotes_code_status_tables_and_agent_tells(self):
+        body = ("> The decision is yours.\n\n```md\n| Option | Effect |\n| --- | --- |\n| A | Ship |\n```\n\n"
+                "The example contains `which do you want` and ``Literal `code`: *your* call`` in code spans.\n\n"
+                "| Item | State |\n| --- | --- |\n| Review | Done |")
+        post = ("post", "t1", "--divergence-reason", "Separate fixture subject")
+        code, _, err = self.run_cli(*post, "--tells", "owner", body)
+        self.assertEqual(code, 0, err)
+        self.participation("agent-b", True)
+        code, _, err = self.run_cli(*post, "--tells", "agent-b", "The order is your call.")
+        self.assertEqual(code, 0, err)
+
+    def test_tell_guard_uses_explicit_addresses_for_each_choice(self):
+        self.participation("agent-b", True)
+        reply = ("reply", self.opening["id"], "--quote", "Opening message", "--tells", "owner,agent-b")
+        body = "@owner The checks passed.\n\n@[agent-b] The timing is yours to choose."
+        code, _, err = self.run_cli(*reply, body)
+        self.assertEqual(code, 0, err)
+        before = self.latest()
+        code, out, _ = self.run_cli("--json", *reply, body + "\n\n@owner The release date is yours to choose.")
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out.splitlines()[-1])["error"]["code"], "CONFIRM_TELL_INTENT")
+        self.assertEqual(self.latest(), before)
+
     def test_post_saves_the_request_before_dispatch_and_the_receipt_after(self):
         seen = []
         original = Store.command

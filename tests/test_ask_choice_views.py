@@ -58,6 +58,28 @@ class AskChoiceViewsCase(fixtures.ReaderCase):
                                     expected={"thumb_revision": 1}))
         self.assertTrue(self.item("owner", thumb)["question"]["choice_rows"][0]["can_choose"])
 
+    def test_answer_only_cover_keeps_the_timestamp_of_the_final_linked_wait(self):
+        root = self.opening["id"]
+        self.participation("other-reader", True)
+        older = self.ask(parent=root)
+        recent = self.ask(parent=root, people=("other-reader",))
+        first = self.choose_reply(older)
+        delivered = next(item for item in self.store.view("agent-a", "deliveries", {})["items"]
+                         if item["message_id"] == first)
+        self.committed(self.command("delivery.ack", target={"delivery_id": delivered["id"]}, actor="agent-a"))
+        at_ms = self.item("owner", first)["sent_ms"] + 600_000
+        with patch("aim_next.stacks._now_ms", return_value=at_ms), patch("aim_next.conversation._now_ms", return_value=at_ms):
+            final = self.committed(self.choose(recent, actor="other-reader"))["choice"]["reply_id"]
+
+        dossier = self.cover(root)
+        root_acts = self.item("owner", root)["acts"]
+        reply_position = self.item("owner", final)["stack_position"]
+        for projection in (dossier, root_acts, reply_position):
+            self.assertIsNone(projection["cover"])
+            self.assertEqual(projection["answered_choices_at_ms"], at_ms)
+            self.assertEqual([row["answer"]["reply_id"] for row in projection["answered_choices"]],
+                             [final, first])
+
     def test_held_and_retracted_choice_cannot_be_read_by_agent(self):
         ask = self.ask()
         reply = self.choose_reply(ask)
@@ -103,7 +125,9 @@ class AskChoiceViewsCase(fixtures.ReaderCase):
             self.assertIs(wait.get("can_reply_after_edit", False), ask == edited)
 
     def test_summary_is_bounded_and_scoped_to_its_dossier(self):
+        self.participation("other-reader", True)
         root = self.ask()
+        later_answer = self.ask(parent=root, people=("other-reader",))
         selected = [(root, self.choose_reply(root))]
         for i in range(10):
             reply = self.source({"kind": "message", "id": selected[-1][1]}, "agent-a")
@@ -114,9 +138,48 @@ class AskChoiceViewsCase(fixtures.ReaderCase):
             selected.append((ask, self.choose_reply(ask)))
         other = self.ask()
         other_reply = self.choose_reply(other)
+        delayed = self.committed(self.choose(later_answer, actor="other-reader"))["choice"]["reply_id"]
         self.assertEqual([row["answer"]["reply_id"] for row in self.cover(root)["answered_choices"]],
-                         [reply for _, reply in reversed(selected[-8:])])
+                         [delayed] + [reply for _, reply in reversed(selected[-7:])])
         self.assertEqual([row["answer"]["reply_id"] for row in self.cover(other)["answered_choices"]], [other_reply])
+
+    def test_decision_quote_keeps_the_recorded_choice_at_its_cover_revision(self):
+        root = self.opening["id"]
+        ask = self.ask(parent=root, options=("First", "🌱 Keep the café"))
+        reply = self.choose_reply(ask)
+        answer_time = self.item("owner", reply)["sent_ms"]
+        words = "Which option? → 🌱 Keep the café"
+
+        def write(at_ms, text):
+            with patch("aim_next.stacks._now_ms", return_value=at_ms):
+                return self.committed(self.command("stack.cover", {"stands": text}, {"message_id": root},
+                                                   {"cover_revision": self.cover(root)["cover_revision"]}, actor="agent-a"))
+
+        def send(revision, part, excerpt, actor="owner"):
+            return self.command("message.post", {
+                "body": "Follow up on the recorded choice.", "reply_to": root,
+                **({"reply_without_quote": "The selected words come from Decided."} if actor == "agent-a" else {}),
+                "quotes": [{"source": {"kind": "cover", "id": root, "revision": revision, "part": part},
+                            "start": words.index("🌱"), "end": len(words), "excerpt": excerpt, "section": "Decided"}],
+            }, {"topic_id": "t1"}, actor=actor)
+
+        part = "decision." + reply
+        recent = write(answer_time + 599_999, "The recent answer stays visible.")["cover_revision"]
+        self.rejected(send(recent, part, "🌱 Keep the café"), "INVALID_QUOTE")
+        settled = write(answer_time + 600_000, "The decision can now fold.")["cover_revision"]
+        newer = write(answer_time + 601_000, "The status changed.")["cover_revision"]
+        sent = self.committed(send(settled, part, "🌱 Keep the café"))
+        quote, = self.source({"kind": "message", "id": sent["message_id"]}, "owner")["quotes"]
+        self.assertEqual(quote["source"]["revision"], settled)
+        self.assertEqual(quote["excerpt"], "🌱 Keep the café")
+        self.rejected(send(newer, part, "🌱 Change the café"), "INVALID_QUOTE")
+        self.committed(self.command("message.edit_open", {"holder": "fixture-decision"},
+                                    target={"message_id": reply}))
+        self.rejected(send(settled, part, "🌱 Keep the café", actor="agent-a"), "MESSAGE_HELD")
+        elsewhere = self.choose_reply(self.ask(options=("First", "🌱 Keep the café")))
+        self.rejected(send(newer, "decision." + elsewhere, "🌱 Keep the café"), "INVALID_QUOTE")
+        self.committed(self.command("message.retract", target={"message_id": reply}))
+        self.rejected(send(settled, part, "🌱 Keep the café"), "INVALID_QUOTE")
 
 
 if __name__ == "__main__":

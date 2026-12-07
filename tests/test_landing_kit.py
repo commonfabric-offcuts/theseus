@@ -36,6 +36,13 @@ class Seat(unittest.TestCase):
         self.kit = self.root / 'clone' / 'tools' / 'landing'
         shutil.copytree(KIT, self.kit, ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copy(ROOT / 'tools' / 'lane_lock.py', self.kit.parent / 'lane_lock.py')
+        shutil.copy(ROOT / 'tools' / 'with_comparison.py', self.kit.parent / 'with_comparison.py')
+        package = self.kit.parents[1] / 'aim_next'
+        package.mkdir()
+        (package / '__init__.py').touch()
+        host_work = (ROOT / 'aim_next' / 'host_work.py').read_text()
+        test_temp = self.root / 'owned-test-temp'
+        (package / 'host_work.py').write_text(host_work + f'\nTEST_TEMP = Path({str(test_temp)!r})\n')
         self.settings = {key: str(self.root / key) for key in config.KEYS}
         self.settings.update({'guard': 'guard.json', 'seat': 'tester', 'workspace': 'w', 'dossier_tells': 'tony',
                               'cards_note': 'n-1', 'releases_topic': 't-1', 'remote': 'r', 'repo': 'o/r', 'release_branch': 'b'})
@@ -285,6 +292,64 @@ class Landing(Seat):
         self.assertEqual(out.returncode, 2)
         self.assertIn('holds no successful deploy', out.stdout)
 
+    def test_macos_bash_preserves_ordinary_and_group_arguments(self):
+        # Exercise both real shell entry points with an isolated landing and publisher.
+        self.env['LANDING_LOCK_HELD'] = '1'
+        self.env['PATH'] = '/bin:' + self.env['PATH']
+        (self.kit / 'release_group.py').write_text(
+            "import sys\nsys.exit(3 if sys.argv[1] == 'publish-recorded' else 0)\n")
+        (self.kit / 'compare_ordinary.py').write_text("print('no new node failure')\n")
+        (self.kit / 'land.py').write_text(
+            "import json, sys\n"
+            "print(json.dumps(sys.argv[1:]))\n"
+            "if '--preflight' in sys.argv:\n"
+            "    print('PREFLIGHT OK')\n"
+            "elif '--reconcile-group' in sys.argv:\n"
+            "    print('GROUP MERGE RECONCILED')\n"
+            "else:\n"
+            "    print('DEPLOY EXIT0')\n")
+        (self.kit / 'dossier_evidence.py').write_text(
+            "import json, sys\nprint(json.dumps(sys.argv[1:]))\nprint('Evidence: fixture')\n")
+        (self.kit / 'post_dossier.sh').write_text("printf 'posted fixture\\n'\n")
+        (self.kit / 'cards_add.py').write_text("print('on the page: fixture')\n")
+        (self.kit / 'verify_published_release.py').write_text("print('verified published release fixture')\n")
+        (self.kit / 'cleanup_released_work.py').write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+        posts = Path(self.settings['posts'])
+        dossier = posts / 'dossier-1300.txt'
+        for draft in (dossier, posts / 'card-1300.md', posts / 'card-1301.md'):
+            draft.write_text('Fixture draft\n')
+        worktree = self.root / 'carry with spaces'
+        worktree.mkdir()
+
+        for group in (False, True):
+            with self.subTest(group=group):
+                folder = self.folder('1300-1301' if group else '1300')
+                specification = folder / 'SPEC.json'
+                specification.write_text(json.dumps(dict(json.loads(specification.read_text()), release=9)))
+                (folder / 'MERGE-BODY.txt').write_text('Fixture merge body\n')
+                argv = ['/bin/bash', str(self.kit / 'land_ordinary.sh'), '1300', str(worktree)]
+                if group:
+                    argv.append(str(folder))
+                out = subprocess.run(argv, env=self.env, capture_output=True, text=True)
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                attempt, = (folder / 'attempts').iterdir()
+                publication, = folder.glob('publish-*')
+                land_args = json.loads((attempt / 'land.out').read_text().splitlines()[0])
+                evidence_args = json.loads((publication / 'evidence.out').read_text().splitlines()[0])
+                self.assertEqual(land_args, [str(folder)] + (['--attempt', str(attempt)] if group else []))
+                expected = ['1300', str(dossier), str(attempt)]
+                self.assertEqual(evidence_args, expected)
+                self.assertEqual(json.loads((publication / 'cleanup.out').read_text()), ['1300', '9', str(attempt)])
+                if group:
+                    publication.rename(folder / 'initial-publication')
+                    out = subprocess.run(
+                        ['/bin/bash', str(self.kit / 'publish.sh'), '1300', str(attempt), '--verified-group'],
+                        env=self.env, capture_output=True, text=True)
+                    self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                    publication, = folder.glob('publish-*')
+                    evidence_args = json.loads((publication / 'evidence.out').read_text().splitlines()[0])
+                    self.assertEqual(evidence_args, expected + ['--verified-group'])
+
     def test_a_carry_whose_review_names_another_head_refuses_before_any_fetch(self):
         folder = self.folder()
         spec = json.loads((folder / 'SPEC.json').read_text())
@@ -313,6 +378,7 @@ class Landing(Seat):
             "elif 'item' in sys.argv:\n"
             "    stage = 'checks' if combined.exists() else 'wait'\n"
             "    print(json.dumps({'item': {'piece': {'id': 'p', 'topic': {'id': 't'}}, "
+            "'release_merge_pending': bool(os.environ.get('FIXTURE_PENDING_GROUP')), "
             "'stage': {'stage_id': stage}}}))\n"
             "elif 'combine' in sys.argv:\n"
             "    combined.touch()\n"
@@ -461,6 +527,12 @@ class Landing(Seat):
         resumed = self.run_kit('normalize_runner.py', '--check')
         self.assertEqual(resumed.returncode, 3, resumed.stdout + resumed.stderr)
         self.assertEqual(json.loads(resumed.stdout)['state'], 'RESUMED')
+        self.env['FIXTURE_PENDING_GROUP'] = '1'
+        blocked = self.run_kit('land.py', folder, '--preflight')
+        del self.env['FIXTURE_PENDING_GROUP']
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn('Confirm the admitted group merge before another landing can merge', blocked.stdout)
+        self.assertFalse((folder / 'PRE-MERGE.json').exists())
         for policy in ('keep', 'restart'):
             with self.subTest(policy=policy):
                 self.env['FIXTURE_RUNNER_POLICY'] = policy
@@ -737,6 +809,19 @@ class NodeSuite(Seat):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn('every case that passed on live runs on the carry', out.stdout)
 
+    def test_comparison_uses_the_temp_root_for_the_instance_from_landing_config(self):
+        self.assertNotIn('THESEUS_INSTANCE', self.env)
+        carry, live = self.trees('true')
+        key = hashlib.sha256(os.fsencode(os.path.realpath(self.settings['instance']))).hexdigest()[:12]
+        owned = self.root / f'owned-test-temp-{key}'
+        for _ in range(2):
+            out = self.check(carry, live)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertTrue((owned / '.theseus-test-temp-v1').is_file())
+            binding = (self.root / 'out' / 'binding.txt').read_text()
+            self.assertIn(f'TMPDIR={owned}', binding)
+        self.assertFalse((self.root / 'owned-test-temp').exists())
+
     def test_an_edit_to_the_test_file_does_not_excuse_a_skip(self):
         out = self.check(*self.trees('false', self.SUITE + '// the carry edits this file\n'))
         self.assertEqual(out.returncode, 5, out.stdout + out.stderr)
@@ -984,6 +1069,43 @@ class Publication(Seat):
             else:
                 self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
                 self.assertEqual(dossier.read_text(), self.DOSSIER)
+
+    def test_pair_publication_reads_members_from_the_live_release(self):
+        folder = self.folder()
+        attempt = folder / 'attempts' / '1'
+        attempt.mkdir(parents=True)
+        items, merge = [1300, 1301], 'd' * 40
+        spec = {'items': items, 'piece': 'p-source', 'approved_head': A,
+                'source': CARRY, 'base': BASE, 'release': 9, 'topic': 't-release'}
+        (folder / 'SPEC.json').write_text(json.dumps(spec))
+        (attempt / 'node-suite.exit').write_text('0\n')
+        (attempt / 'node-suite.out').write_text(
+            'carry: tests 1 pass 1 fail 0\nlive: tests 1 pass 1 fail 0\nno new node failure\n'
+            'every case that passed on live runs on the carry (1 cases, 0 stopped with a named reason)\n'
+        )
+        (attempt / 'land.out').write_text(
+            '06-migrate {"skipped":true,"schema":"85","why":"same"}\nDEPLOY EXIT0 ' + merge + '\n'
+        )
+        offer = {'status': 'ready', 'head': CARRY, 'base': BASE, 'items': items,
+                 'message_id': 'm-offer', 'source_piece_id': 'p-source', 'merge_commit': merge}
+        release = {'id': 'p-release', 'kind': 'release', 'items': items, 'commit': merge}
+        before_deploy = dict(release, release_number=9, topic={'id': 't-release'}, landing_offer=offer)
+        (folder / 'ITEM-STAGE-PREDEPLOY.json').write_text(json.dumps({'item': {'piece': before_deploy}}))
+        (folder / 'ORDINARY-MERGE.json').write_text(json.dumps({'merge_commit': merge, 'offer_message_id': 'm-offer'}))
+        source = {'id': 'p-source', 'kind': 'piece', 'items': [],
+                  'freeze': {'head_commit': A, 'at_ms': 2000}, 'approval': {'at_ms': 3000}}
+        cli = Path(self.settings['live']) / 'bin' / 'aim-next'
+        dossier = self.posts_dir / 'dossier-1300.txt'
+
+        for current, expected in ((dict(release, items=[1300]), 2), (release, 0)):
+            record = {'item': {'pieces': [source, current]}}
+            cli.write_text(f'print({json.dumps(record)!r})\n')
+            out = self.run_kit('dossier_evidence.py', '1300', dossier, attempt)
+            self.assertEqual(out.returncode, expected, out.stdout + out.stderr)
+            if expected:
+                self.assertEqual(dossier.read_text(), self.DOSSIER)
+            else:
+                self.assertIn('approved in Review', dossier.read_text())
 
     def test_a_post_whose_answer_was_lost_is_finished_without_a_second_post(self):
         first = self.post(STUB_LOSE_ANSWER='1')

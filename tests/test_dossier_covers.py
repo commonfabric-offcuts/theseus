@@ -33,6 +33,8 @@ class CoverCase(AgentVerbCase):
         return self.committed(self.command("message.post", dict({"body": body}, **args), target={"topic_id": "t1"}, actor=actor))["message_id"]
 
     def cover(self, message, args, revision=0, actor="agent-a"):
+        if revision == 0 and args:
+            args = {"nature": "Question", **args}
         return self.command("stack.cover", args, target={"message_id": message}, expected={"cover_revision": revision}, actor=actor)
 
     def thumb(self, message, on=True, revision=0, actor="owner"):
@@ -132,7 +134,7 @@ class WritingCase(CoverCase):
         found = self.store.view("agent-b", "dossier_cover", {"message_id": answer})
         self.assertEqual((found["root_id"], found["cover_revision"], found["owner"], found["cover"]["stands"]), (root, 1, "owner", "Answered:\nthe second weekend"))
 
-    def test_a_field_set_or_cleared_leaves_the_others_and_a_cover_with_nothing_reads_as_none(self):
+    def test_a_field_set_or_cleared_leaves_the_other_fields_and_the_kind(self):
         root, answer, _ = self.dossier()
         self.committed(self.cover(root, {"stands": "Waiting on the road report", "payload": self.payload(answer)}))
         self.committed(self.cover(root, {"stands": "Road is clear"}, revision=1))
@@ -142,6 +144,7 @@ class WritingCase(CoverCase):
         self.assertEqual((self.shown(root)["stands"], self.shown(root)["payload"]), ("Road is clear", None))
         cleared = self.committed(self.cover(root, {"stands": ""}, revision=3))
         self.assertEqual((cleared["cover"], self.shown(root)), (None, None))
+        self.assertEqual(cleared["nature"], "Question")
         # The same words again record nothing.
         again = self.committed(self.cover(root, {"stands": None}, revision=4))
         self.assertEqual((again["changed"], again["cover_revision"]), (False, 4))
@@ -462,7 +465,7 @@ class VerbCase(CoverCase):
     def test_item_769_cli_writes_and_reads_three_literal_lines(self):
         root, answer, _ = self.dossier()
         stands = "Discussed: cabin\nDecisions: none\nNext: choose"
-        code, out, err = self.run_cli("cover", answer, "--stands", stands, "--waits", "Choose?", "--default", "wait",
+        code, out, err = self.run_cli("cover", answer, "--nature", "Question", "--stands", stands, "--waits", "Choose?", "--default", "wait",
                                       "--payload", "Cabin plan", "--from", answer)
         self.assertEqual((code, err), (0, ""))
         self.assertIn("  stands: " + stands + "\n", out)
@@ -475,7 +478,7 @@ class VerbCase(CoverCase):
 
     def test_the_verb_writes_the_cover_reads_it_back_and_prints_it(self):
         root, answer, _ = self.dossier()
-        code, out, err = self.run_cli("cover", answer, "--stands", "Answered: the second weekend", "--waits", "Book the cabin?",
+        code, out, err = self.run_cli("cover", answer, "--nature", "Question", "--stands", "Answered: the second weekend", "--waits", "Book the cabin?",
                                       "--default", "booked Friday", "--payload", "The second weekend", "--from", answer, "--kind", "answer")
         self.assertEqual((code, err), (0, ""), out)
         lines = out.splitlines()
@@ -498,7 +501,7 @@ class VerbCase(CoverCase):
         code, _, err = self.run_cli("cover", root, "--done")
         self.assertEqual(code, 2)
         self.assertEqual(self.rows(), [])
-        self.assertEqual(self.run_cli("cover", root, "--stands", "First")[0], 0)
+        self.assertEqual(self.run_cli("cover", root, "--nature", "Question", "--stands", "First")[0], 0)
         code, out, err = self.run_cli("cover", root, "--expected", "0", "--stands", "Late")
         self.assertEqual((code, out), (2, ""))
         self.assertIn("REVISION_CONFLICT", err)
@@ -523,17 +526,18 @@ class VerbCase(CoverCase):
         self.assertIn("--no-waits clears", err)
         self.assertEqual(len(self.rows()), 1)
         # The same words again write nothing, and say so; "" clears where it stands.
-        code, out, err = self.run_cli("cover", root, "--stands", "First")
+        code, out, err = self.run_cli("cover", root, "--nature", "Question", "--stands", "First")
         self.assertEqual((code, out.splitlines()[0]), (0, "no change to the cover of the dossier of %s" % root), err)
         self.assertEqual(len(self.rows()), 1)
         code, out, err = self.run_cli("cover", root, "--stands", "")
-        self.assertEqual((code, out.splitlines()), (0, ["wrote the cover of the dossier of %s" % root, "no cover on the dossier of %s (revision 2)" % root]), err)
+        self.assertEqual((code, out.splitlines()), (0, ["wrote the cover of the dossier of %s" % root,
+            "no cover on the dossier of %s (revision 2)" % root, "  nature: Question"]), err)
         self.assertIsNone(self.shown(root))
 
     def test_the_verb_writes_the_payloads_link_and_kind_and_a_payload_without_them_has_neither(self):
         root, answer, _ = self.dossier()
         seq = self.sql("SELECT seq FROM messages WHERE id=?", (answer,))[0][0]
-        code, out, err = self.run_cli("cover", answer, "--payload", "Book the second weekend", "--from", answer,
+        code, out, err = self.run_cli("cover", answer, "--nature", "Question", "--payload", "Book the second weekend", "--from", answer,
                                       "--link", "https://example.test/cabin", "--kind", "decision")
         self.assertEqual((code, err), (0, ""), out)
         payload = self.shown(root)["payload"]
@@ -559,7 +563,7 @@ class VerbCase(CoverCase):
         code, _, err = self.run_cli("cover", root, "--done-by", word)
         self.assertEqual(code, 2, "--done-by belongs to a payload")
         self.assertEqual(self.rows(), [])
-        code, out, err = self.run_cli("cover", root, "--payload", "The second weekend", "--from", answer, "--done-by", word)
+        code, out, err = self.run_cli("cover", root, "--nature", "Question", "--payload", "The second weekend", "--from", answer, "--done-by", word)
         self.assertEqual((code, err), (0, ""), out)
         self.assertTrue(any(line.startswith("    done: owner's word (%s) at " % word) for line in out.splitlines()), out)
 

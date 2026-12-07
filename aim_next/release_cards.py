@@ -72,7 +72,7 @@ def validate(value):
 def verified(db, value):
     if value["state"] not in ("live", "measured"):
         return None
-    row = db.execute("SELECT commit_sha,deployed_at,deployed_ms FROM releases WHERE number=?", (value["release"],)).fetchone()
+    row = db.execute("SELECT commit_sha,deployed_at,deployed_ms,items FROM releases WHERE number=?", (value["release"],)).fetchone()
     if row is None:
         raise Refusal("RELEASE_NOT_VERIFIED", "This release has no verified Live record")
     if row["commit_sha"] != value["commit"]:
@@ -80,15 +80,29 @@ def verified(db, value):
     return row
 
 
-def render(value, revision, live):
+def forecast_grade(actual_ms, forecast_ms):
+    difference = actual_ms - forecast_ms
+    minutes = (abs(difference) + 30_000) // 60_000
+    if not minutes:
+        return "on time"
+    return f"{minutes} min {'late' if difference > 0 else 'early'}"
+
+
+def render(value, revision, live, build_entry_ms=None):
     labels = {"going_out": "Going out", "live": "Live", "measured": "Measured", "failed": "Failed", "unknown": "Unknown"}
     lines = ["Release %d: %s" % (value["release"], value["title"]), "", labels[value["state"]]]
     if live is not None:
         lines[-1] += " at " + live["deployed_at"]
     lines += ["Source: " + value["commit"], "Attempt: " + value["attempt_id"]]
-    for key, label in (("push_at", "Push forecast"), ("live_at", "Live forecast")):
-        if value["forecasts"][key] is not None:
-            lines.append(label + ": " + value["forecasts"][key])
+    for key, label in (("push_at", "Push forecast"), ("live_at", "Current live forecast")):
+        deadline = value["forecasts"][key]
+        if deadline is not None:
+            grade = ""
+            if key == "live_at" and live is not None:
+                grade = " · " + forecast_grade(live["deployed_ms"], _moment(deadline)[1])
+            lines.append(label + ": " + deadline + grade)
+    if build_entry_ms is not None:
+        lines.append("Build-entry forecast: " + forecast_grade(live["deployed_ms"], build_entry_ms))
     if value.get("summary"):
         lines += ["", value["summary"]]
     lines += ["", "Evidence: " + " · ".join(value["evidence"])] if value.get("evidence") else []
@@ -127,6 +141,19 @@ def enrich(db, items):
 
 
 class ReleaseCards:
+    def _release_card_body(self, db, workspace_id, value, revision, live):
+        if live is None:
+            return render(value, revision, live)
+        pipeline = self._pipeline_row(db, workspace_id)
+        if pipeline is None or not pipeline["ships_in_releases"]:
+            return render(value, revision, live)
+        deadlines = [
+            self._chart_first_live(db, workspace_id, number, at_ms=live["deployed_ms"])
+            for number in json.loads(live["items"])
+        ]
+        build_entry = max(deadlines) if deadlines and None not in deadlines else None
+        return render(value, revision, live, build_entry)
+
     def _command_release_card_create(self, db, actor, envelope):
         args, target = envelope["args"], envelope["target"]
         if set(target) != {"topic_id"} or set(args) != {"payload", "divergence_reason"}:
@@ -137,7 +164,8 @@ class ReleaseCards:
         live = verified(db, value)
         if db.execute("SELECT 1 FROM metadata WHERE key=?", (identity_key(topic["workspace_id"], value["release"]),)).fetchone():
             raise Refusal("RELEASE_CARD_EXISTS", "This workspace already keeps that release in one card")
-        posted = dict(envelope, args={"body": render(value, 1, live), "divergence_reason": args["divergence_reason"]})
+        body = self._release_card_body(db, topic["workspace_id"], value, 1, live)
+        posted = dict(envelope, args={"body": body, "divergence_reason": args["divergence_reason"]})
         result, affected = self._command_message_post(db, actor, posted)
         mid = result["message_id"]
         db.execute("INSERT INTO metadata VALUES (?,?)", (identity_key(topic["workspace_id"], value["release"]), _json(mid)))
@@ -168,7 +196,8 @@ class ReleaseCards:
                 raise Refusal("RELEASE_STATE_REGRESSION", "Verified Live and measured history cannot regress or change attempt")
             live = verified(db, value)
             revision = old["revision"] + 1
-            result, affected = self._command_message_edit(db, actor, dict(envelope, args={"body": render(value, revision, live)}))
+            body = self._release_card_body(db, old["workspace_id"], value, revision, live)
+            result, affected = self._command_message_edit(db, actor, dict(envelope, args={"body": body}))
             append_revision(db, mid, revision, value, envelope["operation_id"])
         finally:
             editing.reset(token)

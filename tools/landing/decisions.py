@@ -58,11 +58,43 @@ def carry_refusal(spec, source_parents):
 
 
 def ordinary_offer_refusal(observed, source, base):
-    offer = (observed.get('piece') or {}).get('landing_offer') or {}
+    piece = observed.get('piece') or {}
+    offer = piece.get('landing_offer') or {}
     if offer.get('status') == 'held':
         return 'This ordinary landing waits on ' + offer['reason']
     if (offer.get('status'), offer.get('head'), offer.get('base')) != ('ready', source, base) or not offer.get('message_id'):
         return 'The ordinary landing offer is not current for this carry and live base'
+    items = piece.get('items') or []
+    if len(items) > 1 and offer.get('items') != items:
+        return 'The ordinary landing offer does not name both bound items'
+    return None
+
+
+def ordinary_pair_transfer_refusal(observed, spec, merge, offer_message):
+    refusal = ordinary_offer_refusal(observed, spec["source"], spec["base"])
+    if refusal:
+        return refusal
+    piece = observed.get("piece") or {}
+    offer = piece["landing_offer"]
+    if ((piece.get("kind"), str(piece.get("release_number")), piece.get("commit")) != ("release", str(spec["release"]), merge)
+            or piece.get("items") != spec["items"] or (piece.get("topic") or {}).get("id") != spec["topic"]
+            or (offer.get("source_piece_id"), offer.get("message_id"), offer.get("merge_commit"))
+            != (spec["piece"], offer_message, merge)):
+        return "The release does not retain the exact pair offer and verified merge"
+    return None
+
+
+def ordinary_group_transfer_refusal(observed, spec, merge, offered):
+    refusal = ordinary_offer_refusal(observed, spec["source"], spec["base"])
+    if refusal:
+        return refusal
+    piece = observed["piece"]
+    offer = piece["landing_offer"]
+    if ((piece.get("kind"), str(piece.get("release_number")), piece.get("commit")) != ("release", str(spec["release"]), merge)
+            or piece.get("items") != spec["items"] or (piece.get("topic") or {}).get("id") != spec["topic"]
+            or (offer.get("source_piece_ids"), offer.get("message_id"), offer.get("plan_revision"), offer.get("merge_commit"))
+            != (spec["source_piece_ids"], offered["message_id"], offered["plan_revision"], merge)):
+        return "The release does not retain the exact group offer and verified merge"
     return None
 
 

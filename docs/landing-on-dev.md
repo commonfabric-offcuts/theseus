@@ -54,14 +54,89 @@
    If deployment succeeded and publication failed, resume with
    `tools/landing/publish.sh ITEM ATTEMPT`.
 
+### Ordinary groups
+
+When two independent ordinary items are both approved, use the existing
+landing-path check and Node comparison for each source. Create their group
+folder with `tools/landing/new_folder.sh FIRST-SECOND`. In its specification,
+keep the two numbers and source piece IDs in the same order. Set `piece`
+to the first source piece and fill in the landing topic, release number, PR,
+title, file count, live base, candidate and tree. The candidate is the clean
+merge of the two exact carries in that order. Prepare one release dossier
+for the group, one card per item, and a merge body with both Pipeline numbers.
+
+Run `tools/landing/release_group.py compare FOLDER RECEIPTS --fallback-at-ms TIME`
+through lane admission. It records a whole Node comparison only if both
+approved sources are still current. The owner or coordinator selects the
+group on Next release. Run `tools/landing/release_group.py offer FOLDER` to
+publish the bound detached command. The ordinary worker repeats the checks
+for the chosen group. It waits for any known runner boundary before asking
+Core to admit the exact group to merge. A missed cutoff at that decision
+leaves the release branch on the predecessor and the ready fix available.
+Once GitHub merges under that admission, the worker transfers both approvals
+and continues through Checks even if the cutoff passes. The final merge
+trailer must list the approved items in group order. Both landing and deploy
+check the source claims before that trailer and keep the approved order in
+the release record. Update the landing kit and installed release guard
+together before the next group. Group preflight checks that the installed
+guard supports approved group ordering before it admits a merge.
+
+Restart the same detached command if the worker was interrupted. When
+GitHub already merged it, the worker checks that merge's parents and tree
+against the admitted offer. If GitHub confirms the PR is unmerged and the
+remote branch still names the predecessor, the worker clears a pending
+admission and checks the cutoff again. It uses an existing Combine or Checks entry when it
+still holds both source approvals. When the bound release already records
+the verified deploy, the worker checks the live and remote tips and resumes
+publication from the original attempt. A deploy that started with no matching
+verified record stops there for receipt inspection.
+
+If a merged group stopped before Combine and Build Master preserved the merge
+on a remote archive branch and restored the release branch to the verified
+Live predecessor, clear the reservation from the landing seat that admitted it.
+Run `/usr/bin/python3 -I tools/landing/release_group.py recover-restored FOLDER --archive-ref refs/heads/ARCHIVE`
+from the landing checkout. The command takes the landing lock, verifies the
+exact pull request, merge parents and tree, both remote refs, and both pieces
+still in Wait. It saves the evidence and clears the matching reservation.
+The original merge stays on the archive branch and both pieces stay in Wait.
+If the response is interrupted, rerun the same command to settle its saved
+operation.
+
 ## Released work copies
+
+Ordinary publication runs a read-only verification after the release dossier
+and Cards entries read back. For a judged release, use
+`bash tools/landing/publish.sh ITEM LANDING_FOLDER --judged` after the deploy
+has verified Live and the dossier and card drafts are ready. Retrying either
+publication uses the saved board operations. The publication marker records
+the completed posting and seat hook before verification or cleanup. A retry
+after that marker resumes verification and cleanup without rerunning the hook.
+
+The publication attempt saves `RELEASE-VERIFICATION.json` with the bound release,
+the actual Git tree, and the approved ancestors. It reconstructs an ordinary
+group's tree from both approved sources. On current Live it checks the release
+ref, clean checkout, runner Health, the served page's build stamp, and every
+versioned asset including startup modules. It records the static schedule
+activation findings from the released source. A later retry of an older
+publication uses the original deployment health receipt and identifies it as
+historical evidence.
 
 Set `cleanup_root` to the build-master seat’s work directory. In each
 `SPEC.json`, declare the seat’s own source and control checkout paths with
-their registered heads in `cleanup.worktrees`. Entries have `path` and
-`head` fields. List any separate evidence directories in `cleanup.evidence`.
-Paths are relative to that seat’s work directory. The landing kit already
-removes its carry checkout after publication.
+their checkout evidence in `cleanup.worktrees`. While setting up the landing,
+run `/usr/bin/python3 -I tools/landing/cleanup_released_work.py --describe-copy PATH`
+for each copy and put the resulting JSON object in the list. Use a path
+relative to the seat’s work directory. The entry binds the path, head, Git
+ref and directory identity; a detached checkout has a null ref. Keep this
+initial record when retrying a landing. Entries from older specifications
+with only a path and head stay in the retained-work list when the copy is
+still present. List separate evidence directories in `cleanup.evidence`.
+The ordinary landing attempt records the carry checkout’s path, head, ref
+and directory identity before running its checks. Publication removes that
+copy after verification, including on a publication retry, while the
+recorded checkout still matches. Both removal paths retain a checkout when
+another unshipped landing has a legacy declaration at its path or a carry
+receipt that identifies the same checkout.
 
 The final publication step verifies the item’s release record through the
 bound CLI. It removes the declared clean checkouts, records their removal and
@@ -71,10 +146,46 @@ after that release’s own dossier and card publication is recorded. The
 currently publishing release’s receipts and attempt stay available through
 that run. Publication records, backups and landing specifications are retained.
 
+After a source freeze is accepted, the CLI records the hosted checkout and
+Git ref for that piece. Pass `--work-copy PATH` to register
+a separate control checkout and `--keep-evidence PATH` to mark a separate
+evidence directory for archiving. These paths must be in the same seat's work
+folder. The kit reads these records after a verified release and confirms the
+piece, bound lane, freeze, and deployment before removing a clean registered
+worktree. It lists retained paths by seat. Marked evidence from older
+deployments follows the archive and retention window above. Evidence
+directories containing a Git checkout stay with the seat.
+
+Set `archive_root` to this instance's directory on the optional archive drive. Under
+`/Volumes` the kit checks the mount before creating the destination.
+When configured, the kit moves expired declared evidence and recognized landing
+attempt and real-data evidence only after the archived copy and SHA-256 manifest
+read back. It also checks immediate evidence siblings of the landing directory
+inside `cleanup_root`. It treats a standalone item number in a folder name as
+an item reference only when the folder has a Node comparison binding and both
+carry and live test receipts, stored directly or under `receipts/`. Every
+named item needs a verified release older than the newest two, and the folder
+must have been quiet for an hour. Declare other evidence in `cleanup.evidence`.
+Scratch, carry, unrelated folders and
+registered worktrees stay in place. An unavailable drive leaves the evidence
+in place. The cleanup receipt lists any folder whose archive failed to verify,
+and cleanup continues with the other folders. Retire the old verify and
+evidence-move scripts after checking the landing kit’s receipts in use.
+
+Local lane runs, whole Node comparisons and direct release Checks use an owned
+temporary directory under the account’s home, where wake replay can launch its
+stand-in through the normal executable checks. Landing comparisons use the
+instance selected in the landing config even when the caller leaves
+`THESEUS_INSTANCE` unset.
+The landing kit sweeps only this instance’s marked directory after publication,
+leaving recent or open paths in place. The receipt names removed paths and
+records available bytes before and after the sweep. Other applications’ temp
+files and unmarked bare fetches stay outside the sweep.
+
 After verifying publication, Build Master saves the completed landing and
 publication receipts under `landing-receipts/<release>/<item>/` in the seat’s
 work directory, before starting the next landing. For both landing kinds,
-keep `DEPLOY-END.json` and the bound release record.
+keep `DEPLOY-END.json`, `RELEASE-VERIFICATION.json` and the bound release record.
 
 - For an ordinary landing, copy `binding.txt`, `phases.txt` and each top-level
   `*.cmd`, `*.out` and `*.exit` file from the completed attempt. From the
@@ -90,9 +201,11 @@ Keep the most recent ten verified releases in this archive. Leave it outside
 cleanup declarations and the disposable attempt folders.
 
 The seat’s `.released-work.jsonl` records free bytes and registered worktree
-counts after each cleanup. Use the most recent sample for each of ten
-consecutive releases to check disk use. Inspect the retained paths when a
-declared checkout has changed.
+counts after each cleanup. The kit measures available bytes on the landing
+volume with `df` before and after cleanup. Measurements shows the signed
+difference as `disk-freed` for that release. Resuming publication reuses the
+recorded pair of readings. Inspect the retained paths when a checkout has
+changed or its piece could not be verified.
 
 ## Start a detached landing
 
@@ -111,10 +224,11 @@ choose `restart` when it reads the policy again. Read-only preflight can
 report the policy from an attached process. Both ordinary and judged
 landings take the landing lock.
 
-Keep other Build work paused while the landing worker runs. Continue the
-queue after the exit receipt, the live release record and runner health
-agree. On a redone turn, find the worker's `landing-*.log` and `.exit`
-receipt in the landing folder before starting another attempt.
+Keep independent Build work moving while the landing worker runs. Run any
+step that needs the landing lock through lane admission. Before starting
+another landing, confirm that the exit receipt, Live release record and
+runner health agree. On a redone turn, read the existing worker's
+`landing-*.log` and `.exit` receipt before starting another attempt.
 
 The fresh-backup rehearsal checks a stack position on the newest dossier
 root the landing seat can read. `rehearsal_topic` limits that search to one
@@ -281,6 +395,14 @@ required command fails or its completion receipt is absent. Read the exact
 phase and exit receipt before correcting the cause. If a later phase fails,
 read the live and publication records to identify the point from which to
 resume. Keep the original attempt intact.
+
+When a candidate is held after merge, compare the recorded held commit with
+the GitHub release tip and the verified Live release with the local Live
+checkout. Preserve the held commit under its own remote ref and read it back.
+Restore the release branch to verified Live with a lease on the exact held
+tip. If either tip has moved, stop the restore and read the new state. Return
+the corrected item through exact-head review and the release gates
+for its classification.
 
 ## Production-scale rehearsal
 

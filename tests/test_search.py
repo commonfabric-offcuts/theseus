@@ -397,7 +397,7 @@ class SearchCase(ReaderCase):
 
     def test_cover_link_and_release_notes_resolve_to_their_current_records(self):
         root = self.post('Clematis')
-        self.committed(self.command('stack.cover', {'stands': 'Climbingroses'},
+        self.committed(self.command('stack.cover', {'nature': 'Question', 'stands': 'Climbingroses'},
                                     target={'message_id': root}, expected={'cover_revision': 0}))
         cover = self.group('climbingros')['results'][0]
         self.assertEqual((cover['id'], cover['match']['field']), (root, 'stands'))

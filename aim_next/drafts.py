@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from .reply_intent import DEFAULT_REPLY
 from . import delegation
 from .authority import AuthorityError
 
@@ -27,7 +28,6 @@ DRAFT_SCHEMA = [
 # Whisper, and sent it so; since, a new message starts as a Tell (docs/whispers.md). Every draft saved since carries
 # TELL_FIRST, so a draft saved before keeps the Whisper it showed: _as_shown reads it, and prepares it, as one.
 TELL_FIRST = "tell_first"
-
 
 # A reply set aside (item 548, docs/replies-in-doubt.md): the submissions table
 # is immutable, so the person's own committed submission.set_aside operations
@@ -170,7 +170,7 @@ class Drafts:
             result["divergence_reason"] = reason(args["divergence_reason"])
         whispers.whispering(result)
         # Whether a message to someone asks or tells; none means the sender has not said.
-        if result.get("intent") not in (None, "ask", "tell"):
+        if result.get("intent") not in (None, "ask", "tell", DEFAULT_REPLY):
             raise Refusal("INVALID_ARGUMENT", "A message asks or tells")
         return result
 
@@ -284,10 +284,13 @@ class Drafts:
         # says neither is a tell, frozen as one. An agent's is refused here, so
         # the writing stays in its draft to be corrected; frozen without it, it
         # could only be refused at its send.
+        default_reply = snapshot.get("intent") == DEFAULT_REPLY
+        if default_reply:
+            self._resolve_reply(db, snapshot, row["topic_id"])
         intent = self._intent(db, actor, snapshot)
         if snapshot.get("addressees") and intent is None and not whispers.whispering(snapshot):
             raise Refusal("INTENT_REQUIRED", INTENT_REQUIRED)
-        if intent is not None:
+        if not default_reply and intent is not None:
             snapshot["intent"] = intent
         if self._actor(db, writer)["kind"] == "agent":
             self._resolve_reply(db, snapshot, row["topic_id"])

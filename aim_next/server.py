@@ -22,7 +22,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from .authority import AuthorityError
 from .contract import LIMITS, Refusal, StoreError
-from .database_contention import ReadWaits, WINDOW_SECONDS, refresh_after_ms
+from .database_contention import ReadWaits, WINDOW_SECONDS, publish_read_refusals, refresh_after_ms
 from .effects_watch import WatchError
 from . import invite
 from .live import LiveFeed, person_snapshot
@@ -91,6 +91,10 @@ class ReadAdmission:
     def contention(self):
         with self.lock:
             return self.waits.snapshot(self.clock())
+
+    def refusal_buckets(self):
+        with self.lock:
+            return self.waits.refusals(self.clock())
 
     def _emit(self, kind, ticket):
         if self.observer is not None:
@@ -361,6 +365,20 @@ class AIMHTTPServer(ThreadingHTTPServer):
     daemon_threads = False
     block_on_close = True
     allow_reuse_address = True
+    refusal_db_path = None
+    last_refusal_buckets = None
+    next_refusal_sample = 0
+
+    def service_actions(self):
+        if self.refusal_db_path is None:
+            return
+        now = time.monotonic()
+        if now < self.next_refusal_sample:
+            return
+        self.next_refusal_sample = now + 1
+        buckets = self.read_admission.refusal_buckets()
+        if buckets != self.last_refusal_buckets and publish_read_refusals(self.refusal_db_path, buckets):
+            self.last_refusal_buckets = buckets
 
     def process_request(self, request, client_address):
         if not self.connection_slots.acquire(blocking=False):
@@ -1356,6 +1374,8 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     if live is not None:
         server.passkey_health = HealthProbe(live[0])
         server.owns_passkey_health = True
+        if server.read_admission is not None:
+            server.refusal_db_path = live[0]
         # live is (database path, companion paths). Without a native watch the
         # instance still serves; the browser reads on its own schedule. The
         # feed reads the commit number on its own thread, so a writer's lock

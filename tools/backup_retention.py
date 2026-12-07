@@ -13,7 +13,7 @@ from aim_next import backup
 
 
 BUNDLE_NAME = re.compile(r'[a-z][a-z0-9-]*-(\d{8}T\d{6})')
-LANDING_NAME = re.compile(r'[1-9][0-9]*-land')
+LANDING_NAME = re.compile(r'[1-9][0-9]*(?:-[1-9][0-9]*)?-land')
 
 
 def _free_bytes(folder):

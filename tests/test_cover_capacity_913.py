@@ -36,7 +36,7 @@ class CoverCapacityCase(fixtures.CoverCase):
         self.assertGreater(len(board), 300)
         for text in (board, 'Long cover ' + 'x' * (20000 - len('Long cover '))):
             with self.subTest(characters=len(text)):
-                code, output, error = self.run_cli('cover', root, '--stands', text)
+                code, output, error = self.run_cli('cover', root, '--nature', 'Tracking', '--stands', text)
                 self.assertEqual((code, error), (0, ''), output)
                 self.assertIn('  stands: ' + text + '\n', output)
                 code, output, error = self.run_cli('cover', root)

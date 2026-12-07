@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+from aim_next.store import Store
 from test_pipeline_steering import PipelineCase
-from tools.landing.decisions import ordinary_offer_refusal
+from tools.landing.decisions import ordinary_group_transfer_refusal, ordinary_offer_refusal, ordinary_pair_transfer_refusal
 
 
 class LandingPathCase(PipelineCase):
@@ -43,8 +44,8 @@ class LandingPathCase(PipelineCase):
         return self.command("pipeline.landing_path_compare", args, {"piece_id": self.piece},
                             {"piece_revision": args["observation"]["piece_revision"]}, actor="agent-a")
 
-    def approve(self, files=None):
-        self.committed(self.command("pipeline.freeze", {"base_commit": "a" * 40, "head_commit": "b" * 40,
+    def approve(self, files=None, head="b" * 40):
+        self.committed(self.command("pipeline.freeze", {"base_commit": "a" * 40, "head_commit": head,
                                     "files": files or ["web/fixture.mjs"]}, {"piece_id": self.piece},
                                     {"piece_revision": self.observation()["piece_revision"]}))
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
@@ -110,8 +111,8 @@ class LandingPathCase(PipelineCase):
         return self.post(f"(codex) {words} item {self.number}, round 1 at {head}", actor=actor, topic="landing-piece",
                          divergence_reason="Independently reviewed commit")
 
-    def offer(self, audit, actor="agent-a", **updates):
-        args = {"base_commit": "a" * 40, "carry_commit": "b" * 40, "audit": {"message_id": audit, "revision": 1},
+    def offer(self, audit_id, actor="agent-a", **updates):
+        args = {"base_commit": "a" * 40, "carry_commit": "b" * 40, "audit": {"message_id": audit_id, "revision": 1},
                 "argv": ["/usr/bin/python3", "-I", "/fixture/tools/landing/land_detached.py", f"/fixture/work/{self.number}-land"]}
         args.update(updates)
         return self.command("pipeline.landing_path_offer", args, {"piece_id": self.piece},
@@ -148,6 +149,108 @@ class LandingPathCase(PipelineCase):
                                    "deployed_at": "2026-11-12T09:00:00-08:00"})
         self.assertNotIn("landing_offer", self.item(self.number)["piece"])
         self.rejected(self.offer(cleared), "REVISION_CONFLICT")
+
+    def test_ordinary_offer_accepts_formatted_audit_sha(self):
+        self.offer_fixture()
+        head = "b" * 40
+        self.committed(self.record(carry_commit=head))
+        self.committed(self.compare(self.shown()))
+
+        for rejected in ("c" * 40, "`" + "c" * 40 + "`.", "`" + head, head + "`", head + ".."):
+            with self.subTest(rejected=rejected):
+                verdict = self.verdict("ship —", head=rejected)
+                self.assertIsNone(self.view_reading()["offer"])
+                self.rejected(self.offer(verdict), "REVISION_CONFLICT")
+
+        for spelling in (head, "`" + head + "`", head + ".", "`" + head + "`."):
+            with self.subTest(spelling=spelling):
+                verdict = self.verdict("ship —", head=spelling)
+                self.committed(self.offer(verdict))
+
+    def pair_offer_fixture(self, carry="b" * 40):
+        self.build_topic("landing-pair")
+        first = self.add("Switch on scoped tags", section="now", size="small")
+        second = self.add("Retire folded tags", section="now", size="small")
+        self.number = first
+        self.piece = self.committed(self.command("pipeline.piece_start",
+            {"numbers": [first, second], "topic_id": "landing-pair", "stage_id": "build"},
+            {"workspace_id": "w1"}))["piece_id"]
+        self.offer_fixture()
+        self.committed(self.record(carry_commit=carry))
+        self.committed(self.compare(self.view_reading()["landing_path"]))
+        return first, second
+
+    def pair_verdict(self, status, items, head="b" * 40, round_number=1, actor="agent-b"):
+        words = " and ".join(str(number) for number in items)
+        return self.post(f"(codex) {status} — item {words}, round {round_number} at {head}",
+                         actor=actor, topic="landing-pair", divergence_reason="Independently reviewed landing pair")
+
+    def test_one_exact_audit_can_offer_and_transfer_both_members(self):
+        first, second = self.pair_offer_fixture()
+        self.pair_verdict("ship", [first])
+        self.pair_verdict("ship", [second, second + 1])
+        self.assertIsNone(self.view_reading()["offer"])
+        self.pair_verdict("ship", [first, second], round_number=2)
+        self.assertIsNone(self.view_reading()["offer"])
+        self.pair_verdict("ship", [first, second], actor="agent-a")
+        self.assertIsNone(self.view_reading()["offer"])
+        verdict = self.pair_verdict("ship", [second, first])
+        audit = [{"item": number, "message_id": verdict, "revision": 1} for number in (first, second)]
+        self.rejected(self.offer(verdict), "REVISION_CONFLICT")
+        sent = self.committed(self.offer(verdict, audit=audit))
+        self.assertTrue(sent["changed"])
+        self.assertEqual(self.view_reading()["offer"]["items"], [first, second])
+        self.assertEqual(self.committed(self.offer(verdict, audit=audit)),
+                         {"changed": False, "message_id": sent["message_id"]})
+
+        first_view = self.item(first)
+        self.assertIsNone(ordinary_offer_refusal(first_view, "b" * 40, "a" * 40))
+        first_view["piece"]["landing_offer"]["items"] = [first]
+        self.assertIn("both bound items", ordinary_offer_refusal(first_view, "b" * 40, "a" * 40))
+        merge = "d" * 40
+        combine = {"piece_ids": [self.piece], "commit_sha": merge, "topic_id": "landing-pair"}
+        proof = {"offer_message_id": sent["message_id"], "parents": ["a" * 40, "b" * 40], "merge_commit": merge}
+        target = {"workspace_id": "w1"}
+        self.rejected(self.command("pipeline.combine", combine, target), "ORDINARY_PAIR_MERGE")
+        self.rejected(self.command("pipeline.combine", dict(combine, ordinary_merge=dict(proof, parents=["b" * 40, "a" * 40])),
+                                   target), "ORDINARY_PAIR_MERGE")
+        self.rejected(self.command("pipeline.combine", dict(combine, ordinary_merge=dict(proof, offer_message_id=verdict)),
+                                   target), "ORDINARY_PAIR_MERGE")
+        release = self.committed(self.command("pipeline.combine", dict(combine, ordinary_merge=proof), target))["piece_id"]
+        current = self.item(second)
+        combined = current["piece"]
+        self.assertEqual((combined["id"], combined["items"], combined["commit"]), (release, [first, second], merge))
+        self.assertEqual(combined["landing_offer"]["items"], [first, second])
+        self.assertEqual(combined["landing_offer"]["message_id"], sent["message_id"])
+        self.assertEqual(combined["landing_offer"]["source_piece_id"], self.piece)
+        spec = {"piece": self.piece, "topic": "landing-pair", "items": [first, second], "release": 252,
+                "source": "b" * 40, "base": "a" * 40}
+        message_id = sent["message_id"]
+        self.assertIsNone(ordinary_pair_transfer_refusal(current, spec, merge, message_id))
+        self.assertIn("verified merge", ordinary_pair_transfer_refusal(current, spec, "e" * 40, message_id))
+        self.committed(self.command("pipeline.stage_note", {"note": "Both items approved"}, {"piece_id": release}))
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "checks", "left_outcome": "approved"}, {"piece_id": release}))
+        self.assertIsNone(ordinary_pair_transfer_refusal(self.item(second), spec, merge, message_id))
+
+        self.pair_verdict("hold", [second])
+        self.assertEqual(self.item(first)["piece"]["landing_offer"], {"status": "held", "reason": "an Audit hold"})
+        self.assertIn("Audit hold", ordinary_pair_transfer_refusal(self.item(first), spec, merge, message_id))
+        self.pair_verdict("ship", [second])
+        self.assertNotIn("landing_offer", self.item(first)["piece"], "the transferred pair cannot adopt a changed audit")
+
+    def test_separate_item_approvals_must_name_the_same_head_and_live_base(self):
+        first, second = self.pair_offer_fixture(carry="c" * 40)
+        one = self.pair_verdict("ship", [first])
+        self.pair_verdict("ship", [second], head="c" * 40)
+        self.assertIsNone(self.view_reading()["offer"])
+        two = self.pair_verdict("ship", [second])
+        audit = [{"item": number, "message_id": verdict, "revision": 1}
+                 for number, verdict in ((first, one), (second, two))]
+        self.committed(self.offer(one, audit=audit, carry_commit="c" * 40))
+        self.store.record_release({"release": 252, "commit": "d" * 40, "items": [], "source": "backfill",
+                                   "deployed_at": "2026-11-12T09:00:00-08:00"})
+        self.assertIsNone(self.view_reading()["offer"])
+        self.rejected(self.offer(one, audit=audit, carry_commit="c" * 40), "REVISION_CONFLICT")
 
     def test_roles_schema_change_stays_on_the_judged_path(self):
         self.offer_fixture(["aim_next/migrations.py"])
@@ -219,6 +322,238 @@ class LandingPathCase(PipelineCase):
         expires = self.shown()["node_comparison"]["expires_ms"]
         with patch("aim_next.pipeline._now_ms", return_value=expires):
             forecast("ordinary", "local_comparison")
+
+    def test_next_release_keeps_the_ready_fix_visible_with_an_unapproved_companion(self):
+        self.offer_fixture()
+        self.committed(self.record(carry_commit="b" * 40))
+        self.committed(self.compare(self.shown()))
+        self.committed(self.offer(self.verdict("ship")))
+        self.build_topic("companion")
+        companion = self.add("A possible companion", section="now", size="small")
+        self.committed(self.command("pipeline.piece_start",
+                                    {"numbers": [companion], "topic_id": "companion", "stage_id": "build"},
+                                    {"workspace_id": "w1"}))
+
+        def options():
+            return self.store.view("owner", "pipeline", {"workspace_id": "w1"})["facts"]["release_options"]
+
+        proposal = options()
+        self.assertEqual(proposal["single"]["items"], [{"number": self.number, "title": "Read the piece's landing path"}])
+        self.assertIsNone(proposal["single"]["blocker"])
+        self.assertEqual([item["number"] for item in proposal["group"]["items"]], [self.number, companion])
+        self.assertEqual(proposal["group"]["blocker"], "companion_approval")
+
+        self.verdict("hold")
+        self.assertIsNone(options())
+
+    def release_plan_options(self, actor="owner", store=None):
+        return (store or self.store).view(actor, "pipeline", {"workspace_id": "w1"})["facts"]["release_options"]
+
+    def group_plan(self, *, cutoff_at_companion_expiry=False):
+        self.offer_fixture()
+        self.committed(self.record(carry_commit="b" * 40))
+        self.committed(self.compare(self.shown()))
+        self.committed(self.offer(self.verdict("ship")))
+        first = self.piece
+        self.build_topic("companion")
+        companion = self.add("A second approved fix", section="now", size="small")
+        second = self.committed(self.command("pipeline.piece_start",
+                                {"numbers": [companion], "topic_id": "companion", "stage_id": "build"},
+                                {"workspace_id": "w1"}))["piece_id"]
+        primary = self.number
+        self.piece, self.number = second, companion
+        self.approve(head="c" * 40)
+        self.committed(self.record(carry_commit="c" * 40, candidate_commit="c" * 40))
+        self.committed(self.compare(self.item(companion)["piece"]["landing_path"]))
+        companion_comparison = self.item(companion)["piece"]["landing_path"]["node_comparison"]
+        verdict = self.post(f"(codex) ship item {companion}, round 1 at {'c' * 40}",
+                            actor="agent-b", topic="companion")
+        self.committed(self.offer(verdict, carry_commit="c" * 40))
+        self.piece, self.number = first, primary
+        if cutoff_at_companion_expiry:
+            with patch("aim_next.piece_landing_path._now_ms", return_value=companion_comparison["at_ms"] + 1):
+                self.committed(self.compare(self.shown()))
+        comparison = self.shown()["node_comparison"]
+        sources = [self.store.view("owner", "pipeline_landing_path", {"piece_id": piece_id})["release_group_source"]
+                   for piece_id in (first, second)]
+        fallback = companion_comparison["expires_ms"] if cutoff_at_companion_expiry else comparison["at_ms"] + 600000
+        return {"piece_ids": [first, second], "sources": sources,
+                "base_commit": "a" * 40, "candidate_commit": "d" * 40,
+                "comparison_sha256": "f" * 64, "fallback_at_ms": fallback}
+
+    def test_release_plan_saves_the_choice_and_keeps_the_ready_fix_on_expiry(self):
+        candidate = self.group_plan()
+        before = self.release_plan_options()
+        self.assertIsNone(before["group"].get("token"))
+        self.rejected(self.command("pipeline.release_group_record", candidate, {"workspace_id": "w1"},
+                                    {"release_plan_revision": 0}, actor="agent-b"), "FORBIDDEN")
+        changed = [candidate["sources"][0], dict(candidate["sources"][1], carry="f" * 40)]
+        self.rejected(self.command("pipeline.release_group_record", dict(candidate, sources=changed),
+                                    {"workspace_id": "w1"}, {"release_plan_revision": 0}, actor="agent-a"),
+                      "RELEASE_PLAN_STALE")
+        self.committed(self.command("pipeline.release_group_record", candidate, {"workspace_id": "w1"},
+                                    {"release_plan_revision": 0}, actor="agent-a"))
+        options = self.release_plan_options()
+        self.assertIsNone(options["group"]["blocker"])
+        self.assertIsNotNone(options["single"]["token"])
+        select = {"option": "group", "token": options["group"]["token"]}
+        self.rejected(self.command("pipeline.release_plan_choose", select, {"workspace_id": "w1"},
+                                    {"release_plan_revision": 0}), "REVISION_CONFLICT")
+        self.committed(self.command("pipeline.release_plan_choose", select, {"workspace_id": "w1"},
+                                    {"release_plan_revision": 1}))
+        fresh = Store(self.path, "test-instance", expected_binding=self.binding)
+        saved = self.release_plan_options(actor="agent-a", store=fresh)["selected"]
+        self.assertEqual(saved, self.release_plan_options()["selected"])
+        self.assertEqual((saved["option"], saved["by"], saved["status"]), ("group", "owner", "ready"))
+        self.assertEqual(saved["base_commit"], candidate["base_commit"])
+        self.assertEqual([source["frozen_head"] for source in saved["sources"]], ["b" * 40, "c" * 40])
+        with patch("aim_next.pipeline._now_ms", return_value=candidate["fallback_at_ms"]):
+            expired = self.release_plan_options(actor="agent-a", store=fresh)
+            self.assertEqual(expired["selected"]["status"], "fallback_time_passed")
+            self.assertIsNotNone(expired["single"]["token"])
+            self.assertIsNone(expired["group"].get("token"))
+            self.rejected(self.command("pipeline.release_plan_choose", select, {"workspace_id": "w1"},
+                                        {"release_plan_revision": 2}), "RELEASE_PLAN_STALE")
+
+    def test_a_new_approval_or_predecessor_invalidates_the_exact_saved_group(self):
+        candidate = self.group_plan()
+        self.committed(self.command("pipeline.release_group_record", candidate, {"workspace_id": "w1"},
+                                    {"release_plan_revision": 0}))
+        selected = self.release_plan_options()["group"]["token"]
+        self.committed(self.command("pipeline.release_plan_choose", {"option": "group", "token": selected},
+                                    {"workspace_id": "w1"}, {"release_plan_revision": 1}))
+        second = self.release_plan_options()["selected"]["sources"][1]
+        self.post(f"(codex) hold item {second['number']}, round 1 at {'c' * 40}",
+                  actor="agent-b", topic="companion")
+        moved = self.release_plan_options()
+        self.assertEqual(moved["selected"]["status"], "source_changed")
+        self.assertIsNotNone(moved["single"]["token"])
+        self.assertIsNone(moved["group"].get("token"))
+        self.store.record_release({"release": 252, "commit": "e" * 40, "items": [], "source": "backfill",
+                                   "deployed_at": "2026-11-12T09:00:00-08:00"})
+        moved = self.release_plan_options()
+        self.assertEqual(moved["selected"]["status"], "predecessor_changed")
+        self.assertIsNone(moved["single"])
+
+    def test_combine_transfers_the_chosen_group_and_rechecks_both_sources_after_reopen(self):
+        self.check_group_recovery_at_comparison_expiry()
+
+    def test_verified_merge_can_transfer_after_the_companion_comparison_expires(self):
+        self.check_group_recovery_at_comparison_expiry(transfer_after_expiry=True)
+
+    def check_group_recovery_at_comparison_expiry(self, *, transfer_after_expiry=False):
+        candidate = self.group_plan(cutoff_at_companion_expiry=True)
+        cutoff = candidate["fallback_at_ms"]
+        first, companion = candidate["sources"]
+        self.assertEqual(companion["comparison_expires_ms"], cutoff)
+        self.assertGreater(first["comparison_expires_ms"], cutoff)
+        self.committed(self.command("pipeline.release_group_record", candidate, {"workspace_id": "w1"},
+                                    {"release_plan_revision": 0}))
+        selected = self.release_plan_options()["group"]["token"]
+        self.committed(self.command("pipeline.release_plan_choose", {"option": "group", "token": selected},
+                                    {"workspace_id": "w1"}, {"release_plan_revision": 1}))
+        items = self.release_plan_options()["selected"]["items"]
+        argv = ["/usr/bin/python3", "-I", "/fixture/tools/landing/land_detached.py",
+                "/fixture/work/" + "-".join(map(str, items)) + "-land"]
+        target = {"workspace_id": "w1"}
+        expected = {"release_plan_revision": 2}
+        self.rejected(self.command("pipeline.release_group_offer", {"topic_id": "landing-piece", "argv": argv},
+                                    target, expected, actor="owner"), "FORBIDDEN")
+        offer = self.committed(self.command("pipeline.release_group_offer", {"topic_id": "landing-piece", "argv": argv},
+                                            target, expected, actor="agent-a"))
+        self.assertEqual(self.release_plan_options()["selected_offer"]["message_id"], offer["message_id"])
+        merge = "e" * 40
+        proof = {"offer_message_id": offer["message_id"], "parents": ["a" * 40, "d" * 40],
+                 "merge_commit": merge, "plan_revision": 2}
+        self.build_topic("group-release")
+        args = {"release_number": 252, "piece_ids": candidate["piece_ids"], "topic_id": "group-release",
+                "commit_sha": merge, "ordinary_group": proof}
+        self.rejected(self.command("pipeline.combine", dict(args, ordinary_group=dict(proof, parents=["d" * 40, "a" * 40])),
+                                    target, actor="agent-a"), "RELEASE_PLAN_STALE")
+        self.rejected(self.command("pipeline.combine", args, target, actor="agent-a"), "RELEASE_PLAN_STALE")
+        gate_args = {"action": "admit", "message_id": offer["message_id"]}
+        self.rejected(self.command("pipeline.release_group_merge_gate", gate_args, target, expected), "RELEASE_PLAN_STALE")
+        self.committed(self.command("pipeline.release_group_merge_gate", gate_args, target, expected, actor="agent-a"))
+        self.assertEqual(self.release_plan_options()["selected"]["status"], "merge_admitted")
+        if transfer_after_expiry:
+            with patch("aim_next.pipeline._now_ms", return_value=cutoff), patch(
+                "aim_next.ordinary_landing._now_ms", return_value=cutoff
+            ):
+                recovered = self.release_plan_options(store=Store(self.path, "test-instance", expected_binding=self.binding))
+                self.assertEqual(recovered["selected"]["status"], "merge_admitted")
+                self.assertEqual(recovered["selected_offer"]["message_id"], offer["message_id"])
+                self.assertIsNone(recovered["single"])
+                self.rejected(self.command("pipeline.release_group_merge_gate", gate_args, target, expected, actor="agent-a"),
+                              "RELEASE_PLAN_STALE")
+                result = self.committed(self.command("pipeline.combine", args, target, actor="agent-a"))
+        else:
+            result = self.committed(self.command("pipeline.combine", args, target, actor="agent-a"))
+        fresh = Store(self.path, "test-instance", expected_binding=self.binding)
+
+        def release():
+            return fresh.view("agent-a", "pipeline", target)["release_piece"]
+
+        reopened = release()
+        self.assertEqual(reopened["id"], result["piece_id"])
+        self.assertEqual(reopened["items"], items)
+        self.assertEqual(reopened["landing_offer"]["merge_commit"], merge)
+        self.assertEqual(reopened["landing_offer"]["source_piece_ids"], candidate["piece_ids"])
+        self.assertEqual(reopened["landing_offer"]["message_id"], offer["message_id"])
+        with patch("aim_next.pipeline._now_ms", return_value=cutoff), patch(
+            "aim_next.ordinary_landing._now_ms", return_value=cutoff
+        ):
+            self.committed(self.command("pipeline.stage_enter", {"stage_id": "checks", "left_outcome": "approved"},
+                                        {"piece_id": result["piece_id"]}, actor="agent-a"))
+            checked = release()
+            self.assertIn("landing_offer", checked)
+            self.assertEqual(checked["landing_offer"]["message_id"], offer["message_id"])
+            restarted = Store(self.path, "test-instance", expected_binding=self.binding)
+            observed = restarted.view("agent-a", "pipeline_item", dict(target, number=items[0]))["item"]
+            spec = {"release": 252, "items": items, "topic": "group-release", "source_piece_ids": candidate["piece_ids"],
+                    "base": candidate["base_commit"], "source": candidate["candidate_commit"]}
+            expected_offer = {"message_id": offer["message_id"], "plan_revision": 2}
+            self.assertIsNone(ordinary_group_transfer_refusal(observed, spec, merge, expected_offer))
+            self.post(f"(codex) hold item {items[1]}, round 1 at {'c' * 40}", actor="agent-b", topic="companion")
+            self.assertNotIn("landing_offer", release())
+        record = {"release": 252, "commit": merge, "items": items, "source": "backfill",
+                  "deployed_at": "2026-11-12T09:00:00-08:00"}
+        self.store.record_release(record)
+        self.store.record_release(record)
+        self.assertEqual(self.release_plan_options(actor="agent-a", store=fresh)["selected"]["status"], "shipped")
+        self.assertEqual(self.sql("SELECT count(*) FROM releases WHERE number=252"), [(1,)])
+
+    def test_expired_unmerged_group_releases_the_single_fallback_after_recovery(self):
+        group = self.group_plan(cutoff_at_companion_expiry=True)
+        target = {"workspace_id": "w1"}
+        self.committed(self.command("pipeline.release_group_record", group, target, {"release_plan_revision": 0}))
+        options = self.release_plan_options()
+        single = {"option": "single", "token": options["single"]["token"]}
+        self.committed(self.command("pipeline.release_plan_choose", {"option": "group", "token": options["group"]["token"]},
+                                    target, {"release_plan_revision": 1}))
+        expected = {"release_plan_revision": 2}
+        items = self.release_plan_options()["selected"]["items"]
+        argv = ["/usr/bin/python3", "-I", "/fixture/tools/landing/land_detached.py", "/fixture/work/%s-%s-land" % tuple(items)]
+        offer = self.committed(self.command("pipeline.release_group_offer", {"topic_id": "landing-piece", "argv": argv},
+                                            target, expected, actor="agent-a"))["message_id"]
+        admit = {"action": "admit", "message_id": offer}
+        gate = self.committed(self.command("pipeline.release_group_merge_gate", admit, target, expected,
+                                           actor="agent-a"))["merge_gate"]
+        self.assertTrue(self.item(self.number)["release_merge_pending"])
+        self.rejected(self.command("pipeline.release_plan_choose", single, target, expected), "RELEASE_OPEN")
+        with patch("aim_next.pipeline._now_ms", return_value=group["fallback_at_ms"]), patch(
+            "aim_next.ordinary_landing._now_ms", return_value=group["fallback_at_ms"]
+        ):
+            self.rejected(self.command("pipeline.release_group_merge_gate", admit, target, expected, actor="agent-a"),
+                          "RELEASE_PLAN_STALE")
+            clear = {"action": "clear", "message_id": offer, "at_ms": gate["at_ms"]}
+            self.rejected(self.command("pipeline.release_group_merge_gate", dict(clear, at_ms=0), target, expected,
+                                       actor="agent-a"), "RELEASE_PLAN_STALE")
+            self.committed(self.command("pipeline.release_group_merge_gate", clear, target, expected, actor="agent-a"))
+            options = self.release_plan_options()
+            self.assertNotIn("release_merge_pending", self.item(self.number))
+            self.assertEqual(options["selected"]["status"], "fallback_time_passed")
+            self.assertEqual(options["single"]["token"], single["token"])
+            self.committed(self.command("pipeline.release_plan_choose", single, target, expected))
 
     def test_forecast_reports_the_landing_slot_behind_an_active_release(self):
         self.offer_fixture()

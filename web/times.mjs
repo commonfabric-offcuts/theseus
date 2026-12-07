@@ -48,11 +48,31 @@ export function timeNode(ms, doc) {
   return node;
 }
 
+function shownTimeRange(from, to) {
+  if (dayStart(from) !== dayStart(to)) return `${shownTime(from)} – ${shownTime(to)}`;
+  const start = hours(new Date(from)), end = hours(new Date(to));
+  if (start === end) return shownTime(to);
+  const suffix = end.slice(-3);
+  const first = start.endsWith(suffix) ? start.slice(0, -3) : start;
+  return shownTime(to).replace(end, `${first}–${end}`);
+}
+
+export function paintTimeRange(node, from, to) {
+  if (node.dataset.ms === String(from) && node.dataset.untilMs === String(to)) return;
+  node.dataset.ms = String(from);
+  node.dataset.untilMs = String(to);
+  node.dateTime = new Date(from).toISOString();
+  node.title = `${datedTime(from)} – ${datedTime(to)}`;
+  node.textContent = shownTimeRange(from, to);
+}
+
 // Every shown time on the page, in the words for the day it now is.
 export function repaintTimes(doc) {
   for (const node of doc.querySelectorAll('time[data-ms]')) {
     // A time said out loud keeps its form (spokenNode).
-    const words = node.dataset.form ? spokenTime(Number(node.dataset.ms), node.dataset.form) : shownTime(Number(node.dataset.ms));
+    const ms = Number(node.dataset.ms);
+    const words = node.dataset.untilMs ? shownTimeRange(ms, Number(node.dataset.untilMs))
+      : node.dataset.form ? spokenTime(ms, node.dataset.form) : shownTime(ms);
     if (node.textContent !== words) node.textContent = words;
   }
 }

@@ -178,6 +178,45 @@ def write_release(db, record, now_ms):
     return release_item(db.execute(RECORDS + " WHERE releases.number=?", (number,)).fetchone()), True
 
 
+def _disk_key_prefix(workspace):
+    return 'release.disk-freed:' + workspace.encode('utf-8').hex() + ':'
+
+
+def write_disk_freed(db, record, now_ms):
+    """Attach the landing disk reading once beside an exact verified deployment."""
+    if not isinstance(record, dict) or set(record) != {"workspace_id", "release", "commit", "before_bytes", "after_bytes"}:
+        _refuse("A disk reading names its workspace, release, commit and both available byte counts")
+    workspace, number = record["workspace_id"], record["release"]
+    _number(number, "release", 2 ** 31)
+    if (not isinstance(workspace, str) or not db.execute(
+            "SELECT 1 FROM pipelines WHERE workspace_id=? AND ships_in_releases=1", (workspace,)).fetchone()):
+        raise Refusal("PIPELINE_OFF", "Name an outcome whose pipeline ships releases")
+    before, after = record["before_bytes"], record["after_bytes"]
+    if any(type(value) is not int or not 0 <= value < 2 ** 53 for value in (before, after)):
+        _refuse("Available disk bytes are nonnegative whole numbers")
+    row = db.execute("SELECT commit_sha, source FROM releases WHERE number=?", (number,)).fetchone()
+    if row is None or row["source"] != "deploy" or row["commit_sha"] != record["commit"]:
+        raise Refusal("RELEASE_UNKNOWN", "The disk reading needs the exact verified deployed release")
+    key = _disk_key_prefix(workspace) + f"{number:010d}"
+    reading = dict(record, bytes=after - before, recorded_ms=now_ms)
+    previous = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+    if previous is not None:
+        existing = json.loads(previous["value"])
+        if dict(reading, recorded_ms=existing["recorded_ms"]) != existing:
+            raise Refusal("RELEASE_DISK_EXISTS", "This release already has a different disk reading")
+        return existing, False
+    db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (key, _json(reading)))
+    return reading, True
+
+
+def disk_freed_readings(db, workspace, before, limit):
+    prefix = _disk_key_prefix(workspace)
+    upper = prefix + ('~' if before is None else f'{before:010d}')
+    rows = [json.loads(row["value"]) for row in db.execute(
+        "SELECT value FROM metadata WHERE key>=? AND key<? ORDER BY key DESC LIMIT ?", (prefix, upper, limit + 1))]
+    return {"readings": rows[:limit], "next_cursor": rows[limit - 1]["release"] if len(rows) > limit else None}
+
+
 def _judged(entries, name, commit):
     if not isinstance(entries, list) or not entries:
         _refuse("%s lists at least one run" % name)
@@ -241,16 +280,26 @@ class Releases:
         limit = _page_size(args)
         cursor = args.get("cursor")
         order = args.get("order", "number")
+        bound = args.get("before_deployed_ms")
+        if "before_deployed_ms" in args and (order != "deployment" or type(bound) is not int
+                                             or not 0 <= bound <= 8_640_000_000_000_000):
+            _refuse("A deployment bound is a UTC millisecond timestamp in deployment order")
         if order == "deployment":
-            before = (" WHERE (releases.deployed_ms,releases.number) < "
+            before = ("(releases.deployed_ms,releases.number) < "
                       "(SELECT deployed_ms,number FROM releases WHERE number=?)")
             sort = DEPLOYMENT_ORDER
         elif order == "number":
-            before = " WHERE releases.number<?"
+            before = "releases.number<?"
             sort = " ORDER BY releases.number DESC"
         else:
             _refuse("Releases are ordered by number or deployment")
-        bounds = () if cursor is None else (cursor,)
-        rows = db.execute(RECORDS + (before if bounds else "") + sort + " LIMIT ?",
-                          bounds + (limit + 1,)).fetchall()
+        clauses, params = [], []
+        if cursor is not None:
+            clauses.append(before)
+            params.append(cursor)
+        if bound is not None:
+            clauses.append("releases.deployed_ms<?")
+            params.append(bound)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        rows = db.execute(RECORDS + where + sort + " LIMIT ?", params + [limit + 1]).fetchall()
         return _bounded_page({"instance_id": self.instance_id}, rows, limit, release_item, "release")

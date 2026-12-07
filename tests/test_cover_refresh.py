@@ -52,8 +52,11 @@ class CoverRefreshCase(ReaderCase):
 
     def write(self, args, actor="agent-b", root=None):
         root = root or self.root
+        revision = self.read(root, actor)["cover_revision"]
+        if revision == 0:
+            args = {"nature": "Question", **args}
         return self.committed(self.command("stack.cover", args, target={"message_id": root},
-                                          expected={"cover_revision": self.read(root, actor)["cover_revision"]}, actor=actor))
+                                          expected={"cover_revision": revision}, actor=actor))
 
     def refresh(self, actor="owner", revision=None, root=None, op=None):
         return self.command("stack.cover_refresh", target={"message_id": root or self.root}, actor=actor,

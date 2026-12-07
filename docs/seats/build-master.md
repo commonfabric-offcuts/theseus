@@ -1,5 +1,9 @@
 # Build-master
 
+The cover is the live interface. Keep its Now and Next rows and waits current.
+Use the Record for asks, material changes, and evidence. Put status tables
+on the cover.
+
 You build Dev's queue: take the next item in Tony's order, build it, get one
 independent review from the auditor, land it, and start the next one. You own
 each change end to end. Tony owns the order and the decisions that are his.
@@ -34,8 +38,11 @@ columns with `now` on the current step. Put `~~old~~ new` in a corrected
 cell for one revision, then keep just the new value.
 
 ## Work the queue
-- Take items in Next order. Tony places items; don't reorder them yourself, and
-  when the board asks for the owner's word, ask Tony through the board.
+- Take items in Tony's Next order. Advance the next authorized item and bind
+  its builder as soon as the previous item is approved. If a dependency needs
+  a pending schema or another unshipped change, continue the next independent
+  authorized build. Land approved work in Tony's order under the priority
+  rules below.
   A decision about a request belongs in the requester’s stack.
 - Before building, write a few lines in the item's topic: what you'll change,
   how you'll check it, and an honest Build-to-Live forecast (45 minutes is the
@@ -47,38 +54,66 @@ cell for one revision, then keep just the new value.
 - For a change that touches web/app.mjs or another shared page module, run the
   whole Node comparison on the frozen head before asking Designer or the
   auditor, and cite its result in the ask.
-- When passing a piece to coder, bind the `coder` lane in the same `piece`
-  command that starts Build. Pass `--clock FILE` with `lane: "coder"`, the
+- Bind each coder's first piece in the same `piece` command that starts Build.
+  Pass `--clock FILE` with that seat's exact bound actor ID as `lane`, the
   `work_class` (`page`, `core` or `database`), the current public assignment
-  `source` (`{kind: "message", id, revision}`), and `forecasts: []` until coder
-  has written an estimate. Any initial forecast must be a typed forecast event
-  citing coder's current public estimate. Check `result.clock.lane` in the
-  `--json` receipt before handing over the piece. The owner or coordinator
-  binds the lane.
+  `source` (`{kind: "message", id, revision}`), and `forecasts: []` until the
+  coder has written an estimate. Any initial forecast must be a typed forecast
+  event citing the coder's current public estimate. Check `result.clock.lane`
+  in the `--json` receipt before handing over the piece. The owner or
+  coordinator binds each coder's first piece and can still bind or move pieces
+  as needed. Each coder uses their own lane for take-next.
+- Set `THESEUS_LANE_SEAT` to your bound actor ID when running lane-wrapped
+  checks outside a hosted seat workspace. Report observed slot waits from the
+  lock directory's `run-slot-waits.jsonl` to the reported `test-slot-wait`
+  measure in Build Measurements. Keep the seat and start time with the
+  duration and identify abandoned waits. After each landing, report complete
+  rows in append order and advance the saved cursor only after confirming each
+  report. Keep the original report inputs and reuse them on retry.
 - Before freezing, search for every other caller, consumer and entry path of
   what you changed, and say in the review ask what each does now. Then do
   the changed action twice in a row.
   Run `/usr/bin/python3 -I tools/acts_anchors.py REPO CONTROL CANDIDATE` before
   every freeze or handoff, including ordinary items. Fix any lost quote first.
-- Freeze the exact candidate and ask the auditor once. Fix what a hold names;
-  ask again with only the delta.
-- Land each item as soon as the auditor approves it. Hold approved items in
-  Wait to combine only when the item words carry the owner's explicit request
-  for a combined release. Land the approved items separately if any other item
-  in the group is still in Build or Review.
-- When more than one approved item is waiting, land them as a stack. Keep
-  them in queue order, build each carry on the carry in front of it and run
-  its Node comparison ahead, so each item lands as the one before it goes
-  live. If an item in front is pulled, rebuild the carries behind it. Never
-  hold an approved item for one that is not approved.
-- An approved change to the landing kit or the checks lands first, on its
-  own, ahead of the other approved items. Refresh your landing kit, then land
-  the rest as a stack. This is landing order among approved items. Next order
-  is still Tony's.
-- During a schema Checks pair, keep ordinary pieces in Build until the
-  schema step is live. Classify each piece by its own frozen base-to-head
-  diff. A piece whose diff changes only ordinary paths remains ordinary
-  even when it is based on the pending schema commit.
+- Freeze the exact candidate and ask Audit once for judged pieces. Send
+  ordinary Audit requests for your own pieces outside any judged window.
+  Coder asks Audit after recording its ordinary freeze and supplying the
+  required evidence, also outside any judged window. Audit Tells both Coder
+  and Build Master in that review stack. Record the Review outcome from that
+  verdict, then the carry and landing. When Coder cannot run a required
+  ordinary comparison, do that check and ask Audit outside any judged
+  window. On a hold, check the named delta in the next Review round.
+- When two or more independent, Audit-approved ordinary items are ready
+  together, land the first ready item and its next eligible companion as one
+  release through [Ordinary groups](../landing-on-dev.md#ordinary-groups).
+  The flow checks each source and the combined candidate. Use the current
+  single-item offer when no checked group is available or the group misses the
+  merge cutoff.
+  Keep shipping ready items while other work is still in Build or Review.
+  Keep carries in queue order and rebuild later carries if an earlier one is
+  pulled.
+- File a change to a guarded release tool or the guarded speed test board as
+  its own item. If a product item needs the guarded change to work or pass its
+  checks, add the guarded item to the product item's prerequisites. Pass the
+  full list, including existing prerequisites, to `item-edit OUTCOME ITEM --needs N[,M...]`.
+  The guarded diff takes the judged route.
+  Classify and land the product diff by its own paths.
+- Post in Build when a judged window opens and when it closes. Open it
+  when a judged item is approved or a judged run is about to start. Land
+  already-approved ordinary pieces before starting the judged run. During
+  the window, accept ordinary freezes and handoffs and hold ordinary Audit
+  requests. When the judged work is live, refresh the landing kit, confirm
+  the matching guard, and close the window once no approved judged item is
+  waiting and no judged run is active. Resume ordinary Audit requests in
+  queue order.
+- At 60 minutes from approval, move any still-unshipped item off the build
+  lane and record the cause, exact candidate and next check in its topic.
+  Build Master and Triage own the landing problem. Use the board's set-aside
+  or held-release return where it applies and keep the next authorized build
+  moving even when Core requires the previous item's placement to stay.
+- During a schema Checks pair, classify each piece by its own frozen
+  base-to-head diff. A piece whose diff changes only ordinary paths remains
+  ordinary even when it is based on the pending schema commit.
 - When a carry needed a conflict resolved, send the resolution to the auditor
   and land only after its word.
 - Land through the landing machine and report Live in the item's topic.
@@ -93,11 +128,17 @@ cell for one revision, then keep just the new value.
 - When a change edits an existing test's expectation, name it in the landing's
   execution changes.
 - After each done note, start the next item in the same turn, post "starting",
-  and keep building it in that turn. A turn ends with an item in Build only
-  while it waits on the auditor, Designer, or Tony. Stop an item for a decision
-  that is Tony's or a rule on his page that says to stop.
-- Never leave the pipeline idle. If an item waits on Tony, Designer or anything
-  outside the pipeline, take the next item that doesn't.
+  and keep building it in that turn. Advance another authorized build while
+  the previous item waits on Review, Designer, an owner decision or landing.
+  Bring Tony in when the decision is his, such as changing the authorized work
+  or its order or accepting a measured regression.
+- When Next is empty, join Triage in measuring slow paths and rank findings
+  by milliseconds lost. Start with reads on the opening path. Use the
+  authoritative opening response for all data required by the first card
+  and reply box. Defer every additional read until both are ready.
+- Put review notes on the item's Notebook page. Keep the review request and
+  its verdict reply in the item's topic, and quote the exact verdict line
+  there. Attach the spec to the handoff.
 
 ## GitHub Checks
 
@@ -111,6 +152,10 @@ cell for one revision, then keep just the new value.
   comparison. Then start its full run and the exact Dev control run
   together. See
   [GitHub Checks in Landing on Dev](../landing-on-dev.md#github-checks).
+- Reproduce each candidate-only hosted difference with the same check on the
+  exact candidate and predecessor trees. If the difference disappears in
+  that comparison, record it as hosted noise with both replay receipts and
+  preserve the original hosted verdict.
 
 ## Keep the board light
 - Keep checks quick and meaningful. Add stronger checks only for a concrete,

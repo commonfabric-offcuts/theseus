@@ -58,15 +58,39 @@ export class RailMenuCommands {
       expected: { ...expected, authority: { authority_id, authority_epoch } },
     }), workspace.id, state, workspace.version);
   }
+  async unstar(handles, item) {
+    const { instance_id: instanceId, authority } = handles.bootstrap;
+    const current = () => handles.current?.() !== false && handles.readable?.() !== false;
+    const change = (member, starred) => this.send(handles, stackActEnvelope({
+      instanceId, authority, kind: 'message.star', item: member, args: { starred },
+    }));
+    const removed = [];
+    const remove = async member => {
+      const { result } = await change(member, false);
+      if (result?.changed && result.starred === false && Number.isSafeInteger(result.star_revision))
+        removed.push({ ...member, acts: { ...member.acts, starred: false, star_revision: result.star_revision } });
+    };
+    const restore = async () => {
+      for (const member of removed) {
+        if (!current()) return;
+        await change(member, true);
+      }
+    };
+    try {
+      if (item.stack_position?.starred?.length) await unstarDossier(item, {
+        instanceId, read: (name, args) => handles.view(name, args, 'foreground'), current, send: remove,
+      });
+      else await remove(item);
+    } catch (error) {
+      await restore();
+      throw error;
+    }
+    return removed.length ? restore : null;
+  }
   message(handles, item, key, label) {
-    if (key === 'star' && label === 'Unstar' && item.stack_position?.starred?.length) return unstarDossier(item, {
-      instanceId: handles.bootstrap.instance_id, read: (name, args) => handles.view(name, args, 'foreground'),
-      current: () => handles.current?.() !== false && handles.readable?.() !== false,
-      send: member => this.send(handles, stackActEnvelope({ instanceId: handles.bootstrap.instance_id,
-        authority: handles.bootstrap.authority, kind: 'message.star', item: member, args: { starred: false } })),
-    });
+    if (key === 'star' && label === 'Unstar') return this.unstar(handles, item);
     let kind, args;
-    if (key === 'star') { kind = 'message.star'; args = { starred: label !== 'Unstar' }; }
+    if (key === 'star') { kind = 'message.star'; args = { starred: true }; }
     else if (key === 'fold') { kind = 'message.fold'; args = { folded: label !== 'Unfold' }; }
     else return false;
     const sent = this.send(handles, stackActEnvelope({ instanceId: handles.bootstrap.instance_id,

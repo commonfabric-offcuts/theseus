@@ -38,7 +38,8 @@ Facts = namedtuple("Facts", "pieces log records")
 # - done_topics: {topic_id: N}: the topics all of whose pipeline work has shipped or left them, N the newest release
 #   that shipped some of it.
 # - shipped_in: {number: N}: what the records the outcome has taken as its own ship.
-State = namedtuple("State", "members ends done_topics shipped_in")
+# - ship_builds: item pieces emptied by the specified release, using their contributions to any combined release.
+State = namedtuple("State", "members ends done_topics shipped_in ship_builds")
 
 
 def read_facts(db, workspace_id):
@@ -52,9 +53,9 @@ def read_facts(db, workspace_id):
     return Facts(pieces, log, records)
 
 
-def derive(facts):
+def derive(facts, *, ship_release=None):
     """THE DERIVED STATE: the complete pipeline state of one outcome from its facts (module docstring)."""
-    return _Play(facts).run()
+    return _Play(facts, ship_release).run()
 
 
 class Inconsistent(Exception):
@@ -79,8 +80,10 @@ class _Play(object):
       stands) or a record names it (the drop counts for nothing);
     - parts {row key: ('dropped',) or ('shipped', N)}: how a piece's part in an item was decided."""
 
-    def __init__(self, facts):
+    def __init__(self, facts, ship_release):
         self.facts = facts
+        self.ship_release = ship_release
+        self.ship_builds = set()
         self.pieces = {piece.id: piece for piece in facts.pieces}
         self.order = [piece.id for piece in facts.pieces]
         self.rows, self.row_order, self.holder, self.line, self.tentative, self.parts = {}, [], {}, {}, {}, {}
@@ -257,6 +260,14 @@ class _Play(object):
                     row.left_ms = row.left_ms if row.left_ms is not None else ms
         for row in line:
             self.parts[(row.piece, number)] = ("shipped", release)
+        if release == self.ship_release and where is not None:
+            piece = where
+            if self.pieces[where].kind == "release":
+                # The combined member records which build contributed this item.
+                member = self.rows.get((where, number))
+                piece = member.came_from if member is not None else None
+            if piece is not None:
+                self.ship_builds.add(piece)
         self.shipped_in[number] = release
 
     # ---- helpers --------------------------------------------------------------------------------------------------
@@ -357,7 +368,7 @@ class _Play(object):
                     newest = max(newest, part[1] if part[0] == "shipped" else 0)
             if not left and newest:
                 done[topic_id] = newest
-        return State(members, ends, done, dict(self.shipped_in))
+        return State(members, ends, done, dict(self.shipped_in), self.ship_builds - held)
 
     def _emptied(self, piece):
         """How a release with no item left ended, when no record of its own release shipped it: dropped when every item

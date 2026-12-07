@@ -181,6 +181,7 @@ class DossierMove:
         if message["private_to"] is not None:
             self._announce_message_files(db, ids, from_topic=source["id"])
         self._move_waits(db, found, source, destination, waiting, removed)
+        self._refresh_cover_wait_roots(db, self._cover_wait_roots(db, ids))
         # Membership retains unsent history, while shared summaries count only
         # readable public messages. Retractions remain readable original words.
         public = sum(item["private_to"] is None and removed.get(item["id"]) != "unsent" for item in found)

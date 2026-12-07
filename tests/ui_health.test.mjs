@@ -19,6 +19,24 @@ test('Health shows the Build-role warning when Core keeps the previous queue tar
   assert.deepEqual(healthProblems(answer(), { now: NOW }), []);
 });
 
+test('Health shows decimal disk space, the power source, and low readings', () => {
+  const sample = { ...answer().machine, disk_free_bytes: 49_990_000_000,
+    disk_floor_bytes: 50_000_000_000, disk_drop_gb_per_min: 3.4, power_source: 'battery',
+    battery_percent: 29, battery_floor_percent: 30, sample_ms: NOW };
+  const current = answer({ machine: sample });
+  assert.deepEqual(healthProblems(current, { now: NOW }), [
+    'The Mac has 49.9 GB free, under its 50 GB floor.', 'The Mac is on battery at 29%.',
+  ]);
+  const rows = healthLines(current, { now: NOW });
+  assert.equal(rows.find(line => line.key === 'disk').summary, '49.9 GB free · 50 GB floor · dropping 3.4 GB/min');
+  assert.equal(rows.find(line => line.key === 'power').summary, 'On battery · 29%');
+  const plugged = answer({machine: {...sample, power_source: 'ac', battery_percent: 64, charging: true}});
+  assert.equal(healthLines(plugged).find(line => line.key === 'power').summary, 'Charging · 64%');
+  const stale = answer({machine: {...sample, sample_stale: true}});
+  assert.deepEqual(healthProblems(stale, { now: NOW }), []);
+  assert.match(healthLines(stale).find(line => line.key === 'disk').summary, /stale$/);
+});
+
 test('Health says what the passkey helper checks and what each problem means', () => {
   const unusable = "The passkey helper isn't working, so no one can sign in or make a passkey from another device.";
   for (const [status, summary] of [['ready', 'Ready · webauthn 3.0.1'], ['missing', 'Not installed'],
@@ -52,7 +70,7 @@ test('Signal retries and unconfirmed receipts are visible in Health', () => {
   assert.equal(line.bad, true);
   assert.equal(line.summary, '1 waiting to send · 1 sending · 1 will try again · 1 may not have arrived');
   assert.match(line.details[0], /up to an hour/);
-  assert.match(line.details[1], /everything it said is on the board/);
+  assert.match(line.details[1], /check the board for the question or current Health/);
   const retries = answer({ red: ['owner_signal'], owner_signal: { retrying: 2 } });
   assert.deepEqual(healthProblems(retries, { now: NOW }), ['Signal to Tony: 2 messages will try again.']);
   const quiet = answer({ owner_signal: { unconfirmed: 1 } });
@@ -357,6 +375,30 @@ class Node {
   querySelectorAll() { return []; }
 }
 const texts = node => [node.textContent, ...node.children.flatMap(texts)].filter(Boolean);
+
+test('Health draws retained disk samples with a gap for missed samples', async () => {
+  const host = new Node('section');
+  const strokes = [];
+  const context = { beginPath() {}, moveTo(x, y) { strokes.push(['start', y]); }, lineTo(x, y) { strokes.push(['line', y]); },
+    fillRect() {}, stroke() {}, save() {}, restore() {}, setLineDash(pattern) { strokes.push(['dash', pattern]); } };
+  const doc = {
+    createElement(tag) {
+      const node = new Node(tag);
+      if (tag === 'canvas') node.getContext = () => context;
+      return node;
+    },
+    defaultView: { getComputedStyle: () => ({ getPropertyValue: () => '#2f6db0' }) },
+  };
+  const samples = [[NOW - 8 * MIN, 50e9], [NOW - 7 * MIN, 49e9], [NOW - MIN, 48e9], [NOW, 52e9]];
+  const page = new HealthPage({ host, doc, read: async () => answer({ machine: { disk_history: samples, disk_floor_bytes: 40e9 } }) });
+  await page.load();
+  const descend = node => typeof node === 'string' ? [] : [node, ...node.children.flatMap(descend)];
+  const trend = descend(host).find(node => node.className === 'health-disk-trend');
+  assert.equal(trend.attributes['aria-label'], 'Free disk space over 8 minutes: 50.0 to 52.0 GB, 40 GB floor');
+  assert.deepEqual(strokes.slice(0, 3), [['dash', [5, 5]], ['start', 46], ['line', 46]]);
+  assert.deepEqual(strokes.slice(3).map(([kind]) => kind), ['start', 'line', 'start', 'line']);
+  assert.ok(strokes.slice(3).every(([, y]) => y < 46));
+});
 
 test('Health puts role chips on the matching agent and refreshes them in place', async () => {
   const host = new Node('section');

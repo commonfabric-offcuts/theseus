@@ -11,6 +11,9 @@ import json
 import re
 import shlex
 
+from .cover_echo import COVER_FIRST
+from .cover_values import COVER_KIND_GUIDANCE
+
 
 MAX_LISTED = 20
 TITLE_CHARS = 80
@@ -21,12 +24,17 @@ TITLE_CHARS = 80
 PREVIEWS_IN_CONTEXT = True
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 UNNAMED = "(not shown: run inbox)"
+KIND_PROMPT = tuple(f"  {kind} · {words}" for kind, words in COVER_KIND_GUIDANCE.items())
 
 
 def saved_prompt(prompt):
+    body = prompt["body"]
+    if not body.startswith(COVER_FIRST):
+        body = COVER_FIRST + "\n\n" + body
     return (f"Current Theseus standing role, version {prompt['version']}. "
             "Use this role in place of earlier Theseus standing-role text. "
-            "Keep the seat's identity, binding, and operating instructions.\n\n" + prompt['body'])
+            "Keep the seat's identity, binding, and operating instructions.\n\n"
+            + body)
 
 
 def queue_notice(number, announced_seq):
@@ -34,6 +42,43 @@ def queue_notice(number, announced_seq):
             "Read your bound inbox and pipeline, then continue the current queue order.")
     return {"input": [{"type": "text", "text": text, "text_elements": []}],
             "additionalContext": None, "announced_seq": announced_seq}
+
+
+
+def builder_notice(wake, announced_seq, deliveries=None, *, lane=None):
+    next_item = wake["kind"] in ("ship", "handoff")
+    if next_item:
+        workspace = wake["workspace"]
+        name = workspace if SAFE_ID.fullmatch(workspace) else "your outcome"
+        command = (f"aim-next piece {workspace} ITEM --topic TOPIC --stage build --take-next --clock FILE"
+                   if SAFE_ID.fullmatch(workspace) else "aim-next piece with --take-next and --clock FILE")
+        seat = f"Lane {lane} is free." if lane is not None and SAFE_ID.fullmatch(lane) else "Your lane is free."
+        event = (f"Theseus verified Release {wake['release']}." if wake["kind"] == "ship"
+                 else "Theseus recorded the freeze handoff.")
+        why = f"{event} {seat}"
+        task = (f"Read the current Next order in {name}. Take the first eligible item with {command}, "
+                "using your own lane in the clock file. If a sized pipeline's item has no size, set it with --size. "
+                "If Next changed, read the queue again.")
+    elif wake["kind"] == "restart":
+        why = "The Theseus runner restarted and the previous turn was interrupted."
+        if wake["release"] is not None:
+            why += f" Live is Release {wake['release']}."
+        if lane is not None and SAFE_ID.fullmatch(lane):
+            why += f" Your seat is in lane {lane}."
+    else:
+        why = "Theseus woke this builder after its previous turn ended and the lane had work to continue."
+    if not next_item:
+        task = "Continue the interrupted work using your bound inbox."
+    if wake["item"] is not None:
+        topic = wake["topic"]
+        task = (f"You have bound item {wake['item']}." if wake["kind"] == "restart"
+                else f"Continue your bound item {wake['item']}.")
+        if isinstance(topic, str) and SAFE_ID.fullmatch(topic):
+            task += f" Read its topic with aim-next read {topic}."
+    lead = {"type": "text", "text": why + " " + task, "text_elements": []}
+    if deliveries is None:
+        return {"input": [lead], "additionalContext": None, "announced_seq": announced_seq}
+    return dict(deliveries, input=[dict(lead, text=lead["text"] + "\n\n" + deliveries["input"][0]["text"])])
 
 
 def cli_command(cli, profile_path, broker=None):
@@ -50,15 +95,14 @@ def developer_instructions(actor_id, cli, profile_path, broker=None):
         "  read TOPIC --after SEQ     full messages",
         "  reply MESSAGE [--asks A | --tells A] [--part] -   reply in that message's stack (body on stdin);",
         "  post TOPIC [--asks A | --tells A] -   deliberately start a new subject, not a progress update;",
-        "The board is a set of documents, not a chat. Maintain the cover; messages are for asks and changes; "
-        "revise your own message rather than stacking.",
-        "Keep progress, questions and completion about a request in its existing stack using reply MESSAGE.",
+        COVER_FIRST,
+        "Keep questions and material changes in their existing stack. Revise your own message to correct it.",
         "Reply to the relevant request or follow-up, never guess from the newest message or another active job.",
         "Every agent reply (reply, post --reply-to, whisper or prepared send) must name a passage or say why it has no quote.",
         "Read source's raw Markdown and current revision; use --quote-revision N --quote-start S --quote-end E (zero-based Unicode code points).",
         "Core inserts that exact passage. Alternatively pass --without-quote REASON; Core shows the reason. A missing or stale choice is refused.",
         "The reply examples below also need your actual chosen passage flags or explicit reason.",
-        "For progress: reply MESSAGE --tells PERSON \"The build is running; verification is next.\"",
+        "For progress: cover MESSAGE --now \"The build is running\" --next \"Verify the build\"",
         "In an outcome's conversation add --part while work is still owed; ordinary topics do not accept --part.",
         "For completion: reply MESSAGE --tells PERSON \"Built and verified; here is the result.\"",
         "Addressing someone chooses the recipient, not the stack. Existing post --reply-to remains supported.",
@@ -82,7 +126,9 @@ def developer_instructions(actor_id, cli, profile_path, broker=None):
         "    typed is never replaced, and Core refuses any other mint (ALREADY_NAMED, NOT_THE_NAMER)",
         "  birth REPLY               read the first-cover prompt for your existing reply",
         "If your public reply prints a birth command, use its exact root and revisions in the same turn.",
-        "Give the nature, what counts as done, and a rough cover within a minute or two. Include a name only if offered.",
+        "Give the kind, what counts as done, and a rough cover within a minute or two. Include a name only if offered.",
+        "When you post a dossier and write its cover, set its kind with cover MESSAGE --nature KIND.",
+        *KIND_PROMPT,
         "  edit MESSAGE --expected N -   fix words you wrote, in place: a correction to your own words is an edit",
         "    of them, not a follow-up message; N is the revision you read (read shows \"(edited, revision N)\", else 1);",
         "    Core refuses a message you did not write (FORBIDDEN) and a stale N (REVISION_CONFLICT)",
@@ -259,7 +305,9 @@ def notice(items, handed_seq, actor_id, attempt_id, complete=True, work_context=
         lines.append("Read: aim-next read %s --after %d" % (topic, seq - 1))
     if public_message:
         lines.append("After the first public agent reply, the CLI gives its responder a birth command. "
-                     "Use it in the same turn to write the nature, what counts as done, and a rough cover.")
+                     "Use it in the same turn to write the kind, what counts as done, and a rough cover. "
+                     "When you post and write the cover yourself, set the kind with cover MESSAGE --nature KIND.")
+        lines.extend(KIND_PROMPT)
     context = None
     if PREVIEWS_IN_CONTEXT:
         previews = "\n".join("%s: %s" % (_named(item["id"]), json.dumps(

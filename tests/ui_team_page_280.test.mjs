@@ -5,7 +5,7 @@ import { replyLine } from '../web/replies.mjs';
 import { rememberActorHistory } from '../web/retired-actors.mjs';
 
 process.env.TZ = 'UTC';
-const { teamFilterRows, teamOrder, teamStatus, teamSummary } = await import('../web/team-page.mjs');
+const { followTeamCommits, teamFilterRows, teamOrder, teamStatus, teamSummary } = await import('../web/team-page.mjs');
 const ms = text => Date.parse(`2026-11-${text}:00Z`);
 const now = ms('26T08:23');
 
@@ -72,6 +72,124 @@ test('the Retired filter keeps the old identity separate from its replacement', 
   const replacement = {actor_id: 'scribe-2', name: 'Scribe', kind: 'hosted'};
   assert.deepEqual(teamFilterRows([historic, replacement], 'everyone'), [replacement]);
   assert.deepEqual(teamFilterRows([historic, replacement], 'retired'), [historic]);
+});
+
+function refreshFixture(load = () => true) {
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const listeners = new Set(), jobs = new Map(), starts = [];
+  let time = 0, serial = 0;
+  const timers = {
+    setTimeout(callback, delay) {
+      jobs.set(++serial, { callback, at: time + delay });
+      return serial;
+    },
+    clearTimeout(id) { jobs.delete(id); },
+  };
+  const live = { listen(listener) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  } };
+  const follower = followTeamCommits({ doc, live, timers, now: () => time, load: () => {
+    starts.push(time);
+    return load();
+  } });
+  return {
+    ...follower, starts,
+    commit() {
+      for (const listener of listeners) listener({ kind: 'commit', contentChanged: false, readingChanged: false });
+    },
+    show(visibilityState) {
+      doc.visibilityState = visibilityState;
+      doc.dispatchEvent(new Event('visibilitychange'));
+    },
+    async advance(to) {
+      for (const [id, job] of jobs) {
+        if (job.at > to) continue;
+        time = job.at;
+        jobs.delete(id);
+        job.callback();
+        await Promise.resolve();
+      }
+      time = to;
+    },
+  };
+}
+
+test('Team coalesces 55 commit notices into five-second refreshes of the visible tab', async () => {
+  const team = refreshFixture();
+  await team.refresh();
+  const commits = Array.from({ length: 55 }, (_, index) => 10 + Math.floor(index * 60000 / 55));
+  for (const at of commits) {
+    await team.advance(at);
+    team.commit();
+  }
+  await team.advance(60000);
+  assert.deepEqual(team.starts, Array.from({ length: 13 }, (_, index) => index * 5000));
+  for (const at of commits) {
+    assert.ok(team.starts.some(start => at <= start && start - at <= 5000));
+  }
+});
+
+test('Team cancels hidden refreshes and rereads once after returning to the tab', async () => {
+  const team = refreshFixture();
+  await team.refresh();
+  await team.advance(1000);
+  team.commit();
+  team.show('hidden');
+  assert.equal(await team.refresh(), false);
+  await team.advance(10000);
+  team.commit();
+  assert.deepEqual(team.starts, [0]);
+  team.show('visible');
+  await team.advance(11000);
+  assert.deepEqual(team.starts, [0, 10000]);
+  team.commit();
+  team.dispose();
+  await team.advance(22000);
+  assert.deepEqual(team.starts, [0, 10000]);
+});
+
+test('a commit during a Team read queues one follow-up after the read and the cap', async () => {
+  let finish;
+  const firstRead = new Promise(resolve => { finish = resolve; });
+  const team = refreshFixture(() => firstRead);
+  const first = team.refresh();
+  await team.advance(1000);
+  team.commit();
+  team.commit();
+  await team.advance(6000);
+  assert.deepEqual(team.starts, [0]);
+  finish(true);
+  await first;
+  await team.advance(12000);
+  assert.deepEqual(team.starts, [0, 6000]);
+});
+
+test('a completed Team action can refresh immediately and resets the commit interval', async () => {
+  const team = refreshFixture();
+  await team.refresh();
+  await team.advance(1000);
+  team.commit();
+  await team.advance(1250);
+  await team.afterAction();
+  assert.deepEqual(team.starts, [0, 1250]);
+  await team.advance(1500);
+  team.commit();
+  await team.advance(6249);
+  assert.deepEqual(team.starts, [0, 1250]);
+  await team.advance(6250);
+  assert.deepEqual(team.starts, [0, 1250, 6250]);
+});
+
+test('a Team action finishing while hidden waits for visibility to return', async () => {
+  const team = refreshFixture();
+  await team.refresh();
+  team.show('hidden');
+  assert.equal(await team.afterAction(), false);
+  await team.advance(6000);
+  assert.deepEqual(team.starts, [0]);
+  team.show('visible');
+  assert.deepEqual(team.starts, [0, 6000]);
 });
 
 test('historical labels preserve exact reply identity across a stale author repaint', () => {

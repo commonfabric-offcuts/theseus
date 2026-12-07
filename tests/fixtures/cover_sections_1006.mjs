@@ -23,7 +23,7 @@ const reader=Object.assign(Object.create(Reader.prototype),{
 window.paint1006=(stands,options={})=>{
   context.viewer=options.viewer??context.viewer;
   cover.root_id=options.root??cover.root_id;
-  cover={...cover,stands,revision:cover.revision+1,at_ms:cover.at_ms+1000};messages.get('root').acts.cover=cover;
+  cover={...cover,stands,sections:options.sections,revision:cover.revision+1,at_ms:cover.at_ms+1000};messages.get('root').acts.cover=cover;
   arrangeStacks(list,messages,{doc:document,...context,unread:()=>false});
   reader.paintCover({source_ref:{kind:'message',id:'root'}});
   formatWords(document.querySelector('[data-id=root] .message-preview'),stands);

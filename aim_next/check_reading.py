@@ -8,6 +8,9 @@ a step yields no reading for the checks that read it, so "did not run" sees it.
 """
 
 import datetime
+from statistics import median
+
+from . import speed_checks
 
 
 def _ms(text):
@@ -39,6 +42,11 @@ def steps_of(summary):
             entry["failed"] = counts["failed"]
         if isinstance(step.get("series"), dict):
             entry["values"] = step["series"]
+        if step["name"] == speed_checks.STEP:
+            if "speed_gate" in step:
+                entry["speed_gate"] = step["speed_gate"]
+            if "replay" in step:
+                entry["replay"] = step["replay"]
         steps.append(entry)
     return steps
 
@@ -106,4 +114,23 @@ def readings(checks, steps, started_ms=None, finished_ms=None):
             out.append({"check_id": check["check_id"], "result": "failed" if lost else "measured", "value": worst,
                         "words": ("a wake never came for %s" % ", ".join(lost)) if lost else "slowest agent %.1f s" % (worst or 0),
                         "detail": {"series": series}})
+        elif source in speed_checks.SOURCES:
+            step = by_name.get(speed_checks.STEP)
+            values = (step or {}).get("values", {}).get(source)
+            if not values:
+                continue
+            value = median(values)
+            detail = {"runs": values}
+            words = "%g %s" % (value, check["unit"])
+            if "speed_gate" in step:
+                detail["speed_gate"] = step["speed_gate"]
+            replay = (step.get("replay") or {}).get(source)
+            if replay:
+                detail["replay_runs"] = replay
+                words += " · first %s · replay %s" % (
+                    ", ".join(map(str, values)), ", ".join(map(str, replay)))
+            elif "speed_gate" in detail:
+                words += " · first " + ", ".join(map(str, values))
+            out.append({"check_id": check["check_id"], "result": "measured", "value": value,
+                        "words": words, "detail": detail})
     return out

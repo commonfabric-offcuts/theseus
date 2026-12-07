@@ -58,7 +58,7 @@ from .database_contention import longest_write
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS
-from . import owner_signal, runner_faults
+from . import machine_health, owner_signal, runner_faults
 from .agent_roles import roles_in_mask
 
 
@@ -78,6 +78,21 @@ ANNOUNCED_KEY = "health_announced"
 DUE_KEY = "health_due"
 # What is red, kept by every settling with the commit it is true at: {"red": [...], "seq": N}.
 LIGHT_KEY = "health_light"
+
+
+def committed_health_light(text, seq):
+    """Validate the kept light and optional browser content stamp for this commit."""
+    try:
+        value = json.loads(text) if isinstance(text, str) else None
+    except ValueError:
+        return None, None
+    if (not isinstance(value, dict) or type(value.get("seq")) is not int or value["seq"] != seq
+            or not isinstance(value.get("red"), list) or not all(isinstance(key, str) for key in value["red"])):
+        return None, None
+    content = value.get("browser_content")
+    return {"red": value["red"], "seq": seq}, content if type(content) is int and 0 <= content <= seq else None
+
+
 # How long a runner may be absent with no recorded fault before the team is
 # told: as long as the longest lease a runner may hold (runner.py bounds
 # lease_ms to 120 s). A deploy's stop is followed by the next runner within
@@ -916,7 +931,7 @@ class Health:
         """The runner, each agent's waiting work and wakes, the Mac's load and the latest release, read together."""
         from .delivery import _now_ms
         from . import wake_diagnostics
-        from . import action_performance
+        from . import action_performance, topic_open_timing
         now = _now_ms()
         state = self._runner_state(db)
         routes = self._health_routes(db)
@@ -992,9 +1007,10 @@ class Health:
                        "scoped": _release_scoped(measured, attached)}
             release_gap = self._release_gap(db, workspace_id, elapsed_ms)
         schema = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0]
+        machine = {**(self._machine or machine_load)(), **machine_health.view(db, now)}
         answer = {"instance_id": self.instance_id, "read_ms": now, "commit_seq": self._commit_seq(db), "red": sorted(reds), "runner": runner, "agents": agents,
-                "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": (self._machine or machine_load)(), "schema_version": schema,
-                "tab_performance": action_performance.health(db, actor, now),
+                "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": machine, "schema_version": schema,
+                "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
                 "longest_database_write": longest_write(self.path)}
         if release_gap is not None:
             answer['release_gap'] = release_gap
@@ -1062,6 +1078,14 @@ def report_lines(answer, at):
     machine = answer.get("machine")
     if overloaded(machine):
         problems.append("The Mac is overloaded: its load is %s on %d cores, so everything here may be slow." % (machine["load"][0], machine["cpus"]))
+    if machine and not machine.get("sample_stale"):
+        disk = machine_health.disk_warning(machine)
+        if disk is not None:
+            problems.append(disk)
+        percent = machine.get("battery_percent")
+        if percent is not None and percent < machine_health.LOW_BATTERY_PERCENT:
+            subject = "The Mac is on battery" if machine.get("power_source") == "battery" else "The Mac battery is"
+            problems.append(f"{subject} at {percent}%.")
     if answer.get('release_gap'):
         problems.append(answer['release_gap'])
     if answer.get('queue_build_warning'):
@@ -1083,7 +1107,7 @@ def report_lines(answer, at):
             lines.append("  Signal refused it. It tries again by itself, waiting longer each time, up to an hour.")
         if person.get("unconfirmed"):
             lines.append(f"  Signal didn't say whether it arrived, so it isn't sent again, in case it reaches {person['name']} twice. "
-                         f"If it isn't on {person['name']}'s phone, everything it said is on the board.")
+                         f"If it isn't on {person['name']}'s phone, check the board for the question or current Health.")
     prior = runner.get("prior")
     if prior:
         ended = when(prior.get("ended_ms"), "at")
@@ -1124,6 +1148,20 @@ def report_lines(answer, at):
         lines.append("This Mac: load %s on %s (1, 5 and 15 minutes: %s)" % (
             machine["load"][0], cores, ", ".join(str(value) for value in machine["load"])) if machine.get("load")
             else "This Mac: its load could not be read (%s)" % cores)
+        floor = machine.get("disk_floor_bytes", machine_health.DEFAULT_DISK_FLOOR_BYTES)
+        free = machine.get("disk_free_bytes")
+        disk = f"{machine_health.free_gb(free)} GB free" if free is not None else "free space unavailable"
+        rate = machine.get("disk_drop_gb_per_min")
+        drop = f", dropping {rate:g} GB/min" if rate else ""
+        lines.append(f"Disk: {disk}, {machine_health.floor_gb(floor)} GB floor{drop}.")
+        if machine.get("disk_deferred"):
+            lines.append("  Waiting for the current comparison to finish before sampling disk again.")
+        source = {"ac": "Charging" if machine.get("charging") else "Plugged in",
+                  "battery": "On battery"}.get(machine.get("power_source"), "Source unavailable")
+        percent = machine.get("battery_percent")
+        lines.append(f"Power: {source}" + (f" · {percent}%" if percent is not None else ""))
+        if machine.get("sample_stale"):
+            lines.append("  Disk and power have not been sampled since " + at(machine["sample_ms"]) + ".")
     release = answer.get("release")
     if release:
         minutes = release.get('minutes_since')
@@ -1133,6 +1171,10 @@ def report_lines(answer, at):
             ", ".join(str(item) for item in release["items"]) or "no pipeline item"))
     else:
         lines.append("Latest release: none recorded")
+    speed = answer.get("speed")
+    if speed:
+        lines.append("Speed: " + speed["text"])
+        lines.extend("  " + measure["text"] for measure in speed["measures"])
     helper = answer.get("passkey_helper")
     if helper:
         state = "ready (webauthn %s)" % helper["version"] if helper["status"] == "ready" else helper["status"].replace("-", " ")

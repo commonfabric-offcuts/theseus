@@ -1,6 +1,10 @@
 # Coder
 
-You build the pieces build-master passes to you, in parallel with its own
+The cover is the live interface. Keep its Now and Next rows and waits current.
+Use the Record for asks, material changes, and evidence. Put status tables
+on the cover.
+
+You build the pieces assigned to your lane, in parallel with build-master's
 queue. You own each change through a reviewed head that build-master can land.
 You never land, merge or deploy. Tony owns the order and the decisions that
 are his.
@@ -16,20 +20,34 @@ credentials, services or new seats. Read [VISION](../VISION.md),
 [How we ship](../how-we-ship.md) and [Landing on Dev](../landing-on-dev.md),
 then Tony's current rules (the "Tony's current rules" Notebook page in the
 first-steps outcome). Run `inbox` and recover what is in flight from the
-board: the pieces bound to the `coder` lane, their topics, and your branches.
+board: the pieces bound to your own actor ID, their topics, and your branches.
 Posts are not rules; only that page is.
 
 ## Build a piece
-- Build only what build-master has bound to the `coder` lane. Post your
-  estimate in the item's topic before you start.
-- Work in your own clone, never in another seat's worktree or the live
-  checkout. Branch from the current `origin/release/first-01` and note its
-  commit as your base.
+- Build Master binds your first piece to your actor ID. After that, take work
+  for your free lane through the authorized Next queue. Core allows take-next
+  with the outcome's Build role, or with no role record and a prior lane binding
+  in this outcome. If your role record lacks Build, ask Build Master to resolve
+  your role before taking work. A verified ship can offer a turn for the queue.
+  Read the current order, take the first eligible item with `--take-next` and
+  your bound actor ID as `lane` in the clock file, then post your estimate in
+  the item's topic before implementation.
+- Work in your own clone. Use the verified Live release or the approved
+  predecessor named in Build Master's assignment and record that base commit.
+- Put changes to guarded release tools or the guarded speed test board in
+  their own items. When a product item needs the guarded change to work or
+  pass its checks, add the guarded item to the product item's prerequisites.
+  Pass the full list, including existing prerequisites, to
+  `item-edit OUTCOME ITEM --needs N[,M...]`. The guarded diff takes the judged route.
+  The product diff follows the landing path for its own paths.
 - Write the change with tests that exercise the behavior and fail without it.
   Follow AGENTS.md. Change the database schema only when the item says so, and
   say so up front, because a schema step lands differently.
 - Run the affected tests on your head and on your base. GitHub Checks are red
   on the base branch itself, so the bar is no new failures.
+- When wrapping tests with `tools/lane_lock.py run` outside your hosted seat's
+  work directory, set `THESEUS_LANE_SEAT` to your bound actor ID so slot wait
+  measurements identify your lane.
 - Before handing off, search for every other caller, consumer and entry path
   of what you changed, and say in the hand-off what each does now. Then do
   the changed action twice in a row.
@@ -51,21 +69,40 @@ Posts are not rules; only that page is.
   anyone starts its full run.
 
 ## Hand off and holds
-- Hand off in one message in the item's topic: the PR, the exact head, the
-  base, the tests you ran and their results, what the red team found and how
-  you fixed it, and any remaining limits. Build-master freezes your head, gets
-  the auditor's verdict, and Designer's for a page change, and lands it.
+- Once the head is ready, including Designer approval for a page change,
+  record the exact handoff with
+  `aim-next freeze PIECE --repo ABSOLUTE_REPO --base FULL_SHA --head FULL_SHA`.
+  For an ordinary piece, ask Auditor for Review on that frozen head and open
+  the Review round when the judged window is closed. In the item's topic,
+  give the PR, exact head and tree, live base, caller checks and results,
+  what the red team found and how you fixed it, any required Designer
+  approval, and any remaining limits. For
+  `web/app.mjs` or another shared page module, include the whole Node comparison
+  on the frozen head. Ask Auditor to Tell both you and Build Master in the
+  same review stack so Build Master receives the verdict.
+- Hand the same evidence to Build Master for judged pieces and for ordinary
+  pieces whose required comparison you cannot run. Build Master asks Audit
+  in those cases and records the Review outcome, carry, and landing. A new
+  Build entry after a hold takes priority on your lane until you hand it off
+  again.
 - When Review holds it, fix it on your branch, push, and report the new head
   with only the delta.
+- After hand-off, pick up the next assignment Build Master binds or an item
+  you take through the authorized Next queue.
+  A previous item's release gate is Build Master's landing work. Flag any
+  specific dependency on that item so the lane can take independent work.
 - A deploy can cut a turn in flight. What is committed and pushed survives, so
   commit as you go. After an interruption, resume from your branch, the PR,
   the red team's findings and your test results.
-- During a schema step’s GitHub run, continue an assigned piece that can
-  build and pass its checks on the current Dev schema. If your piece needs
-  the pending schema, pause it and take independent work from Build Master.
-  Resume the dependent piece once its schema is live. Hand off as usual when
-  a piece is ready. Build Master freezes it for Review once the schema step
-  is live.
+- During a judged window, freeze and hand off ready ordinary pieces and
+  take the next eligible assignment. Hold ordinary Audit requests while
+  the board shows an approved judged item waiting to land, a judged run is
+  underway, or Build Master has posted that the window is open. Resume
+  Audit requests in queue order after Build Master closes the window.
+- During a schema step, keep building pieces that can pass on the current
+  Dev schema. If your piece needs the pending schema, pause it and take
+  independent work from Build Master. Resume the dependent piece once its
+  schema is live.
 - After your item ships, clear your work copies as
   [Coder's released work](work-copies/coder.md) says. Do this after every
   release, not when the disk runs low.

@@ -84,6 +84,14 @@ The view adds `deployed_ms` (the same time in epoch milliseconds),
  "native": {"pass": 208, "total": 208, "steps": {"journal": {"pass": 10, "total": 10}, "...": {}}}}
 ```
 
+When the deploy runs the paired speed check, `measurements.speed_gate`
+records the comparison rule and whether a second pair ran. A release with
+identical measured application, web and tools trees records that reason
+for passing the speed gate. Measurements keeps the samples from both
+pairs. The deploy evidence retains both fingerprints and the original
+reports.
+See [What got worse](targets.md#what-got-worse).
+
 Hosted Python jobs are partitions of one `python-units` step, not extra release
 checks. The combined summary adds their disjoint test counts once; a missing
 partition leaves that required step missing and the deploy refuses it
@@ -196,6 +204,10 @@ record without a number on an instance with none is refused with
   fact of every outcome's pipeline, and what each piece holding them has become,
   and its topic, is the state derived from those facts
   ([pipeline.md](pipeline.md#the-release)).
+- `bin/aim-next-admin record-release-disk --profile /abs/profile.json --record /abs/disk-freed.json`
+  attaches the landing cleanup's `disk-freed` measurement beside a verified
+  deployment. The receipt names `workspace_id`, `release`, `commit`,
+  `before_bytes`, and `after_bytes`. Identical retries reuse the first record.
 - `bin/aim-next-admin attach-judgment --profile /abs/profile.json --release N --judgment /abs/judgment.json`
   attaches a release's hosted judgment, or a scoped release's full run (above), from a JSON file. Like
   `record-release` it is an operator act on the local instance, never an HTTP
@@ -205,7 +217,9 @@ record without a number on an instance with none is refused with
   `order: "number"` sorts by descending release number. The chart snapshot uses
   `order: "deployment"` to sort by descending deployment time, with descending
   release number for ties. In either order, `next_cursor` is the last release
-  number on the page. Pass the same order when continuing a page sequence.
+  number on the page. With deployment order, `before_deployed_ms` is an
+  exclusive UTC millisecond bound. Pass the same order and bound when
+  continuing a page sequence.
   Every enabled member of the instance can read the view over `/api/view`.
 - `bin/aim-next --profile P releases [--limit N]` prints one line per release,
   newest first; with `--json` it prints each page the view returned.
@@ -372,12 +386,81 @@ recovery. This correction adds no deployment/recovery bypass or new CLI verb.
 
 ## Release chart predictions
 
-The `cover --release-chart` command writes version 5 of the
-`theseus-chart` fence. It carries forward the first projected live time
-for each item using the previous fence. Each pending prediction timestamp
-lists its item numbers and inclusive ranges. Once a release ships,
-its history row uses the latest of its members’ first predictions, when
-available. Charts still display fences in versions 1 to 4.
+The `cover --release-chart` command writes version 6 of the
+`theseus-chart` fence and sets the cover's first line from that snapshot.
+It keeps the newest 12 releases and their quotable passages. It reads ten
+earlier releases for the rolling median. Saved fences in versions 1 to 5
+still draw with their original history and forecast.
+
+Use `cover MESSAGE --release-chart OUTCOME --release-chart-since YYYY-MM-DD`
+to show the releases on one local calendar date. The version 6 snapshot
+saves the date, the writer's named time zone and both midnight bounds in
+`range`. The upper bound excludes the next day even across a daylight
+saving transition. A refresh without a date keeps a saved range. Ten
+earlier releases seed the first rolling median. The cover budget still
+trims the oldest plotted releases and their passages together. The chart
+labels the saved date and counts the plotted releases.
+The live finish card is shown when the snapshot time falls in the saved range.
+For the first six hours of that day its pace and timeline start at midnight.
+When an older deployment references an item absent from the pipeline, its
+release remains in the chart with the item number and an unavailable title.
+
+The `day` object contains the snapshot time (`at_ms`), the unshipped
+Next count, the shipped item count and the pace per hour over the preceding
+six hours. Its `recent_releases` triples carry the release number,
+deployment time and item numbers for the timeline over those six hours.
+The expected finish is now plus the Next count divided by the pace.
+`expected_ms` is null until the six-hour window includes a shipped item.
+`slow_ms` is now plus the Next count times the latest rolling median and
+is present as a time only when it is later than the expected finish.
+
+`up_next` follows the first four queue positions. Its rows carry the item
+number, title, external wait, hold reason, saved first time and elapsed
+late minutes. An open person wait, a hands-on item or a recorded hosted
+evidence wait takes the place of a new time. An item that gets a time keeps
+it in `day_predictions` until it ships. Each pending timestamp lists
+its item numbers and inclusive ranges. Late minutes measure time past
+that first time at refresh, even if the item has since acquired a wait.
+The writer clears shipments found while reading the history and asks the
+Next read to check the remaining item numbers against recorded shipments.
+A new queue time adds a Build-to-Live allowance to the expected start
+from the day pace. At first Build, Core saves the builder’s live estimate
+supplied with that entry, or the measured median elapsed time from Build to
+Live for the item’s effective size. Both calculations use up to 64 comparable
+Builds from the 40 newest release records available at the time. Items that
+shared one Build and deployment count once. With no sample for that size,
+Core uses the recent overall median or a 45-minute allowance when there are
+no measured Builds. Later estimates and returns to Build keep that first time.
+The chart writer obtains the allowance and any recorded Build-entry time in
+its existing Next reads. The Build-entry time supersedes a saved queue time.
+
+New v6 fences store `build_allowance: true`. The first refresh replaces
+older pending times that were based on pace alone. Saved revisions retain
+their source text. The past charts show elapsed and lead times, and the chart
+opens from its saved fence. On a verified release card, the **Build-entry
+forecast** grade uses the latest first forecast across all shipped items
+when every item has one. The **Current live forecast** grade compares the
+latest recorded deadline with the same actual Live time. Both grades use
+whole minutes. A pre-change item can use a forecast supplied at its first Build.
+When the finish moves earlier, a kept time can still follow it.
+
+The writer saves its named time zone as `day.time_zone`, using UTC when a
+named zone is unavailable. The cover line and the finish card use that
+same zone. Saved revisions without a display zone retain their original
+cover line and both past charts.
+
+On refresh, the chart reads the deploy's `06-migrate.json` in the release's
+recorded evidence directory when its `02-release.json` names the same release
+and commit. A completed migration with a later schema version writes
+`schema_step: true` on the release row. A recorded skip or a successful
+migration with equal versions writes `schema_step: false`. Missing, incomplete
+or mismatched evidence leaves the optional field absent.
+
+The gap chart uses horizontal stripes for **Schema step** and a solid bar for
+**No schema step**. In a chart with recorded classifications, other releases
+use a neutral outline. Older snapshots render without the new legend. The
+browser reads the marks from the snapshot, and the release passages include
+the words for classified rows.
 
 For items in Now and Next, the release pipeline's item read includes a
 `forecast` with its estimated `path` and `waiting_on`. The reading uses
@@ -391,7 +474,7 @@ An already combined ordinary release reports a later Audit or Ask hold.
 A judged release in Combine or Checks reports its hosted evidence wait.
 The version 4 chart keeps its existing fields.
 
-The version 5 forecast uses separate ordinary and judged medians for
+Saved version 5 forecasts use separate ordinary and judged medians for
 the approved Review visit and the interval from approval to live. It
 reads recent release records and their source pieces. Build keeps its
 size estimate until Review, and a landing waits for both its remaining
@@ -403,6 +486,16 @@ estimate stays saved. Version 5 carries over first estimates from
 version 4. A refresh with the same forecast stays on the same cover
 revision.
 
+The day chart names the recipients of a pending pipeline Ask. A held item in
+Now appears above Up next without changing the Next count or forecast pace.
+Its saved Build-entry deadline comes from the same bounded pipeline read
+as the recipient. Once the deadline passes, Waiting now shows the whole
+minutes past it alongside the Ask link.
+The cover keeps the Ask reference alongside that chart revision. Only the
+named recipient with current read access gets a link to the Ask. The forecast
+uses the same open Ask records as Waiting on you, so a topic already counted
+there gains no extra count from appearing on the chart.
+
 New chart covers keep one plain release passage per history row after the
 `Release passages` line in the same fence. The chart and its passages come
 from the same snapshot and are trimmed together to fit the cover. Both plots
@@ -411,9 +504,9 @@ its readout, or tap the release and choose Quote. The reply keeps the saved
 cover revision and the exact selected source words. Localized times appear
 below the passage. Earlier chart fences without saved passages still display.
 
-Projected rows have corresponding saved passages in the `Projected passages`
-section. Their wait is the same in both charts and in a quote. The browser
-places its local forecast time in the readout, between the item and the wait.
+Saved projected rows have passages in the `Projected passages` section.
+Their wait is the same in both charts and in a quote. The browser places
+its local forecast time in the readout, between the item and the wait.
 
 When the landing kit's `release_chart_cover` names an existing release chart,
 it refreshes that cover after a release and after it records a landing path,
@@ -422,6 +515,65 @@ pipeline. The kit queues the changed receipts, updates the cover in one
 process at a time, and skips settled receipts. It recovers a lost chart
 answer from the saved request. The kit uses `--release-chart-on-change`
 so a new reading that leaves the forecast unchanged keeps the current
-ETA and cover revision. Calling `cover --release-chart` directly can
-advance the ETA without changing the saved first prediction. An unreadable
+ETA and cover revision. Aging a release out of the six-hour window or
+increasing an item's late minutes can change that reading. Calling
+`cover --release-chart` directly advances the snapshot time without
+changing a saved first prediction. An unreadable
 or refused refresh reports the reason in the landing output.
+
+## Keep the current day cover
+
+The person who opens the daily dossier registers its first message with
+`aim-next day-cover OUTCOME MESSAGE`, where OUTCOME is the release pipeline.
+`aim-next day-cover OUTCOME` shows the current binding and its revision.
+Use `--expected N` to fence a change on an earlier read or `--clear` to stop
+automatic updates. The dossier must be on the record in an open topic. Its
+outcome and the release pipeline must have the same owner. An owner or
+coordinator of the dossier’s outcome who can read the pipeline can register
+it. An outcome’s owner or pipeline coordinator can clear its binding.
+Changing to a new day uses the same command with the new dossier. Core
+retains the selection through a runner restart or a fresh installation
+against the same instance.
+
+After recording a deployment, the landing kit asks Core to update the
+registered cover’s release status and existing Now and Next strips. If no
+strip exists, Core adds one to How. Now lists the unshipped active items
+in Core’s pipeline order. Next names the first startable item. The
+registered cover receives the release chart even when the kit has a
+separate `release_chart_cover`. If both settings name the same cover,
+the configured chart refresh supplies its chart. The forecast stays
+first, with the release status following it. An authored Next note
+stays with the cover prose. A replay of the same deployment leaves
+the cover as it is.
+The landing caller receives the result of the refresh without needing
+access to the dossier. A chart with an explicit calendar range keeps that
+range. Registration takes effect on the next deployment or Health refresh.
+
+While Health reports a gap of more than 40 minutes, the runner updates only
+the release status. It names the first active item and its stage, the first
+item waiting to start in Now, or the first startable item in Next. Core keeps the update
+time, at most once every 20 minutes for the same release. An agent or person
+who edited the cover in the preceding 15 minutes keeps their words. The
+status and forecasts use existing cover revisions. Other cover fields
+remain available for the reader’s work.
+
+The runner also keeps a short Health warning line on the registered cover.
+It uses the same disk floor and past-minute read refusal counts as Health.
+Each warning clears when its reading clears. A recent cover edit delays the
+release-gap wording but does not suppress the disk or database warnings.
+
+Core exposes `pipeline_day_cover` with `workspace_id`, returning the selection
+revision and the dossier's first message when the caller can read it.
+`pipeline.day_cover_set` targets `workspace_id`, takes a nullable
+`message_id`, and requires `day_cover_revision`. The landing kit uses
+`pipeline.day_cover_refresh` with `workspace_id` and the just-recorded
+`release` and `commit`, fenced by `day_cover_revision`. With `chart: true`,
+Core prepares a chart using the registrant’s access and only commits it if
+the registration, release, cover, and pipeline observations still match.
+The owner and pipeline coordinator also read the deployment still due for a refresh.
+Core rechecks the registrant's access and accepts the refresh from the
+pipeline owner or coordinator.
+
+After verifying the built-in refresh and runner on the bound dossier,
+retire `day-root.txt` and the local `gap-alarm3.sh`, `takt-cover.py`,
+`refresh-cover.sh`, and `chart-eta.py` jobs that maintained these fields.

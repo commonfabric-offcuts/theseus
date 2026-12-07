@@ -4,10 +4,11 @@ import argparse
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 
-from . import broker_routes, codex_host, hosted_notice, wake_adapter, wake_diagnostics
+from . import broker_routes, codex_host, hosted_notice, machine_health, owner_signal, wake_adapter, wake_diagnostics
 from .contract import Refusal, StoreError
 from .authority import AuthorityError, GuardBusy
 from .route_pins import RoutePinError
@@ -59,6 +60,24 @@ def _integer(value, nullable=False):
     return (nullable and value is None) or (type(value) is int and 0 <= value <= 9223372036854775807)
 
 
+def _live_revision(broker_executable):
+    """The deploy's explicit broker belongs to the Live checkout, even with a pinned runner."""
+    if broker_executable is None:
+        return None
+    root = Path(broker_executable).parent.parent
+    if not (root / ".git").exists():
+        return ""
+    try:
+        result = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel", "HEAD"],
+                                capture_output=True, text=True, timeout=2, check=True)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return ""
+    lines = result.stdout.splitlines()
+    if len(lines) != 2 or Path(lines[0]).resolve() != root.resolve():
+        return ""
+    return lines[1] if re.fullmatch("[0-9a-f]{40}", lines[1]) else ""
+
+
 class EffectsLoop:
     """Serial foreground scheduler using one caller-owned guard and watch.
 
@@ -69,7 +88,8 @@ class EffectsLoop:
     """
     def __init__(self, profile, store, guard, watch, routes, *, selected_executable,
                  resume_version=None, resume_reason=None, clock=None, emit=None, hosted=frozenset(), host_log=None,
-                 seat_directory=None, operator_routes=None, seat_template=None, owner_signal=None):
+                 seat_directory=None, operator_routes=None, seat_template=None, owner_signal=None,
+                 live_revision=None, machine_sampler=None):
         self.profile, self.store, self.guard, self.watch = profile, store, guard, watch
         self.routes = dict(routes)
         # Only these actors are ever claimed; people and unrouted agents stay pending.
@@ -77,6 +97,7 @@ class EffectsLoop:
         self.executable = selected_executable
         self.resume_version = resume_version
         self.resume_reason = resume_reason
+        self.live_revision = live_revision
         self.clock = clock or Clock()
         self.emit = emit or (lambda event: None)
         self.token = None
@@ -89,9 +110,11 @@ class EffectsLoop:
         self.read_floor = 0.0
         self.dirty_at = None
         self.last_hint_read = -float('inf')
-        self.gates = {key:0.0 for key in ('acquire','renew','claim','schedule','signal')}
+        self.gates = {key:0.0 for key in ('acquire','renew','claim','schedule','signal','machine')}
         self.busy_counts = {key:0 for key in self.gates}
         self.owner_signal = owner_signal
+        self.machine_sampler = machine_sampler
+        self.machine_due = 0.0
         self.signal_due = self.signal_batch = self.signal_outcome = None
         self.signal_poll_at = 0.0
         self.force_renew = False
@@ -107,6 +130,7 @@ class EffectsLoop:
         # arrive through the same watch, and their claims settle from responses.
         self.hosted = frozenset(hosted)
         self.published_hosted = frozenset()
+        self.restart_skips = {}
         self.host = None
         if self.hosted:
             configs = {actor: broker_routes.preflight_hosted(self.routes[actor], actor, profile) for actor in self.hosted}
@@ -199,7 +223,7 @@ class EffectsLoop:
         except Exception as error:
             # A hosted claim stays outstanding while its RPC runs; renewals and
             # schedule reads go on beside it with the same pacing.
-            if ((self.outstanding is None or action in ('renew','schedule','signal')) and getattr(error,'code',None)=='DATABASE_BUSY'
+            if ((self.outstanding is None or action in ('renew','schedule','signal','machine')) and getattr(error,'code',None)=='DATABASE_BUSY'
                     and getattr(error,'retryable',False) is True and self._cleanup_known(error)):
                 count = self.busy_counts[action]
                 self.gates[action] = self.clock.monotonic()+min(2**min(count,6),60)
@@ -222,7 +246,7 @@ class EffectsLoop:
 
     def _publish_hosted_routes(self):
         if self.token is not None and self.hosted != self.published_hosted:
-            self._response(self._core('publish_queue_hosted_routes', self.hosted), 'ok')
+            self._response(self._core('publish_queue_hosted_routes', self.hosted, self.live_revision), 'ok')
             self.published_hosted = self.hosted
             self.read_needed = True
 
@@ -286,7 +310,13 @@ class EffectsLoop:
         # A diagnostic read never supplies or changes the held token/lease.
         self.due = value['next_due_ms']
         self.signal_due = value.get('owner_signal_due_ms')
-        if self.host is not None: self.host.apply_controls(value.get('hosted_controls', {}))
+        if self.host is not None:
+            self.host.apply_controls(value.get('hosted_controls', {}))
+            skips = {decision["lane"]: decision for decision in value.get("restart_skips", ())}
+            for lane, decision in skips.items():
+                if self.restart_skips.get(lane) != decision:
+                    self.host.log.write("restart_resume", outcome="skipped", **decision)
+            self.restart_skips = skips
         self.read_needed = False
         self.reconcile_at = self.clock.monotonic()+60
         if hint: self.last_hint_read = self.clock.monotonic()
@@ -320,12 +350,22 @@ class EffectsLoop:
         if stale and turn is not None:
             # A handed turn settled after Core's lease: the thread is re-read before its next dispatch.
             self.host.stale(claim['attempt_id'],turn['thread_id'])
+        woken = not stale and (outcome == "handed" or reason == "builder_wake_delivered")
+        self._restart_decision(claim, "woken" if woken else "skipped",
+                               "settlement_stale" if stale else reason or outcome)
         # Any other answer read after the lease is simply late: Core records the
         # claim expired at the next claim, as for an abandoned one.
         self.outstanding = None
         self.due = None
         self.read_needed = True
         self._event('settled',outcome=outcome,**({'stale':True} if stale else {}))
+
+    def _restart_decision(self, claim, outcome, reason):
+        wake = claim.get("builder_wake")
+        if wake and wake["kind"] == "restart":
+            self.host.log.write("restart_resume", outcome=outcome, reason=reason, lane=claim["recipient_id"],
+                                item=wake["item"], release=wake["release"], source=wake["source"],
+                                attempt=claim["attempt_id"])
 
     def _hosted_settled(self, outcome, turn, reason, from_turn=None):
         if self.outstanding is not None:
@@ -398,6 +438,10 @@ class EffectsLoop:
         if "queue_item" in claim:
             self.host.dispatch(claim, config, hosted_notice.queue_notice(claim["queue_item"], claim["captured_seq"]))
             return
+        builder = claim.get("builder_wake")
+        if builder is not None and not builder["with_deliveries"]:
+            self.host.dispatch(claim, config, hosted_notice.builder_notice(builder, claim["captured_seq"], lane=actor))
+            return
         self._observe_pending(claim, wake_diagnostics.observation('reading', 0))
         try:
             items, complete = self._pending(config)
@@ -425,6 +469,8 @@ class EffectsLoop:
             if context.get("code") in work_context.BINDING_ERRORS:
                 raise LoopFault('route_binding_changed')
         notice = hosted_notice.notice(items,claim.get('handed_seq'),actor,claim['attempt_id'],complete,context)
+        if builder is not None:
+            notice = hosted_notice.builder_notice(builder, claim["captured_seq"], notice, lane=actor)
         if notice is None:
             return self._finish(claim,'unavailable',reason='nothing_pending' if complete else 'deliveries_unavailable')
         self.host.dispatch(claim,config,notice)
@@ -580,6 +626,27 @@ class EffectsLoop:
                      0 if self.read_needed else float('inf'))
         return max(wanted,self.gates['schedule'],self.read_floor)
 
+    def _machine_at(self):
+        if self.machine_sampler is None or self.token is None or self.watch.stopped:
+            return float('inf')
+        return max(self.machine_due, self.gates['machine'])
+
+    def _machine_tick(self, now):
+        sample = self.machine_sampler()
+        revision = self.owner_signal.revisions.get(owner_signal.RECIPIENT) if self.owner_signal else None
+        result = self._preclaim('machine', lambda: self.store.record_machine_health(
+            self.guard, self.token, sample, revision))
+        if result is None:
+            return None
+        stopped = self._paused_or_lost(result)
+        if stopped:
+            return stopped
+        self._response(result, 'recorded')
+        self.machine_due = now + machine_health.SAMPLE_SECONDS
+        if result['alert']:
+            self.read_needed = True
+        return None
+
     def _signal_at(self, now, wall):
         if self.owner_signal is None or self.token is None or self.watch.stopped:
             return float('inf')
@@ -659,6 +726,7 @@ class EffectsLoop:
                 or self.clock.wall_ms() < self.outstanding['lease_until_ms']):
             return False
         self.host.abandon()
+        self._restart_decision(self.outstanding, "skipped", "claim_lease_expired")
         self.outstanding = None
         self.due = None
         self.read_needed = True
@@ -700,6 +768,10 @@ class EffectsLoop:
                     result = self._signal_tick(now, wall)
                     if result: return result
                     continue
+                if not renew and now >= self._machine_at():
+                    result = self._machine_tick(now)
+                    if result: return result
+                    continue
                 if (self.token is not None and not renew and self.due is not None and self.due <= wall
                         and self.outstanding is None and not self.watch.stopped
                         and now >= max(self.gates['claim'],self.short_at)):
@@ -707,6 +779,8 @@ class EffectsLoop:
                     if result: return result
                     continue
                 deadlines = [self._read_at(), self._signal_at(now, wall)]
+                if not renew:
+                    deadlines.append(self._machine_at())
                 if self.seats is not None and self.seats.deadline is not None:
                     deadlines.append(self.seats.deadline)
                 if self.seats is not None and self.seats.next_deadline() is not None:
@@ -804,7 +878,9 @@ def run_foreground(profile_path, runner_id, routes_path, *, resume_version=None,
         loop = EffectsLoop(profile,store,guard,watch,routes,
             selected_executable=executable,resume_version=resume_version,resume_reason=resume_reason,emit=emit,
             hosted=hosted,host_log=host_log,operator_routes=routes_path,seat_template=seat_template,
-            seat_directory=host_dir or str(profile.db_path.parent / 'hosted-runner'), owner_signal=signal)
+            seat_directory=host_dir or str(profile.db_path.parent / 'hosted-runner'), owner_signal=signal,
+            live_revision=_live_revision(selected_executable),
+            machine_sampler=lambda: machine_health.sample(profile.db_path.parent))
         result = loop.run()
     except (Exception,KeyboardInterrupt) as error:
         # Startup messages are fixed and contain no route/profile or exception

@@ -8,7 +8,9 @@ calls to add their arguments. Times are absolute local times.
 
 import json
 from pathlib import Path
+import subprocess
 import time
+from . import work_copies
 from .judgment import source_diff, source_test_bodies
 
 # What an excerpt or line of a held message shows in place of its words (docs/message-edit.md): its author has it open
@@ -52,6 +54,7 @@ def register(verb):
     edit.add_argument("--title")
     edit.add_argument("--size", choices=("small", "medium", "large", "none"))
     edit.add_argument("--group")
+    edit.add_argument("--needs", type=_numbers)
     edit.add_argument("--work-kind", choices=("code", "hands-on"))
     edit.add_argument("--words", dest="file")
     on = verb("pipeline-on")
@@ -71,6 +74,7 @@ def register(verb):
     add.add_argument("--section", default="candidates")
     add.add_argument("--work-kind", choices=("code", "hands-on"))
     add.add_argument("--group", default="")
+    add.add_argument("--needs", type=_numbers)
     add.add_argument("--from", dest="sources")
     add.add_argument("--note")
     add.add_argument("--raised-by")
@@ -102,11 +106,14 @@ def register(verb):
     piece.add_argument("--ask")
     piece.add_argument("--from-release", action="store_true")
     piece.add_argument("--clock", dest="clock_file")
+    piece.add_argument("--take-next", action="store_true")
     freeze = verb("freeze")
     freeze.add_argument("piece")
     freeze.add_argument("--repo", required=True)
     freeze.add_argument("--base", required=True)
     freeze.add_argument("--head", required=True)
+    freeze.add_argument("--work-copy", action="append", default=[])
+    freeze.add_argument("--keep-evidence", action="append", default=[])
     move_piece = verb("move-piece")
     move_piece.add_argument("piece")
     move_piece.add_argument("--topic", required=True)
@@ -129,6 +136,8 @@ def register(verb):
     combine.add_argument("--pieces", required=True)
     combine.add_argument("--topic", required=True)
     combine.add_argument("--commit")
+    combine.add_argument("--ordinary-merge")
+    combine.add_argument("--ordinary-group")
     combine.add_argument("--ask")
     verb("finish").add_argument("piece")
 
@@ -218,12 +227,14 @@ class PipelineVerbs:
             args["size"] = None if options.size == "none" else options.size
         if options.group is not None:
             args["candidate_group"] = options.group
+        if options.needs is not None:
+            args["needs"] = options.needs
         if options.file is not None:
             args["description"] = self.page_words()
         if options.work_kind is not None:
             args["hands_on"] = options.work_kind == "hands-on"
         if not args:
-            self.refuse("INVALID_ARGUMENT", "Give --title, --size, --group, --work-kind or --words to edit this item")
+            self.refuse("INVALID_ARGUMENT", "Give --title, --size, --group, --needs, --work-kind or --words to edit this item")
         target = {"workspace_id": options.outcome, "number": options.number}
         item = self.view("pipeline_item", target)["item"]
         self.command("pipeline.item_edit", target, args, {"item_revision": item["version"]})
@@ -254,6 +265,11 @@ class PipelineVerbs:
                     if payload.get("go_ahead") else "")
             self.out.plain("     event %d: %s by %s %s%s%s" % (event["seq"], what, event["by"], _at(event["ms"]), word,
                                                           ": " + aside["note"] if aside else ""))
+            advance = payload.get("lane_advance")
+            if advance:
+                for passed in advance["passed"]:
+                    self.out.plain("       Passed item %d while it waits for %s." %
+                                   (passed["number"], _and(passed["unfinished_needs"])))
 
     def do_pipeline_on(self):
         options = self.options
@@ -299,6 +315,8 @@ class PipelineVerbs:
         args = {"title": options.title, "description": self.text(), "section": options.section, "sources": self._sources()}
         if options.size:
             args["size"] = options.size
+        if options.needs is not None:
+            args["needs"] = options.needs
         if options.work_kind is not None:
             args["hands_on"] = options.work_kind == "hands-on"
         if options.section == "candidates":
@@ -354,6 +372,8 @@ class PipelineVerbs:
             args["ask_message_id"] = options.ask
         if options.from_release:
             args["from_release"] = True
+        if options.take_next:
+            args["take_next"] = True
         if options.clock_file:
             try:
                 args["clock"] = json.loads(self.read_file(options.clock_file, 65536))
@@ -370,9 +390,24 @@ class PipelineVerbs:
             test_sources = source_test_bodies(options.repo, options.head, files)
         except ValueError as error:
             self.refuse('INVALID_ARGUMENT', str(error))
+        prepared = None
+        try:
+            seat_dir = (self.profile.outbox_path.resolve().parent if options.broker else
+                        Path(options.profile).resolve().parent if options.profile else None)
+            prepared = work_copies.prepare_source(self.profile.db_path.parent, self.binding, observed["workspace_id"],
+                                                 options.piece, options.repo, options.head, options.work_copy,
+                                                 options.keep_evidence, seat_dir=seat_dir)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            if options.work_copy or options.keep_evidence:
+                self.refuse('INVALID_ARGUMENT', str(error))
+            self.out.plain(f'Could not record this hosted work copy: {error}')
         result = self.command('pipeline.freeze', {'piece_id': options.piece},
             {'base_commit': options.base, 'head_commit': options.head, 'files': files, 'test_sources': test_sources},
             {'piece_revision': observed['piece_revision']})
+        try:
+            work_copies.save_source(prepared, result['freeze']['piece_revision'])
+        except (OSError, ValueError, KeyError) as error:
+            self.out.plain(f'The source is frozen. Could not record its hosted work copies: {error}')
         self.out.plain('froze %s at %s · %s' % (options.piece, options.head,
             'judged' if result['freeze']['judged'] else 'ordinary'))
 
@@ -410,6 +445,10 @@ class PipelineVerbs:
             args["release_number"] = options.release
         if options.commit:
             args["commit_sha"] = options.commit
+        if options.ordinary_merge:
+            args["ordinary_merge"] = json.loads(Path(options.ordinary_merge).read_text(encoding="utf-8"))
+        if options.ordinary_group:
+            args["ordinary_group"] = json.loads(Path(options.ordinary_group).read_text(encoding="utf-8"))
         if options.ask:
             args["ask_message_id"] = options.ask
         result = self.command("pipeline.combine", {"workspace_id": options.outcome}, args)

@@ -39,7 +39,8 @@ class WaitSource770Case(CoverCase):
 
     def test_cli_records_the_supplied_reply_before_resolving_its_root(self):
         root, source, _ = self.dossier()
-        code, out, err = self.run_cli("cover", source, "--waits", "Choose a date", "--default", "Keep the current date")
+        code, out, err = self.run_cli("cover", source, "--nature", "Question",
+                                      "--waits", "Choose a date", "--default", "Keep the current date")
         self.assertEqual((code, err), (0, ""), out)
         self.assertEqual(self.shown(root)["waiting"], [self.wait(message_id=source)])
 
