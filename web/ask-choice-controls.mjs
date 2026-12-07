@@ -19,7 +19,8 @@ export const hasChoiceOptions = row => Boolean(row?.ask_id && Array.isArray(row.
   (row.can_close_stale || row.answer?.kind === 'stale' || row.options.length &&
     (typeof row.can_choose === 'boolean' || row.answer?.kind === 'choice')));
 
-const choiceSurface = group => group.closest('.dossier-cover, .cover-pills, .message-card, .sheet-dossier-ask, #reader');
+const choiceSurfaces = ['.dossier-cover', '.cover-pills', '.message-card', '.sheet-dossier-ask', '#reader'];
+const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 
 // One press and one saved operation belong to the Ask and addressed person,
 // whether they press in a cover or in the Reader.
@@ -151,17 +152,20 @@ export class AskChoices {
   restoreChoiceFocus(key, doc) {
     const hint = this.reopenFocus;
     if (!hint?.approved || hint.key !== key) return;
-    const old = hint.group.deref(), focus = doc.activeElement;
-    if (focus !== doc.body && !old?.contains(focus)) {
+    const old = hint.group.deref(), focus = doc.activeElement, oldSurface = hint.surface;
+    const card = oldSurface?.closest('.message-card');
+    const focusReturnedToCard = Boolean(card && focus?.matches('.message-card') && focus.dataset.id === card.dataset.id);
+    if (focus !== doc.body && focus !== oldSurface && !focusReturnedToCard && !old?.contains(focus)) {
       this.reopenFocus = null;
       return;
     }
-    const oldSurface = hint.surface, reader = oldSurface?.closest('#reader');
+    const reader = oldSurface?.closest('#reader') ?? null;
+    const surfaceKind = choiceSurfaces.find(selector => oldSurface?.matches(selector));
     const groups = [...doc.querySelectorAll(`[data-choice-key="${CSS.escape(key)}"]`)].filter(candidate =>
       candidate.dataset.waitingChoice === 'true' && candidate.getClientRects().length &&
       candidate.closest('#reader') === reader);
     const replacement = groups.find(candidate => choiceSurface(candidate) === oldSurface) ??
-      groups.find(candidate => choiceSurface(candidate)?.className === oldSurface?.className);
+      groups.find(candidate => surfaceKind && choiceSurface(candidate)?.matches(surfaceKind));
     if (!replacement) return;
     const first = replacement.querySelector('button.ask-choice-chip:not(:disabled)') ??
       choiceSurface(replacement)?.querySelector('button[data-react="yes"]:not(:disabled), button.cover-answer:not(:disabled)') ??
