@@ -1929,8 +1929,19 @@ export class StackFeed {
   wheeled(event) {
     wheelSwipe(this.list, event, target => {
       if (!target || target.closest?.('#reader') || scrollsSideways(target, this.list)) return null;
-      const act = (across, option) => { if (!this.gone) this.swipeAct(target, swipeFolds(across), option); };
+      const gesture = this.gestureTarget(target);
+      const aboveMore = gesture?.whole && positionOf(gesture.found.stack)?.below === false;
+      const archive = aboveMore ? this.preparePhoneArchive(gesture) : null;
+      if (aboveMore && !archive) return null;
+      const act = (across, option) => {
+        if (this.gone) return;
+        const folds = swipeFolds(across);
+        if (folds && archive) archive();
+        else this.swipeAct(target, folds, option);
+      };
       act.drag = this.starredDragAt(target);
+      if (!act.drag && archive && !this.doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches)
+        act.drag = archive.drag;
       return act;
     });
   }
