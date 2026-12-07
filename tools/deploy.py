@@ -941,7 +941,7 @@ def outcome_summary(config, sha, head, evidence, summary, view):
     directory.mkdir(exist_ok=True)
     place = Path(mkdtemp(prefix="run-", dir=directory))
     try:
-        speed = release_speed.confirm(config.live, head, sha, place, paired)
+        speed = release_speed.confirm(config.live, head, sha, place, paired, instance=config.instance)
         written = speed if written is None else release_speed.append(written, speed)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, release_check.Refused) as error:
         record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place), "refused": str(error)})
