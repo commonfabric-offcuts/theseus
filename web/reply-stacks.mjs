@@ -28,6 +28,7 @@ import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, rehe
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { placeInlineReplyMarker } from './message-format.mjs';
+import { waitingDots } from './outcome-conversation.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { paintTimeRange, shownTime, timeNode } from './times.mjs';
 import { coordinationStack } from './coordination-stacks.mjs';
@@ -897,7 +898,11 @@ function placeReplyMarker(entry) {
   }
 }
 
-function latestAnswerForReader(stack, cover, viewer) {
+function answerQuestionTime(answer, messages) {
+  return messages.get(answer?.reply_to)?.sent_ms ?? answer?.reply_to_sent_ms;
+}
+
+function latestAnswerForReader(stack, cover, viewer, messages) {
   const waits = [...(cover?.waiting ?? []), ...(cover?.answered_choices ?? [])];
   const coverMessages = new Set(waits.flatMap(wait => [wait.ask_id, wait.message_id]));
   return stack.replies.reduce((latest, item) => {
@@ -907,8 +912,51 @@ function latestAnswerForReader(stack, cover, viewer) {
         item.withheld || item.removal || item.withdrawal || item.reply_to_withheld ||
         item.reply_to_withdrawn || item.reply_to_removal || coverMessages.has(item.id) ||
         item.intent === 'ask' && !item.whisper && item.addressees?.includes(viewer)) return latest;
-    return latest && latest.seq >= item.seq ? latest : item;
+    if (!latest) return item;
+    const currentQuestionAt = answerQuestionTime(item, messages);
+    const latestQuestionAt = answerQuestionTime(latest, messages);
+    if (currentQuestionAt != null && latestQuestionAt != null && currentQuestionAt !== latestQuestionAt) {
+      return currentQuestionAt > latestQuestionAt ? item : latest;
+    }
+    return latest.seq >= item.seq ? latest : item;
   }, null);
+}
+
+function latestPendingQuestion(stack, viewer, answer, messages) {
+  const answeredQuestion = messages.get(answer?.reply_to);
+  const answeredQuestionAt = answerQuestionTime(answer, messages);
+  return [stack.head, ...stack.replies].reduce((latest, item) => {
+    if (item.author_id !== viewer || item.intent !== 'ask' || item.awaiting_ask_reply !== true ||
+        item.withheld || item.removal || item.withdrawal || !item.addressees?.length ||
+        item.seq <= (latest?.seq ?? 0)) return latest;
+    if (answeredQuestion ? item.seq <= answeredQuestion.seq
+      : answeredQuestionAt != null ? item.sent_ms < answeredQuestionAt
+      : answer && item.seq <= answer.seq) return latest;
+    return item;
+  }, null);
+}
+
+function answerQuestionRow(doc) {
+  const row = element(doc, 'div', 'stack-answer-question');
+  row.append(element(doc, 'strong', '', 'You asked:'), element(doc, 'span'));
+  return row;
+}
+
+function paintPendingQuestion(section, pending, { nameOf, doc }) {
+  if (!pending) return null;
+  const words = messagePreview(pending);
+  if (!words) return null;
+  const pair = line(section, `pending-question:${pending.id}`, () => {
+    const row = element(doc, 'div', 'stack-answer-pair stack-pending-question');
+    const waiting = element(doc, 'div', 'stack-answer-waiting');
+    waiting.append(element(doc, 'span', 'stack-pending-recipients'), waitingDots(doc, 'Waiting for a reply'));
+    row.append(answerQuestionRow(doc), waiting);
+    return row;
+  });
+  const [question, waiting] = pair.children;
+  detailText(question.children[1], words);
+  detailText(waiting.children[0], pending.addressees.map(nameOf).join(', '));
+  return pair;
 }
 
 function paintAnswerPair(section, answer, { state, messages, nameOf, doc }) {
@@ -920,13 +968,11 @@ function paintAnswerPair(section, answer, { state, messages, nameOf, doc }) {
   if (!questionWords || !answerWords) return null;
   const pair = line(section, `answer-pair:${answer.id}`, () => {
     const row = element(doc, 'div', 'stack-answer-pair');
-    const question = element(doc, 'div', 'stack-answer-question');
-    question.append(element(doc, 'strong', '', 'You asked:'), element(doc, 'span'));
     const reply = element(doc, 'button', 'stack-answer-reply');
     reply.type = 'button';
     reply.append(element(doc, 'strong', 'stack-answer-label'), element(doc, 'span', 'stack-answer-author'),
       element(doc, 'span', 'stack-answer-words'));
-    row.append(question, reply);
+    row.append(answerQuestionRow(doc), reply);
     return row;
   });
   const [question, reply] = pair.children;
@@ -1696,14 +1742,18 @@ function paintStack(section, stack, byId, context) {
   }
   const earlierReplies = state.on?.earlierReplies?.(stack.dossier);
   const discloseNew = level === 'folded' && !state.only && record === null;
-  const answer = record === false && state.headerUnread ? latestAnswerForReader(stack, cover, state.viewer) : null;
-  const answerPair = paintAnswerPair(section, answer, context);
+  const answer = record === false && state.headerUnread ? latestAnswerForReader(stack, cover, state.viewer, context.messages) : null;
+  const pending = record === false && state.headerUnread && !state.only
+    ? latestPendingQuestion(stack, state.viewer, answer, context.messages) : null;
+  const pendingPair = paintPendingQuestion(section, pending, context);
+  const answerPair = pendingPair ? null : paintAnswerPair(section, answer, context);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? byId.get(answer.id) : null;
   const openDecisions = new Set((cover?.waiting ?? [])
     .filter(wait => !wait.met && (wait.go_ahead || wait.options?.length)).map(wait => wait.ask_id));
   const newestRecord = record === false && !state.only
     ? [stack.head, ...stack.replies].reduce((latest, item) => {
-      if (openDecisions.has(item.id) || answerPair && (item.id === answer.id || item.id === answer.reply_to)) return latest;
+      if (openDecisions.has(item.id) || pendingPair && item.id === pending.id ||
+          answerPair && (item.id === answer.id || item.id === answer.reply_to)) return latest;
       return latest && latest.seq >= item.seq ? latest : item;
     }, null) : null;
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: open && !separate, state, unread, nameOf, doc, separate,
@@ -1906,6 +1956,7 @@ function paintStack(section, stack, byId, context) {
   let previous = headVisible ? head : null;
   const withEchoes = [];
   for (const entry of desired) {
+    if (pendingPair && entry.dataset.id === pending.id) entry.hidden = true;
     if (entry.dataset.id) {
       const echo = paintReplyEcho(section, entry, previous, context, !entry.hidden && !state.recordRows.has(entry.dataset.id), echoParents);
       if (echo) withEchoes.push(echo);
@@ -1915,7 +1966,7 @@ function paintStack(section, stack, byId, context) {
   }
   const editEchoes = level === 'open' && !state.only ? paintEditEchoes(section, stack, context) : [];
   withEchoes.push(...editEchoes);
-  const used = new Set([...withEchoes, ...coverRows, headEcho, recordToggle, coverDisclosure, answerPair]);
+  const used = new Set([...withEchoes, ...coverRows, headEcho, recordToggle, coverDisclosure, answerPair, pendingPair]);
   for (const [key, node] of p.lines) if (!used.has(node)) { node.remove(); p.lines.delete(key); }
   if (p.coverChanges) reconcile(p.coverChanges, coverRows, moved);
   reconcile(p.replies, withEchoes, moved);
@@ -1974,7 +2025,8 @@ function paintStack(section, stack, byId, context) {
     ...(coverDisclosure ? [coverDisclosure] : []), ...(coverRows.length ? [p.coverChanges] : []),
     ...(p.requestLine ? [p.requestLine] : []), ...(headEcho ? [headEcho] : []), head,
     ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []),
-    ...(rename ? [rename] : [...(separate ? [] : [p.toggle]), p.tools]), p.replies, ...(stack.placed !== null ? [p.placed] : [])], moved);
+    ...(rename ? [rename] : [...(separate ? [] : [p.toggle]), p.tools]), p.replies,
+    ...(pendingPair ? [pendingPair] : []), ...(stack.placed !== null ? [p.placed] : [])], moved);
   if (!separate) p.header.remove();
   if (separate || rename) p.toggle.remove();
   if (rename) p.tools.remove();

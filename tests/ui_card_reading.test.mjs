@@ -173,6 +173,18 @@ test('a reply to the waiting message from another dossier ends its wait, and no 
   assert.deepEqual(ended(messages), ['r'], 'a reply to it, joined to another dossier, ends it');
 });
 
+test('the folded Ask waits for its own answer after an older reply clears the card wait', () => {
+  const { messages, at } = outside();
+  const ask = messages.get('r');
+  ask.awaiting_ask_reply = true;
+  messages.set(...at('older-answer', 8, 'aim-core', 'r', { reply_to: 'older', addressees: ['tony'], intent: 'tell' }));
+  assert.deepEqual(ended(messages), ['r', 'h', 't']);
+  assert.equal(ask.awaiting_ask_reply, true);
+  messages.set(...at('direct-answer', 9, 'aim-core', 'r', { reply_to: ask.id }));
+  assert.deepEqual(ended(messages), []);
+  assert.equal(ask.awaiting_ask_reply, false);
+});
+
 test('an agent\'s thumbs-up on the waiting message ends its wait, and a person\'s does not', () => {
   const { messages } = outside();
   messages.get('h').reactions = thumbs('dan', 'aim-core');

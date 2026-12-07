@@ -42,6 +42,17 @@ class ConversationReplyWait1043Case(unittest.TestCase):
         self.assertFalse(self.read(asked)['awaiting_reply'])
         self.assertFalse(self.read(again)['awaiting_reply'])
 
+    def test_new_ask_still_waits_after_reply_to_an_older_question(self):
+        older = self.ask()
+        newer = self.ask(reply_to=older)
+        self.case.posted('The earlier answer.', actor='agent-a', reply_to=older, intent='tell', addressees=['owner'])
+        page = self.case.page()
+        self.assertFalse(page[older]['awaiting_ask_reply'])
+        self.assertFalse(page[newer]['awaiting_reply'])
+        self.assertTrue(page[newer]['awaiting_ask_reply'])
+        self.case.posted('The answer to the new question.', actor='agent-a', reply_to=newer)
+        self.assertFalse(self.read(newer)['awaiting_ask_reply'])
+
     def test_a_visible_human_reply_also_ends_the_wait(self):
         c = self.case
         c.committed(c.command('workspace.member_set', {'actor_id': 'other-reader', 'present': True},
