@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import io
+import json
+from unittest.mock import patch
+
+from aim_next import cli
+from test_agent_cli import AgentCLIBase
+from test_stacks import StackCase
+
+
+class RequestedArchive(StackCase):
+    def archive(self, root, request, *, reader="owner", agent="agent-a", revision=1, op=None):
+        return self.command(
+            "stack.archive_for", {"request_id": request},
+            target={"message_id": root, "reader_id": reader},
+            expected={"request_revision": revision}, actor=agent, op=op,
+        )
+
+    def request(self, body, *, reader="owner", agent="agent-a"):
+        return self.post(body, actor=reader, addressees=[agent], intent="tell")
+
+    def shelf(self, reader):
+        answer = self.store.view(reader, "dossier_archive", {"topic_id": "t1"})
+        self.assertNotIn("error", answer, answer)
+        return {row["message_id"]: row for row in answer["items"]}
+
+    def open_ids(self, reader):
+        answer = self.store.view(reader, "topic_open_dossiers", {"topic_id": "t1"})
+        self.assertNotIn("error", answer, answer)
+        return {row["root_id"] for row in answer["items"]}
+
+    def test_one_request_archives_three_dossiers_in_only_its_readers_feed(self):
+        self.participation("other-reader", True)
+        roots = [self.post("A settled dossier %s" % number) for number in range(3)]
+        settled = self.post("Settled", reply_to=roots[0])
+        body = "Please archive dossiers `%s`, %s and [third and last](?topic=t1&message=%s&land=dossier)." % tuple(roots)
+        request = self.request(body)
+        before = self.sql("SELECT max(seq) FROM changes")[0][0]
+        for root in roots:
+            receipt = self.committed(self.archive(root, request))
+            self.assertEqual(receipt["archived_by"], "agent-a")
+        saved = self.shelf("owner")
+        self.assertEqual(set(saved), set(roots))
+        self.assertEqual(saved[roots[0]]["through"], self.source({"kind": "message", "id": settled})["seq"])
+        self.assertEqual(saved[roots[0]]["archived_by"], "agent-a")
+        self.assertTrue(set(roots).isdisjoint(self.open_ids("owner")))
+        self.assertTrue(set(roots) <= self.open_ids("other-reader"))
+        self.assertEqual(self.shelf("other-reader"), {})
+        self.assertEqual(self.shelf("agent-a"), {})
+        self.assertEqual(self.told(after=before), [("actor", "owner")])
+        raw = self.sql("SELECT owner,actor_id,value FROM message_acts WHERE kind='aside' ORDER BY id")
+        self.assertEqual([(owner, agent) for owner, agent, _ in raw], [("owner", "agent-a")] * 3)
+        self.assertEqual(json.loads(raw[0][2])["request"], {"id": request, "revision": 1, "quote": body, "agent_id": "agent-a"})
+
+        self.post("New answer for the reader", reply_to=settled, addressees=["owner"], intent="tell")
+        self.assertNotIn(roots[0], self.shelf("owner"))
+        self.committed(self.command("stack.aside", {"through": None}, target={"message_id": roots[1]},
+                                    expected={"aside_revision": 1}))
+        self.assertNotIn(roots[1], self.shelf("owner"))
+        self.assertIn(roots[1], self.open_ids("owner"))
+        self.rejected(self.archive(roots[1], request), "ARCHIVE_REQUEST_USED")
+
+    def test_refuses_other_readers_agents_unlisted_roots_and_quoted_examples(self):
+        self.participation("other-reader", True)
+        root = self.post("A dossier")
+        other = self.post("Another dossier")
+        request = self.request("Please archive %s" % root)
+        quote = self.request("> Please archive %s" % root)
+        negation = self.request("Do not use this example.\n\nArchive %s" % root)
+        wrong_author = self.request("Archive %s" % root, reader="other-reader")
+        wrong_agent = self.request("Archive %s" % root, agent="agent-b")
+        wrong_link = self.request("Archive [A dossier](/?topic=elsewhere&message=%s)" % root)
+        for target, message, reader in ((other, request, "owner"), (root, quote, "owner"),
+                                         (root, negation, "owner"), (root, wrong_author, "owner"),
+                                         (root, wrong_agent, "owner"), (root, wrong_link, "owner"),
+                                         (root, request, "other-reader")):
+            with self.subTest(message=message, reader=reader, root=target):
+                self.rejected(self.archive(target, message, reader=reader), "ARCHIVE_REQUEST_REQUIRED")
+        missing = self.command("stack.archive_for", {}, target={"message_id": root, "reader_id": "owner"},
+                               expected={"request_revision": 1}, actor="agent-a")
+        self.rejected(missing, "INVALID_ARGUMENT")
+        self.assertEqual(self.shelf("owner"), {})
+        self.assertEqual(self.shelf("other-reader"), {})
+
+    def test_later_arrival_stays_visible_and_stale_requests_are_refused(self):
+        root = self.post("First dossier")
+        before = self.post("Before the request", reply_to=root)
+        request = self.request("Archive %s" % root)
+        self.post("After the request", reply_to=before)
+        self.rejected(self.archive(root, request, revision=2), "REVISION_CONFLICT")
+        result = self.committed(self.archive(root, request))
+        self.assertEqual(result["through"], self.source({"kind": "message", "id": before})["seq"])
+        self.assertIn(root, self.open_ids("owner"))
+
+    def test_personal_placement_at_request_time_takes_precedence(self):
+        root = self.post("First dossier")
+        request = self.request("Archive %s" % root)
+        request_time = self.sql("SELECT sent_ms FROM messages WHERE id=?", (request,))[0][0]
+        through = self.source({"kind": "message", "id": root})["seq"]
+        with patch("aim_next.stacks._now_ms", return_value=request_time):
+            self.committed(self.command("stack.aside", {"through": through}, target={"message_id": root},
+                                        expected={"aside_revision": 0}))
+            self.committed(self.command("stack.aside", {"through": None}, target={"message_id": root},
+                                        expected={"aside_revision": 1}))
+        self.rejected(self.archive(root, request), "ARCHIVE_REQUEST_STALE")
+        self.assertIn(root, self.open_ids("owner"))
+
+    def test_batch_undo_preserves_original_agent_in_both_read_paths(self):
+        root = self.post("First dossier")
+        request = self.request("Archive %s" % root)
+        committed = self.committed(self.archive(root, request))
+        side_note = self.post("For the other agent", reply_to=root, addressees=["agent-b"], intent="tell")
+        through = self.source({"kind": "message", "id": side_note})["seq"]
+        self.committed(self.command(
+            "stack.batch", {"act": "stack.aside", "targets": [
+                {"message_id": root, "revision": committed["aside_revision"], "through": through}]},
+            target={"topic_id": "t1"}, op="requested-archive-batch",
+        ))
+        self.assertNotIn("archived_by", self.shelf("owner")[root])
+        self.committed(self.command("stack.batch_undo", {}, target={
+            "topic_id": "t1", "operation_id": "requested-archive-batch",
+        }))
+        self.assertEqual(self.shelf("owner")[root]["archived_by"], "agent-a")
+        position = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+        self.assertEqual(position["items"][0]["stack_position"]["archived_by"], "agent-a")
+
+    def test_dossier_must_be_the_same_root_for_the_agent_and_reader(self):
+        root = self.post("First dossier")
+        joined = self.post("Other dossier")
+        obsolete = self.request("Archive %s" % joined)
+        self.committed(self.join(joined, root))
+        self.rejected(self.archive(joined, obsolete), "STACK_CHANGED")
+        self.assertEqual(self.shelf("owner"), {})
+
+
+class RequestedArchiveCLI(AgentCLIBase):
+    post = StackCase.post
+
+    def call_archive(self, root, *flags):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        code = cli.main(["--profile", str(self.profiles["agent-a"]), "archive-dossier", root,
+                         "--for", "owner", *flags], stdout=stdout, stderr=stderr)
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_cli_reads_current_request_and_retries_saved_commit(self):
+        root = self.post("A dossier")
+        request = self.post("Archive %s" % root, actor="owner", addressees=["agent-a"], intent="tell")
+        self.assertNotEqual(self.call_archive(root)[0], 0)
+        argv = ("--request", request, "--operation", "archive-566")
+        code, output, error = self.call_archive(root, *argv)
+        self.assertEqual(code, 0, error)
+        self.assertIn("for owner by agent-a", output)
+        code, _, error = self.call_archive(root, *argv)
+        self.assertEqual(code, 0, error)
+        self.assertEqual(len(self.sql("SELECT id FROM message_acts WHERE kind='aside'")), 1)

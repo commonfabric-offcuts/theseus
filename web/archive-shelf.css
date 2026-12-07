@@ -31,6 +31,9 @@
 .shelf-line:nth-child(1){width:55%;background:color-mix(in srgb,var(--ink) 60%,transparent)}
 .shelf-line:nth-child(2){width:92%}
 .shelf-line:nth-child(3){width:70%}
+.shelf-label{min-width:0;max-width:100%}
+.shelf-attribution{display:block;margin-top:.18rem;color:var(--muted);font-size:.66rem;line-height:1.2;text-align:center;overflow-wrap:anywhere}
+.shelf-attribution[hidden]{display:none}
 .shelf-title{display:-webkit-box;white-space:normal;max-width:100%;margin-top:.38rem;overflow:hidden;font-size:.7rem;line-height:1.2;text-align:center;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .shelf-dossier[data-archive-starred=true] .shelf-title::before{content:"★︎ " / "";color:var(--stack-star)}
 .shelf-ghost{box-shadow:0 12px 32px rgb(0 0 0 / .4)}
@@ -61,7 +64,11 @@ body[data-archive-shelf=on] .stack-controls:not(:has(>:not(.stack-more,[hidden])
 .archive-shelf[data-view=list] .shelf-sheet:nth-child(3){left:.14rem;right:.14rem;top:.16rem;bottom:.12rem;padding:0;border-radius:.1rem;box-shadow:none}
 .archive-shelf[data-view=list] .shelf-dossier[data-folder=false] .shelf-sheet{left:0;right:0;top:0;bottom:0}
 .archive-shelf[data-view=list] .shelf-line{display:none}
-.archive-shelf[data-view=list] .shelf-title{display:block;flex:1;min-width:0;margin:0;font-size:.77rem;line-height:1.5rem;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-line-clamp:unset}
+.archive-shelf[data-view=list] .shelf-label{flex:1}
+.archive-shelf[data-view=list] .shelf-title{display:block;min-width:0;margin:0;font-size:.77rem;line-height:1.5rem;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-line-clamp:unset}
+.archive-shelf[data-view=list] .shelf-attribution{text-align:left;margin-top:0}
+:root .archive-shelf[data-view=list] .shelf-dossier[data-delegated-archive=true]{height:auto;min-height:2.75rem;padding-block:.25rem}
+.archive-shelf[data-view=list] .shelf-dossier[data-delegated-archive=true] .shelf-title{line-height:1.1rem}
 .archive-shelf[data-view=list] .shelf-size{display:block;flex:none;color:var(--muted);font-size:.66rem;font-variant-numeric:tabular-nums}
 /* On a coarse pointer the switch and the list's rows are finger-sized (1055, as look-touch.css does for the look switches). */
 @media (pointer:coarse){

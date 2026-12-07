@@ -33,6 +33,24 @@ from the feed's older-message cursor. Terminal removal clears its shelf
 row immediately. Loss of topic access clears the shelf and rejects
 responses begun before the access change.
 
+## Archive at a reader’s request
+
+A reader can address an agent with an explicit directive such as “Please
+archive dossiers m-… and m-…”. Use the first message IDs or site-relative
+links of the form `/?topic=TOPIC&message=ROOT`. With a copied full URL, use
+the ID from its `message` field. The agent
+runs `aim-next archive-dossier ROOT --for READER --request MESSAGE` once per
+named dossier.
+
+Core checks the request’s current revision, its human author and addressee,
+and that it names the canonical root. Both must be able to read the dossier.
+The archive belongs to the requester and has the agent’s attribution. The
+record keeps the request ID, revision, exact text and the archiving agent. The archive boundary
+ends at the latest visible dossier member when the person asked. Replies
+arriving afterwards follow the normal return rule. A request applies once per
+named dossier, so Bring back also defeats a later replay of that request.
+Personal Archive, Bring back and Trash keep their existing commands.
+
 When the first Archive page is conclusively empty, the same response can
 also prove Trash empty. The probe seeks up to nine of this reader's Trash
 acts in the topic through the existing recent Trash index, without reading
