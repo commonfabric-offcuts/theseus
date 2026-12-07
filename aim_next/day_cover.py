@@ -189,7 +189,7 @@ class DayCover:
             return [_item(unstarted["number"], unstarted["title"]) + " · Waiting to start"], next_step
         return [], next_step
 
-    def _write_day_cover(self, db, message, status, steps=None, *, chart=None, chart_actor=None, warning=None):
+    def _write_day_cover(self, db, message, status, steps=None, *, workspace_id, chart=None, chart_actor=None, warning=None):
         root = message["id"]
         before = stored_value(self._act_value(db, root, "cover", ""))
         value = dict(before)
@@ -219,6 +219,8 @@ class DayCover:
             if sum(map(len, sections.values())) > STANDS_CHARS:
                 raise Refusal("DAY_COVER_BLOCKED", "The forecast does not fit in the day cover sections")
             value["sections"] = sections
+        from .audit_handoff import day_cover_line
+        value["stands"] = day_cover_line(db, workspace_id, root, value["stands"], STANDS_CHARS)
         if len(value["stands"] or "") > STANDS_CHARS:
             raise Refusal("DAY_COVER_BLOCKED", "The release status does not fit on the day cover")
         if not has_cover_words(before) and not before.get("birth", {}).get("nature"):
@@ -342,10 +344,22 @@ class DayCover:
             if error is not None:
                 raise Refusal("DAY_COVER_BLOCKED", error)
             chart = stands, asks
-        self._write_day_cover(db, message, status, steps,
+        self._write_day_cover(db, message, status, steps, workspace_id=workspace["id"],
                               chart=chart, chart_actor=selection["registered_by"])
         _save(db, workspace["id"], dict(selection, last_refresh=release["number"]))
         return {"status": "refreshed"}, []
+
+    def _refresh_audit_waits(self, db, workspace):
+        selection = _selection(db, workspace["id"])
+        if not selection.get("message_id"):
+            return
+        message = self._bound_day_cover(db, workspace, selection)
+        if message is not None:
+            try:
+                self._write_day_cover(db, message, None, workspace_id=workspace["id"])
+            except Refusal:
+                # The pending handoff is still retained for the next cover refresh.
+                pass
 
     def _tick_day_cover(self, db, now, refused=0):
         row = db.execute("SELECT workspace_id FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
@@ -394,7 +408,7 @@ class DayCover:
                 _save(db, workspace_id, selection)
             return
         try:
-            self._write_day_cover(db, message, status, warning=warning)
+            self._write_day_cover(db, message, status, workspace_id=workspace_id, warning=warning)
         except Refusal:
             # A blocked cover backs off on the same cadence without holding the runner's lease.
             if gap is not None and status is not None:

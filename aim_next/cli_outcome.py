@@ -67,6 +67,10 @@ def register(verb):
     stages = verb("stages")
     stages.add_argument("outcome")
     stages.add_argument("--set", dest="stages_file")
+    audit_window = verb("audit-window")
+    audit_window.add_argument("outcome")
+    audit_window.add_argument("state", nargs="?", choices=("open", "closed"))
+    audit_window.add_argument("--expected", type=int)
     add = verb("add")
     add.add_argument("outcome")
     add.add_argument("--title", required=True)
@@ -300,6 +304,18 @@ class PipelineVerbs:
                 "`stages %s` lists them" % options.outcome)
         for position, stage in enumerate((answer.get("pipeline") or {}).get("stages", []), 1):
             self.out.plain("%d %s (%s, %s): %s" % (position, stage["name"], stage["stage_id"], stage["rounds"], stage["done_when"]))
+
+    def do_audit_window(self):
+        options = self.options
+        target = {"workspace_id": options.outcome}
+        current = self.view("pipeline_audit_window", target)
+        if options.state is not None:
+            expected = current["revision"] if options.expected is None else options.expected
+            current = self.command("pipeline.audit_window_set", target, {"open": options.state == "open"},
+                                   {"audit_window_revision": expected})
+        state = "open" if current["open"] else "closed"
+        qualifier = ", inferred" if current["inferred"] else ""
+        self.out.plain(f"Judged window {state} (revision {current['revision']}{qualifier})")
 
     def _sources(self):
         options = self.options
