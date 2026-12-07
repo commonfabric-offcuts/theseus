@@ -216,6 +216,31 @@ class DayCoverCase(PipelineCase):
         self.tick(42)
         self.assertEqual(self.cover()["cover"]["stands"], "Release status: Release 1 is Live.\nA note to keep.")
 
+    def test_first_forecast_keeps_an_existing_health_warning_clearable(self):
+        self.committed(self.bind(self.root))
+        self.add("Queued work")
+        note = "Next: Call the reviewer after lunch."
+        self.write_cover(nature="Tracking", stands=note + "\n\nKeep the day's notes.")
+        low = dict(disk_free_bytes=49_400_000_000, disk_floor_bytes=50_000_000_000,
+                   disk_deferred=False, power_source="ac", battery_percent=60, charging=True,
+                   disk_cleanup_topic="t-" + "a" * 32)
+        self.tick(1, machine=low)
+        self.assertEqual(self.cover()["cover"]["stands"].count("Health warning:"), 1)
+        self.deploy(1, minutes=2)
+        recorder = self.recorder("owner", release_chart_cover=self.root)
+        self.assertTrue(recorder.refresh_chart(release=True))
+        self.tick(3, machine=low)
+        stands = self.cover()["cover"]["stands"]
+        warning = "Health warning: The Mac has 49.4 GB free"
+        self.assertEqual(stands.count(warning), 1)
+        self.assertEqual(stands.count(note), 1)
+        self.assertLess(stands.index("Release status:"), stands.index(warning))
+        self.assertLess(stands.index(warning), stands.index(note))
+        self.tick(4, machine=dict(low, disk_free_bytes=51_000_000_000))
+        stands = self.cover()["cover"]["stands"]
+        self.assertNotIn("Health warning:", stands)
+        self.assertEqual(stands.count(note), 1)
+
     def test_day_cover_expires_deferred_disk_reads_while_power_stays_fresh(self):
         self.committed(self.bind(self.root))
         self.deploy(1)

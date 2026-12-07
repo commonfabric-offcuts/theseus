@@ -9,14 +9,13 @@ from .contract import Refusal, _json
 from .cover_echo import has_cover_steps, write_cover_steps
 from .cover_values import STANDS_CHARS, has_cover_words, stored_value
 from .health import HEALTH_ACTOR, MINUTE_MS, RELEASE_GAP_MS
-from .release_chart import RELEASE_STATUS, WAIT_WORDS, _schema_step, snapshot, update_stands
+from .release_chart import HEALTH_WARNING, RELEASE_STATUS, WAIT_WORDS, _schema_step, snapshot, update_stands
 from .releases import COMMIT, DEPLOYMENT_ORDER
 from .stacks import StackRoots
 
 
 GAP_INTERVAL_MS = 20 * MINUTE_MS
 EDIT_GRACE_MS = 15 * MINUTE_MS
-HEALTH_WARNING = "Health warning: "
 
 
 def _key(workspace_id):

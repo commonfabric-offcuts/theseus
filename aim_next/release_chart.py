@@ -35,6 +35,7 @@ SCHEMA_VERSION = re.compile(r'[0-9]+')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 LANGUAGE = 'theseus-chart'
 RELEASE_STATUS = 'Release status: '
+HEALTH_WARNING = 'Health warning: '
 PASSAGES = '\nRelease passages\n'
 PROJECTED_PASSAGES = '\nProjected passages\n'
 DAY_FORECAST_PASSAGES = '\nDay forecast passages\n'
@@ -841,9 +842,14 @@ def _day_stands(before, day, zone, *, keep_note=False):
     if before.startswith('Next: '):
         first, newline, rest = before.partition('\n')
         if keep_note and first != line:
-            status, separator, following = rest.lstrip('\n').partition('\n')
-            if status.startswith(RELEASE_STATUS):
-                return line + '\n' + status + '\n\n' + first + separator + following
+            managed = []
+            for prefix in (RELEASE_STATUS, HEALTH_WARNING):
+                current, separator, following = rest.lstrip('\n').partition('\n')
+                if current.startswith(prefix):
+                    managed.append(current)
+                    newline, rest = separator, following
+            if managed:
+                return '\n'.join((line, *managed)) + '\n\n' + first + newline + rest
             return line + '\n\n' + before
         return line + newline + rest
     return line + '\n\n' + before
