@@ -289,10 +289,18 @@ function version(label, writing, detail = '') {
   if (detail) section.append(node('p', detail, 'muted'));
   section.append(node('pre', writing ?? 'No saved version here')); return section;
 }
-function savedWritingVersion(candidate, destination) {
-  return version(candidate.availability === 'open-in-another-tab' ? 'Open in another tab' : 'Writing kept on this device',
-    candidate.snapshot?.draft.body ?? 'Close the other tab, then Retry to review its writing.',
-    candidate.snapshot ? `Writer ${candidate.writerId} · ${destination}` : 'Ownership is still held by another document.');
+function savedWritingVersion(candidate, { destination = '', recovered = false } = {}) {
+  const open = candidate.availability === 'open-in-another-tab';
+  const place = open ? 'Kept in another tab' : candidate.availability === 'available' ? 'From a closed tab' : 'Kept on this device';
+  const writing = candidate.snapshot?.draft?.body ?? (open ? 'Close the other tab, then Retry to review its writing.' : 'Saved writing is unavailable.');
+  const section = version(recovered ? 'Earlier version · already recovered' : place, writing,
+    recovered ? place : candidate.snapshot ? destination : '');
+  const saved = candidate.saved_ms;
+  if (Number.isSafeInteger(saved) && Number.isFinite(new Date(saved).getTime())) {
+    const caption = recovered ? section.querySelector('p') : section.firstElementChild;
+    caption.append(' · ', timeNode(saved, document));
+  }
+  return section;
 }
 
 async function showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, copies, canRecover, recover }) {
@@ -310,7 +318,7 @@ async function showCoverAskRecovery({ opener, field, current: coverCurrent, curr
       if (!current()) return;
       previous?.remove();
       for (const candidate of page.items) {
-        const section = savedWritingVersion(candidate, 'Ask from the cover');
+        const section = savedWritingVersion(candidate, { destination: 'Ask from the cover' });
         if (candidate.availability === 'available') {
           const adopt = button('Recover this version', async () => {
             if (!current() || !canRecover()) return;
@@ -405,7 +413,7 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
   const action = run => () => { if (current() && writing.isCurrent(presentation, editor)) return run(); };
   const make = (label, run) => button(label, action(run));
   const localVersion = editor.localVersion, recovery = structuredClone(editor.authorityRecovery);
-  const destination = editor.context.kind === 'note' ? 'Private note · only you' : `Reply to ${editor.context.topicId}`;
+  const destination = editor.context.kind === 'note' ? 'Private note · only you' : 'Reply draft';
   // Each opening reads the current remote before choosing the first difference.
   // A failed read leaves it unknown, never displays a stale cached comparison.
   const conflict = editor.conflict;
@@ -474,7 +482,7 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
     if (!current()) return;
     more?.remove();
     for (const candidate of page.items) {
-      const section = savedWritingVersion(candidate, destination);
+      const section = savedWritingVersion(candidate, { destination });
       if (candidate.snapshot && (candidate.snapshot.format === 1 || readableUploads(candidate.snapshot))) {
         if (candidate.snapshot.format === 2) section.append(node('p', 'This version includes saved image selections. Recover it to check or remove them before sending.', 'muted'));
         const adopt = make('Recover this version', async () => {
@@ -542,7 +550,7 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
     const append = async cursor => {
       const page = await storage.history(editor.key, { limit: 10, cursor });
       if (!current()) return;
-      for (const row of page.items) list.append(version('Earlier version · already recovered', row.snapshot.draft.body, `Writer ${row.writerId}`));
+      for (const row of page.items) list.append(savedWritingVersion(row, { recovered: true }));
       if (page.nextCursor) list.append(make('More history', () => append(page.nextCursor)));
     };
     history.disabled = true; await append(null);
