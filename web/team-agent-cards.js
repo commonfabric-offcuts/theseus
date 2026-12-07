@@ -1,0 +1,410 @@
+import { ROLE_LABELS, roleChips } from './role-chips.mjs';
+import { timeNode } from './times.mjs';
+import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { paintWork } from './topic-state.mjs';
+
+const MINUTE = 60_000;
+const MAX_BATCH = 8;
+const seatStates = {
+  pending: 'Setting up seat', preparing: 'Setting up seat', refused: 'Setup needs attention',
+  ending: 'Ending seat', ended: 'Seat ended',
+};
+const holdWords = { deliveries: 'message', asks: 'ask', pieces: 'Build item', teams: 'outcome' };
+const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+
+function element(doc, tag, className, words = '') {
+  const node = doc.createElement(tag);
+  node.className = className;
+  if (words) node.textContent = words;
+  return node;
+}
+
+export function cardActivity(row) {
+  const wrote = row.last_recorded_act?.recorded_ms;
+  if (row.kind === 'person' || row.kind === 'mac') return { label: 'Last wrote', since: wrote };
+  if (Object.hasOwn(seatStates, row.seat_state)) return { label: seatStates[row.seat_state] };
+  if (row.now?.state === 'working') return { label: 'Busy', since: row.now.since_ms, busy: true };
+  if (row.now?.state === 'idle') return { label: 'Idle', since: row.now.since_ms };
+  return { label: 'Last wrote', since: wrote };
+}
+
+export function cardDuration(from, now) {
+  const minutes = Math.max(0, Math.floor((now - from) / MINUTE));
+  if (minutes >= 1440) {
+    const days = Math.floor(minutes / 1440);
+    return days === 1 ? '1 day' : `${days} days`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (!hours) return `${rest} min`;
+  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+
+function initials(name) {
+  const words = name.trim().split(/\s+/u);
+  return words.slice(0, 2).map(word => Array.from(word)[0]).join('').toLocaleUpperCase();
+}
+
+function topicLink(doc, { topic_id, title }, className, at = null) {
+  const link = element(doc, 'a', className, title);
+  link.href = routeHref(topicTarget(topic_id, null, at));
+  link.title = title;
+  return link;
+}
+
+function topicRow(doc, item, viewer) {
+  const row = element(doc, 'li', 'agent-card-topic');
+  const link = topicLink(doc, item, 'agent-card-topic-link', 'latest');
+  const words = element(doc, 'span', 'agent-card-topic-title', item.title);
+  words.title = item.title;
+  link.replaceChildren(words);
+  paintWork(link, item, viewer);
+  const { post } = item;
+  const preview = element(doc, 'span', 'agent-card-topic-preview');
+  if (post && !post.withheld) {
+    if (post.opening) preview.append(element(doc, 'span', 'agent-card-opening', post.opening));
+    if (Number.isFinite(post.sent_ms)) preview.append(timeNode(post.sent_ms, doc));
+  }
+  link.append(preview);
+  row.append(link);
+  return row;
+}
+
+function makeSetup(page, row, doc) {
+  const panel = element(doc, 'section', 'agent-card-setup');
+  const roles = element(doc, 'div', 'team-roles');
+  if (row.actor_id === page.answer.coordinator_id) roles.append(element(doc, 'span', 'team-role coordinator', 'Coordinator'));
+  if (row.roles?.length) roles.append(roleChips(doc, row.roles));
+  if (roles.childElementCount) panel.append(roles);
+  if (row.prompt?.state === 'saved') {
+    const when = Number.isFinite(row.prompt.recorded_ms) ? ` · ${date.format(row.prompt.recorded_ms)}` : '';
+    panel.append(element(doc, 'p', 'agent-card-prompt', `Prompt v${row.prompt.version}${when}`));
+  } else if (row.prompt?.state === 'missing') {
+    panel.append(element(doc, 'p', 'agent-card-prompt', 'No prompt yet'));
+  }
+  if (row.kind !== 'person') {
+    const status = seatStates[row.seat_state] ?? (row.kind === 'hosted' ? 'Hosted seat' : "On Tony's Mac");
+    panel.append(element(doc, 'p', 'agent-card-seat', status));
+  }
+  if (page.canEdit(row)) {
+    const edit = page.button(row, 'prompt', 'Edit role and prompt…', () => page.openEditor(row, 'prompt'));
+    panel.append(edit);
+  }
+  if (row.can_retire && page.management) {
+    const retire = page.button(row, 'retire', 'Retire…', () =>
+      void page.management.openRetire(row, page.buttons.get(row.actor_id)?.get('retire') ?? page.back));
+    panel.append(retire);
+  }
+  return panel;
+}
+
+function cardSignature(row, page) {
+  const { holds, ...member } = row;
+  const counts = Object.values(holds ?? {}).map(entry => [entry.count, entry.opening]);
+  return JSON.stringify([member, counts, page.answer.owner_id, page.answer.coordinator_id]);
+}
+
+export class TeamCardViews {
+  constructor({ host, workspace, reader, read }) {
+    this.host = host;
+    this.workspace = workspace;
+    this.reader = reader;
+    this.read = read;
+    this.doc = host.ownerDocument;
+    this.win = this.doc.defaultView;
+    this.nodes = new Map();
+    this.mounts = new Map();
+    this.observed = new Set();
+    this.visible = new Set();
+    this.cache = new Map();
+    this.topicCounts = new Map();
+    this.openSetups = new Set();
+    this.observer = new this.win.IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const actor = entry.target.dataset.teamActor;
+        if (this.nodes.get(actor)?.card !== entry.target) continue;
+        if (entry.isIntersecting) this.visible.add(actor);
+        else this.visible.delete(actor);
+      }
+      this.schedule();
+    });
+    this.tick = this.win.setInterval(() => this.refresh(), MINUTE);
+    this.visibility = () => this.refresh();
+    this.doc.addEventListener('visibilitychange', this.visibility);
+    this.style = element(this.doc, 'link', '');
+    this.style.rel = 'stylesheet';
+    this.style.href = new URL('./team-agent-cards.css', import.meta.url).href;
+    this.doc.head.append(this.style);
+  }
+
+  render(page, row) {
+    const signature = cardSignature(row, page);
+    const mounted = this.mounts.get(row.actor_id);
+    if (mounted?.signature === signature) {
+      page.buttons.set(row.actor_id, mounted.buttons);
+      return mounted.card;
+    }
+    const buttons = new Map();
+    page.buttons.set(row.actor_id, buttons);
+    const { doc } = this;
+    const name = row.name || row.actor_id;
+    const card = element(doc, 'article', 'team-card team-agent-card');
+    this.mounts.set(row.actor_id, { card, buttons, signature });
+    card.dataset.teamActor = row.actor_id;
+    const activity = cardActivity(row);
+    if (activity.busy) card.dataset.busy = '';
+    const header = element(doc, 'header', 'agent-card-header');
+    const avatar = element(doc, 'span', 'team-identity-dot agent-card-avatar', initials(name));
+    avatar.dataset.teamIdentity = row.actor_id;
+    avatar.dataset.teamIdentityKind = row.kind === 'person' ? 'human' : 'agent';
+    avatar.setAttribute('aria-hidden', 'true');
+    const color = page.color(row.actor_id, avatar.dataset.teamIdentityKind);
+    if (color) avatar.classList.add(`agent-${color}`);
+    const identity = element(doc, 'div', 'agent-card-identity');
+    const role = ROLE_LABELS[row.roles?.[0]];
+    const kind = row.kind === 'person'
+      ? row.actor_id === page.answer.owner_id ? 'Owner' : 'Person'
+      : row.kind === 'mac' ? "On Tony's Mac" : ['Hosted', role].filter(Boolean).join(' · ');
+    identity.append(element(doc, 'h2', 'agent-card-name', name), element(doc, 'p', 'agent-card-kind', kind));
+    const status = element(doc, 'div', 'agent-card-status');
+    status.append(element(doc, 'span', 'agent-card-label', activity.since == null && activity.label === 'Last wrote'
+      ? 'No recorded writes yet' : activity.label));
+    if (Number.isFinite(activity.since)) {
+      const duration = element(doc, 'span', 'agent-card-duration', cardDuration(activity.since, Date.now()));
+      duration.dataset.cardSince = activity.since;
+      status.append(duration);
+    }
+    header.append(avatar, identity, status);
+    card.append(header);
+    const panel = makeSetup(page, row, doc);
+    if (panel.childElementCount) {
+      const gear = page.button(row, 'more', '⚙', () => {
+        panel.hidden = !panel.hidden;
+        if (panel.hidden) this.openSetups.delete(row.actor_id);
+        else this.openSetups.add(row.actor_id);
+        gear.setAttribute('aria-expanded', String(!panel.hidden));
+      }, 'agent-card-gear');
+      gear.setAttribute('aria-label', 'Setup');
+      panel.id = `agent-card-setup-${row.actor_id}`;
+      gear.setAttribute('aria-controls', panel.id);
+      panel.hidden = !this.openSetups.has(row.actor_id);
+      gear.setAttribute('aria-expanded', String(!panel.hidden));
+      header.append(gear);
+      card.append(panel);
+    }
+    let view = null;
+    if (row.kind !== 'person') {
+      const where = element(doc, 'p', 'agent-card-where');
+      const section = element(doc, 'section', 'agent-card-topics');
+      const heading = element(doc, 'h3', 'agent-card-label', 'Topics');
+      const count = this.topicCounts.get(row.actor_id);
+      const all = page.button(row, 'card-topics', count === undefined ? 'All ›' : `All ${count} ›`,
+        event => void this.openTopics(row.actor_id, name, event.currentTarget), 'agent-card-all');
+      const topics = element(doc, 'ul', 'agent-card-topic-list');
+      section.append(heading, all, topics);
+      card.append(where, section);
+      view = { card, row, where, topics, all };
+      this.nodes.set(row.actor_id, view);
+      this.paintTopics(view, this.cache.get(row.actor_id)?.value);
+    }
+    const waiting = element(doc, 'section', 'agent-card-waiting');
+    waiting.append(element(doc, 'h3', 'agent-card-label', 'Waiting'));
+    const actions = element(doc, 'div', 'team-hold-links');
+    for (const [category, word] of Object.entries(holdWords)) {
+      const entry = row.holds?.[category];
+      const count = entry?.count;
+      if (!count) continue;
+      const opening = category === 'asks' && count === 1 && entry.opening ? ` · “${entry.opening}”` : '';
+      actions.append(page.button(row, category, `${count} ${word}${count === 1 ? '' : 's'}${opening}`,
+        () => page.openList(row, category, category)));
+    }
+    if (!actions.childElementCount) actions.append(element(doc, 'span', 'agent-card-empty', 'Nothing waiting'));
+    waiting.append(actions);
+    card.append(waiting);
+    return card;
+  }
+
+  paintTopics(view, value) {
+    const { doc } = this;
+    const { row, topics, where, all } = view;
+    const revision = JSON.stringify(value ?? null);
+    if (view.revision === revision) return;
+    view.revision = revision;
+    const busy = row.now?.state === 'working' && !seatStates[row.seat_state];
+    const location = row.now?.where ?? (busy ? value?.working_in : value?.topics?.[0]);
+    where.replaceChildren();
+    if (location) {
+      where.append(busy ? 'Working in ' : 'Last worked in ', topicLink(doc, location, 'agent-card-location'));
+      if (location.more > 0) where.append(element(doc, 'span', 'agent-card-location-count', ` +${location.more}`));
+    } else if (Number.isFinite(row.last_recorded_act?.recorded_ms)) {
+      where.textContent = `Last wrote ${date.format(row.last_recorded_act.recorded_ms)}`;
+    }
+    topics.replaceChildren();
+    topics.setAttribute('aria-busy', value ? 'false' : 'true');
+    all.disabled = !value;
+    if (!value) {
+      for (let index = 0; index < 3; index += 1) {
+        const skeleton = element(doc, 'li', 'agent-card-topic-placeholder');
+        skeleton.setAttribute('aria-hidden', 'true');
+        topics.append(skeleton);
+      }
+    } else if (!value.topics.length) {
+      topics.append(element(doc, 'li', 'agent-card-empty', 'No topics in the last two weeks'));
+    } else {
+      topics.append(...value.topics.map(item => topicRow(doc, item, this.reader)));
+    }
+  }
+
+  observe(grid) {
+    for (const card of this.observed) {
+      if (grid.contains(card)) continue;
+      this.observer.unobserve(card);
+      this.observed.delete(card);
+      this.visible.delete(card.dataset.teamActor);
+    }
+    for (const [actor, view] of this.nodes) {
+      if (!grid.contains(view.card)) {
+        this.nodes.delete(actor);
+        continue;
+      }
+      if (!this.observed.has(view.card)) {
+        this.observer.observe(view.card);
+        this.observed.add(view.card);
+      }
+    }
+    for (const [actor, mount] of this.mounts) {
+      if (!grid.contains(mount.card)) this.mounts.delete(actor);
+    }
+  }
+
+  refresh() {
+    if (this.doc.visibilityState !== 'visible') return;
+    const now = Date.now();
+    for (const node of this.host.querySelectorAll('[data-card-since]')) {
+      const words = cardDuration(Number(node.dataset.cardSince), now);
+      if (node.textContent !== words) node.textContent = words;
+    }
+    this.schedule();
+  }
+
+  schedule() {
+    if (this.disposed || this.scheduled || this.reading || this.doc.visibilityState !== 'visible') return;
+    this.scheduled = this.win.requestAnimationFrame(() => {
+      this.scheduled = null;
+      void this.readVisible();
+    });
+  }
+
+  async readVisible() {
+    if (this.disposed || this.doc.visibilityState !== 'visible') return;
+    const now = Date.now();
+    const ids = [...this.visible].filter(id => now - (this.cache.get(id)?.started ?? -Infinity) >= MINUTE).slice(0, MAX_BATCH);
+    if (!ids.length) return;
+    for (const id of ids) this.cache.set(id, { ...this.cache.get(id), started: now });
+    this.reading = true;
+    try {
+      const answer = await this.read('workspace_team_cards', { workspace_id: this.workspace, actor_ids: ids });
+      if (this.disposed) return;
+      for (const item of answer.items) {
+        const actor = item.actor_id;
+        if (!ids.includes(actor) || !Array.isArray(item.topics)) continue;
+        this.cache.get(actor).value = item;
+        const view = this.nodes.get(actor);
+        if (view) this.paintTopics(view, item);
+      }
+    } catch {
+      // Keep the last good reading. The next interval can retry.
+    } finally {
+      this.reading = false;
+      this.schedule();
+    }
+  }
+
+  async openTopics(actor, name, opener) {
+    if (this.dialog) return;
+    const { doc } = this;
+    const dialog = element(doc, 'dialog', 'team-sheet agent-card-all-sheet');
+    this.dialog = dialog;
+    const title = element(doc, 'h2', '', `Topics · ${name}`);
+    title.id = 'agent-card-all-title';
+    dialog.setAttribute('aria-labelledby', title.id);
+    const close = element(doc, 'button', 'quiet', 'Close');
+    close.type = 'button';
+    const header = element(doc, 'header', 'team-sheet-header');
+    header.append(title, close);
+    const content = element(doc, 'div', 'team-sheet-content');
+    const list = element(doc, 'ul', 'agent-card-topic-list');
+    const status = element(doc, 'p', 'agent-card-empty');
+    status.setAttribute('role', 'status');
+    const more = element(doc, 'button', 'quiet', 'Earlier topics');
+    more.type = 'button';
+    more.hidden = true;
+    content.append(list, status, more);
+    dialog.append(header, content);
+    this.host.append(dialog);
+    close.onclick = () => dialog.close();
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      if (this.dialog === dialog) this.dialog = null;
+      const current = this.nodes.get(actor)?.all ?? opener;
+      if (current.isConnected) current.focus();
+    });
+    dialog.showModal();
+    let cursor;
+    const load = async () => {
+      const earlier = Boolean(cursor);
+      more.disabled = true;
+      status.textContent = 'Reading topics…';
+      try {
+        const result = await this.read('workspace_team_card_topics', {
+          workspace_id: this.workspace, actor_id: actor, ...(cursor && { cursor }),
+        });
+        if (!dialog.open) return;
+        list.append(...result.items.map(item => topicRow(doc, item, this.reader)));
+        cursor = result.next_cursor;
+        if (Number.isInteger(result.topic_count)) {
+          title.textContent = `Topics (${result.topic_count}) · ${name}`;
+          this.topicCounts.set(actor, result.topic_count);
+          const cardButton = this.nodes.get(actor)?.all;
+          if (cardButton) cardButton.textContent = `All ${result.topic_count} ›`;
+        }
+        status.textContent = '';
+        if (earlier && !result.items.length) {
+          status.textContent = cursor === null ? 'No earlier topics' : 'No earlier topics in this part of history';
+        } else if (cursor === null && !list.childElementCount) {
+          status.textContent = 'No topics recorded';
+        }
+        more.textContent = 'Earlier topics';
+        more.hidden = cursor === null;
+        if (more.hidden && doc.activeElement === more) close.focus();
+      } catch (error) {
+        if (!dialog.open) return;
+        const code = error?.details?.error?.code ?? error?.code;
+        if (code === 'RESYNC_REQUIRED') {
+          cursor = undefined;
+          list.replaceChildren();
+          status.textContent = 'Topic history changed.';
+          more.textContent = 'Start again';
+        } else {
+          status.textContent = 'Topics could not be read.';
+          more.textContent = 'Retry';
+        }
+        more.hidden = false;
+      } finally {
+        more.disabled = false;
+      }
+    };
+    more.onclick = () => void load();
+    await load();
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.observer.disconnect();
+    this.win.clearInterval(this.tick);
+    if (this.scheduled) this.win.cancelAnimationFrame(this.scheduled);
+    this.doc.removeEventListener('visibilitychange', this.visibility);
+    this.dialog?.close();
+    this.style.remove();
+  }
+}
