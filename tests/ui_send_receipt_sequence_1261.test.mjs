@@ -40,6 +40,7 @@ function fixture(seq, {loaded = false, source = {}, block = null, admit = true} 
       return true;
     },
     $:name=>{ assert.equal(name,'messages'); return list; },
+    stackFeed:null,dossierSends:new WeakMap(),
     drawn:(container,id)=>{ assert.equal(container,list); return messages.has(id); },
     pendingSendCard:()=>null,document:{activeElement:null},paintSubmittedWriting:()=>paint++,status:error=>notices.push(error.message),
   };
