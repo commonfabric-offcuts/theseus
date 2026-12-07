@@ -1,10 +1,12 @@
 import json
+import sqlite3
 import unittest
 from unittest.mock import patch
 
 from aim_next import Store
 from aim_next.operation_records import record_operation
-from aim_next.team import CARD_HISTORY_OPERATIONS, CARD_HISTORY_POSTS, CARD_WINDOW_MS, RECENT_CARD_TOPICS
+from aim_next.team import (CARD_HISTORY_OPERATIONS, CARD_HISTORY_POSTS, CARD_HISTORY_WINDOW,
+                           CARD_PREVIEW_FLOOR, CARD_PREVIEW_RANGE, CARD_WINDOW_MS, RECENT_CARD_TOPICS)
 import test_store as store_fixture
 import test_tool_core as tool_fixture
 import test_workspace_team_278 as team_fixture
@@ -110,15 +112,43 @@ class CardReadCase(unittest.TestCase):
         self.assertEqual(denied["error"]["code"], "FORBIDDEN")
 
     def test_query_uses_actor_operation_window_and_message_key(self):
-        plan = self.sql("EXPLAIN QUERY PLAN " + RECENT_CARD_TOPICS,
-                        {"actor": "owner", "member": "agent-a", "since": 0, "now": NOW})
+        scope = {"actor": "owner", "member": "agent-a", "since": 0, "now": NOW,
+                 "offset": CARD_HISTORY_WINDOW - 1, "floor_ms": NOW - 1, "floor_order": 10}
+        floor = "\n".join(row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + CARD_PREVIEW_FLOOR, scope))
+        plan = self.sql("EXPLAIN QUERY PLAN " + RECENT_CARD_TOPICS.format(position=CARD_PREVIEW_RANGE), scope)
         details = "\n".join(row[-1] for row in plan)
+        self.assertIn("USING COVERING INDEX operations_actor_recorded (actor_id=? AND recorded_ms>? AND recorded_ms<?)", floor)
         self.assertIn("USING INDEX operations_actor_recorded (actor_id=? AND recorded_ms>? AND recorded_ms<?)", details)
         self.assertIn("USING INDEX sqlite_autoindex_messages_2 (author_id=? AND operation_id=?)", details)
         self.assertNotIn("SCAN m", details.replace("SCAN member", ""))
         self.assertNotIn("SCAN o", details)
         self.assertNotIn("hosted_turns", details)
         self.assertNotIn("TEMP B-TREE", details)
+        tied = RECENT_CARD_TOPICS.format(position="o.recorded_ms=:floor_ms AND o.rowid>=:floor_order")
+        details = "\n".join(row[-1] for row in self.sql("EXPLAIN QUERY PLAN " + tied, scope))
+        self.assertIn("operations_actor_recorded (actor_id=? AND recorded_ms=? AND rowid>?)", details)
+        self.assertNotIn("TEMP B-TREE", details)
+
+    def test_preview_caps_a_tied_window_and_all_topics_reaches_the_older_results(self):
+        self.create_topic()
+        self.topic("second")
+        self.topic("outside-preview")
+        self.post("outside-preview", NOW - 1)
+        second = self.post("second", NOW - 1)
+        with sqlite3.connect(str(self.path)) as db:
+            for n in range(CARD_HISTORY_WINDOW - 2):
+                record_operation(db, "agent-a", f"fixture-activity-{n}", "fixture",
+                                 "topic.read_through", {}, NOW - 1)
+        latest = self.post("t1", NOW)
+        cards = self.view("workspace_team_cards", {"actor_ids": ["agent-a"]})["items"]
+        self.assertEqual([row["post"]["id"] for row in cards[0]["topics"]],
+                         [latest["message_id"], second["message_id"]])
+
+        request = {"actor_id": "agent-a"}
+        first = self.view("workspace_team_card_topics", request)
+        self.assertEqual([row["topic_id"] for row in first["items"]], ["t1", "second"])
+        rest = self.view("workspace_team_card_topics", dict(request, cursor=first["next_cursor"]))
+        self.assertEqual([row["topic_id"] for row in rest["items"]], ["outside-preview"])
 
     def test_tool_record_publication_is_a_card_topic(self):
         self.workspace()
