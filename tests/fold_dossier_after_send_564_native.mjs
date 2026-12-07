@@ -143,12 +143,14 @@ try {
         const focus = await pending.evaluate(row => ({
           focused: row === document.activeElement,
           tag: document.activeElement?.tagName,
+          outline: getComputedStyle(row).outlineStyle,
           top: row.getBoundingClientRect().top,
         }));
-        Object.assign(observation, { before, after: focus.top, focused: focus.focused, active: focus.tag });
+        Object.assign(observation, { before, after: focus.top, focused: focus.focused, active: focus.tag, outline: focus.outline });
         assert.ok(focus.focused, `Focus landed on ${focus.tag} for ${key}`);
         assert.ok(Number.isFinite(before) && Math.abs(focus.top - before) <= 2,
           `Pending Ask moved from ${before} to ${focus.top} in ${key}`);
+        assert.equal(focus.outline, 'solid', 'Pending Ask shows where focus went');
         assert.equal(await section.getByText(wording, { exact: true }).filter({ visible: true }).count(), 1);
         assert.equal(await sent.isVisible(), false);
         assert.equal(await pending.locator('.item-waiting > span').count(), 3);
