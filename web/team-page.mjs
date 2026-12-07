@@ -11,9 +11,11 @@ const labels = { person: 'Person', hosted: 'Hosted', mac: "On Tony's Mac" };
 const holdWords = { deliveries: 'message', asks: 'ask', pieces: 'piece', teams: 'outcome' };
 const listTitles = { deliveries: 'Waiting deliveries', asks: 'Open asks', pieces: 'Build work', teams: 'Team outcomes' };
 
-// The Team route loads the card presentation alongside its build's assets.
+// Load the card module from the same asset directory when the Team route opens.
+// The variable keeps Rollup from packing the deferred file into the startup archive.
+const teamCardModule = './team-agent-cards.js';
 export function loadTeamCardViews() {
-  return import(new URL('./team-agent-cards.js', import.meta.url).href);
+  return import(teamCardModule);
 }
 
 const filters = [
