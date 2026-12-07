@@ -137,6 +137,12 @@ try {
         } });
         await pair.getByText('Yes, by eight.', { exact: true }).waitFor();
         assert.equal(await pending.count(), 0);
+        await post('-last-old-answer', 'The opening time is still nine.', { sender: agent, post_args: {
+          reply_to: root, addressees: [actor], intent: 'tell', reply_without_quote: 'Confirm the older answer.',
+        } });
+        await dossier.getByText('The opening time is still nine.', { exact: true }).waitFor({ state: 'attached' });
+        assert.ok(await pair.getByText('Yes, by eight.', { exact: true }).isVisible());
+        assert.equal(await pending.count(), 0);
       }
       assert.deepEqual(pageErrors, []);
       report.push({ name, inline, reducedMotion, throughSend });

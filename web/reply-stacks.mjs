@@ -898,7 +898,11 @@ function placeReplyMarker(entry) {
   }
 }
 
-function latestAnswerForReader(stack, cover, viewer) {
+function answerQuestionTime(answer, messages) {
+  return messages.get(answer?.reply_to)?.sent_ms ?? answer?.reply_to_sent_ms;
+}
+
+function latestAnswerForReader(stack, cover, viewer, messages) {
   const waits = [...(cover?.waiting ?? []), ...(cover?.answered_choices ?? [])];
   const coverMessages = new Set(waits.flatMap(wait => [wait.ask_id, wait.message_id]));
   return stack.replies.reduce((latest, item) => {
@@ -908,15 +912,26 @@ function latestAnswerForReader(stack, cover, viewer) {
         item.withheld || item.removal || item.withdrawal || item.reply_to_withheld ||
         item.reply_to_withdrawn || item.reply_to_removal || coverMessages.has(item.id) ||
         item.intent === 'ask' && !item.whisper && item.addressees?.includes(viewer)) return latest;
-    return latest && latest.seq >= item.seq ? latest : item;
+    if (!latest) return item;
+    const currentQuestionAt = answerQuestionTime(item, messages);
+    const latestQuestionAt = answerQuestionTime(latest, messages);
+    if (currentQuestionAt != null && latestQuestionAt != null && currentQuestionAt !== latestQuestionAt) {
+      return currentQuestionAt > latestQuestionAt ? item : latest;
+    }
+    return latest.seq >= item.seq ? latest : item;
   }, null);
 }
 
-function latestPendingQuestion(stack, viewer, answeredAt) {
+function latestPendingQuestion(stack, viewer, answer, messages) {
+  const answeredQuestion = messages.get(answer?.reply_to);
+  const answeredQuestionAt = answerQuestionTime(answer, messages);
   return [stack.head, ...stack.replies].reduce((latest, item) => {
     if (item.author_id !== viewer || item.intent !== 'ask' || item.awaiting_reply !== true ||
         item.withheld || item.removal || item.withdrawal || !item.addressees?.length ||
-        item.seq <= (latest?.seq ?? answeredAt)) return latest;
+        item.seq <= (latest?.seq ?? 0)) return latest;
+    if (answeredQuestion ? item.seq <= answeredQuestion.seq
+      : answeredQuestionAt != null ? item.sent_ms < answeredQuestionAt
+      : answer && item.seq <= answer.seq) return latest;
     return item;
   }, null);
 }
@@ -1727,10 +1742,9 @@ function paintStack(section, stack, byId, context) {
   }
   const earlierReplies = state.on?.earlierReplies?.(stack.dossier);
   const discloseNew = level === 'folded' && !state.only && record === null;
-  const answer = record === false && state.headerUnread ? latestAnswerForReader(stack, cover, state.viewer) : null;
-  const answeredAt = context.messages.get(answer?.reply_to)?.seq ?? answer?.seq ?? 0;
+  const answer = record === false && state.headerUnread ? latestAnswerForReader(stack, cover, state.viewer, context.messages) : null;
   const pending = record === false && state.headerUnread && !state.only
-    ? latestPendingQuestion(stack, state.viewer, answeredAt) : null;
+    ? latestPendingQuestion(stack, state.viewer, answer, context.messages) : null;
   const pendingPair = paintPendingQuestion(section, pending, context);
   const answerPair = pendingPair ? null : paintAnswerPair(section, answer, context);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? byId.get(answer.id) : null;
