@@ -22,7 +22,7 @@ export const GLYPH_OF = Object.freeze({
   'Ask for a cover': 'coverplus',
   'Open the cover request': 'link',
   'Copy Link': 'link', 'Show full message': 'full', Edit: 'pencil', 'Edit page': 'pencil', 'Mark unread': 'unread', 'Mark read': 'read',
-  'Ask for update':'refresh','Start new':'topic','Start a new dossier':'pencil','Withdraw question':'undo',Unsend:'undo',Retract:'undo',
+  'Ask for update':'refresh','Start new':'topic','Start a new dossier':'new-dossier','Withdraw question':'undo',Unsend:'undo',Retract:'undo',
   'Mark topic done':'kept','Archive topic':'archive','Move to topic…':'movetopic',Reply:'reply',
   // Item 601: an archive act shows the Reader's archive tray, in every menu.
   'Archive': 'archive', 'Bring back': 'back',
@@ -77,6 +77,7 @@ export const APPROVED = Object.freeze({
   star: { d: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z' },
   starred: { d: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z', fill: true },
   pencil: { d: 'M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16z M13.5 6.5l4 4' },
+  'new-dossier': { d: 'M3 7V4h7l3 3h8v13H3Z M3 7h18 M12 10v7 M8.5 13.5h7' },
   quote: { text: '❝' },
   openpage: { vb: '0 0 20 20', sw: '1.7', d: 'M11.5 3.5h5v5M16.5 3.5l-6 6M8.5 4.5h-4v11h11v-4' },
   chevron: { d: 'M9 6l6 6-6 6' },
@@ -108,7 +109,11 @@ export const APPROVED = Object.freeze({
 });
 // The glyphs a control of the page already draws, by the control the design page names: a menu item's pencil is the
 // topic's New message button's own drawing, and its tray the Reader's archive button's, whatever either draws.
-export const FROM = Object.freeze({ pencil: '#new-message', archive: '#reader-aside' });
+export const FROM = Object.freeze({
+  pencil: '#new-message > [data-pencil-glyph]',
+  'new-dossier': '#new-message > [data-folder-plus-glyph]',
+  archive: '#reader-aside svg',
+});
 
 // A drawing as one line of text, the same in the page and below it: its viewBox, then each shape inside it by tag
 // and attributes, the attributes by name and their spaces collapsed.
@@ -144,7 +149,7 @@ export const ROWS = `(()=>{const signature=${signature.toString()};const FROM=${
     if(!text||before.display==='none'||before.visibility==='hidden'||!paints(before.color)||!(parseFloat(before.fontSize)>=9))return false;
     const pen=document.createElement('canvas').getContext('2d');pen.font=[before.fontStyle,before.fontWeight,before.fontSize,before.fontFamily].join(' ');
     const m=pen.measureText(text);return m.width>0&&m.actualBoundingBoxAscent+m.actualBoundingBoxDescent>0};
-  const sources=Object.fromEntries(Object.entries(FROM).map(([name,at])=>[name,drawing(document.querySelector(at+' svg'))]));
+  const sources=Object.fromEntries(Object.entries(FROM).map(([name,at])=>[name,drawing(document.querySelector(at))]));
   return [...document.querySelectorAll('[role=menu] [role=menuitem], [role=menu].menu-palette [role=menuitemcheckbox], .menu-palette .palette-pair-words')].filter(b=>b.getClientRects().length).map(b=>{
   const palette=b.closest('.menu-palette'),kind=palette?(b.closest('.palette-keys')?'key':b.closest('.palette-seg')?'start':b.closest('.palette-marks')?'mark':'row'):'row';
   const glyphs=[...b.querySelectorAll('[data-glyph]')],keys=b.querySelector('.menu-keys, kbd');
