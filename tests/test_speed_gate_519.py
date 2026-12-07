@@ -1,17 +1,21 @@
 from __future__ import annotations
 
-from pathlib import Path
+from contextlib import closing
+from copy import deepcopy
 import json
 import os
+from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 from aim_next import host_work, speed_checks
 from fixtures.scale_1250 import open_seed
-from tools import release_speed, release_speed_fixture
+from tools import release_speed, release_speed_fixture, release_speed_seed
 
 
 class SpeedGateCase(unittest.TestCase):
@@ -125,20 +129,36 @@ class SpeedGateCase(unittest.TestCase):
             playwright = root / "playwright"
             playwright.mkdir()
             (playwright / "package.json").write_text('{"version":"fixture"}')
-            receipt = {"version": "fixture"}
+            receipt = {"version": "fixture", "fixture": {"messages": 31458}}
 
             for returncode in (0, 1, -9, None):
                 with self.subTest(returncode=returncode):
                     evidence = root / str(returncode)
                     instance = root / ("selected-%s" % returncode)
 
-                    def browser(argv, **options):
-                        scratch = Path(argv[4]).parent
+                    seed_commands = []
+
+                    def check_lease(scratch, options):
                         expected, _ = host_work.temp_scope(instance)
                         self.assertEqual(scratch.parent, expected)
                         self.assertEqual({options["env"][name] for name in ("TMPDIR", "TMP", "TEMP")}, {str(expected)})
                         self.assertEqual(options["pass_fds"], (int(options["env"]["AIM_SPEED_TEMP_LEASE"]),))
                         self.assertEqual(host_work.sweep_test_temp(instance)["status"], "in use")
+
+                    def prepare(browser, live, candidate, archives, *, seed_board):
+                        seed_board(live, browser / "base-fixture")
+                        seed_board(candidate, browser / "candidate-fixture", root / "pristine")
+                        return {}
+
+                    def run(argv, **options):
+                        if argv[0] == "/usr/bin/python3":
+                            check_lease(Path(argv[4]).parent.parent, options)
+                            seed_commands.append(argv[5:])
+                            return subprocess.CompletedProcess(argv, 0)
+                        check_lease(Path(argv[4]).parent, options)
+                        if returncode == 0:
+                            self.assertEqual(seed_commands, [["--seed-only", "--routine"],
+                                ["--seed-only", "--routine", "--copy-from", str(root / "pristine")]])
                         browser_path = Path(argv[4])
                         browser_path.mkdir()
                         (browser_path / "instance.sqlite3").write_bytes(b"disposable")
@@ -157,7 +177,7 @@ class SpeedGateCase(unittest.TestCase):
                             patch.object(release_speed, "archive", return_value="archive"), \
                             patch.object(release_speed, "steps", return_value={"base": {}, "candidate": {}}), \
                             patch.object(release_speed.subprocess, "check_output", return_value="node"), \
-                            patch.object(release_speed.subprocess, "run", side_effect=browser):
+                            patch.object(release_speed.subprocess, "run", side_effect=run):
                         os.environ.pop("THESEUS_INSTANCE", None)
                         if returncode is None:
                             with self.assertRaises(subprocess.TimeoutExpired):
@@ -166,8 +186,10 @@ class SpeedGateCase(unittest.TestCase):
                             with self.assertRaisesRegex(ValueError, "browser check failed"):
                                 release_speed.measure(root, "base", "candidate", evidence, node="node", instance=instance)
                         else:
-                            result = release_speed.measure(root, "base", "candidate", evidence, node="node", instance=instance)
+                            result = release_speed.measure(root, "base", "candidate", evidence, node="node",
+                                                           instance=instance, prepare=prepare)
                             self.assertEqual(result["commit"], "candidate")
+                            self.assertEqual(result["fixture"], receipt["fixture"])
                         owned, _ = host_work.temp_scope(instance)
                         leftovers = [path for path in owned.iterdir() if path.name != host_work.OWNER_FILE]
                         if returncode in (-9, None):
@@ -234,3 +256,97 @@ class SpeedGateCase(unittest.TestCase):
             filtered = git("rev-parse", "HEAD")
             self.assertEqual(release_speed.runtime_trees(repo, filtered), live_trees)
             self.assertNotEqual(archive(filtered), docs_archive)
+
+
+class SpeedSeedCase(unittest.TestCase):
+    def test_only_the_pristine_snapshot_reaches_independent_copies(self):
+        with TemporaryDirectory(prefix="speed-seed-test-") as folder:
+            root = Path(folder).resolve()
+            cache = root / "ssd"
+            cache.mkdir()
+            board = root / "original"
+
+            def fixture(target, *args):
+                return json.loads(subprocess.check_output(
+                    [sys.executable, "-B", str(release_speed.FIXTURE), str(release_speed.HARNESS),
+                     str(target), "--quick", "--routine", "--seed-only", *map(str, args)], text=True))
+
+            def metadata(board):
+                with closing(sqlite3.connect((board / "instance.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
+                    return dict(db.execute("SELECT key,value FROM metadata"))
+
+            shape = fixture(board)
+            key = {"commit": "a" * 40, "recipe": "b" * 64, "archive": "c" * 64}
+            with release_speed_seed.for_deploy(cache) as seeds:
+                seeds.save(board, key, 51000)
+                self.assertFalse(seeds.latest.exists())
+                with closing(sqlite3.connect(board / "instance.sqlite3")) as db:
+                    db.execute("INSERT INTO metadata(key,value) VALUES ('tab_performance:reader:test', 'written')")
+                    db.commit()
+                self.assertIn("tab_performance:reader:test", metadata(board))
+                seeds.publish(key["commit"], key, {"recipe": key["recipe"]})
+            with release_speed_seed.for_deploy(cache) as seeds:
+                self.assertEqual(seeds.proof(), {"recipe": key["recipe"]})
+                raw = root / "unpacked"
+                raw.mkdir()
+                self.assertEqual(seeds.unpack(seeds.latest, raw, key), 51000)
+                for field in key:
+                    with self.subTest(field=field), self.assertRaisesRegex(ValueError, "checkout or recipe"):
+                        seeds.unpack(seeds.latest, raw, dict(key, **{field: "wrong"}))
+                for side in ("base", "candidate"):
+                    target = root / side
+                    self.assertEqual(fixture(target, "--copy-from", raw), shape)
+                    copied = metadata(target)
+                    self.assertNotIn("tab_performance:reader:test", copied)
+                    self.assertEqual(copied["authority_path"], str(target / "control/authority.json"))
+                    self.assertNotEqual(copied["authority_id"], metadata(board)["authority_id"])
+                self.assertNotEqual(metadata(root / "base")["authority_id"], metadata(root / "candidate")["authority_id"])
+            self.assertEqual(list(cache.glob("speed-seed-*")), [])
+
+    def test_a_damaged_retained_seed_falls_back_to_fresh_boards(self):
+        with TemporaryDirectory(prefix="speed-seed-miss-") as folder:
+            root = Path(folder).resolve()
+            (root / release_speed_seed.LATEST).write_bytes(b"incomplete tar")
+            with release_speed_seed.for_deploy(root) as seeds, mock.patch.object(release_speed, "seed_fixture") as fixture:
+                browser = root / "browser"
+                recorded = release_speed.prepare_seeds(seeds, browser, root / "live", root / "next",
+                                                       {"live": "a", "candidate": "b"}, base="a", candidate="b",
+                                                       recipe="recipe", reuse=True, retain=False)
+                self.assertEqual(fixture.call_args_list, [mock.call(root / "live", browser / "base-fixture"),
+                                                         mock.call(root / "next", browser / "candidate-fixture")])
+                self.assertIn("cache_miss", recorded["boards"]["base"])
+                with self.assertRaises(release_speed.SeedUnavailable):
+                    release_speed.prepare_seeds(seeds, root / "qualification", root / "live", root / "next",
+                                                {"live": "a", "candidate": "b"}, base="a", candidate="b",
+                                                recipe="recipe", reuse=True, qualify=True)
+                self.assertEqual(fixture.call_count, 2)
+
+    def test_qualification_proof_must_be_a_regular_file(self):
+        with TemporaryDirectory(prefix="speed-seed-proof-") as folder:
+            os.mkfifo(Path(folder) / "qualification.json")
+            with release_speed_seed.for_deploy(folder) as seeds, \
+                    mock.patch.object(Path, "read_text", side_effect=AssertionError("proof is a FIFO")):
+                self.assertIsNone(seeds.proof())
+
+    def test_equivalence_compares_both_sides_and_uses_the_fresh_floor(self):
+        def step():
+            return {"name": speed_checks.STEP, "passed": True,
+                    "series": {source: [90, 100, 110] if source in speed_checks.TIMINGS else [0, 0, 0]
+                               for source in speed_checks.SOURCES}}
+
+        tools = {"release-speed": "same"}
+        fresh = {"commit": "c", "tools": tools, "fixture": {"messages": 31458},
+                 "archives": dict(live="a" * 64, candidate="b" * 64), "steps": [step()],
+                 "base": {"commit": "b", "tools": tools, "steps": [step()]}}
+        copied = deepcopy(fresh)
+        timing = speed_checks.SOURCES[0]
+        copied["steps"][0]["series"][timing] = [125, 125, 125]
+        copied["base"]["steps"][0]["series"][timing] = [75, 75, 75]
+        count = next(source for source in speed_checks.SOURCES if source not in speed_checks.TIMINGS)
+        copied["steps"][0]["series"][count] = [0, 1, 1]
+        self.assertEqual(release_speed.seed_equivalence(fresh, copied), {})
+        copied["base"]["steps"][0]["series"][timing] = [74, 74, 74]
+        self.assertEqual(set(release_speed.seed_equivalence(fresh, copied)), {"base/" + timing})
+        copied["archives"]["live"] = "e" * 64
+        with self.assertRaisesRegex(release_speed.SeedUnavailable, "different tools, archived trees or fixture shape"):
+            release_speed.seed_equivalence(fresh, copied)

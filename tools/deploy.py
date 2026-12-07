@@ -53,14 +53,14 @@ from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
-from tools import backup_retention, release_speed
+from tools import backup_retention, release_speed, release_speed_seed
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
 PYTHON = "/usr/bin/python3"
 Config = collections.namedtuple(
     "Config", "live instance python server_profile port tailnet_origin runner_profile runner_id routes outcome reporter_profile "
-    "release_branch repository pipeline_outcome pipeline_instance pipeline_broker pipeline_profile seat_template people_port",
-    defaults=(None, None, None, None, None, None))
+    "release_branch repository pipeline_outcome pipeline_instance pipeline_broker pipeline_profile seat_template people_port speed_seed_dir",
+    defaults=(None, None, None, None, None, None, None))
 REQUIRED_KEYS = ("live", "instance", "server_profile", "port", "runner_profile", "runner_id", "routes")
 # outcome: the outcome whose checks this deploy measures (docs/targets.md); reporter_profile: the profile of a member, not
 # its coordinator, that reads them, opens fix topics, writes the candidate's run and moves the release piece (D27).
@@ -68,11 +68,18 @@ REQUIRED_KEYS = ("live", "instance", "server_profile", "port", "runner_profile",
 # read from (owner/name), which --train needs (tools/train.py). After recording a verified new release,
 # release_branch is also fast-forwarded on the live checkout's origin and read back from that remote.
 OPTIONAL_KEYS = ("python", "tailnet_origin", "outcome", "reporter_profile", "release_branch", "repository",
-                 "pipeline_outcome", "pipeline_instance", "pipeline_broker", "pipeline_profile", "seat_template", "people_port")
+                 "pipeline_outcome", "pipeline_instance", "pipeline_broker", "pipeline_profile", "seat_template", "people_port",
+                 "speed_seed_dir")
 
 
 class Refused(Exception):
     """A step's result does not allow the next step."""
+
+
+class ReporterRefused(Refused):
+    def __init__(self, reason, receipt):
+        super().__init__(reason)
+        self.receipt = receipt
 
 
 def require(condition, reason):
@@ -130,7 +137,9 @@ def load_config(path):
             raise Refused("deploy config: use a canonical HTTPS tailnet origin") from error
     require('seat_template' not in raw or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', raw['seat_template']),
             'deploy config: seat_template must name an existing actor')
-    for key in ("live", "instance") + (("python",) if "python" in raw else ()):
+    for key in ("live", "instance", "python", "speed_seed_dir"):
+        if key not in raw:
+            continue
         require(os.path.isabs(raw[key]), "deploy config: %s must be an absolute path" % key)
     instance = Path(raw["instance"])
     require(("outcome" in raw) == ("reporter_profile" in raw), "deploy config: outcome and reporter_profile go together")
@@ -155,7 +164,8 @@ def load_config(path):
                   pipeline_outcome=raw.get('pipeline_outcome'), pipeline_instance=raw.get('pipeline_instance'),
                   pipeline_broker=Path(raw['pipeline_broker']) if raw.get('pipeline_broker') else None,
                   pipeline_profile=Path(raw['pipeline_profile']) if raw.get('pipeline_profile') else None,
-                  seat_template=raw.get('seat_template'), people_port=raw.get('people_port'))
+                  seat_template=raw.get('seat_template'), people_port=raw.get('people_port'),
+                  speed_seed_dir=raw.get("speed_seed_dir"))
 
 
 def server_argv(config):
@@ -763,19 +773,25 @@ def live_checks(config, sha):
     return view
 
 
+def reporter_command(config, *argv):
+    return run([config.python, "-I", "-B", str(config.live / "bin/aim-next"), "--profile",
+                str(config.reporter_profile), "--json", *argv])
+
+
 def as_reporter(config, *argv):
     """One write by the reporter through the live CLI; its last receipt's result, or a refusal naming what was asked."""
-    answer = run([config.python, "-I", "-B", str(config.live / "bin/aim-next"), "--profile", str(config.reporter_profile), "--json"]
-                 + list(argv))
+    answer = reporter_command(config, *argv)
     receipts = []
-    for line in answer.stdout.splitlines():
+    for line in answer.stdout.split("\n"):
         try:
             receipts.append(json.loads(line))
         except ValueError:
             pass
-    result = receipts[-1].get("result") if receipts and isinstance(receipts[-1], dict) else None
-    require(answer.returncode == 0 and isinstance(result, dict), "%s was not written (exit %s): %s" % (
-        argv[0], answer.returncode, (answer.stdout + answer.stderr).strip()[:300]))
+    receipt = receipts[-1] if receipts and isinstance(receipts[-1], dict) else {}
+    result = receipt.get("result")
+    if answer.returncode != 0 or not isinstance(result, dict):
+        raise ReporterRefused("%s was not written (exit %s): %s" % (
+            argv[0], answer.returncode, (answer.stdout + answer.stderr).strip()[:300]), receipt)
     return result
 
 
@@ -785,12 +801,104 @@ def names(items):
     return named[0] if len(named) == 1 else "%s and %s" % (", ".join(named[:-1]), named[-1])
 
 
-def tell_worse(config, sha, view, found, summary):
+def speed_reply(config, topic_id, instance_id):
+    """Read the fix topic's opening and pin the passage used by the recurring Tell."""
+    answer = reporter_command(config, "read", topic_id, "--limit", "1")
+    require(answer.returncode == 0, "the existing speed fix topic could not be read (exit %s): %s"
+            % (answer.returncode, (answer.stderr or answer.stdout).strip()[:300]))
+    try:
+        topic, page, *sources = [json.loads(line) for line in answer.stdout.split("\n") if line.startswith("{")]
+        opening, = page["items"]
+        require(topic["topic"]["id"] == opening["topic_id"] == topic_id
+                and topic["topic"]["workspace_id"] == config.outcome
+                and topic["instance_id"] == page["instance_id"] == instance_id
+                and opening["reply_to"] is None and not (opening.get("whisper") or opening.get("withheld")
+                                                         or opening.get("removal") or opening.get("withdrawal")),
+                "the existing speed fix topic did not yield its readable opening message")
+        message = opening["id"]
+        source = opening
+        if opening.get("preview"):
+            source, = sources
+            require(source["source_ref"] == {"kind": "message", "id": message}
+                    and source["topic_id"] == topic_id and source["instance_id"] == instance_id
+                    and source["reply_to"] is None and not (source.get("whisper") or source.get("withheld")
+                                                            or source.get("removal") or source.get("withdrawal")),
+                    "the speed fix opening could not be read in full")
+        revision, body = source["revision"], source["body"]
+        require(isinstance(message, str) and message.startswith("m-") and type(revision) is int and revision > 0
+                and isinstance(body, str), "the existing speed fix opening has no exact revision")
+    except (ValueError, KeyError, TypeError) as error:
+        raise Refused("the existing speed fix opening could not be read: %s" % error) from None
+    line = next((line.strip()[:500] for line in body.splitlines() if line.strip()), "")
+    start = body.index(line) if line else 0
+    return {"message": message, "revision": revision, "start": start, "end": start + len(line)}
+
+
+def tell_speed_hold(config, topic_id, instance_id, operation, receipt_path, words):
+    def reply_receipt(index):
+        return receipt_path.with_name("reply-" + releases.digest([receipt_path.name, operation, index]) + ".json")
+
+    def send(op, source):
+        reply = ["--reply-to", source["message"]]
+        if source["end"] > source["start"]:
+            reply += ["--quote-revision", str(source["revision"]),
+                      "--quote-start", str(source["start"]), "--quote-end", str(source["end"])]
+        else:
+            reply += ["--without-quote", "The fix dossier opening has no words to quote."]
+        as_reporter(config, "post", topic_id, *words[:-1], "--operation", op, *reply, words[-1])
+
+    attempt, successor = operation, 1
+    try:
+        initial = reply_receipt(0)
+        try:
+            passage = json.loads(releases._read(initial, releases.MAX_FULL_BYTES))
+        except FileNotFoundError:
+            passage = speed_reply(config, topic_id, instance_id)
+            releases.publish_once(initial, releases.canonical(passage))
+        while True:
+            # Each passage is saved before sending. A lost response can be
+            # retried with the same operation and quote.
+            path = reply_receipt(successor)
+            try:
+                newer = json.loads(releases._read(path, releases.MAX_FULL_BYTES))
+            except FileNotFoundError:
+                break
+            require(newer["message"] == passage["message"]
+                    and (newer == passage or newer["revision"] > passage["revision"]),
+                    "the saved speed hold has an invalid replacement quote")
+            passage = newer
+            attempt = "%s-%d-r%d" % (operation, successor, passage["revision"])
+            successor += 1
+    except (KeyError, TypeError, ValueError, train_check.Refused, OSError) as error:
+        raise Refused("the speed hold reply could not be recovered: %s" % error) from None
+
+    try:
+        send(attempt, passage)
+    except ReporterRefused as error:
+        rejected = error.receipt
+        reason = (rejected.get("error") or {}).get("code")
+        if (rejected.get("kind") != "message.post" or rejected.get("instance_id") != instance_id
+                or rejected.get("operation_id") != attempt or rejected.get("status") != "rejected"
+                or rejected.get("recorded") is not True or reason not in ("REPLY_SOURCE_CHANGED", "MESSAGE_HELD")):
+            raise
+        newer = speed_reply(config, topic_id, instance_id)
+        require(newer["message"] == passage["message"] and (newer["revision"] > passage["revision"]
+                or (reason == "MESSAGE_HELD" and newer == passage)),
+                "the speed hold opening did not yield an updated quote")
+        try:
+            releases.publish_once(path, releases.canonical(newer))
+        except (train_check.Refused, OSError) as error:
+            raise Refused("the replacement speed hold quote could not be saved: %s" % error) from None
+        send("%s-%d-r%d" % (operation, successor, newer["revision"]), newer)
+
+
+def tell_worse(config, sha, view, found, summary, *, speed_ids=None, receipt_path=None):
     """02-worse (D15): each worse check told to the coordinator in its open fix topic, or in one the reporter starts,
     each write named from (check, SHA) so a deploy run again for SHA finds the same topic and post. Returns
     {check_id: topic_id}."""
     told, release = {}, view["candidate_release"]
-    speed_ids = {check["check_id"] for check in view["checks"] if check["source"] in speed_checks.SOURCES}
+    if speed_ids is None:
+        speed_ids = {check["check_id"] for check in view["checks"] if check["source"] in speed_checks.SOURCES}
     for item in found:
         check_id = item["check_id"]
         operation = "fix-%s-%s" % (check_id, sha[:12])
@@ -812,14 +920,87 @@ def tell_worse(config, sha, view, found, summary):
             title = outcome_checks.fix_title(item, release)
             body = outcome_checks.fix_body(item, release, summary, not known)
         if known:
-            as_reporter(config, "post", known["topic_id"], "--tells", view["coordinator"], "--subject", "check:" + check_id,
-                        "--operation", "fix-post-%s-%s" % (check_id, sha[:12]), body)
+            words = ["--tells", view["coordinator"], "--subject", "check:" + check_id, body]
+            if check_id in speed_ids:
+                # The rejected top-level operation from the previous tool
+                # cannot be reused for this in-stack request.
+                tell_speed_hold(config, known["topic_id"], view["instance_id"],
+                                "fix-reply-%s-%s" % (check_id, sha[:12]), receipt_path, words)
+            else:
+                as_reporter(config, "post", known["topic_id"], *words[:-1],
+                            "--operation", "fix-post-%s-%s" % (check_id, sha[:12]), body)
             told[check_id] = known["topic_id"]
         else:
             result = as_reporter(config, "start", config.outcome, "--title", title, "--with",
                                  view["coordinator"], "--operation", operation, body)
             told[check_id] = result["topic"]["id"]
     return told
+
+
+def speed_hold_identity(config, sha, head, view):
+    return {"instance": view["instance_id"], "outcome": config.outcome, "reporter": view["reader"],
+            "coordinator": view["coordinator"], "base": head, "candidate": sha,
+            "release": view["candidate_release"], "piece": view["release_piece"]}
+
+
+def pending_speed_hold(config, sha):
+    # A train can use another evidence directory when it resumes the same instance and candidate.
+    key = releases.digest({"outcome": config.outcome, "candidate": sha})
+    return config.instance.resolve() / "deploy-speed-holds" / (key + ".json")
+
+
+def save_speed_hold(config, sha, head, view, measured, found, summary):
+    """Save measured words and routing before any Tell can commit."""
+    speed_ids = {check["check_id"] for check in view["checks"] if check["source"] in speed_checks.SOURCES}
+    found_ids = {item["check_id"] for item in found}
+    if not speed_ids & found_ids:
+        return None
+    previous = {check_id: view["fix_topics"].get(check_id) for check_id in found_ids}
+    receipt = {"identity": speed_hold_identity(config, sha, head, view), "measured": measured,
+               "found": found, "summary": str(summary), "fix_topics": previous,
+               "speed_ids": sorted(speed_ids & found_ids)}
+    pending = pending_speed_hold(config, sha)
+    try:
+        pending.parent.mkdir(mode=0o700, exist_ok=True)
+        releases.publish_once(pending, releases.canonical(receipt))
+    except (train_check.Refused, OSError) as error:
+        raise Refused("the original speed hold could not be saved: %s; nothing was stopped" % error) from None
+    return pending, receipt
+
+
+def finish_speed_hold(config, sha, evidence, view, pending, receipt, *, held):
+    """Retry the same Tell and candidate run, then keep the completed receipt."""
+    found = receipt["found"]
+    routing = dict(view, fix_topics=receipt["fix_topics"])
+    report_key = releases.digest(receipt)
+    told = tell_worse(config, sha, routing, found, receipt["summary"], speed_ids=receipt["speed_ids"],
+                      receipt_path=pending.with_name(report_key))
+    record(evidence, "02-worse", {"told": told})
+    record_run(config, evidence, view, receipt["measured"], held, told)
+    recorded = evidence.resolve() / ("speed-hold-%s-%s.recorded.json" % (sha, report_key))
+    try:
+        releases.publish_once(recorded, releases.canonical(receipt))
+        pending.unlink(missing_ok=True)
+    except (train_check.Refused, OSError) as error:
+        raise Refused("the recorded speed hold could not be archived: %s; nothing was stopped" % error) from None
+
+
+def recover_speed_hold(config, sha, head, evidence, view):
+    pending = pending_speed_hold(config, sha)
+    try:
+        receipt = json.loads(releases._read(pending, releases.MAX_FULL_BYTES))
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, train_check.Refused) as error:
+        raise Refused("the original speed hold could not be read: %s; nothing was stopped" % error) from None
+    require(isinstance(receipt, dict) and receipt.get("identity") == speed_hold_identity(config, sha, head, view),
+            "the saved speed hold belongs to a different release context; nothing was stopped")
+    # Keep its run and Tell immutable. An owner may already have accepted the hold
+    # if only the original record-checks response or stage note was lost.
+    held = outcome_checks.worse(receipt["measured"], view)
+    finish_speed_hold(config, sha, evidence, view, pending, receipt, held=held)
+    if held:
+        raise Refused("%s got worse: %s" % (names(held), "; ".join(item["why"] for item in held)))
 
 
 def record_run(config, evidence, view, measured, found, told):
@@ -1011,7 +1192,7 @@ def admit(config, candidate, *, started_landing=False, trained=None, producer=No
         raise Refused(str(error))
 
 
-def outcome_summary(config, sha, head, evidence, summary, view):
+def outcome_summary(config, sha, head, evidence, summary, view, *, seeds=None):
     """Return the summary, its evidence path and the times of any fresh speed pair."""
     if view is None:
         if config.outcome:
@@ -1025,6 +1206,8 @@ def outcome_summary(config, sha, head, evidence, summary, view):
         require(not needs_summary, "the merged train has no release check summary for %s; nothing was stopped"
                 % ", ".join(needs_summary))
     written = json.loads(Path(summary).read_text()) if summary is not None else None
+    if isinstance(written, dict):
+        written.pop("speed_seed", None)
     paired = [check for check in active if check["source"] in speed_checks.SOURCES]
     if not paired:
         return written, (Path(summary).resolve() if summary is not None else None), None
@@ -1036,7 +1219,7 @@ def outcome_summary(config, sha, head, evidence, summary, view):
     directory.mkdir(exist_ok=True)
     place = Path(mkdtemp(prefix="run-", dir=directory))
     try:
-        speed = release_speed.confirm(config.live, head, sha, place, paired, instance=config.instance)
+        speed = release_speed.confirm(config.live, head, sha, place, paired, instance=config.instance, seeds=seeds)
         written = speed if written is None else release_speed.append(written, speed)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, release_check.Refused) as error:
         record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place), "refused": str(error)})
@@ -1045,12 +1228,20 @@ def outcome_summary(config, sha, head, evidence, summary, view):
     require(current.returncode == 0 and current.stdout.strip() == head,
             "the live checkout changed during the release speed check; nothing was stopped")
     record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place),
-                                  "tools": speed["tools"], "gate": speed["speed_gate"]})
+                                  "tools": speed["tools"], "gate": speed["speed_gate"],
+                                  **({"seed": speed["speed_seed"]} if "speed_seed" in speed else {})})
     return written, (place / "speed.json").resolve(), (speed["started_at"], speed["finished_at"])
 
 
 def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, live_since=None, known_reds=None,
            train=None, github=None, revert=()):
+    seed_directory = None if dry else getattr(config, "speed_seed_dir", None)
+    with release_speed_seed.for_deploy(seed_directory) as seeds:
+        return _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds,
+                       train, github, revert, seeds)
+
+
+def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds, train, github, revert, seeds):
     require(re.fullmatch(r"[0-9a-f]{40}", sha or ""), "give the full 40-character commit, not %r" % sha)
     require((summary is None) != (train is None), "the deploy takes a release check's summary or a merged train, one of them")
     evidence.mkdir(parents=True, exist_ok=True)
@@ -1154,8 +1345,11 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
             require(view["reader"] in view["members"] and view["reader"] != view["coordinator"],
                     "the reporter, %s, must be a member of %s and not its coordinator (%s); nothing was stopped"
                     % (view["reader"], config.outcome, view["coordinator"]))
+            if not dry:
+                recover_speed_hold(config, sha, head, evidence, view)
         try:
-            written, reading_evidence, record_times = outcome_summary(config, sha, head, evidence, summary, view)
+            written, reading_evidence, record_times = outcome_summary(config, sha, head, evidence, summary, view,
+                                                                     seeds=seeds if sha != head else None)
         except train_check.Refused as error:
             raise Refused(str(error)) from None
     if written is not None:
@@ -1180,9 +1374,13 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
                                        "titles": [outcome_checks.fix_title(item, view["candidate_release"]) for item in found]})
         if not dry:
             # 02-worse, then 02-run: told before the run is written, since a reading never changes and a worse one names its fix topic.
-            told = tell_worse(config, sha, view, found, reading_evidence)
-            record(evidence, "02-worse", {"told": told})
-            record_run(config, evidence, view, measured, found, told)
+            pending = save_speed_hold(config, sha, head, view, measured, found, reading_evidence)
+            if pending:
+                finish_speed_hold(config, sha, evidence, view, *pending, held=found)
+            else:
+                told = tell_worse(config, sha, view, found, reading_evidence)
+                record(evidence, "02-worse", {"told": told})
+                record_run(config, evidence, view, measured, found, told)
     # The verdict: anything worse first, then a summary that did not pass. Nothing has stopped.
     if found:
         raise Refused("%s got worse: %s" % (names(found), "; ".join(item["why"] for item in found)))
@@ -1193,6 +1391,8 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
         measured['train']['admission'] = trained['admission']
     if record_times is not None:
         measured["speed_gate"] = {key: written["speed_gate"][key] for key in ("rule", "replayed")}
+        if "speed_seed" in written:
+            measured["speed_seed"] = written["speed_seed"]
     measured = dict(measured, **steps_beyond_policy(config, head))
     group = ((trained["group_head"], trained["group_carries"], [item["item"] for item in trained["items"]])
              if trained and "group_head" in trained else None)
@@ -1387,6 +1587,16 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
         raise Refused("%s is live but the record of release %d was not written (%s); write it, and those after it, "
                       "with: %s" % (this, failed["release"], (failed["stdout"] or failed["stderr"]).strip()[:300],
                                     " && ".join(" ".join(argv) for argv in commands[len(writes) - 1:])))
+
+    # Retain only the seed of a verified, recorded new release. Remote publication can
+    # fail independently of what is already live, so it does not decide which seed to keep.
+    seed = written.get("speed_seed") if record_times is not None else None
+    if planned is not None and seeds is not None and seed is not None and "capture_ms" in seed["boards"]["candidate"]:
+        try:
+            seeds.publish(planned["commit"], seed["candidate_key"], seed.get("qualification_proof"))
+            record(evidence, "12-speed-seed", {"commit": planned["commit"], "retained": True})
+        except (OSError, ValueError) as error:
+            print("The verified release could not complete speed seed publication: %s" % error)
 
     # 9. Publish only a verified, recorded NEW release; a restart never moves the remote branch.
     if planned is not None:

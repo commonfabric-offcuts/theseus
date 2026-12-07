@@ -3019,6 +3019,10 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
             self.assertEqual(compare.call_args.args[:3], (self.config.live, HEAD, SHA))
             self.assertEqual(compare.call_count, 2)
         [run] = host.recorded_runs
+        [start] = host.wrote("start")
+        self.assertEqual(start[1:7], ["building-theseus", "--title", "%s held at the release 20 candidate" % check["name"],
+                                      "--with", "agent-a", "--operation"])
+        self.assertEqual(host.wrote("post"), [])
         self.assertEqual(run["readings"][0]["value"], 160)
         self.assertEqual(run["base"]["readings"][0]["value"], 110)
         self.assertEqual(run["readings"][0]["detail"]["runs"], [150, 160, 170])
@@ -3030,6 +3034,96 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         with mock.patch.object(deploy.release_speed, "measure", side_effect=AssertionError("cannot measure away a hold")):
             with self.assertRaisesRegex(deploy.Refused, "pending owner acceptance"):
                 deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, held)
+
+    def test_a_recurring_speed_hold_retries_the_committed_tell_and_records_the_original_pair(self):
+        check = speed_checks.definitions()[0]
+        view = dict(live_view(), checks=[check], readings={},
+                    fix_topics={check["check_id"]: {"topic_id": "t-open", "commit": "a" * 40}})
+        first = self.pair({check["source"]: [150, 160, 170]}, {check["source"]: [100, 110, 120]})
+        revised = dict(view, checks=[dict(check, source=UNITS_CHECK["source"])])
+        host = ChecksHost(self.config, checks=[(json.dumps(snapshot), 0) for snapshot in (view, view, view, revised, view)],
+                          record_checks=2)
+        opening = "\n  Café 📋 speed finding.\n\nOriginal details.\u2028Still the same opening."
+        edited = "Updated speed finding."
+        operation = "fix-reply-%s-%s" % (check["check_id"], SHA[:12])
+        tells, reads, rejected, held = [], [], [], []
+
+        def refusal(argv, attempt, code):
+            receipt = {"kind": "message.post", "instance_id": "i-1", "operation_id": attempt, "recorded": True,
+                       "status": "rejected", "error": {"code": code, "retryable": False}}
+            return subprocess.CompletedProcess(argv, 2, json.dumps(receipt), "")
+
+        def run(argv, **kwargs):
+            if argv == [self.config.python, "-I", "-B", str(self.config.live / "bin/aim-next"), "--profile",
+                        str(self.config.reporter_profile), "--json", "read", "t-open", "--limit", "1"]:
+                reads.append(argv)
+                if len(reads) == 1:
+                    return subprocess.CompletedProcess(argv, 1, "", "Opening unavailable on the first read")
+                revision, body = (5, edited) if rejected else (4, opening)
+                rows = [{"instance_id": "i-1", "topic": {"id": "t-open", "workspace_id": self.config.outcome}},
+                        {"instance_id": "i-1", "items": [{"id": "m-opening", "topic_id": "t-open", "body": "Preview…",
+                                                         "preview": True, "reply_to": None, "revision": 3}]},
+                        {"instance_id": "i-1", "source_ref": {"kind": "message", "id": "m-opening"},
+                         "topic_id": "t-open", "reply_to": None, "revision": revision, "body": body}]
+                return subprocess.CompletedProcess(argv, 0, "\n".join(json.dumps(row, ensure_ascii=False) for row in rows), "")
+            if argv[7:9] == ["post", "t-open"]:
+                self.assertEqual(argv[3:7], [str(self.config.live / "bin/aim-next"), "--profile",
+                                            str(self.config.reporter_profile), "--json"])
+                address = ["--tells", "agent-a", "--subject", "check:" + check["check_id"]]
+                if not rejected:
+                    self.assertEqual(argv[9:-1], [*address, "--operation", operation,
+                                                  "--reply-to", "m-opening", "--quote-revision", "4",
+                                                  "--quote-start", "3", "--quote-end", str(3 + len("Café 📋 speed finding."))])
+                    rejected.append(argv)
+                    return refusal(argv, operation, "REPLY_SOURCE_CHANGED")
+                attempt = argv[argv.index("--operation") + 1]
+                self.assertIn(attempt, (operation + "-1-r5", operation + "-2-r5"))
+                self.assertEqual(argv[9:-1], [*address, "--operation", attempt,
+                                              "--reply-to", "m-opening", "--quote-revision", "5",
+                                              "--quote-start", "0", "--quote-end", str(len(edited))])
+                if attempt.endswith("-1-r5"):
+                    held.append(argv)
+                    return refusal(argv, attempt, "MESSAGE_HELD")
+                if not tells:
+                    tells.append(argv)
+                    return subprocess.CompletedProcess(argv, 75, "", "Response lost after committing the Tell")
+                self.assertEqual(argv, tells[0])
+            return host(argv, **kwargs)
+
+        with mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
+                mock.patch.object(deploy.release_speed, "measure", return_value=first) as measure:
+            self.assertIn("Opening unavailable on the first read", self.refused(run))
+            pending = deploy.pending_speed_hold(self.config, SHA)
+            original = pending.read_bytes()
+            self.assertIn("MESSAGE_HELD", self.refused(run))
+            self.assertIn("Response lost after committing the Tell", self.refused(run))
+            self.assertEqual(host.recorded_runs, [])
+            alias = self.instance.with_name("instance-alias")
+            alias.symlink_to(self.instance, target_is_directory=True)
+            self.assertEqual(deploy.pending_speed_hold(self.config._replace(instance=alias), SHA), pending)
+            self.evidence = self.evidence.with_name("retry-evidence")
+            self.assertIn("the candidate's run of the outcome's checks was not written", self.refused(run))
+            self.assertEqual(pending.read_bytes(), original)
+            host.record_checks = 0
+            self.assertIn("got worse in every run", self.refused(run))
+            self.assertEqual(measure.call_count, 2, "a retry uses the first confirmed pair")
+
+        self.assertEqual(len(reads), 4)
+        self.assertEqual(len(rejected), 1)
+        first_held, retried_held = held
+        self.assertEqual(first_held, retried_held)
+        self.assertEqual(len(tells), 1)
+        self.assertFalse(pending.exists())
+        [recorded] = self.evidence.glob("speed-hold-*.recorded.json")
+        self.assertEqual(recorded.read_bytes(), original)
+        first_attempt, successful = host.recorded_runs
+        self.assertEqual(successful, first_attempt)
+        self.assertEqual(successful["started_at"], first["started_at"])
+        self.assertEqual(successful["readings"][0]["fix_topic_id"], "t-open")
+        self.assertEqual(successful["readings"][0]["detail"]["runs"], [150, 160, 170])
+        self.assertEqual(host.wrote("start"), [])
+        self.assertEqual(host.wrote("stage-note"), [["stage-note", PIECE["id"], "Held: %s got worse." % check["name"]]])
+        self.assertEqual(self.kills, [])
 
     def test_an_owner_accepted_local_summary_can_record_a_fresh_speed_pair(self):
         class ReachedReleasePlan(Exception):
@@ -3056,10 +3150,12 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
         retry = pair("2026-11-07T06:05:00-08:00", "2026-11-07T06:08:00-08:00", [161, 173, 180], [105, 115, 121])
         summary_bytes = self.summary.read_bytes()
         host = ChecksHost(self.config)
+        host.refuse.add("stage-note")
 
         def run(argv, **kwargs):
             if "checks" in argv and "--live" in argv:
                 view = core.store.view("agent-b", "outcome_live", {"workspace_id": "w1", "commit": SHA})
+                view["release_piece"] = PIECE
                 return subprocess.CompletedProcess(argv, 0, json.dumps(view), "")
             if "record-checks" in argv:
                 payload = json.loads(Path(argv[argv.index("--run") + 1]).read_text())
@@ -3072,13 +3168,13 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
 
         with mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}] * 2), \
                 mock.patch.object(deploy.release_speed, "measure", side_effect=[first, first, retry, retry]) as measure, \
-                mock.patch.object(deploy, "tell_worse", side_effect=lambda config, sha, view, found, evidence:
+                mock.patch.object(deploy, "tell_worse", side_effect=lambda config, sha, view, found, evidence, **kwargs:
                                   {row["check_id"]: "t1" for row in found}), \
                 mock.patch.object(deploy, "release_plan", side_effect=ReachedReleasePlan):
-            self.assertIn("got worse in every run", self.refused(run))
+            self.assertIn("stage-note was not written", self.refused(run))
             stopped = core.checks_view()["loop"]["candidate"]
             self.assertEqual(stopped["state"], "stopped")
-            self.assertIn("pending owner acceptance", self.refused(run))
+            self.assertIn("stage-note was not written", self.refused(run))
             self.assertEqual(measure.call_count, 2, "a retry cannot measure away the hold")
 
             args = {"run_id": stopped["run_id"], "why": "Accept this exact candidate"}
@@ -3090,6 +3186,7 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
                 self.deploy(run)
 
         latest = core.checks_view()["loop"]["candidate"]
+        self.assertEqual(len(host.wrote("stage-note")), 2, "recovery must not restore the hold after owner acceptance")
         self.assertEqual(latest["state"], "accepted")
         self.assertNotEqual(latest["run_id"], stopped["run_id"])
         self.assertEqual((latest["worse"][0]["now"], latest["worse"][0]["base"]), (173, 115))
@@ -3278,6 +3375,74 @@ class OutcomeChecksWithTheRelease(Restarting):
         self.assertEqual(json.loads((self.evidence / "03-stage.json").read_text())["entered"], "deploy")
         self.assertEqual(len([argv for argv in host.calls if "--live" in argv]), 1, "nothing is read or written once the release is live")
         self.assertNotIn("12-checks", self.records())
+
+    def speed_seed_release(self, root_status):
+        self.stubs(root=root_status)
+        cache = Path(self.tmp.name) / "ssd"
+        cache.mkdir()
+        self.config = self.config._replace(speed_seed_dir=str(cache))
+        retained = cache / deploy.release_speed_seed.LATEST
+        retained.write_bytes(b"previous verified seed")
+        key = {"commit": SHA, "archive": "a" * 64, "recipe": "b" * 64}
+        detail = {"candidate_key": key, "boards": {"candidate": {"capture_ms": 4}}, "saved_ms": 48000}
+        host = ChecksHost(self.config, checks=[(json.dumps(live_view()) + "\n", 0)])
+
+        def summary(config, sha, head, evidence, path, view, *, seeds):
+            board = seeds.staging / "unmeasured"
+            board.mkdir()
+            for name in deploy.release_speed_seed.FILES:
+                (board / name).write_text(name)
+            seeds.save(board, key, 53000)
+            written = json.loads(path.read_text())
+            written["speed_gate"] = {"rule": speed_checks.CONFIRM_TIMINGS, "replayed": False}
+            written["speed_seed"] = detail
+            return written, path, (written["started_at"], written["finished_at"])
+
+        publish = deploy.release_speed_seed.Seeds.publish
+
+        def after_verification(seeds, *args):
+            self.assertEqual(retained.read_bytes(), b"previous verified seed")
+            self.assertTrue(json.loads((self.evidence / "10-verify.json").read_text())["deployed_at"])
+            self.assertEqual(json.loads((self.evidence / "11-release.json").read_text())["writes"][-1]["exit"], 0)
+            return publish(seeds, *args)
+
+        with mock.patch.object(deploy, "outcome_summary", summary), \
+                mock.patch.object(deploy.release_speed_seed.Seeds, "publish", after_verification):
+            if root_status == 200:
+                self.completed(host)
+            else:
+                with self.assertRaisesRegex(deploy.Refused, "did not verify"):
+                    self.run_deploy(host)
+
+        self.assertEqual(list(cache.glob("speed-seed-*")), [])
+        return retained, detail
+
+    def test_a_verified_release_retains_the_seed_and_records_saved_time(self):
+        retained, detail = self.speed_seed_release(200)
+        self.assertNotEqual(retained.read_bytes(), b"previous verified seed")
+        receipt = json.loads((self.evidence / "release-20.json").read_text())
+        self.assertEqual(receipt["measurements"]["speed_seed"], detail)
+        self.assertIn("12-speed-seed", self.records())
+
+    def test_a_failed_verification_keeps_the_previous_seed(self):
+        retained, _ = self.speed_seed_release(503)
+        self.assertEqual(retained.read_bytes(), b"previous verified seed")
+        self.assertFalse((self.evidence / "release-20.json").exists())
+
+    def test_a_local_summary_cannot_supply_speed_seed_publication_metadata(self):
+        cache = Path(self.tmp.name) / "ssd"
+        cache.mkdir()
+        self.config = self.config._replace(speed_seed_dir=str(cache))
+        written = json.loads(self.summary.read_text())
+        written["speed_seed"] = {"boards": {"candidate": {"capture_ms": 1}}}
+        self.summary.write_text(json.dumps(written))
+        host = ChecksHost(self.config, checks=[(json.dumps(live_view()) + "\n", 0)])
+        with mock.patch.object(deploy.release_speed_seed.Seeds, "publish",
+                               side_effect=AssertionError("This deploy made no speed pair")):
+            self.completed(host)
+        receipt = json.loads((self.evidence / "release-20.json").read_text())
+        self.assertNotIn("speed_seed", receipt["measurements"])
+        self.assertEqual(list(cache.iterdir()), [])
 
 
 class TheDeployAgainstAStore(DeployAgainstStoreCases, test_agent_cli.AgentCLIBase):

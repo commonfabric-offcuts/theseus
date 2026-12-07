@@ -3,6 +3,7 @@ from __future__ import annotations
 """Measure exact release trees with a paired Chrome for Testing fixture (455)."""
 
 import argparse
+from functools import partial
 from hashlib import sha256
 import json
 import math
@@ -12,19 +13,81 @@ import shutil
 import subprocess
 import sys
 import tarfile
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
+from time import monotonic
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aim_next import host_work, speed_checks
-from tools import checks as outcome_checks, release_check
+from tools import checks as outcome_checks, release_check, release_speed_seed
 
 HARNESS = Path(__file__).resolve().parents[1]
 NATIVE = HARNESS / "tools/release_speed_native.mjs"
+FIXTURE = HARNESS / "tools/release_speed_fixture.py"
 RUNTIME_TREES = ("aim_next", "web", "tools")
-HARNESS_FILES = (NATIVE, HARNESS / "tools/release_speed_probe.mjs", HARNESS / "tools/release_speed_fixture.py",
+HARNESS_FILES = (NATIVE, HARNESS / "tools/release_speed_probe.mjs", FIXTURE,
                  HARNESS / "tests/fixtures/scale_history.py", HARNESS / "tests/fixtures/scale_1250.py")
+RECIPE_FILES = (*HARNESS_FILES, Path(__file__), Path(release_speed_seed.__file__), Path(speed_checks.__file__))
+
+
+class SeedUnavailable(ValueError):
+    """An optional seed could not serve this comparison."""
+
+
+def elapsed_ms(started):
+    return round((monotonic() - started) * 1000)
+
+
+def seed_fixture(checkout, board, source=None, *, env=None, lease=()):
+    command = ["/usr/bin/python3", "-B", str(FIXTURE), str(checkout), str(board), "--seed-only", "--routine"]
+    if source is not None:
+        command.extend(["--copy-from", str(source)])
+    result = subprocess.run(command, capture_output=True, text=True, timeout=600, env=env, pass_fds=lease)
+    if result.returncode:
+        raise ValueError("The speed fixture could not be prepared: %s" % result.stderr.strip()[-1200:])
+
+
+def prepare_seeds(seeds, browser, live, next_, archives, *, base, candidate, recipe,
+                  reuse, qualify=False, retain=True, seed_board=None):
+    seed_board = seed_fixture if seed_board is None else seed_board
+    browser.mkdir()
+    keys = {"base": {"commit": base, "archive": archives["live"], "recipe": recipe},
+            "candidate": {"commit": candidate, "archive": archives["candidate"], "recipe": recipe}}
+    actions = {}
+    for side, checkout in (("base", live), ("candidate", next_)):
+        board = browser / (side + "-fixture")
+        started = monotonic()
+        bundle = (seeds.latest if reuse and side == "base" else
+                  seeds.candidate if qualify and side == "candidate" else None)
+        miss = None
+        if bundle is not None:
+            try:
+                with TemporaryDirectory(prefix="read-", dir=browser) as directory:
+                    seeded = seeds.unpack(bundle, Path(directory), keys[side])
+                    seed_board(checkout, board, Path(directory))
+                copied = elapsed_ms(started)
+                actions[side] = {"action": "copied", "ms": copied, "original_seed_ms": seeded}
+                continue
+            except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, subprocess.SubprocessError) as error:
+                if qualify:
+                    raise SeedUnavailable(str(error)) from error
+                miss = str(error)
+                if board.exists():
+                    shutil.rmtree(board)
+        started = monotonic()
+        seed_board(checkout, board)
+        actions[side] = {"action": "seeded", "ms": elapsed_ms(started)}
+        if miss is not None:
+            actions[side]["cache_miss"] = miss
+        if side == "candidate" and retain:
+            capture = monotonic()
+            try:
+                seeds.save(board, keys[side], actions[side]["ms"])
+                actions[side]["capture_ms"] = elapsed_ms(capture)
+            except (OSError, ValueError, tarfile.TarError) as error:
+                actions[side]["capture_error"] = str(error)
+    return {"boards": actions, "candidate_key": keys["candidate"]}
 
 
 def sample_values(sample):
@@ -87,8 +150,8 @@ def archive(repo, commit, destination, tarball):
 
 
 @host_work.comparison()
-def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, node=None, instance=None):
-    """Keep only readings and request traces. No fixture databases survive a release check."""
+def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, node=None, instance=None, prepare=None):
+    """Keep readings and traces. An optional plan stages pristine seeds before Chrome opens them."""
     chrome = release_check.chrome_path(chrome)
     playwright = release_check.playwright_path(playwright)
     node = node or shutil.which("node")
@@ -96,6 +159,7 @@ def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, no
         raise ValueError("The speed check needs the release check's Node executable")
     evidence.mkdir(parents=True, exist_ok=True)
     started = release_check.now()
+    started_clock = monotonic()
     with host_work.test_environment(instance=instance) as (test_env, lease):
         scratch = Path(mkdtemp(prefix="release-speed-", dir=test_env["TMPDIR"]))
         test_env["AIM_SPEED_TEMP_LEASE"] = str(lease[0])
@@ -107,6 +171,9 @@ def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, no
             harness = sha256(b"".join(path.read_bytes() for path in HARNESS_FILES)).hexdigest()
             browser_evidence = scratch / "browser"
             receipt = browser_evidence / "speed.json"
+            # Preparation and the browser hold the same owned-temp lease.
+            seed_board = partial(seed_fixture, env=test_env, lease=lease)
+            seeded = prepare(browser_evidence, live, next_, archives, seed_board=seed_board) if prepare is not None else None
             try:
                 with (evidence / "browser.log").open("w") as log:
                     cleanup = False
@@ -128,9 +195,12 @@ def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, no
     tools = {"release-speed": harness, "speed-chrome": report["version"],
              "speed-node": subprocess.check_output([node, "--version"], text=True).strip(),
              "speed-playwright": json.loads((Path(playwright) / "package.json").read_text())["version"]}
+    if seeded is not None:
+        seeded["pair_ms"] = elapsed_ms(started_clock)
     return {"commit": candidate, "started_at": started, "finished_at": release_check.now(),
             "tools": tools, "archives": archives, "steps": [measured["candidate"]],
-            "base": {"commit": base, "tools": tools, "steps": [measured["base"]]}}
+            "base": {"commit": base, "tools": tools, "steps": [measured["base"]]},
+            **({"speed_seed": seeded, "fixture": report["fixture"]} if seeded is not None else {})}
 
 
 def runtime_trees(repo, commit):
@@ -180,10 +250,37 @@ def _gate_step(summary, gate, replay=None):
     return dict(summary, steps=[dict(step, **decision)])
 
 
-def confirm(repo, base, candidate, evidence, checks, *, instance=None):
+def seed_equivalence(fresh, copied):
+    if any(fresh[key] != copied[key] for key in ("tools", "archives", "fixture")):
+        raise SeedUnavailable("The copied comparison used different tools, archived trees or fixture shape")
+    checks = speed_checks.definitions()
+    original = _paired_series(fresh, fresh["base"]["commit"], fresh["commit"], checks)
+    repeated = _paired_series(copied, fresh["base"]["commit"], fresh["commit"], checks)
+    outside_floor = {}
+    for side, fresh_series, copied_series in zip(("base", "candidate"), original, repeated):
+        for check in checks:
+            source = check["source"]
+            if source not in speed_checks.TIMINGS:
+                continue
+            baseline, reading = fresh_series[source], copied_series[source]
+            if (speed_checks.timing_trips(check, baseline, reading)
+                    or speed_checks.timing_trips(dict(check, better="higher"), baseline, reading)):
+                outside_floor[side + "/" + source] = {"fresh": baseline, "copied": reading}
+    return outside_floor
+
+
+def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=None):
     """Compare once, and replay the exact pair at most once for timing confirmation."""
+    started = monotonic()
+    options = {}
+    if seeds is not None:
+        recipe = sha256(b"".join(sha256(path.read_bytes()).digest() for path in RECIPE_FILES)).hexdigest()
+        proof = {"recipe": recipe}
+        qualified = seeds.proof() == proof
+        prepare = partial(prepare_seeds, seeds, base=base, candidate=candidate, recipe=recipe)
+        options = {"prepare": partial(prepare, reuse=qualified)}
     trees = {"live": runtime_trees(repo, base), "candidate": runtime_trees(repo, candidate)}
-    first = measure(repo, base, candidate, evidence, instance=instance)
+    first = measure(repo, base, candidate, evidence, instance=instance, **options)
     baseline, current = _paired_series(first, base, candidate, checks)
     archives = first["archives"]
     matching = trees["live"] == trees["candidate"] and archives["live"] == archives["candidate"]
@@ -191,7 +288,9 @@ def confirm(repo, base, candidate, evidence, checks, *, instance=None):
     tripped = [check["source"] for check in checks if check["source"] in speed_checks.TIMINGS
                and speed_checks.timing_trips(check, baseline[check["source"]], current[check["source"]])]
     if tripped and not matching:
-        replay = measure(repo, base, candidate, evidence / "confirmation", instance=instance)
+        if seeds is not None:
+            options["prepare"] = partial(prepare, reuse=qualified, retain=False)
+        replay = measure(repo, base, candidate, evidence / "confirmation", instance=instance, **options)
         _paired_series(replay, base, candidate, checks)
         if replay["tools"] != first["tools"]:
             raise ValueError("The speed confirmation used different tools from the first pair")
@@ -203,6 +302,29 @@ def confirm(repo, base, candidate, evidence, checks, *, instance=None):
     if replay is not None:
         result["finished_at"] = replay["finished_at"]
     result["speed_gate"] = {"rule": gate, "trees": trees, "archives": archives, "replayed": replay is not None}
+    if seeds is not None:
+        detail = first["speed_seed"]
+        detail["qualification"] = {"status": "previously-qualified" if qualified else "awaiting-comparison"}
+        detail["saved_ms"] = sum(
+            pair["speed_seed"]["boards"]["base"].get("original_seed_ms", 0)
+            - pair["speed_seed"]["boards"]["base"]["ms"]
+            for pair in (first, replay) if pair is not None
+            and pair["speed_seed"]["boards"]["base"]["action"] == "copied")
+        if replay is not None:
+            detail["confirmation"] = {key: replay["speed_seed"][key] for key in ("boards", "pair_ms")}
+        if not qualified and seeds.latest.is_file() and "capture_ms" in detail["boards"]["candidate"]:
+            try:
+                copied = measure(repo, base, candidate, evidence / "seed-qualification", instance=instance,
+                                 prepare=partial(prepare, reuse=True, qualify=True))
+                differences = seed_equivalence(first, copied)
+                detail["qualification"] = {"status": "outside-floor" if differences else "passed",
+                                           "differences": differences,
+                                           **{key: copied["speed_seed"][key] for key in ("boards", "pair_ms")}}
+                if not differences:
+                    detail["qualification_proof"] = proof
+            except SeedUnavailable as error:
+                detail["qualification"] = {"status": "unavailable", "reason": str(error)}
+        detail["elapsed_ms"] = elapsed_ms(started)
     return result
 
 
@@ -215,7 +337,7 @@ def append(summary, speed):
     return dict(summary, tools={**tools, **speed["tools"]}, steps=summary["steps"] + speed["steps"],
                 base=dict(speed["base"], tools={**base.get("tools", tools), **speed["base"]["tools"]},
                           steps=base.get("steps", []) + speed["base"]["steps"]),
-                **({"speed_gate": speed["speed_gate"]} if "speed_gate" in speed else {}))
+                **{key: speed[key] for key in ("speed_gate", "speed_seed") if key in speed})
 
 
 def main():
