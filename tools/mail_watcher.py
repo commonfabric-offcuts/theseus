@@ -378,15 +378,32 @@ def watch(args, publish, password, status=None):
             delay = min(delay * 2, RETRY_MAX_SECONDS)
 
 
+def stop_watcher(status, reason):
+    status.record('stopped', reason=reason)
+    print(reason, file=sys.stderr)
+    return 0
+
+
 def run_watcher(args):
-    lock = os.open(args.state_dir / 'watcher.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    status_path = args.state_dir / 'status.json'
+    unusable_lock = 'The mailbox cursor lock cannot be used.'
+    try:
+        lock = os.open(args.state_dir / 'watcher.lock',
+                       os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    except OSError:
+        return stop_watcher(WatcherStatus(status_path), unusable_lock)
     with os.fdopen(lock, 'rb') as stream:
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SetupError('Another mail watcher already holds the inbox cursor.') from None
-        status = WatcherStatus(args.state_dir / 'status.json')
+        except OSError:
+            return stop_watcher(WatcherStatus(status_path), unusable_lock)
+        status = WatcherStatus(status_path)
         try:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise SetupError(unusable_lock)
             status.record('starting')
             password = read_password(args.password_file)
             outbox = args.state_dir / 'outbox'
@@ -395,9 +412,7 @@ def run_watcher(args):
             publish = Publisher(args.cli, args.mail_profile, outbox, args.topic, args.recipient)
             watch(args, publish, password, status)
         except SetupError as error:
-            status.record('stopped', reason=str(error))
-            print(str(error), file=sys.stderr)
-            return 0
+            return stop_watcher(status, str(error))
         except Exception as error:
             reason = type(error).__name__
             try:

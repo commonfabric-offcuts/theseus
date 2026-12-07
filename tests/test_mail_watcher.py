@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from email.message import EmailMessage
+import fcntl
 import hashlib
 import imaplib
 import json
@@ -236,6 +237,37 @@ class MailWatcherTest(unittest.TestCase):
         self.assertEqual(failed['state'], 'failed')
         self.assertEqual(failed['reason'], 'RuntimeError')
         self.assertNotIn('private details', status_path.read_text())
+
+    def test_unsafe_lock_records_stop_without_changing_its_target(self):
+        root = self.state.parent
+        status = watcher.WatcherStatus(root / 'status.json')
+        status.posted()
+        last_posted = status.last_email_posted_ms
+        target = root / 'other-file'
+        target.write_text('fixture')
+        (root / 'watcher.lock').symlink_to(target)
+        with patch.object(watcher, 'read_password') as read:
+            self.assertEqual(watcher.run_watcher(SimpleNamespace(state_dir=root)), 0)
+        read.assert_not_called()
+        saved = json.loads(status.path.read_text())
+        self.assertEqual(saved['state'], 'stopped')
+        self.assertEqual(saved['reason'], 'The mailbox cursor lock cannot be used.')
+        self.assertEqual(saved['last_email_posted_ms'], last_posted)
+        self.assertEqual(target.read_text(), 'fixture')
+
+    def test_busy_lock_preserves_running_watchers_status(self):
+        root = self.state.parent
+        status = watcher.WatcherStatus(root / 'status.json')
+        status.record('watching')
+        previous = status.path.read_bytes()
+        lock = root / 'watcher.lock'
+        lock.touch(mode=0o600)
+        with lock.open('rb') as holder, patch.object(watcher, 'read_password') as read:
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(watcher.SetupError, 'already holds the inbox cursor'):
+                watcher.run_watcher(SimpleNamespace(state_dir=root))
+        read.assert_not_called()
+        self.assertEqual(status.path.read_bytes(), previous)
 
     def test_password_is_normalized_and_exposed_or_missing_files_are_refused(self):
         password = self.state.parent / 'app-password'
