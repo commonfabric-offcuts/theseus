@@ -523,8 +523,9 @@ visible outputs from the past 14 days in newest-first order. The separate
 
 The output views look up candidate operations through indexed payload sources,
 file carriers and authored Notebook revisions. Larger candidate sets stay
-scoped to those sources. The page cursor keeps the same newest-first order
-across files, payloads, pages and releases.
+scoped to those sources. A Team request reads the payload index once and
+keeps a page of readable payload operations for each requested agent. The
+cursor keeps the same newest-first order across files, payloads, pages and releases.
 
 `workspace_team_card_output_history` takes
 `{workspace_id, actor_id, limit?, cursor?}` and returns

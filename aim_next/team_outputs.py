@@ -89,13 +89,6 @@ CARRIER_OPERATIONS = """
     CROSS JOIN messages m ON m.id=f.message_id
     WHERE i.actor_id=:member AND m.author_id=i.actor_id
 """
-PAYLOAD_OPERATIONS = """
-    SELECT m.operation_id
-    FROM message_acts a INDEXED BY cover_payloads
-    CROSS JOIN messages m ON m.id=json_extract(a.value,'$.payload.message_id')
-    WHERE a.kind='cover' AND a.owner='' AND json_extract(a.value,'$.payload.message_id') IS NOT NULL
-      AND m.author_id=:member
-"""
 PAGE_OPERATIONS = "SELECT operation_id FROM memory_revisions WHERE author_id=:member"
 
 # If the small lookup fills, keep its source index in SQL. The candidate set
@@ -103,8 +96,6 @@ PAGE_OPERATIONS = "SELECT operation_id FROM memory_revisions WHERE author_id=:me
 _EXPANDED_OPERATIONS = """
     (
       SELECT value AS operation_id FROM json_each(:exact_operations)
-      UNION
-""" + PAYLOAD_OPERATIONS + """ AND :expand_payloads
       UNION
 """ + CARRIER_OPERATIONS + """ AND :expand_files
       UNION
@@ -117,19 +108,41 @@ KNOWN_LEGACY_OUTPUTS = OP_OUTPUTS.format(operations=_KNOWN_OPERATIONS, **_LEGACY
 TIMED_OUTPUTS = OP_OUTPUTS.format(operations=_EXPANDED_OPERATIONS, **_RECORDED)
 LEGACY_OUTPUTS = OP_OUTPUTS.format(operations=_EXPANDED_OPERATIONS, **_LEGACY)
 
+CURRENT_PAYLOAD = """
+    AND root.private_to IS NULL
+    AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=root.id AND r.kind='unsent')
+    AND a.revision=(SELECT max(b.revision) FROM message_acts b
+                    WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='')
+"""
+
 POST_PAYLOADS = """
     SELECT a.id,a.value,root.id AS root_id
     FROM messages m
     CROSS JOIN message_acts a INDEXED BY cover_payloads
     JOIN messages root ON root.id=a.message_id AND root.topic_id=m.topic_id
     WHERE m.id=? AND """ + PAYLOAD_FOR_POST + """
-      AND root.private_to IS NULL
-      AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=root.id AND r.kind='unsent')
-      AND a.revision=(SELECT max(b.revision) FROM message_acts b
-                      WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='')
+""" + CURRENT_PAYLOAD + """
     ORDER BY root.id DESC
 """
 
+# The cover index is global. Walk it once for the whole request, including
+# timed and legacy posts. Keep only the operations needed for this page.
+PAYLOAD_CANDIDATES = """
+    SELECT m.author_id,m.operation_id,m.id AS message_id,root.id AS root_id,
+           o.rowid AS ordinal,coalesce(o.recorded_ms,m.sent_ms) AS output_ms
+    FROM message_acts a INDEXED BY cover_payloads
+    CROSS JOIN messages m ON m.id=json_extract(a.value,'$.payload.message_id')
+    CROSS JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id
+    JOIN messages root ON root.id=a.message_id AND root.topic_id=m.topic_id
+    JOIN topics t ON t.id=m.topic_id
+    JOIN workspaces w ON w.id=t.workspace_id
+    WHERE a.kind='cover' AND a.owner='' AND json_extract(a.value,'$.payload.message_id')>''
+      AND m.author_id IN (SELECT value FROM json_each(:members)) AND m.private_to IS NULL
+      AND ((o.recorded_ms>=:since AND o.recorded_ms<:until) OR
+           (o.recorded_ms IS NULL AND m.sent_ms>=:since AND m.sent_ms<:legacy_until))
+      AND output_ms<=:before_ms AND """ + READABLE + " AND " + VISIBLE + CURRENT_PAYLOAD + """
+    ORDER BY m.author_id,output_ms DESC,o.rowid DESC
+"""
 # Find owned Build pieces once for the requested agents. Only their items
 # reach the release ledger, by its existing item-to-release clock keys.
 # Older releases can have a retained stage or topic release instead.
@@ -259,22 +272,26 @@ class TeamOutputs:
     def _team_output_snapshot(self, now=None):
         return {"as_of_ms": (_now_ms() if now is None else now) + 1, "before": None}
 
-    def _team_payload_operations(self, db):
-        # Share the cheap lookup across a Team batch. A large index is
-        # narrowed to the requested author by the output query instead.
-        rows = db.execute(
-            "SELECT json_extract(value,'$.payload.message_id') FROM message_acts INDEXED BY cover_payloads "
-            "WHERE kind='cover' AND json_extract(value,'$.payload.message_id') IS NOT NULL LIMIT ?",
-            (OUTPUT_HINT_LIMIT + 1,),
-        ).fetchall()
-        if len(rows) > OUTPUT_HINT_LIMIT:
-            return None
-        by_author = {}
-        for author, operation in db.execute(
-            "SELECT m.author_id,m.operation_id FROM json_each(?) ids CROSS JOIN messages m ON m.id=ids.value",
-            (_json([row[0] for row in rows]),),
-        ):
-            by_author.setdefault(author, set()).add(operation)
+    def _team_payload_operations(self, db, reader, members, since, until, cursor, limit):
+        before = cursor["before"]
+        until = min(until, cursor["as_of_ms"])
+        scope = dict(actor=reader, members=_json(members), since=max(0, since), until=until,
+                     legacy_until=min(until, TIMED_HISTORY_START_MS), before_ms=before[0] if before else MAX_POSITION)
+        by_author = {member: set() for member in members}
+        remaining = len(members)
+        with closing(db.execute(PAYLOAD_CANDIDATES, scope)) as rows:
+            for row in rows:
+                operations = by_author[row["author_id"]]
+                if len(operations) == limit or withheld(row["message_id"]) or withheld(row["root_id"]):
+                    continue
+                key = (row["output_ms"] or 0, 1, f"{row['ordinal']:019d}", "1:" + row["root_id"])
+                if before is not None and key >= before:
+                    continue
+                operations.add(row["operation_id"])
+                if len(operations) == limit:
+                    remaining -= 1
+                    if not remaining:
+                        break
         return by_author
 
     def _team_output_hints(self, db, member, payload_operations):
@@ -283,16 +300,14 @@ class TeamOutputs:
         # Agents' post attachments are published under their own media owner.
         # Delegated publication can carry another writer's media for a person.
         files = db.execute(CARRIER_OPERATIONS + " LIMIT :hint_limit", scope).fetchall()
-        expand_payloads = payload_operations is None
         expand_files = len(files) > OUTPUT_HINT_LIMIT
         expand_pages = len(pages) > OUTPUT_HINT_LIMIT
-        operations = set() if expand_payloads else set(payload_operations.get(member, ()))
+        operations = set(payload_operations)
         if not expand_files:
             operations.update(row[0] for row in files)
         if not expand_pages:
             operations.update(row[0] for row in pages)
-        return dict(exact_operations=_json(sorted(operations)), expand_payloads=expand_payloads,
-                    expand_files=expand_files, expand_pages=expand_pages)
+        return dict(exact_operations=_json(sorted(operations)), expand_files=expand_files, expand_pages=expand_pages)
 
     def _team_post_outputs(self, db, reader, row, recorded):
         mid = row["message_id"]
@@ -380,7 +395,7 @@ class TeamOutputs:
 
     def _team_output_page(self, db, reader, member, since, until, cursor, limit, hints, releases, include_undated=False):
         before = cursor["before"]
-        expanded = hints["expand_payloads"] or hints["expand_files"] or hints["expand_pages"]
+        expanded = hints["expand_files"] or hints["expand_pages"]
         until = min(until, cursor["as_of_ms"])
         legacy_until = min(until, TIMED_HISTORY_START_MS)
         scope = dict(cursor, actor=reader, member=member, since=max(0, since), until=until,
@@ -405,8 +420,9 @@ class TeamOutputs:
 
     def _team_card_day_outputs(self, db, reader, member, since_ms, until_ms):
         snapshot = self._team_output_snapshot()
-        hints = self._team_output_hints(db, member, self._team_payload_operations(db))
         limit = LIMITS["page_max"] + 1
+        payloads = self._team_payload_operations(db, reader, [member], since_ms, until_ms, snapshot, limit)
+        hints = self._team_output_hints(db, member, payloads[member])
         releases = self._team_release_outputs(db, reader, [member], since_ms, until_ms, snapshot, limit=limit)[member]
         rows = self._team_output_page(db, reader, member, since_ms, until_ms, snapshot, limit, hints, releases)
         if len(rows) > LIMITS["page_max"]:
@@ -425,12 +441,12 @@ class TeamOutputs:
         now = _now_ms()
         today, start, end = _day_bounds(now, args.get("time_zone"))
         snapshot = self._team_output_snapshot(now)
-        payload_operations = self._team_payload_operations(db)
         since = now - RECENT_MS
+        payloads = self._team_payload_operations(db, actor, agents, since, now + 1, snapshot, PREVIEW_LIMIT)
         all_releases = self._team_release_outputs(db, actor, agents, since, now + 1, snapshot)
         items = []
         for member in agents:
-            hints = self._team_output_hints(db, member, payload_operations)
+            hints = self._team_output_hints(db, member, payloads[member])
             release_rows = all_releases[member]
             rows = self._team_output_page(db, actor, member, since, now + 1, snapshot, PREVIEW_LIMIT, hints, release_rows)
             releases = [output for key, output in release_rows if start <= key[0] < end]
@@ -443,7 +459,8 @@ class TeamOutputs:
         member, = self._team_output_agents(db, actor, args.get("workspace_id"), [args.get("actor_id")])
         limit = _page_size(args)
         cursor = _output_cursor(args.get("cursor")) or self._team_output_snapshot()
-        hints = self._team_output_hints(db, member, self._team_payload_operations(db))
+        payloads = self._team_payload_operations(db, actor, [member], 0, MAX_POSITION, cursor, limit + 1)
+        hints = self._team_output_hints(db, member, payloads[member])
         releases = self._team_release_outputs(db, actor, [member], 0, MAX_POSITION, cursor, limit=limit + 1)[member]
         rows = self._team_output_page(db, actor, member, 0, MAX_POSITION, cursor, limit + 1, hints, releases, include_undated=True)
         page = _bounded_page({"instance_id": self.instance_id, "actor_id": member}, rows, limit,

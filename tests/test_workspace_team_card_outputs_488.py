@@ -8,7 +8,7 @@ from unittest.mock import patch
 from fixtures.scale_1250 import construction_batch
 from aim_next.operation_records import record_operation
 from aim_next.piece_clock import PREFIX as CLOCK_PREFIX
-from aim_next.team_outputs import RECENT_MS, RELEASE_OUTPUTS, TIMED_HISTORY_START_MS, TIMED_OUTPUTS
+from aim_next.team_outputs import PAYLOAD_CANDIDATES, RECENT_MS, RELEASE_OUTPUTS, TIMED_HISTORY_START_MS, TIMED_OUTPUTS
 import test_pipeline_steering as pipeline_fixture
 import test_store as store_fixture
 
@@ -213,7 +213,7 @@ class TeamOutputCase(unittest.TestCase):
         plan = self.sql("EXPLAIN QUERY PLAN " + TIMED_OUTPUTS, {
             "member": "agent-a", "actor": "owner", "since": 0, "until": NOW,
             "before_ms": NOW, "before_op": 9223372036854775807, "exact_operations": "[]",
-            "expand_payloads": True, "expand_files": True, "expand_pages": True,
+            "expand_files": True, "expand_pages": True,
         })
         details = "\n".join(row[-1] for row in plan)
         for expected in ("SEARCH o USING INDEX sqlite_autoindex_operations_1", "SEARCH m USING INDEX",
@@ -223,6 +223,14 @@ class TeamOutputCase(unittest.TestCase):
         self.assertNotIn("SCAN m ", details)
         self.assertNotIn("operations_actor_recorded", details)
         self.assertIn("SEARCH newer_op USING INDEX sqlite_autoindex_operations_1", details)
+        plan = self.sql("EXPLAIN QUERY PLAN " + PAYLOAD_CANDIDATES, {
+            "members": '["agent-a","agent-b"]', "actor": "owner", "since": 0,
+            "until": NOW, "legacy_until": TIMED_HISTORY_START_MS, "before_ms": NOW,
+        })
+        payload_plan = "\n".join(row[-1] for row in plan)
+        self.assertIn("SEARCH a USING INDEX cover_payloads", payload_plan)
+        self.assertIn("SEARCH m USING INDEX", payload_plan)
+        self.assertIn("SEARCH o USING INDEX sqlite_autoindex_operations_1", payload_plan)
 
     def test_visible_results_continue_past_small_file_and_payload_lookups(self):
         self.create_topic()
@@ -249,6 +257,15 @@ class TeamOutputCase(unittest.TestCase):
             hidden = post_output(private_topic, 258)
         preview, = self.preview()["items"]
         self.assertEqual(len(preview["outputs"]), 6)
+        payload_reads = []
+        with sqlite3.connect(str(self.path)) as db, patch("aim_next.team_outputs._now_ms", return_value=NOW):
+            db.row_factory = sqlite3.Row
+            db.set_trace_callback(lambda sql: payload_reads.append(sql) if "ORDER BY m.author_id,output_ms" in sql else None)
+            team = self.store._view_workspace_team_card_outputs(
+                db, "owner", {"workspace_id": "w1", "actor_ids": ["agent-a", "agent-b"], "time_zone": "UTC"})
+        self.assertEqual(len(payload_reads), 1)
+        self.assertEqual(team["items"][0], preview)
+        self.assertEqual(team["items"][1]["outputs"], [])
         rows = preview["outputs"]
         cursor = preview["next_cursor"]
         for _ in range(22):
@@ -262,6 +279,26 @@ class TeamOutputCase(unittest.TestCase):
         self.assertEqual([(row["source_ref"]["id"], row["kind"]) for row in rows[:-1]],
                          [(mid, kind) for mid in reversed(mids) for kind in ("file", "payload")])
         self.assertEqual(rows[-1]["title"], "Earlier page")
+
+    def test_authored_pages_continue_past_the_small_lookup(self):
+        self.workspace()
+        self.page("page-0", "Page 0")
+        preview, = self.preview()["items"]
+        self.assertEqual([row["title"] for row in preview["outputs"]], ["Page 0"])
+        with construction_batch(self.path):
+            for index in range(1, 257):
+                self.page(f"page-{index}", f"Page {index}")
+        preview, = self.preview()["items"]
+        rows = preview["outputs"]
+        cursor = preview["next_cursor"]
+        for _ in range(11):
+            if cursor is None:
+                break
+            page = self.history(limit=25, cursor=cursor)
+            rows.extend(page["outputs"])
+            cursor = page["next_cursor"]
+        self.assertIsNone(cursor)
+        self.assertEqual([row["title"] for row in rows], [f"Page {index}" for index in range(256, -1, -1)])
 
     def test_release_lookup_seeks_owned_builds_item_keys_and_release_numbers(self):
         self.workspace()
