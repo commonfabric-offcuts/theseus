@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from item_674_runtime import runtime as item674_runtime
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aim_next import Store, initialize
