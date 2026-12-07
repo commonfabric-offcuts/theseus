@@ -464,13 +464,7 @@ export class NotebookSheet {
     page.changes.replaceChildren(changes); page.changes.hidden = false;
   }
   dismissBySwipe() {
-    const page = this.current, editing = page?.editing;
-    // As with Escape in the card field, finish the card before closing the sheet.
-    if (editing && this.doc.activeElement === editing.field) {
-      if (!editing.history?.composing) page.finish();
-      return;
-    }
-    this.close();
+    if (!this.current?.handleEscape(this.doc.activeElement)) this.close();
   }
   close() {
     if (!this.showing) return;

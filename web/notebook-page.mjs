@@ -165,7 +165,7 @@ export class NotebookPage extends DeckPage {
     this.titleBox=this.node('input','notebook-rename');this.titleBox.setAttribute('aria-label','Page title');this.titleBox.hidden=true;
     this.titleBox.addEventListener('keydown',event=>{
       if(event.defaultPrevented||event.isComposing||event.keyCode===229)return;
-      if(keepOnEscape(event,{value:this.titleBox.value,save:()=>this.endRename(true),close:()=>this.endRename(false)}))return;
+      if(keepOnEscape(event,{empty:'save',save:()=>this.handleEscape(event.target)}))return;
       if(event.key==='Enter'){event.preventDefault();event.stopPropagation();return this.endRename(true);}
     });
     this.titleBox.addEventListener('blur',()=>{if(this.renameSeen)this.endRename(true);});
@@ -707,6 +707,20 @@ export class NotebookPage extends DeckPage {
       }
     })().finally(()=>{if(this.editorQuote===job)this.editorQuote=null;});
     return job.promise;
+  }
+  handleEscape(target, acceptPicker = true) {
+    if (this.host.hidden || (this.keyScope && !this.keyScope(target))) return false;
+    if (target === this.titleBox && this.renameSeen) {
+      this.endRename(Boolean(this.titleBox.value.trim()));
+      return true;
+    }
+    if (this.editing && target === this.editing.field && this.editing.history?.composing) return true;
+    const picker = this.mode === 'text' ? this.textImages : this.cardImages;
+    if (acceptPicker && picker?.open && target === picker.field) {
+      picker.close();
+      return true;
+    }
+    return this.mode !== 'text' && super.handleEscape(target);
   }
   key(event) {
     if (this.keyScope && !this.keyScope(event.target)) return;

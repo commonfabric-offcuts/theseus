@@ -79,6 +79,12 @@ try {
   const editor = sheet.locator('.deck-editor:not([hidden])');
   await open();
   const moreThanThird = Math.ceil((await sheet.evaluate(node => node.clientWidth)) / 3) + 8;
+  const swipeFrom = async (surface, point) => {
+    const swipe = await finger(cdp, surface, point);
+    await swipe.move(moreThanThird);
+    await swipe.lift();
+  };
+  const waitForRest = () => page.waitForFunction(() => !document.querySelector('#notebook-sheet-dialog').dataset.notebookSwipe);
 
   await sheet.getByRole('button', { name: 'New card (Return)' }).tap();
   const draft = 'Draft saved in the open card editor.';
@@ -147,22 +153,80 @@ try {
     response.request().postDataJSON()?.kind === 'memory.revise');
   saveDraft.catch(() => {});
   await editor.fill(draft);
-  const bySwipe = await finishFromEditor('header swipe', async () => {
-    const swipe = await finger(cdp, header);
-    await swipe.move(moreThanThird);
-    await swipe.lift();
-  });
+  const bySwipe = await finishFromEditor('header swipe', () => swipeFrom(header));
   assert.deepEqual(bySwipe, byEscape);
   assert.equal((await (await saveDraft).json()).status, 'committed');
   const current = await control({ method: 'agent_view', actor, name: 'memory_current', args: { item_id: item } });
   assert.equal(current.body.split(draft).length - 1, 2, 'Core keeps the exact card words from both paths');
-  await page.waitForFunction(() => !document.querySelector('#notebook-sheet-dialog').dataset.notebookSwipe);
+  await waitForRest();
   pull = await finger(cdp, header);
   await pull.move(moreThanThird);
   await pull.lift();
   await sheet.waitFor({ state: 'hidden' });
   assert.deepEqual(await destination(), escaped, 'a second header swipe closes and restores feed focus');
   await open();
+
+  const firstCard = scroller.locator('.deck-card[data-index="0"]');
+  const secondCard = scroller.locator('.deck-card[data-index="1"]');
+  const ask = scroller.locator('.deck-ask-field');
+  const openAsk = async () => {
+    await firstCard.locator('.deck-menu').tap();
+    await page.getByRole('menuitem', { name: 'Chat about this…' }).tap();
+    await ask.waitFor();
+  };
+  const escape = () => page.keyboard.press('Escape');
+  const editorActions = [['Escape', escape], ['header swipe', () => swipeFrom(header)]];
+  const question = 'Keep these exact unsent words.';
+  const askResults = [];
+  for (const [method, act] of editorActions) {
+    await openAsk();
+    await ask.fill(question);
+    assert.equal(await ask.evaluate(node => node === document.activeElement), true);
+    await act();
+    assert.equal(await sheet.isVisible(), true, `${method} leaves the Notebook open after dismissing the Ask`);
+    await ask.waitFor({ state: 'detached' });
+    assert.equal(await firstCard.evaluate(node => node === document.activeElement), true);
+    await waitForRest();
+    await openAsk();
+    assert.equal(await ask.inputValue(), question, `${method} keeps the unsent Ask words`);
+    askResults.push({ method, kept: await ask.inputValue(), open: await sheet.isVisible() });
+    await escape();
+  }
+
+  await firstCard.focus();
+  const selectionResults = [];
+  for (const [method, act] of editorActions) {
+    if (await secondCard.getAttribute('aria-current') === 'true') await page.keyboard.press('ArrowUp');
+    assert.equal(await firstCard.getAttribute('aria-current'), 'true');
+    await page.keyboard.press('Shift+ArrowDown');
+    assert.equal(await scroller.locator('.deck-selected').count(), 2);
+    await act();
+    assert.equal(await sheet.isVisible(), true, `${method} keeps the sheet open after clearing a card selection`);
+    const selected = await scroller.locator('.deck-selected').count();
+    const focusOnCard = await secondCard.evaluate(node => node === document.activeElement);
+    assert.equal(selected, 0);
+    assert.equal(focusOnCard, true);
+    selectionResults.push({ method, selected, focusOnCard });
+    await waitForRest();
+  }
+
+  const titleField = sheet.getByRole('textbox', { name: 'Page title', exact: true });
+  const renameResults = [];
+  for (const [method, act] of [['Escape', escape], ['page swipe', () => swipeFrom(scroller, { x: 6, y: 0.12 })]]) {
+    await sheet.getByRole('button', { name: 'Rename', exact: true }).tap();
+    await titleField.fill(`Coastal survey ${method}`);
+    assert.equal(await titleField.evaluate(node => node === document.activeElement), true);
+    await act();
+    assert.equal(await sheet.isVisible(), true, `${method} keeps the sheet open after renaming`);
+    await titleField.waitFor({ state: 'hidden' });
+    const title = await sheet.locator('#notebook-sheet-title').innerText();
+    const focusInEditor = await editor.evaluate(node => node === document.activeElement);
+    assert.equal(title, `Coastal survey ${method}`);
+    assert.equal(focusInEditor, true);
+    renameResults.push({ method, title, focusInEditor });
+    await escape();
+    await waitForRest();
+  }
 
   const table = scroller.locator('.md-table-wrap').first();
   await table.scrollIntoViewIfNeeded();
@@ -194,6 +258,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#notebook-sheet-dialog .notebook-sheet-page').scrollTop > 20);
   assert.equal(await sheet.isVisible(), true, 'vertical touch scrolls the cards while the sheet stays open');
   observations.push({ device: '390px Chrome for Testing touch', escaped, focusedEditor: { byEscape, bySwipe },
+    asks: askResults, selection: selectionResults, rename: renameResults,
     tableStart, tableAfterRightSwipe,
     verticalScroll: await scroller.evaluate(node => node.scrollTop), draft, closesAndReopens: 2 });
 

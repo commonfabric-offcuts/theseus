@@ -723,10 +723,11 @@ Below the header the dossier picker, recovery, page notices, card count and
 same vertical cards remain in the scroller. The short keyboard hints remain.
 
 Dragging the Notebook sheet right by a third of its width or flicking right
-closes it through the sheet's usual close path. If focus is in a card editor,
-a swipe from outside the field finishes the card and leaves the sheet open,
-as Escape does from that field. A horizontal trackpad swipe follows the same
-rule on release. A short pull springs back, and the backdrop fades as the
+acts as Escape does. A swipe from outside a field first finishes focused
+card writing or renaming, dismisses an Ask with its words kept, or clears
+the card selection when those controls own Escape. The sheet stays open
+after that action. A horizontal trackpad swipe follows the same rule on
+release. A short pull springs back, and the backdrop fades as the
 sheet moves. Reduced motion keeps the sheet still and acts at the distance
 threshold. Writing fields and horizontally scrollable content keep their
 gestures, and a vertical swipe still scrolls the cards.
