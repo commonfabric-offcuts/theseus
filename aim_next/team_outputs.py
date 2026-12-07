@@ -39,7 +39,6 @@ OP_OUTPUTS = """
            page.id AS page_id, page.scope_kind, page.scope_id, rev.revision, rev.title
     FROM {operations}
     LEFT JOIN messages m ON m.author_id=o.actor_id AND m.operation_id=o.id
-      AND (:post_operations IS NULL OR o.id IN (SELECT value FROM json_each(:post_operations)))
     LEFT JOIN topics t ON t.id=m.topic_id
     LEFT JOIN workspaces w ON w.id=t.workspace_id
     LEFT JOIN memory_revisions rev ON o.kind IN (""" + PAGE_KINDS + """)
@@ -47,8 +46,6 @@ OP_OUTPUTS = """
     LEFT JOIN memory_items page ON page.id=rev.item_id
     LEFT JOIN memory_revisions current ON current.item_id=page.id AND current.revision=page.current_revision
     WHERE o.actor_id=:member AND {window}
-      AND ((:post_operations IS NULL OR o.id IN (SELECT value FROM json_each(:post_operations)))
-           OR (o.kind IN (""" + PAGE_KINDS + """) AND :has_pages))
       AND (
         (m.private_to IS NULL AND m.id IS NOT NULL AND """ + READABLE + """ AND """ + VISIBLE + """
          AND (m.attachments<>'[]' OR EXISTS (
@@ -83,13 +80,42 @@ _LEGACY = {
     "newer_window": "(newer_op.recorded_ms IS NULL OR newer_op.recorded_ms<:until)",
     "order": "output_ms DESC",
 }
-_AUTHOR_OPERATIONS = "operations o INDEXED BY operations_actor_recorded"
 _KNOWN_OPERATIONS = ("json_each(:exact_operations) requested "
                      "CROSS JOIN operations o ON o.actor_id=:member AND o.id=requested.value")
-TIMED_OUTPUTS = OP_OUTPUTS.format(operations=_AUTHOR_OPERATIONS, **_RECORDED)
-LEGACY_OUTPUTS = OP_OUTPUTS.format(operations=_AUTHOR_OPERATIONS, **_LEGACY)
+CARRIER_OPERATIONS = """
+    SELECT m.operation_id
+    FROM media_intents i INDEXED BY owned_media
+    CROSS JOIN message_file_carriers f ON f.media_id=i.id
+    CROSS JOIN messages m ON m.id=f.message_id
+    WHERE i.actor_id=:member AND m.author_id=i.actor_id
+"""
+PAYLOAD_OPERATIONS = """
+    SELECT m.operation_id
+    FROM message_acts a INDEXED BY cover_payloads
+    CROSS JOIN messages m ON m.id=json_extract(a.value,'$.payload.message_id')
+    WHERE a.kind='cover' AND a.owner='' AND json_extract(a.value,'$.payload.message_id') IS NOT NULL
+      AND m.author_id=:member
+"""
+PAGE_OPERATIONS = "SELECT operation_id FROM memory_revisions WHERE author_id=:member"
+
+# If the small lookup fills, keep its source index in SQL. The candidate set
+# grows with output sources, without widening to the agent's whole journal.
+_EXPANDED_OPERATIONS = """
+    (
+      SELECT value AS operation_id FROM json_each(:exact_operations)
+      UNION
+""" + PAYLOAD_OPERATIONS + """ AND :expand_payloads
+      UNION
+""" + CARRIER_OPERATIONS + """ AND :expand_files
+      UNION
+""" + PAGE_OPERATIONS + """ AND :expand_pages
+    ) requested
+    CROSS JOIN operations o ON o.actor_id=:member AND o.id=requested.operation_id
+"""
 KNOWN_TIMED_OUTPUTS = OP_OUTPUTS.format(operations=_KNOWN_OPERATIONS, **_RECORDED)
 KNOWN_LEGACY_OUTPUTS = OP_OUTPUTS.format(operations=_KNOWN_OPERATIONS, **_LEGACY)
+TIMED_OUTPUTS = OP_OUTPUTS.format(operations=_EXPANDED_OPERATIONS, **_RECORDED)
+LEGACY_OUTPUTS = OP_OUTPUTS.format(operations=_EXPANDED_OPERATIONS, **_LEGACY)
 
 POST_PAYLOADS = """
     SELECT a.id,a.value,root.id AS root_id
@@ -234,8 +260,8 @@ class TeamOutputs:
         return {"as_of_ms": (_now_ms() if now is None else now) + 1, "before": None}
 
     def _team_payload_operations(self, db):
-        # This is a negative hint only. When the bounded walk fills, revert
-        # to the ordinary author/time walk and its per-post expression seek.
+        # Share the cheap lookup across a Team batch. A large index is
+        # narrowed to the requested author by the output query instead.
         rows = db.execute(
             "SELECT json_extract(value,'$.payload.message_id') FROM message_acts INDEXED BY cover_payloads "
             "WHERE kind='cover' AND json_extract(value,'$.payload.message_id') IS NOT NULL LIMIT ?",
@@ -252,23 +278,21 @@ class TeamOutputs:
         return by_author
 
     def _team_output_hints(self, db, member, payload_operations):
-        pages = db.execute("SELECT operation_id FROM memory_revisions WHERE author_id=? LIMIT ?",
-                           (member, OUTPUT_HINT_LIMIT + 1)).fetchall()
-        if payload_operations is None:
-            return None, bool(pages), None
+        scope = {"member": member, "hint_limit": OUTPUT_HINT_LIMIT + 1}
+        pages = db.execute(PAGE_OPERATIONS + " LIMIT :hint_limit", scope).fetchall()
         # Agents' post attachments are published under their own media owner.
         # Delegated publication can carry another writer's media for a person.
-        files = db.execute(
-            "SELECT m.operation_id FROM media_intents i INDEXED BY owned_media "
-            "CROSS JOIN message_file_carriers f ON f.media_id=i.id "
-            "CROSS JOIN messages m ON m.id=f.message_id "
-            "WHERE i.actor_id=? AND m.author_id=i.actor_id LIMIT ?", (member, OUTPUT_HINT_LIMIT + 1),
-        ).fetchall()
-        if len(files) > OUTPUT_HINT_LIMIT:
-            return None, bool(pages), None
-        operations = {row[0] for row in files} | payload_operations.get(member, set())
-        exact = None if len(pages) > OUTPUT_HINT_LIMIT else _json(sorted(operations | {row[0] for row in pages}))
-        return _json(sorted(operations)), bool(pages), exact
+        files = db.execute(CARRIER_OPERATIONS + " LIMIT :hint_limit", scope).fetchall()
+        expand_payloads = payload_operations is None
+        expand_files = len(files) > OUTPUT_HINT_LIMIT
+        expand_pages = len(pages) > OUTPUT_HINT_LIMIT
+        operations = set() if expand_payloads else set(payload_operations.get(member, ()))
+        if not expand_files:
+            operations.update(row[0] for row in files)
+        if not expand_pages:
+            operations.update(row[0] for row in pages)
+        return dict(exact_operations=_json(sorted(operations)), expand_payloads=expand_payloads,
+                    expand_files=expand_files, expand_pages=expand_pages)
 
     def _team_post_outputs(self, db, reader, row, recorded):
         mid = row["message_id"]
@@ -356,20 +380,20 @@ class TeamOutputs:
 
     def _team_output_page(self, db, reader, member, since, until, cursor, limit, hints, releases, include_undated=False):
         before = cursor["before"]
-        post_operations, has_pages, exact_operations = hints
+        expanded = hints["expand_payloads"] or hints["expand_files"] or hints["expand_pages"]
         until = min(until, cursor["as_of_ms"])
         legacy_until = min(until, TIMED_HISTORY_START_MS)
         scope = dict(cursor, actor=reader, member=member, since=max(0, since), until=until,
                      legacy_until=legacy_until, include_undated=include_undated,
-                     post_operations=post_operations, has_pages=has_pages, exact_operations=exact_operations,
+                     **hints,
                      before_ms=before[0] if before else MAX_POSITION,
                      before_op=(int(before[2]) if before[1] == 1 else 0) if before else MAX_POSITION)
         sources = []
-        if post_operations != "[]" or has_pages:
-            timed = TIMED_OUTPUTS if exact_operations is None else KNOWN_TIMED_OUTPUTS
+        if expanded or hints["exact_operations"] != "[]":
+            timed = TIMED_OUTPUTS if expanded else KNOWN_TIMED_OUTPUTS
             sources.append(self._team_operation_outputs(db, scope, timed))
             if include_undated or since < legacy_until:
-                legacy = LEGACY_OUTPUTS if exact_operations is None else KNOWN_LEGACY_OUTPUTS
+                legacy = LEGACY_OUTPUTS if expanded else KNOWN_LEGACY_OUTPUTS
                 sources.append(self._team_operation_outputs(db, scope, legacy))
         try:
             rows = merge(releases, *sources, key=lambda row: row[0], reverse=True)
