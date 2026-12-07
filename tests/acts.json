@@ -25315,8 +25315,8 @@
    "break": [
     [
      "web/glyphs.mjs",
-     "const BORROWED = { pencil: 'new-message', archive: 'reader-aside' };",
-     "const BORROWED = { pencil: 'settings-open', archive: 'reader-aside' };"
+     "pencil: ['new-message', ':scope > [data-pencil-glyph]'],",
+     "pencil: ['settings-open', 'svg'],"
     ]
    ],
    "check": {
@@ -25329,8 +25329,8 @@
    "break": [
     [
      "web/glyphs.mjs",
-     "const BORROWED = { pencil: 'new-message', archive: 'reader-aside' };",
-     "const BORROWED = { pencil: 'settings-open', archive: 'reader-aside' };"
+     "pencil: ['new-message', ':scope > [data-pencil-glyph]'],",
+     "pencil: ['settings-open', 'svg'],"
     ]
    ],
    "check": {
@@ -25344,8 +25344,8 @@
    "break": [
     [
      "web/glyphs.mjs",
-     "const BORROWED = { pencil: 'new-message', archive: 'reader-aside' };",
-     "const BORROWED = { pencil: 'settings-open', archive: 'reader-aside' };"
+     "pencil: ['new-message', ':scope > [data-pencil-glyph]'],",
+     "pencil: ['settings-open', 'svg'],"
     ]
    ],
    "check": {
@@ -25359,8 +25359,8 @@
    "break": [
     [
      "web/glyphs.mjs",
-     "const BORROWED = { pencil: 'new-message', archive: 'reader-aside' };",
-     "const BORROWED = { pencil: 'new-message', archive: 'settings-open' };"
+     "archive: ['reader-aside', 'svg'],",
+     "archive: ['settings-open', 'svg'],"
     ]
    ],
    "check": {
@@ -25373,8 +25373,8 @@
    "break": [
     [
      "web/glyphs.mjs",
-     "const BORROWED = { pencil: 'new-message', archive: 'reader-aside' };",
-     "const BORROWED = { pencil: 'new-message', archive: 'settings-open' };"
+     "archive: ['reader-aside', 'svg'],",
+     "archive: ['settings-open', 'svg'],"
     ]
    ],
    "check": {
