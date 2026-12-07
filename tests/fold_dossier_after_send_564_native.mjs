@@ -159,7 +159,22 @@ try {
         assert.match(await section.locator('.dossier-cover').textContent(), /planning session has its own cover/);
         for (const id of arrived) assert.equal(await card(id).isVisible(), true);
         await section.screenshot({ path: join(out, key + '-folded.png'), animations: 'disabled' });
-        if (keyboard) await page.keyboard.press('Escape');
+        if (theme === 'dark' && width === 1280) {
+          const answer = 'The planning session is in Room Four.';
+          await post('-answer', answer, {
+            reply_to: result.message_id, addressees: [actor], intent: 'tell',
+            reply_without_quote: 'Answer the pending planning question.',
+          });
+          await section.locator('.stack-answer-reply').getByText(answer, { exact: true }).waitFor();
+          await pending.waitFor({ state: 'detached' });
+          const focusAfterAnswer = await sent.evaluate(row => ({
+            focused: row === document.activeElement,
+            tag: document.activeElement?.tagName,
+          }));
+          observation.focusAfterAnswer = focusAfterAnswer;
+          assert.ok(focusAfterAnswer.focused, `Answer moved focus to ${focusAfterAnswer.tag}`);
+          await page.keyboard.press('Escape');
+        } else if (keyboard) await page.keyboard.press('Escape');
         else await chevron.click();
         await section.locator(':scope > .stack-toggle[data-state="open"]').waitFor({ state: 'attached' });
         await sent.waitFor();

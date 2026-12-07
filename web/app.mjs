@@ -715,12 +715,13 @@ function captureDossierSend(card, field) {
     feed.foldAfterSend(id, root, sent => {
       if (top === null) return;
       restorePendingSendPlace(sent, top);
-      if (sent.dataset.pendingQuestion !== id) return;
+      if (sent.dataset.pendingQuestion !== id || document.visibilityState !== 'visible') return;
       // The fold can bring an unread card under a stationary pointer. Its
       // hover reaction appears at the next layout, above this Ask.
-      const y = window.scrollY;
+      const y = window.scrollY, placedAt = performance.now();
       requestAnimationFrame(() => {
-        if (current() && gesture === readingGesture && sent.isConnected &&
+        if (performance.now() - placedAt < 100 && document.visibilityState === 'visible' &&
+            current() && feed === stackFeed && gesture === readingGesture && sent.isConnected &&
             document.activeElement === sent && window.scrollY === y) restorePendingSendPlace(sent, top);
       });
     });

@@ -1703,6 +1703,7 @@ function paintStack(section, stack, byId, context) {
   const focusedRunIndex = focusedRun ? [...p.replies.children].filter(line => line.classList.contains('stack-run')).indexOf(focusedRun) : -1;
   const level = single ? 'open' : levelOf(state, stack.id);
   const sent = sentRow(state, stack, level);
+  const focusedSentAsk = active?.parentElement === section && active.dataset.pendingQuestion === sent;
   const coordination = state.coordination.has(stack.id);
   const drawnOpen = !single && level === 'open';
   const keepMatters = drawnOpen && state.headerUnread && !state.only;
@@ -2062,6 +2063,10 @@ function paintStack(section, stack, byId, context) {
     ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []),
     ...(rename ? [rename] : [...(separate ? [] : [p.toggle]), p.tools]), p.replies,
     ...(pendingPair ? [pendingPair] : []), ...(stack.placed !== null ? [p.placed] : [])], moved);
+  if (focusedSentAsk && !active.isConnected && doc.activeElement === doc.body) {
+    const card = cardIn(byId.get(sent));
+    if (card?.getClientRects().length) card.focus({ preventScroll: true });
+  }
   if (!separate) p.header.remove();
   if (separate || rename) p.toggle.remove();
   if (rename) p.tools.remove();

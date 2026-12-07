@@ -442,8 +442,9 @@ their acts.
   in the feed closes it for the visit. The sent row keeps focus and its
   writing position, and the cover, context and unread replies remain
   visible. If the send becomes the pending Ask row, that row receives the
-  same focus and writing position. Escape from either sent row or the
-  chevron reopens the dossier.
+  same focus and writing position. When an answer replaces the focused
+  pending row, focus returns to the Ask’s own row. Escape from either sent
+  row or the chevron reopens the dossier.
   Reader sends and dossiers opened explicitly during the visit keep their
   current view. The trial adds no saved fold or opening read.
 
