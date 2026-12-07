@@ -93,17 +93,18 @@ const DRAWN = {
   waits: { d: 'M12 12m-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0 M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5 M12 16.5v.01' },
 };
 // Glyphs another control of the page draws (index.html), by its id and the drawing to clone.
-const BORROWED = {
-  pencil: ['new-message', ':scope > [data-pencil-glyph]'],
-  'new-dossier': ['new-message', ':scope > [data-folder-plus-glyph]'],
-  archive: ['reader-aside', 'svg'],
+const BORROWED = { pencil: 'new-message', archive: 'reader-aside' };
+const BORROWED_DRAWINGS = {
+  pencil: [BORROWED.pencil, ':scope > [data-pencil-glyph]'],
+  'new-dossier': [BORROWED.pencil, ':scope > [data-folder-plus-glyph]'],
+  archive: [BORROWED.archive, 'svg'],
 };
 // Glyphs that are a character, as the Reader's Quote pill shows ❝. The character is drawn by the
 // stylesheet from data-text (aim.css), so the item's words, its textContent, stay its words alone.
 const TYPED = { quote: '❝' };
 
 // The glyphs a menu's items show.
-export const GLYPH_NAMES = Object.freeze([...Object.keys(DRAWN), ...Object.keys(BORROWED), ...Object.keys(TYPED)]);
+export const GLYPH_NAMES = Object.freeze([...Object.keys(DRAWN), ...Object.keys(BORROWED_DRAWINGS), ...Object.keys(TYPED)]);
 
 // The glyph called name, as an element of doc, size pixels square. An unknown
 // name, or a borrowed glyph whose control the page does not have, is refused.
@@ -117,8 +118,8 @@ export function glyph(name, doc = globalThis.document, size = 18) {
     const path = doc.createElementNS(ns, 'path');
     for (const [key, value] of Object.entries({ d, fill: fill ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': sw, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) path.setAttribute(key, value);
     node.append(path);
-  } else if (Object.hasOwn(BORROWED, name)) {
-    const [control, selector] = BORROWED[name];
+  } else if (Object.hasOwn(BORROWED_DRAWINGS, name)) {
+    const [control, selector] = BORROWED_DRAWINGS[name];
     const drawing = doc.getElementById?.(control)?.querySelector(selector);
     if (!drawing) throw Error(`The page has no #${control} drawing matching ${selector} for the ${name} glyph.`);
     node = drawing.cloneNode(true);
