@@ -60,7 +60,7 @@ const FEED_ACTIONS = ['move-up', 'move-down', 'open', 'right', 'left', 'join-up'
 // A long message scrolling up and down in its card is not (item 381), nor is
 // a box a rounding pixel or two wider than it shows.
 const SIDEWAYS_SLACK = 2;
-function scrollsSideways(target, list) {
+export function scrollsSideways(target, list) {
   for (let at = target; at && at !== list; at = at.parentElement) {
     if (at.scrollWidth - at.clientWidth > SIDEWAYS_SLACK && /^(auto|scroll)$/.test(at.ownerDocument.defaultView.getComputedStyle(at).overflowX)) return true;
   }
