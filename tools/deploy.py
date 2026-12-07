@@ -963,7 +963,8 @@ def outcome_summary(config, sha, head, evidence, summary, view, *, seeds=None):
 
 def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, live_since=None, known_reds=None,
            train=None, github=None, revert=()):
-    with release_speed_seed.for_deploy(None if dry else config.speed_seed_dir) as seeds:
+    seed_directory = None if dry else getattr(config, "speed_seed_dir", None)
+    with release_speed_seed.for_deploy(seed_directory) as seeds:
         return _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds,
                        train, github, revert, seeds)
 
