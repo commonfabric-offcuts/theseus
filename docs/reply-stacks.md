@@ -607,8 +607,10 @@ their acts.
   words quoted. With nothing outlined, Return opens New message on this page,
   without navigating; rail hover is not selection. A button or link showing
   its focus ring, and writing in a field, retain their own Return.
-  Click the name or ✎ to rename: Return in its title field saves and Escape
-  cancels. (Item 784 supersedes the Return-to-rename entry point.)
+  Double-click or double-tap the title, or press its pencil, to rename
+  (item 565). The title stays selectable and a single press leaves the
+  dossier alone. The pencil takes Enter or Space. Return in the title
+  field saves and Escape cancels. Rename in the ⋯ menu opens the same editor.
   A reply of yours that arrives while this page is open, sent here or from
   another device, stays visible when its answer arrives, even in the same
   update, just as unread replies already in view stay visible. Only your
