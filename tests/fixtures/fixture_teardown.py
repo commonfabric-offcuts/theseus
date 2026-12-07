@@ -31,7 +31,7 @@ class FixtureCleanup:
         return self
 
     def __exit__(self, kind, error, trace):
-        # Entered before TemporaryDirectory: the final observation is written
+        # Entered before the owned scratch context: the final observation is written
         # after its cleanup, and an original exception is allowed to propagate.
         self.finish(error)
         return False

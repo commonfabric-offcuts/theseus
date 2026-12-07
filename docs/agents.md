@@ -521,6 +521,12 @@ Team member limit. `time_zone` is an IANA zone name. The response gives
 visible outputs from the past 14 days in newest-first order. The separate
 `releases` list gives releases the agent shipped on the local date.
 
+The output views look up candidate operations through indexed payload sources,
+file carriers and authored Notebook revisions. Larger candidate sets stay
+scoped to those sources. A Team request reads the payload index once and
+keeps a page of readable payload operations for each requested agent. The
+cursor keeps the same newest-first order across files, payloads, pages and releases.
+
 `workspace_team_card_output_history` takes
 `{workspace_id, actor_id, limit?, cursor?}` and returns
 `{instance_id, actor_id, outputs, next_cursor}`. Omit the cursor to start at
@@ -528,6 +534,10 @@ the newest result. To continue after the preview or a history page, send
 its cursor unchanged. Undated Notebook pages appear after dated outputs.
 Dated posts before the Dec 1 timestamp cutover use their message send
 time in Recent, history, and a selected calendar day.
+
+The Team calendar groups readable posts into 14 local days. It seeks the
+agent's timed publications inside each day's boundaries and separately counts
+posts from the fixed legacy range. Missing days return zero.
 
 Each row has `kind`, `title` and `recorded_ms`, which is null for undated
 outputs. The destination fields depend on the row kind.

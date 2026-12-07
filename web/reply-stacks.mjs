@@ -1,7 +1,6 @@
 import { dossierArchiveLabel } from './stack-menu-items.mjs';
 import { messageWriter, paintByline } from './message-attribution.mjs';
 import { detailText, detailChildren } from './card-detail-dom.mjs';
-import { keepOnEscape } from './keep-on-escape.mjs';
 // Replies gathered into stacks (docs/reply-stacks.md). A message and every
 // loaded reply to it, and to those replies, read as one stack, with any stack
 // someone joined to it: the message it starts with on top as its head, one
@@ -520,9 +519,8 @@ export function foldedClick(list, entry, event) {
   return true;
 }
 
-// A click on a stack's head row: a press on its name or ✎ renames it, on
-// "Hide the full message" hides it; anywhere else on the row shows the full
-// message, or hides it again. The row is the dossier's title whether its first
+// A click on a stack's head row outside the title and pencil shows or hides
+// its full message. The row is the dossier's title whether its first
 // message is folded or not (item 471). Answers whether the click was the
 // row's; a click on the full message, its folded row included, is not, and
 // does what it does on any card: so too on a head a folded stack shows whole
@@ -532,7 +530,7 @@ export function headClick(list, entry, event) {
   if (!found?.head || !found.section || !found.stack.replies.length) return false;
   const { stack } = found, act = event?.target?.closest?.('.stack-act')?.dataset.stackAct;
   if (act === 'new') { state.on?.newest?.(stack, event.target.closest('.stack-new-action')); return true; }
-  if (act === 'rename') { state.on?.rename?.(stack); return true; }
+  if (act === 'rename' || event?.target?.closest?.('.stack-name')) return true;
   // The first message drawn as an earlier one's row, under the tab: a press
   // there shows it whole, for this visit (item 476); the tab acts as before.
   if (state.earlierRows.has(stack.id) && onEarlierRow(entry, event?.target)) { state.whole.add(stack.id); state.again(); return true; }
@@ -1008,29 +1006,61 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
     const span = element(doc, 'span', `stack-act ${className}`, text); span.dataset.stackAct = name;
     if (title) span.title = title; return span;
   };
-  const name = piece('name', () => act('rename', 'stack-name'));
+  const name = piece('name', () => element(doc, 'span', 'stack-name'));
   detailText(name, head.name);
   name.classList.toggle('retracted-words', original && !head.typed && stack.head.removal?.kind === 'retracted');
-  name.title = head.typed ? `Named by ${nameOf(head.typed.by)}${head.mintedBy ? ' when the first reply landed' : ''} for everyone here. Click to rename.` : 'Click to give it a short name everyone here sees';
-  if (separate) {
-    name.setAttribute('role', 'button'); name.tabIndex = -1;
-    name.setAttribute('aria-label', `Rename dossier: ${head.name}`);
-    const rename = event => {
-      if (!current(name)) return;
-      event.preventDefault(); event.stopPropagation(); state.on?.rename?.(stack);
-    };
-    row.onclick = rename;
-    name.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') rename(event); };
-  } else {
-    row.onclick = null; name.onkeydown = null;
-    name.removeAttribute('role'); name.removeAttribute('aria-label'); name.removeAttribute('tabindex');
-  }
+  name.title = head.typed ? `Named by ${nameOf(head.typed.by)}${head.mintedBy ? ' when the first reply landed' : ''} for everyone here. Double-click to rename.` : 'Double-click to give it a short name everyone here sees';
+  if (separate) name.tabIndex = -1;
+  else name.removeAttribute('tabindex');
+  const rename = event => {
+    event.stopPropagation();
+    if (!current(event.currentTarget) || state.renaming === stack.id) return;
+    event.preventDefault();
+    state.on?.rename?.(stack);
+  };
+  // A single click leaves text selection to the browser and never reaches
+  // the head row's fold or the message card's Reply.
+  name.onpointerdown = event => {
+    const last = state.lastTitleTap;
+    state.lastTitleTap = null;
+    state.titleTouch = event.pointerType === 'touch' && event.isPrimary
+      ? { name, pointer: event.pointerId, x: event.clientX, y: event.clientY, last } : null;
+  };
+  name.onpointerup = event => {
+    const touch = state.titleTouch;
+    if (touch?.name !== name || touch.pointer !== event.pointerId) return;
+    if (Math.hypot(event.clientX - touch.x, event.clientY - touch.y) > 12) state.titleTouch = null;
+    else touch.at = event.timeStamp;
+  };
+  name.onpointercancel = () => { state.titleTouch = null; };
+  name.onclick = event => {
+    event.stopPropagation();
+    const touch = state.titleTouch;
+    state.titleTouch = null;
+    if (touch?.name !== name || touch.at === undefined || event.detail === 0 || event.timeStamp - touch.at > 400) return;
+    // WebKit delivers the taps but no dblclick. Only an accepted click
+    // completes a tap, and the next press consumes it even if it becomes a swipe.
+    const { last, at, x, y } = touch;
+    if (last?.name === name && at - last.at <= 350 && Math.hypot(x - last.x, y - last.y) <= 24) {
+      rename(event);
+      return;
+    }
+    const tap = { name, at, x, y };
+    state.lastTitleTap = tap;
+    doc.addEventListener('pointerdown', next => {
+      if (state.lastTitleTap !== tap) return;
+      if (next.pointerType !== 'touch' || !next.isPrimary || !name.contains(next.target)) state.lastTitleTap = null;
+    }, { capture: true, passive: true, once: true });
+  };
+  name.ondblclick = rename;
   const pen = piece('pen', () => {
-    const node = act('rename', 'stack-pen', '', 'Rename'); node.setAttribute('aria-hidden', 'true');
+    const node = element(doc, 'button', 'stack-act stack-pen'); node.type = 'button';
+    node.dataset.stackAct = 'rename'; node.title = 'Rename'; node.setAttribute('aria-label', 'Rename dossier');
     const pencil = doc.getElementById('new-message')?.querySelector('svg')?.cloneNode(true);
     if (pencil) node.append(pencil);
     return node;
   });
+  pen.onclick = rename;
   const meta = piece('meta', () => element(doc, 'span', 'stack-meta'));
   const count = piece('count', () => element(doc, 'span', 'stack-count'));
   detailText(count, `${head.count} ${replies(head.count)}${moreReplies ? ' shown' : ''}`);
@@ -1293,9 +1323,9 @@ function renameField(section, stack, head, { state, doc }) {
   const p = parts.get(section);
   if (state.renaming !== stack.id) { p.rename?.remove(); p.rename = null; return null; }
   if (p.rename) return p.rename;
-  const field = element(doc, 'div', 'stack-rename'), input = element(doc, 'input', 'stack-rename-input'), hint = element(doc, 'span', 'stack-rename-hint', 'Return or Esc saves');
+  const field = element(doc, 'div', 'stack-rename'), input = element(doc, 'input', 'stack-rename-input'), hint = element(doc, 'span', 'stack-rename-hint', 'Return saves · Esc cancels');
   input.type = 'text'; input.value = head.name; input.maxLength = 200;
-  input.setAttribute('aria-label', 'Short name for this stack, for everyone here; empty Escape keeps its name, empty Return gives back its first line');
+  input.setAttribute('aria-label', 'Short name for this dossier, for everyone here; empty Return gives back its first line');
   // edited: the person typed in it, so what it saves is theirs, though it
   // read the same when it opened (item 470).
   let done = false, saving = false, edited = false;
@@ -1313,8 +1343,9 @@ function renameField(section, stack, head, { state, doc }) {
   };
   input.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229) return;
-    if (keepOnEscape(event, { value: input.value, save: () => finish(true), close: () => finish(false) })) return;
-    if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); finish(true); }
+    if (event.key !== 'Enter' && event.key !== 'Escape') return;
+    event.preventDefault(); event.stopPropagation();
+    if (!event.repeat) finish(event.key === 'Enter');
   });
   input.addEventListener('blur', () => finish(true));
   field.append(input, hint);

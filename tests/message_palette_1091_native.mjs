@@ -103,7 +103,7 @@ try{
   await openFeed(ids.own);await inspect('own-question-feed');
   // The actual title bar owner supplies the dossier's first-message menu.
   const dossier=`#messages .reply-stack[data-stack="${ids.root}"]`;
-  await page.locator(dossier).scrollIntoViewIfNeeded();if(phone)await page.locator(`${dossier} .stack-name,${dossier} .stack-head`).first().tap();else await page.locator(dossier).hover();
+  await page.locator(dossier).scrollIntoViewIfNeeded();if(phone)await page.locator(`${dossier} .stack-head .stack-who`).first().tap();else await page.locator(dossier).hover();
   await press(`${dossier} .stack-tools [data-tool=menu]`);await inspect('dossier-title-menu');
   await openFeed(ids.reply);await inspect('agent-reply-feed');
   await page.locator(words(ids.single)).scrollIntoViewIfNeeded();if(!phone)await page.locator(card(ids.single)).hover();
