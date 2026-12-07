@@ -1,4 +1,4 @@
-import { scrollsSideways, touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
+import { touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
 import { StarredFoldFeedback, starredFoldDrag } from './starred-fold-feedback.mjs';
 import { checkedView } from './freshness.mjs';
 import { stackMenuItems, STARRED_FOLD_REASON } from './stack-menu-items.mjs';
@@ -54,6 +54,18 @@ export function stackActEnvelope({ instanceId, authority, kind, item, args, oper
     expected: { [`${field}_revision`]: item.acts?.[`${field}_revision`] ?? 0, authority: { authority_id, authority_epoch } }, args };
 }
 const FEED_ACTIONS = ['move-up', 'move-down', 'open', 'right', 'left', 'join-up', 'join-down', 'undo', 'fold-message'];
+
+// Whether a touch began on something between it and the list that scrolls
+// sideways (a wide table, a block of code): a sideways drag there scrolls it.
+// A long message scrolling up and down in its card is not (item 381), nor is
+// a box a rounding pixel or two wider than it shows.
+const SIDEWAYS_SLACK = 2;
+export function scrollsSideways(target, list) {
+  for (let at = target; at && at !== list; at = at.parentElement) {
+    if (at.scrollWidth - at.clientWidth > SIDEWAYS_SLACK && /^(auto|scroll)$/.test(at.ownerDocument.defaultView.getComputedStyle(at).overflowX)) return true;
+  }
+  return false;
+}
 
 // Whether a swipe that went across (its summed deltaX) folds the message, or
 // unfolds it. With macOS's natural scrolling, the default, fingers moving

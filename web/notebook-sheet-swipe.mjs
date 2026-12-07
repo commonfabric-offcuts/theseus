@@ -1,4 +1,4 @@
-import { scrollsSideways } from './message-fold-swipe.mjs';
+import { scrollsSideways } from './stack-feed.mjs';
 
 const SLOP = 8;
 const FLICK_DISTANCE = 48;

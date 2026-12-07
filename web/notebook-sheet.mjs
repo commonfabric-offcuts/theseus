@@ -327,7 +327,8 @@ export class NotebookSheet {
       globalThis.addEventListener('wheel', event => {
         if (this.docked && !this.dialog.contains(event.target)) return;
         swipe.onWheel(event);
-        if (!event.defaultPrevented && !this.scrolls(event.target, event.deltaX, event.deltaY)) event.preventDefault();
+        if (event.defaultPrevented) return;
+        if (!this.scrolls(event.target, event.deltaX, event.deltaY)) event.preventDefault();
       }, options);
       globalThis.addEventListener('touchstart', event => {
         const at = event.touches[0];
