@@ -356,18 +356,17 @@
 .reply-echo-marker{
   margin-inline-end:6px;padding:0;border:0;background:transparent;
   color:var(--stack-meta-ink);font:.72rem ui-monospace,monospace;white-space:nowrap;cursor:pointer;
-  user-select:none;-webkit-user-select:none
+  user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent
 }
 .reply-echo-marker::before{content:attr(data-words)}
-.reply-echo-marker:hover{text-decoration:underline}
+@media(hover:hover){.reply-echo-marker:hover{text-decoration:underline}}
 .reply-echo-marker:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.message-preview>.reply-echo-marker{float:inline-start}
 .message-fold:has(>.reply-echo-marker){display:grid;grid-template-columns:max-content minmax(0,1fr)}
 .message-fold>.reply-echo-marker{align-self:center}
 .message-fold:has(>.reply-echo-marker)>.message-card{grid-column:1/-1}
 .reply-echo+[data-id]{margin-top:.15rem}
 .message-card[data-reply-echo]>.message-reply-to,
-.message-card[data-reply-echo]>.message-preview>.reply-basis-mark{display:none}
+.message-card:is([data-reply-echo],[data-reply-parent-visible])>.message-preview>.reply-basis-mark{display:none}
 @media(max-width:640px),(pointer:coarse){.reply-echo{min-height:44px}}
 /* Later faces paint above earlier ones in DOM order. The root stays static:
    its absolutely positioned tab still belongs to the folder, not the card. */
@@ -479,6 +478,18 @@
   border:0;border-radius:var(--stack-r-sheet);background:transparent;color:var(--stack-folder-ink);font-size:.82rem;font-weight:600;text-align:left;cursor:pointer;
   -webkit-tap-highlight-color:transparent}
 .stack-earlier::before{content:"";flex:none;width:.4rem;height:.4rem;margin-right:.6rem;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg)}
+.stack-run{
+  display:grid;grid-template-columns:max-content minmax(0,1fr) max-content;gap:.5rem;width:100%;
+  margin:0 0 var(--stack-sheet-gap);padding:5px 10px;border:1px dashed var(--line);border-radius:6px;
+  -webkit-tap-highlight-color:transparent
+}
+.stack-run::before{content:none}
+.stack-run-count{color:var(--stack-cover-accent);font-weight:650;white-space:nowrap}
+.stack-run-detail{min-width:0;overflow:hidden;color:var(--stack-meta-ink);white-space:nowrap;text-overflow:ellipsis;font-weight:400}
+.stack-run-detail time{font-family:ui-monospace,monospace}
+.stack-run-chevron{grid-column:3;font-size:1.12rem;line-height:1}
+@media(hover:hover){.stack-run:hover{border-color:var(--muted)}}
+.stack-run:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 :is(.stack-unread-disclosure,.stack-record-toggle,.stack-cover-changes)[aria-expanded=true]::before{transform:rotate(45deg)}
 .stack-record-toggle{width:100%;height:2.75rem;margin-bottom:0}
 .stack-answer-pair{

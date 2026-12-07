@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 import { withReaderArchive } from './fixtures/reader_archive.mjs';
-import { arrangeStacks, stackState, setLevel, headClick, reveal } from '../web/reply-stacks.mjs';
+import { arrangeStacks, stackState, setLevel, headClick, reveal, regroupDossierAfterReply } from '../web/reply-stacks.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 
 const query = Element.prototype.querySelectorAll;
@@ -104,6 +104,86 @@ test('556 one context row per parent, with a time link on later nonadjacent repl
   }
   assert.deepEqual(landed, ['m1', 'm1', 'm1']);
   assert.equal(f.section().querySelector('[data-id=m1]'), f.head());
+});
+
+test('556 open runs stay in place and only an explicit first-run expansion requests an older page', () => {
+  const f = fixture({ count: 14 }), oldest = f.cards.get('m2'), inner = f.cards.get('m7');
+  let loads = 0, cursor = 'older';
+  f.messages.get('m6').acts.starred = true;
+  Object.assign(f.messages.get('m2'), { sent_ms: Date.UTC(2026, 11, 6, 11) });
+  const options = { doc: f.doc, viewer: 'you', headerUnread: () => false, on: {
+    earlierReplies: () => cursor && { cursor, load: () => ++loads },
+  } };
+  const draw = () => arrangeStacks(f.list, f.messages, options);
+  draw();
+  const [first, middle] = f.section().querySelectorAll('.stack-run');
+  assert.equal(first.children[0].textContent, '··· earlier replies');
+  assert.equal(first.getAttribute('aria-expanded'), 'false');
+  assert.equal(middle.children[0].textContent, '··· 7 replies');
+  assert.equal(oldest.hidden, true);
+  assert.equal(inner.hidden, true);
+  assert.equal(loads, 0);
+
+  middle.focus();
+  middle.onclick();
+  assert.equal(f.doc.activeElement, middle);
+  assert.equal(middle.getAttribute('aria-expanded'), 'true');
+  assert.equal(middle.children[0].textContent, 'Fold these 7');
+  assert.equal(inner.hidden, false);
+  assert.equal(inner.dataset.earlier, 'true');
+  assert.equal(oldest.hidden, true);
+  assert.equal(loads, 0);
+  middle.onclick();
+  assert.equal(inner.hidden, true);
+  assert.equal(f.doc.activeElement, middle);
+
+  first.focus();
+  first.onclick();
+  assert.equal(first.getAttribute('aria-expanded'), 'true');
+  assert.equal(oldest.hidden, false);
+  assert.equal(loads, 1);
+  cursor = null;
+  f.messages.get('m2').acts.starred = true;
+  draw();
+  assert.equal(first.isConnected, false);
+  assert.equal(f.doc.activeElement.getAttribute('aria-expanded'), 'true', 'focus follows the expanded first run when its first reply is kept');
+  assert.equal(f.cards.get('m3').dataset.earlier, 'true');
+});
+
+test('556 sending regroups read exchanges while keeping an entire run that intersects the viewport', () => {
+  const f = fixture({ count: 9 });
+  const parent = f.cards.get('m2'), answer = f.cards.get('m3');
+  f.messages.get('m3').reply_to = 'm2';
+  f.messages.get('m3').unread = true;
+  f.messages.get('m6').acts.starred = true;
+  f.doc.defaultView = { innerHeight: 100 };
+  for (const card of f.cards.values()) card.getBoundingClientRect = () => ({ top: 150, bottom: 160, height: 10 });
+  answer.getBoundingClientRect = () => ({ top: 95, bottom: 105, height: 10 });
+  const draw = () => arrangeStacks(f.list, f.messages, { doc: f.doc, viewer: 'you',
+    headerUnread: item => item.unread === true });
+  draw();
+  assert.equal(parent.hidden, false);
+  assert.equal(answer.hidden, false);
+  const [, middle] = f.section().querySelectorAll('.stack-run');
+  middle.onclick();
+  f.messages.get('m3').unread = false;
+  draw();
+  assert.equal(answer.hidden, false, 'reading preserves the open layout');
+
+  f.add(10); f.messages.get('m10').author_id = 'you';
+  f.cards.get('m10').getBoundingClientRect = () => ({ top: 150, bottom: 160, height: 10 });
+  assert.equal(regroupDossierAfterReply(f.list, 'm1'), true);
+  draw();
+  assert.equal(parent.hidden, false, 'the visible answer protects the previously kept cards');
+  assert.notEqual(answer.dataset.earlier, 'true', 'an adjacent explicit run does not shrink the visible answer');
+  assert.equal(f.cards.get('m5').hidden, true, 'a run already collapsed stays collapsed');
+  answer.getBoundingClientRect = () => ({ top: 150, bottom: 160, height: 10 });
+  f.add(11); f.messages.get('m11').author_id = 'you';
+  assert.equal(regroupDossierAfterReply(f.list, 'm1'), true);
+  draw();
+  assert.equal(parent.hidden, true);
+  assert.equal(answer.hidden, true);
+  assert.equal(f.cards.get('m11').hidden, false);
 });
 
 test('54 a closed dossier echoes a hidden original and omits withdrawn or restricted words', () => {
