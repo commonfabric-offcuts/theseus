@@ -926,7 +926,7 @@ function latestPendingQuestion(stack, viewer, answer, messages) {
   const answeredQuestion = messages.get(answer?.reply_to);
   const answeredQuestionAt = answerQuestionTime(answer, messages);
   return [stack.head, ...stack.replies].reduce((latest, item) => {
-    if (item.author_id !== viewer || item.intent !== 'ask' || item.awaiting_reply !== true ||
+    if (item.author_id !== viewer || item.intent !== 'ask' || item.awaiting_ask_reply !== true ||
         item.withheld || item.removal || item.withdrawal || !item.addressees?.length ||
         item.seq <= (latest?.seq ?? 0)) return latest;
     if (answeredQuestion ? item.seq <= answeredQuestion.seq

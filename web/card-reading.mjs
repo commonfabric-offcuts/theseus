@@ -68,9 +68,13 @@ export function learnAnswered(messages, viewer, kindOf) {
   }
   const ended = [];
   for (const item of messages.values()) {
-    if (item.awaiting_reply !== true) continue;
+    const waitingForAsk = item.awaiting_ask_reply === true;
+    if (item.awaiting_reply !== true && !waitingForAsk) continue;
     const thumbed = (reactionsOf(item).thumbs ?? []).some(thumb => thumb.actor_id !== viewer && kindOf(thumb.actor_id) === 'agent');
-    if (!thumbed && !replied.has(item.id) && named <= item.seq && (latest.get(item.stack_position?.root_id) ?? 0) <= item.seq) continue;
+    const answeredDirectly = thumbed || replied.has(item.id);
+    if (waitingForAsk && answeredDirectly) item.awaiting_ask_reply = false;
+    if (item.awaiting_reply !== true) continue;
+    if (!answeredDirectly && named <= item.seq && (latest.get(item.stack_position?.root_id) ?? 0) <= item.seq) continue;
     item.awaiting_reply = false;
     ended.push(item);
   }

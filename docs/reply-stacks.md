@@ -513,9 +513,10 @@ their acts.
   reply to it. In a folded dossier, opening “Answers you” shows only that
   answer beneath the pair and leaves the dossier folded.
 - **Pending questions in folded dossiers (item 569).** The newest outgoing
-  question with `awaiting_reply` replaces the older answer pair when it is
+  question with `awaiting_ask_reply` replaces the older answer pair when it is
   newer than that answer. The bottom row shows “You asked”, the addressed
-  names and the waiting dots. The question appears once. The dots stay still
+  names and the waiting dots. A reply to another message leaves this Ask
+  waiting. The question appears once. The dots stay still
   under reduced motion. When the answer arrives, the usual answer pair draws
   from the loaded dossier messages. The page makes no extra reads.
 - **Earlier messages (item 476).** In the legacy Conversation feed, open, a dossier of more than seven

@@ -131,6 +131,9 @@ try {
           reply_to: root, addressees: [actor], intent: 'tell', reply_without_quote: 'Confirm the opening time.',
         } });
         await dossier.locator(`[data-id="${late.message_id}"]`).waitFor({ state: 'attached' });
+        await page.reload();
+        await page.locator('body[data-ready=true]').waitFor();
+        await dossier.locator(`[data-id="${late.message_id}"]`).waitFor({ state: 'attached' });
         await pending.getByText('Can I open the room early?', { exact: true }).waitFor();
         await post('-newer-answer', 'Yes, by eight.', { sender: agent, post_args: {
           reply_to: newer.message_id, addressees: [actor], intent: 'tell', reply_without_quote: 'Answer the access question.',
