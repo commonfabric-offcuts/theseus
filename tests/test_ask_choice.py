@@ -142,6 +142,8 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.rejected(self.reopen_stale(ask, reply, actor="agent-a"), "STALE_ANSWER_CHANGED")
         self.assertEqual(self.waiting(ask), set())
         self.assertIsNone(self.source({"kind": "message", "id": reply}).get("removal"))
+        answer_row = self.source({"kind": "message", "id": ask}, "agent-a")["question"]["choice_rows"][0]
+        self.assertFalse(answer_row.get("can_reopen_stale", False))
 
     def test_literal_choice_exact_wait_and_retry(self):
         self.participation("other-reader", True)

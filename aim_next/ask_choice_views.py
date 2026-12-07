@@ -8,6 +8,7 @@ from .ask_cover import has_stale_choices
 from .contract import READABLE
 from .message_edit import held_refusal, is_held, mark, revision, withheld
 from .outcome_asks import record_ask
+from .reactions import answered_since, answered_yes, reaction_row
 
 
 ANSWERED = "active=0 AND json_type(value,'$.choice')='object'"
@@ -24,8 +25,8 @@ def _public_message(db, reader, message_id):
     if withheld(message_id):
         return None
     return db.execute(
-        "SELECT m.id,m.topic_id,m.author_id,m.reply_to,m.intent,m.go_ahead,m.sent_ms," + revision() + " AS revision,"
-        "t.workspace_id,t.archived,t.replaced_by," + READABLE + " AS topic_readable "
+        "SELECT m.id,m.topic_id,m.author_id,m.reply_to,m.intent,m.go_ahead,m.sent_ms,m.seq," + revision() + " AS revision,"
+        "t.workspace_id,t.archived,t.replaced_by,t.kind AS topic_kind," + READABLE + " AS topic_readable "
         "FROM messages m JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
         "WHERE m.id=:id AND m.private_to IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) AND (" + READABLE +
@@ -70,7 +71,11 @@ def _reopen_actions(db, reader, ask, answer):
         "AND NOT EXISTS (SELECT 1 FROM outcome_reached WHERE workspace_id=:workspace) "
         "AND NOT EXISTS (SELECT 1 FROM outcome_ends WHERE workspace_id=:workspace AND state<>'open')",
         {"ask": ask["id"], "reply": answer["reply_id"], "workspace": ask["workspace_id"]}).fetchone()[0]
-    if can_reopen and not record_ask(db, ask["id"], ask["workspace_id"], ask["topic_id"]):
+    member = answer["actor_id"]
+    topic = {"id": ask["topic_id"], "kind": ask["topic_kind"]}
+    if (can_reopen and not record_ask(db, ask["id"], ask["workspace_id"], ask["topic_id"])
+            and not answered_yes(reaction_row(db, member, ask["id"], "thumb"))
+            and not answered_since(db, topic, member, ask, excluding=answer["reply_id"])):
         result["can_reopen_stale"] = True
     return result
 

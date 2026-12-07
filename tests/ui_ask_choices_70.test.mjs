@@ -141,3 +141,40 @@ for (const order of ['before', 'after']) test('an unsend observed ' + order + ' 
   assert.equal(choices.state(row), undefined);
   assert.ok(repaints >= 2);
 });
+
+const staleRow = { ...row, can_close_stale: true, stale_generation: 0 };
+const staleReceipt = request => ({ ...receipt(request), result: {
+  message_id: row.ask_id, choice: { reply_id: 'stale-reply', kind: 'stale', ordinal: null },
+} });
+
+test('a late stale close receipt cannot disable choices on the next waiting generation', async () => {
+  let finish;
+  const choices = setup(request => new Promise(resolve => { finish = () => resolve(staleReceipt(request)); }));
+  const change = () => {};
+  const closing = choices.changeStale(staleRow, {}, change);
+  assert.equal(choices.staleState(staleRow).busy, true);
+  const reopened = { ...staleRow, stale_generation: 1 };
+  choices.learn(reopened);
+  finish();
+  await closing;
+  assert.equal(choices.staleState(reopened), null);
+  assert.equal(choices.staleState(staleRow), null);
+});
+
+test('an unconfirmed stale close keeps and retries its original operation', async () => {
+  const calls = [], choices = setup(async request => {
+    calls.push(request);
+    if (calls.length === 1) throw Error('Connection lost after sending');
+    return staleReceipt(request);
+  });
+  const change = () => {};
+  const group = {};
+  await choices.changeStale(staleRow, group, change);
+  assert.match(choices.staleState(staleRow).notice, /unconfirmed/);
+  await choices.choose(staleRow, 0, change, group);
+  assert.equal(calls.length, 1);
+  await choices.changeStale(staleRow, group, change);
+  assert.deepEqual(calls[1], calls[0]);
+  assert.deepEqual(calls[0].args, { generation: 0 });
+  assert.equal(calls[0].expected.message_revision, row.revision);
+});

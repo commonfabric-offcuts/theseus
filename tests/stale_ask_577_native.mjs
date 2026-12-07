@@ -22,6 +22,7 @@ async function exercise(facts, width, theme, surface, api) {
   const record = { name, commands: [] };
   report.cases.push(record);
   const mobile = width === 390;
+  const formal = surface === 'decision';
   const context = await browser.newContext({ viewport: { width, height: mobile ? 844 : 930 }, reducedMotion: 'reduce',
     colorScheme: theme === 'paper' ? 'light' : 'dark', hasTouch: mobile, timezoneId: 'UTC' });
   const page = await context.newPage();
@@ -35,9 +36,10 @@ async function exercise(facts, width, theme, surface, api) {
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Route decision' }] });
     const ask = await control({ method: 'agent_message', operation_id: topic, topic_id: topic, join: true,
       whole_topic: true, read: true, body: question, post_args: {
-        addressees: [facts.actor], intent: 'ask', go_ahead: false,
+        addressees: [facts.actor], intent: 'ask', go_ahead: formal,
         ask_wait: { root_id: null, cover_revision: 0, questions: [{
-          actor_id: facts.actor, text: question, options, default: options[0], reason: null,
+          actor_id: facts.actor, text: question, options: formal ? [] : options,
+          default: formal ? 'Go ahead' : options[0], reason: formal ? 'Uses the go-ahead buttons.' : null,
         }] },
       } });
     assert.equal(ask.status, 'committed', JSON.stringify(ask));
@@ -60,19 +62,20 @@ async function exercise(facts, width, theme, surface, api) {
     if (surface === 'card' && !await cardChoices.getByRole('button', { name: 'Close as stale' }).isVisible()) {
       await press(card.locator('.stack-head .stack-who'));
     }
-    const host = { cover, card: cardChoices, reader }[surface];
-    const group = host.getByRole('group', { name: question, exact: true });
+    const host = { cover, card: cardChoices, reader, decision: cover }[surface];
+    const group = host.locator(`.ask-choice-group[aria-label="${question}"]`);
     const close = group.getByRole('button', { name: 'Close as stale' });
     await close.waitFor();
     const buttonBox = await close.boundingBox(), groupBox = await group.boundingBox();
     const minimum = mobile ? 44 : 24;
     assert.ok(buttonBox.width >= minimum && buttonBox.height >= minimum, JSON.stringify(buttonBox));
     assert.ok(Math.abs(buttonBox.x + buttonBox.width - groupBox.x - groupBox.width) <= 2);
+    if (formal) assert.equal(await group.locator('button.cover-answer').count(), 2);
     await group.screenshot({ path: join(out, name + '-waiting.png') });
     await press(close);
     const reopen = group.getByRole('button', { name: 'Reopen' });
     await reopen.waitFor();
-    assert.equal(await group.locator('.ask-choice-chip[aria-disabled=true]').count(), 2);
+    assert.equal(await group.locator('.ask-choice-chip[aria-disabled=true]').count(), formal ? 0 : 2);
     assert.equal(await group.locator('[data-result=chosen]').count(), 0);
     assert.match(await group.locator('.ask-choice-status').first().innerText(), /^Closed as stale · .+ · Reopen$/s);
     await group.screenshot({ path: join(out, name + '-closed.png') });
@@ -85,7 +88,7 @@ async function exercise(facts, width, theme, surface, api) {
     assert.match(reply.body, /thinks these choices are stale\. Reopen if that’s wrong\./);
     await reopen.focus();
     await page.keyboard.press('Enter');
-    const first = group.getByRole('button', { name: /East entrance/ });
+    const first = formal ? group.locator('button.cover-answer').first() : group.getByRole('button', { name: /East entrance/ });
     await first.waitFor();
     await page.waitForFunction(el => el === document.activeElement, await first.elementHandle());
     const returned = await api.view('source', { kind: 'message', id });
@@ -110,6 +113,7 @@ try {
   browser = await chromium.launch({ executablePath: chrome, headless: true });
   for (const [width, theme, surface] of [
     [390, 'paper', 'reader'], [390, 'bookends', 'cover'], [1280, 'paper', 'card'], [1280, 'bookends', 'cover'],
+    [1280, 'paper', 'decision'],
   ]) {
     if (new RegExp(only).test(`${width}-${theme}-${surface}`)) await exercise(facts, width, theme, surface, api);
   }

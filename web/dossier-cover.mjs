@@ -986,7 +986,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       }
       row.append(note);
     }
-    const answers = coverAnswers(doc, wait, waitContext); if (answers) row.append(answers);
+    const answers = coverAnswers(doc, wait, waitContext);
+    if (choices && wait.can_close_stale && answers?.classList.contains('cover-answers')) choices.prepend(answers);
+    else if (answers) row.append(answers);
     if (ctx.readOnly && !actions && !wait.go_ahead_changed && (wait.actor_id ?? cover.owner) === ctx.viewer) {
       const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
       if (message) {
