@@ -119,27 +119,34 @@ export class TeamCardOutputs {
   }
 
   paint(view, data) {
-    const revision = JSON.stringify(data ?? null);
-    if (view.revision === revision) return;
-    view.revision = revision;
     const { doc } = this;
     const { body, notice, releases } = view;
-    const tiles = renderAgentOutputTiles(doc, data?.outputs ?? [], {
+    const releaseRows = data?.releases ?? [];
+    const releaseKey = JSON.stringify(releaseRows);
+    if (view.releaseKey !== releaseKey) {
+      const line = agentReleaseLine(doc, releaseRows);
+      releases.replaceChildren(...(line ? [line] : []));
+      view.releaseKey = releaseKey;
+    }
+
+    const outputs = data?.outputs ?? null;
+    const outputKey = JSON.stringify(outputs);
+    if (view.outputKey === outputKey) return;
+    const tiles = renderAgentOutputTiles(doc, outputs ?? [], {
       openPdf: this.openPdf,
       onError: words => { notice.textContent = words; notice.hidden = !words; },
     });
     for (let index = tiles.childElementCount; index < previewSize; index += 1) {
-      const placeholder = node(doc, 'span', data ? 'agent-output-space' : 'agent-output-placeholder');
+      const placeholder = node(doc, 'span', outputs ? 'agent-output-space' : 'agent-output-placeholder');
       placeholder.setAttribute('aria-hidden', 'true');
       tiles.append(placeholder);
     }
-    body.setAttribute('aria-busy', String(!data));
+    body.setAttribute('aria-busy', String(!outputs));
     body.replaceChildren(tiles);
-    if (data && !data.outputs.length) {
+    if (outputs && !outputs.length) {
       body.append(node(doc, 'p', 'agent-output-empty agent-card-empty', 'Nothing made in the last two weeks'));
     }
-    const line = agentReleaseLine(doc, data?.releases ?? []);
-    releases.replaceChildren(...(line ? [line] : []));
+    view.outputKey = outputKey;
   }
 
   async load(ids) {
