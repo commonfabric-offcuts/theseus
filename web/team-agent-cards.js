@@ -2,6 +2,7 @@ import { ROLE_LABELS, roleChips } from './role-chips.mjs';
 import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintWork } from './topic-state.mjs';
+import { TeamCardOutputs } from './team-agent-outputs.js';
 
 const MINUTE = 60_000;
 const MAX_BATCH = 8;
@@ -105,13 +106,14 @@ function cardSignature(row, page) {
 }
 
 export class TeamCardViews {
-  constructor({ host, workspace, reader, read }) {
+  constructor({ host, workspace, reader, read, openPdf }) {
     this.host = host;
     this.workspace = workspace;
     this.reader = reader;
     this.read = read;
     this.doc = host.ownerDocument;
     this.win = this.doc.defaultView;
+    this.outputs = new TeamCardOutputs({host, workspace, read, openPdf});
     this.nodes = new Map();
     this.mounts = new Map();
     this.observed = new Set();
@@ -206,6 +208,7 @@ export class TeamCardViews {
       view = { card, row, where, topics, all };
       this.nodes.set(row.actor_id, view);
       this.paintTopics(view, this.cache.get(row.actor_id)?.value);
+      card.append(this.outputs.section(page, row, name));
     }
     const waiting = element(doc, 'section', 'agent-card-waiting');
     waiting.append(element(doc, 'h3', 'agent-card-label', 'Waiting'));
@@ -275,6 +278,7 @@ export class TeamCardViews {
     for (const [actor, mount] of this.mounts) {
       if (!grid.contains(mount.card)) this.mounts.delete(actor);
     }
+    this.outputs.observe(grid);
   }
 
   refresh() {
@@ -315,6 +319,8 @@ export class TeamCardViews {
     } catch {
       // Keep the last good reading. The next interval can retry.
     } finally {
+      const visible = ids.filter(actor => this.visible.has(actor));
+      if (!this.disposed && this.doc.visibilityState === 'visible' && visible.length) await this.outputs.load(visible);
       this.reading = false;
       this.schedule();
     }
@@ -391,6 +397,7 @@ export class TeamCardViews {
     if (this.scheduled) this.win.cancelAnimationFrame(this.scheduled);
     this.doc.removeEventListener('visibilitychange', this.visibility);
     this.dialog?.close();
+    this.outputs.dispose();
     this.style.remove();
   }
 }
