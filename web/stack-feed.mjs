@@ -1207,7 +1207,7 @@ export class StackFeed {
     if (!found) return;
     const side = this.sideOf(found), shows = joinShown(side.stacks, side.index, way, entry.dataset.id);
     if (!shows) { this.say(way === 'up' ? 'No stack above to join' : 'No stack below to join'); return; }
-    const state = this.state, was = state.levels.get(shows.open);
+    const state = this.state, was = state.levels.get(shows.open), sent = state.sentRows.get(shows.open);
     // A dossier joins as a whole, as it is named and put aside (item 550): one whose first message the page has
     // not loaded is one stack of its branches here, and the join is sent for that first message, its loaded
     // messages shown at once where the stack it joins is, and back where they were at ⌘Z.
@@ -1219,8 +1219,10 @@ export class StackFeed {
     this.remember(() => {
       this.act('stack.join', item, { into: before }, members.map(([id, was]) => [id, { stack_position: was }]));
       if (was === undefined) state.levels.delete(shows.open); else state.levels.set(shows.open, was);
+      if (sent) state.sentRows.set(shows.open, sent);
       this.arrange(); this.focusOn(item.id);
     });
+    state.sentRows.delete(shows.open);
     state.levels.set(shows.open, shows.level);
     this.arrange();
     this.focusOn(shows.select, { above: [...this.list.querySelectorAll('.stack-join-line')].find(line => line.dataset.join === item.id) });
@@ -1280,6 +1282,42 @@ export class StackFeed {
       hasRecord ? 'Dossier closed' : 'Latest and unread replies shown');
     return true;
   }
+
+  dossierToFoldAfterSend(card) {
+    const entry = entryOf(this.list, card);
+    const stack = entry && this.stackFor(entry.dataset.id);
+    if (!stack?.replies.length || this.state.only || levelOf(this.state, stack.id) !== 'open' ||
+        this.openedThisVisit?.has(dossierOf(stack))) return null;
+    return dossierOf(stack);
+  }
+
+  foldAfterSend(id, root, restore) {
+    const entry = this.entryFor(id);
+    if (!entry?.getClientRects().length || this.dossierToFoldAfterSend(entry) !== root) return;
+    const stack = this.stackFor(id);
+    let anchor = entry;
+    foldInMotion(this.doc, () => anchor, () => {
+      this.state.sentRows.set(stack.id, id);
+      this.arrange();
+      const pending = this.state.sections.get(stack.id)?.querySelector(':scope > .stack-pending-question');
+      const sentRow = pending?.dataset.pendingQuestion === id ? pending : null;
+      anchor = sentRow ?? this.entryFor(id);
+      const card = sentRow ?? cardIn(anchor);
+      if (card?.getClientRects().length) { restore(card); card.focus({ preventScroll: true }); }
+    }, true);
+  }
+  replaceDossierReceipt(id) {
+    const stack = this.stackFor(id);
+    const sent = stack && this.state.sentRows.get(stack.id);
+    if (!sent || sent === id) return;
+    const receipt = stack.replies.find(item => item.id === id);
+    const previous = stack.replies.find(item => item.id === sent);
+    if (!receipt || !previous || receipt.seq <= previous.seq) return;
+    if (this.entryFor(sent)?.contains(this.doc.activeElement)) this.state.reading.add(sent);
+    this.state.sentRows.set(stack.id, id);
+    this.arrange();
+  }
+
   // Folds a message to its one-line row (on true) or unfolds it, for the
   // reader on every device: their own act in Core (message.fold), shown at
   // once. A starred message is not folded. ⌘Z puts it back; focus: the message
@@ -1447,6 +1485,7 @@ export class StackFeed {
   // as other personal acts. Undo restores the prior stored preference (null
   // means the applicable default), never a temporary link reveal or quiet head.
   setDossierLevel(stack, level, { undoable = true } = {}) {
+    if (level === 'open') (this.openedThisVisit ??= new Set()).add(dossierOf(stack));
     const root = this.rootOf(stack);
     this.state.levels.delete(stack.id);
     if (!root || !('level_revision' in root.position)) {
@@ -1883,6 +1922,16 @@ export class StackFeed {
     const at = this.doc.activeElement;
     if (writing(at) || at?.closest?.('input, textarea, select, [contenteditable]') ||
         event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && this.list.contains(at)) {
+      const pendingId = at.dataset?.pendingQuestion;
+      const entry = pendingId ? this.entryFor(pendingId) : entryOf(this.list, at);
+      const stack = entry && this.stackFor(entry.dataset.id);
+      if (stack && this.state.sentRows.get(stack.id) === entry.dataset.id &&
+          !this.doc.querySelector('dialog[open]') && this.fold(entry, 'open')) {
+        event.preventDefault(); event.stopPropagation();
+        return;
+      }
+    }
     const trash = event.key === 'Backspace' && event.metaKey && !event.altKey && !event.ctrlKey &&
       !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
     const extend = event.key === 'ArrowDown' && event.shiftKey && !event.metaKey && !event.altKey &&

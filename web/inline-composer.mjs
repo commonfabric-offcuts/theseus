@@ -774,6 +774,7 @@ export class InlineComposer {
     if (this.kind && this.kind !== 'message') return this.startPage();
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).
     if (this.bar.holdSend()) return;
+    const dossierSend = this.cardReply && this.callbacks.captureSend?.(p);
     // The writing goes as the choice shows: a whisper, or a tell or ask that says so, to
     // whom the line said; Core records a leading @name's members itself (addressing.py).
     try {
@@ -787,6 +788,7 @@ export class InlineComposer {
       const completion = { p, editor, opening, version, cycle, noticeVersion,
         item: editor.submissions?.find(item => item.status === 'preparing' && !item.detached) };
       this.sendOpening = completion;
+      if (dossierSend && completion.item) dossierSend(completion.item);
       if (completion.item && this.callbacks.pending?.(p, editor, completion.item) === true) {
         completion.leftPending = true;
         this.bar.fold();
