@@ -29,6 +29,7 @@ function fixture(seq, {loaded = false, source = {}, block = null} = {}) {
     timingCall, bootstrap:{instance_id:'i'},checkedView,foregroundRead,messageEntries:entries,
     views:{messages,messagesPage:(page,options)=>{ assert.equal(options.anchored,true); messages.set('m',page.items[0]); entries.set('m',{isConnected:true}); }},
     $:name=>{ assert.equal(name,'messages'); return list; },
+    stackFeed:null,dossierSends:new WeakMap(),
     drawn:(container,id)=>{ assert.equal(container,list); return messages.has(id); },
     pendingSendCard:()=>null,document:{activeElement:null},paintSubmittedWriting:()=>paint++,status:error=>notices.push(error.message),
   };

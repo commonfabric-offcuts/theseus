@@ -75,16 +75,21 @@ test('1234 actual pending-card and canonical-placement painters acknowledge only
   const f = fixture(), trace = f.ctx.beginTiming('send'), pending = { isConnected: true }, canonical = { isConnected: true };
   const item = { id: 'submission', presentPending: true, status: 'preparing', topicId: 'topic' }, editor = { submissions: [item] }, session = { editor, timingFor: () => trace };
   let painted = 0;
+  const placed = [];
   const doc = { activeElement: null, defaultView: { innerHeight: 900, scrollBy() {} }, getSelection: () => ({ isCollapsed: true }) };
   const host = { ownerDocument: doc, querySelectorAll: () => [] };
   const ctx = { timingCall, keepPendingSendPlace, registry: { sessions: new Map([['editor', session]]), sessionFor: () => session, cleanup: {}, placingSubmissions: new WeakSet(), generation: 1, disposed: false },
     views: { messages: new Map([['canonical', {}]]) }, topic: { id: 'topic' }, retired: false, topicUnavailable: false, authorityReviewPending: () => false,
     pendingSendCard: () => item.status === 'preparing' ? pending : null, messageEntries: new Map([['canonical', canonical]]),
     paintPendingSends: () => { painted++; }, $: () => host, bootstrap: { actor_kind: 'human' }, displayActor() {}, displayRules: () => ({}), pendingSendTarget() {},
-    listAccessEpoch: 1, submittedPlacements: new Map(), document: doc, window: doc.defaultView, roomy: null, drawn: () => true };
+    listAccessEpoch: 1, submittedPlacements: new Map(), document: doc, window: doc.defaultView, roomy: null, drawn: () => true,
+    stackFeed: { state: { sentRows: new Map([['dossier', 'previous']]) }, replaceDossierReceipt: id => placed.push(['receipt', id]) },
+    keepListAnchor: paint => paint(),
+    dossierSends: new WeakMap([[item, (id, current) => { assert.equal(current(), true); placed.push(['fold', id]); }]]) };
   const source = cut('function restorePendingSendPlace(', 'function pendingSendTarget(') + cut('function paintSubmittedWriting()', 'const submittedPlacements') + cut('function placeSubmittedWriting(', 'function paintReview');
   const functions = vm.runInNewContext(source + ';({ paintSubmittedWriting, placeSubmittedWriting });', ctx);
   functions.paintSubmittedWriting(); assert.equal(painted, 1); assert.equal(trace.hasEndpoint('send_pending_dom'), true);
   item.status = 'confirmed'; item.receipt = { result: { message_id: 'canonical' } };
   assert.equal(await functions.placeSubmittedWriting(editor, item), true); assert.equal(trace.hasEndpoint('send_canonical_dom'), true);
+  assert.deepEqual(placed, [['receipt', 'canonical'], ['fold', 'canonical']]);
 });
