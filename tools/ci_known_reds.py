@@ -325,13 +325,38 @@ def cases(step, out, harness=None, history=False, allow_empty=False, allow_incom
     return rows
 
 
-def mode_observation(step, out, rows, root, commit, checkout, strict=False):
+def historical_openings_body(name, report, log, root, commit, checkout):
+    """The older openings teardown could replace the original fixture exception."""
+    if name != 'native-openings' or not zero_case_fixture_death(report):
+        return False
+    code, error = report['fixtureExitCode'], report.get('fixtureErrors')
+    if not isinstance(error, str) or not error.startswith('Traceback (most recent call last):\n'):
+        return False
+    if not report['bodyError'].startswith(f'Error: Fixture exited {code}: {error}\n    at '):
+        return False
+    assertion = f'AssertionError [ERR_ASSERTION]: {error.rstrip()}\n'
+    if assertion not in log:
+        return False
+    harness = NATIVE[name].harness
+    frame = re.search(r'^\s*' + re.escape(f'{code} !== 0') + r'\n\n    at file://'
+                      + re.escape(f'{checkout}/{harness}') + r':([1-9]\d*):\d+ \{\n',
+                      log.split(assertion, 1)[1], re.M)
+    if frame is None:
+        return False
+    lines = source(root, commit, harness).decode('utf-8').splitlines()
+    asserted = int(frame[1])
+    return (asserted <= len(lines)
+            and lines[asserted - 1].strip() == 'assert.equal(fixtureExitCode, 0, fixtureErrors);')
+
+
+def mode_observation(step, out, rows, root, commit, checkout, strict=False, history=False):
     """Retain raw observations; an excluded mode still owes complete evidence."""
     name, native = step['name'], NATIVE[step['name']]
     report = read_json(out / 'native' / native.name / native.results)
     log = evidence_log(out / (name + '.log'))
     end = mode_end_state(name, report, log)
     fixture_death = zero_case_fixture_death(report)
+    retained_body = False
     if len(rows) == len(report['results']) + 1 and report.get('fixtureExitCode') != 0:
         # cases() already validated the terminal fixture assertion and balanced
         # case log under the existing legacy-history rule. It is not truncation.
@@ -342,10 +367,13 @@ def mode_observation(step, out, rows, root, commit, checkout, strict=False):
     # checked against this record's own commit.
     for field, error in end['errors'].items():
         if error is not None:
-            require(error in log, name + ': body error differs from retained log')
+            in_log = error in log
             if field == 'bodyError':
                 require(evidence_log(out / 'native' / native.name / 'body-error.txt') == error,
                         name + ': body error differs from retained evidence')
+                retained_body = in_log or (history and historical_openings_body(name, report, log, root, commit, checkout))
+                in_log = retained_body
+            require(in_log, name + ': body error differs from retained log')
             fingerprint(error, checkout, root, commit)
             end['errors'][field] = normalize(error, checkout)
     if strict:
@@ -376,8 +404,7 @@ def mode_observation(step, out, rows, root, commit, checkout, strict=False):
                 error = report['bodyError']
                 require(not rows and isinstance(error, str) and bool(error.strip()),
                         name + ': partial excluded mode')
-                require(evidence_log(out / 'native' / native.name / 'body-error.txt') == error
-                        and error in log, name + ': body error differs from retained evidence')
+                require(retained_body, name + ': body error differs from retained evidence')
                 require(not _log_case_names(log.splitlines(), '{"case":')
                         and not _log_case_names(log.splitlines(), '{"name":'),
                         name + ': zero-case report lost started cases')
@@ -1466,7 +1493,7 @@ def _read_evidence(summary_path, provenance_path, shards, root, commit, run, bas
                              history, allow_empty=name in allow_empty_modes,
                              allow_incomplete=history or name in (incomplete_modes or {}))
                 observation = mode_observation(step, out, rows, root, commit, raw['checkout'],
-                                               strict=not rows or name in strict_modes)
+                                               strict=not rows or name in strict_modes, history=history)
                 if not history and rows and not observation['end_state']['completed']:
                     selected_end = (incomplete_modes or {}).get(name)
                     require(selected_end is not None and [observation['end_state']] == selected_end['end_states'],

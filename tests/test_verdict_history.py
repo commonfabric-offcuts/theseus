@@ -143,6 +143,50 @@ class VerdictHistoryCase(unittest.TestCase):
         self.assertEqual(manifest['dropped'], [])
         self.assertEqual(refusal, '')
 
+    def test_historical_openings_keeps_a_fixture_exit_when_teardown_replaces_its_error(self):
+        checkout = '/fixture'
+        harness = CONTROLLER.NATIVE['native-openings'].harness
+        (self.repo / harness).write_text('request.reject(error);\nassert.equal(fixtureExitCode, 0, fixtureErrors);\n')
+        self.git('add', harness)
+        self.git('-c', 'user.name=fixture', '-c', 'user.email=fixture@invalid', 'commit', '-qm', 'openings')
+        commit = self.git('rev-parse', 'HEAD').strip()
+        evidence = self.root / 'native/openings'
+        evidence.mkdir(parents=True)
+        stderr = 'Traceback (most recent call last):\nModuleNotFoundError: missing fixture\n'
+        original = f'Error: Fixture exited 1: {stderr}\n    at exited (file://{checkout}/{harness}:1:1)'
+        report = {'results': [], 'bodyCompleted': False, 'bodyError': original, 'teardownError': None,
+                  'fixtureExitCode': 1, 'fixtureExitSignal': None, 'fixtureErrors': stderr}
+        (evidence / 'native.json').write_text(json.dumps(report))
+        (evidence / 'body-error.txt').write_text(original)
+        log = self.root / 'native-openings.log'
+        terminal = (f'AssertionError [ERR_ASSERTION]: {stderr}\n1 !== 0\n\n'
+                    f'    at file://{checkout}/{harness}:2:1 {{\n')
+        log.write_text(terminal)
+        step = {'name': 'native-openings', 'counts': {}, 'passed': False, 'exit': 1}
+
+        def observe(history):
+            return CONTROLLER.mode_observation(step, self.root, [], self.repo, commit, checkout,
+                                               strict=True, history=history)
+
+        with self.assertRaisesRegex(CONTROLLER.Refused, 'body error differs from retained log'):
+            observe(history=False)
+        historical = observe(history=True)
+        self.assertFalse(historical['end_state']['completed'])
+        self.assertFalse(historical['raw_passed'])
+        self.assertEqual(historical['results'], [])
+        self.assertEqual(historical['end_state']['fixture_death']['exit'], 1)
+
+        log.write_text(terminal.replace('missing fixture', 'different fixture'))
+        with self.assertRaisesRegex(CONTROLLER.Refused, 'body error differs from retained log'):
+            observe(history=True)
+        log.write_text(terminal.replace(':2:1', ':1:1'))
+        with self.assertRaisesRegex(CONTROLLER.Refused, 'body error differs from retained log'):
+            observe(history=True)
+        log.write_text(terminal)
+        (evidence / 'body-error.txt').write_text('different error')
+        with self.assertRaisesRegex(CONTROLLER.Refused, 'body error differs from retained evidence'):
+            observe(history=True)
+
     def test_reads_a_recorded_push_after_its_branch_is_reset(self):
         ref = 'refs/heads/release/live73'
         writer = self.root / 'history-writer'
