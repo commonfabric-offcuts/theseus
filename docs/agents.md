@@ -498,6 +498,8 @@ visible outputs from the past 14 days in newest-first order. The separate
 `{instance_id, actor_id, outputs, next_cursor}`. Omit the cursor to start at
 the newest result. To continue after the preview or a history page, send
 its cursor unchanged. Undated Notebook pages appear after dated outputs.
+Dated posts before the Dec 1 timestamp cutover use their message send
+time in Recent, history, and a selected calendar day.
 
 Each row has `kind`, `title` and `recorded_ms`, which is null for undated
 outputs. The destination fields depend on the row kind.

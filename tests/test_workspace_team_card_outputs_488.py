@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 from aim_next.operation_records import record_operation
-from aim_next.team_outputs import RECENT_MS, TIMED_OUTPUTS
+from aim_next.piece_clock import PREFIX as CLOCK_PREFIX
+from aim_next.team_outputs import RECENT_MS, RELEASE_OUTPUTS, TIMED_HISTORY_START_MS, TIMED_OUTPUTS
 import test_pipeline_steering as pipeline_fixture
 import test_store as store_fixture
 
@@ -14,6 +15,10 @@ import test_store as store_fixture
 NOW = int(datetime(2026, 12, 7, 12, tzinfo=timezone.utc).timestamp() * 1000)
 PREVIEW = "workspace_team_card_outputs"
 HISTORY = "workspace_team_card_output_history"
+
+
+def legacy_operation(db, actor, operation, fingerprint, kind, receipt, ms, *, writer=None):
+    record_operation(db, actor, operation, fingerprint, kind, receipt, None, writer=writer)
 
 
 class TeamOutputCase(unittest.TestCase):
@@ -68,9 +73,6 @@ class TeamOutputCase(unittest.TestCase):
 
     def test_older_visible_pages_follow_the_preview_and_untimed_pages_come_last(self):
         self.workspace()
-        def legacy_operation(db, actor, operation, fingerprint, kind, receipt, ms, *, writer=None):
-            record_operation(db, actor, operation, fingerprint, kind, receipt, None, writer=writer)
-
         with patch("aim_next.store.record_operation", side_effect=legacy_operation):
             self.page("unique", "Original")
             self.page("undated", "Undated")
@@ -104,8 +106,7 @@ class TeamOutputCase(unittest.TestCase):
         self.assertEqual(row["owner_scope"], {"kind": "topic", "id": "t1"})
         self.assertEqual(row["source_ref"], {"kind": "memory", "id": "authored", "revision": 1})
 
-    def test_file_and_current_payload_on_one_post_survive_paging_and_keep_viewer_fields(self):
-        self.create_topic()
+    def publish_file(self):
         data = b"attachment"
         media_id, publish_id = "media-file-488", "publish-file"
         self.write("media.begin", {"name": "report.txt", "content_type": "text/plain", "size_bytes": len(data),
@@ -115,6 +116,32 @@ class TeamOutputCase(unittest.TestCase):
             "v": 1, "instance_id": "test-instance", "operation_id": publish_id, "kind": "media.publish",
             "target": {"media_id": media_id}, "args": {}, "expected": {"authority": self.pin, "media_revision": 1},
         }, io.BytesIO(data)))
+        return media_id, hashlib.sha256(data).hexdigest()
+
+    def test_dated_legacy_file_is_in_recent_history_and_its_half_open_day(self):
+        self.create_topic()
+        media_id, _ = self.publish_file()
+        recorded = TIMED_HISTORY_START_MS - 1
+        with patch("aim_next.store.record_operation", side_effect=legacy_operation), \
+                patch("aim_next.conversation._now_ms", return_value=recorded):
+            message = self.write("message.post", {"body": "Nov 30 file", "attachments": [{"id": media_id}]},
+                                 {"topic_id": "t1"})["message_id"]
+        card, = self.preview()["items"]
+        output, = card["outputs"]
+        self.assertEqual((output["kind"], output["recorded_ms"], output["source_ref"]["id"]),
+                         ("file", recorded, message))
+        self.assertEqual(self.history()["outputs"], [output])
+        self.assertEqual(self.history(cursor=card["next_cursor"])["outputs"], [])
+        with sqlite3.connect(str(self.path)) as db, patch("aim_next.team_outputs._now_ms", return_value=NOW):
+            db.row_factory = sqlite3.Row
+            outputs = self.store._team_card_day_outputs
+            self.assertEqual(outputs(db, "owner", "agent-a", recorded - 1, recorded)["outputs"], [])
+            self.assertEqual(outputs(db, "owner", "agent-a", recorded, recorded + 1)["outputs"], [output])
+            self.assertEqual(outputs(db, "owner", "agent-a", recorded + 1, recorded + 2)["outputs"], [])
+
+    def test_file_and_current_payload_on_one_post_survive_paging_and_keep_viewer_fields(self):
+        self.create_topic()
+        media_id, sha256 = self.publish_file()
         mid = self.write("message.post", {"body": "File", "attachments": [{"id": media_id}]}, {"topic_id": "t1"})["message_id"]
         cover = self.store.view("agent-a", "dossier_cover", {"message_id": mid})
         result = self.write("stack.cover", {"nature": "Build", "payload": {"text": "A result", "message_id": mid, "kind": "answer"}},
@@ -123,7 +150,7 @@ class TeamOutputCase(unittest.TestCase):
         row, = first["outputs"]
         self.assertEqual(row["kind"], "file")
         self.assertEqual(row["source_ref"], {"kind": "message", "id": mid})
-        self.assertEqual(row["attachment"]["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(row["attachment"]["sha256"], sha256)
         self.assertTrue(all(isinstance(v, (str, int)) for v in first["next_cursor"]["before"]))
         self.sql("DELETE FROM message_file_carriers WHERE message_id=? AND media_id=?", (mid, media_id))
         second = self.history(limit=1, cursor=first["next_cursor"])
@@ -140,9 +167,12 @@ class TeamOutputCase(unittest.TestCase):
                     {"stage_id": "combine", "name": "Combine", "scope": "release"})
         number = self.add("Agent output", section="now", size="small")
         self.build_topic("abandoned-output")
-        with patch("aim_next.pipeline._now_ms", return_value=NOW - 60):
-            self.write("pipeline.piece_start", {"numbers": [number], "topic_id": "abandoned-output", "stage_id": "build"},
-                       {"workspace_id": "w1"}, actor="agent-b")
+        self.build_topic("abandoned-carry")
+        with patch("aim_next.pipeline._now_ms", return_value=NOW - 30):
+            earlier = self.write("pipeline.piece_start", {"numbers": [number], "topic_id": "abandoned-output", "stage_id": "build"},
+                                 {"workspace_id": "w1"}, actor="agent-b")["piece_id"]
+            self.write("pipeline.combine", {"piece_ids": [earlier], "topic_id": "abandoned-carry", "commit_sha": "b" * 40},
+                       {"workspace_id": "w1"}, actor="owner")
             for section in ("dropped", "now"):
                 version = self.store.view("owner", "pipeline_item", {"workspace_id": "w1", "number": number})["item"]["version"]
                 fields = {"section": section}
@@ -151,7 +181,7 @@ class TeamOutputCase(unittest.TestCase):
                 self.write("pipeline.item_move", fields, {"workspace_id": "w1", "number": number},
                            {"item_revision": version}, actor="owner")
         self.build_topic("agent-output")
-        with patch("aim_next.pipeline._now_ms", return_value=NOW - 40):
+        with patch("aim_next.pipeline._now_ms", return_value=NOW - 30):
             piece = self.write("pipeline.piece_start", {"numbers": [number], "topic_id": "agent-output", "stage_id": "build"},
                                {"workspace_id": "w1"})["piece_id"]
         self.build_topic("combined-output")
@@ -167,6 +197,10 @@ class TeamOutputCase(unittest.TestCase):
         self.assertEqual((release["release"], release["item_numbers"]), (combined["release_number"], [number]))
         self.assertEqual(cards[0]["outputs"], [release])
         self.assertEqual(cards[1]["releases"], [])
+        self.assertEqual(self.history(limit=1)["outputs"], [release])
+        self.assertEqual(self.history(cursor=cards[0]["next_cursor"])["outputs"], [])
+        self.sql("DELETE FROM metadata WHERE key=?", (CLOCK_PREFIX + "live:" + str(number),))
+        self.assertEqual(self.preview(("agent-a", "agent-b"))["items"], cards)
         with sqlite3.connect(str(self.path)) as db, patch("aim_next.team_outputs._now_ms", return_value=NOW):
             db.row_factory = sqlite3.Row
             self.assertEqual(self.store._team_card_day_outputs(db, "owner", "agent-a", NOW - 100, NOW - 20)["releases"], [])
@@ -184,3 +218,18 @@ class TeamOutputCase(unittest.TestCase):
             self.assertIn(expected, details)
         self.assertNotIn("SCAN m ", details)
         self.assertIn("SEARCH newer_op USING INDEX sqlite_autoindex_operations_1", details)
+
+    def test_release_lookup_seeks_owned_builds_item_keys_and_release_numbers(self):
+        self.workspace()
+        plan = self.sql("EXPLAIN QUERY PLAN " + RELEASE_OUTPUTS, {
+            "release_workspace": "w1", "actor": "owner", "members": '["agent-a"]',
+            "clock_prefix": CLOCK_PREFIX, "live_prefix": CLOCK_PREFIX + "live:",
+            "since": 0, "until": NOW, "as_of_ms": NOW, "before_ms": NOW, "before_release": None, "limit": 6,
+        })
+        details = "\n".join(row[-1] for row in plan)
+        self.assertIn("SEARCH e USING INDEX stage_history (workspace_id=? AND stage_id=?)", details)
+        self.assertIn("SEARCH live USING INDEX sqlite_autoindex_metadata_1 (key=?)", details)
+        self.assertIn("SEARCH r USING INTEGER PRIMARY KEY (rowid=?)", details)
+        self.assertIn("SEARCH old USING INDEX item_pieces (workspace_id=? AND number=?)", details)
+        self.assertNotIn("SCAN r", details)
+        self.assertNotIn("pipeline_fact", details)

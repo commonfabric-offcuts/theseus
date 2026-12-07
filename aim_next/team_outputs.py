@@ -12,11 +12,13 @@ from .cover_values import stored_value
 from .delivery import _now_ms
 from .file_tags import file_carrier_pairs
 from .message_edit import withheld
+from .piece_clock import PREFIX as CLOCK_PREFIX
 from .release_cards import identity_key
 from .removal import VISIBLE
 
 
 RECENT_MS = 14 * 24 * 60 * 60 * 1000
+TIMED_HISTORY_START_MS = int(datetime(2026, 12, 1, tzinfo=ZoneInfo("America/Los_Angeles")).timestamp() * 1000)
 PREVIEW_LIMIT = 6
 OUTPUT_HINT_LIMIT = 256
 MAX_POSITION = 2**63 - 1
@@ -72,9 +74,11 @@ _RECORDED = {
     "newer_window": "newer_op.recorded_ms>=:since AND newer_op.recorded_ms<:until",
     "order": "o.recorded_ms DESC",
 }
-_UNDATED = {
+_LEGACY = {
     "time": "coalesce(m.sent_ms,0)",
-    "window": "o.recorded_ms IS NULL AND (coalesce(m.sent_ms,0)<:before_ms OR "
+    "window": "o.recorded_ms IS NULL AND "
+              "((m.sent_ms>=:since AND m.sent_ms<:legacy_until) OR (m.id IS NULL AND :include_undated)) "
+              "AND (coalesce(m.sent_ms,0)<:before_ms OR "
               "(coalesce(m.sent_ms,0)=:before_ms AND o.rowid<=:before_op))",
     "newer_window": "(newer_op.recorded_ms IS NULL OR newer_op.recorded_ms<:until)",
     "order": "output_ms DESC",
@@ -83,9 +87,9 @@ _AUTHOR_OPERATIONS = "operations o INDEXED BY operations_actor_recorded"
 _KNOWN_OPERATIONS = ("json_each(:exact_operations) requested "
                      "CROSS JOIN operations o ON o.actor_id=:member AND o.id=requested.value")
 TIMED_OUTPUTS = OP_OUTPUTS.format(operations=_AUTHOR_OPERATIONS, **_RECORDED)
-UNDATED_OUTPUTS = OP_OUTPUTS.format(operations=_AUTHOR_OPERATIONS, **_UNDATED)
+LEGACY_OUTPUTS = OP_OUTPUTS.format(operations=_AUTHOR_OPERATIONS, **_LEGACY)
 KNOWN_TIMED_OUTPUTS = OP_OUTPUTS.format(operations=_KNOWN_OPERATIONS, **_RECORDED)
-KNOWN_UNDATED_OUTPUTS = OP_OUTPUTS.format(operations=_KNOWN_OPERATIONS, **_UNDATED)
+KNOWN_LEGACY_OUTPUTS = OP_OUTPUTS.format(operations=_KNOWN_OPERATIONS, **_LEGACY)
 
 POST_PAYLOADS = """
     SELECT a.id,a.value,root.id AS root_id
@@ -100,71 +104,80 @@ POST_PAYLOADS = """
     ORDER BY root.id DESC
 """
 
-# Released items retain their source pieces. Start with the release window
-# and follow those item keys back to the bound builder or recorded handoff.
+# Find owned Build pieces once for the requested agents. Only their items
+# reach the release ledger, by its existing item-to-release clock keys.
+# Older releases can have a retained stage or topic release instead.
+# For a combined release, the carried source closed in the transaction that
+# opened the release piece. Entry order separates consecutive combines when
+# the same item was returned and carried again within one millisecond.
 RELEASE_OUTPUTS = """
-    SELECT r.number,r.deployed_ms,(
-      SELECT json_group_array(CAST(shipped.value AS integer))
-      FROM json_each(r.items) shipped
-      WHERE EXISTS (
-        SELECT 1 FROM pipeline_piece_members pm INDEXED BY item_pieces
-        JOIN pipeline_pieces p ON p.id=pm.piece_id AND p.kind='piece'
-        JOIN topics t ON t.id=p.topic_id JOIN workspaces w ON w.id=t.workspace_id
-        LEFT JOIN metadata clock ON clock.key='piece_clock.v1:'||p.id
-        WHERE pm.workspace_id=:release_workspace AND pm.number=shipped.value AND pm.left_reason IS NOT 'dropped'
-          AND """ + READABLE + """
-          AND (
-            (pm.left_reason='combined' AND EXISTS (
-              SELECT 1 FROM pipeline_piece_members rm INDEXED BY item_pieces
-              JOIN pipeline_pieces combined ON combined.id=rm.piece_id
-              WHERE rm.workspace_id=pm.workspace_id AND rm.number=pm.number AND rm.left_ms IS NULL
-                AND combined.kind='release' AND EXISTS (
-                  SELECT 1 FROM pipeline_stage_entries ship INDEXED BY piece_entries
-                  WHERE ship.piece_id=combined.id AND ship.left_outcome='shipped'
-                    AND ship.left_note='Shipped in release '||r.number
-                )
-                AND EXISTS (
-                  SELECT 1 FROM pipeline_facts f INDEXED BY pipeline_fact_order
-                  WHERE f.workspace_id=pm.workspace_id AND f.kind='combine' AND f.ms=pm.left_ms
-                    AND json_extract(f.payload,'$.release')=combined.id
-                    AND EXISTS (SELECT 1 FROM json_each(f.payload,'$.pieces') source WHERE source.value=p.id)
-                )
-            ))
-            OR (
-              NOT EXISTS (
-                SELECT 1 FROM pipeline_piece_members rm INDEXED BY item_pieces
-                JOIN pipeline_pieces combined ON combined.id=rm.piece_id
-                WHERE rm.workspace_id=pm.workspace_id AND rm.number=pm.number AND rm.left_ms IS NULL
-                  AND combined.kind='release' AND EXISTS (
-                    SELECT 1 FROM pipeline_stage_entries ship INDEXED BY piece_entries
-                    WHERE ship.piece_id=combined.id AND ship.left_outcome='shipped'
-                      AND ship.left_note='Shipped in release '||r.number
-                  )
-              )
-              AND p.id=(
-                SELECT candidate.id FROM pipeline_piece_members m INDEXED BY item_pieces
-                JOIN pipeline_pieces candidate ON candidate.id=m.piece_id AND candidate.kind='piece'
-                JOIN pipeline_stage_entries e INDEXED BY piece_entries ON e.piece_id=candidate.id
-                WHERE m.workspace_id=pm.workspace_id AND m.number=pm.number AND m.left_reason IS NOT 'dropped'
-                  AND e.stage_id='build' AND e.entered_ms<=r.recorded_ms
-                ORDER BY e.seq DESC LIMIT 1
-              )
-            )
-          )
-          AND coalesce(
-            json_extract(clock.value,'$.lane'),
-            (SELECT f.by_actor FROM pipeline_piece_freezes f INDEXED BY freeze_of_piece
-             WHERE f.piece_id=p.id AND f.ms<=r.deployed_ms ORDER BY f.seq DESC LIMIT 1),
-            (SELECT e.entered_by FROM pipeline_stage_entries e INDEXED BY piece_entries
-             WHERE e.piece_id=p.id AND e.stage_id='build' AND e.entered_ms<=r.deployed_ms
-             ORDER BY e.seq DESC LIMIT 1)
-          )=:member
-      )
-    ) AS attributed_items
-    FROM releases r
-    WHERE r.recorded_ms<:as_of_ms AND r.deployed_ms>=:since AND r.deployed_ms<:until AND r.deployed_ms<=:before_ms
-      AND (r.deployed_ms<:before_ms OR r.number<=:before_release)
+    WITH builds AS MATERIALIZED (
+      SELECT max(e.seq) AS entry
+      FROM pipeline_stage_entries e INDEXED BY stage_history
+      WHERE e.workspace_id=:release_workspace AND e.stage_id='build' AND e.left_ms IS NOT NULL
+      GROUP BY e.piece_id
+    ), owned AS MATERIALIZED (
+      SELECT e.piece_id,coalesce(
+          json_extract(clock.value,'$.lane'),
+          (SELECT f.by_actor FROM pipeline_piece_freezes f INDEXED BY freeze_of_piece
+           WHERE f.piece_id=e.piece_id ORDER BY f.seq DESC LIMIT 1),
+          e.entered_by
+        ) AS member
+      FROM builds CROSS JOIN pipeline_stage_entries e ON e.seq=builds.entry
+      LEFT JOIN metadata clock ON clock.key=:clock_prefix||e.piece_id
+      WHERE member IN (SELECT value FROM json_each(:members))
+    )
+    SELECT owned.member,r.number,r.deployed_ms,json_group_array(DISTINCT m.number) AS attributed_items
+    FROM owned
+    CROSS JOIN pipeline_pieces p ON p.id=owned.piece_id AND p.kind='piece'
+    CROSS JOIN pipeline_piece_members m ON m.piece_id=p.id AND m.left_reason IS NOT 'dropped'
+    CROSS JOIN topics t ON t.id=p.topic_id
+    CROSS JOIN workspaces w ON w.id=t.workspace_id
+    LEFT JOIN metadata live ON live.key=:live_prefix||m.number
+    LEFT JOIN pipeline_done_topics done ON done.topic_id=p.topic_id
+    LEFT JOIN pipeline_piece_members current INDEXED BY one_piece_per_item
+      ON current.workspace_id=m.workspace_id AND current.number=m.number AND current.left_ms IS NULL
+    LEFT JOIN pipeline_pieces carry ON carry.id=current.piece_id AND carry.kind='release'
+    LEFT JOIN pipeline_stage_entries shipped ON shipped.seq=(
+      SELECT e.seq FROM pipeline_stage_entries e INDEXED BY piece_entries
+      WHERE e.piece_id=carry.id ORDER BY e.seq DESC LIMIT 1
+    ) AND shipped.left_outcome='shipped'
+    LEFT JOIN pipeline_stage_entries source_end ON source_end.seq=(
+      SELECT e.seq FROM pipeline_stage_entries e INDEXED BY piece_entries
+      WHERE live.key IS NULL AND e.piece_id=p.id ORDER BY e.seq DESC LIMIT 1
+    ) AND source_end.left_outcome='shipped'
+    CROSS JOIN releases r ON r.number=coalesce(
+      json_extract(live.value,'$.release'),cast(substr(shipped.left_note,length('Shipped in release ')+1) AS INTEGER),
+      cast(substr(source_end.left_note,length('Shipped in release ')+1) AS INTEGER),done.release
+    )
+    WHERE r.recorded_ms<:as_of_ms AND r.deployed_ms>=:since AND r.deployed_ms<:until
+      AND (r.deployed_ms<:before_ms OR (r.deployed_ms=:before_ms AND
+           (:before_release IS NULL OR r.number<:before_release)))
+      AND EXISTS (SELECT 1 FROM json_each(r.items) item WHERE item.value=m.number)
+      AND """ + READABLE + """
+      AND p.id=CASE WHEN shipped.left_note='Shipped in release '||r.number THEN (
+        SELECT old.piece_id
+        FROM pipeline_piece_members old INDEXED BY item_pieces
+        CROSS JOIN pipeline_stage_entries final INDEXED BY piece_entries ON final.piece_id=old.piece_id
+        CROSS JOIN pipeline_stage_entries combined ON combined.seq=(
+          SELECT first.seq FROM pipeline_stage_entries first INDEXED BY piece_entries
+          WHERE first.piece_id=carry.id ORDER BY first.seq LIMIT 1
+        )
+        WHERE old.workspace_id=m.workspace_id AND old.number=m.number AND old.left_reason='combined'
+          AND old.left_ms=combined.entered_ms AND final.left_outcome='combined' AND final.seq<combined.seq
+        ORDER BY final.seq DESC LIMIT 1
+      ) ELSE (
+        SELECT old.piece_id
+        FROM pipeline_piece_members old INDEXED BY item_pieces
+        CROSS JOIN pipeline_pieces source ON source.id=old.piece_id AND source.kind='piece'
+        CROSS JOIN pipeline_stage_entries entry INDEXED BY piece_entries ON entry.piece_id=old.piece_id
+        WHERE old.workspace_id=m.workspace_id AND old.number=m.number AND old.left_reason IS NOT 'dropped'
+          AND entry.stage_id='build' AND entry.entered_ms<=r.recorded_ms
+        ORDER BY entry.seq DESC LIMIT 1
+      ) END
+    GROUP BY owned.member,r.number
     ORDER BY r.deployed_ms DESC,r.number DESC
+    LIMIT :limit
 """
 
 
@@ -310,45 +323,56 @@ class TeamOutputs:
                 return row["topic_id"], mid
         return topic, None
 
-    def _team_release_outputs(self, db, scope):
+    def _team_release_outputs(self, db, reader, members, since, until, cursor, *, limit=-1):
+        outputs = {member: [] for member in members}
         workspace = db.execute("SELECT workspace_id FROM pipelines WHERE ships_in_releases=1").fetchone()
         if workspace is None:
-            return
-        scope = dict(scope, release_workspace=workspace[0])
+            return outputs
+        before = cursor["before"]
+        scope = dict(release_workspace=workspace[0], actor=reader, members=_json(members),
+                     clock_prefix=CLOCK_PREFIX, live_prefix=CLOCK_PREFIX + "live:", since=since,
+                     until=min(until, cursor["as_of_ms"]), as_of_ms=cursor["as_of_ms"], limit=limit,
+                     before_ms=before[0] if before else MAX_POSITION,
+                     before_release=int(before[2]) if before and before[1] == 0 else None)
         try:
-            topic = self._topic(db, scope["actor"], RELEASES_TOPIC)["id"]
+            topic = self._topic(db, reader, RELEASES_TOPIC)["id"]
         except Refusal:
             topic = None
+        locations = {}
         with closing(db.execute(RELEASE_OUTPUTS, scope)) as rows:
             for row in rows:
-                numbers = json.loads(row["attributed_items"])
-                if not numbers:
-                    continue
                 number, deployed = row["number"], row["deployed_ms"]
-                topic_id, message_id = self._team_release_location(db, scope["actor"], workspace[0], number, topic)
-                yield (deployed, 0, f"{number:019d}", ""), {
+                if number not in locations:
+                    locations[number] = self._team_release_location(db, reader, workspace[0], number, topic)
+                topic_id, message_id = locations[number]
+                key = (deployed, 0, f"{number:019d}", "")
+                output = {
                     "kind": "release", "title": "Release %d" % number, "recorded_ms": deployed,
-                    "release": number, "deployed_ms": deployed, "item_numbers": sorted(set(numbers)),
+                    "release": number, "deployed_ms": deployed, "item_numbers": sorted(json.loads(row["attributed_items"])),
                     "topic_id": topic_id, "message_id": message_id,
                 }
+                outputs[row["member"]].append((key, output))
+        return outputs
 
-    def _team_output_page(self, db, reader, member, since, until, cursor, limit, hints, include_undated=False):
+    def _team_output_page(self, db, reader, member, since, until, cursor, limit, hints, releases, include_undated=False):
         before = cursor["before"]
         post_operations, has_pages, exact_operations = hints
-        scope = dict(cursor, actor=reader, member=member, since=max(0, since), until=min(until, cursor["as_of_ms"]),
+        until = min(until, cursor["as_of_ms"])
+        legacy_until = min(until, TIMED_HISTORY_START_MS)
+        scope = dict(cursor, actor=reader, member=member, since=max(0, since), until=until,
+                     legacy_until=legacy_until, include_undated=include_undated,
                      post_operations=post_operations, has_pages=has_pages, exact_operations=exact_operations,
                      before_ms=before[0] if before else MAX_POSITION,
-                     before_op=(int(before[2]) if before[1] == 1 else 0) if before else MAX_POSITION,
-                     before_release=int(before[2]) if before and before[1] == 0 else MAX_POSITION)
-        sources = [self._team_release_outputs(db, scope)]
+                     before_op=(int(before[2]) if before[1] == 1 else 0) if before else MAX_POSITION)
+        sources = []
         if post_operations != "[]" or has_pages:
             timed = TIMED_OUTPUTS if exact_operations is None else KNOWN_TIMED_OUTPUTS
             sources.append(self._team_operation_outputs(db, scope, timed))
-            if include_undated:
-                undated = UNDATED_OUTPUTS if exact_operations is None else KNOWN_UNDATED_OUTPUTS
-                sources.append(self._team_operation_outputs(db, scope, undated))
+            if include_undated or since < legacy_until:
+                legacy = LEGACY_OUTPUTS if exact_operations is None else KNOWN_LEGACY_OUTPUTS
+                sources.append(self._team_operation_outputs(db, scope, legacy))
         try:
-            rows = merge(*sources, key=lambda row: row[0], reverse=True)
+            rows = merge(releases, *sources, key=lambda row: row[0], reverse=True)
             eligible = (row for row in rows if before is None or row[0] < before)
             return list(eligible if limit is None else islice(eligible, limit))
         finally:
@@ -358,7 +382,9 @@ class TeamOutputs:
     def _team_card_day_outputs(self, db, reader, member, since_ms, until_ms):
         snapshot = self._team_output_snapshot()
         hints = self._team_output_hints(db, member, self._team_payload_operations(db))
-        rows = self._team_output_page(db, reader, member, since_ms, until_ms, snapshot, LIMITS["page_max"] + 1, hints)
+        limit = LIMITS["page_max"] + 1
+        releases = self._team_release_outputs(db, reader, [member], since_ms, until_ms, snapshot, limit=limit)[member]
+        rows = self._team_output_page(db, reader, member, since_ms, until_ms, snapshot, limit, hints, releases)
         if len(rows) > LIMITS["page_max"]:
             raise Refusal("VIEW_TOO_LARGE", "This day has too many outputs for one summary")
         outputs = [row[1] for row in rows]
@@ -376,14 +402,14 @@ class TeamOutputs:
         today, start, end = _day_bounds(now, args.get("time_zone"))
         snapshot = self._team_output_snapshot(now)
         payload_operations = self._team_payload_operations(db)
+        since = now - RECENT_MS
+        all_releases = self._team_release_outputs(db, actor, agents, since, now + 1, snapshot)
         items = []
         for member in agents:
             hints = self._team_output_hints(db, member, payload_operations)
-            rows = self._team_output_page(db, actor, member, now - RECENT_MS, now + 1, snapshot, PREVIEW_LIMIT, hints)
-            release_scope = dict(snapshot, actor=actor, member=member, since=start,
-                                 until=min(end, snapshot["as_of_ms"]), before_ms=MAX_POSITION,
-                                 before_release=MAX_POSITION)
-            releases = [output for _, output in self._team_release_outputs(db, release_scope)]
+            release_rows = all_releases[member]
+            rows = self._team_output_page(db, actor, member, since, now + 1, snapshot, PREVIEW_LIMIT, hints, release_rows)
+            releases = [output for key, output in release_rows if start <= key[0] < end]
             cursor = dict(snapshot, before=list(rows[-1][0])) if rows else None
             items.append({"actor_id": member, "outputs": [row[1] for row in rows], "next_cursor": cursor,
                           "releases": releases})
@@ -394,7 +420,8 @@ class TeamOutputs:
         limit = _page_size(args)
         cursor = _output_cursor(args.get("cursor")) or self._team_output_snapshot()
         hints = self._team_output_hints(db, member, self._team_payload_operations(db))
-        rows = self._team_output_page(db, actor, member, 0, MAX_POSITION, cursor, limit + 1, hints, include_undated=True)
+        releases = self._team_release_outputs(db, actor, [member], 0, MAX_POSITION, cursor, limit=limit + 1)[member]
+        rows = self._team_output_page(db, actor, member, 0, MAX_POSITION, cursor, limit + 1, hints, releases, include_undated=True)
         page = _bounded_page({"instance_id": self.instance_id, "actor_id": member}, rows, limit,
                              lambda row: dict(row[1], position=dict(cursor, before=list(row[0]))), "position")
         outputs = page.pop("items")
