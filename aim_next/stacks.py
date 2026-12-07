@@ -53,11 +53,12 @@ written to a topic's or outcome's scope, so no count, light, activity time or
 
 import json
 import math
+import re
 
 from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size
 from .delivery import _now_ms
 from .whispers import VISIBLE, visible
-from .message_edit import words, withheld
+from .message_edit import current_words, words, words_at, withheld
 from .topic_reading import message_key, unread_groups
 from .marks import MARKED
 from . import cover_values, dossier_order
@@ -233,7 +234,8 @@ def _shown(kind, row):
     if kind == "level":
         return {"level": value["level"]}
     if kind == "aside":
-        return {"aside": value["through"]}
+        by = (value.get("request") or {}).get("agent_id")
+        return {"aside": value["through"], **({"archived_by": by} if by else {})}
     if kind == "star":
         return {"starred": value["starred"]}
     if kind == "trash":
@@ -820,7 +822,7 @@ def stack_positions(db, actor, items, *, context=None):
             order = dossier_order.rank(db, actor, topic, root)
             trash = {key: acts[key] for key in ("trashed", "trash_revision")} if "trash_revision" in acts else {}
             positions[root] = {**move_fields(db, actor, root), **trash,
-                               **{field: acts[field] for field in ("answered_choices", "answered_choices_at_ms") if field in acts},
+                               **{field: acts[field] for field in ("answered_choices", "answered_choices_at_ms", "archived_by") if field in acts},
                                "root_id": root, "through": through, "aside_revision": acts["aside_revision"],
                                "name": acts["name"], "name_revision": acts["name_revision"], "join_revision": acts["join_revision"],
                                "placed": acts["placed"], "place_revision": acts["place_revision"],
@@ -837,6 +839,72 @@ def stack_positions(db, actor, items, *, context=None):
                                "at": {"messages": latest, "acts": acts_at[topic]}}
         result[item["id"]] = positions[root]
     return result
+
+
+# The complete directive is checked so an example, quoted command or
+# ambiguous title cannot be mistaken for a request.
+_ARCHIVE_ID = r"m-[A-Za-z0-9_-]{1,198}"
+_ARCHIVE_LINK = r"/?\?topic=[A-Za-z0-9_-]{1,200}&message=" + _ARCHIVE_ID + r"(?:&land=dossier)?"
+_ARCHIVE_TARGET = rf"(?:{_ARCHIVE_ID}|\x60{_ARCHIVE_ID}\x60|{_ARCHIVE_LINK}|\[[^\[\]\r\n]{{1,200}}\]\({_ARCHIVE_LINK}\))"
+_ARCHIVE_SEPARATOR = r"(?:[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+)"
+_ARCHIVE_DIRECTIVE = re.compile(
+    r"(?:please[ \t]+)?archive[ \t]+(?:(?:my[ \t]+)?dossiers?[ \t]+)?"
+    rf"({_ARCHIVE_TARGET}(?:{_ARCHIVE_SEPARATOR}{_ARCHIVE_TARGET})*)",
+    re.I | re.ASCII,
+)
+_ARCHIVE_LINK_IDS = re.compile(r"\?topic=([A-Za-z0-9_-]+)&message=(" + _ARCHIVE_ID + r")(?:&land=dossier)?\)?$")
+
+
+def _archive_request_targets(body, agent):
+    if len(body) > 8000:
+        return set()
+    words = re.sub(r"^@" + re.escape(agent) + r"[, \t]+", "", body.strip(), count=1)
+    targets = set()
+    for line in words.splitlines():
+        if not line.strip():
+            continue
+        directive = _ARCHIVE_DIRECTIVE.fullmatch(line.strip().removesuffix("."))
+        if not directive:
+            return set()
+        for target in re.findall(_ARCHIVE_TARGET, directive[1], re.I | re.ASCII):
+            link = _ARCHIVE_LINK_IDS.search(target)
+            targets.add((link[2], link[1]) if link else (target.strip("\x60"), None))
+    return targets
+
+
+def _archive_edit_key(message, revision):
+    return "archive_request_edit.v1:%s:%d" % (message, revision)
+
+
+def record_archive_request_edit(db, message, revision, body):
+    """Record the send and act boundaries at a reader's edit of an archive directive."""
+    author = db.execute("SELECT addressees,writer_id FROM messages WHERE id=?", (message,)).fetchone()
+    if author["writer_id"] is not None or not any(_archive_request_targets(body, each)
+                                                for each in json.loads(author["addressees"])):
+        return
+    boundary = db.execute("SELECT (SELECT coalesce(max(seq),0) FROM messages), "
+                          "(SELECT coalesce(max(id),0) FROM message_acts)").fetchone()
+    db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_archive_edit_key(message, revision), json.dumps(tuple(boundary))))
+
+
+def _archive_grant(db, request, revision, edited_ms, original, agent, root, topic):
+    # Wording edits retain the old boundary. Removing and adding the name
+    # starts a fresh grant for a dossier this request has never archived.
+    while revision > 1:
+        old_body, old_time = words_at(db, request, revision - 1, plain=True)
+        targets = _archive_request_targets(old_body, agent)
+        if (root, None) not in targets and (root, topic) not in targets:
+            break
+        revision -= 1
+        edited_ms = old_time
+    if revision == 1:
+        return revision, original["seq"], None, original["sent_ms"], None
+    snapshot = db.execute("SELECT value FROM metadata WHERE key=?", (_archive_edit_key(request, revision),)).fetchone()
+    if snapshot is None:
+        # An old edit has milliseconds but no exact boundary within a tick.
+        return revision, original["seq"], None, edited_ms, edited_ms
+    message_seq, act_id = json.loads(snapshot["value"])
+    return revision, message_seq, act_id, edited_ms, None
 
 
 class Stacks:
@@ -922,6 +990,65 @@ class Stacks:
             if roots.root(row["id"]) == message["id"] and self._clear_mark(db, actor, row) is not None:
                 marks += 1
         return {"through": through, "deliveries": deliveries, "marks": marks}
+
+    def _command_stack_archive_for(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if set(target) != {"message_id", "reader_id"} or set(args) != {"request_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name one dossier, the requesting reader and their request")
+        reader = _identifier(target["reader_id"], "reader_id")
+        request = _identifier(args["request_id"], "request_id")
+        if self._actor_kind(db, actor) != "agent":
+            raise Refusal("FORBIDDEN", "An agent records an archive at a reader’s request")
+        source = self._source(db, actor, {"kind": "message", "id": request}, for_quote=True)
+        if envelope["expected"]["request_revision"] != source["revision"]:
+            raise Refusal("REVISION_CONFLICT", "The archive request changed; read it again")
+        row = db.execute("SELECT m.author_id,m.writer_id,m.private_to,m.addressees,m.seq,m.sent_ms,a.kind FROM messages m "
+                         "JOIN actors a ON a.id=m.author_id WHERE m.id=?", (request,)).fetchone()
+        from .removal import value as removal_value
+        addressed = row["private_to"] == actor if row["private_to"] is not None else actor in json.loads(row["addressees"])
+        if (source["withheld"] or row["kind"] != "human" or row["author_id"] != reader
+                or row["writer_id"] is not None or row["sent_ms"] is None or removal_value(db, request)
+                or self._withdrawal_value(db, request) or not addressed):
+            raise Refusal("ARCHIVE_REQUEST_REQUIRED", "Use a current archive request from that reader addressed to this agent")
+
+        root = _identifier(target["message_id"], "message_id")
+        body, current_revision, edited_ms = current_words(db, request, plain=True)
+        targets = _archive_request_targets(body, actor)
+        if not any(message_id == root for message_id, _ in targets):
+            raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The reader’s request must explicitly name this dossier")
+        message, topic = self._acted_message(db, actor, {"message_id": root})
+        if (root, None) not in targets and (root, topic["id"]) not in targets:
+            raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The request’s link must point to this dossier in its topic")
+        self._acted_message(db, reader, {"message_id": root})
+        if any(StackRoots(db, each).root(root) != root for each in (actor, reader)):
+            raise Refusal("STACK_CHANGED", "This is no longer the first message of the requested dossier")
+        if (self._act_value(db, root, "trash", reader) or {}).get("trashed"):
+            raise Refusal("ARCHIVE_UNAVAILABLE", "The requested dossier is in the reader’s Trash")
+        if db.execute("SELECT 1 FROM message_acts WHERE message_id=? AND kind='aside' AND owner=? "
+                      "AND json_extract(value,'$.request.id')=? LIMIT 1", (root, reader, request)).fetchone():
+            raise Refusal("ARCHIVE_REQUEST_USED", "This request already archived the named dossier")
+        grant_revision, request_seq, request_act, grant_ms, legacy_edit = _archive_grant(
+            db, request, current_revision, edited_ms, row, actor, root, topic["id"])
+        latest = db.execute("SELECT id,at_ms,revision FROM message_acts WHERE message_id=? AND kind='aside' AND owner=? "
+                            "ORDER BY revision DESC LIMIT 1", (root, reader)).fetchone()
+        # Without a recorded act boundary, a tie cannot prove the reader decided before the grant.
+        if latest and (latest["id"] > request_act if request_act is not None else latest["at_ms"] >= grant_ms):
+            raise Refusal("ARCHIVE_REQUEST_STALE", "The reader changed this archive after the request")
+        through, saw_root = db.execute(
+            MEMBERS + " SELECT max(m.seq), max(m.id=:root) FROM members p JOIN messages m ON m.id=p.id"
+            " WHERE (m.seq<=:request_seq OR m.sent_ms<:legacy_edit)"
+            " AND (m.private_to IS NULL OR m.author_id=:agent OR m.private_to=:agent)",
+            {"root": root, "actor": reader, "request_seq": request_seq, "legacy_edit": legacy_edit, "agent": actor},
+        ).fetchone()
+        if not saw_root:
+            raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The archive request must follow the dossier")
+        revision = (latest["revision"] if latest else 0) + 1
+        proof = {"id": request, "revision": current_revision, "authorized_revision": grant_revision, "quote": body, "agent_id": actor}
+        version = self._record_act(db, "aside", message, reader, actor, {"through": through, "request": proof}, revision, tell=False)
+        self._change(db, "actor", reader, "acts", topic["id"], version)
+        result = {"message_id": root, "topic_id": topic["id"], "reader_id": reader, "archived_by": actor,
+                  "through": through, "aside_revision": revision, "acts_version": version}
+        return result, [{"kind": "acts", "id": topic["id"], "version": version}]
 
     def _command_stack_act(self, db, actor, envelope):
         kind, expected_name = KINDS[envelope["kind"]]
@@ -1023,7 +1150,7 @@ class Stacks:
                     dossier_order.returning(db, actor, topic, root, value["key"])
             # An archive boundary and its order can change independently.
             # Bind positional Undo to the actual rank left by this act.
-            value = {**value, "order_after": dossier_order.rank(db, actor, topic, root)}
+            value = {**value, "order_after": dossier_order.rank(db, owner, topic, root)}
         if kind == "join":
             affected_waits = self._cover_wait_roots(db, [message["id"]])
         version = db.execute("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) VALUES (?,?,?,?,?,?,?,?,?)",

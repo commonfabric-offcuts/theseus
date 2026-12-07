@@ -23,7 +23,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
 import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading } from './reply-stacks.mjs';
-import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, dossierOf } from './stack-order.mjs';
+import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf } from './stack-order.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -1475,7 +1475,7 @@ export class StackFeed {
     const item = this.messages().get(root) ?? this.standIns.get(root);
     // A stand-in also holds the revisions its join and place are fenced on (item 550): a dossier's first message is
     // joined and placed by it.
-    item.acts = laterActs(item.acts, { aside: position.through, aside_revision: position.aside_revision,
+    item.acts = laterActs(item.acts, { aside: position.through, aside_revision: position.aside_revision, archived_by: position.archived_by,
       ...('level_revision' in position ? { level: position.level, level_revision: position.level_revision } : {}),
       ...('name_revision' in position ? { name: position.name, name_revision: position.name_revision } : {}),
       ...(!this.messages().has(root) && 'join_revision' in position ? { join_revision: position.join_revision } : {}),
@@ -1539,6 +1539,8 @@ export class StackFeed {
     if (!cover) return null;
     const rootId = positionOf(stack)?.root_id ?? stack.head.id;
     const result = { cover, topicId: stack.head.topic_id, rootId };
+    const namer = stackName(stack)?.by;
+    if (namer) result.namer = namer;
     if (stack.head.id === rootId && stack.head.whisper === true) result.privateRoot = true;
     return result;
   }
@@ -1617,7 +1619,7 @@ export class StackFeed {
     if (this.list.inert) return null;
     if (!this.shelf && !this.list.ownerDocument.getElementById('things')) return null;
     // Brought back from the shelf, the dossier keeps the keys, as the feed's own Bring back does.
-    this.shelf ??= new ArchiveShelf({ doc: this.list.ownerDocument, unread: this.unread, afterRead: () => this.press.over(),
+    this.shelf ??= new ArchiveShelf({ doc: this.list.ownerDocument, unread: this.unread, nameOf: this.nameOf, afterRead: () => this.press.over(),
       readTags: this.archiveTopic && this.readNamed && this.tagSwitches ? async cursor => {
         const topicId = this.archiveTopic;
         const page = checkedView(await this.readNamed('dossier_topic_tags', {

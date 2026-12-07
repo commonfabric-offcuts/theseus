@@ -46,6 +46,9 @@ export function laterActs(known, answer) {
     if (!known || !(revision in known)) continue;
     if (!(revision in answer) || answer[revision] < known[revision]) { acts[field] = known[field]; acts[revision] = known[revision]; }
   }
+  const aside = (answer.aside_revision ?? -1) >= (known?.aside_revision ?? 0) ? answer : known;
+  if (aside?.archived_by === undefined) delete acts.archived_by;
+  else acts.archived_by = aside.archived_by;
   const olderCoverRead = answer.cover_read_seq !== undefined &&
     compareCoverReads(known?.cover_read_seq, answer.cover_read_seq) > 0;
   if (olderCoverRead) {
@@ -262,6 +265,27 @@ export function earlierOf(stack, level, { held = null } = {}) {
   return all.length > RECENT ? all.slice(0, all.length - RECENT) : [];
 }
 
+// Item 556: retain the first message and the useful points in the loaded
+// conversation. An answer whose parent is off the page stands on its own.
+export function importantOpenMessages(stack, { viewer = null, unread = () => false } = {}) {
+  const all = [stack.head, ...stack.replies];
+  const loaded = new Set(all.map(item => item.id)), keep = new Set([stack.head.id]);
+  let newest = stack.head, own = null;
+  const withParent = item => {
+    keep.add(item.id);
+    if (loaded.has(item.reply_to)) keep.add(item.reply_to);
+  };
+  for (const item of all) {
+    if (unread(item)) withParent(item);
+    if (actsOf(item).starred || item.reactions?.thumbs?.length || item.reactions?.answers?.length) keep.add(item.id);
+    if (item.seq > newest.seq) newest = item;
+    if (viewer !== null && item.author_id === viewer && (!own || item.seq > own.seq)) own = item;
+  }
+  if (own) withParent(own);
+  keep.add(newest.id);
+  return keep;
+}
+
 // Whether a reply shows at the stack's level. A reader's stars stay visible;
 // kept(item) holds replies that were unread or starred when this partial view
 // drew them (reply-stacks.mjs). A fold never decides this:
@@ -272,16 +296,16 @@ export function earlierOf(stack, level, { held = null } = {}) {
 function replySelection(stack, options) {
   const { level = 'folded', kept = () => false, writing = () => false, newReply = () => false,
     revealed = () => true, earlier = false, held = null, newOpen = null, reading = () => false,
-    record = null, peeked = () => false } = options;
+    record = null, peeked = () => false, openKeep = null } = options;
   const all = stack.replies, latest = newestReply(stack);
-  const earliest = earlierOf(stack, level, { held }), earlierIds = new Set(earliest.map(item => item.id));
+  const earliest = openKeep ? [] : earlierOf(stack, level, { held }), earlierIds = new Set(earliest.map(item => item.id));
   const selected = new Set(), context = new Set();
   for (const item of all) {
     const heldReply = writing(item) || item.yours?.note === true;
     const openReply = record !== null
       ? record || reading(item) || peeked(item) || actsOf(item).starred === true
       : stack.filled?.has(item.id) && revealed(item) ||
-        (level === 'open' && (earlier || !earlierIds.has(item.id))) ||
+        (level === 'open' && (openKeep ? openKeep.has(item.id) || peeked(item) || reading(item) : earlier || !earlierIds.has(item.id))) ||
         (level === 'folded' && (actsOf(item).starred === true || item.seq === latest || reading(item) ||
           (newOpen === null ? kept(item) || stack.branches?.has(item.id) : newOpen && newReply(item))));
     if (heldReply || openReply) selected.add(item.id);
@@ -326,8 +350,8 @@ const messages = n => (n === 1 ? 'message' : 'messages');
 // earlier: true } in its place. A first message shown whole by a landing
 // (headWhole, 875) is omitted from that row's count and press target, without
 // moving the held boundary for the newest seven.
-export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, newOpen = null, reading = () => false, record = null } = {}) {
-  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, newOpen, reading, record, peeked });
+export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, newOpen = null, reading = () => false, record = null, openKeep = null } = {}) {
+  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, newOpen, reading, record, peeked, openKeep });
   const rows = [], all = stack.replies;
   const hiddenEarlier = earliest.filter(item => !writing(item) && item.yours?.note !== true && (!headWhole || item !== stack.head));
   if (hiddenEarlier.length && !earlier) rows.push({ kind: 'earlier', items: hiddenEarlier, words: `${hiddenEarlier.length} earlier ${(headWhole ? replies : messages)(hiddenEarlier.length)}`, fresh: hiddenEarlier.filter(unread).length });
@@ -353,6 +377,11 @@ export function rowsOf(stack, { level = 'folded', kept, writing = () => false, u
   return rows;
 }
 
+export function stackName(stack) {
+  const naming = stack.sourceStack ?? stack, position = positionOf(naming);
+  return position && position.root_id !== naming.head.id && 'name' in position ? position.name : actsOf(naming.head).name;
+}
+
 // A stack's head row: its name (the short name someone typed, else its first
 // message shown by one line, preview: message-preview.mjs), who replied in the order they first did,
 // and what is new: the head itself, or how many replies. The typed name is the dossier's (item 470): its
@@ -361,8 +390,7 @@ export function rowsOf(stack, { level = 'folded', kept, writing = () => false, u
 // message, its own acts say it. mintedBy: the agent that minted the name
 // (item 479), which the row says as "Named by"; null for a typed name or none.
 export function headOf(stack, { preview = item => String(item.body ?? '').split('\n')[0], unread = () => false } = {}) {
-  const naming = stack.sourceStack ?? stack, position = positionOf(naming);
-  const typed = position && position.root_id !== naming.head.id && 'name' in position ? position.name : actsOf(naming.head).name;
+  const typed = stackName(stack);
   const repliers = [];
   for (const item of stack.replies) if (!repliers.includes(item.author_id)) repliers.push(item.author_id);
   const headNew = unread(stack.head);

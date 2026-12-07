@@ -16,6 +16,7 @@ from unittest.mock import patch
 from aim_next import host_work, speed_checks
 from fixtures.scale_1250 import open_seed
 from tools import release_speed, release_speed_fixture, release_speed_seed
+import test_host_work
 
 
 class SpeedGateCase(unittest.TestCase):
@@ -136,7 +137,7 @@ class SpeedGateCase(unittest.TestCase):
                     evidence = root / str(returncode)
                     instance = root / ("selected-%s" % returncode)
 
-                    seed_commands = []
+                    seed_commands, late_metadata = [], {}
 
                     def check_lease(scratch, options):
                         expected, _ = host_work.temp_scope(instance)
@@ -161,6 +162,9 @@ class SpeedGateCase(unittest.TestCase):
                                 ["--seed-only", "--routine", "--copy-from", str(root / "pristine")]])
                         browser_path = Path(argv[4])
                         browser_path.mkdir()
+                        if returncode == 0:
+                            late_metadata[browser_path.parent.name] = [[".DS_Store"]]
+                            late_metadata[browser_path.name] = [[".DS_Store", "._speed"]]
                         (browser_path / "instance.sqlite3").write_bytes(b"disposable")
                         (browser_path / "speed.json").write_text(json.dumps(receipt))
                         options["stdout"].write("browser record\n")
@@ -177,7 +181,8 @@ class SpeedGateCase(unittest.TestCase):
                             patch.object(release_speed, "archive", return_value="archive"), \
                             patch.object(release_speed, "steps", return_value={"base": {}, "candidate": {}}), \
                             patch.object(release_speed.subprocess, "check_output", return_value="node"), \
-                            patch.object(release_speed.subprocess, "run", side_effect=run):
+                            patch.object(release_speed.subprocess, "run", side_effect=run), \
+                            patch.object(os, "rmdir", side_effect=test_host_work.HostWorkTests.finder_writes(late_metadata)):
                         os.environ.pop("THESEUS_INSTANCE", None)
                         if returncode is None:
                             with self.assertRaises(subprocess.TimeoutExpired):
@@ -197,6 +202,7 @@ class SpeedGateCase(unittest.TestCase):
                             self.assertTrue((leftovers[0] / "browser/instance.sqlite3").is_file())
                         else:
                             self.assertEqual(leftovers, [])
+                        self.assertTrue(all(not pending for pending in late_metadata.values()))
                     self.assertEqual(json.loads((evidence / "speed.json").read_text()), receipt)
                     self.assertEqual((evidence / "browser.log").read_text(), "browser record\n")
 
