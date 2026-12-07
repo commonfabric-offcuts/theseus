@@ -109,8 +109,15 @@ class MailWatcherTest(unittest.TestCase):
         self.assertEqual(json.loads(self.state.read_text())['uid'], 20 + len(cases))
 
     def test_held_address_is_one_line_and_at_most_eighty_characters(self):
-        body = watcher.held_notice('a\n\t' + 'é' * 100)
-        self.assertEqual(body, f'Held: an email from a {"é" * 78}, not from an approved sender.')
+        self.catch_up()
+        long_address = 'a' * 64 + '@a-longer-domain.example.test'
+        self.inbox.mail[21] = email_with_attachment(long_address, ())
+        self.inbox.mail[22] = email_with_attachment('"alpha beta"@example.test', ())
+        self.catch_up()
+        self.assertEqual(self.delivered['mail-fixture-7-21'],
+                         f'Held: an email from {long_address[:80]}, not from an approved sender.')
+        self.assertEqual(self.delivered['mail-fixture-7-22'],
+                         'Held: an email from an unavailable address, not from an approved sender.')
 
     def test_earlier_pending_preview_is_held_with_its_own_operation(self):
         prefix = 'mail-fixture-7'
@@ -331,6 +338,11 @@ class MailWatcherTest(unittest.TestCase):
             allowlist.write_text('test@example.test\n')
             allowlist.chmod(0o640)
             self.assertEqual(watcher.run_watcher(args), 0)
+            allowlist.chmod(0o600)
+            for invalid in ('other@example..test', 'other..sender@example.test', 'other@-example.test'):
+                with self.subTest(invalid=invalid):
+                    allowlist.write_text(f'test@example.test\n{invalid}\n')
+                    self.assertEqual(watcher.run_watcher(args), 0)
         mailbox.assert_not_called()
         self.assertEqual(cursor.read_bytes(), b'unchanged fixture cursor')
         self.assertEqual(list(self.delivered.values()), [

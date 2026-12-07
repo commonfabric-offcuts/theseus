@@ -37,7 +37,9 @@ CLI_TEMPORARY_FAILURE = 75
 HEADER_BREAKS = str.maketrans({character: ' ' for character in '\r\n\v\f\x85\u2028\u2029'})
 HEADER_LIMIT = 64 * 1024
 GMAIL_HOSTS = {'imap.gmail.com', 'imap.googlemail.com'}
-ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+")
+DOT_ATOM = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
+DOMAIN_LABEL = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+ADDRESS = re.compile(rf'({DOT_ATOM}(?:\.{DOT_ATOM})*)@({DOMAIN_LABEL}(?:\.{DOMAIN_LABEL})*)')
 AUTH_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\((?:\\.|[^()\\])*\)|[^;()"]+|;')
 AUTH_METHOD = re.compile(r'([a-z0-9_-]+)(?:/[0-9]+)?\s*=\s*([a-z0-9_-]+)(.*)', re.I)
 AUTH_PROPERTY = re.compile(r'\s+([a-z][a-z0-9_.-]*)\s*=\s*("(?:\\.|[^"\\])*"|[^\s"]+)', re.I)
@@ -189,9 +191,12 @@ def bounded_header(value, limit):
 
 
 def normalized_address(value):
-    if not ADDRESS.fullmatch(value):
+    if len(value) > 254:
         return None
-    local, domain = value.rsplit('@', 1)
+    match = ADDRESS.fullmatch(value)
+    if match is None or len(match[1]) > 64:
+        return None
+    local, domain = match.groups()
     domain = domain.lower()
     return (local.lower() if domain == 'gmail.com' else local) + '@' + domain
 
@@ -244,17 +249,17 @@ def authentication_results(value):
 def sender_envelope(raw):
     boundary = re.search(rb'\r?\n\r?\n', raw[:HEADER_LIMIT])
     if boundary is None:
-        return None, None, []
+        return None, []
     header = BytesHeaderParser(policy=policy.default).parsebytes(raw[:boundary.end()])
     # The headers-only parser reports absent MIME parts for multipart messages.
     if any(not isinstance(defect, MultipartInvariantViolationDefect) for defect in header.defects):
-        return None, None, []
+        return None, []
     auth = next((value for field, value in header.raw_items() if field.lower() == 'authentication-results'), '')
     fields = header.get_all('From', [])
     addresses = fields[0].addresses if len(fields) == 1 and not fields[0].defects else ()
     address = addresses[0].addr_spec if len(addresses) == 1 else None
     sender = normalized_address(address) if address else None
-    return address, sender, authentication_results(auth)
+    return sender, authentication_results(auth)
 
 
 def sender_may_post(sender, results, approved):
@@ -274,10 +279,9 @@ def sender_may_post(sender, results, approved):
     return False
 
 
-def held_notice(address):
-    sender = ' '.join((address or 'an unavailable address').split())
-    sender = bounded_header(sender, 320)[:80]
-    return f'Held: an email from {sender}, not from an approved sender.'
+def held_notice(sender):
+    label = sender[:80] if sender else 'an unavailable address'
+    return f'Held: an email from {label}, not from an approved sender.'
 
 
 class MailHTML(HTMLParser):
@@ -474,10 +478,10 @@ def deliver_new(mailbox, state_path, saved, prefix, publish, approval, status=No
         raw = mailbox.fetch_message(uid)
         if raw is not None:
             try:
-                address, sender, results = sender_envelope(raw)
+                sender, results = sender_envelope(raw)
             except Exception:
                 # Header parser errors can contain unapproved mail.
-                address, sender, results = None, None, []
+                sender, results = None, []
             if sender_may_post(sender, results, approved):
                 try:
                     body = message_text(raw)
@@ -485,7 +489,7 @@ def deliver_new(mailbox, state_path, saved, prefix, publish, approval, status=No
                     body = f'Email UID {uid} could not be read ({type(error).__name__}).'
                 saved['pending'] = dict(uid=uid, body=body, kind='preview', approval=fingerprint)
             else:
-                saved['pending'] = dict(uid=uid, body=held_notice(address), kind='held')
+                saved['pending'] = dict(uid=uid, body=held_notice(sender), kind='held')
             save_cursor(state_path, saved)
             deliver_pending(state_path, saved, prefix, publish, fingerprint, status)
         else:
