@@ -88,7 +88,8 @@ test('item 673 image writing: Remove occupies its own inline row slot instead of
   const css = readFileSync(new URL('../web/aim.css', import.meta.url), 'utf8');
   // A 44px corner target at right:-16/top:-16 covers the center of a
   // 44px thumbnail. The sheet must place Remove in flow on every pointer.
-  assert.ok(css.includes('#inline-composer .image-choice>button[data-method=remove]{position:static;'), 'inline Remove must have its own flow slot');
+  assert.ok(css.includes('#inline-composer .image-choice:not([data-file])>button[data-method=remove]{position:static;'),
+    'inline image Remove must have its own flow slot');
   assert.ok(css.includes('@media(max-width:760px){#inline-composer :is('), 'phone width retains the 44px floor after a chooser changes pointer mode');
 });
 

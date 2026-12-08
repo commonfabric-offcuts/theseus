@@ -1052,6 +1052,8 @@ test('a line a caller put into words goes once the page reaches Theseus, and a p
   for (const [name, api] of Object.entries(down)) {
     const renewals = [], { f, live, answers } = restartable(renewals);
     await f.initialize(); await drain();
+    // An unavailable file closes its blank tab before any file page is drawn.
+    f.runObservation('window').open = () => ({ document: { body: {} }, close() {} });
     const said = id => f.get(id).hidden ? '' : f.get(id).textContent;
     // Theseus comes back, by its live feed or a renewed session, and is away again before the next case.
     const back = async how => { if (how === 'renewed') answers.push('renewed'), live.emit({ kind: 'refused' }); else live.emit({ kind: 'state', state: 'live' }); await drain(); await drain(); live.emit({ kind: 'state', state: 'down' }); await drain(); };
@@ -1071,7 +1073,7 @@ test('a line a caller put into words goes once the page reaches Theseus, and a p
       f.registry.current = shown; f.get('source-attachments').replaceChildren();
       f.api.media = (...args) => api.media(...args);
       f.sourceAttachments(shown);
-      await f.get('source-attachments').children[0].children[0].onclick(); await drain();
+      await pressFileTile(f.get('source-attachments').children[0]); await drain();
       assert.match(said('reader-notice'), /^photo\.png: /, `${name}: the attachment says so`);
       await back(how);
       assert.equal(said('reader-notice'), '', `${name}, ${how}: the attachment's line still says what the restart did`);
@@ -8909,7 +8911,9 @@ test('864 an unconfirmed authored query uses the existing departure guard and ke
 // owners. The file page uses a stub tab. Native navigation and PDF preview
 // have their own browser checks.
 const file1117 = (id, name, content_type = 'application/octet-stream', inline = false) => ({ id, name, content_type, inline, size_bytes: 3, sha256: id + '-digest' });
-const open1117 = control => control.onclick({ preventDefault() {}, stopPropagation() {} });
+function pressFileTile(control) {
+  return control.onclick({ preventDefault() {}, stopPropagation() {} });
+}
 async function documents1117(attachments = [file1117('a1', 'report.pdf')]) {
   const created = [], revoked = [], reads = [], tabs = [];
   class OwnedURL extends URL {
@@ -8962,7 +8966,7 @@ test('1117 document Open uses real Api.media descriptor/digest verification and 
   const x = await documents1117([attachment]), requests = [];
   const api = new RealApi('fixture-session', async (url, options) => { requests.push({ url, body: JSON.parse(options.body) }); return new Response(bytes, { headers: { 'X-AIM-Media': JSON.stringify({ ...attachment, instance_id: 'fixture', media_id: attachment.id }) } }); });
   x.f.api.media = (...args) => api.media(...args);
-  await open1117(x.control(0));
+  await pressFileTile(x.control(0));
   assert.deepEqual(requests, [{ url: '/api/media/read', body: { media_id: 'verified', source_ref: { kind: 'message', id: 'm1117' } } }]);
   assert.equal(x.control(0).tagName, 'BUTTON'); assert.equal(x.tabs[0].opener, null);
   assert.equal(x.download().tagName, 'A'); assert.equal(x.download().textContent, 'Download');
@@ -8976,12 +8980,12 @@ test('1117 refused bytes stay closed and each file owns its own error and succes
   const gates = [false, false];
   x.f.reader.notice('Existing Reader notice');
   x.f.api.media = async (_, attachment) => { if (!gates[attachment.id === 'one' ? 0 : 1]) throw Error('Access refused for ' + attachment.id); return { blob: new Blob(['pdf']), inline: false }; };
-  await open1117(x.control(0)); await open1117(x.control(1));
+  await pressFileTile(x.control(0)); await pressFileTile(x.control(1));
   assert.match(x.rows()[0].children[1].textContent, /^one.pdf: Access refused for one$/);
   assert.match(x.rows()[1].children[1].textContent, /^two.txt: Access refused for two$/);
   assert.equal(x.created.length, 0); assert.equal(x.control(0).getAttribute('aria-busy'), null);
   assert.ok(x.tabs.every(tab => tab.closed));
-  gates[0] = true; await open1117(x.control(0));
+  gates[0] = true; await pressFileTile(x.control(0));
   assert.equal(x.download(2).download, 'one.pdf');
   assert.equal(x.rows()[0].children[1].hidden, true);
   assert.equal(x.rows()[1].children[1].hidden, false, 'one retry clears none of the other file’s refusal');
@@ -8991,19 +8995,19 @@ test('1117 refused bytes stay closed and each file owns its own error and succes
 test('1117 mismatched real media bytes create no dossier download and can be retried', async () => {
   const attachment = { ...file1117('wrong', 'wrong.pdf'), sha256: '0'.repeat(64) }, x = await documents1117([attachment]);
   const api = new RealApi('fixture-session', async () => new Response('pdf', { headers: { 'X-AIM-Media': JSON.stringify({ ...attachment, instance_id: 'fixture', media_id: attachment.id }) } }));
-  x.f.api.media = (...args) => api.media(...args); await open1117(x.control(0));
+  x.f.api.media = (...args) => api.media(...args); await pressFileTile(x.control(0));
   assert.equal(x.created.length, 0); assert.equal(x.control(0).tagName, 'BUTTON');
   assert.equal(x.control(0).getAttribute('aria-busy'), null); assert.equal(x.tabs[0].closed, true);
   assert.match(x.rows()[0].children[1].textContent, /wrong.pdf: Attachment bytes do not match the verified digest/);
 });
 
 test('1117 stable repaint keeps its completed download while Reader cleanup releases only Reader URLs', async () => {
-  const x = await documents1117(); await open1117(x.control(0));
+  const x = await documents1117(); await pressFileTile(x.control(0));
   const strip = x.strip(), link = x.control(0); x.f.paintViews('messages'); await drain();
   assert.equal(x.strip(), strip); assert.equal(x.control(0), link); assert.equal(x.reads.length, 1);
   const shown = { source: { source_ref: { kind: 'message', id: 'reader1117' }, attachments: [file1117('reader', 'reader.txt', 'text/plain')] }, editors: {} };
   x.f.registry.current = shown; x.f.get('source-attachments').replaceChildren(); x.f.sourceAttachments(shown);
-  await open1117(x.f.get('source-attachments').children[0]);
+  await pressFileTile(x.f.get('source-attachments').children[0]);
   x.f.runObservation('revokeMedia()');
   assert.deepEqual(x.revoked, ['blob:1117-2']); assert.equal(x.download().href, 'blob:1117-1');
   assert.equal(x.download(1).href, undefined);
@@ -9020,7 +9024,7 @@ test('1117 document handlers contain click and control keys without cancelling t
 
 for (const changed of ['revision', 'descriptor']) test(`1117 late Open cannot paint or refocus a changed ${changed} before the edit repaint`, async () => {
   const x = await documents1117(), gate = defer(), old = x.control(0); x.f.api.media = () => gate.promise;
-  old.focus(); const opening = open1117(old); await drain(); x.f.document.activeElement = x.f.document.body;
+  old.focus(); const opening = pressFileTile(old); await drain(); x.f.document.activeElement = x.f.document.body;
   const message = x.f.views.messages.get('m1117');
   x.f.views.messages.set('m1117', changed === 'revision' ? { ...message, revision: 2 } : { ...message, attachments: [file1117('a1', 'replacement.pdf')] });
   gate.resolve({ blob: new Blob(['old']), inline: false }); await opening;
@@ -9031,19 +9035,19 @@ for (const changed of ['revision', 'descriptor']) test(`1117 late Open cannot pa
 });
 
 test('1117 revised and emptied message attachments revoke old URLs through actual edit painting', async () => {
-  const x = await documents1117(); await open1117(x.control(0));
+  const x = await documents1117(); await pressFileTile(x.control(0));
   let message = x.f.views.messages.get('m1117'); x.f.views.messages.set('m1117', { ...message, revision: 2, attachments: [file1117('new', 'new.txt', 'text/plain')] });
   x.f.runObservation("repaintEdited(['m1117'], new Map())"); await drain();
   assert.deepEqual(x.revoked, ['blob:1117-1']); assert.equal(x.control(0).getAttribute('aria-label'), 'Open new.txt in a new tab');
-  await open1117(x.control(0)); message = x.f.views.messages.get('m1117'); x.f.views.messages.set('m1117', { ...message, revision: 3, attachments: [] });
+  await pressFileTile(x.control(0)); message = x.f.views.messages.get('m1117'); x.f.views.messages.set('m1117', { ...message, revision: 3, attachments: [] });
   x.f.runObservation("repaintEdited(['m1117'], new Map())"); await drain();
   assert.equal(x.strip(), undefined); assert.deepEqual(x.revoked, ['blob:1117-1', 'blob:1117-2']);
 });
 
 for (const kind of ['unsent', 'retracted', 'pruned', 'access', 'retired']) test(`1117 ${kind} cleanup revokes opened documents and rejects pending source bytes`, async () => {
-  const x = await documents1117([file1117('open', 'open.pdf'), file1117('pending', 'pending.pdf')]); await open1117(x.control(0));
+  const x = await documents1117([file1117('open', 'open.pdf'), file1117('pending', 'pending.pdf')]); await pressFileTile(x.control(0));
   const gate = defer(); x.f.api.media = () => gate.promise;
-  const old = x.control(1); old.focus(); const pending = open1117(old); await drain();
+  const old = x.control(1); old.focus(); const pending = pressFileTile(old); await drain();
   x.f.document.activeElement = x.f.document.body;
   if (kind === 'pruned') { x.f.views.messages.delete('m1117'); x.f.paintViews('messages'); }
   else if (kind === 'access') {
@@ -9073,8 +9077,8 @@ test('1117 actual pagehide owner releases document URLs and fences a late read',
   const x = await documents1117([file1117('open', 'open.pdf'), file1117('late', 'late.pdf')]);
   x.f.runObservation('window.removeEventListener=()=>{};freshness.dispose=()=>{}');
   await x.f.initialize(); await drain();
-  await open1117(x.control(0));
-  const gate = defer(); x.f.api.media = () => gate.promise; const pending = open1117(x.control(1)); await drain();
+  await pressFileTile(x.control(0));
+  const gate = defer(); x.f.api.media = () => gate.promise; const pending = pressFileTile(x.control(1)); await drain();
   // The generic fixture gives the app a nonpersistent journal/registry.
   // Their independent close/dispose implementations are outside this check.
   x.f.runObservation('journal.close=()=>{};registry.dispose=()=>{registry.disposed=true;}');
