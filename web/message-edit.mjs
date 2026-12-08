@@ -32,7 +32,7 @@ export const SAY = {
 export class MessageEdit {
   // host: the element the mode is drawn in. done(state): it ended, as saved,
   // unchanged, cancelled or discarded.
-  constructor({ host, writing, done = () => {}, doc = globalThis.document }) {
+  constructor({ host, writing, cancel = () => writing.cancel(), done = () => {}, doc = globalThis.document }) {
     Object.assign(this, { host, writing, done, doc });
     const node = (tag, className, text) => { const el = doc.createElement(tag); if (className) el.className = className; if (text !== undefined) el.textContent = text; return el; };
     const control = (text, act, className = '') => { const el = node('button', className, text); el.type = 'button'; el.dataset.act = act; return el; };
@@ -61,7 +61,7 @@ export class MessageEdit {
     this.here.onclick = () => writing.retake();
     this.cancel = control('Cancel', 'cancel');
     this.cancel.title = 'Cancel the edit: the message stays as it was';
-    this.cancel.onclick = () => writing.cancel();
+    this.cancel.onclick = cancel;
     this.save = control('', 'save', 'primary');
     const keys = node('span', 'message-edit-keys', '⌘↵'); keys.setAttribute('aria-hidden', 'true');
     this.save.append('Save', ' ', keys);

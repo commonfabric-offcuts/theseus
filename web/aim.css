@@ -1529,6 +1529,14 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
 /* Editing a sent message (docs/message-edit.md): the Reader's edit mode stands where the message's words were, its field the message's own width, Save and Cancel under it in one line. "Edited" on a card's author line is a quiet word after the time. */
 .message-edit{flex:1;min-height:0;display:flex;flex-direction:column;gap:.5rem;padding:.3rem 0 .6rem}
 .message-edit-field{flex:1;min-height:8rem;line-height:1.7}
+.message-card:has(> .message-edit-in-card) > :is(.message-preview,.message-preview-cue){display:none}
+.message-edit-in-card,.message-edit-in-card .message-edit-field{min-width:0;max-width:100%}
+.message-edit-in-card .message-edit-field{field-sizing:content;width:100%;box-sizing:border-box}
+.message-edit-in-card .message-edit-conflict{background:transparent}
+.message-edit-in-card button:not(.primary){background:transparent;color:inherit}
+.message-edit-in-card button:not(.primary):hover{background:color-mix(in srgb,currentColor 12%,transparent)}
+.own-message .message-edit-in-card button.primary{color:#0b2019}
+@media(pointer:coarse){.message-edit-in-card button{min-height:44px}}
 .message-edit-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.5rem}
 .message-edit-status{flex:1;min-width:0;font-size:.8rem;color:var(--muted)}
 .message-edit-status[data-state=busy],.message-edit-status[data-state=uncertain],.message-edit-status[data-state=failed],.message-edit-status[data-state=refused]{color:var(--ink)}
