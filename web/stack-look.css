@@ -1425,7 +1425,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 @media (max-width:760px), (pointer:coarse) {
   button.ask-choice-chip { min-inline-size:44px; min-block-size:44px; }
 }
-.no-agent-notified { display:inline-flex; align-items:center; }
+.no-agent-notified { color:var(--muted); font-size:.8rem; }
 
 /* The same red as dossier New, on each message that arrived this visit. */
 .message-visit-new{color:var(--stack-new);font-weight:700;margin-left:.4em;white-space:nowrap;flex:none}
