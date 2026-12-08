@@ -272,7 +272,8 @@ export class MessageWindows {
     panel.append(header, body, footer, resize);
     title.setAttribute('aria-controls', body.id);
     const index = { id, key, dossier, cover, panel, header, title, byline, preview, fresh, actions, body, footer,
-      width: saved?.width ?? 400, height: Number.isFinite(saved?.height) ? saved.height : null,
+      width: saved?.width ?? 400, minWidth: this.minimumWidth(),
+      height: Number.isFinite(saved?.height) ? saved.height : null,
       seen: Date.now(), folded: Boolean(saved?.folded),
       foldedThrough: Number.isSafeInteger(saved?.foldedThrough) ? saved.foldedThrough : cover?.latest?.seq ?? 0,
     };
@@ -639,8 +640,12 @@ export class MessageWindows {
     }
   }
 
+  minimumWidth() {
+    return this.doc.getElementById('things')?.getBoundingClientRect().width || 240;
+  }
+
   size(index) {
-    index.width = clamp(index.width, 240, this.win.innerWidth - 16);
+    index.width = clamp(index.width, index.minWidth, this.win.innerWidth - 16);
     index.panel.style.width = index.width + 'px';
     index.panel.style.height = !index.folded && index.height !== null ? index.height + 'px' : '';
   }
@@ -648,6 +653,7 @@ export class MessageWindows {
   position(index, x, y, fully = false, box = index.panel.getBoundingClientRect()) {
     index.x = fully ? clamp(x, 8, this.win.innerWidth - box.width - 8) : clamp(x, 72 - box.width, this.win.innerWidth - 72);
     index.y = clamp(y, 0, this.win.innerHeight - (fully ? box.height + 8 : 34));
+    index.panel.style.setProperty('--message-window-top', index.y + 'px');
     index.panel.style.transform = `translate3d(${index.x}px,${index.y}px,0)`;
   }
 
@@ -666,6 +672,7 @@ export class MessageWindows {
     const id = sheet ? null : header?.closest('.message-card')?.dataset.id ?? header?.closest('.reply-stack')?.dataset.stack;
     const entry = id && this.entry(id);
     if (!index && !sheet && (!entry || !this.eligible(this.messages().get(id)))) return;
+    if (resize && index) index.minWidth = this.minimumWidth();
     const box = (panel ?? (sheet || entry)).getBoundingClientRect();
     this.gesture = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY,
       index, box, resize, id, sheet, x: index?.x, y: index?.y,
