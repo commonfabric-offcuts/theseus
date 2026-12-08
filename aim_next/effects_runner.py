@@ -209,6 +209,10 @@ class EffectsLoop:
         except LoopFault:
             raise
         except Exception as error:
+            if (name == 'record_hosted_quota' and self._cleanup_known(error)
+                    and getattr(error, 'code', None) == 'DATABASE_BUSY' and getattr(error, 'retryable', False) is True):
+                # Losing a sample to a confirmed rollback does not stop wakes.
+                return {"status": "busy", "instance_id": self.profile.instance_id}
             raise LoopFault(self._pin_reason(error)) from error
 
     def _success(self, action):
