@@ -130,7 +130,7 @@ class TeamPreview(TeamCase):
                       actor="agent-a", topic=f"layout-topic-{index}")
         quote = "An earlier direction about changing several controls, keeping the outcome visible, and preserving the existing flow. "
         own_words = "Please check the revised layout " + "LongQueueLabel" * 9 + " on the phone."
-        self.post("> " + quote * 2 + "\n\n" + own_words, ms=now, addressees=["agent-a"], intent="ask")
+        self.post("> " + quote * 19 + "\n\n" + own_words, ms=now, addressees=["agent-a"], intent="ask")
         for index in range(5):
             self.committed(self.command("memory.create",
                 {"title": f"Layout output {index + 1}", "body": "A record from the layout check.",

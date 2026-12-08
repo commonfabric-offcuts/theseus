@@ -354,3 +354,21 @@ class CardReadCase(unittest.TestCase):
         }, {"topic_id": "t1"}))
         self.assertEqual(holds(True)["count"], 2)
         self.assertNotIn("opening", holds(True))
+
+    def test_single_ask_opening_after_a_long_cited_passage(self):
+        self.create_topic()
+        self.committed(self.command("participation.set", {"actor_id": "agent-b", "present": True},
+                                    {"topic_id": "t1"}))
+        cited = ("The earlier receipt records the original check. " * 45).strip()
+        parent = self.post("t1", NOW, cited, actor="owner")["message_id"]
+        ask = self.committed(self.command("message.post", {
+            "body": "@agent-b Check the corrected receipt. Here is the background.",
+            "intent": "ask", "addressees": ["agent-b"], "reply_to": parent,
+            "reply_passage": {"source": {"kind": "message", "id": parent, "revision": 1},
+                              "start": 0, "end": len(cited)},
+        }, {"topic_id": "t1"}, actor="agent-a"))["message_id"]
+        answer = self.view("workspace_team", {"card_locations": True})
+        waiting = next(item for item in answer["items"] if item["actor_id"] == "agent-b")["holds"]["asks"]
+        self.assertEqual(waiting["count"], 1)
+        self.assertEqual(waiting.get("opening"), "Check the corrected receipt.")
+        self.assertEqual(waiting.get("source_ref"), {"kind": "message", "id": ask})

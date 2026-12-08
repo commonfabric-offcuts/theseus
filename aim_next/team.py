@@ -685,7 +685,8 @@ class Team(TeamOutputs):
                     "SELECT workspace_id,title_prefix FROM (" + TEAM_HOLDS + ") ORDER BY title_prefix LIMIT 3", scope)
             ]
         if card_openings and asks == 1:
-            row = db.execute("SELECT " + words("m", chars=1024, plain=True) + " AS body,"
+            # The authored line can follow a citation longer than the preview.
+            row = db.execute("SELECT " + words("m", plain=True) + " AS body,"
                              + revision("m") + " AS revision FROM messages m WHERE m.id=? AND " + ACTIVE,
                              (ask_id,)).fetchone()
             if row is not None and (text := excerpt(card_first_line(row["body"])[0])):
