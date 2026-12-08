@@ -6,7 +6,10 @@ class Element {
   constructor(tag) {
     Object.assign(this, { tag, children: [], attributes: {}, dataset: {}, hidden: true, parentNode: null }, tag === 'input' ? { value: '' } : {});
     this.classList = { add: name => { this.className = [this.className, name].filter(Boolean).join(' '); } };
+    this.style = new Map();
+    this.style.setProperty = this.style.set.bind(this.style);
   }
+  getBoundingClientRect() { return { width: 300 }; }
   // A node has one parent, as in a browser: putting it somewhere takes it from where it was.
   append(...nodes) { for (const node of nodes) { if (node instanceof Element) { node.detach(); node.parentNode = this; } this.children.push(node); } }
   detach() { if (this.parentNode) { const list = this.parentNode.children; list.splice(list.indexOf(this), 1); this.parentNode = null; } }
@@ -100,6 +103,7 @@ test('topic Add gives 800 ms to type a team member’s name without adding anyon
   panel.paint(people(['owner']), true);
   panel.toggle(true);
   assert.equal(host.find(node => node.tag === 'input'), undefined);
+  assert.equal(host.style.get('--topic-add-width'), '300px');
   const key = (value, timeStamp) => keydown({ key: value, timeStamp, preventDefault() {}, stopPropagation() {} });
   key('s', 10);
   assert.equal(document.activeElement.dataset.id, 'sara');
@@ -109,6 +113,7 @@ test('topic Add gives 800 ms to type a team member’s name without adding anyon
   assert.equal(document.activeElement.dataset.id, 'sara');
   key('Escape', 1610);
   assert.equal(panel.row.hidden, true);
+  assert.equal(host.style.get('--topic-add-width'), '');
   assert.equal(document.activeElement, panel.opener);
   assert.deepEqual(sent, []);
 });

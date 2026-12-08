@@ -339,13 +339,16 @@ export class PeoplePanel {
   // open: show or hide the people who can be added; closing gives the focus back to "+ Add".
   toggle(open = this.row.hidden, restoreFocus = true) {
     const changed = open === this.row.hidden;
+    if (this.topicAdd && changed) {
+      this.lastTyped = -Infinity;
+      // The desktop header shares its width with the subtitle. Measure before
+      // showing the picker so the pills can wrap without taking more room.
+      this.host.style.setProperty('--topic-add-width', open ? `${this.host.getBoundingClientRect().width}px` : '');
+      this.host.classList.toggle('topic-add-open', open);
+    }
     this.row.hidden = !open; this.opener.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (!open) this.closed?.();
     if (this.openerWord) { this.openerWord.textContent = open ? 'Done' : '+ Add'; this.opener.title = open ? 'Done' : this.label; }
-    if (this.topicAdd && changed) {
-      this.lastTyped = -Infinity;
-      this.host.classList.toggle('topic-add-open', open);
-    }
     if (open) { this.opened(); this.paintChoices(); (this.topicAdd ? this.opener : this.manage ? this.input : this.beforeChoice ?? this.input).focus(); }
     else if (restoreFocus) this.opener.focus();
   }
