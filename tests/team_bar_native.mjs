@@ -62,6 +62,10 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       await press(p, opener); await until(() => shown(p), 'Add shows the team members');
       await until(() => p.evaluate(`Boolean(document.querySelector('${choice}'))`), 'available team-member pill shows');
     };
+    const finishTitlePress = async p => {
+      if (await p.evaluate("document.activeElement?.id === 'topic-rename'")) await p.key('Escape');
+      await until(() => p.evaluate("document.querySelector('#topic-rename')?.hidden ?? true"), 'the title editor is closed');
+    };
     const keepOnDrag = async (p, state) => {
       // Native pointer gestures even at phone widths: click.target for a drag
       // is the common ancestor, not necessarily the node under pointerup.
@@ -130,6 +134,7 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       assert.equal(await word(p), '+ Add');
       assert.deepEqual(await membership(), before, 'outside never adds a team member');
       // The outside press must still do its own work, without a second press.
+      await finishTitlePress(p);
       await open(p); await press(p, '#new-message');
       await until(() => p.evaluate(`document.querySelector('#new-message-sheet').open`), 'the outside New message press also opens writing');
       assert.equal(await shown(p), false);
@@ -155,6 +160,7 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       assert.deepEqual(await membership(), before, 'dragging submits no name');
       await press(p, '#topic-title');
       await until(async () => !await shown(p), 'a subsequent outside press still closes');
+      await finishTitlePress(p);
       await open(p); await press(p, opener);
       await until(async () => !await shown(p), 'Done still closes after dragging');
       await p.close();
