@@ -396,7 +396,8 @@ punctuation shows it as written, and before anything else stays.
   message tables in the feed and Reader fill the available width, with a
   compact label column and room for the other cells to wrap. Tables with many
   columns keep a minimum width per column so they can scroll inside their box.
-  At smaller widths the columns fit the reading area and the words wrap.
+  At smaller widths ordinary tables wrap in the reading area. Tables with five
+  or more columns keep room for their labels and scroll within the table box.
   While more of it is off to one side, that edge fades, repainted as it
   scrolls or changes size. A row draws the cells it was written with; a row
   shorter than the widest ends in one empty cell across the rest. An

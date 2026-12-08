@@ -61,6 +61,19 @@ dialog::backdrop{background:#17252666;backdrop-filter:blur(2px)}
 .unread-count{display:inline-block;min-width:1.4rem;margin-left:.45rem;padding:0 .4rem;border-radius:1rem;background:color-mix(in srgb,var(--accent) 30%,transparent);color:var(--ink);font-size:.72rem;font-weight:650;line-height:1.4rem;text-align:center;vertical-align:middle}.together{white-space:nowrap}.unread-count.addressed{background:var(--accent);color:var(--panel)}
 /* The feed keeps its own top-edge anchor, including late image and cover layout. */
 html:has(#messages:not([hidden])){overflow-anchor:none}
+/* Use clip so the width guard does not create a sticky element's scroll container. */
+@media(max-width:760px){
+  html[data-pan-guard], html[data-pan-guard] body { overflow-x: clip; }
+  .workspace-layout { max-inline-size: 100%; }
+  .message-card .message-author > .author-name {
+    display: inline-block;
+    max-inline-size: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+    white-space: nowrap;
+  }
+}
 /* Centre on the message column, overriding the legacy inline left edge. */
 #messages{anchor-name:--message-column}
 #messages[data-opening-link]:not([inert])>:not(#new-message-sheet){visibility:hidden}
@@ -1939,13 +1952,15 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 /* 1025: a reason reply's basis is a quiet mark; its words remain in title/ARIA. */
 .reply-basis-mark{display:block;width:14px;height:14px;margin:0 0 .35rem;color:var(--muted);user-select:none;-webkit-user-select:none}
 .reply-basis-mark>svg{display:block}
-/* Phone reading keeps code and every table cell in the page's column (1065).
-   The original words remain intact; wrapping adds height, never hidden content. */
+/* Phone reading wraps ordinary table cells. A wide table or code line
+   scrolls inside its own container. */
 @media(max-width:760px){
-  .md-pre{white-space:pre-wrap;overflow-wrap:anywhere}
+  .md-pre{overscroll-behavior-inline:contain}
   .md-table-wrap{width:100%}
   .md-table{width:100%;table-layout:fixed}
   .md-cell{width:auto;max-width:100%;overflow-wrap:anywhere}
+  .md-table:has(tr > :nth-child(5)){table-layout:auto}
+  .md-table:has(tr > :nth-child(5)) :is(th,td){min-inline-size:5rem}
 }
 
 /* Message tables fill the reading column while wide tables keep room to scroll. */
