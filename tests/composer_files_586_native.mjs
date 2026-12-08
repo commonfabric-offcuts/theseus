@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, widthText = '1280', colorScheme = 'light'] = process.argv.slice(2);
@@ -22,7 +23,21 @@ await mkdir(out, { recursive: true });
 let browser, page;
 
 try {
-  const { origin } = await control({ method: 'ready' });
+  const facts = await control({ method: 'ready' });
+  const { origin } = facts;
+  const api = new Api(facts.token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+  const target = { workspace_id: 'w1' };
+  const { workspace } = await api.view('workspace', target);
+  const configure = (kind, operation_id, workspace_revision, args) => api.command({
+    v: 1, instance_id: facts.instance_id, kind, operation_id, target, args,
+    expected: { authority: { authority_id, authority_epoch }, workspace_revision },
+  });
+  const member = await configure('workspace.member_set', '586-member', workspace.version, { actor_id: facts.agent, present: true });
+  assert.equal(member.status, 'committed');
+  const coordinator = await configure('workspace.coordinator_set', '586-coordinator', member.result.version, { actor_id: facts.agent });
+  assert.equal(coordinator.status, 'committed');
   const seed = await control({ method: 'agent_message', source: 'topic', sender: 'person', operation_id: '586-attachment-source',
     topic_id: 't1', body: 'Files for the harbor survey.', attachments: [{ name: pdfName, pdf: pdf.toString('ascii') },
       { name: zipName, text: zip.toString('ascii') }] });
@@ -35,6 +50,15 @@ try {
   page.setDefaultTimeout(8000);
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
+  const savedDrafts = [];
+  page.on('response', async response => {
+    const request = response.request();
+    if (!request.url().endsWith('/api/command')) return;
+    const command = request.postDataJSON();
+    if (command?.kind !== 'draft.save') return;
+    const receipt = await response.json().catch(() => null);
+    savedDrafts.push({ status: receipt?.status, selected: command.args?.attachments?.length, code: receipt?.error?.code });
+  });
   const press = target => phone ? target.tap() : target.click();
   const ready = async () => {
     await page.locator('body[data-ready=true]').waitFor();
@@ -94,6 +118,8 @@ try {
   const pencilScope = sheet.locator('#inline-composer');
   const pencilField = pencilScope.locator('#inline-writing-body');
   await exercise({ scope: pencilScope, plus: pencilScope.locator('#inline-plus-button'), field: pencilField, label: 'Pencil' });
+  await pencilScope.locator('#inline-save-state[data-save="saved"]').waitFor();
+  checks.push({ pencilSaveReceipts: savedDrafts.slice() });
   await page.reload();
   await ready();
   await pencil();
@@ -148,6 +174,11 @@ try {
   checks.push('Dossier reply sends its files and displays their tiles inside the sheet');
   assert.deepEqual(pageErrors, []);
 } catch (error) {
+  if (page) checks.push(await page.locator('#inline-composer').evaluate(node => ({
+    writing: node.querySelector('#inline-writing-body')?.value, strip: node.querySelector('#inline-attachments')?.innerText,
+    notice: node.querySelector('#inline-notice')?.innerText,
+    saved: node.querySelector('#inline-save-state')?.outerHTML,
+  })).catch(() => null));
   await page?.screenshot({ path: `${out}/failure.png` }).catch(() => {});
   checks.push(error.stack);
   throw error;

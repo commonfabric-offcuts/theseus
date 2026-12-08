@@ -101,7 +101,7 @@ try {
   assert.equal(await page.locator('html').getAttribute('data-look'), look === 'paper' ? 'paper' : null);
   if (phone) await press(page.locator('#things-open'));
   const section = page.locator('#things details[data-key="images"]');
-  await section.getByText('Files', { exact: true }).waitFor();
+  await section.locator('summary').waitFor();
   if (await section.getAttribute('open') === null) await press(section.locator('summary button').first());
   const tile = section.getByRole('treeitem', { name, exact: true });
   await tile.waitFor();

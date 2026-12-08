@@ -1207,12 +1207,17 @@ dialog.naming-sheet[open] input.name-filter{flex:none;width:100%;max-width:none;
 @media (pointer:coarse){.plus-path-hint{display:none}.plus-panel .tile{min-width:44px;min-height:44px}}
 .attachment-file-page{margin:12vh auto 2rem;max-width:36rem;padding:1.5rem;color:var(--ink);overflow-wrap:anywhere}
 .attachment-file-page p{color:var(--muted)}
-.sent-file-tile{display:inline-flex;flex-direction:column;justify-content:space-between;gap:.4rem;vertical-align:middle;
-  min-height:44px;min-width:5.5rem;max-width:10rem;padding:.4rem .45rem;border:1px solid var(--line);
-  border-radius:.4rem;background:var(--soft);color:var(--ink);text-align:left}
+:root{--sent-file-bg:#101010;--sent-file-line:#242525;--sent-file-ink:#e5e5e5}
+:root[data-look=paper]{--sent-file-bg:#1b1f20;--sent-file-line:#2e3333;--sent-file-ink:#e0e8e5}
+@media(prefers-color-scheme:light){:root[data-look=paper]{--sent-file-bg:#d9d9d5;--sent-file-line:#c7c8c5;--sent-file-ink:#222a30}}
+button.sent-file-tile{display:inline-flex;flex-direction:column;justify-content:space-between;align-items:stretch;gap:.4rem;vertical-align:middle;
+  min-height:44px;width:6rem;max-width:100%;padding:.4rem .45rem;border:1px solid var(--sent-file-line);
+  border-radius:.4rem;background:var(--sent-file-bg);color:var(--sent-file-ink);text-align:left}
+button.sent-file-tile:hover{border-color:var(--muted)}
 .sent-file-tile .file-kind{display:flex;align-items:center;gap:.25rem;font-size:.68rem;letter-spacing:.06em}
 .sent-file-tile .file-kind svg{width:14px;height:14px;flex:none;color:var(--muted)}
-.sent-file-tile .file-name{font-size:.75rem;line-height:1.25;overflow-wrap:anywhere}
+.sent-file-tile .file-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
+  font-size:.75rem;line-height:1.25;overflow-wrap:anywhere}
 .tile{min-height:2.5rem;padding:.35rem .9rem;border-radius:1.2rem;font-size:.85rem}
 .tile:disabled{opacity:.45}
 /* Images: a strip of thumbnails above the field, each with its ×; a mark on one that needs a choice; a press on a thumbnail opens its choices. */
@@ -1942,10 +1947,10 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .card-documents{margin-block:.25rem;max-width:100%;min-width:0}
 .card-document{display:flex;flex-direction:column;align-items:flex-start;max-width:100%;min-width:0}
 .card-document .attachment-label{max-width:100%;min-width:0}
-.card-document button,.card-document a{display:inline-flex;align-items:center;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.card-document :is(button,a):not(.sent-file-tile){display:inline-flex;align-items:center;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 :root{--file-chip-ink:var(--ink);--file-chip-panel:var(--panel);--file-chip-hover:var(--soft)}
-.card-document button{color:var(--file-chip-ink);background:var(--file-chip-panel)}
-.card-document button:hover{background:var(--file-chip-hover)}
+.card-document button:not(.sent-file-tile){color:var(--file-chip-ink);background:var(--file-chip-panel)}
+.card-document button:not(.sent-file-tile):hover{background:var(--file-chip-hover)}
 .card-document-notice{font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}
 
 /*1135 one release notice, outside the writing surfaces; never takes focus. */

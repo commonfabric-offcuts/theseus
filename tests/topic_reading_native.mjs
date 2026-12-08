@@ -3689,7 +3689,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     // The image button in the + panel, as it shows: its words, or null while it is not shown, and whether Choose
     // file shows beside it: '' for the Reader's, 'inline-' for the composer's.
     const shown = el => !el.hidden && el.getClientRects().length > 0;
-    const button = at => p.evaluate(`(()=>{const b=document.getElementById('${at}add-image'),c=document.getElementById('${at}choose-image'),shown=${shown};return [shown(b)?b.textContent:null,shown(c)]})()`);
+    const button = at => p.evaluate(`(()=>{const b=document.getElementById('${at}choose-image'),c=document.getElementById('${at}add-image'),shown=${shown};return [shown(b)?b.textContent:null,shown(c)]})()`);
     const settled = () => p.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
     // The image tiles are in the + panel: + opens it, as the person opens it, when it is shut.
     const plus = async at => {
@@ -3734,14 +3734,14 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     await shot(p, 'reading-paste-composer');
     const chooser = () => p.events.filter(event => event.method === 'Page.fileChooserOpened').length;
     const chosen = chooser();
-    await p.point('#inline-add-image');
+    await p.point('#inline-choose-image');
     await until(async () => chooser() === chosen + 1, 'composer: Add file opens the file picker');
     // A tile puts the panel away; the picker's Cancel is in it, under +.
     await plus('inline-');
     await p.point('#inline-cancel-image');
     await plus('inline-');
     await until(async () => JSON.stringify(await button('inline-')) === JSON.stringify(['Add file', true]), 'composer: the picker let go, Paste image is back');
-    await p.point('#inline-choose-image');
+    await p.point('#inline-add-image');
     await until(async () => (await imageRows(p, '#inline-attachments')).join() === 'pasted.png · Ready', 'composer: Paste image adds the clipboard\'s image, and Theseus holds it');
     assert.equal(chooser(), chosen + 1, 'composer: Paste image opens no picker');
     // ⌘V in the writing pastes it too.
@@ -3753,7 +3753,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     await openReader(p, 'laptop', ids.m, 'A message to answer');
     await plus('');
     await until(async () => JSON.stringify(await button('')) === JSON.stringify(['Add file', true]), 'Reader: both Add file and Paste image are visible');
-    await p.point('#choose-image');
+    await p.point('#add-image');
     await until(async () => (await imageRows(p, '#writing-attachments')).join() === 'pasted.png · Ready', 'Reader: Paste image adds the clipboard\'s image, and Theseus holds it');
     assert.equal(chooser(), chosen + 1, 'Reader: Paste image opens no picker');
     await shot(p, 'reading-paste-reader');

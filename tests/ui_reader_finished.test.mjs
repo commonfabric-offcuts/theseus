@@ -141,7 +141,7 @@ test('the page: + holds Add file, the note and Quote, the message keeps no row o
   // The Reader runs to the dialog after it: its who panel holds a dialog of its own, the naming sheet.
   const reader = html.slice(html.indexOf('<dialog id="reader"'), html.indexOf('<dialog id="topic-settings"'));
   const tiles = reader.slice(reader.indexOf('<div id="plus-panel"'), reader.indexOf('</div>', reader.indexOf('<div class="tiles">')));
-  assert.match(tiles, /<button id="add-image"[^>]*>Add file<\/button>[\s\S]*<button id="toggle-note"[^>]*>Add note<\/button>\s*<button id="plus-quote"[^>]*>Quote selection<\/button>/, '+ holds Add file, then the note, then Quote');
+  assert.match(tiles, /<button id="choose-image"[^>]*>Add file<\/button>[\s\S]*<button id="toggle-note"[^>]*>Add note<\/button>\s*<button id="plus-quote"[^>]*>Quote selection<\/button>/, '+ holds Add file, then the note, then Quote');
   assert.equal((reader.match(/id="toggle-note"/g) ?? []).length, 1, 'there is one note button');
   assert.doesNotMatch(reader, /writing-heading|<h3[^>]*>Reply</, 'no "Reply" heading row over the writing');
   assert.match(reader, /<textarea id="writing-body"[^>]*placeholder="Write a reply…"/, 'the field says what it is before the Reader paints whom it answers');

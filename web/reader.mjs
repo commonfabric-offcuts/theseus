@@ -215,18 +215,20 @@ export class Reader {
       finally { this.paintStatus(); }
     });
     showFilePickerHint(this.$('plus-panel')?.querySelector('.plus-path-hint'));
-    this.$('add-image').onclick = () => { if (acceptsFiles()) this.chooseFile(); };
-    this.$('choose-image').onclick = async () => {
+    this.$('choose-image').onclick = () => { if (acceptsFiles()) this.chooseFile(); };
+    this.$('add-image').onclick = async () => {
       const editor = this.editor, presentation = this.presentation;
-      if (!acceptsFiles()) return;
-      const file = await clipboardImage();
-      if (!this.admits(editor, presentation) || this.mode !== 'reply') return;
-      if (file) await this.addImages([namedPastedImage(file)]);
-      else { this.pasteReady = false; this.paintStatus(); }
+      if (!this.admits()) return;
+      if (this.pasteReady) {
+        const file = await clipboardImage();
+        if (!this.admits(editor, presentation) || this.mode !== 'reply') return;
+        if (file) await this.addImages([namedPastedImage(file)]);
+        else { this.pasteReady = false; this.paintStatus(); }
+      }
     };
     this.field.addEventListener('focus', () => this.checkClipboard());
     window.addEventListener('focus', () => { if (this.dialog.open) this.checkClipboard(); });
-    this.$('cancel-image').onclick = () => { this.cancelImagePicker(); this.$('add-image').focus(); };
+    this.$('cancel-image').onclick = () => { this.cancelImagePicker(); this.$('choose-image').focus(); };
     this.$('image-file').addEventListener('cancel', () => this.cancelImagePicker());
     this.$('image-file').onchange = async event => {
       const picker = this.imagePicker, files = [...(event.target.files ?? [])]; this.imagePicker = null;
@@ -1221,9 +1223,10 @@ export class Reader {
     this.$('source-update').textContent = change;
     this.$('source-update').hidden = !change;
     const note = this.mode === 'note';
-    this.$('add-image').hidden = note || Boolean(editor.imageReservation);
+    this.$('choose-image').hidden = note || Boolean(editor.imageReservation);
+    this.$('add-image').hidden = this.$('choose-image').hidden || !this.pasteReady;
     this.$('add-image').disabled = state.addDisabled;
-    this.$('choose-image').hidden = this.$('add-image').hidden || !this.pasteReady;
+    this.$('add-image').textContent = this.pasteReady ? 'Paste image' : 'Add image';
     this.$('choose-image').disabled = state.addDisabled;
     this.$('cancel-image').hidden = note || !editor.imageReservation;
     this.field.readOnly = state.readOnly;

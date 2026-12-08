@@ -198,14 +198,16 @@ export class InlineComposer {
     });
     showFilePickerHint(this.$('plus-panel')?.querySelector('.plus-path-hint'));
     this.$('send').onclick = () => this.send();
-    this.$('add-image').onclick = () => this.chooseFile();
-    this.$('choose-image').onclick = async () => {
+    this.$('choose-image').onclick = () => this.chooseFile();
+    this.$('add-image').onclick = async () => {
       const p = this.presentation, editor = this.editor;
-      if (!this.admits(p, editor) || this.state().addDisabled) return;
-      const file = await clipboardImage();
-      if (!this.admits(p, editor)) return;
-      if (file) await this.addImages([namedPastedImage(file)]);
-      else { this.pasteReady = false; this.paintStatus(); }
+      if (!this.admits() || this.state().addDisabled) return;
+      if (this.pasteReady) {
+        const file = await clipboardImage();
+        if (!this.admits(p, editor)) return;
+        if (file) await this.addImages([namedPastedImage(file)]);
+        else { this.pasteReady = false; this.paintStatus(); }
+      }
     };
     this.chooseFile = () => {
       const p = this.presentation, editor = this.editor;
@@ -218,7 +220,7 @@ export class InlineComposer {
     };
     this.$('cancel-image').onclick = () => {
       if (!this.admits()) return;
-      this.cancelPicker(); this.$('add-image').focus();
+      this.cancelPicker(); this.$('choose-image').focus();
     };
     this.$('image-file').addEventListener('cancel', () => this.cancelPicker());
     this.$('image-file').onchange = async event => {
@@ -709,8 +711,9 @@ export class InlineComposer {
     this.$('send').disabled = state.sendDisabled || editor.peopleSignedOut === true;
     this.$('recipient-input').disabled = state.readOnly;
     this.paintChoice(state.readOnly);
-    this.$('add-image').hidden = Boolean(editor.imageReservation); this.$('add-image').disabled = state.addDisabled;
-    this.$('choose-image').hidden = this.$('add-image').hidden || !this.pasteReady; this.$('choose-image').disabled = state.addDisabled;
+    this.$('choose-image').hidden = Boolean(editor.imageReservation); this.$('choose-image').disabled = state.addDisabled;
+    this.$('add-image').hidden = this.$('choose-image').hidden || !this.pasteReady; this.$('add-image').disabled = state.addDisabled;
+    this.$('add-image').textContent = this.pasteReady ? 'Paste image' : 'Add image';
     this.$('cancel-image').hidden = !editor.imageReservation;
     const review = this.callbacks.reviewState?.(editor);
     this.$('review-versions').hidden = review ? review.hidden : !this.callbacks.needsReview(editor);

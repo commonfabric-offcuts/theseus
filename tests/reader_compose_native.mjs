@@ -817,10 +817,10 @@ async function run() {
         await p.evaluate(() => getSelection().removeAllRanges());
         // + asks the clipboard as it opens.
         await press(p, '#plus-button');
-        await until(p, () => !document.querySelector('#plus-panel').hidden && !document.querySelector('#choose-image').hidden, 'the + panel offering Paste image');
+        await until(p, () => !document.querySelector('#plus-panel').hidden && !document.querySelector('#add-image').hidden, 'the + panel offering Paste image');
         assert.deepEqual((await tiles()).map(([label]) => label), ['Add file', 'Paste image', 'Add note', 'Quote selection']);
         // A tile does its one thing and puts + away: Paste image adds the image.
-        await press(p, '#choose-image');
+        await press(p, '#add-image');
         await until(p, () => Boolean(document.querySelector('#writing-attachments .image-choice')), 'the pasted image in the strip');
         assert.equal(await p.evaluate(() => document.querySelector('#plus-panel').hidden), true, 'Paste image put + away');
       }
@@ -950,7 +950,7 @@ async function run() {
       await press(p, '#plus-button');
       await until(p, () => !document.querySelector('#plus-panel').hidden, 'the + panel');
       const chooser = p.waitForEvent('filechooser');
-      await press(p, '#add-image');
+      await press(p, '#choose-image');
       await (await chooser).setFiles({ name: 'IMG_3307.heic', mimeType: 'image/heic', buffer: Buffer.from('not an image the browser can read') });
       assert.equal(await p.evaluate(() => document.querySelector('#plus-panel').hidden), true, 'the tile did its one thing and put + away');
       // The server takes no such image, so it waits on a choice: Attach as download, or Remove.
@@ -1749,7 +1749,7 @@ async function run() {
       .catch(error => assert.fail(error.message));
     await p.evaluate(() => document.querySelector('#plus-button').focus());
     await p.keyboard.press('Space');
-    await until(p, () => document.activeElement?.id === 'add-image', 'focus on Add image');
+    await until(p, () => document.activeElement?.id === 'choose-image', 'focus on Add image');
     const tiles = new Set(await tabbing('Tab', 1));
     assert.ok(tiles.has('toggle-note'), `the note by Tab, among ${[...tiles].join(', ')}`);
     await p.keyboard.press('Escape');
@@ -2347,7 +2347,7 @@ async function runSizes() {
         await p.evaluate(() => scrollTo(0, 0));
         await press(p, '#new-message');
         await until(p, () => document.querySelector('#new-message-sheet')?.open && document.activeElement?.id === 'inline-writing-body', 'the composer, ready to type');
-        await fill('sheet', '#inline-writing-body', '#inline-plus-button', '#inline-add-image');
+        await fill('sheet', '#inline-writing-body', '#inline-plus-button', '#inline-choose-image');
         await until(p, () => document.getAnimations().filter(x => x.effect?.getTiming().iterations !== Infinity).every(a => a.playState !== 'running'), 'a settled sheet');
         await holds('sheet', 'open');
         await shot(p, `size-${draft.replaceAll(' ', '-')}-sheet`);
@@ -2377,7 +2377,7 @@ async function runSizes() {
       await open(p, second);
       await press(p, '#writing-body');
       await until(p, () => document.activeElement?.id === 'writing-body' && document.querySelector('#reader-composer').dataset.compose === 'writing', 'the field taking the writing');
-      await fill('reader', '#writing-body', '#plus-button', '#add-image');
+      await fill('reader', '#writing-body', '#plus-button', '#choose-image');
       await until(p, () => document.getAnimations().filter(x => x.effect?.getTiming().iterations !== Infinity).every(a => a.playState !== 'running'), 'a settled Reader');
       await holds('reader', 'open');
       await shot(p, `size-${draft.replaceAll(' ', '-')}-reader`);
@@ -2694,7 +2694,7 @@ async function holdPencilJournal(p) {
 }
 const choosePencilImage = async (p, file) => {
   await press(p,'#inline-plus-button');
-  const chooser=p.waitForEvent('filechooser');await press(p,'#inline-add-image');
+  const chooser=p.waitForEvent('filechooser');await press(p,'#inline-choose-image');
   await (await chooser).setFiles(file);
   await until(p,()=>document.querySelector('#inline-plus-panel').hidden,'native Add image puts its panel away');
 };
@@ -2827,7 +2827,7 @@ async function pencilBranch(p,state,words,tolerance) {
   } else if(state==='plus open') {
     await press(p,'#inline-plus-button');await until(p,()=>!document.querySelector('#inline-plus-panel').hidden,'plus panel open');
   } else if(state==='picker reserved') {
-    await press(p,'#inline-plus-button');const chooser=p.waitForEvent('filechooser');await press(p,'#inline-add-image');p.pencilChooser=await chooser;await press(p,'#inline-plus-button');
+    await press(p,'#inline-plus-button');const chooser=p.waitForEvent('filechooser');await press(p,'#inline-choose-image');p.pencilChooser=await chooser;await press(p,'#inline-plus-button');
     await until(p,()=>!!window.pencil.inline.editor.imageReservation,'native picker reserved');
   } else if(state.startsWith('image ')&&!['image opaque','image storage error'].includes(state)) {
     const mode=state.slice(6);await holdPencilImage(p,mode);
@@ -2868,9 +2868,9 @@ async function pencilBranch(p,state,words,tolerance) {
     if(state==='device-only')assert.equal(m.sign.state,'device');
     if(['journal attention','authority recovery','version conflict'].includes(state))assert.equal(m.sign.state,'attention');
     if(['adopting','inactive'].includes(state))assert.equal(m.readOnly,true);
-    if(state==='recovery discovery'){assert.equal(m.readOnly,false);assert.equal(await p.locator('#inline-send').isEnabled(),true,'advisory discovery admits current Send');assert.equal(await p.locator('#inline-add-image').isDisabled(),false);}
+    if(state==='recovery discovery'){assert.equal(m.readOnly,false);assert.equal(await p.locator('#inline-send').isEnabled(),true,'advisory discovery admits current Send');assert.equal(await p.locator('#inline-choose-image').isDisabled(),false);}
     if(state.startsWith('loaded access')){assert.equal(m.retry,true);assert.equal(m.unavailable,true);controls.push('#inline-retry');}
-    if(state==='plus open')controls.push('#inline-add-image');
+    if(state==='plus open')controls.push('#inline-choose-image');
     if(state==='picker reserved')controls.push('#inline-cancel-image');
     if(state.startsWith('image ')&&!['image opaque','image storage error'].includes(state))controls.push('#inline-attachments [data-method="remove"]');
     const imageStatuses={'image capturing':'Preparing','image uploading':'Uploading','image memory-only':'Bytes not saved on this device','image choice':'Choose Attach as download','image ready':'Ready','image unknown':'Confirmation unknown','image refused':'Could not attach','image authority blocked':'Runtime changed — review image','image server busy':'Server busy','image retained checking':'Checking attachment','image confirmed unattached':'Upload confirmed, not attached'};
@@ -2910,7 +2910,7 @@ async function pencilLateImage(p,mode,way,tolerance) {
     const before=await pencilModel(p);assert.equal(before.submissions.at(-1).prepared,true);
     await holdPencilImage(p,mode);
     if(mode==='picker') {
-      await press(p,'#inline-plus-button');const chooser=p.waitForEvent('filechooser');await press(p,'#inline-add-image');await chooser;await press(p,'#inline-plus-button');
+      await press(p,'#inline-plus-button');const chooser=p.waitForEvent('filechooser');await press(p,'#inline-choose-image');await chooser;await press(p,'#inline-plus-button');
     } else {
       await choosePencilImage(p,mode==='choice'?HEIC:{name:'successor.png',mimeType:'image/png',buffer:PNG});
       if(['capturing','uploading'].includes(mode))await until(p,()=>window.pencilImageEntered,'successor image boundary held');
@@ -3085,7 +3085,7 @@ async function runPencil() {
       const p = await page(shape, scheme, url);
       await pencilOpen(p); await p.keyboard.insertText('Keep the photo.');
       await press(p, '#inline-plus-button');
-      const chooser=p.waitForEvent('filechooser'); await press(p, '#inline-add-image');
+      const chooser=p.waitForEvent('filechooser'); await press(p, '#inline-choose-image');
       await (await chooser).setFiles(HEIC);
       await until(p, () => document.querySelector('#inline-attachments .image-choice')?.hasAttribute('data-needs'), 'the refused photo', undefined, 20000);
       await press(p, '#inline-attachments .image-open');

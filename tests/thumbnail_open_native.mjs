@@ -125,7 +125,7 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
       const destination = await p.locator(chip).textContent();
       await press(p, reader ? '#plus-button' : '#inline-plus-button');
       const chooser = p.waitForEvent('filechooser');
-      await press(p, reader ? '#add-image' : '#inline-add-image');
+      await press(p, reader ? '#choose-image' : '#inline-choose-image');
       await (await chooser).setFiles({ name: 'landscape.png', mimeType: 'image/png', buffer: png });
       const strip = reader ? '#writing-attachments' : '#inline-attachments';
       await ready(p, strip + ' .image-thumb');
@@ -236,7 +236,7 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
         if (mutation.target === 'strip') {
           await press(p, '#new-message'); await p.locator('#inline-writing-body').fill('Mutant writing kept.');
           await press(p, '#inline-plus-button');
-          const chooser = p.waitForEvent('filechooser'); await press(p, '#inline-add-image');
+          const chooser = p.waitForEvent('filechooser'); await press(p, '#inline-choose-image');
           await (await chooser).setFiles({ name: 'landscape.png', mimeType: 'image/png', buffer: png });
           await ready(p, '#inline-attachments .image-thumb');
           await openImage(p, '#inline-attachments .image-open');

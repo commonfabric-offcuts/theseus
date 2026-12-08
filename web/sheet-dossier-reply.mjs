@@ -79,8 +79,8 @@ export class SheetDossierReply {
       } catch (error) { this.imageError(choice, error); this.paint(); }
     });
     showFilePickerHint(this.form.querySelector('.plus-path-hint'));
-    this.addImage.onclick = () => this.openImagePicker();
-    this.chooseImage.onclick = () => this.openImagePicker(true);
+    this.chooseImage.onclick = () => this.openImagePicker();
+    this.addImage.onclick = () => this.openImagePicker(true);
     this.cancelImage.onclick = () => this.cancelPicker();
     this.file.addEventListener('cancel', () => this.cancelPicker());
     this.file.addEventListener('change', event => {
@@ -197,9 +197,9 @@ export class SheetDossierReply {
     this.sendButton.disabled = !active || state.sendDisabled || signedOut;
     if (this.sendButton.firstChild) this.sendButton.firstChild.nodeValue = signedOut ? 'Sign in to send ' : 'Send reply ';
     this.plus.disabled = !active || state.addDisabled;
-    this.addImage.hidden = Boolean(editor?.imageReservation);
+    this.chooseImage.hidden = Boolean(editor?.imageReservation);
     this.addImage.disabled = this.chooseImage.disabled = this.plus.disabled;
-    this.chooseImage.hidden = this.addImage.hidden || !this.pasteReady;
+    this.addImage.hidden = this.chooseImage.hidden || !this.pasteReady;
     this.cancelImage.hidden = !this.picker;
     this.link.hidden = !related || !(this.followFailure && !choice || available && (error || pending || blocked));
     if (related) this.link.href = routeHref({ kind: 'topic', id: this.posted.topicId, message: related.id });

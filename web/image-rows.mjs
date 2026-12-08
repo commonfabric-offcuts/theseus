@@ -131,9 +131,9 @@ export function paintImageRows(host, choices, enabled, press, preview = null) {
       if (!button) {
         button = document.createElement('button'); button.type = 'button';
         button.textContent = action.label; button.dataset.action = action.label; button.dataset.method = action.method; holdsItsPress(button);
-        // In a strip Remove is the thumbnail's ×, so its name says which image.
-        if (action.method === 'remove') button.setAttribute('aria-label', `Remove ${choice.file?.name ?? choice.text.split(' · ')[0]}`);
       }
+      // A retained attachment can acquire its name after the button is mounted.
+      if (action.method === 'remove') button.setAttribute('aria-label', `Remove ${choice.file?.name ?? choice.text.split(' · ')[0]}`);
       button.onclick = async () => {
         if (busy.has(button)) return;
         busy.add(button); button.disabled = true;
