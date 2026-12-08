@@ -1562,7 +1562,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if about and not about.get("hidden"):
             self.out.plain('  (about %s by %s in "%s")' % (about["message_id"], about["author_id"], _one_line(about["topic_title"], 60)))
         for link in item.get("answered_in", []):
-            self.out.plain("  (Answered in another dossier: %s in %s)" % (link["message_id"], link["topic_id"]))
+            if link.get("withheld"):
+                self.out.plain("  (Answered in another dossier)")
+            else:
+                self.out.plain("  (Answered in another dossier: %s in %s)" % (link["message_id"], link["topic_id"]))
         if item.get("withheld"):
             # Its author has it open in Edit: its words come back once they save or leave it (docs/message-edit.md).
             self.out.plain("  " + HELD_WORDS)

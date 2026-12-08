@@ -1533,6 +1533,18 @@ class ReleaseGapCase(PipelineCase):
                              [{'withheld': True}])
             hidden_rows = self.store.view('outsider', 'topic_messages', {'topic_id': 't1', 'message_ids': [post]})['items']
             self.assertEqual(hidden_rows[0]['answered_in'], [{'withheld': True}])
+            self.post('The follow-up is ready.', actor='owner')
+            profile = Path(self.temp.name).resolve() / "source-reader-agent.json"
+            write_profile(profile, str(self.path.resolve()), "test-instance", "outsider", binding=self.binding)
+            stdout, stderr = io.StringIO(), io.StringIO()
+            self.assertEqual(cli.main(["--profile", str(profile), "read", "t1"], stdout=stdout, stderr=stderr),
+                             0, stderr.getvalue())
+            output = stdout.getvalue()
+            self.assertIn("  (Answered in another dossier)\n  Please both check the receipts.", output)
+            self.assertLess(output.index("Please both check the receipts."), output.index("The follow-up is ready."))
+            self.assertNotIn(answer, output)
+            self.assertNotIn(answer_topic, output)
+            self.assertNotIn("Receipts for November", output)
             self.committed(self.command('message.retract', target={'message_id': answer}, actor='owner'))
             self.assertEqual(waiting(), ['agent-a', 'agent-b'])
             self.assertNotIn('answered_in', self.source({'kind': 'message', 'id': post}))
