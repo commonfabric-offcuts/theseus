@@ -739,18 +739,26 @@ state and wait for the owner to configure one holder when work needs a
 specific agent. Saved roles stay in history when an agent is disabled
 or its seat ends.
 
-The Dev queue wake considers Build holders on the active runner's hosted
+The enabled pipeline that ships in releases identifies the build outcome.
+The queue wake considers its Build holders on the active runner's hosted
 route list with a valid route pin. The guarded runner publishes that list
 when it acquires the lease and when it adopts or removes hosted routes.
 Scheduling, the host's claim recheck, and Health use the same list.
-The wake prefers the outcome's coordinator, then the only eligible Build holder. With no
-eligible holder or several without a Build coordinator, Health warns and
-the previous target remains eligible under its existing coordinator and
-route checks. Audit and Preview identify the role-specific waits. The old
-reviewer waits still apply during fallback. Existing Asks by the Build holder remain tied to
-the people they addressed. The host checks the selected holder again
-before starting a claimed wake. The quiet period uses the selected
-agent's latest hosted turn even if the outcome changed coordinators.
+The wake prefers a coordinator with Build, then the only eligible Build
+holder. With no eligible holder or several without a Build coordinator,
+Health warns and the queue waits. Audit needs a single eligible Audit
+holder. Audit and Preview identify the reviewers whose work a builder
+waits for. Existing Asks stay tied to the people they addressed. Before
+starting a claimed queue wake, the host checks the release outcome and
+selected holder again. The quiet period uses the selected agent's latest
+hosted turn even across a coordinator change.
+
+The owner records Build, Audit and Preview in the Team editor before relying
+on these routes. Health warns about missing or ambiguous Audit and missing
+Preview. A queue wake uses Health's `work_pipeline_id` to direct the builder
+to the current release pipeline. Clear an eligible agent's release roles
+before retiring it. The Team editor gets its choices from
+`agent_roles.catalog`.
 
 Signal notices go to the person addressed by a committed Ask or explicit
 wait, using that recipient’s configured sender. The legacy sender is for

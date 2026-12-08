@@ -326,9 +326,9 @@ after consent and the route edit.
 /usr/bin/python3 -I tools/prepare_kalyan_google.py --route-map
 ```
 
-Add the scope to Kalyan’s existing standing role. “Use Google to search and
-read Gmail, Calendar and Drive, and to create and read Gmail drafts. Leave
-drafts in Gmail for the owner to review.” Under normal Theseus deliveries,
+Add the Google scope to Kalyan’s existing standing role. “Use Google to
+search and read Gmail, Calendar and Drive, and to create and read Gmail
+drafts.” Under normal Theseus deliveries,
 verify a forwarded email, Solve Z events, a shared Drive file and a saved
 Gmail reply draft. Record the tool and outcome for each, along with the draft’s
 reference. In a peer’s normal turn in the same Codex home, query its tool
@@ -340,6 +340,47 @@ settings for OAuth refresh and the filtered catalog. Run live checks with the
 owner’s consent because Google exposes its public tool catalog before sign-in.
 [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
 · [Google Workspace MCP authentication](https://developers.google.com/workspace/guides/configure-mcp-servers/#authentication_methods_and_tool_access)
+
+### Kalyan’s approved-recipient sender
+
+As the Mac operator, add the local sender to Kalyan’s private version 2
+route's `mcp_servers` map while the runner is stopped. Preserve the Google
+servers and the other route fields. Use the released Live path and the
+same Gmail account as his mail watcher, then restart the runner.
+
+```json
+{
+  "kalyan_mail_send": {
+    "command": "/usr/bin/python3",
+    "args": ["-I", "/absolute/live/tools/mail_send_mcp.py", "--account", "kalyan-account@gmail.com"]
+  }
+}
+```
+
+The stdio server exposes only `send_email`. It accepts an array of bare
+addresses in `to`, optional arrays in `cc` and `bcc`, and plain text
+`subject` and `body`. At least one recipient is required. The server
+checks every recipient against the watcher's private approved-senders file
+before opening the SMTP connection. It reads the list on every send.
+Matching ignores case and the SMTP envelope uses the spelling approved in
+the file. If the list has two spellings that differ only in case, use one
+of the exact spellings. A refused address is returned only to the tool caller. Successful
+submission logs record a recipient count and the RFC Message-ID.
+
+The local server submits through Gmail SMTP with TLS and the watcher's
+existing app password. Gmail's OAuth draft tools stay available through the
+existing project and route settings. Keep the local server script and
+credential files under operator control. The recipient check governs calls
+through this tool. Full-mode agents retain their operating-system access.
+
+Add this line to Kalyan's standing role. “Use `kalyan_mail_send` only when
+someone has asked for an email to go and all recipients are approved. If
+sending is refused or approval is unclear, leave a Gmail draft and say so.
+If Gmail acceptance is unconfirmed, check Sent before trying again.”
+
+Check the tool catalog in Kalyan’s normal turn and verify that his Gmail
+draft tool still creates a draft. Verify one live send only after the
+operator authorizes the message and its recipients.
 
 ## Route map entry
 

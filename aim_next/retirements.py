@@ -6,9 +6,11 @@ import json
 import uuid
 
 from . import owner_signal
+from .agent_roles import role_holders
 from .contract import READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .delivery import _now_ms
 from .removal import ACTIVE
+from .releases import release_workspace_id
 from .retirement_undo import FINALIZED_AGENT, HOLDING_PREFIX, STATE_PREFIX, RetirementUndo, held_retirement, retirement_state
 
 RETIREMENT_UP = [
@@ -33,9 +35,6 @@ RETIREMENT_OCCUPIED = (
     "OR EXISTS (SELECT 1 FROM deliveries WHERE retirement_id IS NOT NULL)"
 )
 
-# These identities still select work in the fixed Dev queue. The role-based
-# queue can remove this dependency when it lands.
-ROUTED_AGENTS = frozenset({'build-master', 'auditor', 'designer'})
 LEGACY_ROSTER_END = 'retirement_roster_legacy_end.v1'
 LEGACY_ROSTER_SCAN = 32
 ACTOR_LABEL_REVISION = 'retirement_actor_label.v1:'
@@ -267,8 +266,10 @@ class Retirements(RetirementUndo):
             raise Refusal('FORBIDDEN', 'Only the recorded owner can retire this agent')
         if not row['enabled']:
             raise Refusal('AGENT_UNAVAILABLE', 'This agent is already unavailable')
-        if agent in ROUTED_AGENTS:
-            raise Refusal('AGENT_HAS_FIXED_ROUTE', 'This agent has a fixed runtime role')
+        release_workspace = release_workspace_id(db)
+        if release_workspace and any(agent in role_holders(db, release_workspace, role)
+                                     for role in ('build', 'audit', 'preview')):
+            raise Refusal('AGENT_HAS_FIXED_ROUTE', 'Clear the agent’s release role before retiring it')
         if db.execute('SELECT 1 FROM workspaces WHERE owner_id=? LIMIT 1', (agent,)).fetchone():
             raise Refusal('AGENT_OWNS_OUTCOME', 'Hand on the agent’s outcomes before retiring it')
         return [team['workspace_id'] for team in db.execute(
