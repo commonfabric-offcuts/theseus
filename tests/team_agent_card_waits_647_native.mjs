@@ -39,6 +39,16 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         assert.deepEqual((await order()).slice(0, 2), ['agent-a', 'agent-b'], id);
         assert.match(await block.locator('h3').textContent(), /Waiting on you · 3/);
         await block.getByRole('button', { name: '+2 more ›', exact: true }).waitFor();
+        await grid.locator('[data-team-actor="agent-b"]').getByRole('button', { name: 'Agent view ›', exact: true }).waitFor();
+        const headers = await grid.locator('.agent-card-waits-head').evaluateAll(nodes => nodes.map(node => {
+          const title = node.querySelector('h3'), link = node.querySelector('button');
+          return { title: title.textContent, plain: title.childElementCount === 0,
+            linkAtRight: link.getBoundingClientRect().left >= title.getBoundingClientRect().right };
+        }));
+        assert.deepEqual(headers, [
+          { title: 'Waiting on you · 3', plain: true, linkAtRight: true },
+          { title: 'Waiting on you · 1', plain: true, linkAtRight: true },
+        ]);
         const choice = block.getByRole('button', { name: /Tonight.*default/ });
         assert.equal(await block.getByRole('button', { name: 'Other…', exact: true }).count(), 1);
         const layout = await choice.evaluate(node => ({

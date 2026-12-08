@@ -623,19 +623,20 @@ export class TeamCardViews {
     const focus = target => { if (hadFocus) (target ?? entry.buttons.get('agent'))?.focus({ preventScroll: true }); };
     if (panel.hidden) { focus(); return; }
 
-    const heading = element(doc, 'h3', 'agent-card-waits-title');
-    heading.tabIndex = -1;
     const shown = receipt?.timer != null ? receipt.summary : summary;
-    const destination = (control, waiting) => openAgent(row, { waiting: waiting.root_id, opener: control });
     const count = shown?.count ?? 1;
-    const label = `Waiting on you · ${count}`;
-    panel.append(heading);
-    if (shown?.first && count === 1) {
+    const header = element(doc, 'div', 'agent-card-waits-head');
+    const heading = element(doc, 'h3', 'agent-card-waits-title', `Waiting on you · ${count}`);
+    heading.tabIndex = -1;
+    header.append(heading);
+    if (shown?.first) {
+      const label = count === 1 ? 'Agent view ›' : `+${count - 1} more ›`;
       const button = element(doc, 'button', 'agent-card-wait-link', label);
       button.type = 'button';
-      button.onclick = () => destination(button, shown.first);
-      heading.append(button);
-    } else heading.textContent = label;
+      button.onclick = () => openAgent(row, { waiting: shown.first.root_id, opener: button });
+      header.append(button);
+    }
+    panel.append(header);
     if (receipt) {
       const status = element(doc, 'p', 'agent-card-wait-receipt');
       status.setAttribute('role', 'status');
@@ -702,12 +703,6 @@ export class TeamCardViews {
         button.onclick = () => { if (current()) reply(source, button); };
         panel.append(button);
       }
-    }
-    if (summary.count > 1) {
-      const more = element(doc, 'button', 'agent-card-wait-link', `+${summary.count - 1} more ›`);
-      more.type = 'button';
-      more.onclick = () => destination(more, first);
-      panel.append(more);
     }
     focus(panel.querySelector('.ask-choice-group button:not(:disabled), button.cover-answer:not(:disabled)') ?? heading);
   }

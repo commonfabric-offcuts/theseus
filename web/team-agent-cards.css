@@ -204,6 +204,13 @@ dialog.agent-calendar-dialog {
   background: color-mix(in srgb, var(--warn) 8%, transparent);
 }
 .agent-card-waits[hidden] { display: none; }
+.agent-card-waits-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  inline-size: 100%;
+}
 .agent-card-waits-title {
   margin: 0;
   font-size: .82rem;
@@ -228,6 +235,7 @@ dialog.agent-calendar-dialog {
   text-align: start;
   text-decoration: underline;
   cursor: pointer;
+  flex: 0 0 auto;
 }
 .agent-card-waits .ask-choice-group,
 .agent-card-waits .cover-answers { max-inline-size: 100%; }
