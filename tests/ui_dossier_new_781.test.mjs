@@ -192,7 +192,8 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   const registry = { disposed: false, runtime: { current: { authority_id: 'a', authority_epoch: 'e' } } };
   const writing = { body: 'Unsent exact\nwords', destination: 'elsewhere', images: ['kept'], guard: 'retained' }, beforeWriting = structuredClone(writing);
   const pending = waiting ? s.replies.splice(s.replies.findIndex(each => each.id === newest.id), 1) : [];
-  const bindings = { releaseTopArrivals: () => { s.replies.push(...pending.splice(0)); }, newestNew: order.newestNew, cardRead, visitNew, topic: { id: 'fixture-topic' }, topicUnavailable: false, authorityReviewPending: () => false,
+  const bindings = { messageEntries: entries, messageWindows: null,
+    releaseTopArrivals: () => { s.replies.push(...pending.splice(0)); }, newestNew: order.newestNew, cardRead, visitNew, topic: { id: 'fixture-topic' }, topicUnavailable: false, authorityReviewPending: () => false,
     registry, getEpoch: () => epoch, views: { messages }, stackState: () => ({ stacks: [s] }), $: id => id === 'messages' ? {} : { open: false, inert: false },
     entries: () => [...entries.values()], reveal: (entry, options) => reveals.push([entry.dataset.id, options]), opened: entry => entry,
     cardScroll: { showFull: async (card, message) => { shown.push([card.dataset.id, message.body]); if (wholeWait) await wholeWait; return true; } },
@@ -346,13 +347,15 @@ test('781 stale check survives until actual animation endpoint; arriving New is 
 
 test('781 actual phone capture listener permits first New tap, ordinary cards still light first', async () => {
   const menuSource = await readFile(new URL('../web/message-menu.mjs', import.meta.url), 'utf8');
-  const begin = menuSource.indexOf("    host.addEventListener('click', event => {"), end = menuSource.indexOf('// A click or tap in a message or a dossier also');
+  const begin = menuSource.indexOf('    const cardClick = event => {');
+  const end = menuSource.indexOf('    // A click or tap in a message or a dossier also', begin);
+  assert.ok(begin >= 0 && end > begin);
   const doc = miniDocument(), entry = doc.createElement('button'), mark = doc.createElement('span'); mark.className = 'stack-new-action'; entry.dataset.id = 'tapped';
   const header = doc.createElement('span'); header.className = 'stack-head'; header.append(mark); entry.append(header);
-  let listener, stopped = false, lights = 0; const acted = [];
+  let stopped = false, lights = 0; const acted = [];
   const menu = { acted: id => acted.push(id), touch: true, before: null, entryOf: () => entry, light: () => { lights++; } };
-  new Function('host', 'onEarlierRow', 'cardIn', menuSource.slice(begin, end)).call(menu,
-    { addEventListener: (kind, fn) => { listener = fn; } }, () => false, each => each);
+  const listener = new Function('onEarlierRow', 'cardIn', menuSource.slice(begin, end) + 'return cardClick;')
+    .call(menu, () => false, each => each);
   const event = target => ({ target, preventDefault() {}, stopPropagation() { stopped = true; } });
   listener(event(mark)); assert.equal(stopped, false, 'first native tap must reach the header action');
   assert.deepEqual(acted, [], 'New keeps its receipt-confirmed clearing path');

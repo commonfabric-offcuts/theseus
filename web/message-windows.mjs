@@ -230,8 +230,8 @@ export class MessageWindows {
     this.paintHistory(index);
     try {
       await this.load({ id: index.id, dossier: index.dossier, cursor, current });
-    } catch {
-      if (current()) this.notice('Earlier replies could not load. Try again.');
+    } catch (error) {
+      if (current()) this.notice(Error('Earlier replies could not load. Try again.', { cause: error }));
     } finally {
       index.loading = false;
       if (current()) this.paintHistory(index);

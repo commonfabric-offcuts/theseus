@@ -106,7 +106,7 @@ test('item 800 actual closed quiet dossier exposes note cards without changing i
 test('item 800 a restored reply composer precedes the actual note corner on a replaced card',()=>{
   const doc=miniDocument(),card=doc.createElement('article'),corner=doc.createElement('span'),root=doc.createElement('div');
   card.root=true;corner.className='note-corner';card.append(corner);
-  const row={card:doc.createElement('article'),ui:{root}},owner={rows:new Map([['m1',row]]),closed:new Set(),queue:new Map(),drain(){}};
+  const row={card:doc.createElement('article'),ui:{root}},owner={rows:new Map([['m1',row]]),closed:new Set(),queue:new Map(),drain(){},replyHost:()=>null,place:CardReplies.prototype.place};
   CardReplies.prototype.sync.call(owner,[{id:'m1',yours:{reply:true}}],()=>card);
   assert.deepEqual(card.children,[root,corner],'reply content cannot displace the corner from the bottom');
 });
