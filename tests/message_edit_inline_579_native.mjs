@@ -29,6 +29,7 @@ async function holdCommand(page, kind) {
   });
   const sent = page.waitForRequest(request => new URL(request.url()).pathname === '/api/command' &&
     request.postDataJSON()?.kind === kind);
+  sent.catch(() => {});
   return { sent, release: resume.resolve };
 }
 
@@ -60,10 +61,15 @@ async function check({ origin, actor, agent }, width, look) {
       method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: root,
       operation_id: topic + '-cover', args: { nature: 'Tracking', stands: 'The session is on Friday.' },
     });
-    const { message_id: other } = await committed({
+    await committed({
       method: 'agent_message', sender: agent, operation_id: topic + '-earlier', topic_id: topic,
       reply_to: root, reply_without_quote: 'Earlier planning context for this fixture.',
       body: 'Bring whatever is ready to share.', read: true,
+    });
+    const { message_id: other } = await committed({
+      method: 'agent_message', sender: agent, operation_id: topic + '-separate', topic_id: topic,
+      join: true, whole_topic: true, read: true, body: 'A separate message for the newer reply.',
+      post_args: { divergence_reason: 'A separate reply composer for the focus check.' },
     });
 
     await page.goto(origin + '/?topic=' + topic);
@@ -181,6 +187,7 @@ async function check({ origin, actor, agent }, width, look) {
     await reader.waitFor({ state: 'hidden' });
 
     const otherWords = page.locator('.message-card[data-id="' + other + '"] > .message-preview');
+    await otherWords.waitFor();
     const replyField = page.locator('#reply-' + other + '-writing-body');
     const replyHasFocus = () => replyField.evaluate(node => node === document.activeElement);
     const openHeld = await holdCommand(page, 'message.edit_open');
@@ -188,8 +195,10 @@ async function check({ origin, actor, agent }, width, look) {
       const command = response.request().postDataJSON();
       return command?.kind === 'message.edit_close' && command.target?.message_id === id;
     });
+    releasedSession.catch(() => {});
+    const visibleWords = foldedWords.or(preview).filter({ visible: true }).first();
     try {
-      await preview.click({ button: 'right' });
+      await visibleWords.click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
       await openHeld.sent;
       await press(otherWords);
@@ -201,7 +210,7 @@ async function check({ origin, actor, agent }, width, look) {
     assert.equal(await field.count(), 0, 'the older edit never mounts');
     assert.equal((await (await releasedSession).json()).status, 'committed', 'the abandoned edit releases its session');
 
-    await openEdit(preview);
+    await openEdit(visibleWords);
     await field.fill('A change saved while another reply is open.');
     const saveHeld = await holdCommand(page, 'message.edit');
     try {
