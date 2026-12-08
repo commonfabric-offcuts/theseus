@@ -19,7 +19,7 @@ from .removal import value as removal_value
 from .questions import record_exact_reply_start
 from .topic_reading import reading_fields, unread_groups, writing_fields
 from .stacks import (
-    MEMBERS, StackRoots, act_fields, awaiting_fields, current_acts, dossier_unread_by_author,
+    MEMBERS, StackRoots, act_fields, awaiting_fields, current_acts,
     record_wait_start, source_dossier, topic_stars,
 )
 from .message_edit import (current_words, edit_echo_for_source, edit_echo_summaries, edit_history_diff, edit_history_page, edited, is_held, mark, plain, quoted_revision, reading, record_agent_exposure_start, revision,
@@ -928,8 +928,7 @@ class Conversation:
         topic = self._topic(db, actor, args.get("topic_id"))
         window = window_scope(args["window"]) if "window" in args else None
         _, counts, gaps = page_roots(db, actor, topic, window=window, binding=self.binding)
-        counts["unread_by_author"] = dossier_unread_by_author(db, actor, topic["id"])
-        counts["waiting_by_author"] = self._cover_waits_by_author(db, actor, topic["id"])
+        counts.update(self._topic_agent_attention(db, actor, topic["id"]))
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         result = {"instance_id": self.instance_id, "topic_id": topic["id"], "counts": counts, "commit_seq": int(commit)}
         if window is not None:
@@ -944,8 +943,7 @@ class Conversation:
         context = {}
         roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
                                      cursor_key(args.get("through")), context=context, binding=self.binding)
-        counts["unread_by_author"] = dossier_unread_by_author(db, actor, topic["id"])
-        counts["waiting_by_author"] = self._cover_waits_by_author(db, actor, topic["id"])
+        counts.update(self._topic_agent_attention(db, actor, topic["id"]))
         members = recent_members(db, actor, topic["id"], roots[:limit])
         preview_ids = []
         for root, replies in members.items():

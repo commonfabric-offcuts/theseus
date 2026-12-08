@@ -357,9 +357,15 @@ class TopicDossiersCase(StackCase):
         def lookup(actor="owner", root_id=root):
             return self.store.view(actor, "dossier_oldest_unread", {"topic_id": "t1", "root_id": root_id})
 
+        def agent_attention():
+            answer = self.store.view("owner", "topic_unread", {"topic_id": "t1", "agent_attention": True})
+            return answer["agent_attention"]["unread_by_author"]
+
         before = self.records()
         self.assertEqual(lookup()["oldest_unread"]["id"], joined)
         self.assertEqual(self.counts()["unread_by_author"], {"agent-a": 2})
+        self.assertEqual(agent_attention(), {"agent-a": 2})
+        self.assertNotIn("agent_attention", self.store.view("owner", "topic_unread", {"topic_id": "t1"}))
         rail = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})
         self.assertNotIn("oldest_unread", next(row for row in rail["items"] if row["root_id"] == root))
         self.assertEqual(self.records(), before)
@@ -369,10 +375,12 @@ class TopicDossiersCase(StackCase):
         self.committed(self.command("message.mark", {"marked": False}, target=mark, expected={"mark_revision": 1}, actor="owner"))
         self.assertEqual(lookup()["oldest_unread"]["id"], latest)
         self.assertEqual(self.counts()["unread_by_author"], {"agent-a": 1})
+        self.assertEqual(agent_attention(), {"agent-a": 1})
         seq = self.sql("SELECT seq FROM messages WHERE id=?", (latest,))[0][0]
         self.committed(self.command("topic.read_through", {"seq": seq, "from_seq": seq}, target={"topic_id": "t1"}, actor="owner"))
         self.assertIsNone(lookup()["oldest_unread"])
         self.assertEqual(self.counts()["unread_by_author"], {})
+        self.assertEqual(agent_attention(), {})
 
     def test_dossier_unread_lookup_never_reveals_a_hidden_root_or_reply(self):
         self.participation("agent-b", True)

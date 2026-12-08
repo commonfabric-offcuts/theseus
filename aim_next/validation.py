@@ -303,7 +303,7 @@ VIEWS = {
     "workspace_retired_name": {"workspace_id", "name"},
     "topic_author_history": {"topic_id", "message_ids"},
     "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind"},
-    "marks": {"topic_id", "cursor", "limit"}, "topic_unread": {"topic_id"},
+    "marks": {"topic_id", "cursor", "limit"}, "topic_unread": {"topic_id", "agent_attention"},
     "reactions": {"message_id"},
     "colors": {"cursor", "limit"},
     "source_topics": {"message_id", "cursor", "limit"},

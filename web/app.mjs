@@ -3127,7 +3127,7 @@ function topicTeamName(person, label) {
   if (name.textContent !== label) name.textContent = label;
   if (person.kind === 'agent') {
     name.dataset.topicAgent = '';
-    paintTopicAgentAttention(name, views?.dossierPaging?.counts);
+    paintTopicAgentAttention(name, views?.dossierPaging?.agentAttention);
     name.oncontextmenu = event => {
       event.preventDefault();
       run(() => showTopicAgents({ member: person.actor_id, opener: name, setup: true }));
@@ -4914,16 +4914,22 @@ function validDossierCounts(answer, topicId) {
 function paintDossierCounts(answer, paging) {
   const counts = validDossierCounts(answer, paging.topicId);
   if (answer.commit_seq < paging.countAt) return;
-  const waitsChanged = JSON.stringify(paging.counts?.waiting_by_author) !== JSON.stringify(counts.waiting_by_author);
   paging.countAt = answer.commit_seq;
   paging.counts = counts;
+  paintAgentAttention(counts, paging, answer.commit_seq);
+  openDossiers?.setCount(counts.open_dossiers ?? counts.open, answer.commit_seq);
+  stackFeed?.shelf?.setDossierCount(counts.archived);
+  paintWindowGaps();
+}
+function paintAgentAttention(counts, paging, commit) {
+  if (!counts?.unread_by_author || !counts?.waiting_by_author || commit < (paging.agentAttentionAt ?? -1)) return;
+  const waitsChanged = JSON.stringify(paging.agentAttention?.waiting_by_author) !== JSON.stringify(counts.waiting_by_author);
+  paging.agentAttentionAt = commit;
+  paging.agentAttention = counts;
   for (const name of topicTeamNames.values()) {
     if (Object.hasOwn(name.dataset, 'topicAgent')) paintTopicAgentAttention(name, counts);
   }
   if (waitsChanged && topicAgents?.page?.answer) topicAgents.page.paint();
-  openDossiers?.setCount(counts.open_dossiers ?? counts.open, answer.commit_seq);
-  stackFeed?.shelf?.setDossierCount(counts.archived);
-  paintWindowGaps();
 }
 function dossierWindow(paging) {
   if (!paging.hasEvicted) return null;
@@ -5454,12 +5460,17 @@ async function landUnreadMessage(wanted, { root: dossier = null, still = () => t
 function loadUnread() {
   if (!views || topicUnavailable) return Promise.resolve(true);
   if (authorityReviewPending()) return Promise.resolve(false);
-  const accessEpoch = listAccessEpoch;
-  return views.readUnread(async (name, args) => checkedView(await registry.cleanup.list(options => api.view(name, args, options)), bootstrap.instance_id),
-    () => accessEpoch === listAccessEpoch && !topicUnavailable && !authorityReviewPending()).then(async done => {
+  const source = views, paging = source.dossierPaging, accessEpoch = listAccessEpoch;
+  const current = () => source === views && accessEpoch === listAccessEpoch && !topicUnavailable && !authorityReviewPending();
+  let answer;
+  return source.readUnread(async (name, args) => {
+    answer = checkedView(await registry.cleanup.list(options =>
+      api.view(name, paging ? { ...args, agent_attention: true } : args, options)), bootstrap.instance_id);
+    return answer;
+  }, current).then(async done => {
     if (done) {
       openDossiers?.invalidate();
-      if (views.dossierPaging?.countAt < views.unreadAt) refreshDossierCounts();
+      if (paging && current()) paintAgentAttention(answer.agent_attention, paging, answer.commit_seq);
       await stackFeed?.shelf?.trash?.refreshUnread();
     }
     return done;
@@ -8015,7 +8026,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false } =
     topicAgents: { setup, back: () => closeTopicAgents(),
       directorySize: () => directoryPeople?.filter(person => person.kind === 'agent' && !person.seat_ended).length,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
-      waiting: id => views?.dossierPaging?.counts?.waiting_by_author?.[id],
+      waiting: id => views?.dossierPaging?.agentAttention?.waiting_by_author?.[id],
       openWaiting: id => {
         closeTopicAgents(false);
         run(() => landOnMessage(id, { dossier: true, highlight: true }));

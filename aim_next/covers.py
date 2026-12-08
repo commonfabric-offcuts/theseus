@@ -25,7 +25,7 @@ from .contract import Refusal, _bounded_page, _page_size
 from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, owners_word, shown, stored_value, written
 from .delivery import _now_ms
 from .prediction_miss import remember_cover
-from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, first_public_agent_reply
+from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, dossier_unread_by_author, first_public_agent_reply
 from .whispers import STAYS, VISIBLE
 
 
@@ -261,6 +261,12 @@ class Covers:
             for author in authors:
                 counts.setdefault(author, {"count": 0, "first": root})["count"] += 1
         return counts
+
+    def _topic_agent_attention(self, db, actor, topic_id):
+        return {
+            "unread_by_author": dossier_unread_by_author(db, actor, topic_id),
+            "waiting_by_author": self._cover_waits_by_author(db, actor, topic_id),
+        }
 
     def _cover_owner(self, db, topic_id):
         """The owner of the topic's outcome: the one whose 👍 or word gives a payload Done."""

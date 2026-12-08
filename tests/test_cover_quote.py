@@ -94,10 +94,14 @@ class CoverQuoteCase(CoverCase):
         args = {"topic_id": "t1"}
         expected = {author: {"count": 1, "first": root} for author in ("agent-a", "agent-b")}
         self.assertEqual(self.store.view("owner", "topic_opening", args)["feed"]["counts"]["waiting_by_author"], expected)
+        self.assertEqual(self.store.view("owner", "topic_unread", {**args, "agent_attention": True})
+                         ["agent_attention"]["waiting_by_author"], expected)
         self.assertEqual(self.store.view("agent-a", "topic_dossier_counts", args)["counts"]["waiting_by_author"], {})
         self.committed(self.command("message.withdraw", target={"message_id": ask_a}, actor="agent-a"))
         self.assertEqual(self.store.view("owner", "topic_dossier_counts", args)["counts"]["waiting_by_author"],
                          {"agent-b": {"count": 1, "first": root}})
+        self.assertEqual(self.store.view("owner", "topic_unread", {**args, "agent_attention": True})
+                         ["agent_attention"]["waiting_by_author"], {"agent-b": {"count": 1, "first": root}})
 
     def test_structured_quote_keeps_the_exact_field_and_revision(self):
         root, reply, _ = self.dossier()
