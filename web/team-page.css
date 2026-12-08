@@ -195,6 +195,7 @@
 .team-management-form label:has(input:is([type=checkbox], [type=radio])) { display: flex; align-items: center; gap: .45rem; }
 .team-handling { display: grid; gap: .55rem; }
 .team-add-roles { display: flex; flex-wrap: wrap; gap: .4rem; }
+.team-add-role-guide { flex-basis: 100%; margin: 0; }
 .team-editor-role-toggle { border-radius: 1rem; }
 .team-editor-role-toggle[aria-pressed=true] { color: var(--ink); background: var(--agent-tag); border-color: var(--agent-tag); }
 .team-management-sheet[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }

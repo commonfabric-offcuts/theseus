@@ -46,10 +46,10 @@ class RoleCase(unittest.TestCase):
     def test_revisions_replay_and_paginate_while_preserving_previous_exact_sets(self):
         self.assertEqual(self.roles()['role_revision'], 0)
         self.assertEqual(self.roles()['catalog'], list(AGENT_ROLES))
-        first = self.write(['audit', 'design'], op='save-roles-once')
-        self.assertEqual(self.accepted(first)['roles'], ['design', 'audit'])
-        self.assertEqual(self.write(['audit', 'design'], op='save-roles-once'), first)
-        self.assertTrue(self.accepted(self.write(['design', 'audit'], 1))['unchanged'])
+        first = self.write(['audit', 'operate', 'preview'], op='save-roles-once')
+        self.assertEqual(self.accepted(first)['roles'], ['preview', 'audit', 'operate'])
+        self.assertEqual(self.write(['audit', 'operate', 'preview'], op='save-roles-once'), first)
+        self.assertTrue(self.accepted(self.write(['operate', 'preview', 'audit'], 1))['unchanged'])
         self.assertEqual(self.write(['build'])['error']['code'], 'REVISION_CONFLICT')
         self.assertEqual(self.accepted(self.write([], 1))['role_revision'], 2)
         page = self.roles(limit=1)
@@ -57,11 +57,12 @@ class RoleCase(unittest.TestCase):
         self.assertEqual(page['next_before_version'], 2)
         self.assertEqual([(row['version'], row['roles'], row['editor_id']) for row in page['history']], [(2, [], 'tony')])
         earlier = self.roles(before_version=page['next_before_version'], limit=1)
-        self.assertEqual(earlier['history'][0]['roles'], ['design', 'audit'])
+        self.assertEqual(earlier['history'][0]['roles'], ['preview', 'audit', 'operate'])
         self.assertIsNone(earlier['next_before_version'])
 
     def test_role_edits_reject_bad_keys_duplicates_and_invalid_history_positions(self):
-        for roles in (['designer'], ['build', 'build'], ['Build'], [['build']], 'build', None):
+        for roles in (['designer'], ['design'], ['triage'], ['filing'], ['coordinate'],
+                      ['build', 'build'], ['Build'], [['build']], 'build', None):
             with self.subTest(roles=roles):
                 self.assertEqual(self.write(roles)['error']['code'], 'INVALID_ARGUMENT')
         for before in (0, -1, True, None, '2'):
@@ -69,8 +70,30 @@ class RoleCase(unittest.TestCase):
                 self.assertEqual(self.roles(before_version=before)['error']['code'], 'INVALID_ARGUMENT')
         self.assertEqual(self.roles()['history'], [])
 
+    def test_legacy_assignments_keep_their_history_and_resolve_combined_roles(self):
+        masks = [1, 16, 2, 4, 64, 1 | 2 | 8 | 32 | 64]
+        with sqlite3.connect(self.path) as db:
+            db.executemany(
+                "INSERT INTO agent_role_versions(actor_id,version,role_mask,editor_id,recorded_ms) "
+                "VALUES('agent-a',?,?,'tony',10)", enumerate(masks, start=1))
+        reads = self.roles()['history']
+        self.assertEqual([(row['version'], row['roles']) for row in reversed(reads)], [
+            (1, ['preview']), (2, ['preview']), (3, ['intake']), (4, ['intake']), (5, []),
+            (6, ['intake', 'build', 'preview', 'audit']),
+        ])
+        for role in ('intake', 'build', 'preview', 'audit'):
+            self.assertEqual(self.resolve(role), {'status': 'assigned', 'actor_id': 'agent-a'})
+        self.assertEqual(self.resolve('operate'), {'status': 'unassigned', 'actor_id': None})
+        kept = self.accepted(self.write(['audit', 'preview', 'intake', 'build'], 6))
+        self.assertEqual(kept['role_revision'], 6)
+        self.assertTrue(kept['unchanged'])
+        self.assertEqual(self.sql('SELECT role_mask FROM agent_role_versions ORDER BY version'), [(mask,) for mask in masks])
+        self.accepted(self.write(['operate'], 6))
+        self.assertEqual(self.resolve('operate'), {'status': 'assigned', 'actor_id': 'agent-a'})
+        self.assertEqual(self.resolve('preview'), {'status': 'unassigned', 'actor_id': None})
+
     def test_adding_agent_to_an_unrelated_outcome_grants_only_roster_visibility(self):
-        self.accepted(self.write(['triage']))
+        self.accepted(self.write(['intake']))
         self.accepted(self.command('workspace.create', {'id': 'other-work', 'title': 'Other work', 'team': ['agent-a']},
                                    actor='other-owner'))
         for no_access in ('owner', 'other-owner', 'agent-a', 'agent-b'):
@@ -79,27 +102,27 @@ class RoleCase(unittest.TestCase):
         for view in ('workspace_members', 'workspace_team'):
             with self.subTest(view=view):
                 other = self.team('other-work', 'other-owner', view)['agent-a']
-                self.assertEqual((other['roles'], other['role_revision'], other['can_edit_roles']), (['triage'], 1, False))
+                self.assertEqual((other['roles'], other['role_revision'], other['can_edit_roles']), (['intake'], 1, False))
                 self.assertNotIn('history', other)
                 self.assertNotIn('roles', self.team(view=view)['owner'])
                 self.forbidden(self.store.view('other-owner', view, {'workspace_id': 'w1'}))
-        self.accepted(self.write(['design'], 1))
+        self.accepted(self.write(['preview'], 1))
         for view in ('workspace_members', 'workspace_team'):
-            self.assertEqual(self.team(view=view)['agent-a']['roles'], ['design'])
+            self.assertEqual(self.team(view=view)['agent-a']['roles'], ['preview'])
 
     def test_hosted_owner_and_human_inviter_take_precedence_and_agent_inviter_does_not(self):
         manual = self.accepted(self.command('workspace.agent_invite', {'name': 'Invited agent', 'harness': 'codex'},
                                            {'workspace_id': 'w1'}, {'workspace_revision': self.team_version()},
                                            actor='agent-a'))['agent']['id']
-        self.forbidden(self.write(['triage'], actor='owner', agent=manual))
+        self.forbidden(self.write(['intake'], actor='owner', agent=manual))
         self.forbidden(self.roles('agent-a', manual))
         self.forbidden(self.write(['audit'], actor='agent-a', agent=manual))
         self.accepted(self.write(['audit'], actor='tony', agent=manual))
         self.assertEqual(self.roles('tony', manual)['roles'], ['audit'])
         human_invited = self.accepted(self.command('workspace.agent_invite', {'name': 'Human guest', 'harness': 'codex'},
                                                   {'workspace_id': 'w1'}, {'workspace_revision': self.team_version()}))['agent']['id']
-        self.forbidden(self.write(['design'], actor='tony', agent=human_invited))
-        self.accepted(self.write(['design'], actor='owner', agent=human_invited))
+        self.forbidden(self.write(['preview'], actor='tony', agent=human_invited))
+        self.accepted(self.write(['preview'], actor='owner', agent=human_invited))
         hosted = self.accepted(self.command('workspace.hosted_seat_add', {'name': 'Hosted agent', 'role': 'Original seat words'},
                                            {'workspace_id': 'w1'}, {'workspace_revision': self.team_version()}))['agent']['id']
         self.sql('UPDATE agent_invitations SET inviter_id=? WHERE agent_id=?', ('other-owner', hosted))

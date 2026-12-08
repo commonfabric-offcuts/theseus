@@ -178,7 +178,8 @@ class DelegationMigrationCase(unittest.TestCase):
         stage = self.pipeline()
         self.write_as_agent('pipeline_stage_entries', stage, writer=None)
         with sqlite3.connect(self.path) as db:
-            db.execute("INSERT INTO agent_role_versions VALUES ('agent-a',1,3,'owner',10)")
+            db.execute("INSERT INTO agent_role_versions(actor_id,version,role_mask,editor_id,recorded_ms) "
+                       "VALUES ('agent-a',1,3,'owner',10)")
         self.migrate(AFTER)
         initial = schema(self.path)
         self.migrate(BEFORE)
