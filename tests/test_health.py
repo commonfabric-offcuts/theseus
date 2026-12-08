@@ -11,6 +11,7 @@ import io
 import json
 import re
 import sqlite3
+import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -80,6 +81,66 @@ class HealthCase(HostedFixture):
     def deliveries_of(self, body_start):
         return self.sql("SELECT d.recipient_id,d.state FROM deliveries d JOIN messages m ON m.id=d.message_id "
                         "WHERE m.author_id='theseus' AND m.body LIKE ? ORDER BY d.recipient_id", (body_start + "%",))
+
+
+@own_cases
+class MailWatcherCase(HealthCase):
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.now = 1_000_000
+        home = Path(tmp.name)
+        patch = mock.patch.object(Path, 'home', return_value=home)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.status = home / '.config' / 'theseus-mail-watcher' / 'status.json'
+        self.status.parent.mkdir(mode=0o700, parents=True)
+        self.status.touch(mode=0o600)
+
+    def write(self, state, **changes):
+        self.status.write_text(json.dumps(dict({
+            'instance_id': self.store.instance_id, 'db_path': str(self.store.path),
+            'state': state, 'started_ms': self.now - 700_000, 'since_ms': self.now - 599_999,
+            'last_email_posted_ms': self.now - 660_000, 'body': 'private body fixture',
+        }, **changes)))
+
+    def test_password_stop_is_red_on_the_page_with_only_a_known_reason(self):
+        self.write('stopped', reason='Gmail rejected the app password.')
+        result = self.health()
+        self.assertTrue(result.get('mail_watcher', {}).get('red'))
+        self.assertNotIn('mail_watcher', self.light())
+        self.assertNotIn('private body fixture', json.dumps(result))
+        lines = report_lines(result, str)
+        self.assertTrue(any('Mail watcher: stopped · Gmail rejected the app password.' in line for line in lines))
+        self.write('stopped', reason='private arbitrary fixture')
+        self.assertNotIn('private arbitrary fixture', json.dumps(self.health()))
+
+    def test_red_starts_after_ten_continuous_minutes_and_clears_on_recovery(self):
+        self.write('retrying')
+        before = self.health().get('mail_watcher')
+        self.assertIsNotNone(before)
+        self.assertFalse(before['red'])
+        self.assertEqual(before['refresh_in_ms'], 1)
+        self.now += 1
+        self.assertTrue(self.health()['mail_watcher']['red'])
+        self.write('watching')
+        recovered = self.health()['mail_watcher']
+        self.assertFalse(recovered['red'])
+        self.assertEqual(recovered['last_email_posted_ms'], self.now - 660_000)
+
+    def test_other_bindings_and_unsafe_or_malformed_files_are_ignored(self):
+        for changes in ({'instance_id': 'different'}, {'db_path': '/different/data.sqlite3'}, {'since_ms': 'invalid'}):
+            self.write('watching', **changes)
+            self.assertNotIn('mail_watcher', self.health())
+        self.write('watching')
+        self.status.chmod(0o644)
+        self.assertNotIn('mail_watcher', self.health())
+        other = self.status.with_name('elsewhere')
+        self.status.rename(other)
+        other.chmod(0o600)
+        self.status.symlink_to(other)
+        self.assertNotIn('mail_watcher', self.health())
 
 
 @own_cases

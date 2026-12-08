@@ -817,6 +817,72 @@ class FullDeploy(Restarting):
         self.assertIn(self.nonce, verify["bootstrap_head"])
         self.assertEqual(opened, ["http://127.0.0.1:%d/api/bootstrap" % self.port, "http://127.0.0.1:%d/" % self.port])
 
+    def test_a_watcher_file_release_kickstarts_its_loaded_job_once_after_verification(self):
+        script = self.config.live / 'tools/mail_watcher.py'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        host = FakeHost(self.config, changed=('tools/mail_watcher.py',))
+        launchctl = []
+        target = 'gui/%d/com.theseus.mail-watcher' % os.getuid()
+
+        def run(argv, **kwargs):
+            if argv[0] != '/bin/launchctl':
+                return host(argv, **kwargs)
+            launchctl.append(argv[1:])
+            self.assertTrue((self.evidence / '10-verify.json').exists())
+            self.assertFalse((self.evidence / '11-release.json').exists())
+            if argv[1] == 'kickstart':
+                saved = json.loads((self.instance / 'mail-watcher-deploy.json').read_text())
+                self.assertEqual(saved['status'], 'attempted')
+            output = ('job = {\n\targuments = {\n\t\t/usr/bin/python3\n\t\t-I\n'
+                      f'\t\t{script.resolve()}\n\t\t--account\n\t\tprivate-account\n\t}}\n}}\n')
+            return subprocess.CompletedProcess(argv, 0, output, '')
+
+        self.run_deploy(run)
+        self.assertEqual(launchctl, [['print', target], ['kickstart', '-k', target]])
+        release = json.loads((self.evidence / '11-release.json').read_text())
+        self.assertEqual(release.get('mail_watcher'), {'status': 'restarted', 'exit': 0, 'commit': SHA, 'previous': HEAD})
+        self.assertNotIn('private-account', json.dumps(release))
+
+    def test_an_unrelated_release_does_not_probe_or_restart_the_watcher(self):
+        # FakeHost rejects unexpected launchctl commands.
+        self.run_deploy(FakeHost(self.config, changed=('web/health.mjs',)))
+        self.assertFalse((self.evidence / '10-mail-watcher.json').exists())
+        self.assertNotIn('mail_watcher', json.loads((self.evidence / '11-release.json').read_text()))
+
+    def test_a_watcher_release_leaves_a_missing_or_other_checkouts_job_alone(self):
+        script = self.config.live / 'tools/mail_watcher.py'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        for probe, status in (
+            (subprocess.CompletedProcess([], 113, '', 'Could not find service'), 'not-loaded'),
+            (subprocess.CompletedProcess([], 0, 'job = {\n\targuments = {\n\t\t/usr/bin/python3\n'
+                                                 '\t\t-I\n\t\t/other/tools/mail_watcher.py\n\t}\n}\n', ''),
+             'different-checkout'),
+        ):
+            with self.subTest(status=status), mock.patch.object(deploy, 'run', return_value=probe) as launch:
+                self.assertEqual(deploy.restart_mail_watcher(self.config.live, mock.Mock(side_effect=AssertionError)), {'status': status})
+                self.assertEqual(launch.call_count, 1)
+
+    def test_a_watcher_deploy_resumes_pending_but_does_not_repeat_an_uncertain_kickstart(self):
+        path = self.instance / 'mail-watcher-deploy.json'
+        expected = {'commit': SHA, 'previous': HEAD}
+        for before, after in [('pending', 'restarted'), ('attempted', 'kickstart-unconfirmed')]:
+            with self.subTest(before=before):
+                deploy.save_mail_watcher_plan(self.config, dict(expected, status=before))
+                # The checkout already moved. Git alone would classify this as a restart.
+                plan = deploy.mail_watcher_plan(self.config, SHA, SHA)
+                self.assertEqual(plan, dict(expected, status=before))
+
+                def kickstart(live, mark_attempted):
+                    mark_attempted()
+                    return {'status': 'restarted'}
+
+                with mock.patch.object(deploy, 'restart_mail_watcher', side_effect=kickstart) as restart:
+                    self.assertEqual(deploy.settle_mail_watcher(self.config, plan), dict(expected, status=after))
+                    self.assertEqual(restart.call_count, int(before == 'pending'))
+                self.assertEqual(json.loads(path.read_text()), dict(expected, status=after))
+
     def test_a_verified_deploy_records_retention_after_the_release_branch_step(self):
         self.config = self.config._replace(release_branch='release/fixture')
         host = FakeHost(self.config)
