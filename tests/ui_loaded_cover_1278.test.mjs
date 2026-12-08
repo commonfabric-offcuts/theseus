@@ -21,7 +21,7 @@ function fixture({ supplemental = false, replyHead = false } = {}) {
   let rect = { top: 18, bottom: 918, height: 900, width: 500 }, rendered = true;
   cover.getBoundingClientRect = () => rect; cover.getClientRects = () => rendered ? [rect] : [];
   const entries = new Map(r.list.querySelectorAll('[data-id]').map(node => [node.dataset.id, node]));
-  const env = { windowTargets: new Set(), document: doc, messageEntries: entries,
+  const env = { messageWindows: null, windowTargets: new Set(), document: doc, messageEntries: entries,
     halfShown: new Set(), atMiddle: new Set(), pressHold: { down: false }, reader: null,
     registry: { current: null, cards: new Map(), sessions: new Map() }, messageEdit: null, menu: null,
     views: null, listActAnchor: null, anchorHold: null, pendingSendCard: () => null,

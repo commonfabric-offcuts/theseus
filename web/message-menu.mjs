@@ -83,14 +83,14 @@ export class MessageMenu {
   // clipped(card, item): whether the card cuts its message off; showFull(card, item): shows it whole there, as ⋯'s
   // Show full message does. foldState(item): 'fold', 'unfold' or null (none); fold(item): folds or unfolds it.
   // navigate(): materialize waiting arrivals at a confirmed feed-key destination.
-  constructor({ host, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, expand = () => {}, copy = () => {},
+  constructor({ host, cardLayer = null, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, expand = () => {}, copy = () => {},
     clipped = () => false, showFull = async () => {}, foldState = () => null, fold = () => {}, acted = () => {}, navigate = () => {}, pending = () => null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
-    Object.assign(this, { host, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, write, mac, doc });
+    Object.assign(this, { host, cardLayer, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, write, mac, doc });
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     // The bar's buttons it has put behind its ⋯ for want of room in the window (fit).
     this.behind = new Set();
     this.bar = this.buildBar();
-    this.passages = new FeedPassages({ host, doc, lights: () => this.returns(), entryOf: target => this.entryOf(target) });
+    this.passages = new FeedPassages({ host, cardLayer, doc, lights: () => this.returns(), entryOf: target => this.entryOf(target) });
     // Scrolling or a repaint can put another card under a stationary pointer
     // and fire pointerover. Only actual pointer movement takes the light from
     // the keyboard; otherwise repeated arrows can bounce between stacks.
@@ -112,6 +112,7 @@ export class MessageMenu {
       else if (!entry && !this.ownsControls(event.target)) this.light(null);
       // The keys follow the pointer too (item 387): what it moved onto takes the keyboard's place, as a click gives it (claim).
       if (this.host.contains(event.target)) this.hover(event);
+      else if (this.cardLayer?.contains(event.target)) this.hover(event);
       // Then the passage under it lights, where Return would quote it (FeedPassages).
       if (entry && entry === this.lit) this.passages.point(event, entry);
     });
@@ -127,7 +128,7 @@ export class MessageMenu {
     // A phone tap on the message body goes straight to its reply (907).
     // Ask choices, body links, and agent names act on their first tap.
     // Other non-control parts of a card still light it before opening it.
-    host.addEventListener('click', event => {
+    const cardClick = event => {
       if (event.defaultPrevented || event.target.closest?.('#reader')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
@@ -159,11 +160,14 @@ export class MessageMenu {
         if (event.target.closest?.('.replied-mark')) return;
         event.preventDefault(); event.stopPropagation();
       }
-    }, true);
+    };
     // A click or tap in a message or a dossier also moves the keys' place there
     // (item 386): it runs before the control pressed acts, so whatever that
     // control focuses itself (a menu, the Reader, a field) still takes the focus.
+    host.addEventListener('click', cardClick, true);
     host.addEventListener('click', event => this.claim(event.target), true);
+    cardLayer?.addEventListener('click', cardClick, true);
+    cardLayer?.addEventListener('click', event => this.claim(event.target), true);
     // A tap anywhere but a message, its bar, its menu or a pop-up lets the light go. A
     // finger lifted after a scroll ends in pointercancel, so scrolling keeps it.
     // Where the tap landed is read from the path the release was sent along: a
@@ -208,6 +212,7 @@ export class MessageMenu {
     doc.addEventListener('keydown', event => this.key(event));
     doc.addEventListener('copy', event => this.copySelection(event));
     doc.defaultView.addEventListener('scroll', () => this.place(), { passive: true });
+    cardLayer?.addEventListener('scroll', () => this.place(), { passive: true, capture: true });
     doc.defaultView.addEventListener('resize', () => this.place());
     // Content above the lit card can grow or shrink without a scroll (the
     // side rail filling in above the topic on a phone, a card arriving): the
@@ -221,8 +226,10 @@ export class MessageMenu {
     // gets it back once its full message shows again, as a message a dossier
     // folds and unfolds does (barless). A lit message
     // its stack folds away loses its light, and its bar with it (place).
-    new doc.defaultView.MutationObserver(() => { if (this.lit) this.paintBar(); })
-      .observe(host, { subtree: true, attributes: true, attributeFilter: ['data-head-open', 'data-single', 'hidden', 'data-earlier', 'data-folded'] });
+    const refresh = new doc.defaultView.MutationObserver(() => { if (this.lit) this.paintBar(); });
+    for (const surface of [host, cardLayer].filter(Boolean)) {
+      refresh.observe(surface, { subtree: true, attributes: true, attributeFilter: ['data-head-open', 'data-single', 'hidden', 'data-earlier', 'data-folded'] });
+    }
   }
   buildBar() {
     const doc = this.doc, bar = doc.createElement('div');
@@ -259,7 +266,13 @@ export class MessageMenu {
   // own or in a reply stack (reply-stacks.mjs).
   entryOf(target) {
     if (target?.closest?.('#reader')) return null;
-    return entryOf(this.host, feedFence(target?.closest?.('.feed-fence-copy')) ?? target);
+    const at = feedFence(target?.closest?.('.feed-fence-copy')) ?? target;
+    if (this.cardLayer?.contains(at)) return at?.closest?.('[data-floating-entry]') ?? null;
+    const entry = entryOf(this.host, at);
+    return entry?.dataset.windowReference ? null : entry;
+  }
+  returnHost(at) {
+    return this.cardLayer?.contains(at) || this.cardLayer?.contains(this.lit) ? this.cardLayer : this.host;
   }
   // A dossier's title bar glyphs are its controls too (reply-stacks.mjs): pressing or focusing one keeps the light.
   ownsControls(target) { return this.bar.contains(target) || Boolean(target?.closest?.('.message-menu-list, .stack-tools')); }
@@ -404,9 +417,14 @@ export class MessageMenu {
   place() {
     if (this.lit && !this.lit.getClientRects().length) { this.light(null); return; }
     if (this.bar.hidden || !this.lit) return;
+    const body = this.lit.closest('.message-window-body');
+    const clip = body?.getBoundingClientRect();
+    const box = this.lit.getBoundingClientRect();
+    if (clip && (box.bottom <= clip.top || box.top >= clip.bottom)) { this.light(null); return; }
+    this.bar.toggleAttribute('data-window-controls', Boolean(body));
     const view = this.doc.documentElement.clientWidth;
     this.fit(view - 16);
-    const box = this.lit.getBoundingClientRect(), width = this.bar.offsetWidth, height = this.bar.offsetHeight;
+    const width = this.bar.offsetWidth, height = this.bar.offsetHeight;
     // A bar taking more than half its card (on a phone, four buttons a finger wide) sits flush with the card's end,
     // so it reaches over as little of the card as it can: clear of the star after who wrote it (item 473).
     const inset = width > box.width / 2 ? 0 : 12;
@@ -415,11 +433,13 @@ export class MessageMenu {
     const floor = Math.max(4, tab?.height ? tab.bottom + 2 : 4);
     let top = Math.min(Math.max(4, box.top - height / 2), box.bottom - height);
     if (floor > 4) top = Math.max(floor, top);
+    if (clip) top = Math.max(clip.top, top);
+    const topEdge = Math.max(floor, clip?.top ?? 4);
     const card = cardIn(this.lit);
     for (const kept of [card.querySelector(':scope > .message-author .replied-mark'), card.querySelector(':scope > .message-folded > .folded-thumb')]) {
       const mark = kept?.getBoundingClientRect();
       if (mark?.width && mark.right > left && mark.left < left + width && mark.bottom > top && mark.top < top + height) {
-        top = mark.top - height - 2 >= floor ? mark.top - height - 2 : floor > 4 ? box.bottom + 2 : mark.bottom + 2;
+        top = mark.top - height - 2 >= topEdge ? mark.top - height - 2 : floor > 4 ? box.bottom + 2 : mark.bottom + 2;
       }
     }
     this.bar.style.left = `${left}px`;
@@ -439,7 +459,8 @@ export class MessageMenu {
   }
   // A repaint: each loaded card's reaction line, and the bar as it now stands.
   paint() {
-    for (const entry of entries(this.host)) {
+    for (const entry of [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]') ?? [])]) {
+      if (entry.dataset.windowReference) continue;
       const item = this.item(entry.dataset.id);
       if (item) paintReactions(cardIn(entry), item, this.viewer, this.kind, this.doc, this.pending?.(item.id) ?? null);
     }
@@ -487,7 +508,7 @@ export class MessageMenu {
     // Engines can turn :focus-visible on as Enter begins. A pointer-opened
     // drawer's stale focus had no ring before that key; it cannot acquire
     // ownership from the very Return being resolved. Tab/arrows still do.
-    const intent = returnIntent(event, this.doc, this.host, shownSelected, pressOf(this.doc).keyboard !== false);
+    const intent = returnIntent(event, this.doc, this.returnHost(event.target), shownSelected, pressOf(this.doc).keyboard !== false);
     if (!intent) return false;
     event.preventDefault(); event.stopPropagation();
     const entry = intent.entry, item = entry && this.item(entry.dataset.id);
@@ -621,7 +642,7 @@ export class MessageMenu {
   // Passage lighting follows the same visible promise as captured Return.
   returns(at = this.doc.activeElement) {
     if (open) return false;
-    const intent = returnIntent({ key: 'Enter', target: at }, this.doc, this.host, shownSelected, pressOf(this.doc).keyboard !== false);
+    const intent = returnIntent({ key: 'Enter', target: at }, this.doc, this.returnHost(at), shownSelected, pressOf(this.doc).keyboard !== false);
     return Boolean(intent?.entry && intent.entry === this.lit);
   }
   // The bar sits at the end of the page, so the keys reach it from its card:
@@ -676,7 +697,8 @@ const element = (doc, tag, props = {}) => Object.assign(doc.createElement(tag), 
 
 // Place a surface at the message's menu anchor or point. Use the bottom sheet
 // on a narrow window when the caller offers one.
-export function placeMessageOverlay(root, box, { at = null, sheet = false, win = globalThis } = {}) {
+export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet = false, win = globalThis } = {}) {
+  root.toggleAttribute('data-window-controls', Boolean(anchor?.closest('#message-windows, [data-window-controls]')));
   if (sheet && win.matchMedia?.('(max-width: 760px)').matches) {
     root.classList.add('menu-sheet');
     return;
@@ -828,7 +850,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   // Inside the Reader's dialog it belongs to the dialog's layer; elsewhere, to the page.
   (anchor.closest?.('dialog[open]') ?? doc.body).append(root);
   const box = anchor.getBoundingClientRect();
-  placeMessageOverlay(root, box, { at, sheet, win });
+  placeMessageOverlay(root, box, { anchor, at, sheet, win });
   first?.focus({ preventScroll: true });
   return menu;
 }

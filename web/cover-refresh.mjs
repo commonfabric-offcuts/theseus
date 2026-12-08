@@ -212,7 +212,7 @@ export function firstCoverMenuItem(doc, stack) {
 export function updateMenuItem(doc, item, context) {
   if (!mayAskForUpdate(item, context.viewer)) return null;
   const request = refreshRequest(doc, messageTarget(item));
-  return request ? { label: 'Ask for update', glyph: 'refresh', act: () => request.send() } : null;
+  return request ? { label: 'Ask for update', glyph: 'refresh', act: request.send, state: request.state } : null;
 }
 export function messageUpdateActivity(doc, item, context, existing = null) {
   if (!mayAskForUpdate(item, context.viewer) && !item.acts?.message_refresh?.request_id) return null;

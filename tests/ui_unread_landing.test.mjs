@@ -37,7 +37,7 @@ function fixture({ renewed = false } = {}) {
     topic: { id: 'beds' }, topicUnavailable: false, listAccessEpoch: 0, retired: false, releaseTopArrivals() {}, anchorHold: null, authorityReviewPending: () => false, review: { open: false }, laidOut: true,
     readThrough: { seen: (topic, from, through) => { readReports.push([from, through]); return Promise.resolve(null); } },
     halfShown: new Set([1, 2]), atMiddle: new Set(), seenEntries: new Map([[1, entry], [2, later]]), readingStopped: false,
-    messageEntries: new Map([['old', entry], ['later', later]]), newAbove: new Set(), seenRanges, bootstrap: { actor: 'fixture-person' },
+    messageWindows: null, messageEntries: new Map([['old', entry], ['later', later]]), newAbove: new Set(), seenRanges, bootstrap: { actor: 'fixture-person' },
     cardIn: entry => ({ querySelector: () => entry }), drawnRevision: () => 1, revisionOf: () => 1,
     revealSelection() {}, marks, registry: { generation: 0, get disposed() { return !current; } }, document: doc, still: () => current,
     onScreen: node => visible && (node === card || node === (transient ? later : entry)) };

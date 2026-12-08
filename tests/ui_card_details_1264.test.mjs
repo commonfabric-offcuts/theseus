@@ -47,7 +47,7 @@ function spy(node) {
 const noWrites=(counts,label)=>assert.deepEqual(counts,{remove:0,replaceChildren:0,append:0,prepend:0,insertBefore:0,text:0},label);
 function authorFixture(t, data=item()) {
  const f=fixture(t,[data]),card=cardIn(f.entry(data.id)),author=card.querySelector('.message-author');
- const env={messageEntries:new Map([[data.id,card]]),cardScroll:null,messageChanges:null,toggleMessageChanges(){},revisionOf,
+ const env={messageWindows:null,messageEntries:new Map([[data.id,card]]),cardScroll:null,messageChanges:null,toggleMessageChanges(){},revisionOf,
  rememberActorHistory,historicalActors:new Map(),paintAuthor,delegationLabel,messageWriter,displayActor:id=>id,marks:null,wasEdited,carriesOf,paintWithdrawal,paintRemoval,document:f.doc,here:{conversation:true,view:{waits:[]}},
  bootstrap:{actor:'reader'},paintWhisperAuthor,paintAsksYou,stackFeed:null,messageUpdateActivity,updateContext:()=>({nameOf:id=>id,topicId:data.topic_id}),messageUpdateHost,cardIn,paintVisitNew(){},visitNew:null};
  const code=slice('function paintCardAuthor(', '// Who the composers may whisper to');

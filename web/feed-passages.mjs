@@ -70,7 +70,7 @@ export class FeedPassages {
   // host: the list of messages. lights(): whether Return on the lit message
   // would answer it now, so a passage may light (message-menu.mjs, returns).
   // entryOf(target): the entry a target is in.
-  constructor({ host, lights, entryOf, doc = globalThis.document, wordsOf = entry => cardIn(entry)?.querySelector(WORDS), highlight = NAME, fieldOf = words => words.parentElement }) {
+  constructor({ host, cardLayer = null, lights, entryOf, doc = globalThis.document, wordsOf = entry => cardIn(entry)?.querySelector(WORDS), highlight = NAME, fieldOf = words => words.parentElement }) {
     Object.assign(this, { host, lights, entryOf, doc, wordsOf, highlight, fieldOf });
     this.win = doc.defaultView;
     this.lit = null; this.pointer = null; this.shifted = false; this.fielded = []; this.tableLight = new LightTableRows();
@@ -98,7 +98,7 @@ export class FeedPassages {
     // A Shift-click lights, as a Shift-move does, and opens nothing; the
     // browser's own selection is kept from growing beside it, so what lights
     // is what quotes.
-    host.addEventListener('pointerdown', event => {
+    const press = event => {
       this.shifted = false;
       if (!pointerLight(this.doc)) return;
       if (!event.shiftKey || event.button !== 0 || event.pointerType === 'touch') return;
@@ -109,13 +109,16 @@ export class FeedPassages {
       if (!hit) return;
       this.shifted = true;
       this.light(entry, hit, true);
-    }, true);
-    host.addEventListener('mousedown', event => { if (this.shifted) event.preventDefault(); }, true);
-    host.addEventListener('click', event => {
-      if (!this.shifted) return;
-      this.shifted = false;
-      event.preventDefault(); event.stopPropagation();
-    }, true);
+    };
+    for (const surface of [host, cardLayer].filter(Boolean)) {
+      surface.addEventListener('pointerdown', press, true);
+      surface.addEventListener('mousedown', event => { if (this.shifted) event.preventDefault(); }, true);
+      surface.addEventListener('click', event => {
+        if (!this.shifted) return;
+        this.shifted = false;
+        event.preventDefault(); event.stopPropagation();
+      }, true);
+    }
     // The focus moving where Return does something else (a control of the
     // message or its bar, writing, a pop-up, the Reader) puts the light out,
     // as it goes out in the Reader: what lights is what Return would quote.

@@ -33,7 +33,8 @@ function app({loaded=false, readerOpen=false}={}) {
   const registry={disposed:false,generation:0,current:presentation,cleanup:{foreground:()=>({read:job=>job({readClass:'foreground'}),release:()=>calls.push(['release'])})}};
   const scope={console,structuredClone,checkedView,document:doc,routeHref,topicLinkNeedsLookup,resolveTopicLink,
     registry,topic:{id:'t',workspace_id:'w1'},views,topicUnavailable:false,listAccessEpoch:0,retired:null,landingSerial:0,windowReadSerial:0,windowTargets:new Set(),
-    linkOwnerScope:null,pageHereOutcome:null,
+    linkOwnerScope:null,pageHereOutcome:null, messageWindows:null,
+    messageEntries:{get:id=>views.messages.has(id)&&id===card.dataset.id?card:undefined},
     here:{page:false},reader:{dialog:{open:readerOpen}},
     $:id=>doc.byId(id),entries:()=>views.messages.has('root')?[{dataset:{id:'root'}}]:[],
     reveal:(_entry,opts)=>calls.push(['reveal',opts]),opened:()=>card,

@@ -24,7 +24,7 @@ function fixture() {
     const entry = folded ? foldCard(card, item, doc) : card; messageEntries.set(id, entry);
     visitNew.arrive([item]); return { item, entry, card, author };
   };
-  const bindings = { messageEntries, views: { messages }, cardIn, messageUpdateHost, messageUpdateActivity: () => null,
+  const bindings = { messageWindows: null, messageEntries, views: { messages }, cardIn, messageUpdateHost, messageUpdateActivity: () => null,
     document: doc, updateContext: () => ({}), paintVisitNew, visitNew, reader: null };
   const paint = new Function(...Object.keys(bindings), body + '; return paintMessageUpdates;')(...Object.values(bindings));
   return { doc, make, paint, visitNew };

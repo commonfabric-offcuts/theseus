@@ -312,7 +312,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
       load() { events.push(['opening-load']); return Promise.resolve('editing'); } loadSource() { return Promise.resolve(); } leave() {} follow() { events.push(['opening-follow']); return Promise.resolve(true); } cancelSave() {} },
     OpeningView: class { constructor() { this.title = { focus() {} }; } run(action) { return Promise.resolve().then(action); } loadMembers() { return Promise.resolve(); } },
     UnfinishedOpenings: class { constructor(o) { events.push(['unfinished', o.workspace]); this.o = o; } load() { return this.o.read({ workspace_id: this.o.workspace, limit: 20 }); } } };
-  const context = vm.createContext(Object.assign(scope, { listen: documentListen }, overrides));
+  const context = vm.createContext(Object.assign(scope, { AbortController, listen: documentListen }, overrides));
   loadPageScope(context, 'app.mjs');
   let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
   assert.equal(source.match(/^begin\(\);$/gm)?.length, 1); source = source.replace(/^begin\(\);$/m, '');
@@ -513,7 +513,10 @@ test('an outcome page back from a refusal shows its topics only once what stands
   }
 });
 test('a confirmed ordinary topic starts with a dossier page and retains its older cursor', async () => {
-  const f = fixture(undefined, { performance, history: { state: null } }), read = f.api.view;
+  const deferredRestores = [];
+  const f = fixture(undefined, { performance, history: { state: null }, deferRestore: fn => deferredRestores.push(fn) });
+  f.runObservation('window.requestIdleCallback = deferRestore');
+  const read = f.api.view;
   f.topic.kind = 'topic';
   f.registry.initializeInline = async () => f.p;
   const cursor = [10, 2, 1], pages = [];
@@ -538,6 +541,7 @@ test('a confirmed ordinary topic starts with a dossier page and retains its olde
   assert.equal(f.views.newest, 3);
   assert.equal(f.views.messageTarget, 'm3');
   assert.deepEqual(f.views.dossierPaging.cursor, cursor);
+  assert.equal(deferredRestores.length, 1, 'optional window restore is deferred past the opening');
 });
 test('inline startup failure disables ownerless input but paints lists, enables freshness and keeps one registry on a commit', async () => {
   const f = fixture(), live = stream(); f.registry.inline = null; f.useLive(live);

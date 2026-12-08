@@ -278,6 +278,31 @@ Reads:
   `root_id`, `name`, `name_revision` (the fence a mint is sent on), `namer`
   (an actor or null) and `why` (below).
 
+## Pop-out message windows
+
+On desktop a message header can open its existing card in a floating window.
+A drag of more than six pixels keeps the grab point under the pointer. The
+Pop out button opens beside the feed. The window can be moved, resized, and
+folded. Bring back returns the cards to the dossier.
+
+The window holds the original card, replies to that card, and replies to
+the reader's own messages already in the window. Other replies stay as
+full cards in the dossier. One-line rows open the exact card in its window.
+The message menu, correction editor, reply composer, and read marking use
+their usual owners. A folded window counts newly arrived replies without
+reading them. Reading in an open window uses its scrolling body: a long
+card can count as seen when it crosses that body's visible midpoint.
+If a floating panel or its folded strip covers the middle of a visible
+card, that card stays unread until it is uncovered.
+
+Positions, sizes and folds are local to this device, reader and topic. A
+topic keeps up to six windows, restored after the opening and composer are
+ready. Each pop or restore can fetch one bounded dossier page at background
+priority. Earlier replies continues that history on request. If the initial
+feed lacks a saved window's original reply, its restore reads that card by
+name, and Earlier replies can load the thread. Open windows pin the records
+they show in the topic cache. Windows untouched for 30 days expire.
+
 ## Exchanges within a dossier
 
 An agent labels a public reply through `message.post` with `exchange` and
