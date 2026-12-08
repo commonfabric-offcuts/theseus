@@ -108,17 +108,41 @@ POST_ANSWER_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM health_post_answers)"
 
 
 def answer_links(db, actor, source_ids):
+    """Read linked answers by source, with a single neutral fallback for hidden destinations."""
     if not source_ids:
         return {}
+    from .stacks import StackRoots
+
+    rows = db.execute(
+        "SELECT DISTINCT l.source_id,m.id,m.topic_id,m.seq,m.sent_ms,a.name AS author,t.title, "
+        + READABLE + " AS readable FROM json_each(:sources) wanted "
+        "CROSS JOIN health_post_answers l ON l.source_id=wanted.value "
+        "JOIN messages m ON m.id=l.answer_id JOIN topics t ON t.id=m.topic_id "
+        "JOIN workspaces w ON w.id=t.workspace_id JOIN actors a ON a.id=m.author_id "
+        "WHERE m.private_to IS NULL AND " + _NOT_REMOVED + " ORDER BY m.seq",
+        {"sources": json.dumps(source_ids), "actor": actor},
+    ).fetchall()
+    if not rows:
+        return {}
+    roots = StackRoots(db, actor)
+    roots.prefetch([row["id"] for row in rows if row["readable"]])
+    answer_roots = {row["id"]: roots.root(row["id"]) for row in rows if row["readable"]}
+    names = dict(db.execute(
+        "SELECT wanted.value, (SELECT json_extract(a.value,'$.name') FROM message_acts a "
+        "WHERE a.message_id=wanted.value AND a.kind='name' AND a.owner='' "
+        "ORDER BY a.revision DESC LIMIT 1) FROM json_each(?) wanted",
+        (json.dumps(list(set(answer_roots.values()))),),
+    ))
     found = {}
-    for row in db.execute(
-            "SELECT DISTINCT l.source_id,m.id,m.topic_id,m.seq FROM json_each(:sources) wanted "
-            "CROSS JOIN health_post_answers l ON l.source_id=wanted.value "
-            "JOIN messages m ON m.id=l.answer_id JOIN topics t ON t.id=m.topic_id "
-            "JOIN workspaces w ON w.id=t.workspace_id WHERE m.private_to IS NULL AND "
-            + _NOT_REMOVED + " AND " + READABLE + " ORDER BY m.seq",
-            {"sources": json.dumps(source_ids), "actor": actor}):
-        found.setdefault(row["source_id"], []).append({"message_id": row["id"], "topic_id": row["topic_id"]})
+    hidden = set()
+    for row in rows:
+        links = found.setdefault(row["source_id"], [])
+        if row["readable"]:
+            links.append({"message_id": row["id"], "topic_id": row["topic_id"], "author": row["author"],
+                          "dossier": names[answer_roots[row["id"]]] or row["title"], "sent_ms": row["sent_ms"]})
+        elif row["source_id"] not in hidden:
+            links.append({"withheld": True})
+            hidden.add(row["source_id"])
     return found
 
 

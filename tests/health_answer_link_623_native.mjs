@@ -8,7 +8,8 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit, errors } = fixtureControl(fixture);
 let browser;
 try {
-  const { origin, agent } = await control({ method: 'ready' });
+  const { origin, agent, actor } = await control({ method: 'ready' });
+  await control({ method: 'actor_name', actor_id: agent, name: 'kalyan' });
   await control({ method: 'navigation_topics', topics: [
     { id: 'health-post', title: 'Release handoff', participants: [agent] },
     { id: 'health-answer', title: 'Release receipts' },
@@ -25,6 +26,10 @@ try {
     post_args: { divergence_reason: 'Answer in the release receipts dossier.' },
   });
   assert.equal(answer.status, 'committed', JSON.stringify(answer));
+  const dossierName = 'Receipts for November';
+  const named = await control({ method: 'stack_act', kind: 'stack.name', sender: actor,
+    message_id: answer.result.message_id, operation_id: 'name-health-answer', args: { name: dossierName } });
+  assert.equal(named.status, 'committed', JSON.stringify(named));
 
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const width = Number(process.env.AIM_PREVIEW_WIDTH ?? 390);
@@ -34,7 +39,7 @@ try {
   await page.locator('body[data-ready=true]').waitFor();
   const card = page.locator(`.message-card[data-id="${post.result.message_id}"]`);
   await card.waitFor();
-  const link = card.getByRole('link', { name: 'Answered in another dossier' });
+  const link = card.getByRole('link', { name: /Answered by kalyan in/ });
   assert.equal(await link.count(), 0);
 
   const linked = await control({
@@ -46,10 +51,47 @@ try {
   const href = new URL(await link.getAttribute('href'), origin + '/');
   assert.equal(href.searchParams.get('topic'), 'health-answer');
   assert.equal(href.searchParams.get('message'), answer.result.message_id);
+  assert.equal(await link.locator('.answer-link-dossier').textContent(), `“${dossierName}”`);
+  assert.match(await link.locator('time').textContent(), /\d{1,2}:\d{2} [AP]M/);
+
+  // Core caps typed dossier names at 200 characters. Exercise the same projection at 300
+  // without changing the production limit.
+  const longName = (dossierName + ' and December ').repeat(12).slice(0, 300);
+  let withhold = false;
+  await page.route('**/api/view', async route => {
+    if (route.request().postDataJSON()?.args?.topic_id !== 'health-post') return route.continue();
+    const response = await route.fetch();
+    const json = await response.json();
+    const items = json.feed?.items ?? json.items ?? [];
+    const linkedPost = items.find(item => item.id === post.result.message_id && item.answered_in);
+    if (linkedPost) linkedPost.answered_in = withhold
+      ? [{ withheld: true }]
+      : [{ ...linkedPost.answered_in[0], dossier: longName }];
+    await route.fulfill({ response, json });
+  });
+  await page.reload();
+  const title = link.locator('.answer-link-dossier > span');
+  await title.waitFor();
+  assert.equal(await title.getAttribute('title'), longName);
+  const geometry = await title.evaluate(node => {
+    const link = node.closest('a');
+    const author = link.querySelector('.answer-link-author'), time = link.querySelector('time');
+    const nameFits = author.scrollWidth === author.clientWidth;
+    const timeFits = time.getBoundingClientRect().right <= link.getBoundingClientRect().right;
+    return { nameFits, timeFits, clipped: node.scrollWidth > node.clientWidth, ellipsis: getComputedStyle(node).textOverflow,
+      inside: link.getBoundingClientRect().right <= link.closest('.message-card').getBoundingClientRect().right,
+      singleLine: link.getClientRects().length === 1 && getComputedStyle(link).whiteSpace === 'nowrap' };
+  });
+  assert.deepEqual(geometry, { nameFits: true, timeFits: true, clipped: true, ellipsis: 'ellipsis', inside: true, singleLine: true });
+  assert.equal(await link.locator('time').count(), 1);
   if (process.env.AIM_PREVIEW_FILE) await card.screenshot({ path: process.env.AIM_PREVIEW_FILE });
   await link.click();
   await page.locator(`.message-card[data-id="${answer.result.message_id}"]`).waitFor();
-  process.stdout.write('The live link appeared on the open card and opened the answer dossier.\n');
+  withhold = true;
+  await page.goto(`${origin}/?topic=health-post&message=${post.result.message_id}&land=dossier`);
+  await card.getByText('Answered in another dossier', { exact: true }).waitFor();
+  assert.equal(await card.locator('.message-answered-in a').count(), 0);
+  process.stdout.write('The link showed author, dossier and time, ellipsized at 300 characters, opened the answer, and hid details when inaccessible.\n');
 } finally {
   await browser?.close();
   fixture.stdin.end();

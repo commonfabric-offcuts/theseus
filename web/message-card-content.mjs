@@ -2,6 +2,7 @@
 // never admits a record, creates commands or binds message interactions.
 import { formatWords, adoptWordsRevision } from './message-format.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { timeNode } from './times.mjs';
 
 const painted = new WeakMap();
 export function paintAnswerLinks(host, item) {
@@ -18,9 +19,28 @@ export function paintAnswerLinks(host, item) {
   }
   strip.dataset.links = key;
   strip.replaceChildren(...links.map(answer => {
+    if (answer.withheld) {
+      const fallback = doc.createElement('span');
+      fallback.textContent = 'Answered in another dossier';
+      return fallback;
+    }
     const anchor = doc.createElement('a');
     anchor.href = routeHref({ ...topicTarget(answer.topic_id, answer.message_id), land: 'dossier' });
-    anchor.textContent = 'Answered in another dossier';
+    const author = doc.createElement('span');
+    author.className = 'answer-link-author';
+    author.textContent = answer.author ? `↪ Answered by ${answer.author} in` : '↪ Answered in';
+    const dossier = doc.createElement('span');
+    dossier.className = 'answer-link-dossier';
+    const title = doc.createElement('span');
+    title.textContent = answer.dossier;
+    title.title = answer.dossier;
+    dossier.append('“', title, '”');
+    anchor.append(author, ' ', dossier);
+    if (Number.isFinite(answer.sent_ms)) {
+      const time = timeNode(answer.sent_ms, doc);
+      anchor.append(' · ', time);
+    }
+    anchor.append(' ›');
     return anchor;
   }));
 }

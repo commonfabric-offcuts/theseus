@@ -1501,8 +1501,12 @@ class ReleaseGapCase(PipelineCase):
         post = self.post('Please both check the receipts.', actor='owner',
                          addressees=['agent-a', 'agent-b'], intent='tell')
         answer_topic = "answer-topic"
-        self.build_topic(answer_topic)
-        answer = self.post('The receipts match.', topic=answer_topic, actor='owner')
+        answer_root = self.build_topic(answer_topic)['id']
+        self.committed(self.command('stack.name', {'name': 'Receipts for November'},
+                                    {'message_id': answer_root}, {'name_revision': 0}))
+        answer = self.post('The receipts match.', topic=answer_topic, actor='owner', reply_to=answer_root)
+        answer_time, = self.sql('SELECT sent_ms FROM messages WHERE id=?', (answer,))[0]
+        author, = self.sql("SELECT name FROM actors WHERE id='owner'")[0]
         self.participation('outsider', True)
         deadline, = self.sql("SELECT DISTINCT deadline_ms FROM health_watches WHERE source_id=?", (post,))[0]
 
@@ -1520,11 +1524,15 @@ class ReleaseGapCase(PipelineCase):
             self.assertEqual(self.command('message.answered_in', args, target, actor='agent-a', op='record-answer'), first)
             self.assertFalse(self.committed(self.command('message.answered_in', args, target, actor='agent-a'))['changed'])
             self.assertEqual(waiting(), ['agent-b'])
-            linked = [{'message_id': answer, 'topic_id': answer_topic}]
+            linked = [{'message_id': answer, 'topic_id': answer_topic, 'author': author,
+                       'dossier': 'Receipts for November', 'sent_ms': answer_time}]
             self.assertEqual(self.source({'kind': 'message', 'id': post})['answered_in'], linked)
             rows = self.store.view('owner', 'topic_messages', {'topic_id': 't1', 'message_ids': [post]})['items']
             self.assertEqual(rows[0]['answered_in'], linked)
-            self.assertNotIn('answered_in', self.source({'kind': 'message', 'id': post}, actor='outsider'))
+            self.assertEqual(self.source({'kind': 'message', 'id': post}, actor='outsider')['answered_in'],
+                             [{'withheld': True}])
+            hidden_rows = self.store.view('outsider', 'topic_messages', {'topic_id': 't1', 'message_ids': [post]})['items']
+            self.assertEqual(hidden_rows[0]['answered_in'], [{'withheld': True}])
             self.committed(self.command('message.retract', target={'message_id': answer}, actor='owner'))
             self.assertEqual(waiting(), ['agent-a', 'agent-b'])
             self.assertNotIn('answered_in', self.source({'kind': 'message', 'id': post}))
@@ -1547,8 +1555,8 @@ class ReleaseGapCase(PipelineCase):
         args = ["--profile", str(profile), "answered-in", post, answer, "--operation", "mark-elsewhere"]
         self.assertEqual(cli.main(args, stdout=stdout, stderr=stderr), 0, stderr.getvalue())
         self.assertIn(f"Marked {post} answered in another dossier by {answer}", stdout.getvalue())
-        self.assertEqual(self.source({'kind': 'message', 'id': post})['answered_in'],
-                         [{'message_id': answer, 'topic_id': answer_topic}])
+        link, = self.source({'kind': 'message', 'id': post})['answered_in']
+        self.assertEqual((link['message_id'], link['topic_id'], link['dossier']), (answer, answer_topic, 'Piece work'))
 
     def test_health_refuses_older_same_dossier_or_unreadable_answers(self):
         self.committed(self.on(ships_in_releases=True))
