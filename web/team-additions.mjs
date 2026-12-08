@@ -8,14 +8,15 @@ const node = (doc, tag, cls, text) => {
 // The directory already names agents across the instance. Outside cards only
 // use those names, and never read the agents' scopes, holds or prompt state.
 export class TeamAdditions {
-  constructor({ host, workspace, read, reload, add, current, color, focusMember, exclude = () => false }) {
-    Object.assign(this, { workspace, read, reload, add, current, color, focusMember, exclude, doc: host.ownerDocument });
+  constructor({ host, workspace, read, reload, add, current, focusMember, focusScope, exclude = () => false }) {
+    Object.assign(this, { workspace, read, reload, add, current, focusMember, focusScope, exclude, doc: host.ownerDocument });
     this.attempts = new Map();
     this.pending = new Set();
     this.confirmed = new Map();
-    this.details = node(this.doc, 'details', 'team-additions');
-    this.details.hidden = true;
-    this.summary = node(this.doc, 'summary', '', 'Agents outside this team');
+    this.section = node(this.doc, 'section', 'team-additions');
+    this.section.hidden = true;
+    this.heading = node(this.doc, 'h2', 'team-outside-heading', 'Outside this team');
+    this.heading.tabIndex = -1;
     this.grid = node(this.doc, 'div', 'team-grid team-candidates');
     this.note = node(this.doc, 'p', 'team-note');
     this.note.setAttribute('role', 'status');
@@ -23,29 +24,39 @@ export class TeamAdditions {
     this.more.type = 'button';
     this.more.hidden = true;
     this.more.addEventListener('click', () => void this.next());
-    this.details.append(this.summary, this.grid, this.note, this.more);
+    this.section.append(this.heading, this.grid, this.note, this.more);
     this.notice = node(this.doc, 'p', 'team-add-notice');
     this.notice.setAttribute('role', 'status');
-    host.append(this.details, this.notice);
-    this.details.addEventListener('toggle', () => {
-      this.directory = this.details.open ? { rows: new Map(), next: null } : null;
-      this.grid.replaceChildren();
-      this.note.textContent = '';
-      this.more.hidden = true;
-      if (this.directory) void this.next();
-    });
+    host.append(this.section, this.notice);
+  }
+
+  show(outside) {
+    const open = Boolean(outside && this.snapshot);
+    this.section.hidden = !open;
+    if (open === Boolean(this.directory)) return;
+    this.directory = open ? { rows: new Map(), next: null } : null;
+    this.grid.replaceChildren();
+    this.note.textContent = '';
+    this.more.hidden = true;
+    if (open) void this.next();
+  }
+
+  focus() {
+    if (this.section.hidden) return;
+    this.heading.focus({ preventScroll: true });
+    this.heading.scrollIntoView({ block: 'start' });
   }
 
   paint(snapshot) {
-    this.snapshot = snapshot?.may_add_members === true && Number.isSafeInteger(snapshot.workspace_revision) ? snapshot : null;
-    this.details.hidden = !this.snapshot;
+    this.snapshot = Number.isSafeInteger(snapshot?.workspace_revision) ? snapshot : null;
     if (!this.snapshot) {
-      this.details.open = false;
-      this.directory = null;
-      this.grid.replaceChildren();
+      this.show(false);
       this.notice.textContent = '';
       return;
     }
+    const current = snapshot.items.filter(row => row.kind !== 'person' && row.enabled !== false && row.seat_state !== 'ended').length;
+    const count = Number.isSafeInteger(snapshot.directory_agents) ? Math.max(0, snapshot.directory_agents - current) : null;
+    this.heading.textContent = count === null ? 'Outside this team' : `Outside this team · ${count}`;
     for (const [id, version] of this.confirmed) if (snapshot.workspace_revision >= version) this.confirmed.delete(id);
     for (const row of snapshot.items) this.attempts.delete(row.actor_id);
     this.paintCards();
@@ -60,7 +71,7 @@ export class TeamAdditions {
     this.more.setAttribute('aria-disabled', 'true');
     this.note.textContent = 'Reading agents…';
     try {
-      const answer = await this.read('actors', { kind: 'agent', ...(cursor === null ? {} : { cursor }) });
+      const answer = await this.read('actors', { kind: 'agent', with_runtime: true, ...(cursor === null ? {} : { cursor }) });
       if (this.directory !== directory || !this.snapshot || !this.current()) return;
       if (!Array.isArray(answer.items) || (answer.next_cursor !== null &&
           (typeof answer.next_cursor !== 'string' || !answer.items.length || answer.next_cursor === cursor))) {
@@ -78,8 +89,8 @@ export class TeamAdditions {
       this.paintCards();
       this.more.textContent = 'More agents';
       if (this.doc.activeElement === this.more) {
-        const first = [...this.grid.querySelectorAll('[data-add-actor]')].find(button => added.has(button.dataset.addActor));
-        (first ?? (directory.next === null ? this.summary : this.more)).focus();
+        const first = [...this.grid.querySelectorAll('[data-outside-actor]')].find(card => added.has(card.dataset.outsideActor));
+        (first?.querySelector('button:not([hidden])') ?? first ?? (directory.next === null ? this.focusScope() : this.more))?.focus();
       }
       this.more.hidden = directory.next === null;
     } catch (error) {
@@ -95,20 +106,21 @@ export class TeamAdditions {
   }
 
   paintCards() {
-    if (!this.directory || !this.snapshot || !this.details.open) return;
+    if (!this.directory || !this.snapshot) return;
     const members = new Set(this.snapshot.items.map(row => row.actor_id));
     const active = this.doc.activeElement;
-    const focused = this.grid.contains(active) ? active.dataset.addActor : null;
+    const focused = this.grid.contains(active) ? active.dataset.addActor ?? active.dataset.outsideActor : null;
     const remaining = [...this.directory.rows.values()].filter(row => !members.has(row.id) && !this.confirmed.has(row.id) && !this.exclude(row.id));
     const cards = remaining.map(row => this.card(row));
     this.grid.replaceChildren(...cards.map(card => card.element));
     if (focused) {
-      const button = cards.find(card => card.button.dataset.addActor === focused)?.button;
-      if (button) button.focus({ preventScroll: true });
-      else (this.focusMember(focused) ?? this.summary).focus();
+      const card = cards.find(card => card.element.dataset.outsideActor === focused);
+      const target = card ? active.dataset.addActor && !card.button.hidden ? card.button : card.element
+        : this.focusMember(focused) ?? this.focusScope();
+      target?.focus({ preventScroll: Boolean(card) });
     }
     if (!this.directory.pending && !this.directory.failed) {
-      this.note.textContent = cards.length || this.directory.next !== null ? '' : 'No other agents to add.';
+      this.note.textContent = cards.length || this.directory.next !== null ? '' : 'No agents outside this team.';
     }
   }
 
@@ -116,26 +128,24 @@ export class TeamAdditions {
     const { doc } = this;
     const name = row.name || row.id;
     const element = node(doc, 'article', 'team-card team-outside-card');
+    element.dataset.outsideActor = row.id;
+    element.tabIndex = -1;
     const heading = node(doc, 'header', 'team-card-heading');
-    const dot = node(doc, 'span', `team-identity-dot agent-${this.color(row.id)}`);
-    dot.setAttribute('aria-hidden', 'true');
-    dot.dataset.teamAgent = row.id;
-    heading.append(dot, node(doc, 'h3', 'team-card-name', name));
-    const line = node(doc, 'div', 'team-membership');
-    line.append(node(doc, 'span', '', `Not on ${this.snapshot?.title || 'this outcome'}’s team`));
-    const button = node(doc, 'button', 'team-link', 'Add to team');
+    heading.append(node(doc, 'h3', 'team-outside-name', name),
+      node(doc, 'span', 'team-outside-runtime', row.runtime === 'hosted' ? 'Hosted' : "On Tony's Mac"));
+    const button = node(doc, 'button', 'choice-chip team-outside-add', '+ Add to this team');
     button.type = 'button';
     button.dataset.addActor = row.id;
-    button.setAttribute('aria-label', `Add ${name} to team`);
+    button.setAttribute('aria-label', `Add ${name} to this team`);
+    button.hidden = this.snapshot?.may_add_members !== true;
     if (this.pending.has(row.id)) button.setAttribute('aria-disabled', 'true');
     button.addEventListener('click', () => void this.join(row));
-    line.append(button);
-    element.append(heading, line);
+    element.append(heading, button);
     return { element, button };
   }
 
   async join(row) {
-    if (!this.snapshot || !this.current() || this.pending.has(row.id) || this.confirmed.has(row.id) ||
+    if (!this.snapshot?.may_add_members || !this.current() || this.pending.has(row.id) || this.confirmed.has(row.id) ||
         this.snapshot.items.some(member => member.actor_id === row.id)) return;
     const name = row.name || row.id;
     const make = revision => ({ revision, id: crypto.randomUUID() });
@@ -147,7 +157,7 @@ export class TeamAdditions {
     try {
       let receipt = await this.add(row.id, attempt.revision, attempt.id);
       const revision = receipt?.error?.current_versions?.workspace_revision;
-      if (this.snapshot && this.current() && receipt?.operation_id === attempt.id && receipt.recorded === true &&
+      if (this.snapshot?.may_add_members && this.current() && receipt?.operation_id === attempt.id && receipt.recorded === true &&
           receipt.error?.code === 'REVISION_CONFLICT' && Number.isSafeInteger(revision) && revision > attempt.revision) {
         attempt = make(revision);
         this.attempts.set(row.id, attempt);

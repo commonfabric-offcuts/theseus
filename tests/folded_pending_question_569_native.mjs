@@ -99,9 +99,28 @@ try {
         assert.equal(await dossier.getByText(question, { exact: true }).filter({ visible: true }).count(), 1);
         assert.equal(await pair.getByText('The workshop opens at nine.', { exact: true }).count(), 0);
         assert.ok(await pending.evaluate(row => row.previousElementSibling.classList.contains('stack-replies')));
-        await pending.click();
-        assert.equal(await pending.evaluate(row => document.activeElement === row), false,
-          'Clicking a pending Ask on an already folded dossier leaves it as static text');
+        const open = pending.getByRole('button', { name: /You asked:.*Which room/ });
+        const edit = pending.getByRole('button', { name: 'Edit your question' });
+        await open.waitFor();
+        assert.equal(await open.getAttribute('aria-expanded'), 'false');
+        const opacity = () => edit.evaluate(button => getComputedStyle(button).opacity);
+        if (width === 390) assert.equal(await opacity(), '1');
+        else {
+          await page.mouse.move(1, 1);
+          await page.locator('#main').focus();
+          assert.equal(await opacity(), '0', 'Edit stays quiet while the row has neither hover nor focus');
+          await open.hover();
+          assert.equal(await opacity(), '1');
+          await page.mouse.move(1, 1);
+          await open.focus();
+          assert.equal(await opacity(), '1');
+        }
+        const size = await edit.boundingBox();
+        assert.ok(size.width >= 44 && size.height >= 44, 'Edit has a 44 by 44 pixel target');
+        const face = await edit.locator('.choice-chip').evaluate(chip => ({
+          height: chip.getBoundingClientRect().height, outline: getComputedStyle(chip).borderTopStyle,
+        }));
+        assert.deepEqual(face, { height: width === 390 ? 44 : 28, outline: 'solid' });
       }
       assert.equal(await dossier.getAttribute('data-fold'), 'folded');
       const throughSend = [...views];
@@ -112,6 +131,7 @@ try {
           reply_to: root, reply_without_quote: 'Add a note without asking a further question.',
         } })
         : null;
+      let savedQuestion = question, direct;
       if (!before) {
         const link = pending.getByRole('link', { name: /^Replied\b/ });
         if (laterNote) {
@@ -166,9 +186,102 @@ try {
         await link.waitFor();
         assert.equal(await dossier.getAttribute('data-fold'), 'folded', 'the link does not change the saved fold');
         assert.equal(await pending.locator('.item-waiting > span').count(), 3, 'opening the reply does not answer the Ask');
+
+        const id = sent.result.message_id;
+        const entry = dossier.locator(`[data-id="${id}"]`);
+        const opener = pending.getByRole('button', { name: /You asked:.*Which room/ });
+        const edit = pending.getByRole('button', { name: 'Edit your question' });
+        if (width === 390 && theme === 'light') {
+          await opener.tap();
+          await entry.locator('.message-preview').waitFor();
+          await dossier.screenshot({ path: join(output, name + '-question-card.png') });
+          await page.reload();
+          await page.locator('body[data-ready=true]').waitFor();
+        } else if (width === 1280 && theme === 'dark') {
+          await opener.press('Enter');
+          await entry.locator('.message-preview').waitFor();
+          assert.equal(await entry.evaluate(card => card.contains(document.activeElement)), true);
+          await dossier.screenshot({ path: join(output, name + '-question-card.png') });
+          // Keep the named Ask loaded. This case has more later replies than
+          // the opening preview returns after a reload.
+          const level = dossier.locator(':scope > .stack-toggle');
+          await level.click();
+          await page.waitForFunction(id => document.querySelector(`[data-dossier="${id}"]`)?.dataset.fold === 'open', root);
+          await level.click();
+          await opener.waitFor();
+        } else if (width === 1280) {
+          await opener.click();
+          await entry.locator('.message-preview').waitFor();
+          await dossier.screenshot({ path: join(output, name + '-question-card.png') });
+          await page.reload();
+          await page.locator('body[data-ready=true]').waitFor();
+        }
+        let releaseChanges;
+        if (laterNote) {
+          // Core holds the question against new replies once Edit opens. A
+          // reply can already be committed while this browser is still
+          // showing the pending question.
+          const changesCanArrive = new Promise(resolve => { releaseChanges = resolve; });
+          await page.route('**/api/view', async route => {
+            const view = route.request().postDataJSON();
+            if (view?.name === 'changes') await changesCanArrive;
+            await route.continue();
+          });
+          direct = await post('-answer', 'The workshop is in Room Four.', { sender: agent, post_args: {
+            reply_to: id, addressees: [actor], intent: 'tell',
+            reply_without_quote: 'Answer the workshop question.',
+          } });
+        }
+        if (width === 390) await edit.tap();
+        else if (theme === 'dark') await opener.press('e');
+        else {
+          await opener.hover();
+          await edit.click();
+        }
+        const field = entry.locator('.message-edit-in-card textarea');
+        await field.waitFor();
+        const original = await field.inputValue();
+        assert.ok(original.endsWith(question), 'Edit opens the question and its original reply basis');
+        assert.equal(await field.evaluate(input => input === document.activeElement), true);
+        assert.equal(await dossier.getAttribute('data-fold'), 'folded', 'only this question unfolds');
+        assert.equal(await pending.locator('.stack-answer-waiting').isVisible(), true);
+        assert.equal(await pending.evaluate(row => row.previousElementSibling.dataset.id), id);
+        assert.equal(await link.isVisible(), true);
+        assert.equal(await page.locator('#reader').evaluate(reader => reader.open), false);
+        await dossier.screenshot({ path: join(output, name + '-editing-question.png') });
+        savedQuestion = 'Which room is the Saturday workshop in?';
+        await field.fill(original.slice(0, -question.length) + savedQuestion);
+        if (laterNote) {
+          await field.press('End');
+          await field.press('Shift+ArrowLeft');
+          const selected = input => [input.selectionStart, input.selectionEnd];
+          const beforeAnswer = await field.evaluate(selected);
+          assert.equal(beforeAnswer[1] - beforeAnswer[0], 1, 'the edit has a selection before the answer arrives');
+          releaseChanges();
+          await pending.waitFor({ state: 'detached' });
+          assert.equal(await entry.evaluate(card => card.parentElement.matches('.reply-stack')), true,
+            'the answer keeps the opened question in its place');
+          assert.equal(await field.evaluate(input => input === document.activeElement), true);
+          assert.deepEqual(await field.evaluate(selected), beforeAnswer, 'the answer keeps the editor selection');
+          assert.ok((await field.inputValue()).endsWith(savedQuestion));
+        }
+        const saving = page.waitForResponse(response => response.request().method() === 'POST' &&
+          response.request().postDataJSON()?.kind === 'message.edit');
+        const save = entry.getByRole('button', { name: 'Save the edit' });
+        if (width === 390) await save.tap();
+        else await save.click();
+        const correction = await (await saving).json();
+        assert.equal(correction.status, 'committed', JSON.stringify(correction));
+        assert.equal(correction.result.message_id, id);
+        assert.equal(correction.result.revision, 2);
+        await field.waitFor({ state: 'detached' });
+        await entry.getByText(savedQuestion, { exact: true }).waitFor();
+        if (!direct) assert.equal(await pending.locator('.item-waiting > span').count(), 3, 'the correction leaves the Ask waiting');
+        await page.reload();
+        await page.locator('body[data-ready=true]').waitFor();
       }
 
-      const direct = await post('-answer', 'The workshop is in Room Four.', { sender: agent, post_args: {
+      direct ??= await post('-answer', 'The workshop is in Room Four.', { sender: agent, post_args: {
         reply_to: sent.result.message_id, addressees: [actor], intent: 'tell',
         reply_without_quote: 'Answer the most recent workshop question.',
       } });
@@ -177,7 +290,7 @@ try {
       assert.equal(await dossier.locator('.stack-pending-elsewhere').count(), 0);
       if (!laterNote) {
         await pair.getByText('The workshop is in Room Four.', { exact: true }).waitFor();
-        assert.match(await pair.textContent(), /You asked:.*Which room is the workshop in\?/);
+        assert.ok((await pair.textContent()).includes(savedQuestion));
       }
       if (!before && width === 1280 && theme === 'dark') {
         const other = 'fixture-outside-agent';
@@ -215,8 +328,33 @@ try {
         assert.ok(await pair.getByText('Yes, by eight.', { exact: true }).isVisible());
         assert.equal(await pending.count(), 0);
       }
+      if (!before && width === 1280 && theme === 'light') {
+        const question = 'Can we use the courtyard this weekend?';
+        const { message_id: first } = await post('-root-question', question, { sender: 'person',
+          post_args: { addressees: [agent], intent: 'ask' } });
+        await post('-root-note', 'It has an accessible entrance.', { sender: 'person',
+          post_args: { reply_to: first, reply_without_quote: 'Add an entrance detail.' } });
+        await commits({ method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: first,
+          operation_id: topic + '-root-cover', args: { nature: 'Question', stands: 'Weekend access is being checked.' } });
+        await commits({ method: 'stack_act', kind: 'stack.level', sender: actor, message_id: first,
+          operation_id: topic + '-root-fold', args: { level: 'folded' } });
+        await page.reload();
+        await page.locator('body[data-ready=true]').waitFor();
+        const rootDossier = page.locator(`#messages .reply-stack[data-dossier="${first}"]`);
+        const rootWait = rootDossier.locator('.stack-pending-question');
+        const rootEntry = rootDossier.locator(`[data-id="${first}"]`);
+        await rootWait.getByRole('button', { name: /You asked:.*courtyard/ }).press('e');
+        const edit = rootEntry.locator('.message-edit-in-card textarea');
+        await edit.waitFor();
+        assert.equal(await edit.inputValue(), question);
+        assert.equal(await rootWait.evaluate(row => row.previousElementSibling.dataset.id), first);
+        assert.equal(await rootDossier.getAttribute('data-fold'), 'folded');
+        await edit.press('Escape');
+        await edit.waitFor({ state: 'detached' });
+        await rootEntry.getByText(question, { exact: true }).filter({ visible: true }).first().waitFor();
+      }
       assert.deepEqual(pageErrors, []);
-      report.push({ name, inline, reducedMotion, throughSend });
+      report.push({ name, inline, reducedMotion, throughSend, answeredDuringEdit: Boolean(laterNote) });
     } finally {
       await context.close();
     }
