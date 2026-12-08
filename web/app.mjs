@@ -5170,9 +5170,10 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   const section = dossierSection(root);
   if (!section) return false;
   const list = $('messages'), top = offset ?? 16;
-  if (wanted && stackState(list).exchangeViews.get(root)?.members.get(wanted)) {
+  if (wanted && !views.dossierPaging?.replies.get(root) &&
+      views.messages.get(wanted)?.dossier_exchange?.labelled) {
     const entry = messageEntries.get(wanted);
-    if (entry) reveal(entry, { full: true });
+    if (entry) reveal(entry, { full: true, open: true });
   }
   const anchor = offset === null ? section.querySelector('.stack-head') ?? section : section;
   if (roomy) { roomy(); roomy = null; }
