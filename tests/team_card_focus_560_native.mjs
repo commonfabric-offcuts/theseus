@@ -9,7 +9,7 @@ await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME, headless: true });
 const results = [];
 
-async function setup(page, { retryEmpty = false, pdfHistory = false } = {}) {
+async function setup(page, { retryEmpty = false, pdfHistory = false, longHistory = false } = {}) {
   await page.route('http://team-card-focus.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/') {
@@ -23,7 +23,7 @@ async function setup(page, { retryEmpty = false, pdfHistory = false } = {}) {
   });
   await page.clock.setFixedTime(new Date('2026-12-13T18:00:00Z'));
   await page.goto('http://team-card-focus.test/');
-  await page.evaluate(async ({ retryEmpty, pdfHistory }) => {
+  await page.evaluate(async ({ retryEmpty, pdfHistory, longHistory }) => {
     const { TeamCardViews } = await import('/team-agent-cards.js');
     const { TeamPage } = await import('/team-page.mjs');
     const host = document.querySelector('#team');
@@ -39,6 +39,17 @@ async function setup(page, { retryEmpty = false, pdfHistory = false } = {}) {
     const requests = {};
     const read = async name => {
       requests[name] = (requests[name] || 0) + 1;
+      if (longHistory && name === 'workspace_team_card_topics') {
+        return { items: Array.from({ length: 48 }, (_, index) => ({
+          topic_id: `topic-${index}`, title: `Topic ${index}`,
+          work: { observed: true, seen_ms: Date.now(), by: actor },
+        })), next_cursor: null };
+      }
+      if (longHistory && name === 'workspace_team_card_output_history') {
+        return { outputs: Array.from({ length: 48 }, (_, index) => ({
+          ...file, title: `File ${index}`, attachment: { ...file.attachment, id: `file-${index}` },
+        })), next_cursor: null };
+      }
       if (name === 'workspace_team_card_output_history' && retryEmpty) {
         if (requests[name] === 1) throw Error('The first output read failed.');
         return { outputs: [], next_cursor: null };
@@ -82,11 +93,11 @@ async function setup(page, { retryEmpty = false, pdfHistory = false } = {}) {
       paintOutputs(items) { cards.outputs.paint(cards.outputs.views.get(actor), { ...outputs, outputs: items }); },
       first, second, file, otherFile,
     };
-  }, { retryEmpty, pdfHistory });
+  }, { retryEmpty, pdfHistory, longHistory });
 }
 
-async function check(name, run, options) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+async function check(name, run, { width = 1280, ...options } = {}) {
+  const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(4000);
   try {
     await setup(page, options);
@@ -109,7 +120,67 @@ const focus = async (page, name, next) => {
   return locator;
 };
 
+async function checkScrolledHeader(page, { name, button, marker }) {
+  const opener = page.getByRole('button', button);
+  await opener.click();
+  const dialog = page.getByRole('dialog', { name: `${name} · Builder`, exact: true });
+  const close = dialog.getByRole('button', { name: 'Close', exact: true });
+  const links = dialog.getByRole('link');
+  await links.nth(16).focus();
+  await page.keyboard.press('Tab');
+  const focused = links.nth(17);
+  assert.ok(await focused.evaluate(link => document.activeElement === link && link.matches(':focus-visible')));
+  const header = dialog.locator('.team-sheet-header');
+  const overlap = await focused.evaluate((link, marker) => {
+    const sheet = link.closest('dialog');
+    const header = sheet.querySelector('.team-sheet-header').getBoundingClientRect();
+    const box = (marker ? link.querySelector(marker) : link).getBoundingClientRect();
+    const height = header.height / 2;
+    const distance = Math.round(box.top + box.height / 2 - header.top - height);
+    return { top: header.top, x: box.left + box.width / 2, y: header.top + height, distance, scrollTop: sheet.scrollTop };
+  }, marker);
+  assert.ok(overlap.distance > 0, JSON.stringify(overlap));
+  await page.mouse.move(overlap.x, overlap.y + 80);
+  await page.mouse.wheel(0, overlap.distance);
+  await page.waitForFunction(({ name, expected }) => {
+    const sheet = [...document.querySelectorAll('dialog[open]')]
+      .find(dialog => dialog.querySelector('h2')?.textContent === `${name} · Builder`);
+    return Math.abs(sheet?.scrollTop - expected) <= 1;
+  }, { name, expected: overlap.scrollTop + overlap.distance });
+
+  const actual = await focused.evaluate((link, { marker, x, y }) => {
+    const target = marker ? link.querySelector(marker) : link;
+    const box = target.getBoundingClientRect();
+    const hit = document.elementFromPoint(x, y);
+    return {
+      rowCrossesHeader: x > box.left && x < box.right && y > box.top && y < box.bottom,
+      headerWins: Boolean(hit?.closest('.team-sheet-header')),
+      hit: hit?.className,
+    };
+  }, { marker, x: overlap.x, y: overlap.y });
+  assert.ok(actual.rowCrossesHeader, JSON.stringify(actual));
+  assert.ok(actual.headerWins, `${name} header covers the focused row. ${JSON.stringify(actual)}`);
+  assert.ok(await isFocused(focused), 'Scrolling leaves the row focused');
+  assert.equal(await header.evaluate(node => getComputedStyle(node).borderBottomWidth), '1px');
+  assert.equal(await header.evaluate(node => getComputedStyle(node).backgroundColor),
+    await dialog.evaluate(node => getComputedStyle(node).backgroundColor));
+  assert.ok(Math.abs((await header.boundingBox()).y - overlap.top) <= 1, 'The header stays at the scrollport top');
+  await page.screenshot({ path: join(output, `${name.toLowerCase()}-header-${page.viewportSize().width}-scrolled.png`) });
+  await close.click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.ok(await isFocused(opener), 'Close returns focus to its opener');
+}
+
 try {
+  for (const width of [390, 1280]) {
+    await check(`topics-header-${width}`, page => checkScrolledHeader(page,
+      { name: 'Topics', button: { name: 'All topics for Builder', exact: true }, marker: '.topic-work' }),
+    { width, longHistory: true });
+    await check(`outputs-header-${width}`, page => checkScrolledHeader(page,
+      { name: 'Outputs', button: { name: 'All ›', exact: true }, marker: null }),
+    { width, longHistory: true });
+  }
+
   await check('topic-refresh', async page => {
     const first = page.locator('.agent-card-topic-link').first();
     const second = page.locator('.agent-card-topic-link').last();
