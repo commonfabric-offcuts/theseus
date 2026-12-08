@@ -121,7 +121,9 @@ dialog.agent-calendar-dialog {
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: none;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
+  overflow-wrap: anywhere;
   padding: .85rem .95rem;
 }
 .team-agent-card p { margin: 0; }
@@ -258,11 +260,12 @@ dialog.agent-calendar-dialog {
 .team-agent-card:not(:has(.agent-card-topics)) .agent-card-waiting { margin-top: .55rem; }
 .agent-card-topics {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
 }
 .agent-card-topic-list {
   display: grid;
+  align-content: start;
   grid-column: 1 / -1;
   grid-auto-rows: minmax(44px, auto);
   padding: 0;
@@ -270,7 +273,7 @@ dialog.agent-calendar-dialog {
   list-style: none;
   min-width: 0;
 }
-.agent-card-topics .agent-card-topic-list { grid-auto-rows: 44px; min-height: 132px; }
+.agent-card-topics .agent-card-topic-list { min-height: 132px; }
 .agent-card-topic-placeholder {
   display: flex;
   align-items: center;
@@ -304,7 +307,8 @@ dialog.agent-calendar-dialog {
 }
 .agent-card-topic-link:focus-visible .agent-card-topic-title { text-decoration: underline; }
 .agent-card-topic-title { font-size: .82rem; }
-.agent-card-topic-preview { display: flex; gap: .3em; min-width: 0; }
+.agent-card-topic-preview { display: flex; gap: .3em; min-width: 0; line-height: 1.3; }
+.agent-card-opening { min-inline-size: 0; }
 .agent-card-topic-preview time { flex: 0 0 auto; white-space: nowrap; }
 .agent-card-opening + time::before { content: '· '; }
 .agent-card-waiting .team-hold-links { min-height: 1.35rem; }
@@ -313,13 +317,13 @@ dialog.agent-calendar-dialog {
 
 .agent-card-outputs {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   padding-top: .55rem;
   border-top: 1px solid var(--line);
 }
 .agent-output-body, .agent-output-release-slot, .agent-card-outputs > [role=status] { grid-column: 1 / -1; }
-.agent-output-body { position: relative; padding: .35rem 0; }
+.agent-output-body { position: relative; min-inline-size: 0; padding: .35rem 0; }
 .agent-output-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 124px));
@@ -328,6 +332,13 @@ dialog.agent-calendar-dialog {
 }
 @media (max-width: 370px) {
   .agent-output-grid { grid-template-columns: repeat(2, minmax(0, 124px)); }
+}
+.agent-output-body > .agent-output-grid {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: 124px;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
 }
 .agent-output-grid .file-tile, .agent-output-placeholder {
   border: 1px solid var(--line);
@@ -416,8 +427,6 @@ dialog.agent-calendar-dialog {
   display: block;
   min-height: 0;
   margin-block: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
   line-height: 1.5;
 }
 .topic-agents-page .agent-card-location {
@@ -434,12 +443,17 @@ dialog.agent-calendar-dialog {
   white-space: nowrap;
 }
 .topic-agents-page .agent-card-queue {
+  display: flex;
+  align-items: baseline;
+  gap: .3em;
+  min-inline-size: 0;
   border-top: 1px solid var(--agent-tag, var(--line));
   margin: 0;
   padding-top: .55rem;
   font-size: .82rem;
   line-height: 1.5;
 }
+.agent-card-queue-actions { flex: 1; min-inline-size: 0; }
 .agent-card-queue-actions :is(a, button) {
   display: inline-flex;
   align-items: center;
@@ -447,6 +461,14 @@ dialog.agent-calendar-dialog {
   color: var(--accent);
   font: inherit;
   text-decoration: underline;
+}
+.agent-card-queue-actions button {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: baseline;
 }
 @media (any-pointer: coarse) {
   .agent-card-queue-actions a { min-height: 44px; min-width: 44px; }

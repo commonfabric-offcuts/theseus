@@ -329,7 +329,7 @@ class CardReadCase(unittest.TestCase):
 
         self.assertNotIn("opening", holds(True))
         ask = self.committed(self.command("message.post", {
-            "body": "@agent-a Check the receipt. The longer background follows.",
+            "body": "> The earlier request has been superseded.\n\n@agent-a Check the receipt. The longer background follows.",
             "intent": "ask", "addressees": ["agent-a"],
         }, {"topic_id": "t1"}))["message_id"]
         self.assertNotIn("opening", holds(False))

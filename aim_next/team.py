@@ -688,7 +688,7 @@ class Team(TeamOutputs):
             row = db.execute("SELECT " + words("m", chars=1024, plain=True) + " AS body,"
                              + revision("m") + " AS revision FROM messages m WHERE m.id=? AND " + ACTIVE,
                              (ask_id,)).fetchone()
-            if row is not None and (text := excerpt(row["body"])):
+            if row is not None and (text := excerpt(card_first_line(row["body"])[0])):
                 holds["asks"]["opening"] = mark(ask_id, row["revision"], text)
                 holds["asks"]["source_ref"] = {"kind": "message", "id": ask_id}
         return holds, bool(count and self._team_stale(db, scope))

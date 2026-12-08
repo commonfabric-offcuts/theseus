@@ -67,7 +67,12 @@ function topicRow(doc, item, viewer, openPost = false) {
   const { post } = item;
   const preview = element(doc, 'span', 'agent-card-topic-preview');
   if (post && !post.withheld) {
-    if (post.opening) preview.append(element(doc, 'span', 'agent-card-opening', post.opening));
+    if (post.opening) {
+      const words = post.opening.replace(/\b([0-9a-f]{8})[0-9a-f]{32}\b/gi, '$1');
+      const opening = element(doc, 'span', 'agent-card-opening', words);
+      opening.title = post.opening;
+      preview.append(opening);
+    }
     if (Number.isFinite(post.sent_ms)) preview.append(timeNode(post.sent_ms, doc));
   }
   link.append(preview);
