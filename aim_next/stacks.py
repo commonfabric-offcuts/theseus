@@ -269,15 +269,15 @@ def _shown(kind, row):
     return {"joined": {"into": value["into"], "by": row["actor_id"], "at_ms": row["at_ms"]} if value["into"] else None}
 
 
-def current_acts(db, actor, message_ids, *, source_items=True, context=None):
+def current_acts(db, actor, message_ids, *, source_items=True, section_times=True, context=None):
     """{message_id: acts} for each message with any act as it stands for actor: their own and the topic's."""
     context = {} if context is None else context
-    cache = context.setdefault('acts', {})
+    cache = context.setdefault('acts', {}).setdefault((source_items, section_times), {})
     requested = list(dict.fromkeys(message_ids))
-    message_ids = [mid for mid in requested if (source_items, mid) not in cache]
+    message_ids = [mid for mid in requested if mid not in cache]
     found = {}
     if not message_ids:
-        return {mid: cache[source_items, mid] for mid in requested if cache.get((source_items, mid)) is not None}
+        return {mid: cache[mid] for mid in requested if cache.get(mid) is not None}
     marks = ",".join("?" * len(message_ids))
     rows = db.execute(
         "SELECT a.* FROM message_acts a WHERE a.message_id IN (%s) AND a.owner IN ('',?) AND a.revision="
@@ -296,6 +296,8 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
                     (row["topic_id"],)).fetchone()
             owner = owners[row["topic_id"]]
             value = cover_values.stored_value(row["value"])
+            if section_times and value.get("sections") and "section_written_ms" not in value:
+                value["section_written_ms"] = cover_values.section_written_times(db, row["message_id"], value)
             acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
                                                row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
                                                owner_name=owner["owner_name"])
@@ -364,8 +366,8 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
                                  writer=writer[0] if writer else None, refresh=acts["cover_refresh"],
                                  refresh_revision=acts["cover_refresh_revision"])
     for mid in message_ids:
-        cache[source_items, mid] = found.get(mid)
-    return {mid: cache[source_items, mid] for mid in requested if cache.get((source_items, mid)) is not None}
+        cache[mid] = found.get(mid)
+    return {mid: cache[mid] for mid in requested if cache.get(mid) is not None}
 
 
 def act_fields(db, actor, items, *, batch_roots=False, context=None):
@@ -1186,7 +1188,7 @@ class Stacks:
         return {"root": db.execute("SELECT id,topic_id,seq FROM messages WHERE id=?", (root,)).fetchone(),
                 "aside_revision": self._act_revision(db, root, "aside", actor) + 1}
 
-    def _record_act(self, db, kind, message, owner, actor, value, revision, tell=True, order=True):
+    def _record_act(self, db, kind, message, owner, actor, value, revision, tell=True, order=True, *, at_ms=None):
         """Records an act as its next row and tells who hears of it: a personal act its reader, a shared one
         everyone who reads the message. Returns the row's id, the version the change is announced at. tell: False
         leaves the telling to the caller, which records several rows and tells once, at the last."""
@@ -1206,7 +1208,8 @@ class Stacks:
             affected_waits = self._cover_wait_roots(db, [message["id"]])
         version = db.execute("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) VALUES (?,?,?,?,?,?,?,?,?)",
                              (kind, message["id"], message["topic_id"], message["seq"], owner, actor,
-                              json.dumps(value, separators=(",", ":"), ensure_ascii=False), _now_ms(), revision)).lastrowid
+                              json.dumps(value, separators=(",", ":"), ensure_ascii=False),
+                              _now_ms() if at_ms is None else at_ms, revision)).lastrowid
         if kind == "cover":
             self._index_cover_wait(db, message, value)
         if kind == "join":

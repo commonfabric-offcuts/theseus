@@ -30,21 +30,22 @@ export function datedTime(ms) {
 
 // The time as shown on the page: "4:40 AM" today, "Yesterday 9:12 PM", and
 // the dated form for any other day, a later one included.
-export function shownTime(ms, now = clock.now()) {
+export function shownTime(ms, now = clock.now(), relativeYesterday = true) {
   const today = dayStart(now);
   if (dayStart(ms) === today) return hours(new Date(ms));
-  if (nextDayStart(ms) === today) return `Yesterday ${hours(new Date(ms))}`;
+  if (relativeYesterday && nextDayStart(ms) === today) return `Yesterday ${hours(new Date(ms))}`;
   return datedTime(ms);
 }
 
 // A shown time as a <time> element: its words follow the day (repaintTimes),
 // its title keeps the date.
-export function timeNode(ms, doc) {
+export function timeNode(ms, doc, { dateYesterday = false } = {}) {
   const node = doc.createElement('time');
   node.dataset.ms = String(ms);
+  if (dateYesterday) node.dataset.dateYesterday = '';
   node.dateTime = new Date(ms).toISOString();
   node.title = datedTime(ms);
-  node.textContent = shownTime(ms);
+  node.textContent = shownTime(ms, clock.now(), !dateYesterday);
   return node;
 }
 
@@ -72,7 +73,8 @@ export function repaintTimes(doc) {
     // A time said out loud keeps its form (spokenNode).
     const ms = Number(node.dataset.ms);
     const words = node.dataset.untilMs ? shownTimeRange(ms, Number(node.dataset.untilMs))
-      : node.dataset.form ? spokenTime(ms, node.dataset.form) : shownTime(ms);
+      : node.dataset.form ? spokenTime(ms, node.dataset.form)
+        : shownTime(ms, clock.now(), node.dataset.dateYesterday === undefined);
     if (node.textContent !== words) node.textContent = words;
   }
 }

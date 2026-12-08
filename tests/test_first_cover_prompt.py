@@ -95,6 +95,7 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
         self.assertIn("how: strip, Now · Next", out)
         code, out, err = self.run_cli("cover", self.root, "--now", "Cabins A | B are available")
         self.assertEqual(code, 0, (out, err))
+        prior = self.store.view("owner", "dossier_cover", {"message_id": self.root})["cover"]
 
         code, out, err = self.run_cli("reply", self.root, "--asks", "owner", "--no-go-ahead",
                                       "--option", "Cabin A", "--option", "Cabin B", "--default", "Cabin A",
@@ -108,7 +109,8 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(cover["waiting"][0]["default"], "Cabin A")
         self.assertEqual(cover["sections"], [{"key": "how", "text":
             "Check the register first.\n\n| Slot | Work |\n| --- | --- |\n"
-            "| Now | Cabins A \\| B are available |\n| Next | Ask about the cabin |"}])
+            "| Now | Cabins A \\| B are available |\n| Next | Ask about the cabin |",
+            "at_ms": prior["at_ms"]}])
 
         self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": ask},
                                     {"thumb_revision": 0}, actor="owner"))
@@ -133,7 +135,8 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
         found = self.store.view("owner", "dossier_cover", {"message_id": self.root})["cover"]
         self.assertEqual(found["stands"], stands)
         self.assertEqual(found["sections"], [{"key": "how", "text":
-            how.replace("Now | Check", "Now | Audit").replace("Next | Decide", "Next | New plan")}])
+            how.replace("Now | Check", "Now | Audit").replace("Next | Decide", "Next | New plan"),
+            "at_ms": found["at_ms"]}])
         _, reply_output = self.reply()
         self.assertIn("Cover next · New plan · updated ", reply_output)
 

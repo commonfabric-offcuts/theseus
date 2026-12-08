@@ -277,7 +277,7 @@ def quiet_roots(db, actor, topic, ask_waits):
     covered = [root for (root,) in db.execute(
         "SELECT message_id FROM cover_waiting WHERE topic_id=?", (topic_id,))
         if root in candidates and root not in held]
-    for root, acts in current_acts(db, actor, covered, source_items=False).items():
+    for root, acts in current_acts(db, actor, covered, source_items=False, section_times=False).items():
         cover = acts.get("cover")
         if cover and _cover_waits_on(cover, actor):
             del candidates[root]
@@ -360,7 +360,7 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
     if not ids:
         return []
     groups = json.dumps(unread_groups(db, actor, topic["id"]))
-    acts = current_acts(db, actor, ids, source_items=False)
+    acts = current_acts(db, actor, ids, source_items=False, section_times=False)
     human = include_archive_state and human_reader(db, actor, {})
     first = {row["id"]: row for row in db.execute(
         "SELECT m.id," + revision("m") + " AS revision,"
