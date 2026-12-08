@@ -224,18 +224,21 @@ export class TeamAgentEditor {
     return this.importSeatNote;
   }
 
+  historyLabel(row) {
+    return [
+      `v${row.version}`, row.editor_name || row.editor_id,
+      this.inline ? time.format(row.recorded_ms) : stamp.format(row.recorded_ms),
+      row.version === this.prompt.applied_version ? 'in use' : null,
+    ].filter(Boolean).join(' · ');
+  }
+
   paintHistory() {
     if (this.historySummary) {
       const count = this.prompt.current_version;
       this.historySummary.textContent = `Versions and sources · ${count} version${count === 1 ? '' : 's'}`;
     }
     const rows = this.history.map(row => {
-      const label = [
-        `v${row.version}`, row.editor_name || row.editor_id,
-        this.inline ? time.format(row.recorded_ms) : stamp.format(row.recorded_ms),
-        row.version === this.prompt.applied_version ? 'in use' : null,
-      ].filter(Boolean).join(' · ');
-      const item = el(this.doc, 'li', label);
+      const item = el(this.doc, 'li', this.historyLabel(row));
       if (row.version !== this.prompt.current_version) {
         const compare = el(this.doc, 'a', 'Compare');
         compare.href = '#' + this.comparison.id;
@@ -272,8 +275,14 @@ export class TeamAgentEditor {
 
   showApplied(version) {
     if (!this.prompt || this.prompt.applied_version === version) return;
+    const previous = this.prompt.applied_version;
     this.prompt.applied_version = version;
-    this.paintHistory();
+    // Keep the Compare links mounted so a live update does not move keyboard focus.
+    this.history.forEach((row, index) => {
+      if (row.version === previous || row.version === version) {
+        this.historyList.children[index].firstChild.nodeValue = this.historyLabel(row);
+      }
+    });
   }
 
   async compare(version) {

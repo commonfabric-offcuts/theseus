@@ -332,6 +332,7 @@ export class TeamInlineSetup {
   updateRow(row) {
     const seatChanged = this.row.seat_state !== row.seat_state;
     this.row = row;
+    this.editor?.showApplied(row.prompt?.applied_version);
     if (seatChanged && this.harnessHost) {
       this.harnessHost.replaceChildren(this.harness());
       void this.readSettings();

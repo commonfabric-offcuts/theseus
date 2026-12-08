@@ -28,6 +28,7 @@ try {
       if (strength === 'vivid') await context.addInitScript(() => localStorage.setItem('theseus-agent-colors', 'vivid'));
       const { origin } = await fixture.control({ method: 'ready' });
       const { actor, seat } = await fixture.control({ method: 'inline-setup' });
+      await fixture.control({ method: 'inline-setup-apply-prompt', actor, version: 1 });
       const navigateTeam = async workspace => {
         await page.goto(origin + '/?team=' + workspace);
         await page.locator('body[data-ready=true]').waitFor();
@@ -133,8 +134,21 @@ try {
         assert.equal((await saved).status, 'committed');
         await setup.getByText('Prompt · v2 saved', { exact: true }).waitFor();
         await press(setup.getByText('Versions and sources · 2 versions', { exact: true }));
-        await press(setup.getByRole('link', { name: 'Compare v1 with the saved prompt', exact: true }));
+        const history = setup.locator('.team-editor-history li');
+        const inUse = version => history.filter({ hasText: new RegExp(`^v${version} · .* · in use`) });
+        await inUse(1).waitFor();
+        const compare = setup.getByRole('link', { name: 'Compare v1 with the saved prompt', exact: true });
+        await press(compare);
         await setup.locator('.team-prompt-compare').getByText('Read the work.', { exact: true }).waitFor();
+        await prompt.fill('Keep this unsaved draft through the Team refresh.');
+        await compare.focus();
+        assert.equal(await compare.evaluate(link => link === document.activeElement), true);
+        await fixture.control({ method: 'inline-setup-apply-prompt', actor, version: 2 });
+        await inUse(2).waitFor();
+        assert.equal(await inUse(1).count(), 0);
+        assert.equal(await prompt.inputValue(), 'Keep this unsaved draft through the Team refresh.');
+        assert.equal(await compare.evaluate(link => link === document.activeElement), true);
+        await prompt.fill('Read the exact frozen comparison.');
         await press(setup.getByText('Advanced', { exact: true }));
         await press(setup.getByRole('button', { name: 'Intake', exact: true }));
         const roles = sent('agent_roles.set');

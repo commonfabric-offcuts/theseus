@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from aim_next.hosted_seats import ACTIVE_LIMIT
+from aim_next.hosted_prompts import _write as write_applied_prompt
 from aim_next.profile import write_profile
 from aim_next.serve import server_for_profile
 from test_build_topics import BuildTopicsCase
@@ -186,8 +187,21 @@ def main():
                         {"workspace_revision": version}))["seat"]
                     case.sql("UPDATE hosted_seats SET state='ready',stage='ready',thread_id='fixture-setup-thread' WHERE id=?",
                              (seat["id"],))
+                    case.set_pin(seat["agent_id"], thread=THREAD[:-1] + "9")
                     case.committed(case.command("workspace.create", {"id": "setup-extra", "title": "Other setup outcome"}))
                     answer = {"actor": seat["agent_id"], "seat": seat["id"]}
+                elif request["method"] == "inline-setup-apply-prompt":
+                    actor = request["actor"]
+                    version = request["version"]
+
+                    def apply_prompt(db, now):
+                        thread = case.store._hosted_thread(db, actor)
+                        assert thread is not None
+                        write_applied_prompt(db, actor, thread, {"applied_version": version})
+                        return {"version": version}, True
+
+                    with case.store.runner_guard("fixture-inline-setup") as guard:
+                        answer = case.store._effect(guard, apply_prompt)
                 elif request["method"] == "inline-setup-state":
                     actor = request["actor"]
                     seat = case.store.view("owner", "hosted_seat", {"workspace_id": "w1", "seat_request_id": request["seat"]})
