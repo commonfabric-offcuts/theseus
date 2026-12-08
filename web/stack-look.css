@@ -1615,7 +1615,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window[data-folded=true] .cover-window-refresh{display:none}
 .message-window[data-window-cover] .message-window-byline,
 .message-window[data-window-cover] .message-window-preview{display:block}
-.message-window[data-window-cover] .message-window-title{flex-basis:8rem}
+.message-window[data-window-cover] .message-window-title{flex-basis:16rem}
 .message-window[data-window-cover] .message-window-actions{margin-inline-start:auto}
 .message-window-body>.dossier-cover{padding:.6rem;max-height:none;overflow:visible}
 .message-window[data-window-cover] .message-window-footer{display:flex;align-items:center;gap:.4rem;min-width:0}

@@ -389,7 +389,7 @@ export class MessageWindows {
     for (const item of [head, ...replies]) {
       if (item.id === index.id || !available(item)) continue;
       if (!latest || item.seq > latest.seq) latest = item;
-      if (index.foldedThrough !== null && item.seq > index.foldedThrough) fresh++;
+      if (index.foldedThrough !== null && item.seq > index.foldedThrough && item.author_id !== this.viewer) fresh++;
     }
     index.foldedThrough ??= latest?.seq ?? 0;
     index.cover.latest = latest;

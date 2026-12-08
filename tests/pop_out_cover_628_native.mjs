@@ -98,6 +98,7 @@ try {
       assert.ok(layout.excerpt > 0);
       assert.equal(layout.sizes.length, 4);
       assert.deepEqual(layout.sizes, Array.from({ length: 4 }, () => layout.sizes[0]));
+      assert.equal(await toggle.locator('.message-window-preview').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
       assert.equal(reads.slice(startReads).filter(read => read?.args?.dossier_id === root || read?.name === 'dossier_cover').length, 0);
 
       const answer = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'message.choose');
@@ -116,6 +117,11 @@ try {
       await popup.getByText('↻ Ask for update', { exact: true }).waitFor();
       assert.equal(await inside.evaluate(node => node === window.originalCover), true);
 
+      await post('-own-reply', 'My own workshop note.', { sender: 'person', reply_to: root,
+        reply_without_quote: 'Adding a note to the workshop plan.' });
+      await popup.getByText(/Newest: .*My own workshop note/).waitFor();
+      assert.equal(await popup.locator('.message-window-new').textContent(), '');
+
       await toggle.click();
       const arriving = await post('-later', 'Bring the updated agenda.', {
         reply_to: root, reply_without_quote: 'The new agenda is part of this dossier.', addressees: [actor], intent: 'tell',
@@ -129,6 +135,7 @@ try {
       await page.screenshot({ path: join(output, variant + '-folded.png') });
       await toggle.click();
       await popup.getByText(/Newest: .*Bring the updated agenda/).waitFor();
+      assert.equal(await popup.locator('.message-window-new').textContent(), '↩ 1 new');
       await popup.getByRole('button', { name: 'Open dossier ›' }).click();
       await section.locator(`[data-id="${arriving.message_id}"]`).first().waitFor({ state: 'attached' });
       assert.equal(await popup.count(), 1);
