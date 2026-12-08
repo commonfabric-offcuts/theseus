@@ -1451,21 +1451,43 @@ class ReleaseGapCase(PipelineCase):
         self.committed(self.on(ships_in_releases=True))
         self.participation('agent-b', True)
         recent = self.store.view('owner', 'health', {})['read_ms']
-        owner_post = self.post('Owner update', actor='owner', addressees=['agent-a'], intent='tell')
+        owner_post = self.post('Owner update about the release that needs review', actor='owner',
+                               addressees=['agent-a'], intent='tell')
         private_post = self.post('Private update', actor='owner', addressees=['agent-a'], whisper=True)
         agent_post = self.post('Another agent update', actor='agent-b', addressees=['agent-a'], intent='tell')
         self.assertNotIn('owner_posts', self.store.view('agent-a', 'health', {}))
         with mock.patch('aim_next.delivery._now_ms', return_value=recent + 301_000):
             posts = self.store.view('agent-a', 'health', {})['owner_posts']['items']
             self.assertEqual([(row['message_id'], row['agent']) for row in posts], [(owner_post, 'agent-a')])
+            self.assertEqual(posts[0]['post_preview'], 'Owner update about the release that nee…')
             self.assertNotIn(private_post, [row['message_id'] for row in posts])
             self.assertNotIn(agent_post, [row['message_id'] for row in posts])
             self.assertNotIn('owner_posts', self.store.view('outsider', 'health', {}))
+            self.assertIn('owner_posts', self.store.view('agent-a', 'health_light', {})['red'])
+            self.assertEqual(self.store.settle_health_due(recent + 301_000)['status'], 'settled')
+            self.store.settle_health_due(recent + 301_000)
+            notices = self.sql("SELECT topic_id,body FROM messages WHERE author_id='theseus' AND body LIKE 'Health: agent-a has not answered%'")
+            self.assertEqual(len(notices), 1)
+            self.assertIn('&message=' + owner_post, notices[0][1])
             for author in ('agent-b', 'agent-a'):
                 self.post('I checked it.', actor=author, reply_to=owner_post, reply_without_quote='The complete update.')
                 if author == 'agent-b':
                     self.assertIn('owner_posts', self.store.view('agent-a', 'health', {}))
             self.assertNotIn('owner_posts', self.store.view('agent-a', 'health', {}))
+            self.assertNotIn('owner_posts', self.store.view('agent-a', 'health_light', {})['red'])
+
+    def test_health_sends_one_notice_for_a_post_to_two_agents(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.participation('agent-b', True)
+        post = self.post('Please both check the queue.', actor='owner',
+                         addressees=['agent-a', 'agent-b'], intent='tell')
+        deadline, = self.sql("SELECT DISTINCT deadline_ms FROM health_watches WHERE source_id=?", (post,))[0]
+        with mock.patch('aim_next.delivery._now_ms', return_value=deadline):
+            self.assertEqual(self.store.settle_health_due(deadline)['status'], 'settled')
+            self.store.settle_health_due(deadline)
+            notices = self.sql("SELECT body FROM messages WHERE author_id='theseus' AND body LIKE ?", ('%&message=' + post + ')%',))
+            self.assertEqual(len(notices), 1)
+            self.assertIn('agent-a and agent-b have not answered', notices[0][0])
 
     def test_health_release_gap_uses_deployment_order_and_breaks_ties_by_number(self):
         self.committed(self.on(ships_in_releases=True))

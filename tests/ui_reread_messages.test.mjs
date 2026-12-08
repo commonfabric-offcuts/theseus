@@ -22,6 +22,8 @@ test('only the approved cover rewrite strings may say refresh; other pages rerea
   assert.deepEqual(said.filter(words => coverHelp.includes(words)), coverHelp);
   // Health reports overdue requests. Its labels do not ask the reader to reload.
   const healthReport = [
+    'health.mjs: refresh_requests',
+    "health.mjs: hasn't refreshed the cover",
     'health.mjs: refresh-requests',
     'health.mjs: Refresh requests',
     "health.mjs: ${row.kind === 'cover_refresh' ? 'Cover refresh' : 'Message update'} in ${row.topic_title}",

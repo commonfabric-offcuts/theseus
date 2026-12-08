@@ -423,7 +423,13 @@ returns:
 
 For either watcher report, `more` means additional matching rows are waiting.
 Health links to the source and shows the reader's current authorized view.
-Both reports use the existing Health read.
+Both supply a red key to the committed Health light while an overdue wait
+remains. Core's existing Health deadline settles the first threshold crossing
+and records one notice in the source topic. The notice links to the public
+source and leaves topic work state alone. The alert clears with the underlying
+write or direct reply, even after delivery acknowledgement. Existing overdue
+waits are listed on upgrade. Notices begin when a threshold crosses on the
+new version. Private messages do not go through this notice path.
 
 The disk row's `machine.disk_history` holds up to 120 successful samples from
 the last two hours, each `[sample_ms, free_bytes]`. The Health trend leaves a

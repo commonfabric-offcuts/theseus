@@ -37,31 +37,6 @@ REQUEST_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM refresh_requests)"
 
 
 class RefreshDelivery:
-    def _health_refresh_requests(self, db, actor, before_ms):
-        # The durable act, rather than delivery acknowledgement, owns completion.
-        # This walks request records and probes their indexed latest acts.
-        rows = db.execute(
-            "SELECT r.kind,r.topic_id,r.message_id,r.created_ms,a.name,"
-            "substr(CAST(t.title AS BLOB),1,256) AS title "
-            "FROM refresh_requests r JOIN topics t ON t.id=r.topic_id JOIN actors a ON a.id=r.recipient_id "
-            "WHERE r.created_ms<=? AND r.act_id=(SELECT id FROM message_acts "
-            "WHERE message_id=r.message_id AND kind=r.kind AND owner='' ORDER BY revision DESC LIMIT 1) "
-            "ORDER BY r.rowid DESC", (before_ms,))
-        items = []
-        for row in rows:
-            try:
-                self._acted_message(db, actor, {"message_id": row["message_id"]})
-            except Refusal as error:
-                if error.code != "FORBIDDEN":
-                    raise
-                continue
-            if len(items) == 5:
-                return {"items": items, "more": True}
-            title, _ = _prefix(row["title"], 256)
-            items.append({"kind": row["kind"], "topic_id": row["topic_id"], "message_id": row["message_id"],
-                          "topic_title": title, "requested_ms": row["created_ms"], "agent": row["name"]})
-        return {"items": items, "more": False} if items else None
-
     def _request_readable(self, db, actor, row):
         request = db.execute("SELECT recipient_id,message_id FROM refresh_requests WHERE id=?", (row["request_id"],)).fetchone()
         if request is None or request["recipient_id"] != actor or self._actor_kind(db, actor) != "agent":

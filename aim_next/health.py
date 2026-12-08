@@ -52,13 +52,14 @@ import json
 import os
 import re
 import uuid
+from urllib.parse import urlencode
 
 from .contract import ACTOR_SEAT_ENDED, Refusal, _prefix
 from .database_contention import longest_write
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
-from . import codex_quota, machine_health, mail_watcher_health, owner_signal, runner_faults
+from . import codex_quota, health_watchers, machine_health, mail_watcher_health, owner_signal, runner_faults
 from .agent_roles import ROLE_MASK_SQL, role_holders, roles_in_mask
 
 
@@ -672,7 +673,7 @@ class Health:
             "AND NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=:agent AND end_state='ended')",
             {"agent": agent}).fetchone())
 
-    def _health_reds(self, db, now, routes=None):
+    def _health_reds(self, db, now, routes=None, watches=None):
         """What is red, from Core's facts alone, as {key: fact}: one rule for the page and its link.
 
         "runner" while no runner sends wakes: it paused or ended (a fault Core
@@ -689,6 +690,8 @@ class Health:
         by the page, not recorded, so it is never here."""
         from .wake_health import PARKED_AFTER
         routes = self._health_routes(db) if routes is None else routes
+        if watches is None:
+            watches = health_watchers.scope(db, release_workspace_id(db))
         reds = {}
         signal_recipients = owner_signal.signal_recipients(self.path, self.instance_id)
         if signal_recipients and owner_signal.has_retry(db, signal_recipients):
@@ -719,6 +722,8 @@ class Health:
                 fact = self._parked_fact(db, row)
                 if fact["waiting"]:
                     reds["parked:" + agent] = fact
+        for key in health_watchers.red_groups(db, watches, now):
+            reds[key] = {"kind": key, "posted": False}
         return reds
 
     @staticmethod
@@ -782,11 +787,13 @@ class Health:
         whether it advanced the commit."""
         clock_posted = self._clock_settle_due(db, now)
         routes = self._health_routes(db)
-        every = self._health_reds(db, now, routes)
-        posted = self._health_tell(db, now, routes, every) or clock_posted
+        watches = health_watchers.scope(db, release_workspace_id(db))
+        watcher_posted = self._health_watch_notices(db, now, watches)
+        every = self._health_reds(db, now, routes, watches)
+        posted = self._health_tell(db, now, routes, every) or clock_posted or watcher_posted
         if posted:
-            every = self._health_reds(db, now, routes)
-        red, due = sorted(every), self._health_due(db, now, every)
+            every = self._health_reds(db, now, routes, watches)
+        red, due = sorted(every), self._health_due(db, now, every, watches)
         kept = dict(db.execute("SELECT key,value FROM metadata WHERE key IN (?,?)", (LIGHT_KEY, DUE_KEY)))
         previous = {}
         try:
@@ -796,11 +803,8 @@ class Health:
             previous = {}
             light_changed = True
         due_changed = kept.get(DUE_KEY) != (None if due is None else str(due))
-        # While every commit ends here, light_changed never decides alone (a mutant dropping it
-        # survives, equivalently): with no act, what is red changes only when a running runner's
-        # lease ends, and that same moment moves what is kept as due (to when the absence will be
-        # told) or, if the settling comes later than that, changes what is told. It is kept for a
-        # kept light that is missing or unreadable, which only a commit outside this step leaves.
+        # A timer settlement can move the next deadline or light without another act.
+        # Keep the light even if a commit outside this step left it missing or unreadable.
         if not (always or posted or light_changed or due_changed):
             return False
         self._advance_commit_seq(db)
@@ -885,7 +889,7 @@ class Health:
             db.execute("RELEASE health_notice")
         return True
 
-    def _health_due(self, db, now, reds):
+    def _health_due(self, db, now, reds, watches):
         """The next moment what is red, or what is told, changes with no act at all, or None.
 
         The running runner's lease's end (it is red once that passes
@@ -894,12 +898,50 @@ class Health:
         state = self._runner_state(db)
         clock_due = self._clock_next_due(db)
         moments = [] if clock_due is None else [clock_due]
+        watch_due = health_watchers.next_due(db, watches)
+        if watch_due is not None:
+            moments.append(watch_due if watch_due > now else now + 1000)
         if state["state"] == "running" and state["lease_until_ms"] is not None and state["lease_until_ms"] > now:
             moments.append(state["lease_until_ms"])
         runner = reds.get("runner")
         if runner is not None and not runner["posted"] and runner["tell_ms"] is not None:
             moments.append(runner["tell_ms"])
         return min(moments) if moments else None
+
+    def _health_watch_notices(self, db, now, watches):
+        """Post each threshold once beside its public source using the existing notice author."""
+        ready = health_watchers.due(db, watches, now)
+        if not ready:
+            return False
+        author = self._health_author(db)
+        for row in ready:
+            agents = [agent[0] for agent in db.execute(
+                "SELECT agent_id FROM health_watches WHERE source_id=? AND closed=0 ORDER BY agent_id",
+                (row["source_id"],))]
+            db.execute("UPDATE health_watches SET noticed=1 WHERE source_id=?", (row["source_id"],))
+            if not author:
+                continue
+            topic = db.execute("SELECT * FROM topics WHERE id=?", (row["topic_id"],)).fetchone()
+            if self._closed(db, topic["workspace_id"]) is not None:
+                continue
+            words, source = {
+                "owner_post": ("answered this post after five minutes", "post"),
+                "cover_refresh": ("refreshed this cover after ten minutes", "dossier"),
+                "message_refresh": ("updated this message after ten minutes", "message"),
+            }[row["kind"]]
+            link = "/?" + urlencode({"topic": topic["id"], "message": row["message_id"]})
+            verb = "has" if len(agents) == 1 else "have"
+            body = f"Health: {_names(agents)} {verb} not {words}. [Open the {source}]({link})."
+            db.execute("SAVEPOINT health_watch_notice")
+            try:
+                self._publish(db, HEALTH_ACTOR, "health-" + uuid.uuid4().hex, topic["id"],
+                              {"body": body, "attachments": [], "quotes": [], "addressees": []},
+                              topic=topic, record_only=True)
+            except Refusal:
+                # The indexed wait stays visible even when a closed or full topic cannot take a notice.
+                db.execute("ROLLBACK TO health_watch_notice")
+            db.execute("RELEASE health_watch_notice")
+        return True
 
     @staticmethod
     def _health_author(db):
@@ -951,41 +993,42 @@ class Health:
         unit = 'item' if waiting == 1 else 'items'
         return f'No release in {elapsed_ms // MINUTE_MS} min; {waiting} approved {unit} waiting'
 
-    def _health_owner_posts(self, db, actor, workspace_id, before_ms):
+    def _health_watch_report(self, db, actor, kinds, owner, now):
         from .message_edit import current_words
         from .reply_intent import _authored_parts
 
-        # Scope to the pipeline owner's writing and the indexed replies to each
-        # post. Reading or acknowledging a delivery does not answer the post.
+        refresh = owner is None
+        marks = ",".join("?" for _ in kinds)
         rows = db.execute(
-            "SELECT m.id AS message_id,m.topic_id,m.sent_ms,a.name,owner.name AS owner_name,"
-            "substr(CAST(t.title AS BLOB),1,256) AS topic_title "
-            "FROM messages m JOIN topics t ON t.id=m.topic_id JOIN actors owner ON owner.id=m.author_id "
-            "JOIN json_each(m.addressees) addressed JOIN actors a ON a.id=addressed.value "
-            "WHERE m.author_id=(SELECT owner_id FROM workspaces WHERE id=?) AND m.sent_ms<=? "
-            "AND m.private_to IS NULL AND m.writer_id IS NULL "
-            "AND (m.operation_id IS NULL OR m.operation_id NOT LIKE 'cli-%') AND a.kind='agent' "
-            "AND NOT EXISTS (SELECT 1 FROM message_removals removed WHERE removed.message_id=m.id) "
-            "AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.reply_to=m.id AND q.author_id=a.id "
-            "AND q.private_to IS NULL AND NOT EXISTS (SELECT 1 FROM message_removals removed WHERE removed.message_id=q.id)) "
-            "ORDER BY m.seq DESC,a.id", (workspace_id, before_ms))
+            "SELECT h.kind,h.message_id,h.deadline_ms,m.topic_id,a.name,author.name AS owner_name,"
+            "substr(CAST(t.title AS BLOB),1,256) AS title "
+            "FROM health_watches h JOIN messages m ON m.id=h.message_id "
+            "JOIN topics t ON t.id=m.topic_id JOIN actors a ON a.id=h.agent_id "
+            "JOIN actors author ON author.id=m.author_id "
+            f"WHERE h.closed=0 AND h.kind IN ({marks}) AND h.owner_id IS ? AND h.deadline_ms<=? "
+            "ORDER BY h.deadline_ms DESC,h.source_id DESC,h.agent_id", (*kinds, owner, now))
         items = []
         for row in rows:
             try:
-                self._topic(db, actor, row["topic_id"])
+                self._acted_message(db, actor, {"message_id": row["message_id"]})
             except Refusal as error:
                 if error.code != "FORBIDDEN":
                     raise
                 continue
             if len(items) == 5:
                 return {"items": items, "more": True}
-            title, _ = _prefix(row["topic_title"], 256)
-            body, _, _ = current_words(db, row["message_id"], plain=True)
-            first = " ".join(next(_authored_parts(body), "").split())
-            preview = first if len(first) <= 40 else first[:39].rstrip() + "…"
-            items.append({"topic_id": row["topic_id"], "message_id": row["message_id"],
-                          "topic_title": title, "sent_ms": row["sent_ms"], "agent": row["name"],
-                          "post_preview": preview, "owner_name": row["owner_name"]})
+            title, _ = _prefix(row["title"], 256)
+            item = {"topic_id": row["topic_id"], "message_id": row["message_id"],
+                    "topic_title": title, "agent": row["name"]}
+            if refresh:
+                item.update(kind=row["kind"], requested_ms=row["deadline_ms"] - health_watchers.REFRESH_DELAY_MS)
+            else:
+                body, _, _ = current_words(db, row["message_id"], plain=True)
+                first = " ".join(next(_authored_parts(body), "").split())
+                preview = first if len(first) <= 40 else first[:39].rstrip() + "…"
+                item.update(sent_ms=row["deadline_ms"] - health_watchers.POST_DELAY_MS,
+                            post_preview=preview, owner_name=row["owner_name"])
+            items.append(item)
         return {"items": items, "more": False} if items else None
 
     def _view_health(self, db, actor, args):
@@ -1087,12 +1130,13 @@ class Health:
             answer['mail_watcher'] = watcher
         if release_gap is not None:
             answer['release_gap'] = release_gap
-        refreshes = self._health_refresh_requests(db, actor, now - 10 * MINUTE_MS)
+        refreshes = self._health_watch_report(db, actor, health_watchers.REFRESH_KINDS, None, now)
         if refreshes is not None:
             answer['refresh_requests'] = refreshes
         from . import queue_wake
         if workspace_id is not None:
-            owner_posts = self._health_owner_posts(db, actor, workspace_id, now - 5 * MINUTE_MS)
+            owner_id, = db.execute("SELECT owner_id FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
+            owner_posts = self._health_watch_report(db, actor, (health_watchers.POST_KIND,), owner_id, now)
             if owner_posts is not None:
                 answer["owner_posts"] = owner_posts
             _, warning = queue_wake.build_target(self, db, now, workspace_id)
@@ -1132,6 +1176,14 @@ def report_lines(answer, at):
         problems.append("The agent runner is %s, so no wakes are going out." % runner_words)
     signal = answer.get("owner_signal") or {}
     signal_people = signal.get("recipients", [{"name": "Tony", **signal}])
+    if "refresh_requests" in red:
+        for row in (answer.get("refresh_requests") or {}).get("items", ()):
+            action = "hasn't refreshed the cover" if row["kind"] == "cover_refresh" else "hasn't updated the message"
+            problems.append(f"{row['agent']} {action} in {row['topic_title']}" + when(row["requested_ms"]) + ".")
+    if "owner_posts" in red:
+        for row in (answer.get("owner_posts") or {}).get("items", ()):
+            problems.append(f"{row['agent']} hasn't answered {row['owner_name']}'s post in {row['topic_title']}"
+                            + when(row["sent_ms"]) + ".")
     if "owner_signal" in red:
         for person in signal_people:
             retrying = person.get("retrying", 0)

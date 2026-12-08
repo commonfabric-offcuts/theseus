@@ -19,17 +19,28 @@ test('Health links to current refresh work and clears it on the next read', asyn
   const host = doc.createElement('div');
   const item = { kind: 'cover_refresh', topic_id: 't1', message_id: 'root', topic_title: 'Release queue',
     requested_ms: NOW - 10 * MIN, agent: 'Builder' };
-  let report = answer({ refresh_requests: { items: [item], more: false } });
+  const post = { topic_id: 't1', message_id: 'post', topic_title: 'Release queue', sent_ms: NOW - 5 * MIN,
+    agent: 'Builder', owner_name: 'Tony', post_preview: 'Can you check the…' };
+  let report = answer({ red: ['owner_posts', 'refresh_requests'],
+    refresh_requests: { items: [item], more: false }, owner_posts: { items: [post], more: false } });
   const page = new HealthPage({ host, doc, read: async () => report, now: () => NOW });
   await page.load();
   const line = host.querySelector('[data-key=refresh-requests]');
   assert.match(line.querySelector('summary').text, /Refresh requests: 1 waiting on agents/);
   assert.equal(line.querySelector('a').text, 'Cover refresh in Release queue');
   assert.equal(line.querySelector('a').href, '/?topic=t1&message=root');
-  assert.deepEqual(healthProblems(report, { now: NOW }), []);
+  const posted = host.querySelector('[data-key=owner-posts]');
+  assert.match(posted.querySelector('summary').text, /Posts to agents: 1 waiting on agents/);
+  assert.equal(posted.querySelector('a').text, '“Can you check the…” in Release queue');
+  assert.equal(posted.querySelector('a').href, '/?topic=t1&message=post');
+  assert.deepEqual(healthProblems(report, { now: NOW }), [
+    "Builder hasn't refreshed the cover in Release queue since 8:50 AM.",
+    "Builder hasn't answered Tony's post in Release queue since 8:55 AM.",
+  ]);
   report = answer();
   await page.load();
   assert.equal(host.querySelector('[data-key=refresh-requests]'), null);
+  assert.equal(host.querySelector('[data-key=owner-posts]'), null);
 });
 
 test('Health shows the Build-role warning when Core keeps the previous queue target', () => {
