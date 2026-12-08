@@ -14,6 +14,7 @@ import { laterActs, stackCover } from '../web/stack-order.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
+import { clock, repaintTimes } from '../web/times.mjs';
 const NAMES = { owner: 'Ana', 'agent-a': 'Scout', 'agent-b': 'Pilot' };
 const nameOf = id => NAMES[id] ?? id;
 const context = (viewer = 'owner') => ({ viewer, nameOf, topicId: 't-1' });
@@ -291,4 +292,39 @@ test('864 cover written query link stays active alongside 963 formatted words', 
   const authored = words.querySelector('.md-p');
   assert.equal(authored.text, 'Discussed: literal\nNext: The smoke checks', 'labels and link words remain exact');
   assert.equal([...words.descendants()].find(node => node.tag === 'strong').text, 'literal');
+});
+
+test('authored fold times keep their dates and update in the same reading row', () => {
+  const doc = miniDocument();
+  const now = new Date(2026, 11, 8, 10, 30).getTime();
+  const yesterday = new Date(2026, 11, 7, 9, 20).getTime();
+  const read = { ...COVER, sections: [
+    { key: 'what', text: 'The same words', at_ms: yesterday },
+    { key: 'when', text: 'Today', at_ms: now },
+    { key: 'who', text: 'No recorded time' },
+  ] };
+  const originalNow = clock.now;
+  clock.now = () => now;
+  try {
+    const sheet = coverSheet(doc, read, context());
+    const [what, when, who] = sheet.querySelectorAll('.cover-field');
+    const heading = what.children[0].children[0];
+    const time = row => row.querySelector('.cover-section-written');
+    assert.equal(time(what).textContent, '9:20 AM Mon Dec 7');
+    assert.equal(time(when).textContent, '10:30 AM');
+    assert.equal(time(who), null);
+    assert.equal(time(what).dateTime, new Date(yesterday).toISOString());
+    const next = { ...read, sections: [{ ...read.sections[0], at_ms: now }, ...read.sections.slice(1)] };
+    assert.notEqual(coverKey(read, context()), coverKey(next, context()));
+    assert.equal(coverSheet(doc, next, context(), sheet), sheet);
+    assert.equal(what.children[0].children[0], heading);
+    assert.equal(time(what).textContent, '10:30 AM');
+
+    clock.now = () => new Date(2026, 11, 9, 0, 1).getTime();
+    repaintTimes(sheet);
+    assert.equal(time(what).textContent, '10:30 AM Tue Dec 8');
+    assert.equal(time(when).textContent, '10:30 AM Tue Dec 8');
+  } finally {
+    clock.now = originalNow;
+  }
 });

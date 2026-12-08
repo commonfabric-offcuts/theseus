@@ -22,7 +22,7 @@ import re
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
-from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, owners_word, shown, stored_value, written
+from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, owners_word, section_written_times, stored_value, written
 from .delivery import _now_ms
 from .message_edit import withheld
 from .prediction_miss import remember_cover
@@ -360,13 +360,23 @@ class Covers:
         return (ask_waits(db, topic, ask, ref["actor_id"])
                 and chart_ask_matches_item(db, workspace, ask["id"], ref["number"], release_by_workspace))
 
-    def _record_cover(self, db, actor, message, before, value, revision, note=None, *, tell=True):
+    def _record_cover(self, db, actor, message, before, value, revision, note=None, *, tell=True, section_patch=None):
         entry = {"changed_fields": changed_cover_fields(before, value)}
         if note is not None:
             entry["note"] = note
         if before.get("stands") != value.get("stands"):
             remember_cover(self, db, message["id"], before.get("stands"), value.get("stands"), revision)
-        return self._record_act(db, "cover", message, "", actor, dict(value, revision_entry=entry), revision, tell=tell)
+        at_ms = None
+        recorded = dict(value, revision_entry=entry)
+        if sections := value.get("sections"):
+            times = section_written_times(db, message["id"], before)
+            if section_patch:
+                at_ms = _now_ms()
+                times.update((key, at_ms) for key in section_patch if key in sections)
+            recorded["section_written_ms"] = {key: stamp for key, stamp in times.items() if key in sections}
+        else:
+            recorded.pop("section_written_ms", None)
+        return self._record_act(db, "cover", message, "", actor, recorded, revision, tell=tell, at_ms=at_ms)
 
     def _command_stack_birth(self, db, actor, envelope):
         root, topic = self._acted_message(db, actor, envelope["target"])
@@ -477,12 +487,13 @@ class Covers:
         if has_cover_words(value) and not has_cover_words(before) and not value.get("birth", {}).get("nature"):
             cover_nature(None)
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"]}
-        if value == before and note is None:
+        restates_section = section_patch and any(section_patch.values())
+        if value == before and note is None and not restates_section:
             acts = current_acts(db, actor, [message["id"]]).get(message["id"], EMPTY)
             if "cover_nature" in acts:
                 result["nature"] = acts["cover_nature"]
             return dict(result, cover=acts["cover"], cover_revision=current, changed=False), []
-        version = self._record_cover(db, actor, message, before, value, current + 1, note)
+        version = self._record_cover(db, actor, message, before, value, current + 1, note, section_patch=section_patch)
         version = self._cover_refreshed(db, actor, message, before, value, current + 1, version)
         acts = current_acts(db, actor, [message["id"]])[message["id"]]
         if "cover_nature" in acts:

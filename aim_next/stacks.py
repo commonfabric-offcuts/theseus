@@ -296,6 +296,8 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
                     (row["topic_id"],)).fetchone()
             owner = owners[row["topic_id"]]
             value = cover_values.stored_value(row["value"])
+            if value.get("sections") and "section_written_ms" not in value:
+                value["section_written_ms"] = cover_values.section_written_times(db, row["message_id"], value)
             acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
                                                row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
                                                owner_name=owner["owner_name"])
@@ -1186,7 +1188,7 @@ class Stacks:
         return {"root": db.execute("SELECT id,topic_id,seq FROM messages WHERE id=?", (root,)).fetchone(),
                 "aside_revision": self._act_revision(db, root, "aside", actor) + 1}
 
-    def _record_act(self, db, kind, message, owner, actor, value, revision, tell=True, order=True):
+    def _record_act(self, db, kind, message, owner, actor, value, revision, tell=True, order=True, *, at_ms=None):
         """Records an act as its next row and tells who hears of it: a personal act its reader, a shared one
         everyone who reads the message. Returns the row's id, the version the change is announced at. tell: False
         leaves the telling to the caller, which records several rows and tells once, at the last."""
@@ -1206,7 +1208,8 @@ class Stacks:
             affected_waits = self._cover_wait_roots(db, [message["id"]])
         version = db.execute("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) VALUES (?,?,?,?,?,?,?,?,?)",
                              (kind, message["id"], message["topic_id"], message["seq"], owner, actor,
-                              json.dumps(value, separators=(",", ":"), ensure_ascii=False), _now_ms(), revision)).lastrowid
+                              json.dumps(value, separators=(",", ":"), ensure_ascii=False),
+                              _now_ms() if at_ms is None else at_ms, revision)).lastrowid
         if kind == "cover":
             self._index_cover_wait(db, message, value)
         if kind == "join":

@@ -39,10 +39,10 @@ let coverActions = null;
 export const configureCoverActions = actions => { coverActions = actions; };
 
 function writtenSections(cover) {
-  const sections = new Map((cover.sections ?? []).map(({ key, text }) => [key, text]));
+  const sections = new Map((cover.sections ?? []).map(section => [section.key, section]));
   return Object.entries(SECTION_LABELS).flatMap(([key, label]) => {
-    const text = sections.get(key);
-    return text?.trim() ? [{ key, label, text }] : [];
+    const section = sections.get(key);
+    return section?.text?.trim() ? [{ ...section, label }] : [];
   });
 }
 
@@ -252,6 +252,14 @@ function waitsLabel(doc, owner, wait, context) {
   const label = context.readOnly ? element(doc, 'span', '', words) : waitLink(doc, words, wait, context);
   label.className = mine ? 'topic-state mine asks-you' : 'topic-state';
   return label;
+}
+
+function refreshSectionTime(row, next) {
+  const current = row.querySelector('.cover-section-written');
+  const incoming = next.querySelector('.cover-section-written');
+  if (current?.dataset.ms === incoming?.dataset.ms) return;
+  current?.remove();
+  if (incoming) row.children[0].children[0].append(incoming);
 }
 
 function refreshWaitState(row, next) {
@@ -863,7 +871,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     line('cover-criterion', [label, text]).append(element(doc, 'span', 'cover-label', label), ' ', quotable(words, 'done_when', text));
   }
   for (const field of sections) {
-    const { key, label, text } = field;
+    const { key, label, text, at_ms: at } = field;
     const title = element(doc, 'span', 'cover-section-label', label);
     const blocks = parseBlocks(text, { coverFragments: true });
     const nodes = formatNodes(text, { doc });
@@ -899,6 +907,11 @@ export function coverSheet(doc, cover, context, previous = null) {
     }
     summary.append(preview);
     if (progress) summary.append(progress);
+    if (Number.isSafeInteger(at) && at >= 0) {
+      const time = timeNode(at, doc, { dateYesterday: true });
+      time.className = 'cover-section-written';
+      summary.append(time);
+    }
     const evidence = foldCoverEvidence(doc, nodes, blocks);
     if (key === 'settled') {
       const makeRule = !ctx.readOnly && quote && coverActions?.makeRule && ((button, start, end) => {
@@ -1068,7 +1081,10 @@ export function coverSheet(doc, cover, context, previous = null) {
     const desired = new Map([...sheet.children].filter(node => rows.has(node)).map(node => {
       const key = rows.get(node);
       const retained = preferred.get(node) ?? available.get(key)?.shift() ?? node;
-      if (retained !== node) refreshWaitState(retained, node);
+      if (retained !== node) {
+        refreshWaitState(retained, node);
+        if (node.classList.contains('cover-field')) refreshSectionTime(retained, node);
+      }
       return [retained, key];
     }));
     for (const node of [...previous.children]) if (!desired.has(node)) node.remove();

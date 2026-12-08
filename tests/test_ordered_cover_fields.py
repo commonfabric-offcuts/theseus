@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
 
 from aim_next import Store
 import test_agent_verbs
@@ -26,6 +27,55 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
     def read(self, root=None, actor="owner"):
         return self.store.view(actor, "dossier_cover", {"message_id": root or self.root})
 
+    def test_section_times_follow_named_writes_with_identical_words_and_retries(self):
+        sections = {"what": "North beds", "when": "Saturday", "who": "Crew",
+                    "how": "| Slot | Work |\n| --- | --- |\n| Now | Inspect |"}
+        with patch("aim_next.covers._now_ms", return_value=1000):
+            initial = self.committed(self.write({"sections": sections}))["cover"]
+        self.assertEqual({row["at_ms"] for row in initial["sections"]}, {1000})
+        self.assertEqual(initial["at_ms"], 1000)
+
+        with patch("aim_next.covers._now_ms", return_value=2000):
+            code, out, err = self.run_cli("cover", self.root, "--now", "Water")
+            self.assertEqual((code, err), (0, ""), out)
+        partial = self.read()["cover"]
+        times = {row["key"]: row["at_ms"] for row in partial["sections"]}
+        self.assertEqual(times, {"what": 1000, "when": 1000, "who": 1000, "how": partial["at_ms"]})
+
+        sections["how"] = sections["how"].replace("Inspect", "Water")
+        write = ("stack.cover", {"sections": sections}, {"message_id": self.root}, {"cover_revision": 2})
+        with patch("aim_next.covers._now_ms", return_value=3000):
+            first = self.committed(self.command(*write, actor="agent-a", op="repeat-cover"))
+        with patch("aim_next.covers._now_ms", return_value=4000):
+            retry = self.committed(self.command(*write, actor="agent-a", op="repeat-cover"))
+        self.assertEqual(retry, first)
+        self.assertEqual(first["cover_revision"], 3)
+        self.assertEqual(self.history()["items"][0]["changed_fields"], [])
+        self.store = Store(self.path, "test-instance", expected_binding=self.binding)
+        self.assertEqual({row["at_ms"] for row in self.read()["cover"]["sections"]}, {3000})
+
+        self.committed(self.write({"sections": {"what": None}}, 3))
+        with patch("aim_next.covers._now_ms", return_value=5000):
+            restored = self.committed(self.write({"sections": {"what": "North beds"}}, 4))["cover"]
+        self.assertEqual(restored["sections"][0]["at_ms"], 5000)
+        self.assertEqual(self.read()["cover"]["sections"], restored["sections"])
+
+    def test_legacy_sections_recover_their_last_authored_change(self):
+        with patch("aim_next.covers._now_ms", return_value=1000):
+            self.committed(self.write({"sections": {"what": "North beds", "when": "Saturday"}}))
+        with patch("aim_next.covers._now_ms", return_value=2000):
+            self.committed(self.write({"sections": {"when": "Sunday"}}, 1))
+        self.committed(self.write({"note": "Record note"}, 2))
+        self.sql("UPDATE message_acts SET value=json_remove(value,'$.section_written_ms','$.revision_entry') "
+                 "WHERE kind='cover' AND message_id=?", (self.root,))
+        sections = self.read()["cover"]["sections"]
+        self.assertEqual(sections, [
+            {"key": "what", "text": "North beds", "at_ms": 1000},
+            {"key": "when", "text": "Sunday", "at_ms": 2000},
+        ])
+        self.committed(self.write({"stands": "Revised lead"}, 3))
+        self.assertEqual(self.read()["cover"]["sections"], sections)
+
     def test_ordered_section_patch_keeps_the_existing_cover_and_owner_acceptance(self):
         self.committed(self.write({"stands": "Existing cover", "waiting": [{"text": "Plant?", "default": "Saturday"}],
                                    "payload": {"text": "The north beds", "message_id": self.answer, "kind": "answer"}}))
@@ -45,7 +95,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
         found = self.read()["cover"]
         self.assertEqual(found["owner_name"], owner_name)
-        self.assertEqual(found["sections"], [{"key": key, "text": text} for key, text in [
+        self.assertEqual(found["sections"], [{"key": key, "text": text, "at_ms": found["at_ms"]} for key, text in [
             ("why", "Prepare for winter"), ("what", "Two beds\n\nSix trays"), ("how", "Water before planting"),
             ("when", "Saturday"), ("who", "Garden crew"), ("where", "North beds")]])
         for field in ("stands", "waiting", "payload"):
@@ -56,14 +106,15 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
             self.assertEqual(item["stack_position"]["cover"]["sections"], found["sections"])
         self.committed(self.write({"sections": {"what": "Four beds", "where": None}}, revision=3))
         final = self.read()["cover"]
-        self.assertEqual(final["sections"][1], {"key": "what", "text": "Four beds"})
+        self.assertEqual(final["sections"][1], {"key": "what", "text": "Four beds", "at_ms": final["at_ms"]})
         self.assertEqual([item["key"] for item in final["sections"]], ["why", "what", "how", "when", "who"])
 
     def test_cli_settled_patches_the_same_cover_and_preserves_markdown(self):
         code, _, usage = self.run_cli("--help")
         self.assertEqual(code, 2)
         self.assertIn("--settled TEXT", usage)
-        self.committed(self.write({"stands": "Existing cover", "sections": {"log": "Checked Tuesday"}}))
+        original = self.committed(self.write({"stands": "Existing cover", "sections": {"log": "Checked Tuesday"}}))["cover"]
+        log = original["sections"][0]
         words = "✓ Team agreed  \r\n  Keep the **north beds**.\r\n\r\nPlain authored text."
         expected_text = words.replace("\r\n", "\n")
         options = ("cover", self.answer, "--settled", words)
@@ -75,19 +126,22 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(read["cover_revision"], 2)
         self.assertEqual(read["cover"]["stands"], "Existing cover")
         self.assertEqual(read["cover"]["sections"], [
-            {"key": "settled", "text": expected_text}, {"key": "log", "text": "Checked Tuesday"},
+            {"key": "settled", "text": expected_text, "at_ms": read["cover"]["at_ms"]}, log,
         ])
         stored = self.sql("SELECT value FROM message_acts WHERE message_id=? AND kind='cover' AND revision=2",
                           (self.root,))[0][0]
         self.assertEqual(json.loads(stored)["sections"], {"settled": expected_text, "log": "Checked Tuesday"})
         code, output, error = self.run_cli(*options)
         self.assertEqual((code, error), (0, ""), output)
-        self.assertIn("no change to the cover", output)
-        self.assertEqual(self.read(), read)
+        self.assertIn("revision 3", output)
+        refreshed = self.read()["cover"]
+        self.assertEqual(refreshed["sections"], [
+            {"key": "settled", "text": expected_text, "at_ms": refreshed["at_ms"]}, log,
+        ])
 
-        code, output, error = self.run_cli("cover", self.root, "--expected", "2", "--settled", "")
+        code, output, error = self.run_cli("cover", self.root, "--expected", "3", "--settled", "")
         self.assertEqual((code, error), (0, ""), output)
-        self.assertEqual(self.read()["cover"]["sections"], [{"key": "log", "text": "Checked Tuesday"}])
+        self.assertEqual(self.read()["cover"]["sections"], [log])
 
     def test_section_writes_respect_revision_shape_and_aggregate_length(self):
         self.committed(self.write({"sections": {"why": "Care for the beds"}}))
@@ -102,7 +156,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
             with self.subTest(code=expected, revision=revision):
                 self.rejected(self.write(args, revision), expected)
         self.assertEqual(self.read(), before)
-        self.assertFalse(self.committed(self.write({"sections": {"why": "Care for the beds"}}, 1))["changed"])
+        self.assertFalse(self.committed(self.write({"sections": {"when": ""}}, 1))["changed"])
         self.committed(self.write({"sections": {"why": ""}}, 1))
         self.assertIsNone(self.read()["cover"])
         self.assertEqual(self.read()["nature"], "Tracking")
@@ -110,9 +164,10 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
     def test_whisper_sections_are_visible_only_to_the_whisper_readers(self):
         root = self.post("Between us", addressees=["agent-a"], whisper=True)
         words = "Private planting plan"
-        self.committed(self.write({"sections": {"what": words}}, root=root))
-        self.assertEqual(self.read(root, actor="agent-a")["cover"]["sections"], [{"key": "what", "text": words}])
-        self.assertEqual(self.read(root)["cover"]["sections"], [{"key": "what", "text": words}])
+        saved = self.committed(self.write({"sections": {"what": words}}, root=root))["cover"]
+        sections = [{"key": "what", "text": words, "at_ms": saved["at_ms"]}]
+        self.assertEqual(self.read(root, actor="agent-a")["cover"]["sections"], sections)
+        self.assertEqual(self.read(root)["cover"]["sections"], sections)
         self.assertEqual(self.read(root, actor="agent-b")["error"]["code"], "FORBIDDEN")
         public = self.store.view("agent-b", "topic_messages", {"topic_id": "t1", "limit": 20})
         self.assertNotIn(words, json.dumps(public))
@@ -150,7 +205,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
 
         code, output, error = self.run_cli("cover", self.answer, "--what", "Four beds")
         self.assertEqual((code, error), (0, ""), output)
-        self.assertTrue(output.startswith("no change to the cover"))
+        self.assertIn("revision 3", output)
         self.assertIn("  untouched sections: Why, Where, Log\n", output)
 
         code, output, error = self.run_cli("cover", self.answer)
@@ -167,10 +222,11 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         text = "- First step  \r\n    - Nested step\r\n\r\n| Bed | Status |\r\n| --- | --- |\r\n| North | Ready |"
         self.committed(self.write({"sections": {"log": "Earlier plan", "where": "North garden", "what": text,
                                                "who": " \n \t"}}))
-        self.assertEqual(self.read()["cover"]["sections"], [
-            {"key": "what", "text": text.replace("\r\n", "\n")},
-            {"key": "where", "text": "North garden"},
-            {"key": "log", "text": "Earlier plan"}])
+        cover = self.read()["cover"]
+        self.assertEqual(cover["sections"], [
+            {"key": "what", "text": text.replace("\r\n", "\n"), "at_ms": cover["at_ms"]},
+            {"key": "where", "text": "North garden", "at_ms": cover["at_ms"]},
+            {"key": "log", "text": "Earlier plan", "at_ms": cover["at_ms"]}])
         self.committed(self.write({"sections": {"log": ""}}, 1))
         self.assertEqual([part["key"] for part in self.read()["cover"]["sections"]], ["what", "where"])
 
@@ -221,7 +277,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual((code, err), (0, ""), output)
         self.assertIn("revision 1", output)
         self.committed(self.write({"sections": {"what": "Trail checked", "when": "Saturday"}}, 1))
-        self.assertFalse(self.committed(self.write({"sections": {"when": "Saturday"}}, 2))["changed"])
+        self.assertFalse(self.committed(self.write({"sections": {"who": ""}}, 2))["changed"])
         code, output, err = self.run_cli("cover", self.answer, "--expected", "2", "--note", "Corrected the trail label")
         self.assertEqual((code, err), (0, ""), output)
         page = self.history()

@@ -38,13 +38,14 @@ A cover with every field clear is no cover, and the page shows none.
 keeps a short plain-text note with the new revision. The note is at most 300
 characters after whitespace is folded. On a dossier with a recorded cover,
 `cover --note` can record a correction without changing the cover's fields.
-A write with unchanged fields and no note keeps its existing revision.
+A write that only repeats other fields and has no note keeps its revision.
+Restating a nonempty section records a new revision, even when its Markdown is
+identical. The Record still lists fields whose words actually changed.
 
 Core stores the note and the names of fields that actually changed in the
 same immutable act as the cover. This adds no message, delivery, unread
 mark or reply count. Older revisions derive their changed fields from
-adjacent acts. The current cover and feed projections keep their existing
-shape.
+adjacent acts.
 
 Opening a closed dossier's Record calls `dossier_cover_revisions` with its
 root `message_id`. The read returns `topic_id`, `root_id`, and a bounded
@@ -77,8 +78,21 @@ aim-next cover ROOT --expected 2 --why "Keep the north beds watered" \
 ```
 
 Readers see the written sections as an ordered array of `key` and `text`
-objects, skipping blank fields. Optional Settled appears after Where and before Log.
-The plain CLI
+objects, skipping blank fields. A section carries `at_ms` when Core knows its
+last authored write. Setting or restating a section records the cover revision's
+own time for that section. Clearing it drops its time. A partial write leaves
+the other times alone. Automatic release, forecast, wait and Done changes
+preserve the authored times. A timing-only revision leaves refresh requests
+pending until the writer changes the cover words.
+
+For covers written before section times were recorded, Core looks for the
+latest authored text change within the last 40 revisions. A section with no
+recorded write in that window omits `at_ms` until it is written again.
+
+The closed section row shows its authored time at the right. It
+uses the viewer's local time today and includes the date on earlier days.
+Opening the fold hides the time. Optional Settled appears after Where and
+before Log. The plain CLI
 shows the first nonempty line of each section. Use `aim-next --json cover ROOT`
 to read the full Markdown. Standing words are the lead for a structured
 cover. Use one or two plain sentences there.
