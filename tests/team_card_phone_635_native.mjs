@@ -71,6 +71,16 @@ try {
         assert.match(await queue.textContent(), /^1 ask · “Please check the revised layout/);
         assert.ok((await queue.textContent()).length >= 150);
         assert.equal(await queue.evaluate(button => getComputedStyle(button).textOverflow), 'ellipsis');
+        const queueSection = card.locator('.agent-card-queue');
+        assert.equal(await queueSection.getByRole('heading').textContent(), 'Its queue');
+        const queueLines = await queueSection.getByRole('listitem').allTextContents();
+        assert.equal(queueLines.length, 3);
+        assert.match(queueLines[0], /^\d+ messages to handle$/);
+        assert.match(queueLines[1], /^1 ask · “Please check/);
+        assert.equal(queueLines[2], 'Build item 230');
+        const activity = card.locator('.agent-card-activity');
+        assert.match(await activity.textContent(), /^Wrote (just now|.+ ago) · Hosted$/);
+        assert.equal(await activity.evaluate(node => node.scrollWidth <= node.clientWidth), true);
         await press(queue);
         const asks = page.getByRole('dialog', { name: 'Open asks · Builder' });
         await asks.getByRole('link').waitFor();
@@ -85,7 +95,12 @@ try {
         await press(card.getByRole('button', { name: 'Builder', exact: true }));
         const day = page.locator('[data-agent-view="agent-a"]');
         await day.locator('.agent-calendar').waitFor();
-        await day.locator('.agent-output-body .file-tile').nth(2).waitFor();
+        const dayOutputs = day.locator('.agent-output-body > .agent-output-grid');
+        await dayOutputs.locator('.file-tile').nth(5).waitFor();
+        assert.equal(await dayOutputs.evaluate(grid => {
+          const tiles = [...grid.querySelectorAll('.file-tile')].map(node => node.getBoundingClientRect());
+          return grid.scrollWidth <= grid.clientWidth && tiles[2].top === tiles[0].top && tiles[3].top > tiles[0].top;
+        }), true, 'the one-agent view keeps all six outputs in two rows');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
         assert.equal(await page.evaluate(() => visualViewport.scale), 1);
         await page.screenshot({ path: join(output, variant + '-day.png') });

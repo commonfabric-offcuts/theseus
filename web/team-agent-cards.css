@@ -333,7 +333,7 @@ dialog.agent-calendar-dialog {
 @media (max-width: 370px) {
   .agent-output-grid { grid-template-columns: repeat(2, minmax(0, 124px)); }
 }
-.agent-output-body > .agent-output-grid {
+.team-agent-card .agent-output-body > .agent-output-grid {
   grid-template-columns: none;
   grid-auto-flow: column;
   grid-auto-columns: 124px;
@@ -424,10 +424,27 @@ dialog.agent-calendar-dialog {
 .topic-agents-page .agent-card-gear { margin-inline-start: auto; flex: none; }
 .topic-agents-page .agent-card-for-you { flex: none; color: var(--accent); background: var(--soft); }
 .topic-agents-page .agent-card-where {
-  display: block;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: .55em;
   min-height: 0;
   margin-block: 0;
   line-height: 1.5;
+  white-space: normal;
+  overflow: visible;
+}
+.agent-card-place {
+  display: flex;
+  align-items: baseline;
+  gap: .25em;
+  flex: 1 1 17ch;
+  min-inline-size: min(17ch, 100%);
+  max-inline-size: 100%;
+  white-space: nowrap;
+}
+.agent-card-activity {
+  flex: none;
+  max-inline-size: 100%;
 }
 .topic-agents-page .agent-card-location {
   display: inline-grid;
@@ -443,9 +460,6 @@ dialog.agent-calendar-dialog {
   white-space: nowrap;
 }
 .topic-agents-page .agent-card-queue {
-  display: flex;
-  align-items: baseline;
-  gap: .3em;
   min-inline-size: 0;
   border-top: 1px solid var(--agent-tag, var(--line));
   margin: 0;
@@ -453,7 +467,8 @@ dialog.agent-calendar-dialog {
   font-size: .82rem;
   line-height: 1.5;
 }
-.agent-card-queue-actions { flex: 1; min-inline-size: 0; }
+.agent-card-queue-label { margin: 0; font: inherit; color: var(--muted); }
+.agent-card-queue-actions { list-style: none; margin: 0; padding: 0; }
 .agent-card-queue-actions :is(a, button) {
   display: inline-flex;
   align-items: center;
