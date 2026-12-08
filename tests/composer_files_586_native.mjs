@@ -192,9 +192,13 @@ try {
   checks.push('Pencil draft and files restore after navigation');
 
   if (phone) {
+    const sample = await control({ method: 'agent_message', source: 'topic', sender: 'person',
+      operation_id: '586-touch-card', topic_id: 't1', body: 'File and image for the touch check.',
+      attachments: [{ name: pdfName, pdf: pdf.toString('ascii') }, { name: 'Harbor image.png', png: [60, 40] }] });
+    assert.equal(sample.status, 'committed');
     await page.goto(origin + '/?topic=t1');
     await ready();
-    const card = page.locator(`.message-card[data-id="${message}"]`);
+    const card = page.locator(`.message-card[data-id="${sample.result.message_id}"]`);
     const cdp = await context.newCDPSession(page);
     for (const [target, label] of [
       [card.locator('.card-document .sent-file-tile').first(), 'PDF'],

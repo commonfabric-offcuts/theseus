@@ -63,7 +63,7 @@ export function attachmentActions({ attachment, source, topicId, scope, api, ins
 }
 
 export function wireFileOpen(control, options) {
-  const { attachment, source, api, instanceId, current, notice } = options;
+  const { attachment, source, api, instanceId, current, notice, downloads } = options;
   const actions = attachmentActions(options), doc = control.ownerDocument;
   const open = () => {
     if (!current()) return;
@@ -73,7 +73,7 @@ export function wireFileOpen(control, options) {
       return;
     }
     return openAttachment(control, { name: attachment.name, size: attachment.size_bytes,
-      read: async () => (await actions.read()).blob, current, notice });
+      read: async () => (await actions.read()).blob, current, notice, downloads });
   };
   control.onclick = event => { event.preventDefault(); event.stopPropagation(); return open(); };
   return { ...actions, open };
@@ -121,10 +121,10 @@ export function paintSentAttachmentTiles(strip, attachments, options) {
 
 // A file page shows verified metadata and leaves saving the bytes to Download.
 // The only URL carrying file bytes has an opaque content type.
-export async function openAttachment(control, { name, size, read, current, notice }) {
+export async function openAttachment(control, { name, size, read, current, notice, downloads }) {
   if (control.getAttribute('aria-busy') === 'true' || !current()) return;
   control.setAttribute('aria-busy', 'true');
-  let tab;
+  let tab, releaseDownload;
   try {
     tab = control.ownerDocument.defaultView.open('about:blank', '_blank');
     if (!tab) throw Error('Allow pop-ups to open the file.');
@@ -139,7 +139,20 @@ export async function openAttachment(control, { name, size, read, current, notic
     const download = doc.createElement('a');
     title.textContent = name;
     details.textContent = fileSize(size ?? bytes.size);
-    download.href = tab.URL.createObjectURL(bytes.slice(0, bytes.size, 'application/octet-stream'));
+    const urls = tab.URL;
+    const url = urls.createObjectURL(bytes.slice(0, bytes.size, 'application/octet-stream'));
+    releaseDownload = () => {
+      // A closed tab has already released the URLs it created.
+      if (!tab.closed && download.href === url) {
+        urls.revokeObjectURL(url);
+        download.removeAttribute('href');
+        download.textContent = 'File no longer available';
+      }
+      downloads?.delete(releaseDownload);
+    };
+    download.href = url;
+    downloads?.add(releaseDownload);
+    tab.addEventListener('pagehide', releaseDownload, { once: true });
     download.download = name;
     download.textContent = 'Download';
     main.className = 'attachment-file-page';
@@ -151,6 +164,7 @@ export async function openAttachment(control, { name, size, read, current, notic
     doc.body.replaceChildren(main);
     notice('');
   } catch (error) {
+    releaseDownload?.();
     tab?.close();
     if (current()) notice(error);
   } finally {

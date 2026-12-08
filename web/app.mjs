@@ -228,7 +228,7 @@ let readingStopped = false;
 // had its first fill, so no card the page counts as seen moves (noteRead).
 let laidOut = false;
 const listLoads = new Map();
-const candidates = new Map(), mediaURLs = new Set();
+const candidates = new Map(), mediaURLs = new Set(), readerFileDownloads = new Set();
 const review = $('version-review');
 let comparison = null, reviewSerial = 0, reviewOpener = null;
 // Whether each agent's wakes are getting through, said on its name where it is not.
@@ -1073,7 +1073,11 @@ function stopReadTracking() {
   seenEntries.clear(); halfShown.clear(); atMiddle.clear();
   if (topic?.kind === 'topic') coverReadEntries.clear();
 }
-function revokeMedia() { for (const url of mediaURLs) URL.revokeObjectURL(url); mediaURLs.clear(); }
+function revokeMedia() {
+  for (const url of mediaURLs) URL.revokeObjectURL(url);
+  mediaURLs.clear();
+  for (const release of readerFileDownloads) release();
+}
 async function present(presentation, timing = null) {
   if (presentation.surface === 'card') { cardReplies?.surface(presentation)?.show(presentation); cardReplies?.paint(); return; }
   if (presentation.surface === 'inline') {
@@ -1372,13 +1376,13 @@ function attachmentControl(attachment, sourceRef, current, notice, keepURL = url
 }
 // One of a Notebook page's images, read through the page at ref (page-image.mjs): the Reader's and a page in place.
 async function pageImage(attachment, ref) { return (await api.media(bootstrap.instance_id, attachment, ref)).blob; }
-function sentAttachmentControl(attachment, sourceRef, current, notice, topicId = topic?.id) {
+function sentAttachmentControl(attachment, sourceRef, current, notice, { topicId = topic?.id, downloads } = {}) {
   if (attachment.removal) return node('span', removedAttachmentText(attachment), 'attachment-label attachment-removal');
   if (isPictureAttachment(attachment) && (sourceRef?.kind === 'message' || attachment.inline === true))
     return readerPicture(attachment, sourceRef, current, notice, topicId);
   const control = node('button'); control.type = 'button';
   return sentFileTile(control, { attachment, source: sourceRef, topicId, api, instanceId: bootstrap.instance_id,
-    current: () => control.isConnected && current(), notice });
+    current: () => control.isConnected && current(), notice, downloads });
 }
 
 function drawCoverPayloadFiles(words, messageId, topicId) {
@@ -1492,7 +1496,8 @@ function sourceAttachments(presentation) {
       else if (last === mine && $('reader-notice').textContent === lineText(mine.said)) { reader.notice(''); last = null; }
     };
     if (picture(attachment)) pictures.append(readerPicture(attachment, ref, current, notice, presentation.source.topic_id));
-    else host.append(sentAttachmentControl(attachment, ref, current, notice, presentation.source.topic_id));
+    else host.append(sentAttachmentControl(attachment, ref, current, notice, {
+      topicId: presentation.source.topic_id, downloads: readerFileDownloads }));
   }
   host.append(...removed);
   reader.placeEnd?.();
@@ -2489,6 +2494,7 @@ const cardDocumentKey = item => JSON.stringify([item.id, revisionOf(item), item.
 function dropCardDocuments(root = null) {
   for (const [card, state] of cardDocumentStates) if (!root || root === card || root.contains(card)) {
     state.active = false;
+    for (const release of state.downloads) release();
     state.strip.remove(); cardDocumentStates.delete(card);
   }
 }
@@ -2504,7 +2510,7 @@ function paintCardDocuments(card, item) {
   // Preserve the native button/link act without also replying or folding.
   strip.addEventListener('click', event => event.stopPropagation());
   strip.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); });
-  const state = { key, epoch, strip, active: true };
+  const state = { key, epoch, strip, active: true, downloads: new Set() };
   cardDocumentStates.set(card, state);
   const current = () => {
     const latest = feedMessages().get(item.id);
@@ -2516,7 +2522,8 @@ function paintCardDocuments(card, item) {
     const row = node('span', undefined, 'card-document');
     const notice = node('span', undefined, 'card-document-notice'); notice.setAttribute('role', 'status'); showLine(notice, '');
     row.append(sentAttachmentControl(file, { kind: 'message', id: item.id }, current,
-      failure => showLine(notice, failure ? [`${file.name ?? 'attachment'}:`, failure] : ''), item.topic_id), notice);
+      failure => showLine(notice, failure ? [`${file.name ?? 'attachment'}:`, failure] : ''),
+      { topicId: item.topic_id, downloads: state.downloads }), notice);
     strip.append(row);
   }
   card.append(strip);

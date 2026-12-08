@@ -13,6 +13,6 @@ export function listenForFileDrop(field, accepts, attach) {
     const files = [...(event.dataTransfer?.files ?? [])];
     if (!files.length) return;
     event.preventDefault();
-    if (accepts()) attach(files);
+    if (accepts()) return attach(files);
   });
 }
