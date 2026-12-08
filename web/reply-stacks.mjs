@@ -1809,7 +1809,6 @@ function paintStack(section, stack, byId, context) {
   // (stack-order.mjs, gather) is headed by one of its replies, a card of its
   // own before 550: folded, it shows whole, as each reply kept in view does,
   // never as its tab alone.
-  const whole = single || open || stack.dossier !== stack.id || stack.head.yours?.note === true || state.writing.has(stack.head.id);
   const kept = item => {
     if (state.kept.has(item.id)) return true;
     if (!unread(item)) return false;
@@ -1826,6 +1825,8 @@ function paintStack(section, stack, byId, context) {
   const key = coverKey(cover, coverContext);
   const hasRecord = hasDossierRecord(state, stack, cover);
   const record = hasRecord && level !== 'open' ? state.recordOpen.has(stack.id) : null;
+  const whole = single || open || stack.dossier !== stack.id || stack.head.yours?.note === true ||
+    state.writing.has(stack.id) || record === false && state.peeked.has(stack.id);
   if (!record) {
     p.coverHistory = null;
     state.recordOpen.delete(stack.id);

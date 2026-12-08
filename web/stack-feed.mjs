@@ -1330,6 +1330,26 @@ export class StackFeed {
     return dossierOf(stack);
   }
 
+  closedRecordFor(id) {
+    const stack = id && this.stackFor(id);
+    return stack && levelOf(this.state, stack.id) !== 'open' &&
+      !this.state.recordOpen.has(stack.id) && hasDossierRecord(this.state, stack) ? stack : null;
+  }
+  keepClosedReplySource(id) {
+    if (!this.closedRecordFor(id) || this.state.peeked.has(id)) return false;
+    this.state.peeked.add(id);
+    return true;
+  }
+  keepClosedReplyReceipt(source, message) {
+    if (!source || message?.reply_to !== source || !this.state.peeked.has(source)) return false;
+    const stack = this.closedRecordFor(source);
+    if (!stack) return false;
+    const sent = this.state.sentRows.get(stack.id);
+    if (sent === message.id || stack.replies.some(item => item.id === sent && item.seq >= message.seq)) return false;
+    this.state.sentRows.set(stack.id, message.id);
+    return true;
+  }
+
   foldAfterSend(id, root, restore) {
     const entry = this.entryFor(id);
     if (!entry?.getClientRects().length || this.dossierToFoldAfterSend(entry) !== root) return;

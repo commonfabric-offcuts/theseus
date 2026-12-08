@@ -564,6 +564,11 @@ their acts.
   waiting. The question appears once. The dots stay still
   under reduced motion. When the answer arrives, the usual answer pair draws
   from the loaded dossier messages. The page makes no extra reads.
+- **Sending a reply in a closed Record (item 611).** The source card stays
+  open for the visit while the local reply is sent or its draft is restored.
+  The confirmed Tell takes its place below the source in the closed dossier.
+  A confirmed Ask uses the usual pending question row. The reader's saved
+  folds and the Record disclosure keep their existing values.
 - **Earlier messages (item 476).** In the legacy Conversation feed, open, a dossier of more than seven
   messages shows its newest seven as cards and one row at the top of the
   folder for the rest: "8 earlier messages", with how many of them are new
