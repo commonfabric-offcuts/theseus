@@ -414,12 +414,12 @@ class Publisher:
         if saved.exists():
             completed = self.call(arguments + ['retry', operation])
         else:
-            post = ['post', self.topic, '--tells', self.recipient, '--operation', operation,
+            post = ['post', self.topic, '--tells', self.recipient,
                     '--divergence-reason', 'The mailbox watcher publishes an automatic Mail update.']
             if mail_delivery is not None:
                 post.append('--mail-delivery')
                 body = json.dumps(dict(body=body, mail_delivery=mail_delivery))
-            completed = self.call(arguments + post + ['-'], body)
+            completed = self.call(arguments + post + ['--operation', operation, '-'], body)
         receipt = self.response(completed, operation)
         result = receipt.get('result')
         if (receipt.get('status') == 'committed' and receipt.get('recorded')

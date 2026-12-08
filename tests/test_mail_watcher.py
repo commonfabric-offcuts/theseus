@@ -198,7 +198,10 @@ class MailWatcherTest(unittest.TestCase):
         self.assertEqual(len(self.delivered), 1)
         self.inbox.mail[21] = email_with_attachment()
 
-        def unavailable(operation, body):
+        def unavailable(operation, body, mail_delivery):
+            self.assertEqual(mail_delivery, {
+                'admission_path': 'dmarc_allowlist', 'approved_from': 'test@example.test',
+            })
             raise watcher.DeliveryUnavailable
 
         with self.assertRaises(watcher.DeliveryUnavailable):
@@ -207,6 +210,9 @@ class MailWatcherTest(unittest.TestCase):
         self.catch_up()
         self.assertEqual(len(self.delivered), 2)
         self.assertEqual(self.inbox.fetched, [21])
+        self.assertEqual(self.delivery_metadata['mail-fixture-7-21'], {
+            'admission_path': 'dmarc_allowlist', 'approved_from': 'test@example.test',
+        })
         self.assertEqual(json.loads(self.state.read_text())['uid'], 21)
         self.assertNotIn('pending', json.loads(self.state.read_text()))
 
