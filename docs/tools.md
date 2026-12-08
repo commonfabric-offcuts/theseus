@@ -861,8 +861,8 @@ speed harnesses against the same verified commit on that machine:
   --commit VERIFIED_FULL_SHA --out NEW_EVIDENCE_DIR
 ```
 
-The command runs six pairs of each harness in sequence. Allow about an hour on
-an otherwise idle machine. `--rounds 1` runs one production-size pair of each
+The command runs four pairs of each harness in sequence. Allow about an hour on
+an otherwise idle machine, including fixture creation. `--rounds 1` runs one production-size pair of each
 for a rehearsal. `--fixture-revision` pins the eight-agent seed to a different
 full commit when comparing machines with a shared fixture recipe. The default
 seed comes from `--commit`. The usual Chrome for Testing, playwright-core and

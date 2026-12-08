@@ -160,7 +160,7 @@ def main(argv=None):
     parser.add_argument("--commit", required=True, help="Full verified commit to measure on both sides")
     parser.add_argument("--fixture-revision", help="Full eight-agent fixture commit, defaulting to --commit")
     parser.add_argument("--out", type=Path, required=True, help="New directory for traces and machine-speed.json")
-    parser.add_argument("--rounds", type=int, default=6, help="Full measurement pairs of each harness (default: 6)")
+    parser.add_argument("--rounds", type=int, default=4, help="Full measurement pairs of each harness (default: 4)")
     parser.add_argument("--chrome")
     parser.add_argument("--playwright")
     parser.add_argument("--node")
