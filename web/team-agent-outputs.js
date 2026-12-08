@@ -232,9 +232,10 @@ export class TeamCardOutputs {
         });
         grid.append(...page.children);
         cursor = answer.next_cursor ?? null;
-        status.textContent = grid.childElementCount ? '' : 'No outputs recorded';
         more.textContent = 'More';
         more.hidden = more.hidden && cursor === null;
+        status.textContent = cursor === null && !more.hidden ? 'No more outputs'
+          : grid.childElementCount ? '' : 'No outputs recorded';
       } catch {
         if (!dialog.open) return;
         status.textContent = 'Outputs could not be read.';

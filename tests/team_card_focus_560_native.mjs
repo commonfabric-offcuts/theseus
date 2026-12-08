@@ -241,26 +241,44 @@ try {
     assert.ok(await isFocused(next), 'Next keeps focus after reaching the current range');
   });
 
-  for (const { name, section, opener, label, view } of [
+  for (const { name, section, opener, label, view, pointer } of [
     { name: 'earlier-topics', section: '.agent-card-topics', opener: 'All topics for Builder', label: 'Earlier topics', view: 'workspace_team_card_topics' },
     { name: 'more-outputs', section: '.agent-card-outputs', opener: 'All ›', label: 'More', view: 'workspace_team_card_output_history' },
+    { name: 'more-outputs-pointer', section: '.agent-card-outputs', opener: 'All ›', label: 'More', view: 'workspace_team_card_output_history', pointer: true },
   ]) {
     await check(name, async page => {
       await page.locator(section).getByRole('button', { name: opener, exact: true }).press('Enter');
-      const more = page.getByRole('dialog').getByRole('button', { name: label });
+      const dialog = page.getByRole('dialog');
+      const more = dialog.getByRole('button', { name: label });
+      const status = dialog.getByRole('status');
+      const outputs = view === 'workspace_team_card_output_history';
+      const activate = async () => {
+        if (!pointer) return page.keyboard.press('Enter');
+        await more.scrollIntoViewIfNeeded();
+        const { x, y, width, height } = await more.boundingBox();
+        await page.mouse.click(x + width / 2, y + height / 2);
+      };
       await more.waitFor();
+      if (outputs) {
+        assert.equal(await status.textContent(), '');
+        assert.equal(await more.getAttribute('aria-disabled'), 'false');
+      }
       await more.focus();
-      await page.keyboard.press('Space');
+      if (pointer) await activate();
+      else await page.keyboard.press('Space');
       await page.waitForFunction(() => typeof window.finishPage === 'function');
       assert.ok(await isFocused(more), 'The paging button stays focused while reading');
       assert.equal(await more.getAttribute('aria-disabled'), 'true');
-      await page.keyboard.press('Enter');
+      await activate();
       assert.equal(await page.evaluate(view => fixture.requests[view], view), 2);
       await page.evaluate(() => finishPage());
-      await page.getByRole('dialog').getByRole('link', { name: name === 'earlier-topics' ? 'Second topic' : 'Second file' }).waitFor();
+      await dialog.getByRole('link', { name: outputs ? 'Second file' : 'Second topic' }).waitFor();
       assert.ok(await isFocused(more), 'The paging button stays focused on the final page');
-      await page.keyboard.press('Enter');
+      assert.equal(await more.getAttribute('aria-disabled'), 'true');
+      if (outputs) assert.equal(await status.textContent(), 'No more outputs');
+      await activate();
       assert.equal(await page.evaluate(view => fixture.requests[view], view), 2);
+      if (outputs) assert.equal(await status.textContent(), 'No more outputs');
     });
   }
 } finally {
