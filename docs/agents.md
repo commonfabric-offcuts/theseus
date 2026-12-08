@@ -459,8 +459,8 @@ outcomes per member. Their totals still come from the hold counts. It also
 includes `now.where` for a visible open or recently finished turn,
 using the same location shape as `working_in`.
 That same opt-in includes `holds.asks.opening` when exactly one visible
-Ask is waiting and its words can be shown. It uses the bounded excerpt
-from the waiting line and reflects the current revision. Its
+Ask is waiting and its words can be shown. It uses a bounded excerpt
+from the first line of the writer's own words and reflects the current revision. Its
 `holds.asks.source_ref` identifies the public Ask.
 
 Each topic has `topic_id`, its title, its reader-scoped `work` field,
