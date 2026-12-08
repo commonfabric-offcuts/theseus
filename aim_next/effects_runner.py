@@ -436,8 +436,7 @@ class EffectsLoop:
                 return self._finish(claim, 'unavailable', reason='seat_ending')
             raise LoopFault(self._pin_reason(error)) from error
         if "queue_item" in claim:
-            notice = hosted_notice.queue_notice(claim["queue_workspace"], claim["queue_item"], claim["captured_seq"])
-            self.host.dispatch(claim, config, notice)
+            self.host.dispatch(claim, config, hosted_notice.queue_notice(claim["queue_item"], claim["captured_seq"]))
             return
         builder = claim.get("builder_wake")
         if builder is not None and not builder["with_deliveries"]:

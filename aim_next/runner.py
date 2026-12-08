@@ -426,7 +426,7 @@ class Runner:
                                                  "authority_id": self.binding["authority_id"], "authority_epoch": self.binding["authority_epoch"]}})
                 if queue_item is not None:
                     queue_wake.record_claim(db, row["recipient_id"], queue_workspace, queue_item, placement, attempt, claim, now)
-                    claims[-1].update(queue_item=queue_item, queue_workspace=queue_workspace)
+                    claims[-1]["queue_item"] = queue_item
                 elif row["recipient_id"] in ready_builds:
                     build = ready_builds[row["recipient_id"]]
                     builder_wake.record_claim(db, build, attempt, claim, now)

@@ -59,7 +59,7 @@ from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
 from . import machine_health, owner_signal, runner_faults
-from .agent_roles import roles_in_mask
+from .agent_roles import resolve_role, role_holders, roles_in_mask
 
 
 # Attempts that got through: a notice in the agent's chat, an earlier one leading there, the agent
@@ -1020,6 +1020,16 @@ class Health:
             _, warning = queue_wake.build_target(self, db, now, workspace_id)
             if warning is not None:
                 answer['queue_build_warning'] = warning
+            audit = resolve_role(db, workspace_id, 'audit')['status']
+            review = []
+            if audit == 'unassigned':
+                review.append('The release outcome has no eligible Audit agent.')
+            elif audit == 'ambiguous':
+                review.append('The release outcome has several eligible Audit agents. Choose one.')
+            if not role_holders(db, workspace_id, 'preview', 1):
+                review.append('The release outcome has no eligible Preview agent.')
+            if review:
+                answer['queue_review_warning'] = ' '.join(review)
         signal_recipients = owner_signal.signal_recipients(self.path, self.instance_id)
         if signal_recipients:
             answer["owner_signal"] = owner_signal.health(db, signal_recipients)
@@ -1091,6 +1101,8 @@ def report_lines(answer, at):
         problems.append(answer['release_gap'])
     if answer.get('queue_build_warning'):
         problems.append(answer['queue_build_warning'])
+    if answer.get('queue_review_warning'):
+        problems.append(answer['queue_review_warning'])
     lines = ["Needs attention:"] + ["  - " + line for line in problems] if problems else [
         "Everything is working: the agent runner is sending wakes and they are getting through."]
     lines.append("Agent runner: " + runner_words)

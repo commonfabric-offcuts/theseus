@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import unittest
 from unittest import mock
 
-from aim_next import hosted_notice, queue_wake
+from aim_next import hosted_notice, queue_wake, wake_adapter
 import test_store as fixtures
 
 
@@ -132,6 +133,17 @@ class RecordedQueueFixture(QueueWakeFixture):
 
 
 class MissingBuildRoleCase(RecordedQueueFixture):
+    def test_health_names_missing_or_ambiguous_review_roles(self):
+        def health():
+            return self.store.view("owner", "health", {})
+        self.assertIn("no eligible Audit agent", health()["queue_review_warning"])
+        self.assertIn("no eligible Preview agent", health()["queue_review_warning"])
+        self.assign(self.reviewer, ["audit"])
+        self.assign(self.previewer, ["preview"])
+        self.assertNotIn("queue_review_warning", health())
+        self.assign(self.builder, ["audit"])
+        self.assertIn("several eligible Audit agents", health()["queue_review_warning"])
+
     def test_retained_pin_without_an_active_hosted_route_leaves_queue_unassigned(self):
         self.assign("quality-reader", ["build"])
         destination = dict(self.destination, thread_id="a0ff6768-c1f0-43dd-ab8a-7ceb70a936e8")
@@ -147,7 +159,7 @@ class MissingBuildRoleCase(RecordedQueueFixture):
         self.publish_routes()
         self.assertNotIn("queue_build_warning", self.store.view("owner", "health", {}))
         claim, = self.claims(routed=("quality-reader",))
-        self.assertEqual((claim["recipient_id"], claim["queue_workspace"]), ("quality-reader", WORKSPACE))
+        self.assertEqual((claim["recipient_id"], claim["queue_item"]), ("quality-reader", self.next))
 
     def test_recorded_review_roles_hold_explicit_waits(self):
         self.assign(self.builder, ["build"])
@@ -208,8 +220,10 @@ class QueueWakeCase(RecordedQueueFixture):
         self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": True},
                                     second, {"pipeline_revision": version}))
         replacement, = self.claims(routed=(self.reviewer,))
-        self.assertEqual((replacement["queue_workspace"], replacement["queue_item"]),
-                         (second["workspace_id"], queued))
+        self.assertEqual(replacement["queue_item"], queued)
+        (value,), = self.sql("SELECT value FROM metadata WHERE key=?",
+                             (queue_wake.CLAIM_KEY + ":" + self.reviewer,))
+        self.assertEqual(json.loads(value)["workspace"], second["workspace_id"])
         result = self.store.begin_hosted_observation(self.guard, self.token, self.builder,
                                                     self.destination, original["claim_token"], False)
         self.assertEqual(result["status"], "stale")
@@ -226,11 +240,15 @@ class QueueWakeCase(RecordedQueueFixture):
         self.assertEqual(self.claims(1, routed=("quality-reader",)), [])
         claim, = self.claims()
         self.assertEqual(claim["queue_item"], self.next)
+        # Keep the Release 509 wire shape for brokers across a restart.
+        self.assertEqual(set(claim) - wake_adapter.CLAIM_FIELDS, {"queue_item", "handed_seq"})
+        wake_adapter._claim(claim)
         observed = self.store.begin_hosted_observation(self.guard, self.token, BUILDER,
                                                        self.destination, claim["claim_token"], False)
         self.assertEqual(observed["status"], "observed")
-        notice = hosted_notice.queue_notice(claim["queue_workspace"], claim["queue_item"], claim["captured_seq"])
-        self.assertIn(f"queue wake for {WORKSPACE}. Next is item {self.next}.", notice["input"][0]["text"])
+        notice = hosted_notice.queue_notice(claim["queue_item"], claim["captured_seq"])
+        self.assertIn(f"Next is item {self.next}.", notice["input"][0]["text"])
+        self.assertIn("work_pipeline_id", notice["input"][0]["text"])
         self.assertEqual(self.store.view(BUILDER, "deliveries", {})["items"], [])
         self.assertEqual(self.claims(), [])
         self.hand(claim, "queue-turn")

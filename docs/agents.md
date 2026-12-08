@@ -754,8 +754,11 @@ selected holder again. The quiet period uses the selected agent's latest
 hosted turn even across a coordinator change.
 
 The owner records Build, Audit and Preview in the Team editor before relying
-on these routes. Clear an eligible agent's release roles before retiring it.
-The Team editor gets its choices from `agent_roles.catalog`.
+on these routes. Health warns about missing or ambiguous Audit and missing
+Preview. A queue wake uses Health's `work_pipeline_id` to direct the builder
+to the current release pipeline. Clear an eligible agent's release roles
+before retiring it. The Team editor gets its choices from
+`agent_roles.catalog`.
 
 Signal notices go to the person addressed by a committed Ask or explicit
 wait, using that recipient’s configured sender. The legacy sender is for

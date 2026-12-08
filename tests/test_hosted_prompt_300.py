@@ -189,8 +189,7 @@ class QueuePromptRecovery(queue_fixture.QueueWakeCase):
         host._reconciled(child, thread, history, None)
         self.assertEqual((thread.status, thread.active_turn), ('idle', None))
 
-        notice = hosted_notice.queue_notice(claim['queue_workspace'], claim['queue_item'], claim['captured_seq'])
-        work = Dispatch(claim, thread, notice, self.now)
+        work = Dispatch(claim, thread, hosted_notice.queue_notice(claim['queue_item'], claim['captured_seq']), self.now)
         host._send(work)
 
         self.assertEqual(host.core.call_args.args[-1], observed('stale-turn', clients=['theseus:old-client']))
