@@ -2732,8 +2732,11 @@ function feedOf() {
       const id = entry.dataset.id, item = feedMessages().get(id);
       if (!item) return;
       menu?.light(entry);
-      const current = () => !retired && !topicUnavailable && !entry.hidden &&
-        messageEntries.get(id) === entry && revisionOf(feedMessages().get(id)) === revisionOf(item);
+      const current = () => {
+        const latest = feedMessages().get(id);
+        return !retired && !topicUnavailable && !entry.hidden && messageEntries.get(id) === entry &&
+          latest && !latest.removal && !latest.withdrawal && revisionOf(latest) === revisionOf(item);
+      };
       return run(() => cardScroll.showFull(cardIn(entry), item, current));
     },
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',

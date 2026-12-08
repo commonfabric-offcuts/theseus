@@ -289,6 +289,31 @@ try {
         assert.ok(await pair.getByText('Yes, by eight.', { exact: true }).isVisible());
         assert.equal(await pending.count(), 0);
       }
+      if (!before && width === 1280 && theme === 'light') {
+        const question = 'Can we use the courtyard this weekend?';
+        const { message_id: first } = await post('-root-question', question, { sender: 'person',
+          post_args: { addressees: [agent], intent: 'ask' } });
+        await post('-root-note', 'It has an accessible entrance.', { sender: 'person',
+          post_args: { reply_to: first, reply_without_quote: 'Add an entrance detail.' } });
+        await commits({ method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: first,
+          operation_id: topic + '-root-cover', args: { nature: 'Question', stands: 'Weekend access is being checked.' } });
+        await commits({ method: 'stack_act', kind: 'stack.level', sender: actor, message_id: first,
+          operation_id: topic + '-root-fold', args: { level: 'folded' } });
+        await page.reload();
+        await page.locator('body[data-ready=true]').waitFor();
+        const rootDossier = page.locator(`#messages .reply-stack[data-dossier="${first}"]`);
+        const rootWait = rootDossier.locator('.stack-pending-question');
+        const rootEntry = rootDossier.locator(`[data-id="${first}"]`);
+        await rootWait.getByRole('button', { name: /You asked:.*courtyard/ }).press('e');
+        const edit = rootEntry.locator('.message-edit-in-card textarea');
+        await edit.waitFor();
+        assert.equal(await edit.inputValue(), question);
+        assert.equal(await rootWait.evaluate(row => row.previousElementSibling.dataset.id), first);
+        assert.equal(await rootDossier.getAttribute('data-fold'), 'folded');
+        await edit.press('Escape');
+        await edit.waitFor({ state: 'detached' });
+        await rootEntry.getByText(question, { exact: true }).filter({ visible: true }).first().waitFor();
+      }
       assert.deepEqual(pageErrors, []);
       report.push({ name, inline, reducedMotion, throughSend });
     } finally {
