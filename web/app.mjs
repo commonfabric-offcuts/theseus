@@ -87,7 +87,6 @@ import { rememberActorHistory, rememberActorStatus, retiredName } from './retire
 import { NotebookCreate } from './notebook-create.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton, firstSentence } from './quick-create.mjs';
 import { PurposeLine } from './outcome-purpose.mjs';
-import { AgentInvite, Invitation } from './agent-invite.mjs';
 import { HeadlessSeatControl } from './headless-seat.mjs';
 import { Marks, paintMarkButton, paintAuthor, marksWords, carriesOf, paintNoteCorner } from './marks.mjs';
 import { replyLine, paintReplyLine } from './replies.mjs';
@@ -7972,7 +7971,7 @@ async function initializeTeamPage(route) {
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
-  const page = new TeamPage({ host, workspace: route.id, member: route.member, cards, current: () => !retired, backHost: $('workspace-name'), color: colorShown, agentColors: colors,
+  const page = new TeamPage({ host, workspace: route.id, member: route.member, cards, current: () => !retired, backHost: $('workspace-name'), color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
     read: (name, args) => pipelineView(name, args), reload: () => teamRefresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
       { actor_id, present: true }, { workspace_revision }, operation) });
@@ -7982,6 +7981,7 @@ async function initializeTeamPage(route) {
   shell.guard(() => cards.holdsRetirement());
   colors.listen(() => { if (!retired) page.paintIdentityColors(); });
   await Promise.all([colors.load('foreground').catch(() => {}), teamRefresh.refresh()]);
+  if (!retired && route.newAgent) await page.openCreation();
   document.body.dataset.ready = 'true';
 }
 
@@ -8058,7 +8058,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
     read: async (name, args) => checkedView(await api.view(name, args, { readClass: 'background' }), bootstrap.instance_id),
   };
   const cards = showing.cards = new CardViews({ host: list, ...cardOptions });
-  const page = showing.page = new TeamPage({ host: list, workspace, member, cards, current, undoCurrent, color: colorShown, agentColors: colors,
+  const page = showing.page = new TeamPage({ host: list, workspace, member, cards, current, undoCurrent, color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
     read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),
@@ -8555,24 +8555,26 @@ async function paintTeam(workspace,refresh,loaded=()=>{}) {
   coordinatorChoice.refresh=refresh;
   coordinatorChoice.paint(workspace,members,!failed&&members.some(person=>person.actor_id===bootstrap.actor));
   teamPanel.paint(members,organises(workspace,bootstrap.actor));teamPanel.error='';
-  // The shared Add popover hosts the existing invitation form; its prompt stays on the page.
   if(teamInvite?.outcome!==workspace.id){
-    headlessSeats?.dispose();headlessSeats=null;
-    teamInvite?.dispose();
-    teamInvite=new AgentInvite({host:$('team-invite'),panel:teamPanel,invitation:new Invitation({api,bootstrap}),workspace:()=>teamInvite.current,invited:()=>run(refresh)});
-    teamInvite.outcome=workspace.id;
+    headlessSeats?.dispose();
+    if(teamInvite)teamPanel.extraChoices=teamPanel.extraChoices.filter(choice=>choice!==teamInvite.opener);
+    const opener=node('button','+ New agent','choice-chip');
+    opener.type='button';
+    opener.onclick=()=>run(()=>openDestination({kind:'team',id:workspace.id,newAgent:'1'},'New agent',opener));
+    teamInvite={outcome:workspace.id,opener,paint(mayAdd){opener.hidden=!mayAdd;}};
+    $('team-invite').replaceChildren();
+    $('team-invite').hidden=true;
+    (teamPanel.extraChoices??=[]).push(opener);
     const closed=teamPanel.closed;teamPanel.closed=()=>{closed?.();coordinatorChoice.toggle(false,false);};
     headlessSeats=new HeadlessSeatControl({panel:teamPanel,api,bootstrap,workspace:{id:workspace.id,version:workspace.version},
-      closeOthers:()=>{teamInvite?.toggle(false,false);coordinatorChoice?.toggle(false,false);}});
-    const inviteAction=teamInvite.opener.onclick;
-    teamInvite.opener.onclick=()=>{headlessSeats?.toggle(false,false);inviteAction();};
+      existingOnly:true,closeOthers:()=>coordinatorChoice?.toggle(false,false)});
   }
   const teamPage=shell.page;
   headlessSeats.current=()=>!retired&&shell.page===teamPage;
   headlessSeats.added=()=>run(refresh);
   if(headlessGuardPage!==teamPage){headlessGuardPage=teamPage;shell.guard(()=>shell.page===teamPage&&Boolean(headlessSeats?.unprotectedWriting));}
-  teamInvite.current={id:workspace.id,version:workspace.version};
-  teamInvite.paint(organises(workspace,bootstrap.actor));teamPanel.paintChoices();
+  teamInvite.paint(organises(workspace,bootstrap.actor));
+  teamPanel.paintChoices();
   $('team-heading').href = routeHref({ kind: 'team', id: workspace.id });
   $('outcome-team').hidden=false;
   loaded(members);
