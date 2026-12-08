@@ -104,7 +104,7 @@ function makeSetup(page, row, doc) {
 
 function cardSignature(row, page) {
   const { holds, ...member } = row;
-  const counts = Object.values(holds ?? {}).map(entry => [entry.count, entry.opening, entry.preview]);
+  const counts = Object.values(holds ?? {}).map(entry => [entry.count, entry.opening, entry.preview, entry.targets]);
   return JSON.stringify([member, counts, page.answer.owner_id, page.answer.coordinator_id,
     page.topicAgents?.waiting?.(row.actor_id)]);
 }
@@ -233,14 +233,32 @@ export class TeamCardViews {
       this.paintTopics(view, this.cache.get(row.actor_id)?.value);
       card.append(this.outputs.section(page, row, name));
     }
-    const waiting = element(doc, 'section', 'agent-card-waiting');
-    waiting.append(element(doc, 'h3', 'agent-card-label', page.topicAgents ? 'Its queue' : 'Waiting'));
-    const actions = element(doc, 'div', 'team-hold-links');
+    const waiting = page.topicAgents ? element(doc, 'p', 'agent-card-queue')
+      : element(doc, 'section', 'agent-card-waiting');
+    const actions = page.topicAgents ? element(doc, 'span', 'agent-card-queue-actions')
+      : element(doc, 'div', 'team-hold-links');
+    if (page.topicAgents) waiting.append('Its queue: ');
+    else waiting.append(element(doc, 'h3', 'agent-card-label', 'Waiting'));
     for (const [category, word] of Object.entries(holdWords)) {
       if (page.topicAgents && category === 'teams') continue;
       const entry = row.holds?.[category];
       const count = entry?.count;
       if (!count) continue;
+      if (page.topicAgents && actions.childElementCount) actions.append(' · ');
+      if (page.topicAgents && category === 'pieces' && entry.targets?.length) {
+        actions.append(count === 1 ? 'Build item ' : 'Build items ');
+        entry.targets.forEach(({ workspace_id, item_number }, index) => {
+          if (index) actions.append(', ');
+          const link = element(doc, 'a', 'agent-card-build-link', String(item_number));
+          link.href = routeHref({ kind: 'item', id: workspace_id, item: String(item_number) });
+          actions.append(link);
+        });
+        if (count > entry.targets.length) {
+          const extra = count - entry.targets.length;
+          actions.append(page.button(row, category, `+${extra}`, () => page.openList(row, category, category)));
+        }
+        continue;
+      }
       const opening = category === 'asks' && count === 1 && entry.opening ? ` · “${entry.opening}”` : '';
       const numbers = entry.preview?.join(', ');
       const label = page.topicAgents && category === 'deliveries' ? `${count} ${word}${count === 1 ? '' : 's'} to handle`

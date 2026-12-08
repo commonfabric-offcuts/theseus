@@ -412,7 +412,39 @@ dialog.agent-calendar-dialog {
 }
 .topic-agents-page .agent-card-gear { margin-inline-start: auto; flex: none; }
 .topic-agents-page .agent-card-for-you { flex: none; color: var(--accent); background: var(--soft); }
-.topic-agents-page .agent-card-where { margin-block: 0; }
+.topic-agents-page .agent-card-where {
+  display: block;
+  min-height: 0;
+  margin-block: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.topic-agents-page .agent-card-location {
+  display: inline-block;
+  max-inline-size: min(20ch, 100%);
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+.topic-agents-page .agent-card-queue {
+  border-top: 1px solid var(--agent-tag, var(--line));
+  margin: 0;
+  padding-top: .55rem;
+  font-size: .82rem;
+  line-height: 1.5;
+}
+.agent-card-queue-actions :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 0;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+}
+@media (any-pointer: coarse) {
+  .agent-card-queue-actions a { min-height: 44px; min-width: 44px; }
+  .topic-agents-page .agent-card-location { align-content: center; }
+}
 .topic-agents-page .agent-card-topic-list,
 .topic-agents-page .agent-output-body { min-block-size: 0; }
 .topic-agents-page .agent-output-body:has(.agent-output-empty:not([hidden])) .agent-output-grid { display: none; }

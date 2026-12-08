@@ -23,7 +23,9 @@
   align-items: center;
   gap: .25rem;
   flex: none;
-  min-height: 2rem;
+  block-size: 26px;
+  min-height: 0;
+  padding-block: 0;
   padding-inline: .45rem;
   color: var(--accent);
   letter-spacing: normal;
@@ -32,6 +34,7 @@
   border-inline-start: 1px solid var(--line);
   border-radius: 0;
   background: transparent;
+  font-size: .78rem;
   font-weight: 650;
 }
 .topic-team-link:is(:hover, :focus-visible) { background: var(--soft); }
@@ -312,7 +315,17 @@
   gap: .38rem;
 }
 .topic-agents-controls { gap: .8rem; margin-block-end: .8rem; }
-.topic-agents-controls .team-back { background: transparent; }
+.topic-agents-controls :is(.team-back, .team-add-agent) {
+  min-height: 2.75rem;
+  padding: .4rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: transparent;
+  color: var(--accent);
+  font-size: .88rem;
+  font-weight: 600;
+}
+.topic-agents-controls :is(.team-back, .team-add-agent):hover { background: var(--soft); }
 .topic-agents-short { display: none; }
 @media (max-width: 520px) {
   .topic-agents-short { display: inline; }

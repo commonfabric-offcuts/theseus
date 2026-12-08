@@ -568,11 +568,11 @@ class Team(TeamOutputs):
         holds["deliveries"].update(oldest_ms=oldest, oldest_age_ms=max(0, now - oldest) if oldest is not None else None)
         holds["asks"]["oldest_ms"] = earliest
         if card_openings:
-            holds["pieces"]["preview"] = [
-                row["item_number"] for row in db.execute(
-                    "SELECT item_number FROM (" + PIECE_HOLDS + ") WHERE item_number IS NOT NULL "
-                    "ORDER BY position DESC LIMIT 3", scope)
-            ]
+            builds = list(db.execute(
+                "SELECT workspace_id,item_number FROM (" + PIECE_HOLDS + ") WHERE item_number IS NOT NULL "
+                "ORDER BY position DESC LIMIT 3", scope))
+            holds["pieces"]["preview"] = [row["item_number"] for row in builds]
+            holds["pieces"]["targets"] = [dict(row) for row in builds]
             holds["teams"]["preview"] = [
                 _prefix(row["title_prefix"])[0] or row["workspace_id"] for row in db.execute(
                     "SELECT workspace_id,title_prefix FROM (" + TEAM_HOLDS + ") ORDER BY title_prefix LIMIT 3", scope)

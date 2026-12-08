@@ -67,6 +67,8 @@ try {
       const edge = await fromTopic.evaluate(button => button.parentElement.closest('#participants').getBoundingClientRect().right -
         button.getBoundingClientRect().right);
       assert.ok(Math.abs(edge) <= 2, 'Agents sits at the right end of the participants row');
+    } else {
+      assert.equal((await fromTopic.boundingBox()).height, 26);
     }
 
     const arrival = await fixture.control({ method: 'topic-author-post' });
@@ -87,6 +89,17 @@ try {
     assert.equal(await page.locator('#messages').isVisible(), false);
     assert.equal(await card.locator('.person-pill button').textContent(), topicOnly ? 'smarter-agent' : 'Builder');
     assert.equal(await card.locator('.agent-calendar-day').count(), 14);
+    const feed = page.getByRole('button', { name: '‹ Feed', exact: true });
+    const newAgent = page.getByRole('button', { name: '+ New agent', exact: true });
+    const border = control => control.evaluate(node => getComputedStyle(node).borderTop);
+    assert.equal(await border(newAgent), await border(feed));
+    assert.equal(await newAgent.innerText(), width === 390 ? '+ New' : '+ New agent');
+    const location = card.locator('.agent-card-location');
+    assert.equal(await location.getAttribute('title'), 'Prepare the next build');
+    assert.ok(await location.evaluate(node => node.clientWidth >= 10 * parseFloat(getComputedStyle(node).fontSize) / 2));
+    const queue = card.locator('.agent-card-queue');
+    assert.match(await queue.textContent(), /^Its queue: .* · Build item 230$/);
+    assert.equal(await queue.getByRole('link', { name: '230', exact: true }).getAttribute('href'), '?pipeline=w1&item=230');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     if (width === 390) assert.ok((await card.locator('.person-pill button').boundingBox()).height >= 44);
     await card.getByText('The carry includes the native check.', { exact: true }).waitFor();
@@ -106,7 +119,7 @@ try {
     await follow(gear);
     await card.getByRole('button', { name: 'Color…', exact: true }).waitFor();
     await follow(gear);
-    await follow(page.getByRole('button', { name: '‹ Feed', exact: true }));
+    await follow(feed);
     assert.equal(await fromTopic.getAttribute('aria-expanded'), 'false');
     await page.locator('#messages').waitFor();
     await follow(memberPill);
