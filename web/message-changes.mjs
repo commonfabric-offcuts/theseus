@@ -1,3 +1,5 @@
+import { timeNode } from './times.mjs';
+
 // A device-local presentation choice. Core alone supplies eligible changes.
 export class MessageChanges {
   constructor(instance, actor, storage) {
@@ -29,7 +31,9 @@ export class MessageChanges {
 export function editChangeMark(doc, edited, changes = null, prefix = '') {
   if (!edited) return null;
   const mark = doc.createElement('span');
-  mark.className = 'message-edited'; mark.append(prefix + 'Edited');
+  mark.className = 'message-edited';
+  if (Number.isSafeInteger(changes?.revisedAt)) mark.append(prefix + 'revised ', timeNode(changes.revisedAt, doc));
+  else mark.append(prefix + 'Edited');
   if (!changes?.struck) return mark;
   const toggle = doc.createElement('span');
   toggle.className = 'message-changes-toggle';

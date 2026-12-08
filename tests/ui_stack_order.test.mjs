@@ -13,6 +13,23 @@ const ids = items => items.map(item => item.id);
 const stacksOf = items => ordered(gather(items));
 const words = rows => rows.map(row => row.kind === 'reply' ? row.item.id + (row.folded ? ' (folded)' : '') + (row.earlier ? ' (earlier)' : '') : row.kind === 'join' ? `join ${row.item.id}` : row.words + (row.fresh ? ` · ${row.fresh} new` : ''));
 
+test('580 a moved reply orders by its revision without changing its identity or dossier order', () => {
+  const stack_position = { root_id: 'm1', at: { acts: 0, messages: 4 }, aside_revision: 0 };
+  const root = message(1, { stack_position });
+  const moved = message(2, { stack_position, reply_to: 'm1',
+    edit_placement: { root_id: 'm1', position: [4, 1], previous: [2, 0], at_ms: 4, previous_ms: 2 } });
+  const earlier = message(3, { stack_position, reply_to: 'm2' });
+  const lastSent = message(4, { stack_position, reply_to: 'm1' });
+  const [stack] = gather([root, moved, earlier, lastSent]);
+  assert.deepEqual(ids(stack.replies), ['m3', 'm4', 'm2']);
+  assert.equal(stack.newest, 4, 'the dossier still carries its newest send sequence');
+  assert.equal(stack.parents.get('m3'), 'm2');
+  assert.equal(rowsOf(stack, { kept: () => false, newOpen: false }).at(-1).item.id, 'm2');
+  const [partial] = gather([moved, lastSent, earlier]);
+  assert.equal(partial.head.id, 'm3');
+  assert.deepEqual(ids(partial.replies), ['m4', 'm2']);
+});
+
 test('556 an open dossier keeps its meaningful messages and folds each intervening run in place', () => {
   const overrides = {
     10: { acts: { starred: true } },
