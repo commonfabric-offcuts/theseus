@@ -43,6 +43,14 @@ test('Codex quotas warn about approaching exhaustion and say when there are no r
   assert.equal(unavailable.bad, false);
 });
 
+test('Health shows missing release review roles beside queue scheduling warnings', () => {
+  const build = 'Queue wakes have several Build agents and no Build coordinator.';
+  const audit = 'Theseus Build has 2 eligible Audit agents (auditor, coder). Keep the role on one in Team.';
+  const preview = 'Theseus Build has no eligible Preview agent. Give one agent the Preview role in Team.';
+  assert.deepEqual(healthProblems(answer({ queue_build_warning: build, queue_review_warnings: [audit, preview] }), { now: NOW }),
+    [build, audit, preview]);
+});
+
 test('Health shows decimal disk space, the power source, and low readings', () => {
   const sample = { ...answer().machine, disk_free_bytes: 49_990_000_000,
     disk_floor_bytes: 50_000_000_000, disk_drop_gb_per_min: 3.4, power_source: 'battery',
