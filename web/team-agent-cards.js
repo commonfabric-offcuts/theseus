@@ -67,7 +67,12 @@ function topicRow(doc, item, viewer, openPost = false) {
   const { post } = item;
   const preview = element(doc, 'span', 'agent-card-topic-preview');
   if (post && !post.withheld) {
-    if (post.opening) preview.append(element(doc, 'span', 'agent-card-opening', post.opening));
+    if (post.opening) {
+      const words = post.opening.replace(/\b([0-9a-f]{8})[0-9a-f]{32}\b/gi, '$1');
+      const opening = element(doc, 'span', 'agent-card-opening', words);
+      opening.title = post.opening;
+      preview.append(opening);
+    }
     if (Number.isFinite(post.sent_ms)) preview.append(timeNode(post.sent_ms, doc));
   }
   link.append(preview);
@@ -282,29 +287,32 @@ export class TeamCardViews {
       this.paintTopics(view, this.cache.get(row.actor_id)?.value);
       card.append(this.outputs.section(page, row, name));
     }
-    const waiting = page.topicAgents ? element(doc, 'p', 'agent-card-queue')
+    const waiting = page.topicAgents ? element(doc, 'section', 'agent-card-queue')
       : element(doc, 'section', 'agent-card-waiting');
-    const actions = page.topicAgents ? element(doc, 'span', 'agent-card-queue-actions')
+    const actions = page.topicAgents ? element(doc, 'ul', 'agent-card-queue-actions')
       : element(doc, 'div', 'team-hold-links');
-    if (page.topicAgents) waiting.append('Its queue: ');
-    else waiting.append(element(doc, 'h3', 'agent-card-label', 'Waiting'));
+    if (page.topicAgents) {
+      actions.setAttribute('role', 'list');
+      waiting.append(element(doc, 'h3', 'agent-card-queue-label', 'Its queue'));
+    } else waiting.append(element(doc, 'h3', 'agent-card-label', 'Waiting'));
     for (const [category, word] of Object.entries(holdWords)) {
       if (page.topicAgents && category === 'teams') continue;
       const entry = row.holds?.[category];
       const count = entry?.count;
       if (!count) continue;
-      if (page.topicAgents && actions.childElementCount) actions.append(' · ');
+      const line = page.topicAgents ? doc.createElement('li') : actions;
+      if (line !== actions) actions.append(line);
       if (page.topicAgents && category === 'pieces' && entry.targets?.length) {
-        actions.append(count === 1 ? 'Build item ' : 'Build items ');
+        line.append(count === 1 ? 'Build item ' : 'Build items ');
         entry.targets.forEach(({ workspace_id, item_number }, index) => {
-          if (index) actions.append(', ');
+          if (index) line.append(', ');
           const link = element(doc, 'a', 'agent-card-build-link', String(item_number));
           link.href = routeHref({ kind: 'item', id: workspace_id, item: String(item_number) });
-          actions.append(link);
+          line.append(link);
         });
         if (count > entry.targets.length) {
           const extra = count - entry.targets.length;
-          actions.append(page.button(row, category, `+${extra}`, () => page.openList(row, category, category)));
+          line.append(page.button(row, category, `+${extra}`, () => page.openList(row, category, category)));
         }
         continue;
       }
@@ -314,10 +322,10 @@ export class TeamCardViews {
         : page.topicAgents && category === 'pieces' && numbers
           ? `Build ${count === 1 ? 'item' : 'items'} ${numbers}${count > entry.preview.length ? ` +${count - entry.preview.length}` : ''}`
         : `${count} ${word}${count === 1 ? '' : 's'}${opening}`;
-      actions.append(page.button(row, category, label,
+      line.append(page.button(row, category, label,
         () => page.openList(row, category, category)));
     }
-    if (!actions.childElementCount) actions.append(element(doc, 'span', 'agent-card-empty', 'Nothing waiting'));
+    if (!actions.childElementCount) actions.append(element(doc, page.topicAgents ? 'li' : 'span', 'agent-card-empty', 'Nothing waiting'));
     waiting.append(actions);
     if (page.topicAgents && view) view.where.after(waiting);
     else card.append(waiting);
@@ -376,20 +384,24 @@ export class TeamCardViews {
       where.replaceChildren();
       if (view.locationLink) {
         view.locationLink.dataset.agentCardFocus = 'location';
+        const place = gallery ? element(doc, 'span', 'agent-card-place') : where;
         if (gallery) {
           view.locationLink.replaceChildren(element(doc, 'span', 'agent-card-location-title', location.title));
+          where.append(place);
         }
-        where.append(busy ? 'Working in ' : 'Last worked in ', view.locationLink);
-        if (location.more > 0) where.append(element(doc, 'span', 'agent-card-location-count', ` +${location.more}`));
-      } else if (Number.isFinite(lastWrote)) {
-        where.textContent = gallery ? '' : `Last wrote ${date.format(lastWrote)}`;
+        place.append(busy ? 'Working in ' : 'Last worked in ', view.locationLink);
+        if (location.more > 0) place.append(element(doc, 'span', 'agent-card-location-count', ` +${location.more}`));
+      } else if (!gallery && Number.isFinite(lastWrote)) {
+        where.textContent = `Last wrote ${date.format(lastWrote)}`;
       }
       if (gallery) {
+        const activity = [];
         if (Number.isFinite(lastWrote)) {
           const ago = Math.floor((Date.now() - lastWrote) / MINUTE);
-          where.append(where.textContent ? ' · ' : '', ago < 1 ? 'Wrote just now' : `Wrote ${cardDuration(lastWrote, Date.now())} ago`);
+          activity.push(ago < 1 ? 'Wrote just now' : `Wrote ${cardDuration(lastWrote, Date.now())} ago`);
         }
-        where.append(where.textContent ? ' · ' : '', row.kind === 'mac' ? "On Tony's Mac" : 'Hosted');
+        activity.push(row.kind === 'mac' ? "On Tony's Mac" : 'Hosted');
+        where.append(element(doc, 'span', 'agent-card-activity', activity.join(' · ')));
       }
       if (hadFocus) (view.locationLink ?? all).focus({ preventScroll: true });
     }

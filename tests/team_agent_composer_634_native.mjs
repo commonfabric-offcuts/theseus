@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, selected = ''] = process.argv.slice(2);
+await mkdir(output, { recursive: true });
+const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+const results = [];
+
+async function check(browser, engine, theme, width) {
+  const name = `${engine}-${width}-${theme}`;
+  const result = { name, errors: [] };
+  results.push(result);
+  const phone = width === 390;
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, isMobile: phone, hasTouch: phone });
+  const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+  const fixture = fixtureControl(child);
+  let page;
+  try {
+    const { origin } = await fixture.control({ method: 'ready' });
+    const { working } = await fixture.control({ method: 'agent-day' });
+    if (!phone) await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    page.on('pageerror', error => result.errors.push(error.message));
+    const press = locator => phone ? locator.tap() : locator.click();
+    const ready = () => page.locator('body[data-ready=true]').waitFor();
+    const day = page.locator('[data-agent-view=agent-a]');
+    const field = day.getByRole('textbox', { name: 'Message Builder', exact: true });
+    const open = async () => {
+      await ready();
+      await page.evaluate(() => { window.feedComposerForCheck = document.querySelector('#inline-composer'); });
+      await press(page.locator('#topic-team-link'));
+      await press(page.locator('[data-team-actor=agent-a]').getByRole('button', { name: 'Builder', exact: true }));
+      await field.waitFor();
+      assert.equal(await day.evaluate(element => element.querySelector('#inline-composer') === window.feedComposerForCheck), true,
+        'Day moves the same composer instance from the topic feed');
+    };
+    await page.goto(origin + '/?topic=t1');
+    await open();
+
+    await field.fill('Please look at this with @Rev');
+    const mention = day.locator('.mention-pick [data-actor-id=agent-b]');
+    await mention.waitFor();
+    await press(mention);
+    assert.match(await field.inputValue(), /Please look at this with @/);
+    assert.equal(await mention.isVisible(), false);
+    let words = 'Please review the attached test screenshot.';
+    if (!phone) {
+      const cover = day.locator(`[data-dossier="${working}"] [data-cover-quote-part=stands]`);
+      await cover.waitFor();
+      const text = await cover.evaluate(element => {
+        document.activeElement?.blur();
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const selection = document.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return range.toString().trim();
+      });
+      await page.keyboard.press('Enter');
+      const quoted = await field.inputValue();
+      assert.ok(text && quoted.includes('> ' + text), 'Day sends the cover selection to its composer');
+      assert.ok(quoted.includes('[Source cover](') && quoted.includes(working));
+      words = quoted + words;
+    }
+    await field.fill(words);
+    const attached = day.locator('#inline-attachments .image-choice').filter({
+      has: page.locator('.image-open').filter({ hasText: / · Ready$/ }),
+    });
+    if (phone) {
+      await press(day.getByRole('button', { name: 'Add to this message', exact: true }));
+      const choose = page.waitForEvent('filechooser');
+      await press(day.getByRole('button', { name: 'Add file', exact: true }));
+      await (await choose).setFiles({ name: 'agent-day-photo.png', mimeType: 'image/png', buffer: png });
+    } else {
+      await page.evaluate(async () => {
+        const canvas = Object.assign(document.createElement('canvas'), { width: 24, height: 12 });
+        const ink = canvas.getContext('2d');
+        ink.fillStyle = '#145a70';
+        ink.fillRect(0, 0, 24, 12);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve));
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      });
+      await field.press(process.platform === 'darwin' ? 'Meta+V' : 'Control+V');
+    }
+    await attached.waitFor();
+    await day.locator('#inline-save-state[data-save=saved]').waitFor();
+    await day.screenshot({ path: join(output, name + '-attachment.png') });
+
+    await page.reload();
+    await open();
+    assert.equal(await field.inputValue(), words);
+    await attached.waitFor();
+    if (phone) await press(day.getByRole('button', { name: /^Tell/ }));
+    else await field.press('Meta+Enter');
+    await day.getByText('Sent.', { exact: true }).waitFor();
+    const sent = await fixture.control({ method: 'agent-day-composed', body: words });
+    assert.equal(sent.length, 1);
+    const [{ attachments, quotes, ...message }] = sent;
+    assert.deepEqual(message, { body: words, topic_id: 't1', reply_to: null, addressees: ['agent-a'], intent: 'tell' });
+    assert.equal(attachments.length, 1);
+    if (phone) assert.equal(attachments[0].name, 'agent-day-photo.png');
+    else assert.match(attachments[0].name, /^(?:image|pasted)\.png$/);
+    assert.deepEqual(quotes, [], 'the inline field sent a new dossier');
+    result.sent = message;
+    result.attachment = attachments[0].name;
+
+    await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
+    await press(page.locator('#topic-team-link'));
+    assert.equal(await page.evaluate(() => document.querySelector('#new-message-sheet').contains(window.feedComposerForCheck)), true);
+    const ordinaryField = page.locator('#inline-writing-body');
+    await ordinaryField.fill('An ordinary topic draft.');
+    await press(page.locator('#topic-team-link'));
+    await press(page.locator('[data-team-actor=agent-a]').getByRole('button', { name: 'Builder', exact: true }));
+    await field.waitFor({ state: 'detached' });
+    await press(day.getByRole('button', { name: 'Open New message', exact: true }));
+    await page.locator('#new-message-sheet[open]').waitFor();
+    assert.equal(await ordinaryField.inputValue(), 'An ordinary topic draft.');
+    result.keptOrdinaryDraft = true;
+    assert.deepEqual(result.errors, []);
+    result.passed = true;
+  } catch (error) {
+    result.failure = error.stack;
+    result.status = await page?.evaluate(() => ['inline-notice', 'inline-save-state', 'inline-attachments']
+      .map(id => document.getElementById(id)?.textContent)).catch(() => null);
+  } finally {
+    await context.close();
+    child.stdin.end();
+    result.fixtureExit = await fixture.exit;
+  }
+}
+
+try {
+  for (const [engine, width] of [['webkit', 390], ['chromium', 1280]]) {
+    const themes = ['light', 'dark'].filter(theme => !selected || new RegExp(selected).test(`${engine}-${width}-${theme}`));
+    if (!themes.length) continue;
+    const browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
+    try { for (const theme of themes) await check(browser, engine, theme, width); }
+    finally { await browser.close(); }
+  }
+} finally {
+  await writeFile(join(output, 'result.json'), JSON.stringify(results, null, 2));
+}
+assert.ok(results.length);
+assert.deepEqual(results.filter(result => !result.passed).map(result => [result.name, result.failure]), []);

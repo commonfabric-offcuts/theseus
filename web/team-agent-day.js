@@ -26,8 +26,8 @@ function turnWords(row, now) {
 }
 
 export class TeamAgentDay {
-  constructor({ host, actor, current, read, navigate, back, backLabel, draft, write, openComposer, send, reply, cover, nameOf, colorOf, side }) {
-    Object.assign(this, { actor, current, read, navigate, draft, write, openComposer, send, reply, cover, nameOf, colorOf, side });
+  constructor({ host, actor, current, read, navigate, back, backLabel, composer, reply, cover, nameOf, colorOf, side }) {
+    Object.assign(this, { actor, current, read, navigate, composer, reply, cover, nameOf, colorOf, side });
     this.doc = host.ownerDocument;
     this.host = element(this.doc, 'article', 'team-agent-day');
     this.host.dataset.agentView = actor;
@@ -46,7 +46,12 @@ export class TeamAgentDay {
     this.gear.setAttribute('aria-expanded', 'false');
     this.nav = element(this.doc, 'header', 'agent-day-header');
     this.nav.append(this.back, this.pill, this.turn, this.gear, this.location);
-    this.message = this.compose();
+    this.message = element(this.doc, 'div', 'agent-day-compose');
+    this.composerHost = element(this.doc, 'dialog', 'composer-home agent-day-composer-home');
+    this.composerHost.setAttribute('aria-labelledby', 'inline-writing-title');
+    this.openWriting = this.control('Open New message', composer.open);
+    this.openWriting.hidden = true;
+    this.message.append(this.composerHost, this.openWriting);
     this.feedback = element(this.doc, 'p', 'agent-day-feedback', 'Loading dossiers…');
     this.feedback.setAttribute('role', 'status');
     this.waiting = this.group('waiting');
@@ -75,65 +80,11 @@ export class TeamAgentDay {
     this.tick = this.doc.defaultView.setInterval(() => this.paintTurn(), 60_000);
   }
 
-  compose() {
-    const form = element(this.doc, 'form', 'agent-day-compose');
-    this.field = element(this.doc, 'textarea', 'agent-day-message');
-    this.field.rows = 2;
-    this.sendButton = element(this.doc, 'button', 'agent-day-button', 'Send');
-    this.sendButton.type = 'submit';
-    this.sendNote = element(this.doc, 'p', 'agent-day-feedback');
-    this.sendNote.setAttribute('role', 'status');
-    const shortcut = element(this.doc, 'kbd', '', '⌘↵');
-    this.sendButton.append(' ', shortcut);
-    this.sendButton.disabled = true;
-    this.openWriting = this.control('Open New message', () => {
-      this.openComposer();
-      this.sendNote.textContent = '';
-    });
-    this.openWriting.hidden = true;
-    this.field.oninput = () => {
-      this.write(this.field.value, this.draftShown);
-      this.paintDraft();
-      this.paintSend();
-    };
-    this.field.onkeydown = event => {
-      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) {
-        event.preventDefault();
-        form.requestSubmit(this.sendButton);
-      }
-    };
-    form.onsubmit = event => { event.preventDefault(); void this.submit(); };
-    form.append(this.field, this.sendButton, this.sendNote, this.openWriting);
-    return form;
-  }
-
-  paintDraft() {
-    const body = this.draftShown = this.draft();
-    this.field.readOnly = this.sending || body === null;
-    if (!this.sending && this.field.value !== (body ?? '')) this.field.value = body ?? '';
-    this.openWriting.hidden = body !== null && !this.sendNote.textContent.includes('Open New message');
-    this.paintSend();
-  }
-
-  paintSend() {
-    this.sendButton.disabled = !this.row?.enabled || this.field.readOnly || !this.field.value.trim();
-  }
-
-  async submit() {
-    if (this.sendButton.disabled || !this.current()) return;
-    const text = this.field.value;
-    this.sending = true;
-    this.paintDraft();
-    this.sendNote.textContent = '';
-    try {
-      await this.send(text, this.sendButton);
-      if (this.current()) this.sendNote.textContent = 'Sent.';
-    } catch (error) {
-      if (this.current()) this.sendNote.textContent = error.message;
-    } finally {
-      this.sending = false;
-      if (this.current()) this.paintDraft();
-    }
+  paintComposer() {
+    if (!this.row || !this.current()) return;
+    const shown = this.composer.mount(this.composerHost, this.row.name || this.actor);
+    this.composerHost.hidden = !shown;
+    this.openWriting.hidden = shown;
   }
 
   group(section) {
@@ -163,9 +114,7 @@ export class TeamAgentDay {
     this.pill.textContent = row.name || row.actor_id;
     const color = this.colorOf(this.actor);
     this.host.className = `team-agent-day${color ? ` agent-${color}` : ''}`;
-    this.field.placeholder = `Message ${this.pill.textContent}: starts a dossier addressed to it…`;
-    this.field.setAttribute('aria-label', `Message ${this.pill.textContent}`);
-    this.paintDraft();
+    this.paintComposer();
     this.paintTurn();
     this.paintLocation();
 
@@ -288,6 +237,7 @@ export class TeamAgentDay {
 
   unavailable() {
     this.row = null;
+    this.composer.unmount(this.composerHost);
     this.recentTopic = null;
     for (const group of [this.waiting, this.working]) {
       group.items.replaceChildren();
@@ -314,6 +264,7 @@ export class TeamAgentDay {
     if (!row) {
       if (teamReadable && this.retirementPending && this.inlineSetup) {
         this.row = null;
+        this.composer.unmount(this.composerHost);
         this.message.hidden = this.waiting.host.hidden = this.working.host.hidden =
           this.other.hidden = this.gear.hidden = true;
         this.turn.replaceChildren();
@@ -392,6 +343,8 @@ export class TeamAgentDay {
 
   dispose() {
     this.doc.defaultView.clearInterval(this.tick);
+    this.row = null;
+    this.composer.unmount(this.composerHost);
     this.side.dispose();
     this.host.remove();
   }

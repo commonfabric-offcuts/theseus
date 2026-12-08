@@ -133,7 +133,7 @@ try {
         await reader.waitFor({ state: 'hidden' });
 
         const message = day.getByRole('textbox', { name: 'Message smarter-agent', exact: true });
-        const send = day.getByRole('button', { name: /^Send/ });
+        const send = day.getByRole('button', { name: /^(Send|Tell)/ });
         await message.fill('@agent-b This must not go to another recipient.');
         await press(send);
         await day.getByText('Start with the message text. This form already addresses the agent.', { exact: true }).waitFor();

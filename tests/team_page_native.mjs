@@ -189,7 +189,7 @@ try {
     assert.equal(await locationTitle.textContent(), locationName);
     assert.ok(await locationTitle.evaluate(node =>
       getComputedStyle(node).textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth));
-    assert.match(await card.locator('.agent-card-where').textContent(), / · Wrote (just now|.+ ago) · Hosted$/);
+    assert.match(await card.locator('.agent-card-activity').textContent(), /^Wrote (just now|.+ ago) · Hosted$/);
     assert.ok(await location.evaluate(node => node.clientWidth >= 10 * parseFloat(getComputedStyle(node).fontSize) / 2));
     if (width === 390) {
       const offset = await location.evaluate(node => {
@@ -202,7 +202,8 @@ try {
       assert.ok(offset <= 1, `the working location shares the text baseline (${offset}px)`);
     }
     const queue = card.locator('.agent-card-queue');
-    assert.match(await queue.textContent(), /^Its queue: .* · Build item 230$/);
+    assert.equal(await queue.getByRole('heading').textContent(), 'Its queue');
+    assert.equal(await queue.getByRole('listitem').last().textContent(), 'Build item 230');
     assert.equal(await queue.getByRole('link', { name: '230', exact: true }).getAttribute('href'), '?pipeline=w1&item=230');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     if (width === 390) assert.ok((await card.locator('.person-pill button').boundingBox()).height >= 44);
