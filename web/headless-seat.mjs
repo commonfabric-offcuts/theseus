@@ -199,8 +199,8 @@ const element = (doc, tag, props = {}, ...children) => { const node = Object.ass
 // A direct choice in the existing Team +Add. The same nodes survive Core
 // progress and role typing; closing or refreshing never replaces this form.
 export class HeadlessSeatControl {
-  constructor({ panel, api, bootstrap, workspace, current = () => true, added = () => {}, closeOthers = () => {} }) {
-    Object.assign(this, { panel, api, bootstrap, workspace: copy(workspace), current, added, closeOthers });
+  constructor({ panel, api, bootstrap, workspace, current = () => true, added = () => {}, closeOthers = () => {}, existingOnly = false }) {
+    Object.assign(this, { panel, api, bootstrap, workspace: copy(workspace), current, added, closeOthers, existingOnly });
     const doc = panel.host.ownerDocument ?? document;
     const make = (tag, props, ...children) => element(doc, tag, props, ...children);
     this.host = make('div', { className: 'headless-seats', hidden: true });
@@ -319,6 +319,11 @@ export class HeadlessSeatControl {
       if (this.name.value !== row.form.name) this.name.value = row.form.name;
       if (this.role.value !== row.form.role) this.role.value = row.form.role;
     }
+    const saved = Boolean(row?.request || row?.form.name || row?.form.role);
+    const choosingRetryTemplate = !this.form.hidden;
+    this.opener.hidden = !this.manage || this.existingOnly && !saved && !choosingRetryTemplate;
+    if (this.existingOnly) this.opener.textContent = 'Resume saved seat setup';
+    this.submit.hidden = this.existingOnly && !saved;
     const blocked = !this.manage || owner?.parked || !this.loadFinished;
     const templates = owner?.templates?.items ?? [];
     const selected = templates.find(item => item.id === row?.form.template_id) ?? (templates.length === 1 ? templates[0] : null);

@@ -149,6 +149,9 @@ class AgentRoles:
             {'kind': 'agent_roles', 'id': agent, 'version': version}]
 
     def _view_agent_roles(self, db, actor, args):
+        catalog = {'catalog': list(AGENT_ROLES), 'resolved_roles': list(RESOLVED_ROLES)}
+        if not args:
+            return {'instance_id': self.instance_id, **catalog}
         agent = self._role_access(db, actor, args.get('actor_id'))
         limit = _page_size(args)
         before = args.get('before_version')
@@ -163,7 +166,7 @@ class AgentRoles:
             rows = db.execute(f'SELECT {columns} FROM agent_role_versions '
                               'WHERE actor_id=? AND version<? ORDER BY version DESC LIMIT ?', (agent, before, limit + 1)).fetchall()
         items = [_record(row) for row in rows[:limit]]
-        return {'instance_id': self.instance_id, 'actor_id': agent, 'catalog': list(AGENT_ROLES),
+        return {'instance_id': self.instance_id, 'actor_id': agent, **catalog,
                 'roles': roles_in_mask(current['role_mask']) if current else [],
                 'role_revision': current['version'] if current else 0,
                 'resolved_roles': list(RESOLVED_ROLES), 'history': items, 'next_before_version': items[-1]['version'] if len(rows) > limit else None}

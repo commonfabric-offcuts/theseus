@@ -75,6 +75,28 @@ class InviteCase(Receipts, unittest.TestCase):
 class Core(InviteCase):
     """workspace.agent_invite: who may take it, what it records, and what it refuses."""
 
+    def test_mac_sign_in_is_recorded_only_by_the_invited_agent(self):
+        request = self.envelope()
+        request['args']['setup'] = {'roles': ['build'], 'prompt': 'Read the queue.'}
+        receipt = invite(self.store, 'owner', request, self.folder)
+        self.assertIn('with `sign-in` at the end', self.sign_in(receipt)['prompt'])
+        actor_id = receipt['result']['agent']['id']
+        args = {'workspace_id': 'w1', 'actor_id': actor_id}
+        self.assertIsNone(self.store.view('owner', 'agent_invitation', args)['signed_in_ms'])
+        self.assertEqual(self.store.view('agent-a', 'agent_invitation', args)['error']['code'], 'FORBIDDEN')
+        first = self.command('agent_invitation.sign_in', {}, {}, actor=actor_id)
+        self.assertEqual(first['status'], 'committed', first)
+        self.assertEqual(self.store.view('owner', 'agent_invitation', args)['signed_in_ms'], first['result']['signed_in_ms'])
+        second = self.command('agent_invitation.sign_in', {}, {}, actor=actor_id)
+        self.assertEqual(second['result'], first['result'])
+        self.assertEqual(self.command('agent_invitation.sign_in', {}, {}, actor='agent-a')['error']['code'], 'FORBIDDEN')
+
+    def test_role_catalog_can_be_read_before_creating_the_agent(self):
+        catalog = self.store.view('owner', 'agent_roles', {})
+        self.assertIn('operate', catalog['catalog'])
+        self.assertEqual(set(catalog['resolved_roles']), {'build', 'preview', 'audit'})
+        self.assertNotIn('history', catalog)
+
     def test_the_owner_invites_an_agent_who_is_registered_and_on_the_team_in_one_act(self):
         before = self.version()
         receipt = self.store.command("owner", self.envelope("Release  scribe ", harness="codex"))

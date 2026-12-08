@@ -286,6 +286,7 @@ def _parser(verbs_out=None):
 
     for name in LEGACY_VERBS:
         verb(name).add_argument("request", nargs="?")
+    verb("sign-in")
     search = verb("search")
     search.add_argument("query")
     search_scope = search.add_mutually_exclusive_group()
@@ -358,6 +359,9 @@ def _parser(verbs_out=None):
         else:
             post.add_argument("topic")
             post.add_argument("--reply-to")
+        post.set_defaults(mail_delivery=False)
+        if name == "post":
+            post.add_argument("--mail-delivery", action="store_true", help="read the Mail watcher's body and delivery data as JSON on stdin")
         # A message to someone asks or tells them; --to, which said neither, is refused by name.
         self_quote_options(post)
         post.add_argument("--exchange", metavar="LABEL", help="label the exchange this public agent reply advances")
@@ -1127,6 +1131,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if archived:
             self.out.plain("archived (%d): topics %s --archived" % (archived, self.options.outcome))
 
+    def do_sign_in(self):
+        self.command('agent_invitation.sign_in', {}, {})
+        self.out.plain('Sign-in confirmed')
+
     def do_seat_add(self):
         from .hosted_seats import KIND
         options = self.options
@@ -1498,8 +1506,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
     def message_lines(self, topic_id, item, waits=(), *, dossier=False):
         """One message as `read` prints it, with a conversation item's lines under it."""
         body = item["body"]
+        mail = item.get("mail_delivery")
         if item["preview"]:
-            body = self.view("source", {"source_ref": {"kind": "message", "id": item["id"]}})["body"]
+            source = self.view("source", {"source_ref": {"kind": "message", "id": item["id"]}})
+            body, mail = source["body"], source.get("mail_delivery")
         author = "%s for %s" % (item["writer_id"], item["author_id"]) if item.get("writer_id") else item["author_id"]
         heading = "#%s %s %s" % (item["seq"], item["id"], author)
         if item.get("whisper"):
@@ -1519,8 +1529,16 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             heading += " [exchange: " + words + "]"
         if item.get("revision", 1) > 1:
             heading += " (edited, revision %d)" % item["revision"]
+        if mail is not None:
+            if mail["admission_path"] == "dmarc_allowlist":
+                treatment = "request eligible" if mail.get("instruction_eligible") else "informational"
+                heading += " [Mail delivery: approved From %s, domain DMARC pass, %s]" % (mail["approved_from"], treatment)
+            else:
+                heading += " [Mail delivery: forwarded, informational]"
         self.out.plain("")
         self.out.plain(heading)
+        if mail and mail.get("instruction_eligible"):
+            self.out.plain("  Mail request candidate (raw JSON) " + json.dumps(mail["request"], ensure_ascii=True))
         if item.get('removal'):
             self.out.plain('  (Retracted at %s by %s)' % (time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(item['removal']['at_ms'] / 1000.0)), item['removal']['by']))
         if item.get("blocks"):
@@ -1933,7 +1951,19 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             flag = "--asks" if options.asks is not None else "--tells"
             self.refuse("INVALID_ARGUMENT", "%s names who it is to (%s A,B), and these name nobody; nothing was sent" % (flag, flag))
         operation = self.operation_of()
-        args = {"body": self.text(), "addressees": addressees}
+        if options.mail_delivery and options.text != "-":
+            self.refuse("INVALID_ARGUMENT", "--mail-delivery reads JSON from stdin using -")
+        body = self.text()
+        args = {"body": body, "addressees": addressees}
+        if options.mail_delivery:
+            try:
+                mail = json.loads(body)
+            except ValueError:
+                self.refuse("INVALID_ARGUMENT", "--mail-delivery needs valid JSON; nothing was sent")
+            if (not isinstance(mail, dict) or set(mail) != {"body", "mail_delivery"}
+                    or not isinstance(mail["body"], str)):
+                self.refuse("INVALID_ARGUMENT", "--mail-delivery JSON needs a text body and delivery metadata")
+            args.update(mail)
         decision_question, decision_people = None, None
         if options.decide is not None:
             decision_question = _first_decision_question(args["body"])

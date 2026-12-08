@@ -246,6 +246,11 @@ def main():
                     answer = case.committed(case.command("workspace.member_set", {"actor_id": "owner", "present": False},
                                                         {"workspace_id": "w1"}, {"workspace_revision": transferred["version"]},
                                                         actor="agent-a"))
+                elif request["method"] == "creation-coordinator":
+                    workspace = {"workspace_id": "health-work"}
+                    version = case.store.view("agent-a", "workspace", workspace)["workspace"]["version"]
+                    answer = case.committed(case.command("workspace.coordinator_set",
+                        {"actor_id": request["actor"]}, workspace, {"workspace_revision": version}, actor="agent-a"))
                 elif request["method"] == "revoke-team":
                     workspace = request.get("workspace", "hidden-outcome")
                     version = case.store.view("agent-a", "workspace", {"workspace_id": workspace})["workspace"]["version"]
