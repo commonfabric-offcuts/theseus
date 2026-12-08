@@ -28,9 +28,16 @@ try {
       if (strength === 'vivid') await context.addInitScript(() => localStorage.setItem('theseus-agent-colors', 'vivid'));
       const { origin } = await fixture.control({ method: 'ready' });
       const { actor, seat } = await fixture.control({ method: 'inline-setup' });
-      await page.goto(origin + '/?topic=t1');
-      await page.locator('body[data-ready=true]').waitFor();
-      await press(page.locator('#topic-team-link'));
+      const navigateTeam = async workspace => {
+        await page.goto(origin + '/?team=' + workspace);
+        await page.locator('body[data-ready=true]').waitFor();
+      };
+      if (surface === 'team') await navigateTeam('w1');
+      else {
+        await page.goto(origin + '/?topic=t1');
+        await page.locator('body[data-ready=true]').waitFor();
+        await press(page.locator('#topic-team-link'));
+      }
       const card = page.locator(`[data-team-actor="${actor}"]`);
       const gear = root => root.getByRole('button', { name: /^Setup for / });
       if (surface === 'side') {
@@ -69,7 +76,7 @@ try {
         assert.equal(runtime.status, 'committed', JSON.stringify(runtime));
         await setup.getByText('Saved. Applies from the next fresh turn.', { exact: true }).waitFor();
         const effort = setup.getByRole('combobox', { name: 'Reasoning effort', exact: true });
-        if (id === '1280-light-quiet' && surface === 'gallery') {
+        if (id === '1280-light-quiet' && surface !== 'side') {
           const operations = [];
           const commandRoute = async route => {
             const request = route.request().postDataJSON();
@@ -116,7 +123,24 @@ try {
         assert.equal(record.seat.reasoning_effort, 'high');
         assert.deepEqual(record.roles, ['intake']);
         assert.equal(record.prompt.body, 'Read the exact frozen comparison.');
-        if (surface === 'gallery') {
+        if (surface === 'team') {
+          await navigateTeam('setup-extra');
+          await press(gear(card));
+          const home = setup.getByRole('button', { name: 'Release work', exact: true });
+          const runtime = setup.getByRole('combobox', { name: 'Model', exact: true });
+          assert.equal(await runtime.isEnabled(), true);
+          const [removed] = await Promise.all([sent('workspace.member_set'), press(home)]);
+          assert.equal(removed.status, 'committed');
+          await setup.getByText('Taken off Release work. Saved.', { exact: true }).waitFor();
+          assert.equal(await runtime.isEnabled(), false);
+          const [restored] = await Promise.all([sent('workspace.member_set'), press(home)]);
+          assert.equal(restored.status, 'committed');
+          await setup.getByText('Added to Release work. Saved.', { exact: true }).waitFor();
+          assert.equal(await runtime.isEnabled(), true);
+          await navigateTeam('w1');
+          await press(gear(card));
+        }
+        if (surface !== 'side') {
           await press(setup.getByRole('button', { name: 'Retire…', exact: true }));
           const handoff = setup.getByRole('combobox', { name: 'What happens to its open work' });
           await handoff.selectOption('relay');
@@ -136,6 +160,10 @@ try {
             await press(setup.getByRole('button', { name: 'Retire', exact: true }));
             const retry = setup.getByRole('button', { name: 'Retry previous change', exact: true });
             await retry.waitFor();
+            if (surface === 'team') {
+              await press(page.getByRole('button', { name: 'Retired', exact: true }));
+              await retry.waitFor();
+            }
             assert.equal((await fixture.control({ method: 'inline-setup-state', actor, seat })).enabled, false);
             const [receipt] = await Promise.all([sent('agent.retire'), press(retry)]);
             assert.equal(receipt.status, 'committed');
@@ -150,6 +178,7 @@ try {
           assert.equal((await undo).status, 'committed');
           await setup.waitFor({ state: 'detached' });
           assert.equal((await fixture.control({ method: 'inline-setup-state', actor, seat })).enabled, true);
+          if (surface === 'team') await press(page.getByRole('button', { name: /^Everyone/ }));
           await press(gear(card));
           await press(setup.getByText('End seat…', { exact: true }));
           const ended = sent('workspace.hosted_seat_end');
