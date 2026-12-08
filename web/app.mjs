@@ -5151,9 +5151,9 @@ async function unreadDossier(wanted) {
   if (!openDossierPage(paging, access) || source.topic_id !== topic.id) return null;
   return source.dossier?.root_id ?? null;
 }
-async function landAtDossierHeader(root, offset = null, wanted = null, { current = () => true, reveal = false, keepSaved = false } = {}) {
+async function landAtDossierHeader(root, offset = null, wanted = null, { current = () => true, reveal: revealHeader = false, keepSaved = false } = {}) {
   if (!root) return false;
-  if (!(dossierSection(root) || reveal && views.messages.has(root)) || wanted && !views.messages.has(wanted)) {
+  if (!(dossierSection(root) || revealHeader && views.messages.has(root)) || wanted && !views.messages.has(wanted)) {
     try {
       if (!await loadDossierMembers(root, null, null, current, wanted)) return false;
       if (wanted && !views.messages.has(wanted)) await loadDossierMembers(root, null, wanted, current);
@@ -5163,7 +5163,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
     }
   }
   if (!current()) return false;
-  if (reveal && !dossierSection(root)) {
+  if (revealHeader && !dossierSection(root)) {
     const position = views.messages.get(root)?.stack_position;
     if (!position?.below || position.starred?.length) stackFeed?.land(root);
   }
@@ -5173,7 +5173,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   if (wanted && !views.dossierPaging?.replies.get(root) &&
       views.messages.get(wanted)?.dossier_exchange?.labelled) {
     const entry = messageEntries.get(wanted);
-    if (entry) reveal(entry, { full: true, open: true });
+    if (entry) opened(reveal(entry, { full: true, open: true }));
   }
   const anchor = offset === null ? section.querySelector('.stack-head') ?? section : section;
   if (roomy) { roomy(); roomy = null; }
