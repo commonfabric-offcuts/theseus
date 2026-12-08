@@ -103,7 +103,7 @@ export class TeamAgentEditor {
       this.roleButtons.set(role, choice);
       choices.append(choice);
     }
-    const hint = el(this.doc, 'p', `Health and Work through Theseus place ${this.name} by these. Any number.`);
+    const hint = el(this.doc, 'p', 'An agent can hold any number of roles.');
     hint.className = 'muted';
     this.refreshRolesButton = button(this.doc, 'Read current roles', () => void this.refreshRoles());
     section.append(el(this.doc, 'h3', 'Roles'), choices, hint, this.refreshRolesButton);

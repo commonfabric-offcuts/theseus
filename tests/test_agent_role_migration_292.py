@@ -3,8 +3,8 @@ from __future__ import annotations
 import sqlite3
 import unittest
 
-from aim_next.agent_roles import AGENT_ROLES
-from aim_next.migrations import MigrationError, migrate
+from aim_next.agent_roles import AGENT_ROLES, OPERATE_UP
+from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.store import SCHEMA_VERSION
 import test_store as fixture
 from tests.historical_fixture import ROLE_VERSIONS
@@ -12,7 +12,8 @@ from tests.migration_fixtures import everything, schema
 
 
 BEFORE, AFTER = ROLE_VERSIONS
-CATALOG_BEFORE, CATALOG_AFTER = "90", "91"
+CATALOG_BEFORE, CATALOG_AFTER = next((before, after) for before, after, up, _down, _occupied in STEPS
+                                     if up is OPERATE_UP)
 
 
 class RoleMigrationCase(unittest.TestCase):
