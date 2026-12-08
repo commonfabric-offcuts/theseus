@@ -164,6 +164,9 @@ try {
           await press(gear(card));
         }
         if (surface !== 'side' || id === '1280-light-quiet') {
+          const leaveWithUndo = id === '1280-light-quiet' && surface !== 'team';
+          const backToFeed = page.getByRole('button', { name: '‹ Feed', exact: true });
+          const setupBack = surface === 'side' ? day.getByRole('button', { name: '‹ Agents', exact: true }) : backToFeed;
           await press(setup.getByRole('button', { name: 'Retire…', exact: true }));
           const handoff = setup.getByRole('combobox', { name: 'What happens to its open work' });
           await handoff.selectOption('relay');
@@ -187,6 +190,12 @@ try {
               await press(page.getByRole('button', { name: 'Retired', exact: true }));
               await retry.waitFor();
             }
+            if (leaveWithUndo) {
+              await press(setupBack);
+              assert.equal(await setup.isVisible(), true, 'Back keeps the pending retirement visible');
+              await setup.getByText('Retry retirement to confirm the result before leaving.', { exact: true }).waitFor();
+              assert.equal(await retry.evaluate(node => node === document.activeElement), true);
+            }
             assert.equal((await fixture.control({ method: 'inline-setup-state', actor, seat })).enabled, false);
             const [receipt] = await Promise.all([sent('agent.retire'), press(retry)]);
             assert.equal(receipt.status, 'committed');
@@ -196,12 +205,28 @@ try {
             const [receipt] = await Promise.all([sent('agent.retire'), press(setup.getByRole('button', { name: 'Retire', exact: true }))]);
             assert.equal(receipt.status, 'committed');
           }
+          let undoButton = setup.getByRole('button', { name: 'Undo', exact: true });
+          if (leaveWithUndo) {
+            await undoButton.waitFor();
+            if (surface === 'side') {
+              await press(setupBack);
+              await day.waitFor({ state: 'detached' });
+              await page.locator('.team-retirement-toast').getByRole('button', { name: 'Undo', exact: true }).waitFor();
+            }
+            await press(backToFeed);
+            await page.locator('#team-page').waitFor({ state: 'hidden' });
+            undoButton = page.locator('[data-agent-undo-pin]').getByRole('button', { name: 'Undo', exact: true });
+          }
           const undo = sent('agent.retire_undo');
-          await press(setup.getByRole('button', { name: 'Undo', exact: true }));
+          await press(undoButton);
           assert.equal((await undo).status, 'committed');
           await setup.waitFor({ state: 'detached' });
           assert.equal((await fixture.control({ method: 'inline-setup-state', actor, seat })).enabled, true);
           if (surface === 'team') await press(page.getByRole('button', { name: /^Everyone/ }));
+          if (leaveWithUndo) {
+            await press(page.locator('#topic-team-link'));
+            if (surface === 'side') await press(card.getByRole('button', { name: 'smarter-agent-setup', exact: true }));
+          }
           await press(surface === 'side' ? sideGear : gear(card));
           const endSeat = setup.getByRole('button', { name: 'End seat…', exact: true });
           const cancelEnd = setup.getByRole('button', { name: 'Cancel', exact: true });

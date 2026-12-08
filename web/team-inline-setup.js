@@ -104,10 +104,24 @@ export class TeamInlineSetup {
     return answer;
   }
 
-  leave() {
-    if (this.writing || this.editor?.saving || this.pending.has('retire')) return;
-    this.closed = true;
+  prepareToLeave() {
+    if (!this.current()) return true;
+    if (this.writing || this.editor?.saving) {
+      this.notice.textContent = 'Wait for Setup to finish saving.';
+      return false;
+    }
+    if (this.pending.has('retire')) {
+      this.notice.textContent = 'Retry retirement to confirm the result before leaving.';
+      this.retry.focus({ preventScroll: true });
+      return false;
+    }
     if (this.retirement) this.page.management?.keepUndo(this.retirement);
+    return true;
+  }
+
+  leave() {
+    if (!this.prepareToLeave()) return;
+    this.closed = true;
     this.close();
   }
 

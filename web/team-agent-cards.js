@@ -570,6 +570,10 @@ export class TeamCardViews {
     await load();
   }
 
+  prepareToLeave() {
+    return [...this.mounts.values()].every(({ setup }) => !setup || setup.prepareToLeave());
+  }
+
   dispose() {
     this.disposed = true;
     this.calendar.dispose();

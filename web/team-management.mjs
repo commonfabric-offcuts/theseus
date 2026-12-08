@@ -11,8 +11,8 @@ const node = (doc, tag, classname, words) => {
 };
 
 export class TeamManagement {
-  constructor({host, workspace, read, send, reload, current}) {
-    Object.assign(this, {workspace, read, send, reload, current, doc: host.ownerDocument});
+  constructor({host, workspace, read, send, reload, current, undoCurrent = current}) {
+    Object.assign(this, {host, workspace, read, send, reload, current, undoCurrent, doc: host.ownerDocument});
     const {doc} = this;
     this.serial = 0;
     this.undoControls = new Map();
@@ -206,8 +206,15 @@ export class TeamManagement {
   keepUndo(identity) {
     const control = this.undoControls.get(identity);
     if (!control) return;
+    if (!this.toast.isConnected) this.host.append(this.toast);
     this.toast.append(control.row);
     this.toast.hidden = false;
+  }
+
+  pinUndoBefore(anchor) {
+    if (![...this.undoControls.values()].some(({ row }) => this.toast.contains(row))) return;
+    anchor.before(this.toast);
+    this.toast.dataset.agentUndoPin = '';
   }
 
   showUndo(name, identity, remaining, actor, act = false, inline = null) {
@@ -222,12 +229,17 @@ export class TeamManagement {
     undo.type = 'button';
     row.append(`${name} retired. `, undo);
     const holder = inline?.host ?? this.toast;
+    if (holder === this.toast && !holder.isConnected) this.host.append(holder);
     holder.append(row);
     holder.hidden = false;
     const finish = text => {
       clearTimeout(timer);
       this.undoControls.delete(identity);
       row.replaceChildren(text);
+      if (this.toast.hasAttribute('data-agent-undo-pin') && !this.undoControls.size) {
+        this.toast.remove();
+        delete this.toast.dataset.agentUndoPin;
+      }
       inline?.finished?.(text);
     };
     const request = {kind: 'agent.retire_undo', target: {retirement_id: identity}, args: {}, expected: {}, operation: crypto.randomUUID()};
@@ -237,7 +249,7 @@ export class TeamManagement {
     this.undoControls.set(identity, {actor, name, row, button: undo, finish, pending: () => sent});
     if (remaining === 0) expire();
     undo.onclick = async () => {
-      if (!this.current() || undo.disabled) return;
+      if (!this.undoCurrent() || undo.disabled) return;
       sent = true;
       undo.disabled = true;
       try {

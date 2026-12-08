@@ -223,7 +223,7 @@ function holdRowWords(category, row, ordinal) {
 
 export class TeamPage {
   constructor({ host, workspace, member, read, reload, add, send, cards, current = () => true, doc = host.ownerDocument,
-    backHost = host, color = defaultColor, agentColors = null, topicAgents = null }) {
+    backHost = host, color = defaultColor, agentColors = null, topicAgents = null, undoCurrent = current }) {
     Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors, topicAgents });
     this.back = topicAgents ? el(doc, 'button', 'team-back', '‹ Feed') : el(doc, 'a', 'team-back', '← Outcome');
     if (topicAgents) {
@@ -299,7 +299,7 @@ export class TeamPage {
       backHost.append(this.back);
       controls.append(this.summary);
     }
-    if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current});
+    if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current, undoCurrent});
     if (topicAgents && this.management) scopeLabel(this.management.add, '+ New agent', '+ New');
     host.append(controls, this.filterBar, this.note, this.grid, this.moreRetired);
     this.additions = new TeamAdditions({ host, workspace, read, reload, add, current, color,
