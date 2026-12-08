@@ -24,15 +24,18 @@ function fixture() {
   };
 }
 
-test('canonical topic, unread and current Notebook destinations use the opening snapshot', () => {
+test('only canonical topic and unread destinations use the opening snapshot', () => {
   const route = { kind: 'topic', id };
   assert.equal(openingTopic(route), id);
   assert.equal(openingTopic({ ...route, at: 'unread' }), id);
-  assert.equal(openingTopic({ ...route, page: 'p' }), id);
   for (const destination of [{ ...route, id: 'By name' }, { ...route, message: 'm' },
     { ...route, page: 'p', revision: '2' }, { ...route, act: 'topic-rename' }, { kind: 'conversation', id }]) {
     assert.equal(openingTopic(destination), null);
   }
+});
+
+test('a canonical topic with a current Notebook destination uses its opening snapshot', () => {
+  assert.equal(openingTopic({ kind: 'topic', id, page: 'p' }), id);
 });
 
 test('the opening binds both checkpoints and every projected destination', () => {
