@@ -4424,7 +4424,7 @@ async function editMessageInCard(id) {
     await writing.load();
     if (!ownsOpening()) return;
     await writing.start();
-    if (!ownsOpening()) { await writing.abandon(); return; }
+    if (!ownsOpening()) { await writing.abandon({ keepDraft: true }); return; }
 
     let card;
     const host = node('div', null, 'message-edit message-edit-in-card');
@@ -4463,7 +4463,7 @@ async function editMessageInCard(id) {
     await writing.resume();
   } catch (error) {
     if (ownsOpening()) status(error);
-    if (session.writing?.started) await session.writing.abandon();
+    if (session.writing?.started) await session.writing.abandon({ keepDraft: true });
     leaveEdit(session);
   } finally {
     if (!session.host) {

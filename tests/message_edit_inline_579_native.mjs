@@ -190,13 +190,19 @@ async function check({ origin, actor, agent }, width, look) {
     await otherWords.waitFor();
     const replyField = page.locator('#reply-' + other + '-writing-body');
     const replyHasFocus = () => replyField.evaluate(node => node === document.activeElement);
+    const visibleWords = foldedWords.or(preview).filter({ visible: true }).first();
+    await openEdit(visibleWords);
+    await field.fill('Keep this draft when I move on.');
+    await card.getByText('Kept', { exact: true }).waitFor();
+    await field.press('Escape');
+    await field.waitFor({ state: 'detached' });
+
     const openHeld = await holdCommand(page, 'message.edit_open');
     const releasedSession = page.waitForResponse(response => {
       const command = response.request().postDataJSON();
       return command?.kind === 'message.edit_close' && command.target?.message_id === id;
     });
     releasedSession.catch(() => {});
-    const visibleWords = foldedWords.or(preview).filter({ visible: true }).first();
     try {
       await visibleWords.click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
@@ -211,6 +217,7 @@ async function check({ origin, actor, agent }, width, look) {
     assert.equal((await (await releasedSession).json()).status, 'committed', 'the abandoned edit releases its session');
 
     await openEdit(visibleWords);
+    assert.equal(await field.inputValue(), 'Keep this draft when I move on.', 'abandoning a delayed edit keeps the confirmed draft');
     await field.fill('A change saved while another reply is open.');
     const saveHeld = await holdCommand(page, 'message.edit');
     try {
@@ -228,7 +235,7 @@ async function check({ origin, actor, agent }, width, look) {
     assert.deepEqual(errors, []);
     observations.push({
       key, folded: true, sentFolded, exactSave: true, conflict: true, focus: true, noSourceOnEdit: true,
-      readerCancel: true, heldOpenYieldsFocus: true, heldSaveYieldsFocus: true,
+      readerCancel: true, heldOpenYieldsFocus: true, abandonedDraftKept: true, heldSaveYieldsFocus: true,
     });
   } catch (error) {
     await page.screenshot({ path: join(out, key + '-failure.png') });

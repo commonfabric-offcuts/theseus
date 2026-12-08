@@ -441,10 +441,10 @@ export class MessageEditWriting {
   }
   // The edit mode went before the person ended it (the Reader moved on, or a resumed Save threw) after edit_open
   // committed: the close goes once, as an ending's does, and words Core has not confirmed stay on the device.
-  async abandon() {
+  async abandon({ keepDraft = false } = {}) {
     if (this.over) return;
     this.over = true; this.cancelDraft();
-    const keep = Boolean(this.pending) || (this.dirty && this.value !== this.kept);
+    const keep = Boolean(this.pending) || (this.dirty && (keepDraft || this.value !== this.kept));
     let row = keep ? { ...this.snapshot(), holder: null, session_revision: null, kept: null } : null;
     if (this.started && typeof this.holder === 'string' && !this.elsewhere) {
       const operation = crypto.randomUUID();

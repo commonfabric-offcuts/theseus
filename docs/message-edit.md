@@ -468,7 +468,8 @@ card and replaces the card's words with a field in place. The Reader's ⋯ opens
 the same field in the Reader. Save (⌘Return) and Cancel sit under the field.
 A reply being written beside it is kept. When the edit ends, focus returns to
 the card or the Reader's ⋯. ⌘↑, ⌘↓ and the Reader's step buttons do nothing
-while its edit is open.
+while its edit is open. If starting Edit is delayed and a newer action
+takes focus, the card releases the edit session and keeps its draft.
 
 Opening Edit takes the message's edit session in Core
 (`web/message-edit-writing.mjs`): the page names this device by a holder, an
