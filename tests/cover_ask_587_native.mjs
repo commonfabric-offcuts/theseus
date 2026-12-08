@@ -50,7 +50,7 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
   const picker = page.waitForEvent('filechooser');
   await press(choose);
   await (await picker).setFiles(file);
-  const readyChip = name => chips.filter({ has: cover.getByRole('button', { name: 'Remove ' + name, exact: true }) })
+  const readyChip = name => chips.filter({ has: page.getByRole('button', { name: 'Remove ' + name, exact: true }) })
     .locator('.image-open[aria-label*=" · Ready"]');
   await readyChip(longName).waitFor();
   const paste = panel.getByRole('button', { name: 'Paste image', exact: true });
@@ -58,6 +58,7 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
   await paste.waitFor();
   await press(paste);
   await readyChip('pasted.png').waitFor();
+  await field.fill('Check the files.');
   assert.equal((await field.boundingBox()).height, emptyHeight, 'attachments leave the field at rest height');
   await shot('two-chips');
   const lines = Array.from({ length: 8 }, (_, i) => 'Station line ' + (i + 1));
@@ -85,7 +86,7 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
   };
   await page.route('**/api/view', failMediaRead);
   await press(open);
-  await cover.locator('.cover-answer-status').filter({ hasText: /failed|network/i }).waitFor();
+  await cover.locator('.cover-answer-status').filter({ hasText: /failed|network|interrupted/i }).waitFor();
   await page.unroute('**/api/view', failMediaRead);
   assert.ok(refusedMedia, 'the attempted transfer checked an attachment');
   assert.equal(await field.inputValue(), drafting, 'failed verification leaves the exact Ask draft');
@@ -116,7 +117,28 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
   await press(choose);
   await (await nextPicker).setFiles(file);
   await readyChip(longName).waitFor();
-  await press(open);
+  let allowSave, seenSave;
+  const holdingSave = new Promise(resolve => { allowSave = resolve; });
+  const saving = new Promise(resolve => { seenSave = resolve; });
+  const holdSave = async route => {
+    const command = route.request().postDataJSON();
+    if (command?.kind === 'draft.save' && command.args?.body.includes('Open the next file')) {
+      seenSave();
+      await holdingSave;
+    }
+    return route.continue();
+  };
+  await page.route('**/api/command', holdSave);
+  try {
+    await press(open);
+    await Promise.race([saving, pause(2400).then(() => assert.fail('the reply transfer did not save'))]);
+    assert.equal(await normal.evaluate(node => node.readOnly), true, 'the destination is read-only until the cover retires');
+    assert.equal(await page.locator('#reply-' + first.id + '-send').isDisabled(), true);
+    assert.equal(await chips.count(), 1, 'the cover keeps the file while the destination saves');
+  } finally {
+    allowSave();
+    await page.unroute('**/api/command', holdSave);
+  }
   await normal.waitFor();
   assert.match(await normal.inputValue(), /Open the next file in the full composer\./);
   const reply = page.locator('.card-reply-composer').filter({ has: normal });
