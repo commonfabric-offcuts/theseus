@@ -2289,11 +2289,11 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'dossierCounts') { refreshDossierCounts(); return; }
   // All but the header and the people, which repaint in place, move the list:
   // under a press held down they wait for it to end, so the click lands where it began.
-  if (kind !== 'topic' && pressHold.down) {
-    if (kind === 'answered_in') pressHold.after('answered_in:' + reactionId, () => paintViews(kind, reactionId));
-    else pressHold.after(kind, () => paintViews(kind));
+  if (kind === 'answered_in' && pressHold.down) {
+    pressHold.after('answered_in:' + reactionId, () => paintViews(kind, reactionId));
     return;
   }
+  if (kind !== 'topic' && pressHold.down) { pressHold.after(kind, () => paintViews(kind)); return; }
   if (kind === 'answered_in') {
     const item = feedMessages().get(reactionId), entry = messageEntries.get(reactionId);
     if (item && entry) paintAnswerLinks(cardIn(entry), item);
