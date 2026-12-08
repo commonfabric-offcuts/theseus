@@ -2278,7 +2278,7 @@ function paintViews(kind, reactionId = null) {
         // A message the reader folded is one row: a press on it unfolds it (stack-feed.mjs).
         if (foldedClick($('messages'), messageEntries.get(item.id), event)) return;
         const name = event?.target?.closest?.(item.writer_id ? '.delegated-for' : '.author-name');
-        if (name && item.author_kind === 'agent') return run(() => showTopicAgents({ member: item.author_id, opener: card }));
+        if (name && item.author_kind === 'agent') return run(() => showMessageAuthorInAgents(item, card));
         if (name && item.writer_id && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
         // In a dossier a press on a message's header folds it; its words open it (item 471).
         if (headerClick($('messages'), messageEntries.get(item.id), event)) return;
@@ -3244,7 +3244,7 @@ function paintCardAuthor(author, item) {
       event.preventDefault();
       event.stopPropagation();
       run(() => item.author_kind === 'agent'
-        ? showTopicAgents({ member: item.author_id, opener: author.parentElement })
+        ? showMessageAuthorInAgents(item, author.closest('.message-card') ?? principal)
         : pickColor(item.author_id, principal, principal, item.author_kind));
     };
   }
@@ -7990,10 +7990,14 @@ function closeTopicAgents(restore = true) {
   if (focus.matches('.message-card')) lightWaitingCard(focus);
 }
 
-async function showTopicAgents({ member = null, opener = null, setup = false } = {}) {
+function showMessageAuthorInAgents(item, opener) {
+  return showTopicAgents({ member: item.author_id, opener, sourceName: displayActor(item.author_id) });
+}
+
+async function showTopicAgents({ member = null, opener = null, setup = false, sourceName = null } = {}) {
   if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
   if (topicAgents) {
-    if (member) topicAgents.page?.focusAgent(member, setup);
+    if (member) topicAgents.page?.focusAgent(member, setup, sourceName);
     return;
   }
   const host = $('team-page'), toggle = $('topic-team-link'), workspace = topic.workspace_id;
@@ -8023,7 +8027,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false } =
     read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),
-    topicAgents: { setup, back: () => closeTopicAgents(),
+    topicAgents: { setup, sourceName, back: () => closeTopicAgents(),
       directorySize: () => directoryPeople?.filter(person => person.kind === 'agent' && !person.seat_ended).length,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
       waiting: id => views?.dossierPaging?.agentAttention?.waiting_by_author?.[id],

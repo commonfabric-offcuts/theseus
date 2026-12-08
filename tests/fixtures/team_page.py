@@ -135,6 +135,12 @@ def main():
                                          actor="agent-a", addressees=["owner"], intent="tell")
                     seq, = case.sql("SELECT seq FROM messages WHERE id=?", (identity,))[0]
                     answer = {"message": identity, "seq": seq}
+                elif request["method"] == "topic-visitor-post":
+                    root, = case.sql("SELECT id FROM messages WHERE topic_id='t1' ORDER BY seq LIMIT 1")[0]
+                    identity = case.post("A note from the visiting agent.", ms=int(time.time() * 1000),
+                                         actor="visitor", reply_to=root, addressees=["owner"], intent="tell",
+                                         reply_without_quote="The visiting agent is adding a note to the topic.")
+                    answer = {"message": identity, "root": root}
                 elif request["method"] == "topic-author-read":
                     seq = request["seq"]
                     answer = case.committed(case.command("topic.read_through", {"seq": seq, "from_seq": seq},

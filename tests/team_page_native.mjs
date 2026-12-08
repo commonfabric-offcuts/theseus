@@ -138,6 +138,24 @@ try {
     await follow(fromTopic);
     assert.equal(await memberPill.evaluate(node => node === document.activeElement), true);
     if (topicOnly) {
+      const visiting = await fixture.control({ method: 'topic-visitor-post' });
+      const dossier = page.locator(`#messages .reply-stack[data-stack="${visiting.root}"] > .stack-toggle`);
+      if (await dossier.getAttribute('data-state') !== 'open') await follow(dossier);
+      const source = page.locator(`#messages .message-card[data-id="${visiting.message}"]`);
+      const author = source.locator('.author-name');
+      await source.waitFor();
+      if (!await author.isVisible()) await follow(source);
+      await follow(author);
+      const entry = page.locator('.team-visiting-author');
+      await entry.getByRole('heading', { name: 'Visiting agent', exact: true }).waitFor();
+      assert.equal(await entry.evaluate(node => node === document.activeElement), true);
+      assert.equal(await entry.getByText('Agent from this topic', { exact: true }).isVisible(), true);
+      assert.equal(await page.locator('.team-grid [data-team-actor=visitor]').count(), 0);
+      await page.screenshot({ path: join(output, `visiting-author-${width}-${colorScheme}.png`) });
+      await follow(feed);
+      await source.waitFor();
+      assert.equal(await source.evaluate(node => node === document.activeElement), true);
+      assert.equal(await source.evaluate(node => node.classList.contains('waiting-landing')), true);
       assert.deepEqual(errors, []);
       cases.push({ width, colorScheme, errors });
       await context.close();

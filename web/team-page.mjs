@@ -310,13 +310,23 @@ export class TeamPage {
     this.additions.details.hidden = !outside || !this.additions.snapshot;
   }
 
-  focusAgent(member, setup = false) {
+  focusAgent(member, setup = false, sourceName = null) {
     const card = [...this.grid.children].find(child => child.dataset.teamActor === member);
-    if (!card) return false;
-    card.tabIndex = -1;
-    card.classList.add('team-card-arrival');
-    card.focus({ preventScroll: true });
-    card.scrollIntoView({ block: 'center' });
+    this.visitingAuthor?.remove();
+    this.visitingAuthor = null;
+    if (!card) {
+      if (!this.topicAgents || !this.answer || sourceName === null) return false;
+      // This name came from the visible source message. Keep the Team read and its cards scoped to members.
+      const entry = this.visitingAuthor = el(this.doc, 'section', 'team-card team-visiting-author');
+      entry.append(el(this.doc, 'h2', 'agent-card-name', sourceName),
+        el(this.doc, 'p', 'agent-card-kind', 'Agent from this topic'));
+      this.grid.before(entry);
+    }
+    const destination = card ?? this.visitingAuthor;
+    destination.tabIndex = -1;
+    destination.classList.add('team-card-arrival');
+    destination.focus({ preventScroll: true });
+    destination.scrollIntoView({ block: 'center' });
     const gear = this.buttons.get(member)?.get('more');
     if (setup && gear && gear.getAttribute('aria-expanded') !== 'true') gear.click();
     return true;
@@ -345,7 +355,7 @@ export class TeamPage {
         this.showOutside(Boolean(this.outside && this.additions.snapshot));
       }
       if (this.member) {
-        if (this.topicAgents) this.focusAgent(this.member, this.topicAgents.setup);
+        if (this.topicAgents) this.focusAgent(this.member, this.topicAgents.setup, this.topicAgents.sourceName);
         const card = [...this.grid.children].find(child => child.dataset.teamActor === this.member);
         this.member = null;
         if (card && !this.topicAgents) {
@@ -384,6 +394,8 @@ export class TeamPage {
       }
       this.closeSheet();
       this.answer = null;
+      this.visitingAuthor?.remove();
+      this.visitingAuthor = null;
       this.management?.paint(null);
       Object.assign(this.retiredPage, { request: this.retiredPage.request + 1, items: [], next: null, revision: null, loading: false, error: '' });
       this.filterBar.hidden = true;
