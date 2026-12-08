@@ -74,29 +74,32 @@ function bounded(line) {
   return `${(space > LIMIT * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
-// A folded row parses links before adding the closing quote. The synthesized
-// mark cannot complete an address that runs to the end of the stored excerpt.
-export function messagePreviewParts(item) {
+function previewLine(item) {
   const original = item?.body ?? '', basis = item?.reply_basis;
   const agentReply = item?.author_kind === 'agent' && Boolean(item?.reply_to);
   const body = agentReply && (basis || replyBasisPresentation(original, { agentReply }))
     ? replyWords(original, basis, agentReply) : original;
   const partial = item?.preview === true;
-  const line = wordsOf(parseBlocks(body, { partial }), partial ? body.trimEnd().length : -1);
-  if (line) {
-    const full = line.quoted ? `“${line.text}”` : line.text;
-    const text = bounded(full);
-    const suffix = line.quoted && text === full ? '”' : '';
-    const cutsWord = text === full ? line.partial : full[text.length - 1] !== ' ';
-    return { text: suffix ? text.slice(0, -1) : text, suffix, partial: cutsWord };
-  }
+  return wordsOf(parseBlocks(body, { partial }), partial ? body.trimEnd().length : -1) ?? {};
+}
+
+function previewText(item, { text, quoted }) {
+  if (text) return bounded(quoted ? `“${text}”` : text);
   const attached = (item?.attachments ?? []).map(attachment => attachment?.name || 'a file');
-  const full = attached.length ? `Attached: ${attached.join(', ')}` : '';
-  const text = bounded(full);
-  return { text, suffix: '', partial: text !== full && full[text.length - 1] !== ' ' };
+  return attached.length ? bounded(`Attached: ${attached.join(', ')}`) : '';
+}
+
+// A folded row parses links before adding the closing quote. The synthesized
+// mark cannot complete an address that runs to the end of the stored excerpt.
+export function messagePreviewParts(item) {
+  const line = previewLine(item), text = previewText(item, line);
+  if (!line.text) return { text, suffix: '', partial: text.endsWith('…') };
+  const full = line.quoted ? `“${line.text}”` : line.text;
+  const suffix = line.quoted && text === full ? '”' : '';
+  const cutsWord = text === full ? line.partial : full[text.length - 1] !== ' ';
+  return { text: suffix ? text.slice(0, -1) : text, suffix, partial: cutsWord };
 }
 
 export function messagePreview(item) {
-  const { text, suffix } = messagePreviewParts(item);
-  return text + suffix;
+  return previewText(item, previewLine(item));
 }
