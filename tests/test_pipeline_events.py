@@ -147,6 +147,7 @@ class PipelineEventsCase(PipelineCase):
                                  [("review", expected), ("wait", expected)])
                 self.assertEqual(events, [event for event in before["items"] if event["piece_id"] == piece])
 
+    @patch("aim_next.delivery._now_ms", new=lambda: 150)
     def test_opt_in_writing_pages_without_repeating_a_dossier_or_exposing_a_whisper(self):
         with patch("aim_next.pipeline._now_ms", return_value=100):
             number = self.add("About the run")
