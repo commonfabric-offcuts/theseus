@@ -178,6 +178,20 @@ def _preview(value, size=1024):
     return value.encode("utf-8")[:size].decode("utf-8", errors="ignore")
 
 
+def _reply_words_preview(whole, cut, basis):
+    prefix = reply_passages.prefix(basis)
+    if not whole.startswith(prefix):
+        return None
+    words = whole[len(prefix):]
+    if not words:
+        return None
+    body = _preview(words)
+    # The card already carries any authored text that fit after the prefix.
+    # Send only the continuation of the author's bounded excerpt.
+    visible = max(0, len(cut) - len(prefix))
+    return {"tail": body[visible:], "partial": len(body) < len(words)}
+
+
 class Conversation:
     def _topic(self, db, actor, topic_id, manage=False):
         _identifier(topic_id, "topic_id")
@@ -1092,6 +1106,7 @@ class Conversation:
             rows = sorted(unaddressed + addressed, key=lambda row: row["seq"], reverse=backwards)[:limit + 1]
         else:
             rows = db.execute("SELECT " + columns + " FROM messages m" + parent + " WHERE m.topic_id=:topic AND m.seq" + relation + ":cursor AND " + whispers.VISIBLE + " ORDER BY m.seq " + order + " LIMIT :limit", values).fetchall()
+        human = self._actor_kind(db, actor) == "human"
         items, size, last = [], 1024, None
         histories = {}
         for row in rows[:limit]:
@@ -1138,6 +1153,10 @@ class Conversation:
             cut = _preview(whole)
             item["preview"] = len(cut.encode("utf-8")) < len(whole.encode("utf-8"))
             item["body"] = mark(item["id"], item["revision"], cut)
+            if human and item["preview"] and item["reply_basis"]:
+                reply_preview = _reply_words_preview(whole, cut, item["reply_basis"])
+                if reply_preview is not None:
+                    item["reply_words_preview"] = reply_preview
             # For a person who had read words its agent author has since changed, those within what the card shows,
             # struck through (item 614); measured with the item.
             item["struck"] = None if item["withheld"] else struck(db, actor, item["id"], item["revision"], whole, cut if item["preview"] else None)
@@ -1164,7 +1183,7 @@ class Conversation:
         self._block_fields(db, items)
         self._withdrawal_fields(db, items)
         self._removal_fields(db, actor, items)
-        self._mark_message_files(db, actor, topic["id"], items)
+        self._mark_message_files(db, actor, topic["id"], items, human=human)
         self._question_fields(db, actor, items)
         from .ask_choice_views import reply_choice
         for item in items:
@@ -1213,12 +1232,11 @@ class Conversation:
         from .dossier_positions import pack_positions
         return pack_positions(answer, args, byte_limit=total_budget)
 
-    def _mark_message_files(self, db, actor, topic, items):
+    def _mark_message_files(self, db, actor, topic, items, *, human):
         from .file_tags import file_carrier_pairs, file_marks
 
         pairs = [(item["id"], attachment["id"]) for item in items for attachment in item["attachments"]]
         visible = file_carrier_pairs(db, actor, pairs)
-        human = self._actor_kind(db, actor) == "human"
         marks = file_marks(db, actor, topic, [media for _, media in visible]) if human else {}
         for item in items:
             eligible, unavailable = [], []
