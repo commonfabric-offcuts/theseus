@@ -384,15 +384,65 @@
 [data-topic-agents] :is(#messages, #topic-pending, #starred-status, .feed-filters, .dossier-window-gap, .new-above) {
   display: none;
 }
-.topic-agents-controls,
+.topic-agents-controls {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: nowrap;
+  gap: clamp(.28rem, 1vw, .8rem);
+  margin-block-end: .8rem;
+  border-block-end: 1px solid var(--line);
+}
 .topic-agents-scope:not([hidden]) {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .38rem;
 }
-.topic-agents-controls { gap: .8rem; margin-block-end: .8rem; }
+.topic-agents-controls .topic-agents-scope {
+  justify-content: center;
+  align-items: stretch;
+  flex: 1;
+  min-inline-size: 0;
+}
+.topic-agents-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .34rem;
+  flex: 1 1 0;
+  max-inline-size: 8.5rem;
+  /* The underline rests on the grid rule in both states. */
+  margin-block-end: -1px;
+  min-block-size: 44px;
+  min-inline-size: 0;
+  padding: .25rem clamp(.3rem, 1.1vw, .8rem);
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: .86rem;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.topic-agents-tab[hidden] { display: none; }
+.topic-agents-tab:hover { color: var(--ink); background: transparent; }
+.topic-agents-tab[aria-checked=true] {
+  color: var(--ink);
+  border-block-end-color: var(--accent);
+  font-weight: 600;
+}
+.topic-agents-count {
+  min-inline-size: 1.45em;
+  padding-inline: .3rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 13%, transparent);
+  font: 500 .74rem / 1.5 ui-monospace, monospace;
+  text-align: center;
+}
+.topic-agents-tab[aria-checked=true] .topic-agents-count {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
 .topic-agents-controls :is(.team-back, .team-add-agent) {
+  flex: none;
   min-height: 2.75rem;
   padding: .4rem .8rem;
   border: 1px solid var(--line);

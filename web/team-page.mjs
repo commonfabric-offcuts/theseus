@@ -197,13 +197,19 @@ const el = (doc, tag, cls, words) => {
 };
 
 function scopeLabel(button, label, short, count = null) {
-  const suffix = Number.isSafeInteger(count) ? ` · ${count}` : '';
-  button.setAttribute('aria-label', label + suffix);
-  const compact = el(button.ownerDocument, 'span', 'topic-agents-short', short + suffix);
-  const wide = el(button.ownerDocument, 'span', 'topic-agents-wide', label + suffix);
+  const doc = button.ownerDocument;
+  const compact = el(doc, 'span', 'topic-agents-short', short);
+  const wide = el(doc, 'span', 'topic-agents-wide', label);
+  const counted = Number.isSafeInteger(count);
+  button.setAttribute('aria-label', counted ? `${label} · ${count}` : label);
   compact.setAttribute('aria-hidden', 'true');
   wide.setAttribute('aria-hidden', 'true');
   button.replaceChildren(wide, compact);
+  if (counted) {
+    const badge = el(doc, 'span', 'topic-agents-count', String(count));
+    badge.setAttribute('aria-hidden', 'true');
+    button.append(badge);
+  }
 }
 
 const topicAgent = row => row.kind !== 'person' && !row.retired && row.seat_state !== 'ended';
@@ -290,19 +296,29 @@ export class TeamPage {
       controls.append(this.summary);
     }
     const scope = this.scope = el(doc, 'div', 'topic-agents-scope');
-    scope.setAttribute('role', 'group');
+    scope.setAttribute('role', topicAgents ? 'radiogroup' : 'group');
     scope.setAttribute('aria-label', 'Agents shown');
     scope.hidden = true;
-    this.thisTeam = el(doc, 'button', 'team-filter', 'This team');
-    this.allAgents = el(doc, 'button', 'team-filter', 'All agents');
+    const scopeButton = topicAgents ? 'topic-agents-tab' : 'team-filter';
+    this.thisTeam = el(doc, 'button', scopeButton, 'This team');
+    this.allAgents = el(doc, 'button', scopeButton, 'All agents');
     for (const button of [this.thisTeam, this.allAgents]) {
       button.type = 'button';
+      if (topicAgents) button.setAttribute('role', 'radio');
       button.onclick = () => {
         this.showOutside(button === this.allAgents);
         void this.refreshRetired({ retry: true });
       };
       scope.append(button);
     }
+    this.selectScope(this.outside);
+    if (topicAgents) scope.addEventListener('keydown', event => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      const other = event.target === this.thisTeam ? this.allAgents : this.thisTeam;
+      event.preventDefault();
+      other.focus();
+      other.click();
+    });
     controls.append(scope);
     if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current, undoCurrent});
     if (this.management) {
@@ -317,10 +333,17 @@ export class TeamPage {
     host.append(this.sheet);
   }
 
+  selectScope(outside) {
+    for (const button of [this.thisTeam, this.allAgents]) {
+      const selected = (button === this.allAgents) === outside;
+      button.setAttribute(this.topicAgents ? 'aria-checked' : 'aria-pressed', String(selected));
+      if (this.topicAgents) button.tabIndex = selected ? 0 : -1;
+    }
+  }
+
   showOutside(outside) {
     this.outside = outside;
-    this.thisTeam.setAttribute('aria-pressed', String(!outside));
-    this.allAgents.setAttribute('aria-pressed', String(outside));
+    this.selectScope(outside);
     this.paint();
     this.additions.paint(this.answer);
     this.additions.show(outside);
@@ -423,8 +446,14 @@ export class TeamPage {
       if (!this.topicAgents) this.back.textContent = answer.title ? `← ${answer.title}` : '← Outcome';
       this.summary.textContent = teamSummary(answer);
       this.scope.hidden = false;
-      this.thisTeam.textContent = `This team · ${answer.items.filter(topicAgent).length}`;
-      this.allAgents.textContent = Number.isSafeInteger(answer.directory_agents) ? `All agents · ${answer.directory_agents}` : 'All agents';
+      const teamCount = answer.items.filter(topicAgent).length;
+      if (this.topicAgents) {
+        scopeLabel(this.thisTeam, 'This team', 'Team', teamCount);
+        scopeLabel(this.allAgents, 'All agents', 'All', answer.directory_agents);
+      } else {
+        this.thisTeam.textContent = `This team · ${teamCount}`;
+        this.allAgents.textContent = Number.isSafeInteger(answer.directory_agents) ? `All agents · ${answer.directory_agents}` : 'All agents';
+      }
       this.showOutside(this.outside);
       if (this.member) {
         if (this.topicAgents) {
