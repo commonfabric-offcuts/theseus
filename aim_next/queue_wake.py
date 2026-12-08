@@ -69,8 +69,11 @@ def build_target(store, db, now, workspace):
     row = db.execute("SELECT coordinator_id FROM workspaces WHERE id=?", (workspace,)).fetchone()
     coordinator = row["coordinator_id"]
     routes = _active_hosted_routes(store, db, now)
-    holders = [actor for actor in role_holders(db, workspace, 'build')
-               if actor in routes and _has_hosted_route(store, db, actor)]
+
+    def eligible(actor):
+        return actor in routes and _has_hosted_route(store, db, actor)
+
+    holders = [actor for actor in role_holders(db, workspace, 'build') if eligible(actor)]
     if coordinator in holders:
         return coordinator, None
     if len(holders) == 1:
