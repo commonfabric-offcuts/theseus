@@ -19,6 +19,18 @@ function attachmentBlock(entry) {
   return imageBarrier(entry.editor);
 }
 
+function paintFileStemGaps(chips) {
+  const cuts = [...chips.querySelectorAll('.file-chip-stem')].map(stem => {
+    const suffix = stem.nextElementSibling;
+    // Measure the space the stem would have before adding its suffix gap.
+    // Including the current gap keeps a near-fit name from toggling on resize.
+    const gap = parseFloat(stem.ownerDocument.defaultView.getComputedStyle(suffix).marginInlineStart);
+    const room = Math.round(stem.getBoundingClientRect().width + gap);
+    return [stem, room > 0 && stem.scrollWidth > room];
+  });
+  for (const [stem, cut] of cuts) stem.toggleAttribute('data-truncated', cut);
+}
+
 function drawExtras(doc, fieldBox, field) {
   const make = (tag, className, text) => {
     const node = doc.createElement(tag);
@@ -109,7 +121,10 @@ export class CoverAsks {
     const key = editorKey(context);
     if (!this.drafts.has(key)) this.drafts.set(key, { id, topicId, context, key, controls: new Set(), writing: null, ready: false });
     const entry = this.drafts.get(key);
-    for (const other of entry.controls) if (other !== controls && !other.row.isConnected) entry.controls.delete(other);
+    for (const other of entry.controls) if (other !== controls && !other.row.isConnected) {
+      other.chipSizes?.disconnect();
+      entry.controls.delete(other);
+    }
     entry.controls.add(controls);
     controls.target = { keeper, quote };
     controls.field.oninput = () => {
@@ -296,6 +311,16 @@ export class CoverAsks {
         this.paint(entry);
       }
     });
+    if (choices.length) {
+      paintFileStemGaps(controls.chips);
+      if (!controls.chipSizes) {
+        controls.chipSizes = new ResizeObserver(() => paintFileStemGaps(controls.chips));
+        controls.chipSizes.observe(controls.chips);
+      }
+    } else if (controls.chipSizes) {
+      controls.chipSizes.disconnect();
+      controls.chipSizes = null;
+    }
   }
 
   useJournal(journal) {

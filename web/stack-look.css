@@ -1313,7 +1313,7 @@ button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent
 .cover-ask-box > .mention-pick { grid-column:1; }
 .cover-ask-chips { grid-column:1 / -1; gap:.3rem; }
 .cover-ask-chips > .image-choice[data-file] > .image-open { min-block-size:28px; }
-.cover-ask-chips .file-chip-suffix:not(:empty) { margin-inline-start:.25ch; }
+.cover-ask-chips .file-chip-stem[data-truncated]+.file-chip-suffix:not(:empty) { margin-inline-start:.25ch; }
 .cover-ask-shortcut { white-space:nowrap; }
 .cover-ask .cover-answer { min-block-size:var(--cover-ask-height); }
 .cover-ask-composer, .cover-ask-reply {

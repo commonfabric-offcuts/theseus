@@ -65,8 +65,11 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
   await readyChip('pasted.png').waitFor();
   await field.fill('Check the files.');
   assert.equal((await field.boundingBox()).height, emptyHeight, 'attachments leave the field at rest height');
-  const suffix = chips.first().locator('.file-chip-suffix');
-  assert.ok(await suffix.evaluate(node => parseFloat(getComputedStyle(node).marginInlineStart) > 0));
+  const longSuffix = readyChip(longName).locator('.file-chip-stem[data-truncated] + .file-chip-suffix');
+  await longSuffix.waitFor();
+  assert.ok(await longSuffix.evaluate(node => parseFloat(getComputedStyle(node).marginInlineStart) > 0));
+  const shortSuffix = readyChip('pasted.png').locator('.file-chip-suffix');
+  assert.equal(await shortSuffix.evaluate(node => getComputedStyle(node).marginInlineStart), '0px');
   await shot('two-chips');
   const lines = Array.from({ length: 8 }, (_, i) => 'Station line ' + (i + 1));
   await field.fill(lines.slice(0, 6).join('\n'));
