@@ -392,7 +392,7 @@ class Runner:
                     offer = queue_wake.offer(self, db, queue_started, json.loads(ready_routes), now)
                     actor = None
                     if offer is not None and offer[0] <= now:
-                        _, queue_item, placement, actor = offer
+                        _, queue_item, placement, actor, queue_workspace = offer
                 if actor is not None:
                     self._ensure_recipient_schedule(db, actor)
                     rows = db.execute("SELECT * FROM recipient_schedule WHERE recipient_id=?", (actor,)).fetchall()
@@ -425,8 +425,8 @@ class Runner:
                                "route_binding": {"instance_id": self.instance_id, "actor_id": row["recipient_id"], "db_path": str(self.path),
                                                  "authority_id": self.binding["authority_id"], "authority_epoch": self.binding["authority_epoch"]}})
                 if queue_item is not None:
-                    queue_wake.record_claim(db, row["recipient_id"], queue_item, placement, attempt, claim, now)
-                    claims[-1]["queue_item"] = queue_item
+                    queue_wake.record_claim(db, row["recipient_id"], queue_workspace, queue_item, placement, attempt, claim, now)
+                    claims[-1].update(queue_item=queue_item, queue_workspace=queue_workspace)
                 elif row["recipient_id"] in ready_builds:
                     build = ready_builds[row["recipient_id"]]
                     builder_wake.record_claim(db, build, attempt, claim, now)

@@ -37,8 +37,9 @@ def saved_prompt(prompt):
             + body)
 
 
-def queue_notice(number, announced_seq):
-    text = (f"Theseus queue wake for first-steps. Next is item {number}. "
+def queue_notice(workspace, number, announced_seq):
+    name = workspace if SAFE_ID.fullmatch(workspace) else "your release outcome"
+    text = (f"Theseus queue wake for {name}. Next is item {number}. "
             "Read your bound inbox and pipeline, then continue the current queue order.")
     return {"input": [{"type": "text", "text": text, "text_elements": []}],
             "additionalContext": None, "announced_seq": announced_seq}

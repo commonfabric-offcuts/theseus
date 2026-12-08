@@ -633,9 +633,12 @@ def _executable(value):
 
 def _claim(value):
     # Core's claims also carry handed_seq, which only a hosted route reads.
-    if not isinstance(value, dict) or set(value) - {"handed_seq", "queue_item", "builder_wake"} != CLAIM_FIELDS:
+    if not isinstance(value, dict) or set(value) - {"handed_seq", "queue_item", "queue_workspace", "builder_wake"} != CLAIM_FIELDS:
         raise RouteUnavailable("invalid_claim")
-    if "queue_item" in value and (type(value["queue_item"]) is not int or not 1 <= value["queue_item"] <= 99999):
+    if ("queue_item" in value) != ("queue_workspace" in value):
+        raise RouteUnavailable("invalid_claim")
+    if "queue_item" in value and (type(value["queue_item"]) is not int or not 1 <= value["queue_item"] <= 99999
+                                  or not _identity(value["queue_workspace"])):
         raise RouteUnavailable("invalid_claim")
     if "builder_wake" in value:
         wake = value["builder_wake"]

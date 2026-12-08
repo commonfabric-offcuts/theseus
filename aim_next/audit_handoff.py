@@ -14,6 +14,7 @@ from .message_edit import current_words, is_held, words_at
 from .ordinary_landing import VERDICT, _audit_actor
 from .piece_freeze import AUDIT_FREEZE
 from .queue_wake import _record, _save
+from .releases import release_workspace_id
 from .withdrawal import withdrawn
 
 
@@ -71,9 +72,7 @@ def _handoff(db, piece, author, freeze, now):
     return None
 
 
-def _was_auditor(db, workspace, actor, at):
-    if workspace == "first-steps" and actor == "auditor":
-        return True
+def _was_auditor(db, actor, at):
     role = db.execute("SELECT role_mask FROM agent_role_versions WHERE actor_id=? AND recorded_ms<=? "
                       "ORDER BY version DESC LIMIT 1", (actor, at)).fetchone()
     return bool(role and role[0] & ROLE_BITS["audit"])
@@ -128,7 +127,7 @@ def _manual_ask(db, piece, authors, recipient, freeze, number, now):
                 continue
             addresses = json.loads(row["addressees"])
             if recipient not in addresses and not any(
-                _was_auditor(db, piece["workspace_id"], actor, row["sent_ms"]) for actor in addresses
+                _was_auditor(db, actor, row["sent_ms"]) for actor in addresses
             ):
                 continue
             body, revision, _ = current_words(db, row["id"], plain=True)
@@ -353,10 +352,9 @@ class AuditHandoffs:
             self._bump(db, workspace["id"], piece["id"])
 
     def _tick_audit_handoffs(self, db, now):
-        row = db.execute("SELECT workspace_id FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
-        if row is None or self._closed(db, row[0]):
+        workspace_id = release_workspace_id(db)
+        if workspace_id is None or self._closed(db, workspace_id):
             return
-        workspace_id = row[0]
         workspace = db.execute("SELECT * FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
         coordinator = workspace["coordinator_id"] or workspace["owner_id"]
         pieces = _open_pieces(db, workspace_id)

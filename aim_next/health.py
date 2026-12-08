@@ -57,7 +57,7 @@ from .contract import ACTOR_SEAT_ENDED, Refusal
 from .database_contention import longest_write
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
-from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS
+from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
 from . import machine_health, owner_signal, runner_faults
 from .agent_roles import roles_in_mask
 
@@ -900,10 +900,9 @@ class Health:
         return int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])
 
     def _health_pipeline(self, db, actor):
-        row = db.execute("SELECT workspace_id FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
-        if row is None:
+        workspace_id = release_workspace_id(db)
+        if workspace_id is None:
             return None
-        workspace_id = row["workspace_id"]
         try:
             self._workspace(db, actor, workspace_id)
         except Refusal as error:
@@ -1017,8 +1016,8 @@ class Health:
         if release_gap is not None:
             answer['release_gap'] = release_gap
         from . import queue_wake
-        if workspace_id == queue_wake.WORKSPACE:
-            _, warning = queue_wake.build_target(self, db, now)
+        if workspace_id is not None:
+            _, warning = queue_wake.build_target(self, db, now, workspace_id)
             if warning is not None:
                 answer['queue_build_warning'] = warning
         signal_recipients = owner_signal.signal_recipients(self.path, self.instance_id)

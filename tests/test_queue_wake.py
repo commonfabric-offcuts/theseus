@@ -8,11 +8,16 @@ from aim_next import hosted_notice, queue_wake
 import test_store as fixtures
 
 
+WORKSPACE = "workshop-releases"
 BUILDER = "workshop-builder"
 
 
 class QueueWakeFixture(unittest.TestCase):
     builder = BUILDER
+    workspace_id = "first-steps"
+    reviewer = "auditor"
+    previewer = "designer"
+    ships_in_releases = False
     command = fixtures.StoreCase.command
     save_draft = fixtures.StoreCase.save_draft
     prepare = fixtures.StoreCase.prepare
@@ -31,16 +36,17 @@ class QueueWakeFixture(unittest.TestCase):
             self.addCleanup(clock.stop)
         self.store.register_actor("tony", "human", "Reserved owner")
         self.store.register_actor(self.builder, "agent", "Workshop builder")
-        self.store.register_actor("auditor", "agent", "Auditor")
-        self.store.register_actor("designer", "agent", "Designer")
-        self.workspace = {"workspace_id": queue_wake.WORKSPACE}
+        self.store.register_actor(self.reviewer, "agent", "Audit fixture")
+        self.store.register_actor(self.previewer, "agent", "Preview fixture")
+        self.workspace = {"workspace_id": self.workspace_id}
         self.committed(self.command("workspace.create", {
-            "id": queue_wake.WORKSPACE, "title": "Isolated queue", "team": [self.builder, "auditor", "designer"],
+            "id": self.workspace_id, "title": "Isolated queue", "team": [self.builder, self.reviewer, self.previewer],
         }))
         revision = self.store.view("owner", "workspace", self.workspace)["workspace"]["version"]
         self.committed(self.command("workspace.coordinator_set", {"actor_id": self.builder},
                                     self.workspace, {"workspace_revision": revision}))
-        self.committed(self.command("pipeline.configure", {"enabled": True}, self.workspace, {"pipeline_revision": 0}))
+        self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": self.ships_in_releases},
+                                    self.workspace, {"pipeline_revision": 0}))
         self.next = self.add_next("The first queued test item")
         home = Path(self.temp.name).resolve() / "host"
         home.mkdir()
@@ -108,7 +114,7 @@ class QueueWakeFixture(unittest.TestCase):
         source = {"kind": "new_topic", "id": "opening-queue", **self.workspace}
         self.committed(self.save_draft("queue-draft", source, "t-queue", "Queue fixture",
                                        opening=dict(self.workspace, title="Queue fixture",
-                                                    participants=[self.builder, "auditor", "designer"])))
+                                                    participants=[self.builder, self.reviewer, self.previewer])))
         self.committed(self.prepare("queue-draft", "t-queue", submission="open-queue", send_op="post-queue"))
         self.committed(self.command("topic.create_and_send", {"submission_id": "open-queue"},
                                     {"topic_id": "t-queue"}, op="post-queue"))
@@ -118,65 +124,95 @@ class QueueWakeFixture(unittest.TestCase):
             self.committed(self.command("delivery.ack", target={"delivery_id": item["id"]}, actor=self.builder))
 
 
-class LegacyQueueWakeCase(QueueWakeFixture):
-    builder = queue_wake.LEGACY_BUILD_ACTOR
+class RecordedQueueFixture(QueueWakeFixture):
+    workspace_id = WORKSPACE
+    reviewer = "quality-reader"
+    previewer = "layout-reviewer"
+    ships_in_releases = True
 
-    def test_retained_pin_without_an_active_hosted_route_keeps_legacy_target(self):
-        self.sql("UPDATE pipelines SET ships_in_releases=1 WHERE workspace_id=?", (queue_wake.WORKSPACE,))
-        self.assign("auditor", ["build"])
+
+class MissingBuildRoleCase(RecordedQueueFixture):
+    def test_retained_pin_without_an_active_hosted_route_leaves_queue_unassigned(self):
+        self.assign("quality-reader", ["build"])
         destination = dict(self.destination, thread_id="a0ff6768-c1f0-43dd-ab8a-7ceb70a936e8")
-        self.assertEqual(self.store.provision_route_pin(self.guard, "auditor", destination)["status"], "provisioned")
+        self.assertEqual(self.store.provision_route_pin(self.guard, "quality-reader", destination)["status"],
+                         "provisioned")
 
         health = self.store.view("owner", "health", {})
-        self.assertIn("The queue still uses build-master", health.get("queue_build_warning", ""))
-        self.assertEqual(self.store.runner_schedule([self.builder], queue_hint=True)["next_due_ms"],
-                         self.now + queue_wake.QUIET_MS)
-        for _ in range(14):
+        self.assertIn("no eligible Build agent", health["queue_build_warning"])
+        self.assertIsNone(self.store.runner_schedule([self.builder], queue_hint=True)["next_due_ms"])
+        for _ in range(15):
             self.assertEqual(self.claims(20000), [])
-        claims = self.claims(20000)
-        self.assertEqual([(claim["recipient_id"], claim["queue_item"]) for claim in claims], [(self.builder, self.next)])
-        observed = self.store.begin_hosted_observation(self.guard, self.token, self.builder,
-                                                       self.destination, claims[0]["claim_token"], False)
-        self.assertEqual(observed["status"], "observed")
+        self.hosted_routes.add("quality-reader")
+        self.publish_routes()
+        self.assertNotIn("queue_build_warning", self.store.view("owner", "health", {}))
+        claim, = self.claims(routed=("quality-reader",))
+        self.assertEqual((claim["recipient_id"], claim["queue_workspace"]), ("quality-reader", WORKSPACE))
 
-    def test_empty_role_history_preserves_explicit_legacy_review_waits(self):
+    def test_recorded_review_roles_hold_explicit_waits(self):
+        self.assign(self.builder, ["build"])
+        self.assign("quality-reader", ["audit"])
+        self.assign("layout-reviewer", ["preview"])
         self.open_topic()
         self.clear_deliveries()
         self.sql("UPDATE topics SET creator_id=? WHERE id='t-queue'", (self.builder,))
-        self.assertEqual(self.sql("SELECT count(*) FROM agent_role_versions"), [(0,)])
         topic = {"topic_id": "t-queue"}
-        for reviewer in ("auditor", "designer"):
+        for reviewer in ("quality-reader", "layout-reviewer"):
             with self.subTest(reviewer=reviewer):
                 version = self.store.view(self.builder, "topic", topic)["topic"]["version"]
                 self.committed(self.command("topic.update", {"state": "waiting", "waiting_on": [reviewer]},
                                             topic, {"topic_revision": version}, actor=self.builder))
                 self.assertIsNone(self.store.runner_schedule([self.builder], queue_hint=True)["next_due_ms"])
 
-    def test_unrouted_sole_holder_keeps_the_legacy_target_and_host_rechecks(self):
-        self.sql("UPDATE pipelines SET ships_in_releases=1 WHERE workspace_id=?", (queue_wake.WORKSPACE,))
-        self.assign("auditor", ["build"])
-        self.hosted_routes.add("auditor")
-        self.publish_routes()
-        health = self.store.view("owner", "health", {})
-        self.assertIn("no eligible Build agent", health.get("queue_build_warning", ""))
+    def test_replacing_the_recorded_build_holder_invalidates_the_old_claim(self):
+        self.assign(self.builder, ["build"])
+        self.assign("quality-reader", ["build"])
         for _ in range(14):
             self.assertEqual(self.claims(20000), [])
-        claims = self.claims(20000)
-        self.assertEqual([(claim["recipient_id"], claim["queue_item"]) for claim in claims], [(self.builder, self.next)])
+        claim, = self.claims(20000)
         destination = dict(self.destination, thread_id="a0ff6768-c1f0-43dd-ab8a-7ceb70a936e8")
-        self.add_hosted_route("auditor", destination)
+        self.add_hosted_route("quality-reader", destination)
+        self.assign(self.builder, [], 1)
         result = self.store.begin_hosted_observation(self.guard, self.token, self.builder,
-                                                    self.destination, claims[0]["claim_token"], False)
+                                                    self.destination, claim["claim_token"], False)
         self.assertEqual(result["status"], "stale")
         self.assertNotIn("queue_build_warning", self.store.view("owner", "health", {}))
 
 
-class QueueWakeCase(QueueWakeFixture):
+class QueueWakeCase(RecordedQueueFixture):
     def setUp(self):
         super().setUp()
         self.assign(BUILDER, ["build"])
-        self.assign("auditor", ["audit"])
-        self.assign("designer", ["preview"])
+        self.assign("quality-reader", ["audit"])
+        self.assign("layout-reviewer", ["preview"])
+
+    def test_switching_release_outcomes_invalidates_a_claim_when_the_new_builder_is_claimed(self):
+        second = {"workspace_id": "other-release-team"}
+        self.committed(self.command("workspace.create", {
+            "id": second["workspace_id"], "title": "Another pipeline",
+            "coordinator": self.reviewer, "team": [self.reviewer],
+        }))
+        self.assign(self.reviewer, ["build", "audit"], 1)
+        self.add_hosted_route(self.reviewer, dict(self.destination, thread_id="a0ff6768-c1f0-43dd-ab8a-7ceb70a936e8"))
+        self.committed(self.command("pipeline.configure", {"enabled": True}, second, {"pipeline_revision": 0}))
+        queued = self.committed(self.command("pipeline.item_add", {
+            "title": "Next in the other pipeline", "section": "next", "sources": [{"note": "Fixture"}],
+        }, second))["number"]
+        for _ in range(14):
+            self.assertEqual(self.claims(20000), [])
+        original, = self.claims(20000)
+        version = self.store.view("owner", "pipeline", self.workspace)["pipeline"]["version"]
+        self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": False},
+                                    self.workspace, {"pipeline_revision": version}))
+        version = self.store.view("owner", "pipeline", second)["pipeline"]["version"]
+        self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": True},
+                                    second, {"pipeline_revision": version}))
+        replacement, = self.claims(routed=(self.reviewer,))
+        self.assertEqual((replacement["queue_workspace"], replacement["queue_item"]),
+                         (second["workspace_id"], queued))
+        result = self.store.begin_hosted_observation(self.guard, self.token, self.builder,
+                                                    self.destination, original["claim_token"], False)
+        self.assertEqual(result["status"], "stale")
 
     def test_five_quiet_minutes_and_one_wake_with_the_first_next_item(self):
         self.add_next("Later queued test item")
@@ -187,14 +223,14 @@ class QueueWakeCase(QueueWakeFixture):
         for _ in range(14):
             self.assertEqual(self.claims(20000), [])
         self.assertEqual(self.claims(19999), [])
-        self.assertEqual(self.claims(1, routed=("auditor",)), [])
+        self.assertEqual(self.claims(1, routed=("quality-reader",)), [])
         claim, = self.claims()
         self.assertEqual(claim["queue_item"], self.next)
         observed = self.store.begin_hosted_observation(self.guard, self.token, BUILDER,
                                                        self.destination, claim["claim_token"], False)
         self.assertEqual(observed["status"], "observed")
-        notice = hosted_notice.queue_notice(claim["queue_item"], claim["captured_seq"])
-        self.assertIn("Next is item %d." % self.next, notice["input"][0]["text"])
+        notice = hosted_notice.queue_notice(claim["queue_workspace"], claim["queue_item"], claim["captured_seq"])
+        self.assertIn(f"queue wake for {WORKSPACE}. Next is item {self.next}.", notice["input"][0]["text"])
         self.assertEqual(self.store.view(BUILDER, "deliveries", {})["items"], [])
         self.assertEqual(self.claims(), [])
         self.hand(claim, "queue-turn")
@@ -214,7 +250,7 @@ class QueueWakeCase(QueueWakeFixture):
         self.assertEqual(self.store.runner_schedule([BUILDER], queue_hint=True)["next_due_ms"],
                          self.now + queue_wake.QUIET_MS)
         self.committed(self.command("message.post", {
-            "body": "Please review this fixture", "intent": "ask", "addressees": ["auditor"],
+            "body": "Please review this fixture", "intent": "ask", "addressees": ["quality-reader"],
         }, {"topic_id": "t-queue"}, actor=BUILDER))
         self.assertIsNone(self.store.runner_schedule([BUILDER], queue_hint=True)["next_due_ms"])
 
@@ -234,9 +270,9 @@ class QueueWakeCase(QueueWakeFixture):
             self.assertEqual(self.claims(20000), [])
         self.assertIsNone(self.store.runner_schedule([BUILDER], queue_hint=True)["next_due_ms"])
         self.assign(BUILDER, ["build"], 2)
-        self.assign("auditor", ["audit", "build"], 1)
+        self.assign("quality-reader", ["audit", "build"], 1)
         destination = dict(self.destination, thread_id="a0ff6768-c1f0-43dd-ab8a-7ceb70a936e8")
-        self.add_hosted_route("auditor", destination)
+        self.add_hosted_route("quality-reader", destination)
         claims = self.claims()
         self.assertEqual([(claim["recipient_id"], claim["queue_item"]) for claim in claims], [(BUILDER, self.next)])
 
@@ -245,7 +281,7 @@ class QueueWakeCase(QueueWakeFixture):
             self.claims(20000)
         claim, = self.claims(20000)
         self.assign(BUILDER, [], 1)
-        self.assign("auditor", ["audit", "build"], 1)
+        self.assign("quality-reader", ["audit", "build"], 1)
         result = self.store.begin_hosted_observation(self.guard, self.token, BUILDER,
                                                      self.destination, claim["claim_token"], False)
         self.assertEqual(result["status"], "stale")
@@ -257,9 +293,9 @@ class QueueWakeCase(QueueWakeFixture):
         self.clear_deliveries()
         for _ in range(15):
             self.assertEqual(self.claims(20000), [])
-        self.assign("auditor", ["audit", "build"], 1)
+        self.assign("quality-reader", ["audit", "build"], 1)
         self.end("ordinary-turn")
-        self.assign("auditor", ["audit"], 2)
+        self.assign("quality-reader", ["audit"], 2)
         self.assertEqual(self.store.runner_schedule([BUILDER], queue_hint=True)["next_due_ms"],
                          self.now + queue_wake.QUIET_MS)
         self.assertEqual(self.claims(), [])
@@ -276,7 +312,7 @@ class QueueWakeCase(QueueWakeFixture):
         self.clear_deliveries()
         for _ in range(15):
             self.assertEqual(self.claims(20000), [])
-        select("auditor")
+        select("quality-reader")
         self.end("ordinary-turn")
         select(BUILDER)
         self.assertEqual(self.store.runner_schedule([BUILDER], queue_hint=True)["next_due_ms"],
@@ -287,7 +323,7 @@ class QueueWakeCase(QueueWakeFixture):
         self.open_topic()
         self.clear_deliveries()
         for actor, words in (("owner", "An older review request"), (BUILDER, "Please verify this build")):
-            self.committed(self.command("message.post", {"body": words, "intent": "ask", "addressees": ["auditor"]},
+            self.committed(self.command("message.post", {"body": words, "intent": "ask", "addressees": ["quality-reader"]},
                                         {"topic_id": "t-queue"}, actor=actor))
         self.clear_deliveries()
         for _ in range(15):
@@ -299,40 +335,39 @@ class QueueWakeCase(QueueWakeFixture):
         target = {"topic_id": "t-queue"}
         self.sql("UPDATE topics SET creator_id=? WHERE id='t-queue'", (BUILDER,))
         self.committed(self.command("message.post", {"body": "An older review request", "intent": "ask",
-                                                    "addressees": ["auditor"]}, target))
+                                                    "addressees": ["quality-reader"]}, target))
         self.clear_deliveries()
         self.assertEqual(self.store.runner_schedule([BUILDER], queue_hint=True)["next_due_ms"],
                          self.now + queue_wake.QUIET_MS)
         version = self.store.view(BUILDER, "topic", target)["topic"]["version"]
-        self.committed(self.command("topic.update", {"state": "waiting", "waiting_on": ["auditor"]},
+        self.committed(self.command("topic.update", {"state": "waiting", "waiting_on": ["quality-reader"]},
                                     target, {"topic_revision": version}, actor=BUILDER))
         self.assertIsNone(self.store.runner_schedule([BUILDER], queue_hint=True)["next_due_ms"])
 
     def test_a_unique_build_holder_can_take_the_wake_with_a_route(self):
         self.assign(BUILDER, [], 1)
-        self.assign("auditor", ["audit", "build"], 1)
-        self.assertIsNone(self.store.runner_schedule(["auditor"], queue_hint=True)["next_due_ms"])
+        self.assign("quality-reader", ["audit", "build"], 1)
+        self.assertIsNone(self.store.runner_schedule(["quality-reader"], queue_hint=True)["next_due_ms"])
         destination = dict(self.destination, thread_id="a0ff6768-c1f0-43dd-ab8a-7ceb70a936e8")
-        self.add_hosted_route("auditor", destination)
+        self.add_hosted_route("quality-reader", destination)
         for _ in range(15):
             self.assertEqual(self.claims(20000), [])
-        claim, = self.claims(routed=("auditor",))
-        self.assertEqual((claim["recipient_id"], claim["queue_item"]), ("auditor", self.next))
+        claim, = self.claims(routed=("quality-reader",))
+        self.assertEqual((claim["recipient_id"], claim["queue_item"]), ("quality-reader", self.next))
 
-    def test_unassigned_and_ambiguous_build_keep_legacy_target_and_warn(self):
-        legacy = queue_wake.LEGACY_BUILD_ACTOR
+    def test_unassigned_and_ambiguous_build_never_use_an_unrecorded_coordinator(self):
+        legacy = "build-master"
         self.store.register_actor(legacy, "agent", "Legacy builder")
-        self.sql("INSERT INTO workspace_members VALUES (?,?)", (queue_wake.WORKSPACE, legacy))
+        self.sql("INSERT INTO workspace_members VALUES (?,?)", (WORKSPACE, legacy))
         revision = self.store.view("owner", "workspace", self.workspace)["workspace"]["version"]
         self.committed(self.command("workspace.coordinator_set", {"actor_id": legacy}, self.workspace,
                                     {"workspace_revision": revision}))
-        self.sql("UPDATE pipelines SET ships_in_releases=1 WHERE workspace_id=?", (queue_wake.WORKSPACE,))
         self.assign(BUILDER, [], 1)
         health = self.store.view("owner", "health", {})
         self.assertIn("no eligible Build agent", health["queue_build_warning"])
-        self.assign("auditor", ["audit", "build"], 1)
+        self.assign("quality-reader", ["audit", "build"], 1)
         destination = dict(self.destination, thread_id="a0ff6768-c1f0-43dd-ab8a-7ceb70a936e8")
-        self.add_hosted_route("auditor", destination)
+        self.add_hosted_route("quality-reader", destination)
         self.assertNotIn("queue_build_warning", self.store.view("owner", "health", {}))
         self.assign(BUILDER, ["build"], 2)
         health = self.store.view("owner", "health", {})
@@ -342,8 +377,7 @@ class QueueWakeCase(QueueWakeFixture):
         self.add_hosted_route(legacy, destination)
         for _ in range(15):
             self.assertEqual(self.claims(20000), [])
-        claim, = self.claims(routed=(legacy,))
-        self.assertEqual((claim["recipient_id"], claim["queue_item"]), (legacy, self.next))
+        self.assertEqual(self.claims(routed=(legacy, "quality-reader", BUILDER)), [])
 
     def test_a_newer_build_ask_blocks_a_wake_even_when_an_older_ask_is_displayed(self):
         conversation = self.store.view("owner", "conversation", self.workspace)["conversation"]["topic_id"]
@@ -358,7 +392,7 @@ class QueueWakeCase(QueueWakeFixture):
                 },
             }, {"topic_id": conversation}, actor=actor))["message_id"]
 
-        older = ask_owner("designer", "Which layout should we use?")
+        older = ask_owner("layout-reviewer", "Which layout should we use?")
         self.clear_deliveries()
         for _ in range(14):
             self.claims(20000)
