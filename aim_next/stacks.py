@@ -146,11 +146,20 @@ LEVEL_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_acts WHERE kind='level')"
 
 TRASH_INDEX = ("CREATE INDEX reader_trash_recent ON message_acts(owner,topic_id,id DESC) "
                "WHERE kind='trash' AND json_extract(value,'$.trashed')=1")
-ACT_TRASH = [_act_table(("star", "deal", "fold", "place", "name", "join", "aside", "cover", "cover_refresh",
-                         "message_refresh", "level", "trash"))] + ACT_INDEXES + ASIDE_INDEXES + COVER_INDEXES + [TRASH_INDEX]
+TRASH_KINDS = ("star", "deal", "fold", "place", "name", "join", "aside", "cover", "cover_refresh",
+               "message_refresh", "level", "trash")
+TRASH_ACT_INDEXES = ASIDE_INDEXES[1:] + COVER_INDEXES + [TRASH_INDEX]
+ACT_TRASH = [_act_table(TRASH_KINDS)] + ACT_INDEXES + ASIDE_INDEXES + COVER_INDEXES + [TRASH_INDEX]
 TRASH_SCHEMA = _rebuilt(ACT_TRASH[0]) + ASIDE_INDEXES[1:] + COVER_INDEXES + [TRASH_INDEX]
 TRASH_DOWN = _rebuilt(ACT_LEVEL[0]) + ASIDE_INDEXES[1:] + COVER_INDEXES
 TRASH_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_acts WHERE kind='trash')"
+
+EXCHANGE_INDEX = ("CREATE INDEX exchange_continues ON message_acts(json_extract(value,'$.continues')) "
+                  "WHERE kind='exchange'")
+ACT_EXCHANGE = [_act_table(TRASH_KINDS + ("exchange",))] + ACT_INDEXES + ASIDE_INDEXES + COVER_INDEXES + [TRASH_INDEX, EXCHANGE_INDEX]
+EXCHANGE_UP = _rebuilt(ACT_EXCHANGE[0]) + TRASH_ACT_INDEXES + [EXCHANGE_INDEX]
+EXCHANGE_DOWN = _rebuilt(ACT_TRASH[0]) + TRASH_ACT_INDEXES
+EXCHANGE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_acts WHERE kind='exchange')"
 
 PERSONAL = {"star", "deal", "fold", "place", "aside", "level", "trash"}
 # The command for each act, and the revision its sender read.
@@ -311,6 +320,11 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
                         acts["answered_choices_at_ms"] = row["at_ms"]
         elif kind in ("cover_refresh", "message_refresh"):
             acts[kind] = json.loads(row["value"])
+        elif kind == "exchange":
+            from .removal import value as removal_value
+            if withheld(row["message_id"]) or removal_value(db, row["message_id"]):
+                continue
+            acts[kind] = json.loads(row["value"])["label"]
         else:
             acts.update(_shown(kind, row))
         acts[kind + "_revision"] = row["revision"]
@@ -377,6 +391,8 @@ def act_fields(db, actor, items, *, batch_roots=False, context=None):
     found = current_acts(db, actor, ids, context=context)
     for item in items:
         item["acts"] = found.get(item["id"], dict(EMPTY))
+        if "exchange" in item["acts"]:
+            item["exchange"] = item["acts"]["exchange"]
     positions = stack_positions(db, actor, items, context=context)
     for item in items:
         item["stack_position"] = positions[item["id"]]

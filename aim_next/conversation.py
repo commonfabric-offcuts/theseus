@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
-from . import delegation
+from . import delegation, dossier_exchanges
 from . import reply_passages
 
 import json
@@ -168,6 +168,7 @@ IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
+POST_FIELDS |= {"exchange", "continues"}
 
 
 def _preview(value, size=1024):
@@ -339,12 +340,21 @@ class Conversation:
                 or not isinstance(confirmation, str) or not confirmation.strip() or len(confirmation) > 300):
             raise Refusal("INVALID_ARGUMENT", "A no-decision confirmation names a reason of up to 300 characters for a public Tell")
         snapshot = self._writing({key: value for key, value in args.items()
-                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision")})
+                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues")})
         # An Ask that asks for a go-ahead offers its people ✅ and 🚫 (reactions.py); only a post says so.
         snapshot["go_ahead"] = go_ahead_flag(args)
         if snapshot.get("reply_to") is not None:
             _identifier(snapshot["reply_to"], "reply_to")
-        result, affected = self._publish(db, actor, envelope["operation_id"], _identifier(target["topic_id"], "topic_id"), snapshot)
+        topic_id = _identifier(target["topic_id"], "topic_id")
+        exchange = dossier_exchanges.write_value(self, db, actor, snapshot, args)
+        result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot)
+        if exchange is not None:
+            message = db.execute("SELECT id,topic_id,seq,author_id,private_to FROM messages WHERE id=?",
+                                 (result["message_id"],)).fetchone()
+            if "continues" in exchange:
+                dossier_exchanges.check_continuation(self, db, actor, message["id"], exchange["continues"])
+            version = self._record_act(db, "exchange", message, "", actor, exchange, 1)
+            affected.append({"kind": "acts", "id": topic_id, "version": version})
         if subjects is not None:
             # A post's subjects are written with it, so an ask and its subject never come apart (pipeline.py).
             workspace_id = db.execute("SELECT workspace_id FROM topics WHERE id=?", (target["topic_id"],)).fetchone()[0]

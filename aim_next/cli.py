@@ -357,6 +357,8 @@ def _parser(verbs_out=None):
             post.add_argument("--reply-to")
         # A message to someone asks or tells them; --to, which said neither, is refused by name.
         self_quote_options(post)
+        post.add_argument("--exchange", metavar="LABEL", help="label the exchange this public agent reply advances")
+        post.add_argument("--continues", metavar="MESSAGE", help="with --exchange, link to a member of the exchange in another dossier")
         post.add_argument("--divergence-reason")
         post.add_argument("--asks")
         post.add_argument("--decide", metavar="PERSON", help="ask a person for a named decision on the dossier cover")
@@ -1488,6 +1490,9 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             heading += {"ask": " asks ", "tell": " tells "}.get(item.get("intent"), " to ") + ", ".join(item["addressees"])
         if item["reply_to"]:
             heading += " replying to " + item["reply_to"]
+        exchange = item.get("dossier_exchange", {}).get("label") or item.get("exchange")
+        if exchange:
+            heading += " [exchange: " + _one_line(exchange, 41) + "]"
         if item.get("revision", 1) > 1:
             heading += " (edited, revision %d)" % item["revision"]
         self.out.plain("")
@@ -1949,6 +1954,9 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             args["divergence_reason"] = options.divergence_reason
         if options.reply_to:
             args["reply_to"] = options.reply_to
+        for field in ("exchange", "continues"):
+            if getattr(options, field) is not None:
+                args[field] = getattr(options, field)
         if options.part:
             args["part"] = True
         if options.go_ahead is not None:
