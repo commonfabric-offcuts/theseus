@@ -302,6 +302,46 @@ directory for inspection and use a fresh destination for the next attempt.
   run for the exact Dev control revision at the same time. Keep both runs
   with the candidate's evidence.
 
+### Verdict for a new release branch in this repository
+
+The second instance uses `release/first-02` in the shared repository. Its release
+branch runs Checks and the default branch runs Verdict. Checks already starts for
+pull requests and for pushes to `release/**`.
+
+1. Review the exact branch name in `env.APPROVED_BASES` in
+   `.github/workflows/verdict.yml` on `codex/aim-next`. The reviewed default-branch
+   change enables Verdict for pull requests targeting `release/first-02` and
+   pushes to that exact branch. The Dev lookahead workflow is specific to its
+   own Dev branch.
+2. Use the existing Theseus Verdict App installation on the shared repository.
+   In the repository's Actions environment named `verdict`, verify that its
+   deployment branch rule names only `codex/aim-next`. The publishing job reads
+   the App client ID from `VERDICT_APP_CLIENT_ID` and the private key from
+   `VERDICT_APP_PRIVATE_KEY` in that environment. It requests an installation
+   token with **Checks: write**.
+3. If that installation needs restoration, an administrator opens the App's
+   installation settings and selects the shared repository. Verify that the App
+   grants **Checks: write** for the repository and uses the existing publishing
+   identity. To restore the credentials, set the client ID as an environment
+   variable and save the private key as an environment secret.
+   [App installation](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app) ·
+   [Actions authentication](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/making-authenticated-api-requests-with-a-github-app-in-a-github-actions-workflow)
+4. When the allowlist change is on the default branch and the approved release
+   branch has been created, record its first completed push Checks run. The
+   first push has no earlier Checks runs on that branch, so inherited failures
+   can make its first Verdict fail. Wait for the completed run and its evidence
+   before opening a trial pull request. Verify that Verdict publishes
+   `Verdict for release/first-02` on the exact pull request head. Confirm that
+   its source is the Theseus Verdict App (`theseus-verdict`) and that its
+   details identify the expected Checks run and base ref. For a push, the
+   check is named `Verdict for release/first-02 (merged)`. If a branch rule
+   requires the pull request's check, choose the App as the expected source
+   for `Verdict for release/first-02`.
+
+Branch creation and GitHub App or environment configuration are separate
+administrative operations. A fresh branch uses its own Checks history for
+Verdict's comparison. Keep the first run's evidence for the follow-up review.
+
 ## Schema changes
 
 Use the judged path. Rehearse the migration up and back down on a disposable
