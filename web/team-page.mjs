@@ -219,8 +219,7 @@ const el = (doc, tag, cls, words) => {
   return element;
 };
 
-function scopeLabel(button, label, short, count = null) {
-  const doc = button.ownerDocument;
+function scopeLabel(doc, button, label, short, count = null) {
   const compact = el(doc, 'span', 'topic-agents-short', short);
   const wide = el(doc, 'span', 'topic-agents-wide', label);
   const counted = Number.isSafeInteger(count);
@@ -322,15 +321,14 @@ export class TeamPage {
       controls.append(this.summary);
     }
     const scope = this.scope = el(doc, 'div', 'topic-agents-scope');
-    scope.setAttribute('role', topicAgents ? 'radiogroup' : 'group');
+    scope.setAttribute('role', 'radiogroup');
     scope.setAttribute('aria-label', 'Agents shown');
     scope.hidden = true;
-    const scopeButton = topicAgents ? 'topic-agents-tab' : 'team-filter';
-    this.thisTeam = el(doc, 'button', scopeButton, 'This team');
-    this.allAgents = el(doc, 'button', scopeButton, 'All agents');
+    this.thisTeam = el(doc, 'button', 'topic-agents-tab', 'This team');
+    this.allAgents = el(doc, 'button', 'topic-agents-tab', 'All agents');
     for (const button of [this.thisTeam, this.allAgents]) {
       button.type = 'button';
-      if (topicAgents) button.setAttribute('role', 'radio');
+      button.setAttribute('role', 'radio');
       button.onclick = () => {
         this.showOutside(button === this.allAgents);
         void this.refreshRetired({ retry: true });
@@ -338,20 +336,22 @@ export class TeamPage {
       scope.append(button);
     }
     this.selectScope(this.outside);
-    if (topicAgents) scope.addEventListener('keydown', event => {
+    scope.addEventListener('keydown', event => {
       if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
       const other = event.target === this.thisTeam ? this.allAgents : this.thisTeam;
       event.preventDefault();
       other.focus();
       other.click();
     });
-    controls.append(scope);
+    if (topicAgents) controls.append(scope);
     if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current, undoCurrent});
     if (this.management) {
-      if (topicAgents) scopeLabel(this.management.add, '+ New agent', '+ New');
+      if (topicAgents) scopeLabel(doc, this.management.add, '+ New agent', '+ New');
       this.management.add.onclick = () => void this.openCreation();
     }
-    host.append(controls, this.filterBar, this.note, this.creationFailure, this.grid, this.moreRetired);
+    host.append(controls);
+    if (!topicAgents) host.append(scope);
+    host.append(this.filterBar, this.note, this.creationFailure, this.grid, this.moreRetired);
     this.additions = new TeamAdditions({ host, workspace, read, reload, add, current,
       focusMember: id => this.buttons.get(id)?.get('more'),
       focusScope: () => this.allAgents,
@@ -362,8 +362,8 @@ export class TeamPage {
   selectScope(outside) {
     for (const button of [this.thisTeam, this.allAgents]) {
       const selected = (button === this.allAgents) === outside;
-      button.setAttribute(this.topicAgents ? 'aria-checked' : 'aria-pressed', String(selected));
-      if (this.topicAgents) button.tabIndex = selected ? 0 : -1;
+      button.setAttribute('aria-checked', String(selected));
+      button.tabIndex = selected ? 0 : -1;
     }
   }
 
@@ -489,13 +489,8 @@ export class TeamPage {
       this.summary.textContent = teamSummary(answer);
       this.scope.hidden = false;
       const teamCount = answer.items.filter(topicAgent).length;
-      if (this.topicAgents) {
-        scopeLabel(this.thisTeam, 'This team', 'Team', teamCount);
-        scopeLabel(this.allAgents, 'All agents', 'All', answer.directory_agents);
-      } else {
-        this.thisTeam.textContent = `This team · ${teamCount}`;
-        this.allAgents.textContent = Number.isSafeInteger(answer.directory_agents) ? `All agents · ${answer.directory_agents}` : 'All agents';
-      }
+      scopeLabel(this.doc, this.thisTeam, 'This team', 'Team', teamCount);
+      scopeLabel(this.doc, this.allAgents, 'All agents', 'All', answer.directory_agents);
       this.showOutside(this.outside);
       if (this.member) {
         if (this.topicAgents) {

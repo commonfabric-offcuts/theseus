@@ -123,8 +123,8 @@ try {
       await page.locator('body[data-ready=true]').waitFor();
       const outside = page.locator('.team-additions');
       assert.equal(await outside.isVisible(), false);
-      const team = page.getByRole('button', { name: /^This team · / });
-      const all = page.getByRole('button', { name: /^All agents · / });
+      const team = page.getByRole('radio', { name: /^This team · / });
+      const all = page.getByRole('radio', { name: /^All agents · / });
       await follow(all);
       const outsideVisitor = outside.locator('[data-outside-actor=visitor]');
       const add = outsideVisitor.getByRole('button', { name: 'Add Visiting agent to this team' });
@@ -502,8 +502,8 @@ try {
     assert.equal(await outside.evaluate(panel => Boolean(
       document.querySelector('.team-grid').compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
     assert.equal(await outside.isVisible(), false);
-    const teamScopeAll = page.getByRole('button', { name: /^All agents · / });
-    const teamScopeLocal = page.getByRole('button', { name: /^This team · / });
+    const teamScopeAll = page.getByRole('radio', { name: /^All agents · / });
+    const teamScopeLocal = page.getByRole('radio', { name: /^This team · / });
     if (checkPaging) await page.route('**/api/view', async route => {
       const envelope = route.request().postDataJSON();
       if (envelope?.name === 'actors' && envelope.args.kind === 'agent') {
@@ -525,7 +525,7 @@ try {
       assert.equal(await additional.evaluate(button => button === document.activeElement), true);
     }
     await visiting.getByText("On Tony's Mac", { exact: true }).waitFor();
-    assert.equal(await teamScopeAll.getAttribute('aria-pressed'), 'true');
+    assert.equal(await teamScopeAll.getAttribute('aria-checked'), 'true');
     assert.equal(await outside.getByText(/Offline agent|Visiting person|Ended seat/).count(), 0);
     await page.screenshot({ path: join(output, `add-team-${width}-${colorScheme}.png`), fullPage: true });
     const add = visiting.getByRole('button', { name: 'Add Visiting agent to this team', exact: true });
