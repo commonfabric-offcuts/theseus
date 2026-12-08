@@ -159,6 +159,7 @@ export class TeamAgentDay {
 
   paintIdentity(row) {
     this.row = row;
+    this.inlineSetup?.updateRow(row);
     this.pill.textContent = row.name || row.actor_id;
     const color = this.colorOf(this.actor);
     this.host.className = `team-agent-day${color ? ` agent-${color}` : ''}`;
@@ -202,16 +203,27 @@ export class TeamAgentDay {
   }
 
   setup(on) {
-    this.setupOpen = on;
-    this.gear.setAttribute('aria-expanded', String(on));
-    this.activity.hidden = on;
-    this.setupPanel.hidden = !on;
-    if (!on) { this.gear.focus(); return; }
-    const done = this.control('Done', () => this.setup(false));
-    const header = element(this.doc, 'header', 'agent-day-setup-header');
-    header.append(element(this.doc, 'h3', 'agent-day-label', 'Setup'), done);
-    this.setupPanel.replaceChildren(header, this.side.setup(this.row));
-    done.focus();
+    if (!on) {
+      this.inlineSetup?.leave();
+      return;
+    }
+    this.setupOpen = true;
+    this.gear.setAttribute('aria-expanded', 'true');
+    this.activity.hidden = true;
+    this.setupPanel.hidden = false;
+    const host = element(this.doc, 'section', 'team-inline-setup');
+    this.setupPanel.replaceChildren(host);
+    this.inlineSetup = this.side.setup(this.row, host, () => {
+      this.setupOpen = false;
+      this.inlineSetup = null;
+      this.retirementPending = false;
+      this.gear.setAttribute('aria-expanded', 'false');
+      if (!this.row) { this.unavailable(); this.back.focus({ preventScroll: true }); return; }
+      this.activity.hidden = false;
+      this.setupPanel.hidden = true;
+      host.remove();
+      this.gear.focus({ preventScroll: true });
+    });
   }
 
   paintGroup(section, page, append = false) {
@@ -294,11 +306,23 @@ export class TeamAgentDay {
     this.message.hidden = this.waiting.host.hidden = this.working.host.hidden = this.activity.hidden =
       this.setupPanel.hidden = this.other.hidden = this.gear.hidden = true;
     this.setupOpen = false;
+    this.inlineSetup = null;
   }
 
-  async load(row) {
+  async load(row, teamReadable = true) {
     const revision = this.revision = (this.revision ?? 0) + 1;
-    if (!row) { this.unavailable(); return false; }
+    if (!row) {
+      if (teamReadable && this.retirementPending && this.inlineSetup) {
+        this.row = null;
+        this.message.hidden = this.waiting.host.hidden = this.working.host.hidden =
+          this.other.hidden = this.gear.hidden = true;
+        this.turn.replaceChildren();
+        this.location.replaceChildren();
+        return true;
+      }
+      this.unavailable();
+      return false;
+    }
     this.message.hidden = this.waiting.host.hidden = this.working.host.hidden = this.other.hidden = false;
     this.activity.hidden = Boolean(this.setupOpen);
     this.gear.setAttribute('aria-expanded', String(Boolean(this.setupOpen)));

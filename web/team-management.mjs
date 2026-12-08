@@ -11,8 +11,8 @@ const node = (doc, tag, classname, words) => {
 };
 
 export class TeamManagement {
-  constructor({host, workspace, read, send, reload, current}) {
-    Object.assign(this, {workspace, read, send, reload, current, doc: host.ownerDocument});
+  constructor({host, workspace, read, send, reload, current, undoCurrent = current}) {
+    Object.assign(this, {host, workspace, read, send, reload, current, undoCurrent, doc: host.ownerDocument});
     const {doc} = this;
     this.serial = 0;
     this.undoControls = new Map();
@@ -203,7 +203,21 @@ export class TeamManagement {
     }, serial);
   }
 
-  showUndo(name, identity, remaining, actor, act = false) {
+  keepUndo(identity) {
+    const control = this.undoControls.get(identity);
+    if (!control) return;
+    if (!this.toast.isConnected) this.host.append(this.toast);
+    this.toast.append(control.row);
+    this.toast.hidden = false;
+  }
+
+  pinUndoBefore(anchor) {
+    if (![...this.undoControls.values()].some(({ row }) => this.toast.contains(row))) return;
+    anchor.before(this.toast);
+    this.toast.dataset.agentUndoPin = '';
+  }
+
+  showUndo(name, identity, remaining, actor, act = false, inline = null) {
     const existing = this.undoControls.get(identity);
     if (existing) {
       if (act && existing.button.isConnected) void existing.button.onclick();
@@ -214,22 +228,32 @@ export class TeamManagement {
     const undo = node(doc, 'button', 'quiet', 'Undo');
     undo.type = 'button';
     row.append(`${name} retired. `, undo);
-    this.toast.append(row);
-    this.toast.hidden = false;
+    const holder = inline?.host ?? this.toast;
+    if (holder === this.toast && !holder.isConnected) this.host.append(holder);
+    holder.append(row);
+    holder.hidden = false;
+    const focusPinnedReceipt = () => {
+      if (!this.toast.hasAttribute('data-agent-undo-pin') || doc.activeElement !== undo) return;
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+    };
     const finish = text => {
       clearTimeout(timer);
       this.undoControls.delete(identity);
+      focusPinnedReceipt();
       row.replaceChildren(text);
+      inline?.finished?.(text);
     };
     const request = {kind: 'agent.retire_undo', target: {retirement_id: identity}, args: {}, expected: {}, operation: crypto.randomUUID()};
     let sent = false;
     const expire = () => { if (!sent && undo.isConnected) finish(`${name} retired.`); };
     const timer = Number.isSafeInteger(remaining) ? setTimeout(expire, Math.max(0, remaining)) : null;
-    this.undoControls.set(identity, {actor, name, button: undo, finish, pending: () => sent});
+    this.undoControls.set(identity, {actor, name, row, button: undo, finish, pending: () => sent});
     if (remaining === 0) expire();
     undo.onclick = async () => {
-      if (!this.current() || undo.disabled) return;
+      if (!this.undoCurrent() || undo.disabled) return;
       sent = true;
+      focusPinnedReceipt();
       undo.disabled = true;
       try {
         await this.issue(request);

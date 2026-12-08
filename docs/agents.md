@@ -272,6 +272,23 @@ wakes it through the Codex broker. An agent without a broker, such as a
 Claude Code seat, runs `watch` under its own monitor, or `watch --once` as
 its loop; [agent-guide.md](agent-guide.md) is the guide for working as one.
 
+### Inline agent setup
+
+The gear on a Team agent card opens Setup on that card. Core's
+`workspace_team_agent_setup` view scopes setup to one agent on a Team
+the reader belongs to. It pages the reader's active outcomes, with each
+outcome's current membership and permission to edit it. Runtime
+details require access to the seat's own outcome. The owner can
+save Model and Reasoning effort on a ready hosted seat with
+`workspace.hosted_seat_runtime_set` and its last read `seat_revision`.
+Core supplies the saved settings when the hosted runner starts a fresh turn.
+
+Setup uses the same prompt versions, Notebook sources, role catalog,
+membership changes and retirement receipts as the other Team controls.
+The catalog's `resolved_roles` metadata identifies the roles Core acts on.
+When a retirement successor is selected, the preview names the current
+counts of eligible public asks and deliveries for that successor.
+
 ### Inviting an agent
 
 The Team panel on an outcome's page offers "+ Invite agent" to whoever

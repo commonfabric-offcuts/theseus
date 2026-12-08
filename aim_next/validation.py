@@ -42,6 +42,7 @@ COMMANDS = {
     "workspace.hosted_seat_add": "_command_workspace_hosted_seat_add",
     "workspace.hosted_seat_retry": "_command_workspace_hosted_seat_retry",
     "workspace.hosted_seat_end": "_command_workspace_hosted_seat_end",
+    "workspace.hosted_seat_runtime_set": "_command_workspace_hosted_seat_runtime_set",
     "workspace.hosted_seat_refresh": "_command_workspace_hosted_seat_refresh",
     "workspace.owner_set": "_command_workspace_owner_set",
     "workspace.update": "_command_workspace_update",
@@ -141,6 +142,7 @@ EXPECTED = {"release_card.create": set(), "release_card.update": {"message_revis
             "workspace.hosted_seat_add": {"workspace_revision"},
             "workspace.hosted_seat_retry": {"seat_revision"},
             "workspace.hosted_seat_end": {"seat_revision"},
+            "workspace.hosted_seat_runtime_set": {"seat_revision"},
             "workspace.hosted_seat_refresh": {"workspace_revision"},
             "workspace.update": {"workspace_revision"}, "opening.save": {"opening_revision"},
             "opening.publish": {"opening_revision"}, "opening.discard": {"opening_revision"},
@@ -199,6 +201,7 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "workspace.hosted_seat_add": "workspace_revision",
                      "workspace.hosted_seat_retry": "seat_revision",
                      "workspace.hosted_seat_end": "seat_revision",
+                     "workspace.hosted_seat_runtime_set": "seat_revision",
                      "workspace.hosted_seat_refresh": "workspace_revision",
                      "workspace.update": "workspace_revision", "opening.save": "opening_revision",
                      "opening.publish": "opening_revision", "opening.discard": "opening_revision",
@@ -293,6 +296,7 @@ VIEWS = {
     "retirement": {"retirement_id"},
     "workspace_members": {"workspace_id", "cursor", "limit"},
     "workspace_team": {"workspace_id", "card_locations"},
+    "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
@@ -300,7 +304,7 @@ VIEWS = {
     "workspace_team_card_outputs": {"workspace_id", "actor_ids", "time_zone", "allow_missing"},
     "workspace_team_card_output_history": {"workspace_id", "actor_id", "limit", "cursor"},
     "workspace_retired": {"workspace_id", "cursor", "limit"},
-    "agent_retirement_preview": {"workspace_id", "actor_id"},
+    "agent_retirement_preview": {"workspace_id", "actor_id", "handoff_to"},
     "workspace_retired_name": {"workspace_id", "name"},
     "topic_author_history": {"topic_id", "message_ids"},
     "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind"},
@@ -465,6 +469,9 @@ def _view_arguments(name, args):
             if cursor is None:
                 raise Refusal("INVALID_ARGUMENT", "Invalid delivery page cursor")
             _position(cursor)
+        elif name == "workspace_team_agent_setup":
+            if cursor != "":
+                _identifier(cursor, "outcome cursor")
         elif name in ("workspace_topics", "dossier_move_targets"):
             # An empty cursor is the start, as for the lists below.
             if cursor != "":

@@ -284,6 +284,30 @@ class HostedTurnIdentityCase(HostCase):
                          (AGENT, self.thread, ended["turn"]))
 
 
+class HostedSeatRuntimeCase(HostCase):
+    turns = [{"reply": "First turn."}, {"reply": "Next turn."}]
+
+    def test_runtime_edit_is_applied_only_to_the_next_fresh_start(self):
+        self.open_topic("Start in the original runtime.")
+        with sqlite3.connect(str(self.db)) as db:
+            db.execute("INSERT INTO hosted_seats(id,workspace_id,agent_id,inviter_id,owner_id,role,state,stage,"
+                       "version,thread_id,created_ms) VALUES "
+                       "('managed-seat','w1',?,'lead','lead','','ready','ready',1,?,0)", (AGENT, self.thread))
+        runner = self.runner()
+        first = runner.event("host_turn_end", status="completed")
+        desired = {"model": "gpt-6.1-terra", "reasoning_effort": "high"}
+        self.act("workspace.hosted_seat_runtime_set", desired,
+                 {"workspace_id": "w1", "seat_request_id": "managed-seat"}, {"seat_revision": 1})
+        self.post("Use the newly saved settings for this turn.")
+        runner.event("host_turn_end", status="completed")
+        calls = [entry["in"]["params"] for entry in self.wire() if entry.get("in", {}).get("method") == "turn/start"]
+        self.assertEqual(len(calls), 2, (first, calls))
+        self.assertNotIn("model", calls[0])
+        self.assertEqual(calls[1]["model"], desired["model"])
+        self.assertEqual(calls[1]["effort"], desired["reasoning_effort"])
+        self.stopped_cleanly(runner)
+
+
 class HostedProofCase(HostCase):
     """Design §9.1, S1-S6, on one isolated instance."""
 

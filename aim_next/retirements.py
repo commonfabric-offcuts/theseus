@@ -66,8 +66,18 @@ class Retirements(RetirementUndo):
                           "AND NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=a.id AND end_state IS NOT NULL) "
                           "ORDER BY a.id", (workspace['id'], agent))
         successors = [{'actor_id': row['id'], 'name': _prefix(row['name_prefix'])[0]} for row in rows]
-        return {'instance_id': self.instance_id, 'workspace_id': workspace['id'], 'actor_id': agent,
-                'requests_and_answers': requests, 'successors': successors}
+        result = {'instance_id': self.instance_id, 'workspace_id': workspace['id'], 'actor_id': agent,
+                  'requests_and_answers': requests, 'successors': successors}
+        if 'handoff_to' in args:
+            successor = self._retirement_successor(db, agent, args['handoff_to'])
+            if successor not in {row['actor_id'] for row in successors}:
+                raise Refusal('TEAM_CHANGED', 'Choose an available agent on this Team')
+            result['handoff'] = {
+                'actor_id': successor,
+                'asks': len(self._retiring_asks(db, actor, agent, successor)),
+                'deliveries': len(self._retired_message_rows(db, agent, successor, None)),
+            }
+        return result
 
     def _view_workspace_retired_name(self, db, actor, args):
         from .invite import NAME_MAX, _holders, _name, agent_id, name_key
@@ -287,15 +297,19 @@ class Retirements(RetirementUndo):
             raise Refusal('INVALID_RECIPIENT', 'Choose another available agent to take the work')
         return successor
 
-    def _stage_retired_messages(self, db, agent, successor, retirement_id, *, finalize=False):
-        rows = db.execute(
+    def _retired_message_rows(self, db, agent, successor, retirement_id, *, finalize=False):
+        if retirement_id is None:
+            scope = ("AND d.state IN ('pending','held') AND EXISTS "
+                     "(SELECT 1 FROM delivery_groups g WHERE g.id=d.group_id AND g.active=1) ")
+        else:
+            scope = "AND d.state IN ('retired_pending','retired_held') AND d.retirement_id=:retirement "
+        return db.execute(
             "SELECT d.message_id,d.topic_id,d.revision,received.id AS existing FROM deliveries d INDEXED BY recipient_deliveries "
             "JOIN messages m ON m.id=d.message_id JOIN topics t ON t.id=m.topic_id "
             "JOIN workspaces w ON w.id=t.workspace_id "
             "LEFT JOIN deliveries received INDEXED BY ordinary_message_delivery ON received.answer_id IS NULL "
             "AND received.message_id=d.message_id AND received.recipient_id=:actor AND received.revision=d.revision "
-            "WHERE d.recipient_id=:retiring "
-            "AND d.state IN ('retired_pending','retired_held') AND d.retirement_id=:retirement "
+            "WHERE d.recipient_id=:retiring " + scope +
             "AND d.request_id IS NULL AND d.answer_id IS NULL AND d.retraction_id IS NULL "
             "AND m.private_to IS NULL AND " + ACTIVE + " AND " + READABLE + " "
             "AND (w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members member "
@@ -304,6 +318,9 @@ class Retirements(RetirementUndo):
             "WHERE asked.topic_id=m.topic_id AND asked.actor_id=:retiring AND asked.seq=m.seq)) "
             "AND (received.id IS NULL OR (:finalize AND received.state='retirement_held')) ORDER BY d.seq",
             {'actor': successor, 'retiring': agent, 'retirement': retirement_id, 'finalize': finalize}).fetchall()
+
+    def _stage_retired_messages(self, db, agent, successor, retirement_id, *, finalize=False):
+        rows = self._retired_message_rows(db, agent, successor, retirement_id, finalize=finalize)
         for row in rows:
             if row['existing'] is None:
                 self._queue_delivery(db, row['message_id'], successor, row['topic_id'], {'retirement': None},
