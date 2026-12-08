@@ -6232,7 +6232,9 @@ async function initialize() {
   if (retired) return;
   // Reuse the confirmed page only while its owning Notebook is at the same
   // version. If the page moved meanwhile, its current owner still wins.
-  if (initialNote && (!Number.isSafeInteger(opening?.notebookVersion) ||
+  if (pageAnchor && initialNote && (initialNote.source_ref?.id !== pageAnchor.id ||
+      initialNote.owner_scope?.kind !== 'topic' || initialNote.owner_scope.id !== topicId ||
+      !Number.isSafeInteger(opening?.notebookVersion) ||
       initialNote.relevant_versions?.notebook !== opening.notebookVersion)) {
     initialNote = null;
     try {
@@ -7019,38 +7021,29 @@ async function initialize() {
     undoFileBatch: () => stackFeed?.undoBatch('file.archive'),
     undoLinkBatch: () => stackFeed?.undoBatch('workspace.link_batch_remove'),
     rememberDossierUndo: (undo, options) => stackFeed?.remember(undo, options) }, { deferNavigation: true });
-  const measureNoteOpening = Boolean(pageAnchor && !pageAnchor.revision);
-  const deferWritingForNote = measureNoteOpening && !opening?.editor;
-  if (deferWritingForNote) $('inline-composer').inert = true;
-  else await recoverTopicWriting(opening?.editor, journalRead);
+  const stillArriving = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
+  const showArrivingNote = () => stillArriving()
+    ? run(() => openNotebook(pageAnchor.id, { opener: $('main'), initialSource: initialNote })) : null;
+  const showNoteFirst = pageAnchor && !pageAnchor.revision && !opening?.editor;
+  // A bounded opening can omit editor state. Keep its standalone read and
+  // reply-copy discovery off the path to the note.
+  if (showNoteFirst) {
+    $('inline-composer').inert = true;
+    await showArrivingNote();
+  }
+  if (retired) return;
+  await recoverTopicWriting(opening?.editor, journalRead);
   if (retired) return;
   document.body.dataset.ready = 'true';
-  const stillArriving = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
-  const showArrivingNote = async () => {
-    if (stillArriving() && await openNotebook(pageAnchor.id, { opener: $('main'), initialSource: initialNote }) &&
-        stillArriving()) reportOpening();
-  };
-  // If the bounded opening could not include editor state, let the note
-  // finish first. The same composer recovery takes up its reads afterward.
-  const deferredWriting = deferWritingForNote ? run(async () => {
-    await Promise.resolve();
-    try {
-      await showArrivingNote();
-    } finally {
-      if (!retired) await recoverTopicWriting(null, journalRead);
-    }
-  }) : null;
   // Keep optional stars behind the first version check, without holding
   // readiness or the unread destination on that check.
   const starsStarted = run(async () => {
-    if (deferredWriting) await deferredWriting;
     await inlineDiscovery;
     if (retired) return false;
     panes.outline?.startStars(shell.handles);
     return true;
   });
-  const reportOpening = () => {
-    if (!openTiming) return;
+  if (openTiming) {
     const openApi = api;
     const build = actionTimings?.build ?? 'unversioned';
     openTiming.finish({ topicId, messageCount: result.summary.message_count, build,
@@ -7058,8 +7051,7 @@ async function initialize() {
       starsStarted, starsCurrent: () => !retired && !shell.owed && !shell.leaving && !shell.peopleFenced,
       send: row => actionReporter({ instanceId: bootstrap.instance_id, send: envelope => openApi.command(envelope),
         authority: () => registry.runtime.current })([row], row.id) });
-  };
-  if (!measureNoteOpening) reportOpening();
+  }
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   shell.finishReady?.(thisRun);
   // A message's link opens its topic, or its outcome's conversation, with that
@@ -7113,8 +7105,8 @@ async function initialize() {
       notebookSheetOf().resume();
     }
     if (pageAnchor?.revision) run(async () => openSource(await pageSource(pageAnchor), $('main')));
-    else if (pageAnchor && !deferWritingForNote) run(showArrivingNote);
   };
+  if (pageAnchor && !pageAnchor.revision && !showNoteFirst) showArrivingNote();
   if (!holdCardReplyRestores) finishWritingArrival();
   if (['topic-rename', 'topic-settings'].includes(route.act) && consumeMenuRoute(route)) run(() => runTopicMenuAction(topic, route.act.slice(6)));
 }

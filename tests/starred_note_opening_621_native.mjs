@@ -16,6 +16,8 @@ const item = '621-starred-note', words = 'The note opens while reply recovery co
 const reply = 'An unsent reply to keep in the composer.';
 const revised = 'The note changed before its owning topic opened.';
 const racingRevision = mode === 'revision', missingEditor = mode === 'editor-fallback';
+const slowSheet = mode === 'slow-sheet' || mode === 'move-away';
+const leavingNote = mode === 'move-away', brokenJournal = mode === 'broken-journal';
 const report = { engine, width, mode, samples: [], errors: [] };
 let browser, page;
 
@@ -47,9 +49,20 @@ try {
   browser = await browserType.launch({ executablePath: phone ? process.env.AIM_WEBKIT : process.env.AIM_CHROME });
   const context = await browser.newContext({ viewport: { width, height: 850 }, isMobile: phone, hasTouch: phone,
     reducedMotion: 'reduce' });
-  await context.addInitScript(({ instance, actor, item, words, revised, racingRevision, topic }) => {
+  await context.addInitScript(({ instance, actor, item, words, revised, racingRevision, topic, slowSheet, brokenJournal }) => {
     localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
     const delayed = new WeakSet(), original = IDBIndex.prototype.getAll;
+    if (brokenJournal) {
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function (database, ...args) {
+        if (database === 'aim-next-pending' && window.noteSample &&
+            new URLSearchParams(location.search).get('topic') === topic) {
+          window.noteSample.journalFailed = true;
+          throw Error('Fixture: this topic’s reply journal could not open');
+        }
+        return open.call(this, database, ...args);
+      };
+    }
     IDBIndex.prototype.getAll = function (range, ...args) {
       const matchesReply = this.name === 'scopedActive' && Array.isArray(range?.lower) &&
         range.lower[1] === JSON.stringify([instance, actor, 'reply', 'topic', topic, topic]);
@@ -59,8 +72,13 @@ try {
     const complete = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
     Object.defineProperty(IDBTransaction.prototype, 'oncomplete', { ...complete, set(callback) {
       complete.set.call(this, event => {
-        if (!delayed.has(this)) return callback?.call(this, event);
         const sample = window.noteSample;
+        if (slowSheet && sample && !sample.sheetDelayStarted && this.db.name === 'theseus-notebook-writing-v1' &&
+            this.mode === 'readonly' && this.objectStoreNames.contains('writing')) {
+          sample.sheetDelayStarted = performance.now();
+          return setTimeout(() => callback?.call(this, event), 1500);
+        }
+        if (!delayed.has(this)) return callback?.call(this, event);
         sample.recoveryStarted = performance.now();
         setTimeout(() => {
           sample.recoveryFinished = performance.now();
@@ -81,7 +99,7 @@ try {
       };
       requestAnimationFrame(frame);
     }, true);
-  }, { instance, actor, item, words, revised, racingRevision, topic });
+  }, { instance, actor, item, words, revised, racingRevision, topic, slowSheet, brokenJournal });
 
   page = await context.newPage();
   page.setDefaultTimeout(12000);
@@ -114,21 +132,30 @@ try {
   const activate = locator => phone ? locator.tap() : locator.click();
   await page.goto(origin + '/?topic=' + other);
   await page.locator('body[data-ready=true]').waitFor();
-  for (let pass = 0; pass < (racingRevision ? 1 : 2); pass++) {
+  const measureOpening = !['control', 'revision', 'editor-fallback'].includes(mode);
+  for (let pass = 0; pass < (['candidate', 'control'].includes(mode) ? 2 : 1); pass++) {
     if (phone) await activate(page.locator('#rail-open'));
     const star = page.locator('#outline .ol-page[data-page-id="' + item + '"]');
     await star.waitFor();
     const clock = await page.evaluate(() => performance.now()), observed = performance.now();
     const offset = traffic.length;
-    const recorded = mode === 'candidate' || missingEditor ? page.waitForResponse(response =>
+    const recorded = measureOpening ? page.waitForResponse(response =>
       response.request().method() === 'POST' &&
       response.request().postDataJSON()?.args?.records?.some(row => row.kind === 'topic_open' && row.topic_id === topic)) : null;
     recorded?.catch(() => {});
     await activate(star);
-    await page.waitForFunction(() => window.noteSample?.shown);
-    const { start, shown, recoveryStarted, recoveryFinished, stale } = await page.evaluate(() => window.noteSample);
+    const close = page.locator('#notebook-sheet-dialog .notebook-sheet-close');
+    if (leavingNote) {
+      await page.waitForFunction(() => window.noteSample?.sheetDelayStarted);
+      await activate(close);
+      await activate(page.locator('#outline a[data-topic-id="' + other + '"]'));
+      await page.waitForFunction(() => document.body.dataset.ready === 'true' &&
+        document.getElementById('topic-title').textContent === 'Starting topic');
+    } else await page.waitForFunction(() => window.noteSample?.shown);
+    const observedNote = await page.evaluate(() => window.noteSample);
+    const { start, shown, recoveryStarted, recoveryFinished, stale, journalFailed } = observedNote;
     const beforeWords = traffic.slice(offset).filter(entry => entry.at - observed <= shown - clock);
-    const sample = { pass, shownMs: shown - start, recoveryStarted, recoveryFinished,
+    const sample = { pass, shownMs: shown == null ? null : shown - start, recoveryStarted, recoveryFinished,
       reads: beforeWords.filter(entry => !entry.name.includes('.')).map(entry => entry.name) };
     report.samples.push(sample);
     if (racingRevision) assert.equal(stale, undefined, 'the superseded note never paints');
@@ -141,12 +168,17 @@ try {
       assert.ok((row.waits_ms.recovery_discovery ?? 0) <= 50, JSON.stringify(row));
       assert.deepEqual(row.reads.map(read => read.view).filter(view => ['memory_current', 'editor_state', 'topic_opening'].includes(view)),
         ['memory_current', 'topic_opening']);
+      const topicRows = traffic.slice(offset).flatMap(entry =>
+        (entry.args?.records ?? []).filter(row => row.kind === 'topic_open' && row.topic_id === topic));
+      assert.equal(topicRows.length, 1, 'each topic entry emits one opening record');
     }
-    await activate(page.locator('#notebook-sheet-dialog .notebook-sheet-close'));
+    if (leavingNote) { assert.equal(shown, undefined); continue; }
+    await activate(close);
+    if (brokenJournal) { assert.equal(journalFailed, true); continue; }
     await page.waitForFunction(expected => document.getElementById('inline-writing-body')?.value === expected &&
       !document.querySelector('#inline-composer').inert && window.noteSample.recoveryFinished, reply);
     assert.ok(await page.evaluate(() => window.noteSample.recoveryFinished - window.noteSample.recoveryStarted >= 3000));
-    if (pass === 0 && !racingRevision) {
+    if (pass === 0 && ['candidate', 'control'].includes(mode)) {
       if (phone) await activate(page.locator('#rail-open'));
       await activate(page.locator('#outline a[data-topic-id="' + other + '"]'));
       await page.waitForFunction(() => document.body.dataset.ready === 'true' &&
@@ -159,7 +191,9 @@ try {
       assert.ok(sample.shownMs >= 3000 && sample.reads.includes('editor_state'), JSON.stringify(sample));
       continue;
     }
-    if (!racingRevision) assert.ok(sample.shownMs <= targetMs, JSON.stringify(sample));
+    if (leavingNote) continue;
+    if (slowSheet) assert.ok(sample.shownMs >= 1500, JSON.stringify(sample));
+    else if (!racingRevision) assert.ok(sample.shownMs <= targetMs, JSON.stringify(sample));
     assert.equal(sample.reads.filter(name => name === 'memory_current').length, racingRevision ? 2 : 1, JSON.stringify(sample));
     assert.ok(sample.reads.includes('topic_opening') && !sample.reads.includes('editor_state'), JSON.stringify(sample));
   }
