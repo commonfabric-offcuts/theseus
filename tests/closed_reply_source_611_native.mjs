@@ -20,12 +20,13 @@ const cases = [
   { name: 'older-refused', target: 1, width: 1280, theme: 'light', intent: 'tell', refused: true, words: 'I saved the local update.' },
   { name: 'root-tell', target: 0, width: 390, theme: 'dark', intent: 'tell', words: 'Thanks for the original note.' },
   { name: 'previous-answer', target: 2, width: 1280, theme: 'dark', intent: 'ask', answered: true, words: 'Can you confirm the room?' },
+  { name: 'unanswered-ask', target: 3, width: 1280, theme: 'dark', intent: 'tell', answered: true, reader: true, words: 'I found the room in the meantime.' },
 ];
 let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  for (const { name, target, width, theme, intent, refused, answered, words } of cases) {
+  for (const { name, target, width, theme, intent, refused, answered, reader, words } of cases) {
     if (select && select !== name) continue;
     const topic = 'reply-source-' + name;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Reply source' }] });
@@ -41,10 +42,16 @@ try {
         reply_without_quote: 'Isolated closed reply source fixture.', intent: 'tell', addressees: [actor] });
       ids.push(result.message_id);
     }
+    const question = 'Has the room changed?';
+    if (reader) {
+      const { message_id } = await post('-ask', question, { reply_to: root, intent: 'ask', addressees: [agent] }, actor);
+      ids.push(message_id);
+    }
     await commit({ method: 'stack_act', sender: agent, kind: 'stack.cover', operation_id: topic + '-cover',
       message_id: root, args: { nature: 'Tracking', stands: 'Track the schedule.' } });
-    await commit({ method: 'stack_act', sender: actor, kind: 'stack.level', operation_id: topic + '-fold',
-      message_id: root, args: { level: 'folded' } });
+    const level = value => commit({ method: 'stack_act', sender: actor, kind: 'stack.level',
+      operation_id: topic + '-' + value, message_id: root, args: { level: value } });
+    await level(reader ? 'open' : 'folded');
 
     const page = await browser.newPage({ viewport: { width, height: 850 }, hasTouch: width === 390, colorScheme: theme,
       reducedMotion: 'reduce' });
@@ -54,7 +61,7 @@ try {
     page.on('pageerror', error => pageErrors.push(error.message));
     let release;
     try {
-      await page.goto(origin + '/?' + new URLSearchParams({ topic }));
+      await page.goto(origin + '/?' + new URLSearchParams(reader ? { topic, message: ids[target] } : { topic }));
       await page.locator('body[data-ready=true]').waitFor();
       const section = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
       const record = section.locator(':scope > .stack-record-toggle');
@@ -62,17 +69,22 @@ try {
       const source = section.locator(`.message-card[data-id="${ids[target]}"]`);
       const sourceWords = source.locator(':scope > .message-preview');
       const sourceText = [answered ? 'When is the session?' : 'Original schedule.',
-        'The earlier schedule.', 'The latest schedule.'][target];
-      const field = page.locator(`#reply-${ids[target]}-writing-body`);
-      const send = page.locator(`#reply-${ids[target]}-send`);
+        'The earlier schedule.', 'The latest schedule.', question][target];
+      const prefix = reader ? '' : `reply-${ids[target]}-`;
+      const field = page.locator(`#${prefix}writing-body`);
+      const send = page.locator(reader ? '#send-reply' : `#${prefix}send`);
       const pending = section.locator('[data-pending-send]');
-      if (answered) await section.locator('.stack-answer-reply').waitFor();
+      const waiting = section.locator(`[data-pending-question="${ids[target]}"]`);
       const checkClosed = async (phase, next) => {
         assert.equal(await record.getAttribute('aria-expanded'), 'false', phase + ' leaves the Record closed');
         assert.equal(await chevron.getAttribute('data-state'), 'folded', phase + ' leaves the dossier folded');
         assert.equal(await sourceWords.isVisible(), true, phase + ' keeps the full source card visible');
+        if (reader) {
+          assert.equal(await source.locator('.reply-wait .item-waiting').isVisible(), true, phase + ' keeps the Ask waiting');
+          assert.equal(await section.locator('.stack-answer-reply:visible').count(), 0, phase + ' leaves the earlier answer in the Record');
+        }
         if (phase !== 'Active writing') {
-          const previews = section.locator('.stack-record-preview:visible, .stack-answer-reply:visible');
+          const previews = section.locator('.stack-record-preview:visible, .stack-answer-reply:visible, .stack-pending-question:visible');
           assert.equal(await previews.filter({ hasText: sourceText }).count(), 0, phase + ' shows one copy of the source');
         }
         if (next) assert.ok(await next.evaluate((reply, sourceId) => {
@@ -80,17 +92,29 @@ try {
           return earlier && Boolean(earlier.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING);
         }, ids[target]), phase + ' puts the source above the reply');
       };
-      await record.click();
-      await source.waitFor();
-      if (!await sourceWords.isVisible()) await source.locator(':scope > .message-folded').click();
-      await sourceWords.click();
+      if (reader) {
+        await page.locator('#reader[open] #source-body').getByText(question, { exact: true }).waitFor();
+        // Another session for this person folds the dossier while its Reader is open.
+        await level('folded');
+        await waiting.waitFor();
+        assert.equal(await record.getAttribute('aria-expanded'), 'false');
+      } else {
+        if (answered) await section.locator('.stack-answer-reply').waitFor();
+        await record.click();
+        await source.waitFor();
+        if (!await sourceWords.isVisible()) await source.locator(':scope > .message-folded').click();
+        await sourceWords.click();
+      }
       await field.fill(words);
-      await page.locator(`#reply-${ids[target]}-who-chip`).click();
-      await page.locator(`#reply-${ids[target]}-intent-row [data-intent="${intent}"]`).click();
-      await page.locator(`#reply-${ids[target]}-who-done`).click();
+      await page.locator(`#${prefix}who-chip`).click();
+      if (reader) await page.locator(`#recipient-chips [data-name="${agent}"]`).click();
+      await page.locator(`#${prefix}intent-row [data-intent="${intent}"]`).click();
+      await page.locator(`#${prefix}who-done`).click();
       await send.locator('.send-word').getByText(intent === 'ask' ? 'Ask' : 'Tell', { exact: true }).waitFor();
-      await record.click();
-      await checkClosed('Active writing');
+      if (!reader) {
+        await record.click();
+        await checkClosed('Active writing');
+      }
 
       const held = new Promise(resolve => { release = resolve; });
       await page.route('**/api/command', async route => {
@@ -135,6 +159,17 @@ try {
         nodes.filter(node => !node.closest('[data-send-state="refused"]')).length), 1);
       assert.deepEqual(pageErrors, []);
       await page.screenshot({ path: join(output, name + '-settled.png') });
+      if (reader) {
+        const { items } = await control({ method: 'agent_view', actor, name: 'topic_messages',
+          args: { topic_id: topic, message_ids: [ids[target], receipt.result.message_id] } });
+        assert.equal(items.find(item => item.id === ids[target]).awaiting_ask_reply, true);
+        assert.equal(items.find(item => item.id === receipt.result.message_id).reply_to, ids[target]);
+        await record.click();
+        await record.click();
+        await waiting.locator('.item-waiting').waitFor();
+        assert.equal(await sourceWords.isVisible(), false, 'Closing the peek restores the waiting summary');
+        await page.screenshot({ path: join(output, name + '-waiting.png') });
+      }
       console.log(JSON.stringify({ name, target: ids[target], intent, width, theme, refused: Boolean(refused) }));
     } catch (error) {
       await page.screenshot({ path: join(output, name + '-failure.png') }).catch(() => {});

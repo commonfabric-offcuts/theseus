@@ -567,6 +567,8 @@ their acts.
 - **Sending a reply in a closed Record (item 611).** The source card stays
   open for the visit while the local reply is sent or its draft is restored.
   Its full card takes the place of any Record summary for that message.
+  If the source is an unanswered Ask, it still waits while its full card
+  takes the place of “You asked”. Closing the peek restores the waiting row.
   The confirmed Tell takes its place below the source in the closed dossier.
   A confirmed Ask uses the usual pending question row. The reader's saved
   folds and the Record disclosure keep their existing values.

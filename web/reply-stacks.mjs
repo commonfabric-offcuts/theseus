@@ -1853,8 +1853,9 @@ function paintStack(section, stack, byId, context) {
   const answer = record === false && state.headerUnread ? latestAnswerForReader(stack, cover, state.viewer, context.messages) : null;
   const pending = record === false && state.headerUnread && !state.only
     ? latestPendingQuestion(stack, state.viewer, answer, context.messages) : null;
-  const pendingPair = paintPendingQuestion(section, pending, context);
-  const answerPair = pendingPair || answer && isReplySource(answer) ? null : paintAnswerPair(section, answer, context);
+  const pendingSource = pending && isReplySource(pending);
+  const pendingPair = pendingSource ? null : paintPendingQuestion(section, pending, context);
+  const answerPair = pendingPair || pendingSource || answer && isReplySource(answer) ? null : paintAnswerPair(section, answer, context);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? byId.get(answer.id) : null;
   const openDecisions = new Set((cover?.waiting ?? [])
     .filter(wait => !wait.met && (wait.go_ahead || wait.options?.length)).map(wait => wait.ask_id));
