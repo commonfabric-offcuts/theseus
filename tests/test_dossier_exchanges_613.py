@@ -7,8 +7,10 @@ import sqlite3
 import time
 from unittest.mock import patch
 
+from aim_next import dossier_exchanges
 from aim_next.cli import main
 from aim_next.dossier_exchanges import EXCHANGE_UP
+from aim_next.contract import LIMITS
 from aim_next.migrations import STEPS, MigrationError, migrate
 from aim_next.profile import write_profile
 from aim_next.store import Store
@@ -142,6 +144,64 @@ class ExchangeCase(ReaderCase):
         self.assertEqual(next(item["dossier_exchange"]["state"] for item in new_page["items"]
                               if item["id"] == own), "open")
 
+    def test_agent_exposure_commits_reuse_the_member_walk_across_pages(self):
+        root = self.opening["id"]
+        labelled = self.tell(root, actor="agent-b", exchange="Delivery")
+        for index in range(139):
+            self.tell(labelled, actor="owner", body="Delivery update %d." % index)
+        args = {"topic_id": "t1", "dossier_id": root, "exchanges": True}
+        seen = set()
+        cursor = None
+        with patch.object(dossier_exchanges, "_membership", wraps=dossier_exchanges._membership) as walk:
+            for expected in (LIMITS["page_default"], LIMITS["page_default"], 141 - 2 * LIMITS["page_default"]):
+                before = self.sql("SELECT value FROM metadata WHERE key='commit_id'")
+                exposed = self.sql("SELECT count(*) FROM message_exposures WHERE actor_id='agent-a'")[0][0]
+                store = Store(self.path, "test-instance", expected_binding=self.binding)
+                page = store.view("agent-a", "topic_messages", args if cursor is None else dict(args, cursor=cursor))
+                self.assertNotIn("error", page, page.get("error"))
+                self.assertEqual(len(page["items"]), expected)
+                self.assertNotEqual(self.sql("SELECT value FROM metadata WHERE key='commit_id'"), before)
+                self.assertGreater(self.sql("SELECT count(*) FROM message_exposures WHERE actor_id='agent-a'")[0][0], exposed)
+                seen.update(item["id"] for item in page["items"])
+                for item in page["items"]:
+                    if item["id"] != root:
+                        self.assertEqual(item["dossier_exchange"], {"id": labelled, "label": "Delivery", "state": "open"})
+                cursor = page["next_cursor"]
+        self.assertIsNone(cursor)
+        self.assertEqual(len(seen), 141)
+        self.assertEqual(walk.call_count, 1)
+
+    def test_member_label_and_ask_resolution_refresh_a_warm_projection(self):
+        root = self.opening["id"]
+        question = self.tell(root, actor="owner", body="When will it arrive?")
+
+        def summary():
+            return next(item["dossier_exchange"] for item in self.dossier(root, actor="agent-b")["items"]
+                        if item["id"] == question)
+
+        self.assertEqual(summary(), {"id": question, "label": "When will it arrive?", "state": "open"})
+        ask = self.tell(question, exchange="Delivery", intent="ask", addressees=["owner"])
+        self.assertEqual(summary(), {"id": ask, "label": "Delivery", "state": "open"})
+        self.committed(self.command("message.resolve", {}, target={"message_id": ask}, actor="agent-a"))
+        self.assertEqual(summary(), {"id": ask, "label": "Delivery", "state": "settled"})
+
+    def test_unstamped_commits_refresh_a_warm_projection(self):
+        root = self.opening["id"]
+        reply = self.tell(root, exchange="First")
+
+        def label():
+            return next(item["dossier_exchange"]["label"] for item in self.dossier(root)["items"]
+                        if item["id"] == reply)
+
+        self.assertEqual(label(), "First")
+        for changed in ("Second", "Third"):
+            with sqlite3.connect(self.path) as db:
+                db.execute("UPDATE message_exchanges SET label=?,label_key=? WHERE message_id=?",
+                           (changed, changed.casefold(), reply))
+                # Simulate an older writer advancing the commit without a content stamp.
+                Store._advance_commit_seq(db)
+            self.assertEqual(label(), changed)
+
     def test_provisional_title_and_public_continuation_use_dossier_access(self):
         root = self.opening["id"]
         question = self.tell(root, actor="owner", body="Please check the old shipment.")
@@ -158,6 +218,8 @@ class ExchangeCase(ReaderCase):
         self.committed(self.prepare("private-draft", destination, submission="private-opening", send_op="open-private"))
         private_root = self.committed(self.command("topic.create_and_send", {"submission_id": "private-opening"},
                                                    target={"topic_id": destination}, op="open-private"))["message_id"]
+        before = next(item["dossier_exchange"] for item in self.dossier(root)["items"] if item["id"] == source)
+        self.assertEqual(before, {"id": source, "label": "Shipment", "state": "settled"})
         target = self.tell(private_root, topic=destination, exchange="Shipment", continues=question)
         moved_summary = next(item["dossier_exchange"] for item in self.dossier(root)["items"] if item["id"] == source)
         self.assertEqual(moved_summary, {"id": source, "label": "Shipment", "state": "moved_on", "continues_in": private_root})
@@ -168,6 +230,11 @@ class ExchangeCase(ReaderCase):
         self.participation("other-reader", True)
         closed = next(item["dossier_exchange"] for item in self.dossier(root, actor="other-reader")["items"] if item["id"] == source)
         self.assertEqual(closed, {"id": source, "label": "Shipment", "state": "settled"})
+        self.committed(self.command("participation.set", {"actor_id": "other-reader", "present": True},
+                                    target={"topic_id": destination}))
+        accessible = next(item["dossier_exchange"] for item in self.dossier(root, actor="other-reader")["items"]
+                          if item["id"] == source)
+        self.assertEqual(accessible, moved_summary)
         latest = self.tell(source, actor="owner", body="Please recheck the old shipment.")
         reopened = next(item["dossier_exchange"] for item in self.dossier(root)["items"] if item["id"] == latest)
         self.assertEqual(reopened, {"id": source, "label": "Shipment", "state": "open"})

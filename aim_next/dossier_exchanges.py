@@ -7,6 +7,7 @@ import json
 
 from .blocking import WAITS_FROM_AN_ASK, first_line
 from .contract import READABLE, Refusal, _identifier
+from .health import LIGHT_KEY, committed_health_light
 from .message_edit import current_words, reading, withheld
 from .removal import value as removal_value
 
@@ -164,13 +165,17 @@ def _possible_waits(db, groups, topic):
 def _dossier(store, db, actor, topic, root):
     from .stacks import MEMBERS
 
-    # The transaction's commit identity covers
-    # writes in either dossier, waits and access changes. Held words also vary
-    # as an edit expires. Cache neither message bodies nor live read markers.
+    # Use the content stamp from this SQLite snapshot. Exposure-only commits
+    # keep it unless the transaction posts a notice. An unstamped commit may
+    # have changed content, and held words can vary as an edit expires.
     global _last_snapshot
     edit = reading.get()
     held = frozenset(edit.held) if edit is not None and edit.agent else frozenset()
-    version = db.execute("SELECT value FROM metadata WHERE key='commit_id'").fetchone()[0]
+    metadata = dict(db.execute(
+        "SELECT key,value FROM metadata WHERE key IN ('commit_seq','commit_id',?)", (LIGHT_KEY,),
+    ))
+    _, content = committed_health_light(metadata.get(LIGHT_KEY), int(metadata["commit_seq"]))
+    version = content if content is not None else metadata["commit_id"]
     key = (store.binding, actor, root, version, held)
     cached = _last_snapshot
     if cached is not None and key == cached[0]:
