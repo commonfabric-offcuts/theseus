@@ -78,8 +78,8 @@ test('859 outcome Team shares topic header markup and rules without outcome layo
  assert.match(header,/id="outcome-team" class="topic-people"/);assert.match(header,/id="team-people" class="participants"/);
  assert.doesNotMatch(css,/\.outcome-team[\s.{:#]/);assert.doesNotMatch(css,/#team-people\s*\{/);
  assert.doesNotMatch(app,/\$\('outcome-page'\)\.append\([^;]*\$\('outcome-team'\)/);
- assert.match(app,/new AgentInvite\(\{host:\$\('team-invite'\),panel:teamPanel/);
- assert.match(app,/\$\('team-invite'\),\$\('outcome-references'\)/,'the completed prompt stays just below Team, above Notebook');
+ assert.match(app,/opener\.onclick=\(\)=>run\(\(\)=>openDestination\(\{kind:'team',id:workspace\.id,newAgent:'1'\}/);
+ assert.match(app,/route\.newAgent\) await page\.openCreation\(\)/,'the outcome opens the draft in the Agents grid');
 });
 test('859 outcome id is hidden only there and Topics pencil follows the heading',()=>{
  const css=source('aim.css'),app=source('app.mjs');assert.match(app,/\$\('workspace-name'\)\.hidden=true/);
