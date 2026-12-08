@@ -152,11 +152,11 @@ try {
   report.checks.push('Files opens an authorized sandboxed PDF in its native viewer with the same tile geometry.');
   const railFile = await openFilePage(() => press(section.getByRole('treeitem', { name: 'Rail notes.txt', exact: true })),
     'fixture-rail-files-media-2', 'Rail notes.txt', plain, messageRef);
-  const retracted = await api.command({ v: 1, instance_id, operation_id: 'fixture-retire-rail-file', kind: 'message.retract',
+  const unsent = await api.command({ v: 1, instance_id, operation_id: 'fixture-retire-rail-file', kind: 'message.unsend',
     target: { message_id: messageRef.id }, args: {}, expected: { authority: { authority_id, authority_epoch } } });
-  assert.equal(retracted.status, 'committed');
+  assert.equal(unsent.status, 'committed', JSON.stringify(unsent));
   await expectRetired(railFile);
-  report.checks.push('Files downloads the original text and retires the link when the source message is retracted.');
+  report.checks.push('Files downloads the original text and retires the link when the source message is unsent.');
 
   const pageRef = { kind: 'memory', id: 'file-references', revision: 1 };
   await page.goto(origin + '/?workspace=w1&page=file-references&revision=1');
