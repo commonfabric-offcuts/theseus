@@ -3,6 +3,7 @@ from __future__ import annotations
 """Isolated Team cards with real Core reads and synthetic hosted receipts."""
 
 import json
+import shutil
 from pathlib import Path
 import sys
 from threading import Thread
@@ -16,6 +17,7 @@ from aim_next.hosted_seats import ACTIVE_LIMIT
 from aim_next.hosted_prompts import _write as write_applied_prompt
 from aim_next.profile import write_profile
 from aim_next.serve import server_for_profile
+from aim_next.web_build import load as load_web_build
 from test_build_topics import BuildTopicsCase
 from test_pipeline_steering import PipelineCase
 from test_workspace_team_278 import TeamCase, THREAD
@@ -143,6 +145,19 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "publish-web-build":
+                    # Keep the same isolated origin and store, but serve only
+                    # the new web build, as an installed release does.
+                    web = case.path.parent / "next-web-build"
+                    if not web.exists():
+                        shutil.copytree(ROOT / "web", web)
+                    css = web / "aim.css"
+                    with css.open("ab") as changed:
+                        changed.write(b"\n:root{--team-fixture-release:new}\n")
+                    before = server.build.stamp
+                    server.build = load_web_build(web)
+                    assert before != server.build.stamp
+                    answer = {"before": before, "after": server.build.stamp}
                 elif request["method"] == "agent-day":
                     now = int(time.time() * 1000)
                     root, = case.sql("SELECT id FROM messages WHERE topic_id='t1' ORDER BY seq LIMIT 1")[0]
