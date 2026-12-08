@@ -1551,6 +1551,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   min-height:28px;padding:0 .4rem;border-radius:.35rem;
   border:1px solid #586164;background:#191d1e;color:#eff2f2;font:inherit
 }
+.message-window-header button,.message-window-footer>.cover-window-open{font-size:.8rem}
 .message-window-header button:hover,.message-window-footer>button:hover{background:#2f393b}
 .message-window-header button:focus-visible,.message-window-footer>button:focus-visible{
   outline:2px solid #87d5be;outline-offset:1px
@@ -1623,6 +1624,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   font-size:.8rem;color:#c2cdce;white-space:nowrap;overflow:hidden}
 .cover-window-newest time{flex:none}
 .cover-window-author,.cover-window-excerpt{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.cover-window-author{max-width:33%}
+.cover-window-author{flex:none;max-inline-size:16ch}
+.cover-window-excerpt{flex:1}
 .cover-window-open{flex:none;white-space:nowrap}
-.cover-window-refresh .cover-refresh-glyph{width:auto;min-width:0;white-space:nowrap}
+.cover-window-refresh .cover-refresh-glyph{width:auto;min-width:0;min-height:28px;padding:0 .4rem;font-size:.8rem;white-space:nowrap}

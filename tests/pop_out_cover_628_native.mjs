@@ -82,6 +82,22 @@ try {
       assert.equal(await inside.evaluate(node => node === window.originalCover), true);
       assert.match(await popup.locator('.cover-window-newest').textContent(), /Newest: .+Which room/);
       assert.equal(Math.round((await popup.boundingBox()).width), 400);
+      const layout = await popup.evaluate(panel => {
+        const author = getComputedStyle(panel.querySelector('.cover-window-author'));
+        const time = getComputedStyle(panel.querySelector('.cover-window-newest time'));
+        const controls = panel.querySelectorAll('.message-window-more, .cover-window-refresh button, .message-window-back, .cover-window-open');
+        return {
+          authorShrink: author.flexShrink,
+          timeShrink: time.flexShrink,
+          sizes: [...controls].map(node => [getComputedStyle(node).fontSize, node.getBoundingClientRect().height]),
+          excerpt: panel.querySelector('.cover-window-excerpt').clientWidth,
+        };
+      });
+      assert.equal(layout.authorShrink, '0');
+      assert.equal(layout.timeShrink, '0');
+      assert.ok(layout.excerpt > 0);
+      assert.equal(layout.sizes.length, 4);
+      assert.deepEqual(layout.sizes, Array.from({ length: 4 }, () => layout.sizes[0]));
       assert.equal(reads.slice(startReads).filter(read => read?.args?.dossier_id === root || read?.name === 'dossier_cover').length, 0);
 
       const answer = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'message.choose');
