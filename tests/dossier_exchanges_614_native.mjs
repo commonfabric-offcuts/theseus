@@ -125,8 +125,13 @@ try {
         await page.goto(`${origin}/?topic=${topic}`);
         await page.locator('body[data-ready=true]').waitFor();
         const supplied = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
+        const toggle = supplied.locator('.stack-toggle');
+        if (await toggle.getAttribute('aria-expanded') === 'true') {
+          await toggle.click();
+          await supplied.locator('.stack-toggle[aria-expanded=false]').waitFor();
+        }
         const before = reads.length;
-        await supplied.locator('.stack-toggle').click();
+        await toggle.click();
         await supplied.locator('.stack-exchanges-heading').waitFor();
         assert.equal(reads.slice(before).filter(read => read.name === 'topic_messages' && read.args.dossier_id === root).length, 0);
       }
