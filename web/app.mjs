@@ -3839,8 +3839,10 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
   }
   const p = await cardReplies.open(id, card, { focus: false, coverOnly: true });
   const composer = cardReplies.surface(p), editor = composer?.editor;
+  const transferLock = Symbol();
   const held = () => available() && editor && registry.isCurrent(p, editor) && !p.sourceUnavailable &&
-    p.source?.topic_id === topicId && p.source?.source_ref?.id === id && !composer.state().readOnly;
+    p.source?.topic_id === topicId && p.source?.source_ref?.id === id &&
+    (editor.adopting === transferLock || !composer.state().readOnly);
   if (!held()) throw Error('The reply composer is unavailable. Your Ask is kept on the cover.');
   const whisper = p.source.whisper === true;
   if ((fromReader || direct) && whisper) throw Error('This cover belongs to a whisper. Your Ask is kept on the cover.');
@@ -3860,10 +3862,12 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
     await openComposer();
     throw Error('There is a reply already in the composer. Your Ask is kept on the cover.');
   }
-  const before = editor.localVersion, cycle = editor.clientCycleId, uploadVersion = editor.uploadState?.revision;
+  const before = editor.localVersion, cycle = editor.clientCycleId;
+  const uploadVersion = editor.uploadState?.revision, reservation = editor.imageReservation;
   const session = registry.sessionFor(editor), authority = session.authority;
   const currentDestination = () => held() && editor.localVersion === before && editor.clientCycleId === cycle &&
-    editor.uploadState?.revision === uploadVersion && samePin(authority, session.authority) &&
+    editor.uploadState?.revision === uploadVersion && editor.imageReservation === reservation &&
+    samePin(authority, session.authority) &&
     samePin(authority, registry.runtime.current);
   let verified;
   if (attachments.length) {
@@ -3875,30 +3879,47 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
     if (attachments.some(ref => !verified.has(ref.id)))
       throw Error('The attachment selection changed. Your Ask is kept on the cover.');
   }
-  if (!sameAsk) editor.receive(writing);
-  if (verified) session.uploads.useVerifiedRetained(verified);
-  const version = editor.localVersion;
-  const current = () => held() && editor.localVersion === version && editor.clientCycleId === cycle &&
-    samePin(authority, session.authority) && samePin(authority, registry.runtime.current);
-  composer.drawEditor();
-  composer.paintRecipients(); composer.paintChoice();
-  await registry.persistLocal(editor);
-  // Even if the page leaves just after the cover's local copy goes away,
-  // the ordinary draft makes the reply discoverable on the next opening.
-  if (!current()) return;
-  const saved = await registry.flush(editor);
-  if (!current()) return;
-  if ((saved && saved.status !== 'committed') || editor.ackVersion < version || editor.journalError)
-    throw Error('The reply could not be kept in the composer. Your Ask is kept on the cover.');
-  return { current, finish: async () => {
-    if (!current()) return;
-    if (!direct) { await openComposer(); return; }
-    if (reachable()) await composer.send();
-    if (holdsWriting(editor.draft) && held()) {
-      registry.schedule(editor);
-      await openComposer();
+  // The ordinary reply may already be visible. Keep its edit and send
+  // controls locked until the cover's exact saved copy has been retired.
+  editor.adopting = transferLock;
+  registry.changed(editor);
+  const release = () => {
+    if (editor.adopting === transferLock) {
+      editor.adopting = false;
+      registry.changed(editor);
     }
-  } };
+  };
+  let transferred = false;
+  try {
+    if (!sameAsk) editor.receive(writing);
+    if (verified) session.uploads.useVerifiedRetained(verified);
+    const version = editor.localVersion, attachedVersion = editor.uploadState?.revision;
+    const current = () => held() && editor.adopting === transferLock && editor.localVersion === version &&
+      editor.clientCycleId === cycle && editor.uploadState?.revision === attachedVersion &&
+      editor.imageReservation === reservation && samePin(authority, session.authority) &&
+      samePin(authority, registry.runtime.current);
+    composer.drawEditor();
+    composer.paintRecipients(); composer.paintChoice();
+    await registry.persistLocal(editor);
+    // The ordinary draft stays discoverable if the page leaves after the
+    // cover's local copy goes away.
+    if (!current()) return;
+    const saved = await registry.flush(editor);
+    if (!current()) return;
+    if ((saved && saved.status !== 'committed') || editor.ackVersion < version || editor.journalError)
+      throw Error('The reply could not be kept in the composer. Your Ask is kept on the cover.');
+    transferred = true;
+    return { current, release, finish: async () => {
+      if (!current()) return;
+      release();
+      if (!direct) { await openComposer(); return; }
+      if (reachable()) await composer.send();
+      if (holdsWriting(editor.draft) && held()) {
+        registry.schedule(editor);
+        await openComposer();
+      }
+    } };
+  } finally { if (!transferred) release(); }
 }
 
 const rowChoiceSends = new Set();

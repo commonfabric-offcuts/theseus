@@ -115,6 +115,15 @@ try {
       await page.waitForTimeout(1200);
       results.push({ label, opening: [...requests].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))) });
       if (mode === '--opening-only') continue;
+      if (mode === '--attachments' || mode === '--cover-geometry') {
+        results.at(-1).emptyCoverHeight = (await cover.boundingBox()).height;
+        results.at(-1).emptyFieldHeight = (await field.boundingBox()).height;
+      }
+      if (mode === '--cover-geometry') {
+        await cover.screenshot({ path: out + '/' + label + '-empty.png' });
+        results.at(-1).verified = true;
+        continue;
+      }
       if (mode === '--attachments') {
         await checkCoverAttachments({ page, context, cover, field, ask, open, normal, agent, actor, width,
           first, topic, origin, out, label, control, ready });

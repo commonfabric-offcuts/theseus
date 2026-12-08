@@ -273,6 +273,10 @@ export class Uploads {
   async remove(id) {
     const e = this.find(id);
     if (e.owner.kind !== 'cycle' || e.owner.id !== this.editor.clientCycleId) throw Error('An image frozen in an earlier reply cannot be removed.');
+    if (this.localDraft) {
+      if (e.bytes_state === 'capturing') throw Error('Wait for the file to be saved before removing it.');
+      if (e.bytes_ref) return this.removeLocalSelection(e);
+    }
     await this.transition(() => {
       e.selected = false; e.version++;
       const media = e.association?.media_id ?? e.retained_ref?.id;
@@ -283,6 +287,39 @@ export class Uploads {
     this.aborters.get(id)?.abort();
     this.schedule();
   }
+  // A cover has no separate retained-file review. A failed deletion must
+  // keep the selection and its Remove control together with its bytes.
+  async removeLocalSelection(entry) {
+    const { selection_id: id, bytes_ref: ref } = entry;
+    this.aborters.get(id)?.abort();
+    await this.running.get(id)?.catch(() => {});
+    const editor = this.editor, version = editor.localVersion, selectionVersion = entry.version;
+    const current = () => this.selected(entry) && entry.bytes_ref === ref && entry.version === selectionVersion &&
+      editor.localVersion === version && !this.running.has(id);
+    const media = entry.association?.media_id;
+    const detach = file => Object.assign(file, {
+      selected: false, association: null, bytes_ref: null, bytes_state: 'released',
+      discarded: true, version: file.version + 1,
+    });
+    const release = await this.journal.releaseBytes(editor.key, () => {
+      const snapshot = this.session.snapshot();
+      detach(snapshot.uploadState.entries.find(file => file.selection_id === id));
+      snapshot.uploadState.revision++;
+      if (snapshot.draft.attachments.some(attachment => attachment.id === media)) {
+        snapshot.draft.attachments = snapshot.draft.attachments.filter(attachment => attachment.id !== media);
+        snapshot.localVersion++;
+      }
+      return snapshot;
+    }, [ref], current, () => {
+      detach(entry);
+      editor.uploadState.revision++;
+      if (editor.draft.attachments.some(attachment => attachment.id === media))
+        editor.edit({ attachments: editor.draft.attachments.filter(attachment => attachment.id !== media) });
+      this.notify();
+    });
+    if (!release) throw Error('The file changed before it was removed. Try again.');
+  }
+
   // A confirmed Notebook creation consumes the exact ready selections with
   // its writing. One journal transition checks the caller's current writing
   // before changing either; retained bytes keep their normal cleanup owner.

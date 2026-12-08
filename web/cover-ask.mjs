@@ -270,11 +270,8 @@ export class CoverAsks {
     paintImageRows(controls.chips, choices, active, async (action, choice) => {
       if (uploads !== entry.uploads || !controls.row.isConnected || !this.canWrite(entry)) return;
       try {
-        const running = uploads.running.get(choice.id);
         await uploads[action.method](choice.id);
         if (action.method === 'remove') {
-          await running?.catch(() => {});
-          await uploads.discard(choice.id);
           if (uploads === entry.uploads && !this.hasWriting(entry) && entry.writing && !entry.writing.body)
             await this.write(entry, entry.writing, '');
           if (controls.row.isConnected && controls.field.ownerDocument.activeElement === controls.field.ownerDocument.body)
@@ -455,6 +452,7 @@ export class CoverAsks {
     entry.busy = true;
     entry.notice = '';
     this.paint(entry);
+    let moved;
     try {
       await entry.saving;
       if (entry.saveFailed) await this.save(entry);
@@ -466,7 +464,7 @@ export class CoverAsks {
       const attachmentProofs = entry.uploads?.current().map(file => ({
         ...file.ready_descriptor, id: file.ready_descriptor.media_id,
       })) ?? [];
-      const moved = await this.transfer({ ...entry.writing, attachments, attachmentProofs,
+      moved = await this.transfer({ ...entry.writing, attachments, attachmentProofs,
         id: entry.id, topicId: entry.topicId, opener, direct });
       if (!moved) return;
       const clearRow = refs.length ? this.journal.row(cleared.snapshot()) : null;
@@ -480,6 +478,7 @@ export class CoverAsks {
     } catch (error) {
       entry.notice = error.message;
     } finally {
+      moved?.release?.();
       entry.busy = false;
       this.paint(entry);
     }
