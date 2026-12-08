@@ -12,6 +12,7 @@ const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
 const report = [];
+const reducedMotion = process.argv.includes('--motion') ? 'no-preference' : 'reduce';
 let browser;
 
 try {
@@ -22,21 +23,48 @@ try {
   for (const width of [1280, 390]) for (const look of ['bookends', 'paper']) {
     const phone = width === 390;
     const topic = `hide-quiet-${width}-${look}`;
-    const { kept, shown } = await readingSeed(control)(topic, [
+    const { kept, shown, starred, waiting, unread } = await readingSeed(control)(topic, [
+      ['waiting', dossier('Which trail should we take?')],
       ['kept', dossier('Past trail survey')],
+      ['starred', dossier('Starred route notes')],
       ['shown', dossier('Current bridge inspection')],
+      ['unread', dossier('New observations from the bridge')],
     ]);
     const source = await control({ method: 'agent_view', actor, name: 'source',
       args: { source_ref: { kind: 'message', id: kept } } });
     const receipt = await control({ method: 'stack_act', sender: actor, kind: 'stack.aside',
       message_id: kept, args: { through: source.seq, keep: true }, operation_id: topic + '-seed-kept' });
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    const star = await control({ method: 'stack_act', sender: actor, kind: 'message.star',
+      message_id: starred, args: { starred: true }, operation_id: topic + '-star' });
+    assert.equal(star.status, 'committed', JSON.stringify(star));
+    const wait = await control({ method: 'stack_act', sender: actor, kind: 'stack.cover',
+      message_id: waiting, args: { nature: 'Decision', waiting: [{ text: 'Choose a trail', default: 'Upper trail' }] },
+      operation_id: topic + '-wait' });
+    assert.equal(wait.status, 'committed', JSON.stringify(wait));
     const context = await browser.newContext({
       viewport: { width, height: phone ? 844 : 900 },
-      isMobile: phone, hasTouch: phone, reducedMotion: 'reduce',
+      isMobile: phone, hasTouch: phone, reducedMotion,
     });
     try {
       await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+      await context.addInitScript(() => {
+        const animate = Element.prototype.animate;
+        window.quietFrames = [];
+        Element.prototype.animate = function (frames, timing) {
+          const animation = animate.call(this, frames, timing);
+          if (!this.matches('.reply-stack') || ![140, 260].includes(timing?.duration)) return animation;
+          const record = { root: this.dataset.dossier, frames, timing, samples: [] };
+          quietFrames.push(record);
+          const sample = () => {
+            const { opacity, transform } = getComputedStyle(this);
+            record.samples.push({ time: animation.currentTime, opacity, transform });
+            if (animation.playState === 'running' && record.samples.length < 36) requestAnimationFrame(sample);
+          };
+          requestAnimationFrame(sample);
+          return animation;
+        };
+      });
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
       const errors = [], reads = [];
@@ -81,15 +109,40 @@ try {
       };
       await openRoster();
       assert.match(await row(shown).getAttribute('aria-label'), /, in the feed$/);
+      const anchor = section(unread);
+      await anchor.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        window.scrollBy({ top: rect.bottom - 54, behavior: 'instant' });
+      });
+      const before = await anchor.evaluate(node => {
+        const { top, bottom } = node.getBoundingClientRect();
+        return { top, bottom };
+      });
+      const framesBefore = await page.evaluate(() => quietFrames.length);
       await press(row(shown));
       await row(shown).and(roster.locator('[data-kept]')).waitFor();
       assert.match(await row(shown).getAttribute('aria-label'), /not in the feed$/);
       await section(shown).waitFor({ state: 'hidden' });
+      const after = await anchor.evaluate(node => {
+        const { top, bottom } = node.getBoundingClientRect();
+        return { top, bottom };
+      });
+      assert.ok(before.top < 0 && before.bottom > 0, `the first surviving dossier is partly visible: ${JSON.stringify(before)}`);
+      assert.ok(Math.abs(before.top - after.top) <= 1, `the surviving dossier holds its place: ${JSON.stringify({ before, after })}`);
+      const namedFrames = await page.evaluate(from => quietFrames.slice(from), framesBefore);
+      if (reducedMotion === 'no-preference') {
+        assert.ok(namedFrames.some(({ root, timing }) => root === shown && timing.duration === 140), 'the visible departure fades for 140 ms');
+        assert.ok(namedFrames.some(({ timing, frames }) => timing.delay === 140 && timing.duration === 260 &&
+          frames[0].transform?.startsWith('translateY(')), 'a visible survivor waits 140 ms and slides for 260 ms');
+      }
       await press(row(shown));
       await section(shown).waitFor();
       await openRoster();
       await row(shown).and(roster.locator(':not([data-kept])')).waitFor();
 
+      const marks = await control({ method: 'mark', message_ids: [unread], marked: true, operation_id: topic + '-mark' });
+      assert.equal(marks[0].marked, true);
+      await row(unread).locator('.open-dossier-unread[data-lands]').waitFor();
       const hide = roster.getByRole('button', { name: 'Hide quiet', exact: true });
       const feedback = hide.locator('.open-dossiers-hide-answer');
       const expectedSize = phone ? 44 : 26;
@@ -102,10 +155,12 @@ try {
       });
       await press(hide);
       const hidden = await (await quietReceipt).json();
-      assert.equal(hidden.result?.hidden, 2, JSON.stringify(hidden));
-      assert.ok(hidden.result.changes.some(change => change.message_id === shown));
-      await feedback.filter({ hasText: /^2 hidden$/ }).waitFor({ state: 'attached' });
-      assert.equal(await feedback.textContent(), '2 hidden');
+      assert.equal(hidden.result?.hidden, 3, JSON.stringify(hidden));
+      const roots = hidden.result.changes.map(change => change.message_id);
+      assert.ok(roots.includes(shown) && roots.includes(starred));
+      assert.ok(!roots.includes(waiting) && !roots.includes(unread));
+      await feedback.filter({ hasText: /^3 hidden$/ }).waitFor({ state: 'attached' });
+      assert.equal(await feedback.textContent(), '3 hidden');
       assert.equal(await hide.getAttribute('data-answered'), '');
       await row(shown).and(roster.locator('[data-kept]')).waitFor();
       await section(shown).waitFor({ state: 'hidden' });
@@ -117,8 +172,32 @@ try {
       await section(shown).waitFor();
       await row(shown).and(roster.locator(':not([data-kept])')).waitFor();
       await page.screenshot({ path: join(output, `undo-${width}-${look}.png`) });
+
+      await press(row(unread).locator('.open-dossier-title'));
+      await row(unread).and(roster.locator('[data-kept]')).waitFor();
+      await section(unread).waitFor({ state: 'hidden' });
+      await press(row(unread).locator('.open-dossier-unread[data-lands]'));
+      await section(unread).waitFor();
+      await page.waitForFunction(id => document.activeElement?.closest('.reply-stack')?.dataset.dossier === id, unread);
+      await openRoster();
+
+      await press(row(shown).locator('.open-dossier-title'));
+      await row(shown).and(roster.locator('[data-kept]')).waitFor();
+      const arrived = await control({ method: 'agent_message', sender: agent, topic_id: topic, source: 'topic',
+        body: 'The bridge is open again.', read: false, addressees: [actor], reply_to: shown,
+        reply_without_quote: 'A newer observation.', operation_id: topic + '-visible-reply' });
+      assert.equal(arrived.status, 'committed', JSON.stringify(arrived));
+      await section(shown).waitFor();
+      await row(shown).and(roster.locator(':not([data-kept])')).waitFor();
+      const frames = await page.evaluate(() => quietFrames);
+      if (reducedMotion === 'reduce') assert.deepEqual(frames, []);
+      else {
+        assert.ok(frames.some(({ timing, frames }) => timing.duration === 140 && frames.at(-1).opacity === 0), 'a departing dossier fades');
+        assert.ok(frames.some(({ timing, frames }) => timing.duration === 260 && frames[0].opacity === 0), 'a returning dossier fades');
+      }
       assert.deepEqual(errors, []);
-      report.push({ width, look, initialReads, openDossierReads: reads.filter(name => name === 'topic_open_dossiers').length });
+      report.push({ width, look, reducedMotion, anchor: { before, after }, namedFrames, frames, initialReads,
+        openDossierReads: reads.filter(name => name === 'topic_open_dossiers').length });
     } finally {
       await context.close();
     }
