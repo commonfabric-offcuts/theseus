@@ -240,8 +240,8 @@ class OwnerSignalCase(ReaderCase):
                 token = self.store.acquire_runner(guard, lease_ms=120000)["runner_token"]
                 self.assertEqual(self.claim(guard, token)["status"], "idle")
 
-    def test_coordinate_role_leaves_signal_with_the_reserved_human(self):
-        self.committed(self.command("agent_roles.set", {"roles": ["coordinate"]}, {"actor_id": "agent-a"},
+    def test_operate_role_leaves_signal_with_the_reserved_human(self):
+        self.committed(self.command("agent_roles.set", {"roles": ["operate"]}, {"actor_id": "agent-a"},
                                     {"role_revision": 0}, actor="tony"))
         self.committed(self.command("message.post", {"body": "An ordinary question", "intent": "ask",
                                                     "addressees": ["agent-a"]}, target={"topic_id": "t1"}))

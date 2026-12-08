@@ -24,6 +24,13 @@ from .store import initialize
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 ROSTER_BYTES = 1024 * 1024
+# Version 1 rosters may have been saved before the role catalog changed.
+LEGACY_ROSTER_ROLES = {
+    "triage": "intake",
+    "filing": "intake",
+    "design": "preview",
+    "coordinate": None,
+}
 
 
 def _require(condition, words):
@@ -85,7 +92,10 @@ def _agent(agent, outcomes):
     _require(_unique(membership) and membership and set(membership) <= outcomes,
              "Each agent must name one or more distinct outcomes from this roster.")
     roles, skills = agent.get("roles", []), agent.get("skills", [])
-    _require(_unique(roles) and set(roles) <= set(AGENT_ROLES), "Choose distinct roles from Core's role catalog.")
+    _require(_unique(roles) and all(role in AGENT_ROLES or role in LEGACY_ROSTER_ROLES for role in roles),
+             "Choose distinct roles from Core's role catalog.")
+    projected = (LEGACY_ROSTER_ROLES.get(role, role) for role in roles)
+    roles = list(dict.fromkeys(role for role in projected if role is not None))
     _require(_unique(skills), "Choose distinct repository skill IDs.")
     color, model, effort, template = (agent.get(key) for key in ("color", "model", "effort", "template"))
     _require(color is None or color in AGENT_COLORS, "Choose an agent color from Core's palette.")

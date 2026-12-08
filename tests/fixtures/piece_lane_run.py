@@ -23,7 +23,8 @@ def main():
         state = case.store.view('owner', 'workspace', {'workspace_id': 'w1'})['workspace']
         case.committed(case.command('workspace.member_set', {'actor_id': 'coder', 'present': True},
                                     {'workspace_id': 'w1'}, {'workspace_revision': state['version']}))
-        case.sql("INSERT INTO agent_role_versions VALUES ('coder',1,?,'owner',?)",
+        case.sql("INSERT INTO agent_role_versions(actor_id,version,role_mask,editor_id,recorded_ms) "
+                 "VALUES ('coder',1,?,'owner',?)",
                  (ROLE_BITS['build'], int(time() * 1000)))
         case.sql("UPDATE actors SET name='Relief coder' WHERE id='agent-b'")
         assignment = case.assignment()
