@@ -201,13 +201,16 @@ export function gather(items, { has = null, viewer = null, filled = new Set(), a
     const alone = apart.has(head.id), placed = !alone && typeof place === 'number' ? place : null;
     const newest = list => list.reduce((most, item) => Math.max(most, item.seq), 0);
     const own = item => item.id !== head.id && !joins.has(item.id) && viewer !== null && item.author_id === viewer;
-    const lifted = newest(members.filter(item => !own(item)));
-    if (shownHead !== head) joins.delete(shownHead.id);
+    let shownJoins = joins;
+    if (shownHead !== head && joins.has(shownHead.id)) {
+      shownJoins = new Map(joins);
+      shownJoins.delete(shownHead.id);
+    }
     // Filled rows do not own grouping or order. A loaded parent in the same
     // dossier can still give a selected reply one edge of reading context.
     const filledParent = id => filled.has(id) && !apart.has(id) && dossier.get(id) === root && (!has || has(id));
     const parents = new Map(members.map(item => [item.id, (up(item.id) ?? parentOf(item, filledParent))?.id ?? null]));
-    return { id: shownHead.id, head: shownHead, replies: shownReplies, joins, newest: newest(members), lifted, placed: typeof position?.order_key === 'number' && position.order_key !== placed ? null : placed, dossier: root, orderKey: alone ? null : position?.order_key, orderTie: position?.order_tie,
+    return { id: shownHead.id, head: shownHead, replies: shownReplies, joins: shownJoins, newest: newest(members), lifted: newest(members.filter(item => !own(item))), placed: typeof position?.order_key === 'number' && position.order_key !== placed ? null : placed, dossier: root, orderKey: alone ? null : position?.order_key, orderTie: position?.order_tie,
       parents, filled: new Set(past.map(item => item.id)), branches: shownHead.id === root || alone ? null : new Set(tops.filter(item => item !== shownHead).map(item => item.id)) };
   });
 }
