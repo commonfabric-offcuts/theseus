@@ -128,7 +128,7 @@ def _archived(db, actor, topic, root, through, context):
     return newest_other is None or newest_other <= through
 
 
-def _topic_root_rows(db, actor, topic, tag=None):
+def _topic_root_rows(db, actor, topic, tag=None, member=None):
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
     parent_visible = VISIBLE.replace("m.", "parent.")
@@ -137,6 +137,10 @@ def _topic_root_rows(db, actor, topic, tag=None):
     if tag is not None:
         source, narrowed = TAGGED_ROOTS_SOURCE, TAGGED_ROOTS_SCOPE
         params["workspace"], params["tag"] = tag
+    if member is not None:
+        source = "messages m INDEXED BY public_actor_writing"
+        narrowed = " AND m.author_id=:member AND m.private_to IS NULL"
+        params["member"] = member
     return db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
         " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true') FROM message_acts a"
@@ -151,6 +155,14 @@ def _topic_root_rows(db, actor, topic, tag=None):
         " AND coalesce((SELECT json_extract(a.value,'$.trashed') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='trash' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1),0)=0"
         " ORDER BY rank DESC,tie DESC,m.seq DESC", params)
+
+
+def public_open_roots(db, actor, topic, member):
+    """The named author's public roots that remain open for this reader."""
+    context = {}
+    return [row for row in _topic_root_rows(db, actor, topic, member=member)
+            if not _archived(db, actor, topic["id"], row["id"],
+                             json.loads(row["aside"])[0] if row["aside"] is not None else None, context)]
 
 
 def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,

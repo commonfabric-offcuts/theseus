@@ -20,9 +20,19 @@ test('only the approved cover rewrite strings may say refresh; other pages rerea
     "dossier-cover.mjs: Edits revise a message in place. Refresh the cover separately if its summary needs to change.",
   ];
   assert.deepEqual(said.filter(words => coverHelp.includes(words)), coverHelp);
+  // Health reports overdue requests. Its labels do not ask the reader to reload.
+  const healthReport = [
+    'health.mjs: refresh_requests',
+    "health.mjs: hasn't refreshed the cover",
+    'health.mjs: refresh-requests',
+    'health.mjs: Refresh requests',
+    "health.mjs: ${row.kind === 'cover_refresh' ? 'Cover refresh' : 'Message update'} in ${row.topic_title}",
+    'health.mjs: More refresh requests are waiting.',
+  ];
+  assert.deepEqual(said.filter(words => healthReport.includes(words)), healthReport);
   // Item 738 explicitly adds a cover rewrite act. No module-wide exemption:
   // every permitted instruction, import, selector and storage identifier is exact.
-  assert.deepEqual(said.filter(words => !coverHelp.includes(words)), [
+  assert.deepEqual(said.filter(words => !coverHelp.includes(words) && !healthReport.includes(words)), [
     "app.mjs: ./cover-refresh.mjs",
     "cover-refresh.mjs: aim-next-cover-refresh:${JSON.stringify([binding.instance_id, binding.actor, root])}",
     "cover-refresh.mjs: The saved refresh request could not be read safely.",

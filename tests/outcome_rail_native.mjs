@@ -104,6 +104,63 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   const home = p => p.evaluate(`(()=>{const h=document.getElementById('outcomes-home'),l=h.querySelector('.outcome-light'),w=h.querySelector('.elsewhere-words');
     return {lit:Boolean(l)&&l.getClientRects().length>0,words:w&&w.getClientRects().length>0?w.textContent:null,said:w?.textContent??null,label:h.getAttribute('aria-label')}})()`);
 
+  await check('rail item 618: appearance switches fit Health, a topic and Outcomes', async () => {
+    const surfaces = [['health', '/?health'], ['topic', '/?topic=t1'], ['outcomes', '/']];
+    const typeSwitch = '.rail-foot .look-switch[data-switch=type]';
+    for (const [size, theme] of [...COMBOS, ['w320', 'light'], ['w320', 'dark']]) {
+      const mobile = SIZES[size].mobile;
+      for (const [surface, url] of surfaces) {
+        const label = `item-618-${surface}-${size}-${theme}`;
+        const p = await open(label, url, size, theme);
+        try {
+          await until(() => p.evaluate("document.body.dataset.ready==='true'"), label + ': the page is ready');
+          if (mobile && surface === 'topic') {
+            await tap(p, '#rail-open');
+            await until(async () => (await drawer(p)).open, label + ': the topic drawer is open');
+          }
+          await until(() => p.evaluate(`Boolean(document.querySelector('${typeSwitch}')?.getClientRects().length)`),
+            label + ': the appearance switches are drawn');
+          const measure = () => p.evaluate(`(() => {
+            const root = document.documentElement;
+            const groups = [...document.querySelectorAll('.rail-foot .look-switch:not([hidden])')];
+            return {width: root.clientWidth, scroll: root.scrollWidth, groups: groups.map(group => ({
+              name: group.dataset.switch,
+              buttons: [...group.querySelectorAll('button')].map(button => {
+                const {left, right, top, height, width} = button.getBoundingClientRect();
+                return {left, right, top, height, width};
+              })
+            }))};
+          })()`);
+          const assertFits = drawn => {
+            assert.equal(drawn.width, SIZES[size].width, label + ': viewport width');
+            assert.equal(drawn.scroll, drawn.width, label + ': document does not scroll sideways');
+            assert.ok(drawn.groups.length >= 6, label + ': all appearance switches are present');
+            for (const {name, buttons} of drawn.groups) {
+              assert.equal(new Set(buttons.map(button => button.top)).size, 1, `${label}: ${name} stays on one row`);
+              for (const {left, right, width, height} of buttons) {
+                assert.ok(left >= -1 && right <= drawn.width + 1, `${label}: ${name} stays within the viewport`);
+                if (mobile) assert.ok(width >= 44 && height >= 44, `${label}: ${name} keeps a 44 px touch target`);
+              }
+            }
+          };
+          assertFits(await measure());
+          await p.evaluate("document.querySelector('.rail-foot').scrollIntoView({block:'end'})");
+          await shot(p, label);
+          if (mobile && surface === 'health') {
+            for (const value of ['editorial', '', 'editorial', '']) {
+              await tap(p, typeSwitch + ` button[data-value="${value}"]`);
+              assert.equal(await p.evaluate("document.documentElement.dataset.type ?? ''"), value, label);
+              assertFits(await measure());
+            }
+          }
+          assert.deepEqual(p.errors, [], label);
+        } finally {
+          await p.close();
+        }
+      }
+    }
+  });
+
   await desktopOutcomeDisclosure944Checks({ check, until, control, facts, shot, observations },
     { open, tap, settled, drawer, outlineAtRest });
 

@@ -74,7 +74,10 @@ class TeamPreview(TeamCase):
 
         self.committed(self.on())
         self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"})
-        self.topic("build-topic", "Prepare the next build")
+        location_title = "Prepare the next build"
+        if "--long-location" in sys.argv:
+            location_title += " with the complete comparison and review evidence carried forward"
+        self.topic("build-topic", location_title)
         self.sql("INSERT INTO pipeline_items(workspace_id,number,title,description,section,position,version)"
                  " VALUES ('w1',229,'Earlier work','','later',1,1)")
         number = self.add("Prepare the next build", section="now")
@@ -139,6 +142,43 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "agent-day":
+                    now = int(time.time() * 1000)
+                    root, = case.sql("SELECT id FROM messages WHERE topic_id='t1' ORDER BY seq LIMIT 1")[0]
+                    wait = {"root_id": root, "cover_revision": 0, "questions": [{
+                        "actor_id": "owner", "text": "Ready for the next check?", "options": ["Ready", "Wait"],
+                        "default": "Wait", "reason": None,
+                    }]}
+                    ask = case.post("Ready for the next check?", ms=now, actor="agent-a", reply_to=root,
+                                    addressees=["owner"], intent="ask", ask_wait=wait,
+                                    reply_without_quote="This question concerns the dossier's next step.")
+                    working = case.post("Prepare the next comparison", ms=now + 1, actor="agent-a")
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": working})
+                    updated = case.committed(case.command("stack.cover", {"stands": "Preparing the next comparison."},
+                        {"message_id": working}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                    case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                                {"topic_id": "t1"}))
+                    case.post("Check the fixture", ms=now + 2, actor="agent-a", reply_to=working,
+                              addressees=["visitor-person"], intent="ask",
+                              reply_without_quote="This question concerns the fixture.",
+                              ask_wait={"root_id": working, "cover_revision": updated["cover_revision"], "questions": [{
+                                  "actor_id": "visitor-person", "text": "Check the fixture", "options": [],
+                                  "default": None, "reason": "The recipient needs to inspect the fixture.",
+                              }]})
+                    case.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) "
+                             "VALUES ('t-agent-other','w1','Other coordination','owner',1)")
+                    distant = case.post("Work in the other topic", ms=now + 3, topic="t-agent-other")
+                    distant_ask = case.post("Can you check the other topic?", ms=now + 4, topic="t-agent-other", actor="agent-a",
+                        reply_to=distant, addressees=["owner"], intent="ask",
+                        reply_without_quote="This question concerns the other dossier.",
+                        ask_wait={"root_id": distant, "cover_revision": 0, "questions": [{
+                            "actor_id": "owner", "text": "Can you check the other topic?", "options": [], "default": None,
+                            "reason": "Read the record there and send the result.",
+                        }]})
+                    answer = {"ask": ask, "root": root, "working": working, "distant": distant, "distant_ask": distant_ask}
+                elif request["method"] == "agent-day-messages":
+                    answer = [dict(body=row[0], to=json.loads(row[1]), reply_to=row[2], topic=row[3]) for row in case.sql(
+                        "SELECT body,addressees,reply_to,topic_id FROM messages WHERE author_id='owner' ORDER BY seq")]
                 elif request["method"] == "inline-setup":
                     version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
                     seat = case.committed(case.command("workspace.hosted_seat_add",
