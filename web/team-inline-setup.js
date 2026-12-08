@@ -166,7 +166,9 @@ export class TeamInlineSetup {
           item.present = result.present;
           item.workspace_revision = result.version;
           chip.setAttribute('aria-pressed', String(item.present));
-          note.textContent = `${item.present ? 'Added to' : 'Taken off'} ${item.title}. Saved.`;
+          const saved = `${item.present ? 'Added to' : 'Taken off'} ${item.title}. Saved.`;
+          if (this.facts.runtime?.workspace_id === item.workspace_id) await this.readSettings(saved);
+          else note.textContent = saved;
           void this.page.reload();
         }, 'agent-setup-chip');
         chip.setAttribute('aria-pressed', String(item.present));
@@ -439,7 +441,7 @@ export class TeamInlineSetup {
         if (attempt.kind === 'agent.retire') this.retainRetirement?.(false);
       }
       if (!this.current()) return null;
-      if (receipt.error?.code === 'REVISION_CONFLICT') {
+      if (['REVISION_CONFLICT', 'SEAT_UNAVAILABLE'].includes(receipt.error?.code)) {
         await this.readSettings('This changed elsewhere. The current settings are shown.');
         this.done.focus({ preventScroll: true });
       } else this.notice.textContent = receipt.error?.message ?? 'The result is unknown. Retry the previous change.';

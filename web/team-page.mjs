@@ -466,10 +466,11 @@ export class TeamPage {
     const focused = this.grid.contains(active) ? active.dataset : null;
     const focusedCard = focused && active.closest('.team-agent-card');
     this.buttons.clear();
-    const cards = rows.map(row => this.card(row));
-    if (!retired && this.cards?.retiring?.size) {
-      const activeActors = new Set(rows.map(row => row.actor_id));
-      for (const [actor, card] of this.cards.retiring) if (!activeActors.has(actor)) cards.push(card);
+    const retained = this.answer ? this.cards?.retiring : null;
+    const cards = rows.map(row => retained?.get(row.actor_id) ?? this.card(row));
+    if (retained?.size) {
+      const drawn = new Set(rows.map(row => row.actor_id));
+      for (const [actor, card] of retained) if (!drawn.has(actor)) cards.push(card);
     }
     if (this.cards) arrange(this.grid, cards, focusedCard);
     else this.grid.replaceChildren(...cards);
