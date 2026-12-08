@@ -27,7 +27,7 @@ try {
   const addressed = await post('Check the workshop list.', { reply_to: root, exchange: 'Workshop updates',
     reply_without_quote: 'This follows the whole opening.' });
   await post('Two updates for the workshop.\nThe second line stays in the message.', {
-    reply_to: addressed, reply_without_quote: 'This follows the earlier answer.',
+    reply_to: addressed, reply_without_quote: 'This follows the earlier answer.\u2028This is still the reply reason.',
   });
   await post('The signs are ready.', { reply_to: root, exchange: 'Signs',
     reply_passage: { source: { kind: 'message', id: root, revision: 1 }, start: 0, end: 8 },
@@ -66,8 +66,14 @@ try {
           await dossier.locator('.stack-toggle').click();
         }
         const heading = dossier.locator('.stack-exchanges-heading');
+        await heading.waitFor();
+        const toggles = dossier.locator('.stack-exchange-toggle');
+        // The feed may open the exchange containing the current unread anchor.
+        for (const toggle of await toggles.all()) {
+          if (await toggle.getAttribute('aria-expanded') === 'true') await toggle.click();
+        }
         await heading.scrollIntoViewIfNeeded();
-        const summaries = await dossier.locator('.stack-exchange-toggle').evaluateAll(toggles => toggles.map(toggle => {
+        const summaries = await toggles.evaluateAll(toggles => toggles.map(toggle => {
           const preview = toggle.querySelector('.stack-exchange-preview');
           return {
             label: toggle.querySelector('.stack-exchange-label').textContent,

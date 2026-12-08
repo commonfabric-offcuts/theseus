@@ -75,14 +75,16 @@ class ExchangeCase(ReaderCase):
     def test_layout_uses_newest_visible_answer_with_prose(self):
         root = self.opening["id"]
         earlier = self.tell(root, exchange="Reply reason", body="An earlier update.")
-        reason = self.tell(earlier, reply_without_quote="This follows the whole ask.",
+        reason = self.tell(earlier, reply_without_quote="This follows the whole ask.\u2028This is still the reason.",
                            body="Two updates for the workshop.\nThe second line stays in the message.")
-        quoted = self.tell(root, exchange="Quoted passage", body="The signs are ready.",
-                           reply_passage={"source": {"kind": "message", "id": root, "revision": 1},
-                                          "start": 0, "end": 4})
+        passage = "Check the signs.\u2028Keep this inside the quote."
+        ask = self.tell(root, actor="owner", body=passage)
+        quoted = self.tell(ask, exchange="Quoted passage", body="The signs are ready.",
+                           reply_passage={"source": {"kind": "message", "id": ask, "revision": 1},
+                                          "start": 0, "end": len(passage)})
         prior = self.tell(root, exchange="Earlier answer", actor="agent-b", body="Use the earlier answer.")
         reason_only = self.tell(prior, reply_without_quote="This only names a reason.", body="")
-        self.tell(reason_only, reply_without_quote="This only names another reason.", body="")
+        newest = self.tell(reason_only, reply_without_quote="This only names another reason.\rStill the reason.", body="")
         empty = self.tell(root, exchange="No prose", reply_without_quote="This has no answer.", body="")
 
         select = reply_passages.select
@@ -113,6 +115,23 @@ class ExchangeCase(ReaderCase):
                 with self.subTest(view=view, body=body):
                     self.assertEqual(by_id[selected]["state"], "settled")
                     self.assertEqual(by_id[selected]["answer"], {"author_id": author, "body": body})
+
+        layout = {"topic_id": "t1", "dossier_id": root, "exchange_layout": True}
+
+        def answer_after_read():
+            page = self.store.view("owner", "topic_messages", layout)
+            return next(item["dossier_exchange"]["answer"] for item in page["items"] if item["id"] == newest)
+
+        with patch("aim_next.dossier_exchanges.current_words", wraps=dossier_exchanges.current_words) as reads:
+            self.assertEqual(answer_after_read(), {"author_id": "agent-b", "body": "Use the earlier answer."})
+            self.assertIn(prior, [call.args[1] for call in reads.call_args_list])
+            self.assertNotIn(newest, [call.args[1] for call in reads.call_args_list])
+            self.assertNotIn(reason_only, [call.args[1] for call in reads.call_args_list])
+
+        basis = self.source({"kind": "message", "id": newest}, actor="agent-a")["reply_basis"]
+        self.committed(self.command("message.edit", {"body": reply_passages.prefix(basis) + "An answer was added."},
+                                    target={"message_id": newest}, expected={"message_revision": 1}, actor="agent-a"))
+        self.assertEqual(answer_after_read(), {"author_id": "agent-a", "body": "An answer was added."})
 
     def test_layout_lands_on_oldest_member_within_the_existing_page_bounds(self):
         root = self.opening["id"]

@@ -344,7 +344,7 @@ def add_layout_fields(db, items, projection):
                            first_seq=first["seq"], last_seq=last["seq"],
                            first_ms=first["sent_ms"], last_ms=last["sent_ms"])
             if group.get("answers"):
-                summary["answer"] = _latest_answer(db, group["answers"])
+                summary["answer"] = _latest_answer(db, group)
             if summary.get("continues_in"):
                 destination = summary["continues_in"]
                 continued = db.execute(
@@ -360,14 +360,22 @@ def add_layout_fields(db, items, projection):
         item["dossier_exchange"] = details[key]
 
 
-def _latest_answer(db, answers):
-    # Membership is reader-scoped, including earlier replies outside this page.
-    # Keep the empty projection when no reply has prose so the browser does
-    # not fall back to showing a quote from the latest message.
-    for answer in reversed(answers):
+def _latest_answer(db, group):
+    answers = group["answers"]
+    candidates = reversed(answers)
+    # The dossier snapshot is scoped to this reader, content stamp and held
+    # set. Remember the selection across pages, then read and mark its words
+    # in each view. No answer text or exposure marker stays in the snapshot.
+    if "preview_answer" in group:
+        selected = group["preview_answer"]
+        candidates = () if selected is None else (selected,)
+    for answer in candidates:
         body, _, _ = current_words(db, answer["id"], shape=_answer_line)
         if body:
+            group["preview_answer"] = answer
             return {"author_id": answer["author_id"], "body": body}
+    # An explicit empty line keeps the browser from showing a quote instead.
+    group["preview_answer"] = None
     return {"author_id": answers[-1]["author_id"], "body": ""}
 
 
@@ -376,7 +384,9 @@ def _answer_line(body):
         return ""
     if body.startswith(LEGACY_HEADING) and body.startswith("> ", len(LEGACY_HEADING)):
         body = body[len(LEGACY_HEADING):]
-    for line in body.splitlines():
+    # The stored basis quotes LF-delimited lines. Other separators can be
+    # part of a quoted line and must not escape it.
+    for line in body.split("\n"):
         line = line.strip()
         if line and not line.startswith(">"):
             return first_line(line)
