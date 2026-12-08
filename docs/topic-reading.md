@@ -537,6 +537,11 @@ sequence, even when the initial dossier page does not include that message.
 `unread_dossier_id` is the canonical root of the oldest unread message, when
 there is one.
 
+For a dossier with at least two labelled exchanges, the eligible reply
+previews carry exchange metadata on these same rows. The browser's existing
+dossier-scoped pages accept `exchange_layout: true` to return the same
+projection. Folding and opening a loaded exchange are local acts.
+
 The counts use the same reader-specific canonical roots, visibility and
 archive boundary as the feed. `counts.open` is the feed total and
 `counts.archived` is the Archived total. `counts.open_dossiers` includes

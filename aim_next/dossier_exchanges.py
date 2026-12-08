@@ -95,7 +95,7 @@ def _membership(rows, root):
         group = labels.setdefault(key, row["id"])
         assignments[row["id"]] = group
         assigned_by_reply.setdefault(row["reply_to"], group)
-        groups.setdefault(group, {"label": row["label"], "newest": None, "asks": []})
+        groups.setdefault(group, {"label": row["label"], "newest": None, "asks": [], "count": 0})
     for row in rows:
         identity = row["id"]
         if identity == root:
@@ -106,8 +106,12 @@ def _membership(rows, root):
         if group is None:
             group = assignments.get(row["reply_to"], identity)
         assignments[identity] = group
-        info = groups.setdefault(group, {"label": None, "newest": None, "asks": []})
+        info = groups.setdefault(group, {"label": None, "newest": None, "asks": [], "count": 0})
+        info.setdefault("first", row)
         info["newest"] = row
+        info["count"] += 1
+        if row["author_kind"] == "agent":
+            info["answer"] = row
         if row["intent"] == "ask" and not row["private_to"]:
             info["asks"].append(identity)
     return assignments, groups
@@ -181,7 +185,7 @@ def _dossier(store, db, actor, topic, root):
     if cached is not None and key == cached[0]:
         return cached[1]
     rows = db.execute(
-        MEMBERS + " SELECT m.id,m.seq,m.reply_to,m.intent,m.private_to,author.kind AS author_kind,"
+        MEMBERS + " SELECT m.id,m.seq,m.sent_ms,m.author_id,m.reply_to,m.intent,m.private_to,author.kind AS author_kind,"
         "removal.kind AS removed,act.label,act.label_key "
         "FROM members JOIN messages m ON m.id=members.id JOIN actors author ON author.id=m.author_id "
         "LEFT JOIN message_removals removal ON removal.message_id=m.id "
@@ -208,23 +212,23 @@ def _dossier(store, db, actor, topic, root):
         if continuation is not None:
             summary["continues_in"] = continuation
         summaries[identity] = summary
-    snapshot = members, assignments, summaries
+    snapshot = members, assignments, summaries, groups
     if len(members) <= 10000:
         _last_snapshot = key, snapshot
     return snapshot
 
 
 def page(store, db, actor, topic, root, before, limit):
-    members, assignments, summaries = _dossier(store, db, actor, topic, root)
+    members, *projection = _dossier(store, db, actor, topic, root)
     last = bisect_left(members, (before, "")) if before is not None else len(members)
     head = [root] if before is None else []
     take = limit - len(head)
     window = members[max(last - take, 0):last]
-    return head + [identity for _, identity in reversed(window)], (assignments, summaries)
+    return head + [identity for _, identity in reversed(window)], projection
 
 
 def add_fields(db, items, projection):
-    assignments, summaries = projection
+    assignments, summaries, _ = projection
     titles = {}
     for item in items:
         exchange = assignments.get(item["id"])
@@ -239,3 +243,68 @@ def add_fields(db, items, projection):
                 titles[exchange] = title or "Exchange"
             summary = dict(summary, label=titles[exchange])
         item["dossier_exchange"] = summary
+
+
+def add_feed_fields(store, db, actor, topic, items, context=None):
+    """Project only labelled exchanges in the dossiers this feed page carries."""
+    from .stacks import StackRoots
+
+    by_root = {}
+    for item in items:
+        position = item.get("stack_position")
+        if position and item["id"] != position["root_id"] and not (item.get("removal") or item.get("withheld")):
+            by_root.setdefault(position["root_id"], []).append(item)
+    if not by_root or db.execute("SELECT 1 FROM message_exchanges LIMIT 1").fetchone() is None:
+        return
+    labels = db.execute(
+        "SELECT m.id FROM message_exchanges e JOIN messages m ON m.id=e.message_id "
+        "WHERE m.topic_id=? AND m.private_to IS NULL GROUP BY m.id", (topic["id"],),
+    ).fetchall()
+    if len(labels) < 2:
+        return
+    roots = context.get("roots") if context is not None else None
+    if roots is None:
+        roots = StackRoots(db, actor)
+    roots.prefetch(row["id"] for row in labels)
+    possible = {}
+    for row in labels:
+        root = roots.root(row["id"])
+        if root in by_root:
+            possible[root] = possible.get(root, 0) + 1
+    for root, page in by_root.items():
+        if possible.get(root, 0) >= 2:
+            _, *projection = _dossier(store, db, actor, topic, root)
+            add_layout_fields(db, page, projection)
+
+
+def add_layout_fields(db, items, projection):
+    assignments, summaries, groups = projection
+    labelled = {key for key, summary in summaries.items() if summary["label"] is not None}
+    if len(labelled) < 2:
+        return
+    details = {}
+    for item in items:
+        key = assignments.get(item["id"])
+        if key not in labelled:
+            continue
+        if key not in details:
+            group = groups[key]
+            first, last = group["first"], group["newest"]
+            summary = dict(summaries[key], labelled=True, count=group["count"],
+                           first_seq=first["seq"], last_seq=last["seq"],
+                           first_ms=first["sent_ms"], last_ms=last["sent_ms"])
+            if group.get("answer"):
+                answer = group["answer"]
+                words, _, _ = current_words(db, answer["id"], shape=_answer_line)
+                summary["answer"] = {"author_id": answer["author_id"], "body": words}
+            if summary.get("continues_in"):
+                destination = summary["continues_in"]
+                continued = db.execute("SELECT topic_id FROM messages WHERE id=?", (destination,)).fetchone()
+                title, _, _ = current_words(db, destination, shape=first_line)
+                summary.update(continues_topic=continued["topic_id"], continues_title=title)
+            details[key] = summary
+        item["dossier_exchange"] = details[key]
+
+
+def _answer_line(body):
+    return first_line("\n".join(part for part in (body or "").splitlines() if not part.lstrip().startswith(">")))

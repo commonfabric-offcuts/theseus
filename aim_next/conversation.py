@@ -1036,7 +1036,7 @@ class Conversation:
             roots = StackRoots(db, actor)
             if root["topic_id"] != topic["id"] or roots.root(dossier) != dossier:
                 raise Refusal("INVALID_ARGUMENT", "Name the canonical root of a dossier in this topic")
-            if args.get("exchanges"):
+            if args.get("exchanges") or args.get("exchange_layout"):
                 dossier_context = {"roots": roots}
                 ids, exchanges = dossier_exchanges.page(self, db, actor, topic, dossier, args.get("cursor"), limit + 1)
                 rows = db.execute("SELECT " + columns + " FROM json_each(?) window "
@@ -1157,8 +1157,14 @@ class Conversation:
         # What the reader and the topic recorded about each message in its stack (stacks.py).
         act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
         dossier_exchanges.add_labels(db, items)
-        if exchanges is not None:
+        if exchanges is not None and args.get("exchange_layout"):
+            dossier_exchanges.add_layout_fields(db, items, exchanges)
+        elif exchanges is not None:
             dossier_exchanges.add_fields(db, items, exchanges)
+        elif (topic["kind"] == "topic" and
+              (dossier_preview_ids is not None or dossier is None and not backwards and args.get("message_ids") is None) and
+              self._actor_kind(db, actor) == "human"):
+            dossier_exchanges.add_feed_fields(self, db, actor, topic, items, dossier_context)
         from .edit_placement import edit_placement_fields
         edit_placement_fields(db, actor, items, dossier_context if dossier_context is not None else {})
         # Whether each of the reader's own messages still waits for a reply (item 475), until the first reply from anyone else.

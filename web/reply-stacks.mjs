@@ -40,6 +40,7 @@ import { showGlyph, tagMark } from './glyphs.mjs';
 import { activateEditEcho, makeEditEcho } from './edit-echo.mjs';
 import { firstCoverTarget, firstCoverControl, refreshLine } from './cover-refresh.mjs';
 import { coverRevisionFieldLabel, drawCoverRevision } from './cover-revision-detail.mjs';
+import { dossierExchangeRows } from './dossier-exchange-rows.mjs';
 
 const ENTRIES = ':scope > [data-id], :scope > .reply-stack > [data-id], :scope > .reply-stack > .stack-replies > [data-id]';
 const states = new WeakMap(), drawnIndexes = new WeakMap();
@@ -80,12 +81,19 @@ export function forgetStackMessages(list, retained) {
   }
   // Sections still own their DOM until arrange moves surviving children and
   // removes obsolete sections. Dropping this map entry first strands the DOM.
-  for (const name of ['levels', 'savedLevels', 'here', 'checking', 'held', 'openRuns']) {
+  for (const name of ['levels', 'savedLevels', 'here', 'checking', 'held', 'openRuns', 'exchangeViews']) {
     const map = state[name]; if (map) for (const id of map.keys()) if (!retained.has(id)) map.delete(id);
   }
   for (const [head, reply] of state.sentRows) if (!retained.has(head) || !retained.has(reply)) state.sentRows.delete(head);
   for (const view of state.openRuns.values()) for (const set of [view.kept, view.opened, view.shown]) {
     for (const id of set) if (!retained.has(id)) set.delete(id);
+  }
+  for (const view of state.exchangeViews.values()) if (view) {
+    for (const id of view.members.keys()) if (!retained.has(id)) view.members.delete(id);
+    const groups = new Set(view.members.values());
+    for (const id of view.open) if (!groups.has(id)) view.open.delete(id);
+    for (const id of view.summaries.keys()) if (!groups.has(id)) view.summaries.delete(id);
+    view.order = view.order.filter(id => retained.has(id) || groups.has(id));
   }
   for (const node of state.scrolled.keys()) if (!node.isConnected) state.scrolled.delete(node);
   state.stacks = state.stacks.filter(stack => retained.has(stack.head.id)).map(stack => ({ ...stack,
@@ -258,7 +266,7 @@ export function stackState(list) {
     }, { capture: true, passive: true });
     const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), newOpen: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), replySources: new Set(), here: new Map(), renaming: null,
     stacks: [], sections: new Map(), folded: new Set(), coordination: new Set(), showCoordination: false, coordinationHere: new Set(), below: new Set(), viewer: null, again: () => {}, waiting: new Set(), trashed: new Set(), trashedRoots: new Set(), coverChangesOpen: new Set(),
-      checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), openRuns: new Map(),
+      checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), openRuns: new Map(), exchangeViews: new Map(),
       sentRows: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set() };
     indexedStacks(state, state.stacks);
     states.set(list, state);
@@ -495,6 +503,13 @@ export function reveal(entry, { full = false, open = false } = {}) {
   }
   if (section && open && state.levels.get(id) !== 'open') { state.levels.set(id, 'open'); changed = true; }
   const stack = state.stacks.find(each => each.id === own || each.replies.some(item => item.id === own));
+  let exchange = state.exchangeViews.get(id);
+  if (!state.exchangeViews.has(id) && stack && stack.id === stack.dossier && own !== id && state.headerUnread && !state.only && levelOf(state, id) === 'open') {
+    exchange = dossierExchangeRows(stack.replies, null)?.view;
+    if (exchange) state.exchangeViews.set(id, exchange);
+  }
+  const group = exchange?.members.get(own);
+  if (group && !exchange.open.has(group)) { exchange.open.add(group); changed = true; }
   if (section && state.headerUnread && !state.only && (own !== id || full)) {
     if (!state.peeked.has(own) && (entry.hidden || state.earlierRows.has(own))) {
       state.peeked.add(own); changed = true;
@@ -513,7 +528,7 @@ export function reveal(entry, { full = false, open = false } = {}) {
     state.here.set(own, mark); state.on?.landedBelow?.(own, mark); changed = true;
   }
   if (changed) state.again();
-  return entry;
+  return state.on?.entryFor?.(own) ?? entry;
 }
 
 // Whether a press at target falls on an earlier message's row as the page
@@ -848,16 +863,18 @@ function makeEchoButton(doc) {
   return button;
 }
 
-function paintReplyEcho(section, entry, previous, { state, messages, nameOf, colorOf, doc }, visible, parents) {
+function paintReplyEcho(section, entry, previous, { state, messages, nameOf, colorOf, doc, exchange, coveredSource }, visible, parents) {
   const card = cardIn(entry), item = messages.get(entry.dataset.id), id = item.reply_to;
   const parent = id ? messages.get(id) : null;
+  const group = exchange?.members.get(item.id);
+  const sameExchange = group && group === exchange.members.get(id);
   const hasContext = visible && (!state.only || state.only(item)) && id && item.reply_to_author &&
     !item.withheld && !item.removal && !item.withdrawal && !item.reply_to_withheld && !parent?.withheld;
   const adjacent = hasContext && id === previous?.dataset.id;
   if (adjacent) card.dataset.replyParentVisible = '';
   else delete card.dataset.replyParentVisible;
   const marker = replyMarkers.get(card);
-  if (!hasContext || adjacent) {
+  if (!hasContext || adjacent || sameExchange || id === coveredSource) {
     marker?.remove();
     replyMarkers.delete(card);
     delete card.dataset.replyEcho;
@@ -1736,7 +1753,8 @@ function splitOpenRuns(rows, view) {
   });
 }
 
-function paintOpenRun(section, stack, row, view, first, earlier, byId, desired, { state, nameOf, doc }) {
+function paintOpenRun(section, stack, row, view, first, earlier, byId, desired, context) {
+  const { state, nameOf, doc } = context;
   const items = row.items, loaded = items.length;
   const expanded = first && view.prefixOpen || items.some(item => view.opened.has(item.id));
   const key = first ? 'open-run:first' : `open-run:${items[0].id}`;
@@ -1805,7 +1823,7 @@ function paintOpenRun(section, stack, row, view, first, earlier, byId, desired, 
       const marker = markers.shift();
       desired.push(editMarker(section, marker.item, marker.placement, { doc, nameOf, state }));
     }
-    const entry = byId.get(item.id);
+    const entry = expanded ? exchangeEntryOf(byId, item, true, context) : byId.get(item.id);
     entry.hidden = !expanded;
     if (expanded) {
       view.opened.add(item.id);
@@ -1818,9 +1836,96 @@ function paintOpenRun(section, stack, row, view, first, earlier, byId, desired, 
   if (expanded) desired.push(button);
 }
 
+function exchangeEntryOf(byId, item, show, { state, messages }) {
+  const entry = byId.get(item.id);
+  if (show && !Object.hasOwn(entry.dataset, 'exchangePlaceholder')) return entry;
+  const updated = state.on?.exchangeEntry?.(entry, item, show, messages) ?? entry;
+  if (updated !== entry) byId.set(item.id, updated);
+  return updated;
+}
+
+function paintExchangeHeading(section, grouped, { state, doc }) {
+  const bar = line(section, 'exchange-heading', () => {
+    const node = element(doc, 'div', 'stack-exchanges-heading');
+    const button = element(doc, 'button', 'stack-exchanges-all');
+    button.type = 'button';
+    const title = element(doc, 'span', 'stack-exchanges-title');
+    title.setAttribute('role', 'heading'); title.setAttribute('aria-level', '3');
+    node.append(title, button);
+    return node;
+  });
+  const [title, toggle] = bar.children;
+  const groups = grouped.rows.filter(row => row.kind === 'exchange');
+  const allOpen = groups.every(row => row.open);
+  detailText(title, `Exchanges · ${groups.length}`);
+  detailText(toggle, allOpen ? 'Fold all' : 'Open all');
+  toggle.onclick = () => {
+    for (const row of groups) {
+      if (allOpen) grouped.view.open.delete(row.id);
+      else grouped.view.open.add(row.id);
+    }
+    state.again();
+  };
+  return bar;
+}
+
+function paintExchange(section, row, view, { state, doc, nameOf }) {
+  const shell = line(section, `exchange:${row.id}`, () => {
+    const node = element(doc, 'div', 'stack-exchange');
+    const button = element(doc, 'button', 'stack-exchange-toggle');
+    button.type = 'button';
+    const status = element(doc, 'span', 'stack-exchange-state');
+    status.setAttribute('aria-hidden', 'true');
+    const counts = element(doc, 'span', 'stack-exchange-counts');
+    counts.append(element(doc, 'span', 'stack-exchange-count'), element(doc, 'time', 'stack-exchange-time'));
+    button.append(status, element(doc, 'strong', 'stack-exchange-label'), counts,
+      element(doc, 'span', 'stack-exchange-preview'));
+    const continuation = element(doc, 'a', 'stack-exchange-continues');
+    node.append(button, continuation);
+    return node;
+  });
+  const [button, continuation] = shell.children;
+  const [mark, label, counts, preview] = button.children;
+  const [count, time] = counts.children;
+  const summary = row.summary;
+  shell.dataset.state = summary.state;
+  button.setAttribute('aria-expanded', String(row.open));
+  button.setAttribute('aria-description', summary.state === 'moved_on' ? 'Continued exchange' :
+    summary.state === 'settled' ? 'Settled exchange' : 'Open exchange');
+  detailText(mark, summary.state === 'settled' ? '✓' : summary.state === 'moved_on' ? '↗' : '‹');
+  detailText(label, summary.label);
+  detailText(count, `${summary.count ?? row.items.length} msgs`);
+  const first = summary.first_ms ?? row.items[0]?.sent_ms;
+  const last = summary.last_ms ?? row.items.at(-1)?.sent_ms;
+  time.hidden = !Number.isSafeInteger(first) || !Number.isSafeInteger(last);
+  if (!time.hidden) paintTimeRange(time, first, last);
+  const answer = row.items.findLast(item => item.author_kind === 'agent' && !item.withheld && !item.removal && !item.withdrawal);
+  const words = summary.answer?.body ?? (answer && messagePreview(answer));
+  detailText(preview, words ? `${nameOf(summary.answer?.author_id ?? answer.author_id)}: ${words}` : '');
+  preview.hidden = row.open || !words;
+  button.onclick = event => {
+    if (event.metaKey) {
+      for (const id of view.summaries.keys()) view.open.add(id);
+      state.again();
+      return;
+    }
+    if (row.open) view.open.delete(row.id);
+    else view.open.add(row.id);
+    state.again();
+  };
+  continuation.hidden = summary.state !== 'moved_on' || !summary.continues_in;
+  if (!continuation.hidden) {
+    const title = summary.continues_title;
+    detailText(continuation, title ? `Continues in “${title}” ›` : 'Continues in another dossier ›');
+    continuation.href = state.on?.exchangeHref?.(summary) ?? '#';
+    continuation.onclick = event => state.on?.continueExchange?.(event, summary);
+  }
+  return shell;
+}
+
 function paintStack(section, stack, byId, context) {
   const { state, keep, unread, nameOf, colorOf, doc, moved } = context;
-  const p = parts.get(section), head = byId.get(stack.id), single = !stack.replies.length;
+  const p = parts.get(section), head = exchangeEntryOf(byId, stack.head, true, context), single = !stack.replies.length;
   const active = doc.activeElement;
   const focusedRun = active && (active.classList.contains('stack-run') || active.classList.contains('stack-run-more')) && p.replies.contains(active) ? active : null;
   const focusedRunIndex = focusedRun ? [...p.replies.children].filter(line => line.classList.contains('stack-run')).indexOf(focusedRun) : -1;
@@ -1829,7 +1934,12 @@ function paintStack(section, stack, byId, context) {
   const focusedSentAsk = active?.parentElement === section && active.dataset.pendingQuestion === sent;
   const coordination = state.coordination.has(stack.id);
   const drawnOpen = !single && level === 'open';
-  const keepMatters = drawnOpen && state.headerUnread && !state.only;
+  const groupExchanges = drawnOpen && state.headerUnread && !state.only && stack.dossier === stack.id;
+  const exchangeView = state.exchangeViews.get(stack.id);
+  const grouped = groupExchanges && exchangeView !== null ? dossierExchangeRows(stack.replies, exchangeView) : null;
+  if (groupExchanges) state.exchangeViews.set(stack.id, grouped?.view ?? null);
+  else state.exchangeViews.delete(stack.id);
+  const keepMatters = drawnOpen && state.headerUnread && !state.only && !grouped;
   const runView = keepMatters ? state.openRuns.get(stack.id) ??
     { kept: new Set(), opened: new Set(), shown: new Set(), prefixOpen: false, recompute: false } : null;
   if (runView) state.openRuns.set(stack.id, runView);
@@ -1844,7 +1954,7 @@ function paintStack(section, stack, byId, context) {
   // level lets go of it, so the next opening counts again.
   let before = [];
   if (keepMatters) state.held.delete(stack.id);
-  else if (!sent) {
+  else if (!sent && !grouped) {
     if (!drawnOpen) state.held.delete(stack.id);
     if (drawnOpen) before = earlierOf(stack, level, { held: state.held.get(stack.id) ?? null });
     if (drawnOpen) state.held.set(stack.id, [stack.head, ...stack.replies][before.length].id);
@@ -1904,7 +2014,7 @@ function paintStack(section, stack, byId, context) {
   const pendingSource = pending && isReplySource(pending);
   const pendingPair = pendingSource ? null : paintPendingQuestion(section, pending, question?.elsewhere, context);
   const answerPair = pendingPair || pendingSource || answer && isReplySource(answer) ? null : paintAnswerPair(section, answer, context);
-  const answerPeek = answerPair && state.peeked.has(answer.id) ? byId.get(answer.id) : null;
+  const answerPeek = answerPair && state.peeked.has(answer.id) ? exchangeEntryOf(byId, answer, true, context) : null;
   const openDecisions = new Set((cover?.waiting ?? [])
     .filter(wait => !wait.met && (wait.go_ahead || wait.options?.length)).map(wait => wait.ask_id));
   let newestRecord = record === false && !state.only
@@ -2009,7 +2119,18 @@ function paintStack(section, stack, byId, context) {
   const rowOptions = { level, kept, writing: item => state.writing.has(item.id), unread, newReply,
     reading: readingReply(state, sent, kept), revealed: item => !sent && state.revealedFilled.has(item.id),
     peeked: item => state.peeked.has(item.id), earlier: earlierOpen, held, headWhole: open, newOpen: state.only ? null : newOpen, record };
-  let rows = single ? [] : runView ? splitOpenRuns(openDossierRows(runView, stack, byId, rowOptions, context), runView) : rowsOf(stack, rowOptions);
+  const withJoin = row => stack.joins.has(row.item.id)
+    ? [{ kind: 'join', item: row.item, join: stack.joins.get(row.item.id) }, row] : [row];
+  const exchangeRows = grouped?.rows.flatMap(row => {
+    if (row.kind === 'reply') return withJoin(row);
+    const displayed = row.items.some(item => state.writing.has(item.id) || item.yours?.note === true);
+    if (displayed) { grouped.view.open.add(row.id); row.open = true; }
+    const members = row.items.map(item => ({ kind: 'reply', item, exchange: row.id, exchangeHidden: !row.open }));
+    return [{ kind: 'exchange', row }, ...(row.open ? editMarkerRows(members.flatMap(withJoin), { ...stack, replies: row.items }, null) : members)];
+  });
+  const exchangeHeading = grouped && paintExchangeHeading(section, grouped, context);
+  let rows = exchangeRows ?? (single ? [] : runView
+    ? splitOpenRuns(openDossierRows(runView, stack, byId, rowOptions, context), runView) : rowsOf(stack, rowOptions));
   if (runView) {
     runView.shown.clear();
     if (rows[0]?.kind !== 'fold') {
@@ -2017,7 +2138,7 @@ function paintStack(section, stack, byId, context) {
       else runView.prefixOpen = false;
     }
   }
-  if (!state.only && (level === 'open' || record === true)) rows = editMarkerRows(rows, stack, earlierReplies);
+  if (!grouped && !state.only && (level === 'open' || record === true)) rows = editMarkerRows(rows, stack, earlierReplies);
   const history = p.coverHistory, previousHistoryControl = p.lines.get('earlier-cover-revisions');
   const hasHistoryControl = history && (history.failed || history.cursor !== null || history.loading && previousHistoryControl);
   const historyFocus = previousHistoryControl && previousHistoryControl === doc.activeElement && !hasHistoryControl;
@@ -2059,15 +2180,23 @@ function paintStack(section, stack, byId, context) {
     button.onclick = () => earlierReplies.load();
     desired.push(button);
   }
+  if (exchangeHeading) desired.push(exchangeHeading);
   // A reply drawn starred stays as an unread one does: its star taken off, here or elsewhere, never folds it away under the reader (item 413).
   for (const row of rows) if (row.kind === 'reply' && row.item.acts?.starred === true) state.kept.add(row.item.id);
   for (const [index, row] of rows.entries()) {
+    if (row.kind === 'exchange') {
+      desired.push(paintExchange(section, row.row, grouped.view, context));
+      continue;
+    }
     if (row.kind === 'edit-marker') {
       desired.push(editMarker(section, row.item, row.placement, context));
       continue;
     }
     if (row.kind === 'reply') {
-      const entry = byId.get(row.item.id); entry.hidden = false;
+      const entry = exchangeEntryOf(byId, row.item, !row.exchangeHidden, context);
+      entry.hidden = Boolean(row.exchangeHidden);
+      if (row.exchange) entry.dataset.dossierExchange = row.exchange;
+      else delete entry.dataset.dossierExchange;
       if (entry !== answerPeek) desired.push(entry);
       runView?.shown.add(row.item.id);
       if (row.record || row.item.id === sent && !state.writing.has(sent) && !state.peeked.has(sent)) {
@@ -2094,7 +2223,11 @@ function paintStack(section, stack, byId, context) {
         if (focused && first) cardIn(first).focus({ preventScroll: true });
       };
       desired.push(button);
-      for (const item of row.items) if (item !== stack.head) { const entry = byId.get(item.id); desired.push(entry); entry.hidden = !state.only?.(item); }
+      for (const item of row.items) if (item !== stack.head) {
+        const visible = Boolean(state.only?.(item));
+        const entry = visible ? exchangeEntryOf(byId, item, true, context) : byId.get(item.id);
+        desired.push(entry); entry.hidden = !visible;
+      }
       continue;
     }
     if (row.kind === 'join') {
@@ -2114,25 +2247,33 @@ function paintStack(section, stack, byId, context) {
     // Folded runs need no repeated count or control between the messages:
     // the header already gives the count, and its chevron opens every run.
     // Only new draws a New item wherever it sits, a folded one included.
-    for (const item of row.items ?? []) { const entry = byId.get(item.id); entry.hidden = !state.only?.(item); desired.push(entry); }
+    for (const item of row.items ?? []) {
+      const visible = Boolean(state.only?.(item));
+      const entry = visible ? exchangeEntryOf(byId, item, true, context) : byId.get(item.id);
+      entry.hidden = !visible; desired.push(entry);
+    }
   }
   const headVisible = state.only ? state.only(stack.head) : whole || record === true;
   const echoParents = new Set();
-  const headEcho = paintReplyEcho(section, head, null, context, headVisible && !state.recordRows.has(stack.id), echoParents);
-  if (answerPeek) paintReplyEcho(section, answerPeek, null, context, false, echoParents);
+  const replyContext = grouped || pendingPair
+    ? { ...context, exchange: grouped?.view, coveredSource: pendingPair ? pending.id : null } : context;
+  const headEcho = paintReplyEcho(section, head, null, replyContext, headVisible && !state.recordRows.has(stack.id), echoParents);
+  if (answerPeek) paintReplyEcho(section, answerPeek, null, replyContext, false, echoParents);
   let previous = headVisible ? head : null;
   const withEchoes = [];
   for (const entry of desired) {
     if (pendingPair && entry.dataset.id === pending.id) entry.hidden = true;
-    if (entry.dataset.id) {
-      const echo = paintReplyEcho(section, entry, previous, context,
+    if (entry.dataset.id && !Object.hasOwn(entry.dataset, 'exchangePlaceholder')) {
+      if (!grouped) delete entry.dataset.dossierExchange;
+      const echo = paintReplyEcho(section, entry, previous, replyContext,
         !entry.hidden && (entry.dataset.id === sent || !state.recordRows.has(entry.dataset.id)), echoParents);
       if (echo) withEchoes.push(echo);
     }
     if (!entry.hidden) previous = entry.dataset.id && !state.recordRows.has(entry.dataset.id) ? entry : null;
     withEchoes.push(entry);
   }
-  const editEchoes = level === 'open' && !state.only ? paintEditEchoes(section, stack, context) : [];
+  const editEchoes = level === 'open' && !state.only ? paintEditEchoes(section, grouped
+    ? { ...stack, replies: stack.replies.filter(item => !byId.get(item.id)?.hidden) } : stack, context) : [];
   withEchoes.push(...editEchoes);
   const used = new Set([...withEchoes, ...coverRows, headEcho, recordToggle, coverDisclosure, answerPair, pendingPair]);
   for (const [key, node] of p.lines) if (!used.has(node)) { node.remove(); p.lines.delete(key); }
@@ -2311,6 +2452,7 @@ export function repaintStackReading(list, ids, messages) {
     paintStack(section, stack, byId, { state, messages, keep, unread, nameOf, colorOf, doc, moved });
     const heads = stack.replies.length && !state.only;
     for (const [id, entry] of byId) {
+      if (Object.hasOwn(entry.dataset, 'exchangePlaceholder')) continue;
       const item = messages.get(id);
       if (!heads || id !== stack.id) unhead(entry);
       paintFolded(entry, item, state.folded.has(id), { nameOf, doc, context: state.contextRows.has(id), record: state.recordRows.has(id) });
@@ -2498,11 +2640,11 @@ export function arrangeStacks(list, messages, options = {}) {
   // Only a stack's head carries its row: a message that headed one before a
   // join, or before its replies went, is a card again.
   const heads = new Set(stacks.filter(stack => stack.replies.length && !state.only).map(stack => stack.id));
-  for (const [id, entry] of byId) if (!heads.has(id)) unhead(entry);
+  for (const [id, entry] of byId) if (!heads.has(id) && !Object.hasOwn(entry.dataset, 'exchangePlaceholder')) unhead(entry);
   // Every message the reader folded is its one-line row, in a stack or on its own, a stack's first message too.
-  for (const [id, entry] of byId) if (messages.get(id)) paintFolded(entry, messages.get(id), state.folded.has(id), { nameOf, doc, context: state.contextRows.has(id), record: state.recordRows.has(id) });
+  for (const [id, entry] of byId) if (messages.get(id) && !Object.hasOwn(entry.dataset, 'exchangePlaceholder')) paintFolded(entry, messages.get(id), state.folded.has(id), { nameOf, doc, context: state.contextRows.has(id), record: state.recordRows.has(id) });
   // An open dossier's earlier messages, once their row is opened, read as rows (item 476).
-  for (const [id, entry] of byId) if (messages.get(id)) {
+  for (const [id, entry] of byId) if (messages.get(id) && !Object.hasOwn(entry.dataset, 'exchangePlaceholder')) {
     paintEarlier(entry, messages.get(id), state.earlierRows.has(id), { nameOf, doc });
     placeReplyMarker(entry);
   }

@@ -342,6 +342,7 @@
 /* The replies: sheets in the folder, oldest first. */
 .stack-replies{position:relative;display:flex;flex-direction:column;gap:0;margin:0}
 .stack-replies:empty{display:none}
+[data-exchange-placeholder]{display:none}
 .reply-echo{--echo-fill:var(--stack-read-sheet);--echo-hover:var(--stack-read-hover);
   --echo-tag:color-mix(in srgb,var(--ink) 7%,var(--echo-fill));align-self:stretch;display:grid;align-content:center;box-sizing:border-box;
   min-width:0;min-height:2.6rem;margin:var(--stack-sheet-gap) 0 0;padding:.2rem 1.15rem;border:0;border-radius:var(--stack-r-sheet);
@@ -509,6 +510,25 @@
 .stack-run-chevron{grid-column:3;font-size:1.12rem;line-height:1}
 @media(hover:hover){.stack-run:hover{border-color:var(--muted)}}
 .stack-run:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.stack-exchanges-heading{display:flex;align-items:center;justify-content:space-between;gap:.5rem;
+  margin:0 0 var(--stack-sheet-gap);color:var(--stack-meta-ink)}
+.stack-exchanges-title{font-variant-caps:all-small-caps;letter-spacing:.06em;font-weight:650}
+.stack-exchanges-all,.stack-exchange-toggle{background:transparent;color:inherit;border:0;cursor:pointer}
+.stack-exchanges-all{padding:.25rem .5rem;text-decoration:underline;text-underline-offset:.18em}
+.stack-exchange{border:1px solid var(--line);border-radius:var(--stack-r-sheet);margin-block-end:var(--stack-sheet-gap)}
+.stack-exchange-toggle{display:grid;grid-template-columns:1em minmax(0,1fr) max-content;align-content:center;
+  align-items:center;gap:0 .45rem;width:100%;min-height:44px;padding:.25rem .65rem;text-align:start}
+.stack-exchange-state{color:var(--stack-cover-accent)}
+.stack-exchange[data-state=moved_on] .stack-exchange-state{color:var(--warn)}
+.stack-exchange-label,.stack-exchange-preview,.stack-exchange-continues{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.stack-exchange-preview{grid-column:2/-1;color:var(--stack-meta-ink);font-size:.77rem}
+.stack-exchange-counts{display:flex;gap:.4rem;color:var(--stack-meta-ink);font:.72rem ui-monospace,monospace}
+.stack-exchange-time::before{content:'· '}
+.stack-exchange-continues{display:block;margin:0 .65rem .38rem 2.1rem;color:var(--stack-cover-accent);font-size:.8rem}
+.stack-exchange-continues[hidden]{display:none}
+.stack-exchange-toggle:focus-visible,.stack-exchanges-all:focus-visible,.stack-exchange-continues:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.reply-stack:not(.only-new *) .stack-replies>[data-dossier-exchange]{margin-inline-start:clamp(.6rem,2vw,1.25rem)}
+@media(max-width:540px){.stack-exchange-time{display:none}}
 .stack-edit-marker{display:flex;align-items:center;width:100%;gap:.2rem;padding:5px 10px;
   border:1px dashed var(--line);border-radius:6px;white-space:nowrap}
 .stack-edit-marker::before{content:none}

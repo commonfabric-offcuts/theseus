@@ -39,6 +39,35 @@ class ExchangeCase(ReaderCase):
         item = next(item for item in page["items"] if item["id"] == message)
         self.assertEqual(item["exchange"], "Google  sign-ins")
 
+    def test_feed_carries_exchange_fields_when_the_labelled_replies_are_older_than_the_preview(self):
+        root = self.opening["id"]
+        supplies = self.tell(root, exchange="Supplies")
+        signs = self.tell(root, exchange="Signs")
+        supplies_detail = self.tell(supplies)
+        signs_detail = self.tell(signs)
+        recent_supplies = self.tell(supplies_detail, body="Use the supplies by the door.")
+        recent_signs = self.tell(signs_detail, body="The signs are finished.")
+        feed = self.store.view("owner", "topic_dossiers", {"topic_id": "t1"})
+        by_id = {row["id"]: row for row in feed["items"]}
+        self.assertNotIn(supplies, by_id)
+        self.assertNotIn(signs, by_id)
+        summary = by_id[recent_supplies]["dossier_exchange"]
+        self.assertEqual((summary["id"], summary["label"], summary["count"], summary["state"]),
+                         (supplies, "Supplies", 3, "settled"))
+        self.assertEqual(summary["answer"]["body"], "Use the supplies by the door.")
+        self.assertNotIn("dossier_exchange", by_id[root])
+        anchored = self.store.view("owner", "topic_messages", {
+            "topic_id": "t1", "dossier_id": root, "exchange_layout": True, "limit": 3,
+        })
+        self.assertEqual(next(row["dossier_exchange"]["id"] for row in anchored["items"]
+                              if row["id"] == recent_signs), signs)
+        next_question = self.tell(recent_signs, actor="owner", body="Where do they go?")
+        live = self.store.view("owner", "topic_messages", {
+            "topic_id": "t1", "limit": 1, "direction": "after", "cursor": by_id[recent_signs]["seq"],
+        })
+        self.assertEqual(live["items"][0]["id"], next_question)
+        self.assertEqual(live["items"][0]["dossier_exchange"]["state"], "open")
+
     def test_only_agent_public_replies_can_label_one_line(self):
         root = self.opening["id"]
         before = self.public_state()
