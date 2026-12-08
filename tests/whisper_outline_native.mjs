@@ -428,7 +428,7 @@ export async function whisperOutlineReading({ check, until, control, facts, shot
             await until(() => p.evaluate(`document.querySelector(${q(toggle)}).dataset.state==='open'`), '704 dossier opens');
           }
           const id = dossier ? state.includes('header') ? ids.root : ids.reply : ids.alone;
-          const target = state.includes('header') ? card(id) + ' > .stack-head > .stack-who'
+          const target = state.includes('header') ? card(id) + ' > .stack-head .stack-who'
             : state.includes('folded') ? card(id) + ' > .message-folded > .folded-author' : h.words(id);
           await h.centre(p, target);
           if (selected) {

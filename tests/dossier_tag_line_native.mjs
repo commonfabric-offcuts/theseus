@@ -40,7 +40,7 @@ try {
       await card.waitFor();
       const anchor = dossier.locator('[data-tool=menu]');
       if (phone) await card.locator('.message-time').tap();
-      else await dossier.locator('.stack-head').hover();
+      else await dossier.locator('.stack-head-card > .stack-head').hover();
       const activate = locator => phone ? locator.tap() : locator.click();
       await activate(anchor);
       await activate(page.getByRole('menuitem', { name: 'Tags…', exact: true }));

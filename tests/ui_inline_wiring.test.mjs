@@ -7746,7 +7746,7 @@ test('891 replies survive hidden root with neutral tab, author cue and unchanged
   const p = await questionPage891([ask891(), reply891('r891', 2, { body: 'I explicitly quote WITHDRAWN QUESTION WORDS.' })]);
   assert.deepEqual(p.ids(), [['r891']]); assert.equal(p.visible('q891'), false); assert.equal(p.visible('r891'), true);
   const folder = entryIn(p.f, 'r891').closest('.reply-stack');
-  assert.equal(folder.querySelector(':scope > .stack-header')?.querySelector(':scope > .stack-head')?.querySelector(':scope > .stack-name')?.textContent
+  assert.equal(folder.querySelector(':scope > .stack-header')?.querySelector(':scope > .stack-head')?.querySelector('.stack-name')?.textContent
     ?? walk(folder).find(node => node.classList?.contains('stack-name'))?.textContent, 'Dossier');
   assert.equal(content891(entryIn(p.f, 'r891').querySelector(':scope > .message-reply-to')), 'Replying to fixture-person');
   assert.equal(content891(entryIn(p.f, 'r891').querySelector(':scope > .message-preview')), 'I explicitly quote WITHDRAWN QUESTION WORDS.');

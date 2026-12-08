@@ -1560,7 +1560,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   const STAR_WIDTHS = [['laptop', 1280], ['phone', 320], ['phone', 375], ['phone', 390]];
   const sizedTo = async (p, device, width) => { if (device === 'phone') await p.send('Emulation.setDeviceMetricsOverride', { ...DEVICES.phone, width }); };
   // The title bar's star of the stack a message is in: shown, its words, and whether it stays inside the title bar.
-  const titleStar = (p, id) => p.evaluate(`(()=>{const s=document.querySelector(${JSON.stringify(card(id))})?.closest('.reply-stack'),row=s?.querySelector('.stack-head'),star=row?.querySelector(':scope > .stack-star');
+  const titleStar = (p, id) => p.evaluate(`(()=>{const s=document.querySelector(${JSON.stringify(card(id))})?.closest('.reply-stack'),row=s?.querySelector('.stack-head'),star=row?.querySelector('.stack-star');
     if(!star||!star.getClientRects().length)return {shown:false};const r=star.getBoundingClientRect(),h=row.getBoundingClientRect();
     return {shown:true,text:star.textContent,inside:r.left>=h.left-0.5&&r.right<=h.right+0.5&&r.top>=h.top-0.5&&r.bottom<=h.bottom+0.5,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
   const positionIn = async (topic, id) => (await view('stack_positions', { topic_id: topic, message_ids: [id] })).items[0].stack_position;
@@ -2179,7 +2179,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       // The page as a person reads it: each tab drawn, by its name, mark and count; which stack each message is in.
       const look = () => p.evaluate(`(()=>{const ids=${JSON.stringify(ids)},own=k=>document.querySelector('#messages [data-id="'+ids[k]+'"]');
         const stackOf=k=>{const e=own(k);return e?(e.closest('.reply-stack')?.dataset.stack??ids[k]):null},key=id=>Object.keys(ids).find(k=>ids[k]===id)??id;
-        const tabs=[...document.querySelectorAll('#messages .reply-stack .stack-head')].filter(r=>r.getClientRects().length)
+        const tabs=[...document.querySelectorAll('#messages .reply-stack .stack-head-card > .stack-head')].filter(r=>r.getClientRects().length)
           .map(r=>({stack:key(r.closest('.reply-stack').dataset.stack),name:r.querySelector('.stack-name').textContent,named:Boolean(r.querySelector('.stack-named')),count:r.querySelector('.stack-count').textContent}));
         const lantern=${JSON.stringify(lantern)}.concat(own('fork')?['fork']:[],own('root')?['root']:[]);
         return {loaded:{root:Boolean(own('root')),fork:Boolean(own('fork'))},named:tabs.filter(t=>t.name===${JSON.stringify(words)}),
@@ -6513,7 +6513,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         out[key]={words:w.textContent,oneLine:Math.abs(box(w).top-box(a).top)<4&&(!end||Math.abs(end.top+end.height/2-(box(a).top+box(a).height/2))<6),
           inCard:(end?end.right<=cb.right+0.5&&box(w).right<=end.left+0.5:box(w).right<=cb.right+0.5)&&box(a).left>=cb.left-0.5}}
       return {rows:out,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
-    const named = (p, id) => p.evaluate(`(()=>{const c=document.querySelector('#messages .message-card[data-id="${id}"]'),n=c?.querySelector(':scope > .stack-head > .stack-name');
+    const named = (p, id) => p.evaluate(`(()=>{const c=document.querySelector('#messages .message-card[data-id="${id}"]'),n=c?.querySelector(':scope > .stack-head .stack-name');
       if(!n)return null;const b=n.getBoundingClientRect(),s=c.closest('.reply-stack').getBoundingClientRect();
       return {name:n.textContent,folded:Boolean(c.querySelector(':scope > .stack-head > .stack-folded')),inStack:b.right<=s.right+0.5,toggle:c.closest('.reply-stack').querySelector(':scope > .stack-toggle').getAttribute('aria-label').endsWith(': '+n.textContent)}})()`);
     for (const device of Object.keys(DEVICES)) {
@@ -6704,7 +6704,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
           return {author:r.querySelector('.folded-author').textContent,tag:painted(r.querySelector('.folded-author')),pill:shown(f),cue:f.textContent,thumb:shown(t)?t.textContent:null}};
         const s=c(ids.root).closest('.reply-stack');
         return {root:name(ids.root),whole:name(ids.whole),loneWhole:name(ids.loneWhole),bare:row(ids.bare),thumbed:row(ids.thumbed),lone:row(ids.lone),
-          title:s.querySelector('.stack-head > .stack-name').textContent,
+          title:s.querySelector('.stack-head .stack-name').textContent,
           order:[...document.querySelectorAll('#messages .message-card[data-id]')].map(e=>Object.keys(ids).find(k=>ids[k]===e.dataset.id)),
           reachable:Object.keys(ids).filter(k=>shown(c(ids[k]))),sideways:document.documentElement.scrollWidth>innerWidth}})()`);
       let seen = null;
@@ -7900,7 +7900,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       if (state === 'opened') { await centre(p, earlierButton(ids.root)); await tap(p, earlierButton(ids.root)); }
       await becomes(async () => { const v = await earlierLook(p, ids); return [v.fold, v.messages[0]]; }, ['open', face], `${at}: the dossier is open, its first message ${face}`);
       assert.deepEqual(await lit(p), [], `${at}: nothing is lit before the tap on the tab`);
-      const who = `${card(ids.root)} > .stack-head > .stack-who`;
+      const who = `${card(ids.root)} > .stack-head .stack-who`;
       await centre(p, who); await tap(p, who);
       await until(async () => (await lit(p)).includes(ids.root), `${at}: the first tap on the tab lights the dossier`);
       assert.equal(await levelOf(p, ids.root), 'open', `${at}: the first tap folds nothing`);
@@ -9396,7 +9396,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // Shows a dossier's title bar glyphs as a person does: the pointer onto its title bar, or a tap on it (a first tap
   // selects it).
   const showTools = async (p, device, id) => {
-    const who = `#messages .reply-stack[data-stack="${id}"] > [data-id] .stack-head > .stack-who`;
+    const who = `#messages .reply-stack[data-stack="${id}"] > [data-id] .stack-head .stack-who`;
     await centre(p, `#messages .reply-stack[data-stack="${id}"]`);
     if (device === 'phone') { if (!await toolsShown(p, id)) await tap(p, who); } else await p.point(who, 'move');
     await until(() => toolsShown(p, id), `${device}: the title bar shows its glyphs`);
@@ -9543,7 +9543,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
           await until(() => toolsShown(p, ids.root), `phone ${width}: a reply selected shows the title bar's ⋯`);
           await pictured(p, device, width, 'a reply selected', { id: ids.root, rest: rest[width] });
           // The dossier selected: a tap on who began it lights its first message, and the focus goes there.
-          await tap(p, `${stack(ids.root)} > [data-id] .stack-head > .stack-who`);
+          await tap(p, `${stack(ids.root)} > [data-id] .stack-head .stack-who`);
           await until(async () => (await faceFacts(p, ids.root)).headLit, `phone ${width}: the tap selects the dossier`);
           await pictured(p, device, width, 'the dossier selected', { id: ids.root, rest: rest[width] });
           // The dossier selected, the focus gone from it: its first message lit alone shows the glyphs.
@@ -9608,11 +9608,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       rem=num(getComputedStyle(document.documentElement).fontSize),box=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width}},
       shown=s=>{const t=getComputedStyle(s.querySelector(':scope > .stack-tools'));return t.visibility==='visible'&&Number(t.opacity)===1},
       menu=s=>{const m=s.querySelector(':scope > .stack-tools > [data-tool=menu]'),r=m.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,height:r.height,hit:m.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))}},
-      name=h=>{const n=h.querySelector(':scope > .stack-name');return {...box(n),cut:n.scrollWidth>n.clientWidth}};
+      name=h=>{const n=h.querySelector('.stack-name');return {...box(n),cut:n.scrollWidth>n.clientWidth}};
       const d=stack(ids.root),q=stack(ids.quiet),dh=d.querySelector(':scope > [data-id] .stack-head'),qh=q.querySelector(':scope > [data-id] .stack-head'),s=getComputedStyle(d),fw=d.getBoundingClientRect().width;
       return {compact:q.dataset.compact,folder:box(d),cap:Math.min(num(s.getPropertyValue('--stack-tab-max'))/100*fw,fw-(num(s.getPropertyValue('--stack-r-tab'))+num(s.getPropertyValue('--stack-r')))*rem),
         tab:{...box(dh),name:name(dh),shown:shown(d),menu:menu(d)},
-        quiet:{...box(qh),name:name(qh),meta:box(qh.querySelector(':scope > .stack-meta')),pad:num(getComputedStyle(qh).paddingRight),shown:shown(q),menu:menu(q)},
+        quiet:{...box(qh),name:name(qh),meta:box(qh.querySelector('.stack-meta')),pad:num(getComputedStyle(qh).paddingRight),shown:shown(q),menu:menu(q)},
         overflow:document.documentElement.scrollWidth>innerWidth}})()`);
     const p = await open(topic, 'phone', topic, ids.root);
     await p.send('Emulation.setDeviceMetricsOverride', { ...DEVICES.phone, width: 320 });
@@ -9622,10 +9622,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     for (const theme of ['light', 'dark']) { await dossierTheme(p, theme); rest[theme] = await measure(p); await shot(p, `title-bar-reserve-320-rest-${theme}`); }
     await dossierTheme(p, 'light');
     // A tap selects the quiet row, then the dossier's tab, as a person does: each shows its ⋯.
-    await centre(p, stack(ids.quiet)); await tap(p, `${stack(ids.quiet)} > [data-id] .stack-head > .stack-meta`);
+    await centre(p, stack(ids.quiet)); await tap(p, `${stack(ids.quiet)} > [data-id] .stack-head .stack-meta`);
     await until(async () => (await measure(p)).quiet.shown, 'the tap selects the quiet row and its ⋯ shows');
     const quiet = await measure(p); await shot(p, 'title-bar-reserve-320-quiet-selected-light');
-    await centre(p, stack(ids.root)); await tap(p, `${stack(ids.root)} > [data-id] .stack-head > .stack-who`);
+    await centre(p, stack(ids.root)); await tap(p, `${stack(ids.root)} > [data-id] .stack-head .stack-who`);
     await until(async () => (await measure(p)).tab.shown, 'the tap selects the dossier and its ⋯ shows');
     const tab = await measure(p); await shot(p, 'title-bar-reserve-320-tab-selected-light');
     observations.push({ name: 'hidden title bar glyphs reserve nothing', engine, rest, quiet, tab });

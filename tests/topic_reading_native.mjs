@@ -218,7 +218,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     const row = !await p.evaluate(`document.querySelector(${JSON.stringify(words(id))})?.getClientRects().length > 0`);
     // The left edge now belongs to the separate reply chevron. Light the
     // head on its author text, which still opens the head's own message.
-    const target = row ? card(id) + ' > .stack-head > .stack-who' : offWords && device === 'laptop' ? card(id) + ' > .message-author' : words(id);
+    const target = row ? card(id) + ' > .stack-head .stack-who' : offWords && device === 'laptop' ? card(id) + ' > .message-author' : words(id);
     if (device === 'phone') await tap(p, target); else await p.point(target, 'move');
     await until(async () => (await lit(p)).includes(id) && (await bar(p) === null) === row, `${device}: ${id} lights, ${row ? 'with no bar on a head shown as one row' : 'with its bar'}`);
   };
@@ -1101,7 +1101,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       // The finger down on the head; the star on another device; the page reads the topic's acts and the dossiers'
       // places again; then the finger lifts.
       await centre(p, card(ids.ask));
-      await tap(p, card(ids.ask) + ' > .stack-head > .stack-who', 'corner', async () => {
+      await tap(p, card(ids.ask) + ' > .stack-head .stack-who', 'corner', async () => {
         await p.evaluate(`(window.watched = false, window.watchFor = ${JSON.stringify({ read: 'stack_positions', words: ids.ask })})`);
         await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: target, operation_id: topic + '-star', args: { starred: true } });
         await until(() => p.evaluate('window.watched === true && window.fetchesOut === 0'), 'phone: the page reads the dossiers\' places after the star');

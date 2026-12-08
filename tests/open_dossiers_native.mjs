@@ -285,7 +285,7 @@ try {
       await page.waitForFunction(id => document.activeElement.closest('#messages .reply-stack')?.dataset.stack === id, roots[22]);
       assert.ok(requests.slice(before).some(request => request.name === 'topic_messages' && request.args.dossier_id === roots[22]));
       assert.equal(requests.slice(before).some(request => request.name === 'topic_dossiers' && request.args.cursor), false);
-      const jumpTop = (await section(roots[22]).locator('.stack-head').boundingBox()).y;
+      const jumpTop = (await section(roots[22]).locator('.stack-head-card > .stack-head').boundingBox()).y;
       assert.ok(jumpTop > -5 && jumpTop < 65, `header is at the top (${jumpTop})`);
       await page.waitForFunction(id => document.querySelector(`#things button[data-open-dossier="${id}"]`)?.getAttribute('aria-current') === 'true', roots[22]);
       if (phone) await page.locator('#things-open').tap();

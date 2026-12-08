@@ -92,7 +92,7 @@ try {
   if (mode === 'candidate') {
     if (phone) {
       for (const key of ['starred', 'reply']) {
-        const mark = stack(ids[key]).locator('.stack-head > .archive-title-star');
+        const mark = stack(ids[key]).locator('.stack-head .archive-title-star');
         await mark.waitFor();
         assert.equal(await mark.textContent(), '★︎');
         assert.equal(await mark.evaluate(node => getComputedStyle(node).color), colour);

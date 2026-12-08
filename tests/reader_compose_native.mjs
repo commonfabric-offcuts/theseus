@@ -565,7 +565,7 @@ async function run() {
           for (const [i, e] of controls.entries()) for (const f of controls.slice(i + 1)) if (!apart(e.getBoundingClientRect(), f.getBoundingClientRect())) over.push(`${e.id}/${f.id}`);
           const top = Math.min(...controls.map(e => e.getBoundingClientRect().top)), border = parseFloat(getComputedStyle(document.querySelector('.reader-header')).borderBottomWidth);
           // The name of the dossier the message is in, as its tab in the topic's feed shows it (item 561).
-          const tab = document.querySelector(`#messages [data-id="${id}"]`)?.closest('[data-stack]')?.querySelector(':scope .stack-head > .stack-name')?.textContent ?? null;
+          const tab = document.querySelector(`#messages [data-id="${id}"]`)?.closest('[data-stack]')?.querySelector(':scope .stack-head .stack-name')?.textContent ?? null;
           // The title's own button, which clips it (aim.css): whether the name fits, whether an ellipsis cuts what does not,
           // how many line boxes its words take, its height against one of them, and any control it runs into.
           const button = title.querySelector('.reader-topic'), style = button && getComputedStyle(button), words = document.createRange();
