@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HealthPage, healthLines, healthProblems } from '../web/health.mjs';
 import { CHECKING_WORDS, HealthLight, LIT_WORDS, UNREAD_WORDS, standing } from '../web/health-light.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const NOW = new Date(2026, 10, 7, 9, 0).getTime();
 const MIN = 60 * 1000;
@@ -12,6 +13,35 @@ const runner = (state, extra = {}) => ({ live: state === 'running', state, since
 const agent = (id, extra = {}) => ({ actor_id: id, name: id, route: 'codex_queue', waiting: 0, waiting_since_ms: null, next_due_ms: null, reached_ms: NOW - 90 * MIN, ...extra });
 const failing = (reason, why, extra = {}) => ({ count: 5, since_ms: NOW - 60 * MIN, outcome: 'error', reason, why, ...extra });
 const answer = (extra = {}) => ({ red: [], runner: runner('running', { started_ms: NOW - 120 * MIN }), agents: [], machine: { load: [1, 1, 1], cpus: 8 }, release: null, read_ms: NOW, ...extra });
+
+test('Health links to current refresh work and clears it on the next read', async () => {
+  const doc = miniDocument();
+  const host = doc.createElement('div');
+  const item = { kind: 'cover_refresh', topic_id: 't1', message_id: 'root', topic_title: 'Release queue',
+    requested_ms: NOW - 10 * MIN, agent: 'Builder' };
+  const post = { topic_id: 't1', message_id: 'post', topic_title: 'Release queue', sent_ms: NOW - 5 * MIN,
+    agent: 'Builder', owner_name: 'Tony', post_preview: 'Can you check the…' };
+  let report = answer({ red: ['owner_posts', 'refresh_requests'],
+    refresh_requests: { items: [item], more: false }, owner_posts: { items: [post], more: false } });
+  const page = new HealthPage({ host, doc, read: async () => report, now: () => NOW });
+  await page.load();
+  const line = host.querySelector('[data-key=refresh-requests]');
+  assert.match(line.querySelector('summary').text, /Refresh requests: 1 waiting on agents/);
+  assert.equal(line.querySelector('a').text, 'Cover refresh in Release queue');
+  assert.equal(line.querySelector('a').href, '/?topic=t1&message=root');
+  const posted = host.querySelector('[data-key=owner-posts]');
+  assert.match(posted.querySelector('summary').text, /Posts to agents: 1 waiting on agents/);
+  assert.equal(posted.querySelector('a').text, '“Can you check the…” in Release queue');
+  assert.equal(posted.querySelector('a').href, '/?topic=t1&message=post');
+  assert.deepEqual(healthProblems(report, { now: NOW }), [
+    "Builder hasn't refreshed the cover in Release queue since 8:50 AM.",
+    "Builder hasn't answered Tony's post in Release queue since 8:55 AM.",
+  ]);
+  report = answer();
+  await page.load();
+  assert.equal(host.querySelector('[data-key=refresh-requests]'), null);
+  assert.equal(host.querySelector('[data-key=owner-posts]'), null);
+});
 
 test('Health shows the Build-role warning when Core keeps the previous queue target', () => {
   const warning = 'Queue wakes have no eligible Build agent. The queue still uses build-master.';
