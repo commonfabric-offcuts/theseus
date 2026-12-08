@@ -318,11 +318,6 @@ export function levelOf(state, id) {
   return level === 'head' && !state.coordination.has(id) ? 'folded' : level;
 }
 
-export function closePeek(state, id) {
-  state.peeked.delete(id);
-  state.replySources?.delete(id);
-}
-
 // An explicit choice starts a fresh partial view. Replies that were unread or
 // starred when drawn stay put while read or unstarred, until the person
 // changes the stack state.
@@ -339,8 +334,8 @@ export function setLevel(state, stack, level, { save = false } = {}) {
   state.openRuns.delete(stack.id);
   state.newOpen?.delete(stack.id);
   state.recordOpen?.delete(stack.id);
-  closePeek(state, stack.id);
-  for (const item of stack.replies) { state.kept.delete(item.id); state.unreadKept.delete(item.id); state.reading?.delete(item.id); closePeek(state, item.id); }
+  state.peeked.delete(stack.id);
+  for (const item of stack.replies) { state.kept.delete(item.id); state.unreadKept.delete(item.id); state.reading?.delete(item.id); state.peeked.delete(item.id); }
   if (level !== 'open') {
     state.filling?.recollapsed.add(stack.dossier);
     for (const item of [stack.head, ...stack.replies]) state.revealedFilled?.delete(item.id);
@@ -1021,7 +1016,7 @@ function paintAnswerPair(section, answer, { state, messages, nameOf, doc }) {
   reply.setAttribute('aria-label', `${label.textContent} · ${author.textContent}: ${answerWords}`);
   reply.setAttribute('aria-expanded', String(state.peeked.has(answer.id)));
   reply.onclick = () => {
-    if (state.peeked.has(answer.id)) closePeek(state, answer.id);
+    if (state.peeked.has(answer.id)) state.peeked.delete(answer.id);
     else state.peeked.add(answer.id);
     state.again();
   };
@@ -1830,7 +1825,7 @@ function paintStack(section, stack, byId, context) {
   const key = coverKey(cover, coverContext);
   const hasRecord = hasDossierRecord(state, stack, cover);
   const record = hasRecord && level !== 'open' ? state.recordOpen.has(stack.id) : null;
-  const isReplySource = item => state.replySources.has(item.id);
+  const isReplySource = item => state.replySources.has(item.id) && state.peeked.has(item.id);
   const whole = single || open || stack.dossier !== stack.id || stack.head.yours?.note === true ||
     state.writing.has(stack.id) || record === false && isReplySource(stack.head);
   if (!record) {
@@ -1900,7 +1895,7 @@ function paintStack(section, stack, byId, context) {
       if (record) {
         state.recordOpen.delete(stack.id);
         for (const item of [stack.head, ...stack.replies]) {
-          closePeek(state, item.id);
+          state.peeked.delete(item.id);
           state.reading.delete(item.id);
         }
       } else {
@@ -1953,7 +1948,7 @@ function paintStack(section, stack, byId, context) {
           state.newOpen.delete(stack.id);
           for (const item of stack.replies) {
             state.unreadKept.delete(item.id);
-            if (state.contextRows.has(item.id)) closePeek(state, item.id);
+            if (state.contextRows.has(item.id)) state.peeked.delete(item.id);
           }
         } else state.newOpen.add(stack.id);
         state.again();
@@ -2216,6 +2211,9 @@ function hasCardWriting(entry) {
   return card?.getAttribute('data-card-reply') != null || card?.getAttribute('data-card-edit') != null;
 }
 
+function forgetClosedReplySources(state) {
+  for (const id of state.replySources) if (!state.peeked.has(id)) state.replySources.delete(id);
+}
 
 // Repaint existing affected folders without gathering, sorting or reconciling
 // the outer list. False asks the caller to use the ordinary arrangement owner.
@@ -2249,6 +2247,7 @@ export function repaintStackReading(list, ids, messages) {
       ...(source ? { sourceStack: { ...source, head: messages.get(source.head.id), replies: source.replies.map(item => messages.get(item.id)) } } : {}) }, section, byId });
   }
   const { keep = () => false, unread = () => false, nameOf = id => id, colorOf = () => null, doc = list.ownerDocument } = frame.options;
+  forgetClosedReplySources(state);
   const active = list.contains(doc.activeElement) ? doc.activeElement : null, moved = [];
   const restoreFocus = keepArrangementFocus(doc, active);
   try {
@@ -2289,6 +2288,7 @@ export function repaintStackReading(list, ids, messages) {
 export function arrangeStacks(list, messages, options = {}) {
   const { keep = () => false, unread = () => false, quiet = () => false, viewer = null, nameOf = id => id, colorOf = () => null, on = null, home = null, coordinationHost = null, doc = list.ownerDocument } = options;
   const state = stackState(list);
+  forgetClosedReplySources(state);
   Object.assign(state, { viewer, colorOf, actorName: options.actorName ?? nameOf, keepArchivedStarred: options.keepArchivedStarred,
     headerUnread: options.headerUnread,
     again: on?.arrange ?? (() => arrangeStacks(list, messages, options)) });
