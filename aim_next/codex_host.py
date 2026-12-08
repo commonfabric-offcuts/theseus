@@ -462,7 +462,7 @@ def seat_bootstrap(config):
     elif getattr(config, 'instructions', ''):
         instructions = 'Seat startup: use the configured standing role below. '
     else:
-        instructions = 'Seat startup: Core delivers your standing prompt with your first work delivery. '
+        instructions = 'Seat startup: Use the standing prompt if Core includes one with your first work delivery. '
     work_copies = seat_file.parent / 'work-copies' / seat_file.name
     if work_copies.is_file() and not work_copies.is_symlink() and not work_copies.parent.is_symlink():
         instructions += 'Also read ' + str(work_copies) + ' for your own released work copies. '

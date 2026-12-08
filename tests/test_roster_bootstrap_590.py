@@ -114,7 +114,7 @@ class RosterBootstrap(unittest.TestCase):
         self.assertEqual(route.reasoning_effort, "medium")
         start = next(request for request in self.wire(home) if request["method"] == "thread/start")
         startup = start["params"]["developerInstructions"]
-        self.assertIn("Core delivers your standing prompt with your first work delivery.", startup)
+        self.assertIn("Use the standing prompt if Core includes one with your first work delivery.", startup)
         self.assertNotIn("docs/seats/harbor-builder.md", startup)
         self.assertEqual(Path(route.cwd).parent.parent.parent, self.destination)
         auditor = broker_routes.load_hosted_config(map_file["routes"]["harbor-auditor"])
