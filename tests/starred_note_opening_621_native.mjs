@@ -15,7 +15,7 @@ const topic = 't-' + '1'.repeat(32), other = 't-' + '2'.repeat(32);
 const item = '621-starred-note', words = 'The note opens while reply recovery continues.';
 const reply = 'An unsent reply to keep in the composer.';
 const revised = 'The note changed before its owning topic opened.';
-const racingRevision = mode === 'revision';
+const racingRevision = mode === 'revision', missingEditor = mode === 'editor-fallback';
 const report = { engine, width, mode, samples: [], errors: [] };
 let browser, page;
 
@@ -86,10 +86,16 @@ try {
   page = await context.newPage();
   page.setDefaultTimeout(12000);
   const traffic = [];
-  if (racingRevision) {
+  if (racingRevision || missingEditor) {
     let updated = false;
     await page.route('**/api/view', async route => {
       const query = route.request().postDataJSON();
+      if (query.name === 'topic_opening' && query.args.topic_id === topic && missingEditor) {
+        const response = await route.fetch(), answer = await response.json();
+        assert.ok(answer.editor, 'the fixture must strip actual bundled editor state');
+        await route.fulfill({ response, json: { ...answer, editor: null } });
+        return;
+      }
       if (!updated && query.name === 'topic_opening' && query.args.topic_id === topic) {
         updated = true;
         await command('memory.revise', { item_id: item }, {
@@ -114,7 +120,7 @@ try {
     await star.waitFor();
     const clock = await page.evaluate(() => performance.now()), observed = performance.now();
     const offset = traffic.length;
-    const recorded = mode === 'candidate' ? page.waitForResponse(response =>
+    const recorded = mode === 'candidate' || missingEditor ? page.waitForResponse(response =>
       response.request().method() === 'POST' &&
       response.request().postDataJSON()?.args?.records?.some(row => row.kind === 'topic_open' && row.topic_id === topic)) : null;
     recorded?.catch(() => {});

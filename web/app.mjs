@@ -7019,12 +7019,31 @@ async function initialize() {
     undoFileBatch: () => stackFeed?.undoBatch('file.archive'),
     undoLinkBatch: () => stackFeed?.undoBatch('workspace.link_batch_remove'),
     rememberDossierUndo: (undo, options) => stackFeed?.remember(undo, options) }, { deferNavigation: true });
-  await recoverTopicWriting(opening?.editor, journalRead);
+  const measureNoteOpening = Boolean(pageAnchor && !pageAnchor.revision);
+  const deferWritingForNote = measureNoteOpening && !opening?.editor;
+  if (deferWritingForNote) $('inline-composer').inert = true;
+  else await recoverTopicWriting(opening?.editor, journalRead);
   if (retired) return;
   document.body.dataset.ready = 'true';
+  const stillArriving = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
+  const showArrivingNote = async () => {
+    if (stillArriving() && await openNotebook(pageAnchor.id, { opener: $('main'), initialSource: initialNote }) &&
+        stillArriving()) reportOpening();
+  };
+  // If the bounded opening could not include editor state, let the note
+  // finish first. The same composer recovery takes up its reads afterward.
+  const deferredWriting = deferWritingForNote ? run(async () => {
+    await Promise.resolve();
+    try {
+      await showArrivingNote();
+    } finally {
+      if (!retired) await recoverTopicWriting(null, journalRead);
+    }
+  }) : null;
   // Keep optional stars behind the first version check, without holding
   // readiness or the unread destination on that check.
   const starsStarted = run(async () => {
+    if (deferredWriting) await deferredWriting;
     await inlineDiscovery;
     if (retired) return false;
     panes.outline?.startStars(shell.handles);
@@ -7040,7 +7059,6 @@ async function initialize() {
       send: row => actionReporter({ instanceId: bootstrap.instance_id, send: envelope => openApi.command(envelope),
         authority: () => registry.runtime.current })([row], row.id) });
   };
-  const measureNoteOpening = Boolean(pageAnchor && !pageAnchor.revision);
   if (!measureNoteOpening) reportOpening();
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   shell.finishReady?.(thisRun);
@@ -7051,7 +7069,7 @@ async function initialize() {
   finishWritingArrival = () => {
     finishWritingArrival = null;
     // Recovery can finish after the outline has already landed another choice.
-    const still = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
+    const still = stillArriving;
     if (!still()) {
       if (openingPeopleLink && !retired && !topicUnavailable) shell.rename(route, location.hash);
       finishLinkedOpening();
@@ -7094,10 +7112,8 @@ async function initialize() {
       // Back from a reply stack in another topic, by the way back its Reader showed.
       notebookSheetOf().resume();
     }
-    if (pageAnchor) run(async () => {
-      if (pageAnchor.revision) return openSource(await pageSource(pageAnchor), $('main'));
-      if (await openNotebook(pageAnchor.id, { opener: $('main'), initialSource: initialNote }) && still()) reportOpening();
-    });
+    if (pageAnchor?.revision) run(async () => openSource(await pageSource(pageAnchor), $('main')));
+    else if (pageAnchor && !deferWritingForNote) run(showArrivingNote);
   };
   if (!holdCardReplyRestores) finishWritingArrival();
   if (['topic-rename', 'topic-settings'].includes(route.act) && consumeMenuRoute(route)) run(() => runTopicMenuAction(topic, route.act.slice(6)));
