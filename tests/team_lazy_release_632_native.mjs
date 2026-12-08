@@ -142,7 +142,7 @@ async function check(engine, width, theme, action, failure) {
           await card.waitFor();
         }
         if (directTeam) {
-          assert.equal(await all.getAttribute('aria-pressed'), 'true');
+          assert.equal(await all.getAttribute('aria-checked'), 'true');
           const outcome = form.locator('[data-outcome=w1]');
           await outcome.waitFor();
           assert.equal(await outcome.getAttribute('aria-pressed'), 'false');
