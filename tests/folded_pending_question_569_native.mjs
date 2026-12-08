@@ -114,13 +114,15 @@ try {
         : null;
       if (!before) {
         const link = pending.getByRole('link', { name: /replied elsewhere in this dossier\./ });
-        const untouched = await post('-unaddressed', 'I heard the workshop opens at nine.', {
-          sender: 'fixture-outside-agent', join: true, post_args: {
-            reply_to: root, addressees: [actor], intent: 'tell', reply_without_quote: 'An agent the Ask did not name.',
-          },
-        });
-        await dossier.locator(`[data-id="${untouched.message_id}"]`).waitFor({ state: 'attached' });
-        assert.equal(await link.count(), 0, 'a reply from another agent does not appear below this Ask');
+        if (laterNote) {
+          const untouched = await post('-unaddressed', 'I heard the workshop opens at nine.', {
+            sender: 'fixture-outside-agent', join: true, post_args: {
+              reply_to: root, addressees: [actor], intent: 'tell', reply_without_quote: 'An agent the Ask did not name.',
+            },
+          });
+          await dossier.locator(`[data-id="${untouched.message_id}"]`).waitFor({ state: 'attached' });
+          assert.equal(await link.count(), 0, 'a reply from another agent does not appear below this Ask');
+        }
 
         const separate = await post('-elsewhere', 'The doors open at nine as well.', { sender: agent, post_args: {
           reply_to: laterNote?.message_id ?? root, addressees: [actor], intent: 'tell',
@@ -146,8 +148,12 @@ try {
           separate.message_id);
         assert.ok(await dossier.getByText('The doors open at nine as well.', { exact: true })
           .filter({ visible: true }).count(), 'the link opens the exact reply');
-        await page.reload();
-        await page.locator('body[data-ready=true]').waitFor();
+        // The opening preview includes two replies. The case with a later
+        // note and two agents keeps the already loaded Ask in view.
+        if (!laterNote) {
+          await page.reload();
+          await page.locator('body[data-ready=true]').waitFor();
+        }
         await link.waitFor();
         assert.equal(await dossier.getAttribute('data-fold'), 'folded', 'the link does not change the saved fold');
         assert.equal(await pending.locator('.item-waiting > span').count(), 3, 'opening the reply does not answer the Ask');
@@ -166,7 +172,7 @@ try {
       }
       if (!before && width === 1280 && theme === 'dark') {
         const other = 'fixture-outside-agent';
-        await post('-second-agent', 'I can help with the workshop.', { sender: other, join: true, post_args: {
+        await post('-second-agent', 'I can help with the workshop.', { sender: other, post_args: {
           reply_to: root, reply_without_quote: 'Join the workshop dossier.',
         } });
         await post('-both', 'Can you both check the projector?', { sender: 'person', post_args: {

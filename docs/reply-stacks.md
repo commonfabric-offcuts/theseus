@@ -570,7 +570,8 @@ their acts.
   this dossier. An explicitly addressed reply must include the asker. A plain
   reply must be to the asker's message. The link opens that exact reply,
   even if it was written under a note sent after the Ask. It appears only
-  while the Ask waits, using the messages already loaded.
+  while the Ask waits, using the messages already loaded. An Ask outside the
+  opening preview appears after the reader loads the earlier Record messages.
 - **Sending a reply in a closed Record (item 611).** The source card stays
   open for the visit while the local reply is sent or its draft is restored.
   Its full card takes the place of any Record summary for that message.
