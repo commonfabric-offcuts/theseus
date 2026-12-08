@@ -99,20 +99,29 @@ export function quietDossierMotion(list, change, { leaving = [], returning = [] 
     const rect = box(node);
     return rect && rect.bottom > 0 && rect.top < view.innerHeight ? rect : null;
   };
-  const before = new Map(), ghosts = new Map();
+  const before = new Map(), beforeRoots = new Set(), ghosts = new Map();
   const leavingIds = new Set(leaving), returningIds = new Set(returning);
   for (const node of list.children) {
     const id = node.dataset.stack, rect = id && visibleBox(node);
     if (!rect) continue;
+    // A loaded reply can head the section while the root is outside the page.
+    const root = node.dataset.dossier ?? id;
     before.set(id, rect);
-    if (leavingIds.has(id)) ghosts.set(id, node.cloneNode(true));
+    beforeRoots.add(root);
+    if (leavingIds.has(root)) ghosts.set(root, { ghost: node.cloneNode(true), rect });
   }
   const result = change();
-  const after = new Map([...list.children].filter(node => node.dataset.stack).map(node => [node.dataset.stack, node]));
+  const after = new Map(), shownRoots = new Set();
+  for (const node of list.children) {
+    const id = node.dataset.stack, rect = id && box(node);
+    if (!rect) continue;
+    const root = node.dataset.dossier ?? id;
+    after.set(id, { node, rect, root });
+    shownRoots.add(root);
+  }
   let delay = 0;
-  for (const [id, ghost] of ghosts) {
-    if (box(after.get(id))) continue;
-    const rect = before.get(id);
+  for (const [root, { ghost, rect }] of ghosts) {
+    if (shownRoots.has(root)) continue;
     for (const part of [ghost, ...ghost.querySelectorAll('[id]')]) part.removeAttribute('id');
     ghost.setAttribute('aria-hidden', 'true');
     ghost.inert = true;
@@ -124,10 +133,9 @@ export function quietDossierMotion(list, change, { leaving = [], returning = [] 
     delay = CLOSE_HOLD;
   }
 
-  for (const [id, node] of after) {
-    const rect = box(node), previous = before.get(id);
-    if (!rect) continue;
-    if (returningIds.has(id) && !previous && rect.bottom > 0 && rect.top < view.innerHeight) {
+  for (const [id, { node, rect, root }] of after) {
+    const previous = before.get(id);
+    if (returningIds.has(root) && !beforeRoots.has(root) && rect.bottom > 0 && rect.top < view.innerHeight) {
       node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CLOSE_SLIDE, easing: CLOSE_EASE });
     } else if (previous) {
       const shift = previous.top - rect.top;

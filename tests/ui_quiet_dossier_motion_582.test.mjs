@@ -8,11 +8,11 @@ function fixture(reduced = false) {
     defaultView: { innerHeight: 800, matchMedia: () => ({ matches: reduced }) },
     body: { append(node) { copies.push(node); } },
   };
-  const section = (id, top) => ({
-    dataset: { stack: id }, top, style: {}, isConnected: true,
+  const section = (id, top, dossier = id) => ({
+    dataset: { stack: id, dossier }, top, style: {}, isConnected: true,
     getClientRects() { return [{}]; },
     getBoundingClientRect() { return { top: this.top, bottom: this.top + 120, left: 20, width: 650, height: 120 }; },
-    cloneNode() { return section(id, this.top); },
+    cloneNode() { return section(id, this.top, dossier); },
     setAttribute(key, value) { this[key] = value; },
     removeAttribute() {},
     querySelectorAll() { return []; },
@@ -73,4 +73,18 @@ test('582 reduced motion paints immediately without keeping a copy or starting a
   assert.equal(list.children.length, 0);
   assert.deepEqual(animations, []);
   assert.deepEqual(copies, []);
+});
+
+test('582 confirmed root IDs animate a dossier rendered with a reply as its head', () => {
+  const { list, section, animations, copies } = fixture();
+  const departure = section('loaded-reply', 20, 'earlier-root');
+  const returning = section('returning-reply', 20, 'returned-root');
+  list.children = [departure];
+  quietDossierMotion(list, () => { list.children = [returning]; },
+    { leaving: ['earlier-root'], returning: ['returned-root'] });
+  assert.equal(copies[0]?.dataset.dossier, 'earlier-root');
+  assert.deepEqual(animations.map(({ node, frames }) => [node.dataset.stack, frames]), [
+    ['loaded-reply', [{ opacity: 1 }, { opacity: 0 }]],
+    ['returning-reply', [{ opacity: 0 }, { opacity: 1 }]],
+  ]);
 });
