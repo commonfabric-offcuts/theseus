@@ -469,6 +469,10 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
   gap: 12px;
 }
+.topic-agents-page, .team-agent-day {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
 .team-visiting-author { margin-block-end: 12px; }
 .team-visiting-author > .person-pill {
   justify-self: start;

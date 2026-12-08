@@ -120,6 +120,24 @@ class TeamPreview(TeamCase):
                                            {"workspace_id": "w1"}, {"workspace_revision": version}))["agent"]["id"]
         self.sql("UPDATE hosted_seats SET end_state='ended',end_by='owner',end_ms=?,end_version=1 WHERE agent_id=?", (now, ended))
 
+    def prepare_long_card_copy(self):
+        commits = ("a11edc42" + "a" * 32, "1ff10753" + "b" * 32, "3467c029" + "c" * 32)
+        for index in range(len(commits)):
+            self.topic(f"layout-topic-{index}", f"Check the layout in topic {index + 1}")
+        now = int(time.time() * 1000)
+        for index, commit in enumerate(commits):
+            self.post(f"Approved, on `{commit}`. The checks passed.", ms=now + index,
+                      actor="agent-a", topic=f"layout-topic-{index}")
+        quote = "An earlier direction about changing several controls, keeping the outcome visible, and preserving the existing flow. "
+        own_words = "Please check the revised layout " + "LongQueueLabel" * 9 + " on the phone."
+        self.post("> " + quote * 19 + "\n\n" + own_words, ms=now, addressees=["agent-a"], intent="ask")
+        for index in range(5):
+            self.committed(self.command("memory.create",
+                {"title": f"Layout output {index + 1}", "body": "A record from the layout check.",
+                 "attachments": [], "references": []},
+                {"item_id": f"team-layout-output-{index}", "owner_scope": {"kind": "workspace", "id": "w1"}},
+                {"item_revision": 0}, actor="agent-a"))
+
 
 def main():
     case = TeamPreview("runTest")
@@ -135,6 +153,8 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
+            if "--long-card-copy" in sys.argv:
+                case.prepare_long_card_copy()
         profile = case.path.parent / "team-owner.json"
         write_profile(profile, case.path, case.store.instance_id, "owner", binding=case.binding)
         server = server_for_profile(profile, 0, ROOT / "web")
