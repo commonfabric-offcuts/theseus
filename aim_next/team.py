@@ -626,7 +626,9 @@ class Team(TeamOutputs):
         member = self._team_card_members(db, actor, workspace["id"], [agent])[0]
         roles = self._team_roles(db, actor, agent)
         seat = db.execute(
-            "SELECT s.id,s.workspace_id,s.version,s.state,s.end_state,s.model,s.reasoning_effort "
+            "SELECT s.id,s.workspace_id,s.version,s.state,s.end_state,s.model,s.reasoning_effort,"
+            "EXISTS (SELECT 1 FROM workspace_members origin_member WHERE origin_member.workspace_id=s.workspace_id "
+            "AND origin_member.actor_id=s.agent_id) AS origin_member "
             "FROM hosted_seats s WHERE s.agent_id=? AND EXISTS (SELECT 1 FROM workspace_members m "
             "WHERE m.workspace_id=s.workspace_id AND m.actor_id=?)", (agent, actor)).fetchone()
         runtime = None
@@ -638,7 +640,8 @@ class Team(TeamOutputs):
                 "seat_request_id": seat["id"], "workspace_id": origin["id"], "seat_revision": seat["version"],
                 "model": seat["model"], "reasoning_effort": seat["reasoning_effort"],
                 "state": seat["end_state"] or seat["state"],
-                "can_end": may_end, "may_edit": may_end and seat["state"] == "ready" and bool(member["enabled"]),
+                "can_end": may_end, "may_edit": bool(
+                    may_end and seat["state"] == "ready" and member["enabled"] and seat["origin_member"]),
                 "models": list(SEAT_MODELS), "efforts": list(HOSTED_EFFORTS),
             }
 

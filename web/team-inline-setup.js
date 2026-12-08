@@ -11,8 +11,8 @@ function element(doc, tag, words, cls) {
 }
 
 export class TeamInlineSetup {
-  constructor({ host, page, row, close, colors, allowColor, onRetired }) {
-    Object.assign(this, { host, page, row, close, colors, allowColor, onRetired });
+  constructor({ host, page, row, close, colors, allowColor, retainRetirement }) {
+    Object.assign(this, { host, page, row, close, colors, allowColor, retainRetirement });
     this.doc = host.ownerDocument;
     this.actor = row.actor_id;
     this.name = row.name || this.actor;
@@ -28,7 +28,9 @@ export class TeamInlineSetup {
     this.notice.setAttribute('role', 'status');
     this.body = this.el('div', undefined, 'agent-setup-body');
     this.stage = this.el('div');
-    this.host.append(header, this.body, this.stage, this.notice);
+    this.retry = this.button('Retry previous change', () => void this.retryChange());
+    this.retry.hidden = !this.pending.size;
+    this.host.append(header, this.body, this.stage, this.notice, this.retry);
   }
 
   el(tag, words, cls) { return element(this.doc, tag, words, cls); }
@@ -57,8 +59,13 @@ export class TeamInlineSetup {
       this.notice.textContent = '';
       this.body.replaceChildren();
       if (this.allowColor && this.colors) this.body.append(this.colorSection());
-      this.body.append(this.harness(), this.outcomes(setup));
-      if (this.row.kind === 'hosted') this.body.append(this.runtime(setup.runtime));
+      this.harnessHost = this.el('div');
+      this.harnessHost.append(this.harness());
+      this.outcomeHost = this.el('div');
+      this.runtimeHost = this.el('div');
+      this.paintSettings(setup);
+      this.body.append(this.harnessHost, this.outcomeHost);
+      if (this.row.kind === 'hosted') this.body.append(this.runtimeHost);
       this.editorHost = this.el('div');
       this.body.append(this.editorHost);
       if (setup.can_edit_roles) {
@@ -79,6 +86,11 @@ export class TeamInlineSetup {
     }
   }
 
+  paintSettings(setup) {
+    this.outcomeHost.replaceChildren(this.outcomes(setup));
+    if (this.row.kind === 'hosted') this.runtimeHost.replaceChildren(this.runtime(setup.runtime));
+  }
+
   async read(cursor = null) {
     const answer = await this.page.read('workspace_team_agent_setup', {
       workspace_id: this.page.workspace, actor_id: this.actor, limit: 12, ...(cursor && { cursor }),
@@ -90,7 +102,7 @@ export class TeamInlineSetup {
   }
 
   leave() {
-    if (this.writing || this.editor?.saving) return;
+    if (this.writing || this.editor?.saving || this.pending.has('retire')) return;
     this.closed = true;
     if (this.retirement) this.page.management?.keepUndo(this.retirement);
     this.close();
@@ -149,8 +161,7 @@ export class TeamInlineSetup {
           const present = !item.present;
           const result = await this.send(chip, item.workspace_id, 'workspace.member_set',
             { workspace_id: item.workspace_id }, { actor_id: this.actor, present },
-            { workspace_revision: item.workspace_revision },
-            result => result.actor_id === this.actor && result.workspace_id === item.workspace_id && result.present === present);
+            { workspace_revision: item.workspace_revision });
           if (!result) return;
           item.present = result.present;
           item.workspace_revision = result.version;
@@ -234,9 +245,7 @@ export class TeamInlineSetup {
   async seatWrite(control, runtime, kind, args) {
     const result = await this.send(control, kind, kind,
       { workspace_id: runtime.workspace_id, seat_request_id: runtime.seat_request_id },
-      args, { seat_revision: runtime.seat_revision },
-      result => result.workspace_id === runtime.workspace_id && result.seat_request_id === runtime.seat_request_id &&
-        result.seat?.agent_id === this.actor && Number.isSafeInteger(result.seat.version));
+      args, { seat_revision: runtime.seat_revision });
     if (result) runtime.seat_revision = result.seat.version;
     return result;
   }
@@ -271,7 +280,12 @@ export class TeamInlineSetup {
   }
 
   updateRow(row) {
+    const seatChanged = this.row.seat_state !== row.seat_state;
     this.row = row;
+    if (seatChanged && this.harnessHost) {
+      this.harnessHost.replaceChildren(this.harness());
+      void this.readSettings();
+    }
     if (this.facts) this.paintRetire();
   }
 
@@ -326,18 +340,8 @@ export class TeamInlineSetup {
       const confirm = this.button('Retire', async () => {
         const result = await this.send(confirm, 'retire', 'agent.retire',
           { actor_id: this.actor }, { workspace_id: this.page.workspace, ...(select.value && { handoff_to: select.value }) },
-          {}, result => result.actor_id === this.actor && typeof result.retirement_id === 'string' && Number.isSafeInteger(result.undo_until_ms));
-        if (!result) return;
-        this.retirement = result.retirement_id;
-        this.body.hidden = true;
-        this.host.dataset.retired = '';
-        this.stage.replaceChildren(this.el('p', 'Retired just now. Undo stays on its receipt until its deadline.'));
-        this.onRetired?.(result);
-        this.page.management?.showUndo(this.name, result.retirement_id,
-          Math.max(0, result.undo_until_ms - Date.now()), this.actor, false, {
-            host: this.stage, finished: () => { if (this.current()) this.leave(); },
-          });
-        void this.page.reload();
+          {});
+        if (result) this.showRetired(result);
       }, 'agent-setup-danger');
       form.append(this.el('h3', `Retire ${this.name}. Its open work:`), select, counts, confirm, this.button('Cancel', () => {
         if (this.writing || this.pending.has('retire')) return;
@@ -352,28 +356,101 @@ export class TeamInlineSetup {
     } finally { opener.disabled = false; }
   }
 
-  async send(control, key, kind, target, args, expected, matches) {
-    if (!this.current() || this.writing || !this.page.send) return null;
-    const attempt = this.pending.get(key) ?? { operation: crypto.randomUUID(), target, args, expected };
+  showRetired(result) {
+    this.retirement = result.retirement_id;
+    this.body.hidden = true;
+    this.host.dataset.retired = '';
+    this.stage.replaceChildren(this.el('p', 'Retired just now. Undo stays on its receipt until its deadline.'));
+    this.page.management?.showUndo(this.name, result.retirement_id,
+      Math.max(0, result.undo_until_ms - Date.now()), this.actor, false, {
+        host: this.stage, finished: () => { if (this.current()) this.leave(); },
+      });
+    void this.page.reload();
+  }
+
+  matches(attempt, result) {
+    if (!result) return false;
+    const { kind, target, args } = attempt;
+    if (kind === 'workspace.member_set') return result.actor_id === this.actor &&
+      result.workspace_id === target.workspace_id && result.present === args.present && Number.isSafeInteger(result.version);
+    if (kind === 'agent.retire') return result.actor_id === this.actor && result.handoff_to === (args.handoff_to ?? null) &&
+      typeof result.retirement_id === 'string' && Number.isSafeInteger(result.undo_until_ms);
+    if (result.workspace_id !== target.workspace_id || result.seat_request_id !== target.seat_request_id ||
+        result.seat?.agent_id !== this.actor || !Number.isSafeInteger(result.seat.version)) return false;
+    if (kind === 'workspace.hosted_seat_end') return ['ending', 'ended'].includes(result.seat.state);
+    return Object.entries(args).every(([field, value]) => result.seat[field] === value);
+  }
+
+  async retryChange() {
+    const [saved] = this.pending;
+    if (!saved) return;
+    const [key, attempt] = saved;
+    const result = await this.sendAttempt(this.retry, key, attempt);
+    if (!result) return;
+    if (attempt.kind === 'agent.retire') {
+      this.showRetired(result);
+      return;
+    }
+    await this.readSettings('The previous change was confirmed.');
+    if (this.current()) this.done.focus({ preventScroll: true });
+    void this.page.reload();
+  }
+
+  async readSettings(words) {
+    const request = this.settingsRead = Symbol();
+    try {
+      const setup = await this.read();
+      if (!setup || this.settingsRead !== request) return;
+      this.facts = setup;
+      this.paintSettings(setup);
+      if (words) this.notice.textContent = words;
+    } catch (error) {
+      if (this.current() && this.settingsRead === request) this.notice.textContent = error.message;
+    }
+  }
+
+  async send(control, key, kind, target, args, expected) {
+    if (!this.current() || this.writing || this.editor?.saving || !this.page.send) return null;
+    if (this.pending.size) {
+      this.notice.textContent = 'Retry the previous change before saving another.';
+      this.retry.focus({ preventScroll: true });
+      return null;
+    }
+    const attempt = { operation: crypto.randomUUID(), kind, target, args, expected };
     this.pending.set(key, attempt);
-    this.writing = this.done.disabled = control.disabled = true;
+    if (kind === 'agent.retire') this.retainRetirement?.(true);
+    return this.sendAttempt(control, key, attempt);
+  }
+
+  async sendAttempt(control, key, attempt) {
+    if (!this.current() || this.writing || this.editor?.saving || !this.page.send || !this.facts) return null;
+    this.writing = this.done.disabled = control.disabled = this.retry.disabled = true;
     this.notice.textContent = '';
     try {
-      const receipt = await this.page.send(kind, attempt.target, attempt.args, attempt.expected, attempt.operation);
-      if (receipt?.operation_id !== attempt.operation || receipt.kind !== kind || receipt.instance_id !== this.facts.instance_id)
-        throw Error('The result could not be confirmed. Use the same control to retry.');
-      if (receipt.status === 'committed' && receipt.recorded && matches(receipt.result)) {
+      const receipt = await this.page.send(attempt.kind, attempt.target, attempt.args, attempt.expected, attempt.operation);
+      if (receipt?.operation_id !== attempt.operation || receipt.kind !== attempt.kind || receipt.instance_id !== this.facts.instance_id)
+        throw Error('The result could not be confirmed. Retry the previous change.');
+      if (receipt.status === 'committed' && receipt.recorded && this.matches(attempt, receipt.result)) {
         this.pending.delete(key);
         return this.current() ? receipt.result : null;
       }
-      if (receipt.status === 'rejected' && (receipt.recorded || receipt.error?.retryable === false)) this.pending.delete(key);
-      if (this.current()) this.notice.textContent = receipt.error?.message ?? 'The result is unknown. Use the same control to retry.';
+      if (receipt.status === 'rejected' && (receipt.recorded || receipt.error?.retryable === false)) {
+        this.pending.delete(key);
+        if (attempt.kind === 'agent.retire') this.retainRetirement?.(false);
+      }
+      if (!this.current()) return null;
+      if (receipt.error?.code === 'REVISION_CONFLICT') {
+        await this.readSettings('This changed elsewhere. The current settings are shown.');
+        this.done.focus({ preventScroll: true });
+      } else this.notice.textContent = receipt.error?.message ?? 'The result is unknown. Retry the previous change.';
       return null;
     } catch (error) {
       if (this.current()) this.notice.textContent = error.message;
       return null;
     } finally {
-      this.writing = this.done.disabled = control.disabled = false;
+      this.writing = control.disabled = this.retry.disabled = false;
+      this.done.disabled = Boolean(this.editor?.saving);
+      this.retry.hidden = !this.pending.size;
     }
   }
 }

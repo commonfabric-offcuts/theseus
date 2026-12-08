@@ -36,6 +36,14 @@ class TeamInlineSetupCase(ReaderCase):
         self.assertEqual(self.setup_view(reader="agent-b")["roles"], answer["roles"])
         self.assertFalse(self.setup_view(reader="agent-b")["can_edit_roles"])
 
+    def test_outcomes_cursor_round_trips_the_outcome_id(self):
+        self.committed(self.command("workspace.create", {"id": "another", "title": "Another outcome"}))
+        first = self.setup_view(limit=1)
+        self.assertEqual(first["next_cursor"], "another")
+        next_page = self.setup_view(limit=1, cursor=first["next_cursor"])
+        self.assertEqual([row["workspace_id"] for row in next_page["items"]], ["w1"])
+        self.assertIsNone(next_page["next_cursor"])
+
     def test_runtime_changes_require_the_seat_owner_and_the_read_revision(self):
         seat = self.ready_seat()
         target = {"workspace_id": "w1", "seat_request_id": seat["id"]}
@@ -59,3 +67,14 @@ class TeamInlineSetupCase(ReaderCase):
         with closing(_connect(self.path)[0]) as db:
             self.assertEqual(self.store._seat_turn_runtime(db, seat["agent_id"]), desired)
             self.assertEqual(self.store._seat_turn_runtime(db, "agent-a"), {})
+
+    def test_runtime_permissions_follow_the_seats_origin(self):
+        seat = self.ready_seat()
+        actor = seat["agent_id"]
+        self.committed(self.command("workspace.create", {"id": "second", "title": "Second Team", "team": [actor]}))
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": actor, "present": False},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+        facts = self.setup_view(agent=actor, workspace_id="second")
+        self.assertFalse(facts["runtime"]["may_edit"])
+        self.assertTrue(facts["runtime"]["can_end"])

@@ -162,7 +162,8 @@ export class TeamCardViews {
     const setupOpen = mounted?.setup && !mounted.setup.closed && !mounted.card.hasAttribute('data-retiring-agent');
     const sameRights = setupOpen && page.canEdit(row) === page.canEdit(mounted.setup.row) &&
       mounted.setup.row.enabled === row.enabled;
-    if (mounted?.signature === signature || sameRights) {
+    const retaining = mounted && this.retiring.get(row.actor_id) === mounted.card;
+    if (mounted?.signature === signature || sameRights || retaining) {
       if (setupOpen) mounted.setup.updateRow(row);
       page.buttons.set(row.actor_id, mounted.buttons);
       return mounted.card;
@@ -230,9 +231,10 @@ export class TeamCardViews {
         card.append(host);
         entry.setup = openInlineAgentSetup(host, page, row, {
           allowColor: row.actor_id !== this.reader, close: finish,
-          onRetired: () => {
-            card.dataset.retiringAgent = '';
-            this.retiring.set(row.actor_id, card);
+          retainRetirement: retained => {
+            card.toggleAttribute('data-retiring-agent', retained);
+            if (retained) this.retiring.set(row.actor_id, card);
+            else this.retiring.delete(row.actor_id);
           },
         });
       }, 'agent-card-gear');

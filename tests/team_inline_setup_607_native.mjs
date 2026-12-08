@@ -69,8 +69,33 @@ try {
         assert.equal(runtime.status, 'committed', JSON.stringify(runtime));
         await setup.getByText('Saved. Applies from the next fresh turn.', { exact: true }).waitFor();
         const effort = setup.getByRole('combobox', { name: 'Reasoning effort', exact: true });
-        const [effortReceipt] = await Promise.all([sent('workspace.hosted_seat_runtime_set'), effort.selectOption('high')]);
-        assert.equal(effortReceipt.status, 'committed', JSON.stringify(effortReceipt));
+        if (id === '1280-light-quiet' && surface === 'gallery') {
+          const operations = [];
+          const commandRoute = async route => {
+            const request = route.request().postDataJSON();
+            if (request?.kind !== 'workspace.hosted_seat_runtime_set') return route.continue();
+            operations.push(request);
+            if (operations.length !== 1) return route.continue();
+            const response = await route.fetch();
+            assert.equal((await response.json()).status, 'committed');
+            return route.abort();
+          };
+          await page.route('**/api/command', commandRoute);
+          await effort.selectOption('high');
+          const retry = setup.getByRole('button', { name: 'Retry previous change', exact: true });
+          await retry.waitFor();
+          await effort.selectOption('xhigh');
+          assert.equal(operations.length, 1);
+          const [receipt] = await Promise.all([sent('workspace.hosted_seat_runtime_set'), press(retry)]);
+          assert.equal(receipt.status, 'committed');
+          assert.equal(operations[1].operation_id, operations[0].operation_id);
+          assert.deepEqual(operations[1].args, { reasoning_effort: 'high' });
+          await setup.getByText('The previous change was confirmed.', { exact: true }).waitFor();
+          await page.unroute('**/api/command', commandRoute);
+        } else {
+          const [receipt] = await Promise.all([sent('workspace.hosted_seat_runtime_set'), effort.selectOption('high')]);
+          assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+        }
         const prompt = setup.getByRole('textbox', { name: 'Prompt', exact: false });
         await prompt.fill('Read the exact frozen comparison.');
         const saved = sent('agent_prompt.save');
@@ -93,9 +118,33 @@ try {
         assert.equal(record.prompt.body, 'Read the exact frozen comparison.');
         if (surface === 'gallery') {
           await press(setup.getByRole('button', { name: 'Retire…', exact: true }));
-          const retired = sent('agent.retire');
-          await press(setup.getByRole('button', { name: 'Retire', exact: true }));
-          assert.equal((await retired).status, 'committed');
+          const handoff = setup.getByRole('combobox', { name: 'What happens to its open work' });
+          await handoff.selectOption('relay');
+          await setup.getByText('0 asks and 0 deliveries go to Relay.', { exact: true }).waitFor();
+          if (id === '1280-light-quiet') {
+            let original;
+            const commandRoute = async route => {
+              const request = route.request().postDataJSON();
+              if (request?.kind !== 'agent.retire') return route.continue();
+              if (original) { assert.equal(request.operation_id, original.operation_id); return route.continue(); }
+              original = request;
+              const response = await route.fetch();
+              assert.equal((await response.json()).status, 'committed');
+              return route.abort();
+            };
+            await page.route('**/api/command', commandRoute);
+            await press(setup.getByRole('button', { name: 'Retire', exact: true }));
+            const retry = setup.getByRole('button', { name: 'Retry previous change', exact: true });
+            await retry.waitFor();
+            assert.equal((await fixture.control({ method: 'inline-setup-state', actor, seat })).enabled, false);
+            const [receipt] = await Promise.all([sent('agent.retire'), press(retry)]);
+            assert.equal(receipt.status, 'committed');
+            assert.equal(receipt.result.handoff_to, 'relay');
+            await page.unroute('**/api/command', commandRoute);
+          } else {
+            const [receipt] = await Promise.all([sent('agent.retire'), press(setup.getByRole('button', { name: 'Retire', exact: true }))]);
+            assert.equal(receipt.status, 'committed');
+          }
           const undo = sent('agent.retire_undo');
           await press(setup.getByRole('button', { name: 'Undo', exact: true }));
           assert.equal((await undo).status, 'committed');

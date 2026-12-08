@@ -463,7 +463,10 @@ def _view_arguments(name, args):
             if cursor is None:
                 raise Refusal("INVALID_ARGUMENT", "Invalid delivery page cursor")
             _position(cursor)
-        elif name in ("workspace_team_agent_setup", "workspace_topics", "dossier_move_targets"):
+        elif name == "workspace_team_agent_setup":
+            if cursor != "":
+                _identifier(cursor, "outcome cursor")
+        elif name in ("workspace_topics", "dossier_move_targets"):
             # An empty cursor is the start, as for the lists below.
             if cursor != "":
                 from .topic_state import order_position
