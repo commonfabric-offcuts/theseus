@@ -44,7 +44,7 @@ async function check({ origin, actor, agent }, width, look) {
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Placement after editing' }] });
     const root = await post('root', 'Where should we meet?', agent);
     const revision = await post('first', 'The room is Maple.', actor, root);
-    const later = await post('later', 'The door will be unlocked.', agent, root);
+    const later = await post('later', 'The door will be unlocked.', agent, revision);
     const selector = id => `#messages .message-card[data-id="${id}"]`;
     const markerSelector = `#messages [data-edit-marker="${revision}"]`;
     const marker = page.locator(markerSelector), dossier = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
@@ -99,6 +99,8 @@ async function check({ origin, actor, agent }, width, look) {
       await marker.tap();
       await page.waitForFunction(id => document.activeElement?.dataset.id === id, revision);
     }
+    await press(dossier.getByRole('button', { name: /Go to your message from/ }));
+    await page.waitForFunction(id => document.activeElement?.dataset.id === id, revision);
     const changes = edited.getByRole('button', { name: 'Changes', exact: true });
     await press(changes);
     await edited.getByText(/Revision 3/).waitFor();
@@ -136,7 +138,7 @@ async function check({ origin, actor, agent }, width, look) {
     assert.equal(await page.locator(`[data-edit-marker="${root}"]`).count(), 0);
     assert.deepEqual(errors, []);
     observations.push({ key, typoStays: true, openEditStays: true, firstMove: true,
-      keyboardLanding: true, diff: true, lastEditStays: true, secondMove: true,
+      keyboardLanding: true, earlierReplyLands: true, diff: true, lastEditStays: true, secondMove: true,
       foldedLatest: true, olderReplyAdmitted: true, firstMessageStays: true });
   } catch (error) {
     await page.screenshot({ path: join(out, key + '-failure.png') });
