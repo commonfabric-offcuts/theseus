@@ -217,8 +217,12 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     await readerMenu(p);
     await choose(p, device, 'Edit');
   };
-  const leaveReaderEdit = async (p, device) => {
+  const leaveReaderEdit = async (p, device, checkFocus = false) => {
     await notEditing(p);
+    if (checkFocus) {
+      await until(() => p.evaluate(`document.querySelector('#reader').open && document.activeElement?.id === 'reader-menu'`),
+        'the edit returns focus to the More button in the open Reader');
+    }
     if (await readerOn(p) !== null) await closeReader(p, device);
   };
 
@@ -245,8 +249,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     assert.equal(await off(p, 'retry'), true, 'Try again is not offered before a Save');
     await replaceWords(p, 'Words I let go.');
     await p.point(button('cancel'));
-    await leaveReaderEdit(p, 'laptop');
-    await until(async () => await focusOn(p) === ids.mine, 'the focus goes back to the card');
+    await leaveReaderEdit(p, 'laptop', true);
     assert.equal(await edits(p), 0, 'Cancel saves nothing');
     assert.equal(await closes(p), 1, 'and closes the edit session once');
     assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(words(ids.mine))}).textContent`), 'My own words, as I sent them.', 'the card shows the words as sent');
@@ -322,8 +325,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     await editInReader(p, 'laptop', ids.mine);
     await editing(p, 'laptop', 'My reply in the stack.');
     await p.key('Escape');
-    await leaveReaderEdit(p, 'laptop');
-    await until(async () => await focusOn(p) === ids.mine, 'the focus goes back to the row');
+    await leaveReaderEdit(p, 'laptop', true);
     assert.equal(await edits(p), 0); assert.equal(await closes(p), 0, 'Escape closes nothing');
     // Escape kept the words; Cancel lets them go.
     await editInReader(p, 'laptop', ids.mine);
@@ -378,8 +380,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     await editing(p, 'laptop', 'My own words, as I sent them.');
     await replaceWords(p, 'My words, corrected.');
     await p.key('Enter', 4);
-    await leaveReaderEdit(p, 'laptop');
-    await until(async () => await focusOn(p) === ids.mine, 'the focus goes back to the card');
+    await leaveReaderEdit(p, 'laptop', true);
     assert.deepEqual(await coreItem(topic, ids.mine), { revision: 2, body: 'My words, corrected.', edited: true });
     await until(() => p.evaluate(`document.querySelector(${JSON.stringify(words(ids.mine))}).textContent === 'My words, corrected.'
       && document.querySelector(${JSON.stringify(card(ids.mine) + ' .message-edited')})?.textContent.includes('Edited')`), 'the card shows the new words, and Edited');
