@@ -1,6 +1,8 @@
 import { keptCopy } from './writing-comparison.mjs';
 // Client ownership is independent of the server's reusable draft slot.
 export const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+export const fileAttachmentType = file => imageTypes.has(file.type) ? file.type
+  : file.type === 'application/pdf' || /\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream';
 export const pair = a => ({ authority_id: a?.authority_id, authority_epoch: a?.authority_epoch });
 export const samePin = (a, b) => Boolean(a?.authority_id && a?.authority_epoch && a.authority_id === b?.authority_id && a.authority_epoch === b?.authority_epoch);
 export const ownsBytes = snapshot => snapshot?.uploadState?.entries?.some(e => e.bytes_ref) === true;
@@ -34,7 +36,7 @@ export function readableUploads(snapshot) {
       known(e.owner, ['kind','id']) && (!e.file || known(e.file, ['name','size','type','last_modified','sha256'])) &&
       ['cycle', 'submission'].includes(e.owner?.kind) && typeof e.owner.id === 'string' && typeof e.selected === 'boolean' &&
       ['memory-only', 'capturing', 'durable', 'released', 'moved'].includes(e.bytes_state) && Array.isArray(e.attempts) &&
-      e.attempts.every(a => ['image', 'explicit-download'].includes(a.role) &&
+      e.attempts.every(a => ['image', 'file', 'explicit-download'].includes(a.role) &&
         known(a, ['role','media_id','begin_operation_id','publish_operation_id','content_type','phase','begin_envelope','publish_envelope','begin_response','publish_response','last_attempt_error','ready_descriptor','retry_allowed']) &&
         ['captured', 'prepared', 'begin-unknown', 'begun', 'publish-unknown', 'ready', 'refused', 'authority-blocked'].includes(a.phase)));
   } catch { return false; }
@@ -52,7 +54,8 @@ export function imageBarrier(editor) {
   for (const e of selected) {
     if (!e.ready_descriptor || e.ready_descriptor.state !== 'ready' || e.ready_descriptor.media_revision !== 2 ||
         e.association?.cycle_id !== editor.clientCycleId || e.association.media_id !== e.ready_descriptor.media_id || e.local_error) {
-      return `Finish or remove the image ${e.file?.name ?? e.ready_descriptor?.name ?? 'attachment'} before sending.`;
+      const kind = e.attempts[e.choice]?.role === 'file' ? 'file' : 'image';
+      return `Finish or remove the ${kind} ${e.file?.name ?? e.ready_descriptor?.name ?? 'attachment'} before sending.`;
     }
   }
   const ids = refs.map(r => r.id);

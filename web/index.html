@@ -151,14 +151,15 @@
         <div id="inline-plus-panel" class="compose-panel plus-panel" role="dialog" aria-label="Add to this message" hidden>
           <button id="inline-plus-done" type="button" class="panel-done" data-done aria-label="Close" title="Close">✕</button>
           <div class="tiles">
-            <button id="inline-add-image" type="button" class="tile">Add image</button>
-            <button id="inline-choose-image" type="button" class="tile" hidden>Choose file</button>
-            <button id="inline-cancel-image" type="button" class="tile" hidden>Cancel image selection</button>
+            <button id="inline-choose-image" type="button" class="tile">Add file</button>
+            <button id="inline-add-image" type="button" class="tile" hidden>Paste image</button>
+            <button id="inline-cancel-image" type="button" class="tile" hidden>Cancel file selection</button>
           </div>
+          <p class="plus-path-hint" hidden>Paste a path: <kbd>⌘⇧G</kbd> in the file dialog</p>
         </div>
         <div id="inline-attachments" class="attachments image-strip"></div>
-        <input id="inline-image-file" type="file" accept="image/*" hidden>
-        <button id="inline-plus-button" type="button" class="plus-button" aria-haspopup="dialog" aria-label="Add to this message" title="Add an image"><span aria-hidden="true">+</span></button>
+        <input id="inline-image-file" type="file" multiple hidden>
+        <button id="inline-plus-button" type="button" class="plus-button" aria-haspopup="dialog" aria-label="Add to this message" title="Add a file"><span aria-hidden="true">+</span></button>
         <div id="inline-mode-panel" class="field-box">
           <div id="inline-conversation-feedback" class="pencil-conversation-feedback" hidden>
             <p id="inline-conversation-to" class="muted"></p>
@@ -176,18 +177,19 @@
               <textarea rows="3" aria-label="Reply" aria-describedby="inline-dossier-reply-target inline-dossier-reply-state" hidden></textarea>
               <div class="attachments image-strip" data-reply-images></div>
               <p id="inline-dossier-reply-state" role="status"></p>
-              <input type="file" accept="image/*" hidden>
+              <input type="file" multiple hidden>
               <a data-reply-open hidden>Open reply in Conversation</a>
-              <button type="button" class="plus-button" aria-haspopup="dialog" aria-label="Add to this message" title="Add an image" hidden><span aria-hidden="true">+</span></button>
+              <button type="button" class="plus-button" aria-haspopup="dialog" aria-label="Add to this message" title="Add a file" hidden><span aria-hidden="true">+</span></button>
               <a id="inline-conversation-open" hidden>Open in Conversation</a>
               <button type="submit" class="primary compose-send" aria-keyshortcuts="Meta+Enter" hidden>Send reply <span aria-hidden="true">⌘↵</span></button>
               <div id="inline-dossier-reply-plus" class="compose-panel plus-panel" role="dialog" aria-label="Add to this message" hidden>
                 <button type="button" class="panel-done" data-done aria-label="Close">✕</button>
                 <div class="tiles">
-                  <button type="button" class="tile" data-reply-add-image>Add image</button>
-                  <button type="button" class="tile" data-reply-choose-image hidden>Choose file</button>
-                  <button type="button" class="tile" data-reply-cancel-image hidden>Cancel image selection</button>
+                  <button type="button" class="tile" data-reply-choose-image>Add file</button>
+                  <button type="button" class="tile" data-reply-add-image hidden>Paste image</button>
+                  <button type="button" class="tile" data-reply-cancel-image hidden>Cancel file selection</button>
                 </div>
+                <p class="plus-path-hint" hidden>Paste a path: <kbd>⌘⇧G</kbd> in the file dialog</p>
               </div>
             </form>
           </section>
@@ -261,16 +263,17 @@
         <div id="plus-panel" class="compose-panel plus-panel" role="dialog" aria-label="Add to this reply" hidden>
           <button id="plus-done" type="button" class="panel-done" data-done aria-label="Close" title="Close">✕</button>
           <div class="tiles">
-            <button id="add-image" type="button" class="tile">Add image</button>
-            <button id="choose-image" type="button" class="tile" hidden>Choose file</button>
-            <button id="cancel-image" type="button" class="tile" hidden>Cancel image selection</button>
+            <button id="choose-image" type="button" class="tile">Add file</button>
+            <button id="add-image" type="button" class="tile" hidden>Paste image</button>
+            <button id="cancel-image" type="button" class="tile" hidden>Cancel file selection</button>
             <button id="toggle-note" type="button" class="tile">Add note</button>
             <button id="plus-quote" type="button" class="tile">Quote selection</button>
           </div>
+          <p class="plus-path-hint" hidden>Paste a path: <kbd>⌘⇧G</kbd> in the file dialog</p>
         </div>
         <div id="writing-attachments" class="attachments image-strip"></div>
-        <input id="image-file" type="file" accept="image/*" hidden>
-        <button id="plus-button" type="button" class="plus-button" aria-haspopup="dialog" aria-label="Add to this reply" title="Add an image, a private note or a quote"><span aria-hidden="true">+</span></button>
+        <input id="image-file" type="file" multiple hidden>
+        <button id="plus-button" type="button" class="plus-button" aria-haspopup="dialog" aria-label="Add to this reply" title="Add a file, a private note or a quote"><span aria-hidden="true">+</span></button>
         <div class="field-box">
           <span id="draft-tag" class="draft-tag" aria-hidden="true">Draft</span>
           <label class="sr-only" id="writing-label" for="writing-body">Reply</label>

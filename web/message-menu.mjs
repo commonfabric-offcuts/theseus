@@ -695,7 +695,7 @@ export function placeMessageOverlay(root, box, { at = null, sheet = false, win =
 // item's end.
 // sheet: on a phone (a narrow window) the menu opens as a sheet from the
 // bottom of the window, its items full width, rather than under its button.
-export function openMessageMenu({ anchor, at = null, items, label = 'Message', heading = null, sheet = false, selectRow = true, focusKey = null, scrollContainer = null, status = null, doc = globalThis.document, win = globalThis }) {
+export function openMessageMenu({ anchor, at = null, items, label = 'Message', heading = null, sheet = false, selectRow = true, requirePress = false, focusKey = null, scrollContainer = null, status = null, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
   const railSelection = sheet && phoneRailSelection(anchor);
@@ -709,8 +709,8 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   root.setAttribute('role', 'menu'); root.setAttribute('aria-label', label);
   if (heading) root.append(element(doc, 'div', { className: 'menu-heading', textContent: heading }));
   let blockedPress = null;
-  let pressedInMenu = !railSelection;
-  if (railSelection) root.addEventListener('pointerdown', () => { pressedInMenu = true; }, true);
+  let pressedInMenu = !railSelection && !requirePress;
+  if (!pressedInMenu) root.addEventListener('pointerdown', () => { pressedInMenu = true; }, true);
   const blockedKeys = new Set();
   const bindAction = (button, item) => {
     button.onclick = event => {

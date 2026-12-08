@@ -246,7 +246,7 @@ export async function inlineChecks({ check, page, until, root, facts, view, cont
     await p.point('#toggle-note'); await replace(p, 'Private note remains private');
     await p.point('#toggle-note'); assert.equal(await field(p), 'Reply remains separate from its private note');
     await p.point('#recipient-chips [aria-label="Remove fixture-agent"]'); assert.equal(await p.evaluate('Boolean(document.querySelector("#recipient-chips [data-name=\'fixture-agent\']"))'), false);
-    await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#add-image');
+    await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#choose-image');
     const chooser = await until(() => p.events.find(e => e.method === 'Page.fileChooserOpened'), 'Reader native image chooser');
     await p.send('DOM.setFileInputFiles', { backendNodeId: chooser.params.backendNodeId, files: [path.join(root, 'tests/fixtures/media/screen.png')] });
     // Remove is pressed once the row says Ready, as a person would. Its upload
@@ -313,10 +313,10 @@ export async function inlineChecks({ check, page, until, root, facts, view, cont
     await until(() => p.evaluate(`(window.documentOrigin??=performance.timeOrigin) !== ${documentStart} && document.body?.dataset.ready === "true" && Boolean(document.querySelector('#inline-writing-body'))`), 'new inline document ready');
     assert.equal(await inlineBody(), expected, 'reload returns to the independent topic draft');
 
-    await p.evaluate('document.querySelector("#inline-add-image").scrollIntoView({block:"center"})');
+    await p.evaluate('document.querySelector("#inline-choose-image").scrollIntoView({block:"center"})');
     await p.send('Page.setInterceptFileChooserDialog', { enabled: true });
     p.intercept((_payload, event) => event.request.url.endsWith('/api/media/upload'));
-    await p.point('#inline-add-image');
+    await p.point('#inline-choose-image');
     const picker = await until(() => p.events.find(e => e.method === 'Page.fileChooserOpened'), 'native inline chooser');
     const imagePath = path.join(root, 'tests/fixtures/media/screen.png');
     await p.send('DOM.setFileInputFiles', { backendNodeId: picker.params.backendNodeId, files: [imagePath] });
@@ -413,8 +413,8 @@ export async function inlineChecks({ check, page, until, root, facts, view, cont
     const center = selector => p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
     const removed = () => p.evaluate('!document.querySelector("#inline-attachments").textContent.includes("screen.png")');
     const choose = async () => {
-      await center('#inline-add-image');
-      const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#inline-add-image');
+      await center('#inline-choose-image');
+      const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#inline-choose-image');
       const event = await until(() => p.events.slice(n).find(e => e.method === 'Page.fileChooserOpened'), 'inline chooser');
       await p.send('DOM.setFileInputFiles', { backendNodeId: event.params.backendNodeId, files: [path.join(root, 'tests/fixtures/media/screen.png')] });
       await until(() => p.evaluate('document.querySelector("#inline-attachments .image-choice span")?.textContent === "screen.png · Ready" && [...document.querySelectorAll("#inline-attachments button")].some(b=>b.textContent==="Remove"&&!b.disabled)'), 'ready inline image with Remove');
@@ -460,9 +460,9 @@ export async function inlineChecks({ check, page, until, root, facts, view, cont
       try {
         const p = await page(`inline-remove-held-${width}`, null, true);
         if (width === 390) await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-        await p.evaluate('document.querySelector("#inline-add-image").scrollIntoView({block:"center"})');
+        await p.evaluate('document.querySelector("#inline-choose-image").scrollIntoView({block:"center"})');
         p.intercept((_payload, event) => event.request.url.endsWith('/api/media/upload'));
-        const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#inline-add-image');
+        const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#inline-choose-image');
         const event = await until(() => p.events.slice(n).find(e => e.method === 'Page.fileChooserOpened'), 'inline chooser');
         await p.send('DOM.setFileInputFiles', { backendNodeId: event.params.backendNodeId, files: [name === 'screen.png' ? path.join(root, 'tests/fixtures/media/screen.png') : names.file(name)] });
         const held = await until(() => p.held.find(x => x.event.request.url.endsWith('/api/media/upload')), 'held inline upload');
@@ -488,8 +488,8 @@ export async function inlineChecks({ check, page, until, root, facts, view, cont
       const center = selector => p.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'})`);
       p.intercept((_payload, event) => event.request.url.endsWith('/api/media/upload'));
       const choose = async (file, upload) => {
-        await center('#inline-add-image');
-        const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#inline-add-image');
+        await center('#inline-choose-image');
+        const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#inline-choose-image');
         const event = await until(() => p.events.slice(n).find(e => e.method === 'Page.fileChooserOpened'), upload);
         await p.send('DOM.setFileInputFiles', { backendNodeId: event.params.backendNodeId, files: [file] });
       };
@@ -523,8 +523,8 @@ export async function inlineChecks({ check, page, until, root, facts, view, cont
       p.intercept((_payload, event) => event.request.url.endsWith('/api/media/upload'));
       const chooser = () => p.events.filter(e => e.method === 'Page.fileChooserOpened').length;
       const choose = async (file, upload) => {
-        await center('#inline-add-image');
-        const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#inline-add-image');
+        await center('#inline-choose-image');
+        const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#inline-choose-image');
         const event = await until(() => p.events.slice(n).find(e => e.method === 'Page.fileChooserOpened'), upload);
         await p.send('DOM.setFileInputFiles', { backendNodeId: event.params.backendNodeId, files: [file] });
       };
