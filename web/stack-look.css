@@ -528,6 +528,26 @@
   color:var(--stack-folder-ink);font-size:.84rem
 }
 .stack-pending-question[data-sent-focus]:focus{outline:2px solid var(--focus);outline-offset:2px}
+.stack-pending-question{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:.3rem
+}
+.stack-pending-question>:is(.stack-answer-waiting,.stack-pending-elsewhere){grid-column:1/-1}
+.stack-pending-question>.stack-answer-question{
+  width:100%;min-height:2rem;padding:0;border:0;background:none;text-align:start;font:inherit;cursor:pointer
+}
+.stack-pending-question>.stack-answer-question:hover{color:var(--stack-folder-ink)}
+.stack-pending-question>.stack-pending-edit{
+  min-width:44px;min-height:44px;padding:0 .35rem;border:0;border-radius:.35rem;
+  background:none;color:var(--stack-meta-ink);font:inherit;opacity:0;cursor:pointer
+}
+.stack-pending-question:is(:hover,:focus-within)>.stack-pending-edit{opacity:1}
+.stack-pending-edit:hover{background:var(--row-hover);color:var(--stack-folder-ink)}
+.stack-pending-question>button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.stack-pending-question>button[hidden]{display:none}
+@media(hover:none),(pointer:coarse){
+  .stack-pending-question>.stack-pending-edit{opacity:1}
+  .stack-pending-question>.stack-answer-question{min-height:44px}
+}
 .stack-answer-pair[data-unread=true]{
   --answer-rule:var(--stack-cover-accent);
   background:color-mix(in srgb,var(--answer-rule) 13%,transparent)

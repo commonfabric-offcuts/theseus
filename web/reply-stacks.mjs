@@ -968,8 +968,8 @@ function pendingQuestionForReader(stack, viewer, answer, messages) {
   return fallback ? { pending: fallback, elsewhere: latestReplyElsewhere(stack, fallback) } : null;
 }
 
-function answerQuestionRow(doc) {
-  const row = element(doc, 'div', 'stack-answer-question');
+function answerQuestionRow(doc, tag = 'div') {
+  const row = element(doc, tag, 'stack-answer-question');
   row.append(element(doc, 'strong', '', 'You asked:'), element(doc, 'span'));
   return row;
 }
@@ -985,7 +985,19 @@ function latestReplyElsewhere(stack, pending) {
   }, null);
 }
 
-function paintPendingQuestion(section, pending, elsewhere, { state, nameOf, doc }) {
+export function revealPendingQuestion(entry) {
+  const section = entry?.closest('.reply-stack');
+  const row = section?.querySelector(':scope > .stack-pending-question');
+  if (!row || row.dataset.pendingQuestion !== entry.dataset.id) return false;
+  const state = stackState(section.parentElement);
+  if (!state.peeked.has(entry.dataset.id)) {
+    state.peeked.add(entry.dataset.id);
+    state.again();
+  }
+  return true;
+}
+
+function paintPendingQuestion(section, pending, elsewhere, entry, { state, nameOf, doc }) {
   if (!pending) return null;
   const words = messagePreview(pending);
   if (!words) return null;
@@ -993,17 +1005,51 @@ function paintPendingQuestion(section, pending, elsewhere, { state, nameOf, doc 
     const row = element(doc, 'div', 'stack-answer-pair stack-pending-question');
     row.dataset.pendingQuestion = pending.id;
     row.setAttribute('role', 'group');
-    const question = answerQuestionRow(doc);
+    const question = answerQuestionRow(doc, 'button');
+    question.type = 'button';
     question.id = `pending-question-${pending.id}`;
     row.setAttribute('aria-labelledby', question.id);
+    const edit = element(doc, 'button', 'stack-pending-edit', 'Edit');
+    edit.type = 'button';
+    edit.setAttribute('aria-label', 'Edit your question');
+    edit.setAttribute('aria-keyshortcuts', 'E');
     const waiting = element(doc, 'div', 'stack-answer-waiting');
     waiting.append(element(doc, 'span', 'stack-pending-recipients'), waitingDots(doc, 'Waiting for a reply'));
-    row.append(question, waiting);
+    row.append(question, edit, waiting);
     return row;
   });
-  const [question, waiting] = pair.children;
+  const [question, edit, waiting] = pair.children;
+  const expanded = state.peeked.has(pending.id);
+  question.hidden = expanded;
+  edit.hidden = expanded || !state.on?.pendingEdit?.(pending);
+  question.setAttribute('aria-expanded', String(expanded));
   detailText(question.children[1], words);
   detailText(waiting.children[0], pending.addressees.map(nameOf).join(', '));
+  const open = event => {
+    if (expanded || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+        !pair.isConnected || !revealPendingQuestion(entry)) return;
+    const card = cardIn(entry);
+    if (event.pointerType !== 'touch') card.focus({ preventScroll: true });
+    state.on?.showPendingCard?.(entry);
+  };
+  const editQuestion = event => {
+    if (edit.hidden || !pair.isConnected) return;
+    event.stopPropagation();
+    state.on?.pendingEdit?.(pending)?.act();
+  };
+  pair.onclick = event => {
+    if (!event.target.closest('a, .stack-pending-edit')) open(event);
+  };
+  edit.onclick = editQuestion;
+  pair.onkeydown = event => {
+    if (event.defaultPrevented || event.isComposing || event.repeat || event.metaKey || event.ctrlKey ||
+        event.shiftKey || event.altKey || (event.target !== pair && event.target !== question)) return;
+    if (event.key.toLowerCase() === 'e' && !edit.hidden) {
+      event.preventDefault(); editQuestion(event);
+    } else if (event.target === pair && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault(); event.stopPropagation(); open(event);
+    }
+  };
   const link = pair.querySelector('.stack-pending-elsewhere');
   if (!elsewhere) link?.remove();
   else {
@@ -1873,7 +1919,7 @@ function paintStack(section, stack, byId, context) {
   const hasRecord = hasDossierRecord(state, stack, cover);
   const record = hasRecord && level !== 'open' ? state.recordOpen.has(stack.id) : null;
   const isReplySource = item => state.replySources.has(item.id) && state.peeked.has(item.id);
-  const whole = single || open || stack.dossier !== stack.id || stack.head.yours?.note === true ||
+  let whole = single || open || stack.dossier !== stack.id || stack.head.yours?.note === true ||
     state.writing.has(stack.id) || record === false && isReplySource(stack.head);
   if (!record) {
     p.coverHistory = null;
@@ -1902,7 +1948,10 @@ function paintStack(section, stack, byId, context) {
     ? pendingQuestionForReader(stack, state.viewer, answer, context.messages) : null;
   const pending = question?.pending;
   const pendingSource = pending && isReplySource(pending);
-  const pendingPair = pendingSource ? null : paintPendingQuestion(section, pending, question?.elsewhere, context);
+  const pendingEntry = pending && byId.get(pending.id);
+  const pendingPair = pendingSource ? null : paintPendingQuestion(section, pending, question?.elsewhere, pendingEntry, context);
+  const pendingPeek = pendingPair && state.peeked.has(pending.id) ? pendingEntry : null;
+  if (pendingPeek === head) whole = true;
   const answerPair = pendingPair || pendingSource || answer && isReplySource(answer) ? null : paintAnswerPair(section, answer, context);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? byId.get(answer.id) : null;
   const openDecisions = new Set((cover?.waiting ?? [])
@@ -2120,9 +2169,11 @@ function paintStack(section, stack, byId, context) {
   const echoParents = new Set();
   const headEcho = paintReplyEcho(section, head, null, context, headVisible && !state.recordRows.has(stack.id), echoParents);
   if (answerPeek) paintReplyEcho(section, answerPeek, null, context, false, echoParents);
+  if (pendingPeek && pendingPeek !== head) paintReplyEcho(section, pendingPeek, null, context, false, echoParents);
   let previous = headVisible ? head : null;
   const withEchoes = [];
   for (const entry of desired) {
+    if (entry === pendingPeek) continue;
     if (pendingPair && entry.dataset.id === pending.id) entry.hidden = true;
     if (entry.dataset.id) {
       const echo = paintReplyEcho(section, entry, previous, context,
@@ -2192,9 +2243,11 @@ function paintStack(section, stack, byId, context) {
   reconcile(section, [...(separate ? [p.header] : []), ...(p.cover ? [p.cover] : []), ...(recordToggle ? [recordToggle] : []),
     ...(coverDisclosure ? [coverDisclosure] : []), ...(coverRows.length ? [p.coverChanges] : []),
     ...(p.requestLine ? [p.requestLine] : []), ...(headEcho ? [headEcho] : []), head,
+    ...(pendingPeek === head ? [pendingPair] : []),
     ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []),
     ...(rename ? [rename] : [...(separate ? [] : [p.toggle]), p.tools]), p.replies,
-    ...(pendingPair ? [pendingPair] : []), ...(stack.placed !== null ? [p.placed] : [])], moved);
+    ...(pendingPeek && pendingPeek !== head ? [pendingPeek] : []),
+    ...(pendingPair && pendingPeek !== head ? [pendingPair] : []), ...(stack.placed !== null ? [p.placed] : [])], moved);
   if (focusedSentAsk && !active.isConnected && doc.activeElement === doc.body) {
     const card = cardIn(byId.get(sent));
     if (card?.getClientRects().length) card.focus({ preventScroll: true });

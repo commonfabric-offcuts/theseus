@@ -142,7 +142,7 @@ import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
-import { entries, entryOf, lineSeq, reveal, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
+import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, setInlineImageRatio } from './image-pick.mjs';
 import { newestNew } from './stack-order.mjs';
@@ -2727,6 +2727,15 @@ function feedOf() {
     actorName: displayActor,
     newest: (stack, mark) => run(() => openDossierNew(stack, mark, topic?.kind === 'topic' ? dossierForYou : newOnPage)),
     landReply: (id, { highlight = false } = {}) => run(() => landOnMessage(id, { exact: true, highlight })),
+    pendingEdit: item => messageEditChoice(item),
+    showPendingCard: entry => {
+      const id = entry.dataset.id, item = feedMessages().get(id);
+      if (!item) return;
+      menu?.light(entry);
+      const current = () => !retired && !topicUnavailable && !entry.hidden &&
+        messageEntries.get(id) === entry && revisionOf(feedMessages().get(id)) === revisionOf(item);
+      return run(() => cardScroll.showFull(cardIn(entry), item, current));
+    },
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
     tagSwitches: bootstrap.actor_kind === 'human' && topic?.id
@@ -4672,8 +4681,9 @@ async function editMessageInCard(id) {
     host.setAttribute('role', 'group');
     host.setAttribute('aria-label', 'Edit your message');
     keepListAnchor(() => {
-      reveal(messageEntries.get(id), { full: true, open: true });
-      card = opened(messageEntries.get(id));
+      const entry = messageEntries.get(id);
+      if (!revealPendingQuestion(entry)) reveal(entry, { full: true, open: true });
+      card = opened(entry);
       card.querySelector(':scope > .message-preview').before(host);
       card.dataset.cardEdit = '';
     });

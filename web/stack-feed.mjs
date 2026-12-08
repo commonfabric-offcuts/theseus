@@ -191,12 +191,14 @@ export class StackFeed {
     earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, unsent = () => false, dossierNotice = null,
-    focusOpenHeading = null, currentDossier = null, tagSwitches = null, doc = document }) {
+    focusOpenHeading = null, currentDossier = null, tagSwitches = null, pendingEdit = null, showPendingCard = null, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.keepArchivedStarred = keepArchivedStarred;
     this.unsent = unsent;
     this.dossierNotice = dossierNotice;
+    this.pendingEdit = pendingEdit;
+    this.showPendingCard = showPendingCard;
     this.focusOpenHeading = focusOpenHeading;
     this.currentDossier = currentDossier;
     this.archiveReads = new Map();
@@ -407,6 +409,8 @@ export class StackFeed {
       readCoverRevisions: this.readCoverRevisions,
       readCoverRevision: this.readCoverRevision,
       focusRecordMessage: id => this.focusOn(id),
+      pendingEdit: this.pendingEdit,
+      showPendingCard: this.showPendingCard,
       coverRevisionsChanged: root => this.hold(() => this.arrange(), null, { recordReading: root }),
       ...(this.readNamed && { readEditEcho: async ref =>
         checkedView(await this.readNamed('source', { source_ref: ref }), this.instanceId) }),

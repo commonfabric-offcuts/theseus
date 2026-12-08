@@ -589,6 +589,11 @@ their acts.
   waiting. The question appears once. The dots stay still
   under reduced motion. When the answer arrives, the usual answer pair draws
   from the loaded dossier messages. The page makes no extra reads.
+- **Opening and editing your pending question (item 624).** Press “You asked”
+  or use Return to open the question as its message card in the dossier. Edit
+  or E opens the card's existing correction editor. Edit shows on hover and
+  focus and remains visible on touch. The waiting line stays under the card.
+  An elsewhere link still opens that reply by itself.
 - **A reply elsewhere in the dossier (item 616).** Under the folded waiting
   Ask, a link shows the time and first words of the newest later readable
   reply from one of its addressed agents back to the asker when that reply
