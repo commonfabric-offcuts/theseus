@@ -234,9 +234,11 @@ export function healthLines(answer, { now, feed } = {}) {
   }
   const watcher = answer.mail_watcher;
   if (watcher) {
-    const summary = [mailWatcherPhrase(watcher, now)];
-    if (Number.isInteger(watcher.last_email_posted_ms)) summary.push(`Last email posted ${at(watcher.last_email_posted_ms, now)}`);
-    lines.push({ group: 'Theseus', key: 'mail-watcher', label: 'Mail watcher', summary: summary.join(' · '), details: [], bad: watcher.red });
+    let summary = mailWatcherPhrase(watcher, now);
+    if (Number.isInteger(watcher.last_email_posted_ms)) {
+      summary = `${summary.replace(/\.$/, '')} · Last email posted ${at(watcher.last_email_posted_ms, now)}`;
+    }
+    lines.push({ group: 'Theseus', key: 'mail-watcher', label: 'Mail watcher', summary, details: [], bad: watcher.red });
   }
   const server = answer.server;
   if (server) {

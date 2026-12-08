@@ -69,7 +69,7 @@ test('Mail watcher shows running, retrying and the reason when stopped', () => {
     ['watching', false, null, /^Running since .* · Last email posted /],
     ['retrying', false, null, /^Retrying since .* · Last email posted /],
     ['retrying', true, null, /^Retrying since .* · Last email posted /],
-    ['stopped', true, 'Gmail rejected the app password.', /^Stopped · Gmail rejected the app password\./],
+    ['stopped', true, 'Gmail rejected the app password.', /^Stopped · Gmail rejected the app password · Last email posted /],
   ]) {
     const current = answer({ mail_watcher: { ...sample, state, red, reason } });
     const line = healthLines(current, { now: NOW }).find(row => row.key === 'mail-watcher');
@@ -78,7 +78,8 @@ test('Mail watcher shows running, retrying and the reason when stopped', () => {
     assert.match(line.summary, summary);
     const problems = healthProblems(current, { now: NOW });
     assert.equal(problems.length, red ? 1 : 0);
-    if (red) assert.match(problems[0], /^Mail watcher: (Retrying since|Stopped · Gmail rejected)/);
+    if (state === 'stopped') assert.deepEqual(problems, ['Mail watcher: Stopped · Gmail rejected the app password.']);
+    else if (red) assert.match(problems[0], /^Mail watcher: Retrying since /);
   }
 });
 
