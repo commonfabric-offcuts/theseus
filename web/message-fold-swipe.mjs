@@ -2,7 +2,8 @@
 // The dossier's thresholds and natural trackpad direction (stack-feed.mjs).
 import { listen } from './in-place-navigation.mjs';
 
-const ACROSS = 80, VERTICAL = 40, GAP = 250, SIDEWAYS_SLACK = 2;
+export const GAP = 250;
+const ACROSS = 80, VERTICAL = 40, SIDEWAYS_SLACK = 2;
 const RELEASE_IDLE = 600, FLICK_TAIL = 4;
 const CONTROL = 'a,button,input,textarea,select,[role=button],.reader-end';
 function sideways(target, surface) {
@@ -112,7 +113,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
       // Start holding the tail when the pull releases, even after a pause.
       if (ready) finishRailWheel(surface);
       else { bursts.delete(doc); endDrag(burst); }
-    }, ready ? RELEASE_IDLE : GAP);
+    }, ready ? (burst.act.idle ?? RELEASE_IDLE) : GAP);
     return;
   }
   if (burst.drag) {

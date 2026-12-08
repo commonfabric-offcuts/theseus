@@ -374,18 +374,95 @@ try {
   assert.equal(await deskPage.evaluate(() => document.activeElement.querySelector('.deck-title')?.textContent), wheelDraft);
   await deskPage.waitForFunction(() => !document.querySelector('#notebook-sheet-dialog').dataset.notebookSwipe);
 
+  await wideVisit.sheet.getByRole('button', { name: 'Close, keeping your writing' }).focus();
+  await deskPage.keyboard.press('Escape');
+  await wideVisit.sheet.waitFor({ state: 'hidden' });
+  const desktopEscape = await wideVisit.destination();
+  await wideVisit.open();
+
   const deskX = (await wideVisit.sheet.boundingBox()).x;
   const foldsFeed = request => request.url().endsWith('/api/command') &&
     request.postDataJSON()?.kind === 'message.fold';
   const feedFolds = [];
   wideVisit.page.on('request', request => { if (foldsFeed(request)) feedFolds.push(request); });
   await deskHead.hover();
-  await wideVisit.page.mouse.wheel(-Math.ceil(deskWidth / 3) - 5, 0);
-  await wideVisit.page.waitForFunction(x => document.querySelector('#notebook-sheet-dialog').getBoundingClientRect().left > x, deskX);
-  await delay(210);
-  assert.equal(await wideVisit.sheet.isVisible(), true, 'a short pause during the pull does not close the Notebook');
-  await wideVisit.page.mouse.wheel(-105, 0);
-  await wideVisit.page.waitForFunction(() => !document.querySelector('#notebook-sheet-dialog').open);
+  await deskPage.mouse.wheel(-45, 0);
+  const belowThresholdPause = delay(210);
+  await deskPage.waitForFunction(() => document.querySelector('#notebook-sheet-dialog').dataset.notebookSwipe === 'pulling');
+  const shortPull = await pullVisual(wideVisit.sheet);
+  await belowThresholdPause;
+  await deskPage.mouse.wheel(-35, 0);
+  await deskPage.waitForFunction(offset => Number.parseFloat(
+    document.querySelector('#notebook-sheet-dialog').style.getPropertyValue('--notebook-swipe-x')) > offset, shortPull.offset);
+  assert.equal(await wideVisit.sheet.isVisible(), true, 'the resumed pull below a third leaves the page open');
+  await deskPage.waitForFunction(() => !document.querySelector('#notebook-sheet-dialog').dataset.notebookSwipe);
+  assert.equal((await wideVisit.sheet.boundingBox()).x, deskX, 'a short release springs back');
+
+  const distance = Math.ceil(deskWidth / 3) + 5;
+  await deskHead.hover();
+  await wideVisit.sheet.evaluate(node => {
+    const times = window.notebookReverseWheel = [];
+    const listeners = new AbortController();
+    node.addEventListener('wheel', event => {
+      if (!event.isTrusted || event.deltaX === 0) return;
+      times.push(event.timeStamp);
+      if (times.length === 2) listeners.abort();
+    }, { capture: true, signal: listeners.signal });
+  });
+  await deskPage.mouse.wheel(-distance, 0);
+  const reversePause = delay(200);
+  await deskPage.waitForFunction(offset => document.querySelector('#notebook-sheet-dialog')
+    .style.getPropertyValue('--notebook-swipe-x') === `${offset}px`, distance);
+  await reversePause;
+  await deskPage.mouse.wheel(distance - 45, 0);
+  assert.equal(await wideVisit.sheet.isVisible(), true, 'a ready pull stays open through the 200 ms pause and reversal');
+  await deskPage.waitForFunction(() => document.querySelector('#notebook-sheet-dialog')
+    .style.getPropertyValue('--notebook-swipe-x') === '45px');
+  const reverseTimes = await deskPage.evaluate(() => window.notebookReverseWheel);
+  assert.equal(reverseTimes.length, 2);
+  const reversalPauseMs = Math.round(reverseTimes[1] - reverseTimes[0]);
+  assert.ok(reversalPauseMs >= 190 && reversalPauseMs < 250, `the reversal arrives within the same wheel stream (observed ${reversalPauseMs} ms)`);
+  await deskPage.waitForFunction(() => !document.querySelector('#notebook-sheet-dialog').dataset.notebookSwipe);
+  assert.equal(await wideVisit.sheet.isVisible(), true, 'reversing a ready pull cancels the close');
+  assert.equal((await wideVisit.sheet.boundingBox()).x, deskX, 'the cancelled pull springs back');
+
+  const wheelClose = async momentum => {
+    await deskHead.hover();
+    await wideVisit.sheet.evaluate(node => {
+      const trace = window.notebookWheelClose = { wheelCount: 0 };
+      const onWheel = event => {
+        if (!event.isTrusted || event.deltaX === 0 || !node.contains(event.target)) return;
+        trace.lastWheel = performance.now();
+        trace.wheelCount++;
+      };
+      window.addEventListener('wheel', onWheel, true);
+      const close = new MutationObserver(() => {
+        if (node.open) return;
+        trace.closeAt = performance.now();
+        trace.flightX = Number.parseFloat([...document.querySelectorAll('.paper-ghost')].at(-1)?.style.left);
+        window.removeEventListener('wheel', onWheel, true);
+        close.disconnect();
+      });
+      close.observe(node, { attributeFilter: ['open'] });
+    });
+    await deskPage.mouse.wheel(-distance, 0);
+    await deskPage.waitForFunction(x => document.querySelector('#notebook-sheet-dialog').getBoundingClientRect().left > x, deskX);
+    for (let event = 0; event < momentum; event++) await deskPage.mouse.wheel(-1, 0);
+    await deskPage.waitForFunction(() => window.notebookWheelClose.closeAt !== undefined);
+    const trace = await deskPage.evaluate(() => window.notebookWheelClose);
+    const idle = Math.round(trace.closeAt - trace.lastWheel);
+    assert.equal(trace.wheelCount, 1 + momentum);
+    if (momentum) assert.ok(idle <= 100, `a momentum tail closes promptly (observed ${idle} ms)`);
+    else assert.ok(idle >= 240 && idle <= 285, `a ready pull closes at the end of the wheel stream (observed ${idle} ms)`);
+    assert.ok(Math.abs(trace.flightX - (deskX + distance + momentum)) <= 2, JSON.stringify(trace));
+    await wideVisit.sheet.waitFor({ state: 'hidden' });
+    assert.deepEqual(await wideVisit.destination(), desktopEscape, 'the swipe closes to the Escape destination');
+    return idle;
+  };
+  const momentumCloseMs = await wheelClose(4);
+  await delay(270);
+  await wideVisit.open();
+  const noMomentumCloseMs = await wheelClose(0);
   const closedTo = await wideVisit.destination();
 
   const feedLink = wideVisit.page.locator(`#messages a[href$="page=${item}"]`);
@@ -401,7 +478,8 @@ try {
   assert.deepEqual(wideVisit.errors, []);
   observations.push({ device: '1280px Chrome for Testing wheel events', deskWidth, wheelScroll,
     localMotion: { quarter, capped },
-    continuedAfterPauseMs: 210, feedFoldsBeforeFreshStream: 0, destination: closedTo });
+    underThresholdPauseMs: 210, reversalPauseMs, momentumCloseMs, noMomentumCloseMs,
+    feedFoldsBeforeFreshStream: 0, destination: closedTo });
   await desktop.close();
 } finally {
   await browser?.close();
