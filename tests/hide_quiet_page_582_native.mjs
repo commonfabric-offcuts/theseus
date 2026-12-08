@@ -108,6 +108,21 @@ try {
         await row(shown).waitFor();
       };
       await openRoster();
+      const beforePersistedReturn = await page.evaluate(() => quietFrames.length);
+      await press(row(kept));
+      await section(kept).waitFor();
+      await page.waitForFunction(id => document.activeElement?.closest('.reply-stack')?.dataset.dossier === id, kept);
+      const persistedFrames = await page.evaluate(from => quietFrames.slice(from), beforePersistedReturn);
+      if (reducedMotion === 'no-preference') {
+        assert.equal(persistedFrames.filter(({ root, timing, frames }) =>
+          root === kept && timing.duration === 260 && frames[0].opacity === 0).length, 1,
+        'the dossier hidden before opening the topic fades once when it lands');
+      }
+      await openRoster();
+      await row(kept).and(roster.locator(':not([data-kept])')).waitFor();
+      await press(row(kept));
+      await row(kept).and(roster.locator('[data-kept]')).waitFor();
+      await section(kept).waitFor({ state: 'hidden' });
       assert.match(await row(shown).getAttribute('aria-label'), /, in the feed$/);
       const anchor = section(unread);
       await anchor.evaluate(node => {
@@ -135,8 +150,16 @@ try {
         assert.ok(namedFrames.some(({ timing, frames }) => timing.delay === 140 && timing.duration === 260 &&
           frames[0].transform?.startsWith('translateY(')), 'a visible survivor waits 140 ms and slides for 260 ms');
       }
+      const beforeNamedReturn = await page.evaluate(() => quietFrames.length);
       await press(row(shown));
       await section(shown).waitFor();
+      await page.waitForFunction(id => document.activeElement?.closest('.reply-stack')?.dataset.dossier === id, shown);
+      const namedReturnFrames = await page.evaluate(from => quietFrames.slice(from), beforeNamedReturn);
+      if (reducedMotion === 'no-preference') {
+        assert.equal(namedReturnFrames.filter(({ root, timing, frames }) =>
+          root === shown && timing.duration === 260 && frames[0].opacity === 0).length, 1,
+        'the dossier hidden during this visit fades once when it lands');
+      }
       await openRoster();
       await row(shown).and(roster.locator(':not([data-kept])')).waitFor();
 
@@ -196,7 +219,7 @@ try {
         assert.ok(frames.some(({ timing, frames }) => timing.duration === 260 && frames[0].opacity === 0), 'a returning dossier fades');
       }
       assert.deepEqual(errors, []);
-      report.push({ width, look, reducedMotion, anchor: { before, after }, namedFrames, frames, initialReads,
+      report.push({ width, look, reducedMotion, anchor: { before, after }, namedFrames, persistedFrames, namedReturnFrames, frames, initialReads,
         openDossierReads: reads.filter(name => name === 'topic_open_dossiers').length });
     } finally {
       await context.close();

@@ -5057,7 +5057,8 @@ async function landKeptDossier(projection, row, unread = false) {
     roster.announce(`${projection.title} is in the feed`);
     const jumped = await (unread ? jumpOpenDossierUnread(root, still) : jumpOpenDossier(root, still));
     const section = jumped && still() && dossierSection(root);
-    if (result.undo && !result.hidden && section && from.width && from.height) stackFeed?.archiveShelf()?.back(from, section);
+    if (result.hidden && section) stackFeed?.fadeLandedQuietDossier(section, result.asideRevision);
+    else if (result.undo && section && from.width && from.height) stackFeed?.archiveShelf()?.back(from, section);
   }
 }
 
