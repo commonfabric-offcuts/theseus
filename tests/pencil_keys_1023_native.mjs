@@ -90,14 +90,14 @@ try {
       assert.equal(result.envelopes.filter(e => e.kind === kind).length, 1, 'one actual publication envelope');
     };
     await check('option-m-opens-message-from-page', async ({ result }) => {
-      await page.locator('#people-heading').click();
+      await page.locator('#topic-title').click();
       assert.equal(await page.locator(':focus:is(input, textarea, select, [contenteditable])').count(), 0);
       const before = await snapshot(page);
       await page.keyboard.press('Alt+KeyM'); await selected('message', before);
       assert.equal((await snapshot(page)).sheet, true); result.nativeKeys = (await snapshot(page)).keys;
     });
     await check('option-d-opens-dossier-from-page', async ({ result }) => {
-      await page.locator('#people-heading').click();
+      await page.locator('#topic-title').click();
       assert.equal(await page.locator(':focus:is(input, textarea, select, [contenteditable])').count(), 0);
       const before = await snapshot(page);
       await page.keyboard.press('Alt+KeyD'); await selected('message', before);

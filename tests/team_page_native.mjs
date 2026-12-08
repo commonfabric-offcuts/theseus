@@ -8,8 +8,9 @@ import { fixtureControl } from './fixture_control.mjs';
 // the test browser, Playwright and its own output directory.
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const output = process.argv[2];
+const topicOnly = process.argv.includes('--topic-agents-only');
 await mkdir(output, { recursive: true });
-const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py', ...(topicOnly ? ['--long-agent'] : [])]);
 const fixture = fixtureControl(child);
 let browser, releasePage, endedSeatRefused = false;
 const cases = [];
@@ -24,6 +25,17 @@ try {
     page.setDefaultTimeout(8000);
     const reads = [];
     const errors = [];
+    await page.addInitScript(() => {
+      window.openingCountReads = 0;
+      const fetch = window.fetch;
+      window.fetch = function (resource, options) {
+        if (document.body?.dataset.ready !== 'true' && String(resource).endsWith('/api/view') && options?.body) {
+          const request = JSON.parse(options.body);
+          if ((request.view ?? request.name) === 'topic_dossier_counts') window.openingCountReads += 1;
+        }
+        return fetch.call(this, resource, options);
+      };
+    });
     page.on('pageerror', error => errors.push(error.message));
     page.on('request', request => {
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/view') {
@@ -35,47 +47,79 @@ try {
     if (width !== 390) await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
-    const fromTopic = page.getByRole('link', { name: 'Open Release work Team page', exact: true });
-    const memberPill = page.locator('#participants').getByRole('button', { name: 'Builder', exact: true });
+    const fromTopic = page.getByRole('button', { name: 'Agents', exact: true });
+    const memberPill = page.locator('#participants [data-topic-team=agent-a]');
     const visitorPill = page.locator('#participants').getByRole('button', { name: 'Visiting agent', exact: true });
     await fromTopic.waitFor();
     await memberPill.waitFor();
     await visitorPill.waitFor();
     assert.equal(await visitorPill.getAttribute('data-topic-team'), null);
-    assert.equal(await visitorPill.getAttribute('aria-haspopup'), 'dialog');
     await follow(visitorPill);
     const colorPicker = page.locator('.color-picker');
     await colorPicker.waitFor();
-    assert.match(page.url(), /\?topic=t1$/);
     await page.keyboard.press('Escape');
     await colorPicker.waitFor({ state: 'hidden' });
     assert.equal(reads.filter(name => name === 'workspace_team').length, 0);
+    assert.equal(await page.evaluate(() => window.openingCountReads), 0);
     if (width === 390) {
       assert.ok((await fromTopic.boundingBox()).height >= 44);
       assert.ok((await memberPill.boundingBox()).height >= 44);
+      const edge = await fromTopic.evaluate(button => button.parentElement.closest('#participants').getBoundingClientRect().right -
+        button.getBoundingClientRect().right);
+      assert.ok(Math.abs(edge) <= 2, 'Agents sits at the right end of the participants row');
     }
-    await page.screenshot({ path: join(output, `topic-team-${width}-${colorScheme}.png`) });
+
+    const arrival = await fixture.control({ method: 'topic-author-post' });
+    await page.waitForFunction(() => document.querySelector('[data-topic-team=agent-a]')?.hasAttribute('data-agent-unread'));
+    await fixture.control({ method: 'topic-author-read', seq: arrival.seq });
+    await page.waitForFunction(() => !document.querySelector('[data-topic-team=agent-a]')?.hasAttribute('data-agent-unread'));
+    await fixture.control({ method: 'topic-author-mark', message: arrival.message, marked: true, revision: 0 });
+    await page.waitForFunction(() => document.querySelector('[data-topic-team=agent-a]')?.hasAttribute('data-agent-unread'));
+    await fixture.control({ method: 'topic-author-mark', message: arrival.message, marked: false, revision: 1 });
+    await page.waitForFunction(() => !document.querySelector('[data-topic-team=agent-a]')?.hasAttribute('data-agent-unread'));
+
+    await page.screenshot({ path: join(output, `topic-agents-${width}-${colorScheme}.png`) });
     if (width === 390) await fromTopic.tap(); else await fromTopic.press('Enter');
-    await page.waitForURL('**/?team=w1');
-    await page.locator('[data-team-actor=agent-a]').waitFor();
-    assert.equal(await page.locator('.team-card-arrival').count(), 0);
-    await page.goBack();
-    await memberPill.waitFor();
-    const draft = page.locator('#inline-writing-body');
-    const words = `Unsent Team navigation draft at ${width} ${colorScheme}`;
-    await draft.fill(words);
+    const card = page.locator('#team-page [data-team-actor=agent-a]');
+    await card.waitFor();
+    assert.match(page.url(), /\?topic=t1$/);
+    assert.equal(await fromTopic.getAttribute('aria-expanded'), 'true');
+    assert.equal(await page.locator('#messages').isVisible(), false);
+    assert.equal(await card.locator('.person-pill button').textContent(), topicOnly ? 'smarter-agent' : 'Builder');
+    assert.equal(await card.locator('.agent-calendar-day').count(), 14);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    if (width === 390) assert.ok((await card.locator('.person-pill button').boundingBox()).height >= 44);
+    await card.getByText('The carry includes the native check.', { exact: true }).waitFor();
+    for (const palette of ['quiet', 'vivid']) {
+      await page.evaluate(color => { document.documentElement.dataset.agentColors = color; }, palette);
+      await page.screenshot({ path: join(output, `agents-${width}-${colorScheme}-${palette}.png`) });
+    }
+    const allAgents = page.getByRole('button', { name: /^(All agents|All) ·/ });
+    if (await allAgents.isVisible()) {
+      await follow(allAgents);
+      assert.equal(await allAgents.getAttribute('aria-pressed'), 'true');
+      const thisTeam = page.getByRole('button', { name: /^(This team|Team) ·/ });
+      await follow(thisTeam);
+      assert.equal(await thisTeam.getAttribute('aria-pressed'), 'true');
+    }
+    const gear = card.getByRole('button', { name: /Setup for/ });
+    await follow(gear);
+    await card.getByRole('button', { name: 'Color…', exact: true }).waitFor();
+    await follow(gear);
+    await follow(page.getByRole('button', { name: '‹ Feed', exact: true }));
+    assert.equal(await fromTopic.getAttribute('aria-expanded'), 'false');
+    await page.locator('#messages').waitFor();
     await follow(memberPill);
-    await page.waitForURL('**/?team=w1&member=agent-a');
-    const arrival = page.locator('[data-team-actor=agent-a].team-card-arrival');
-    await arrival.waitFor();
-    assert.equal(await arrival.evaluate(card => card === document.activeElement), true);
-    const timing = await arrival.evaluate(card => getComputedStyle(card).animationTimingFunction);
-    if (width === 390) assert.ok(['step-end', 'steps(1)'].includes(timing), timing);
-    else assert.equal(timing, 'ease-out');
-    await page.screenshot({ path: join(output, `topic-member-${width}-${colorScheme}.png`) });
-    await page.goBack();
-    await page.waitForFunction(value => document.querySelector('#inline-writing-body')?.value === value, words);
-    await draft.fill('');
+    await card.waitFor();
+    assert.equal(await card.evaluate(node => node === document.activeElement), true);
+    await follow(fromTopic);
+    assert.equal(await memberPill.evaluate(node => node === document.activeElement), true);
+    if (topicOnly) {
+      assert.deepEqual(errors, []);
+      cases.push({ width, colorScheme, errors });
+      await context.close();
+      continue;
+    }
     await page.emulateMedia({ reducedMotion: 'reduce' });
     reads.length = 0;
     await page.goto(origin + '/?workspace=w1');
@@ -103,6 +147,7 @@ try {
     await page.locator('.team-grid').getByRole('heading', { name: 'Ended seat', exact: true }).waitFor();
     assert.equal(await page.locator('.team-card').count(), 6);
     await follow(mac);
+    await page.locator('.team-grid').getByRole('heading', { name: 'Relay', exact: true }).waitFor();
     assert.deepEqual(await page.locator('.team-card-name').allTextContents(), ['Relay']);
     assert.equal(await mac.getAttribute('aria-pressed'), 'true');
     await follow(everyone);

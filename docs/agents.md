@@ -416,7 +416,9 @@ and up to three `topics` from the last 14 days. When an
 open hosted turn is visible under Team's current-thread rule, `working_in`
 names its first topic and the number of additional topics. Otherwise it
 is null. The Team snapshot remains the source for BUSY or IDLE and
-their times. Requesting `card_locations: true` on that snapshot also
+their times. Requesting `card_locations: true` includes up to the three most
+recent visible Build item numbers and the titles of up to three visible team
+outcomes per member. Their totals still come from the hold counts. It also
 includes `now.where` for a visible open or recently finished turn,
 using the same location shape as `working_in`.
 That same opt-in includes `holds.asks.opening` when exactly one visible
@@ -556,7 +558,7 @@ outputs. The destination fields depend on the row kind.
 | --- | --- |
 | `file` | `topic_id`, a message `source_ref` with `kind` and `id`, and the existing `attachment` descriptor for the file viewer |
 | `payload` | `topic_id`, a message `source_ref`, the visible `cover_root_id`, `payload_kind`, and a nullable `link` |
-| `page` | `owner_scope` with `kind` and `id`, and a memory `source_ref` with `kind`, `id` and `revision` |
+| `page` | `owner_scope` with `kind` and `id`, a memory `source_ref` with `kind`, `id` and `revision`, and `opening` with up to 160 characters from that readable revision |
 | `release` | `release`, `deployed_ms`, `item_numbers`, and nullable `topic_id` and `message_id` for the release publication |
 
 A preview or day summary may omit `cover_root_id` to fit its response byte limit.

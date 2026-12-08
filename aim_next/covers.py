@@ -22,7 +22,7 @@ import re
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, ask_waits
 from .contract import Refusal, _bounded_page, _page_size
-from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, done_of, has_cover_words, owners_word, shown, stored_value, written
+from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, owners_word, shown, stored_value, written
 from .delivery import _now_ms
 from .prediction_miss import remember_cover
 from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, first_public_agent_reply
@@ -205,14 +205,14 @@ class Covers:
                     self._change(db, "actor", owner, "source_cover", topic, 1)
         db.execute("INSERT INTO metadata(key,value) VALUES (?,'1')", (_MET_COUNTS_READY,))
 
-    def _cover_wait_counts(self, db, actor, workspace_id=None, topics=None):
+    def _pending_cover_waits(self, db, actor, workspace_id=None, topics=None):
         """Only current candidates of one listed outcome or a bounded topic page, never act history.
         The owner is read now so handing an outcome on cannot leave another reader's count behind."""
         if topics is not None and not topics:
-            return {}
+            return
         scope = "c.workspace_id=:workspace" if topics is None else "c.topic_id IN (SELECT value FROM json_each(:topics))"
         params = {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY}
-        rows = db.execute("SELECT c.message_id,c.topic_id FROM cover_waiting c "
+        rows = db.execute("SELECT c.message_id,c.topic_id,m.seq FROM cover_waiting c "
                           + ("INDEXED BY outcome_cover_waiting " if topics is None else "INDEXED BY topic_cover_waiting ")
                           + "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=t.workspace_id "
                           "JOIN messages m ON m.id=c.message_id WHERE " + scope + " AND t.archived=0 AND EXISTS ("
@@ -224,10 +224,42 @@ class Covers:
                           "(SELECT 1 FROM metadata h WHERE h.key=:met_key||c.message_id AND h.value=:actor))) "
                           "AND " + VISIBLE,
                           params)
-        counts, roots = {}, StackRoots(db, actor)
+        roots = StackRoots(db, actor)
         for row in rows:
             if roots.root(row["message_id"]) == row["message_id"]:
-                counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
+                yield row
+
+    def _cover_wait_counts(self, db, actor, workspace_id=None, topics=None):
+        counts = {}
+        for row in self._pending_cover_waits(db, actor, workspace_id, topics):
+            counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
+        return counts
+
+    def _cover_waits_by_author(self, db, actor, topic_id):
+        counts = {}
+        owner = self._cover_owner(db, topic_id)
+        rows = sorted(self._pending_cover_waits(db, actor, topics=[topic_id]), key=lambda row: row["seq"])
+        for row in rows:
+            root = row["message_id"]
+            cover = db.execute("SELECT value,actor_id,EXISTS (SELECT 1 FROM metadata WHERE key=? AND value=?) AS met "
+                               "FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' "
+                               "ORDER BY revision DESC LIMIT 1", (_MET_OWNER_KEY + root, owner, root)).fetchone()
+            authors = set()
+            for wait in stored_value(cover["value"])["waiting"]:
+                if (wait.get("actor_id") or owner) != actor:
+                    continue
+                if not cover_wait_open(db, wait) or (cover["met"] and not (wait.get("ask_id") or wait.get("actor_id"))):
+                    continue
+                source = wait.get("ask_id") or wait.get("message_id")
+                if not source:
+                    authors.add(cover["actor_id"])
+                    continue
+                ask = db.execute("SELECT m.author_id FROM messages m WHERE m.id=:id AND " + VISIBLE,
+                                 {"id": source, "actor": actor}).fetchone()
+                if ask is not None:
+                    authors.add(ask["author_id"])
+            for author in authors:
+                counts.setdefault(author, {"count": 0, "first": root})["count"] += 1
         return counts
 
     def _cover_owner(self, db, topic_id):

@@ -80,6 +80,25 @@ class CoverQuoteCase(CoverCase):
         source = self.source({"kind": "message", "id": result["message_id"]}, actor="owner")
         self.assertEqual(source["quotes"], [quote])
 
+    def test_topic_badge_counts_only_current_waits_from_readable_authors(self):
+        root = self.post("A dossier with two choices.")
+        def ask(author, text):
+            cover = self.store.view(author, "dossier_cover", {"message_id": root})
+            wait = {"root_id": root, "cover_revision": cover["cover_revision"],
+                    "questions": [{"actor_id": "owner", "text": text, "options": [], "default": None,
+                                   "reason": "This fixture asks an open question."}]}
+            return self.post(text, actor=author, reply_to=root, intent="ask", addressees=["owner"], ask_wait=wait)
+
+        ask_a = ask("agent-a", "First question")
+        ask("agent-b", "Second question")
+        args = {"topic_id": "t1"}
+        expected = {author: {"count": 1, "first": root} for author in ("agent-a", "agent-b")}
+        self.assertEqual(self.store.view("owner", "topic_opening", args)["feed"]["counts"]["waiting_by_author"], expected)
+        self.assertEqual(self.store.view("agent-a", "topic_dossier_counts", args)["counts"]["waiting_by_author"], {})
+        self.committed(self.command("message.withdraw", target={"message_id": ask_a}, actor="agent-a"))
+        self.assertEqual(self.store.view("owner", "topic_dossier_counts", args)["counts"]["waiting_by_author"],
+                         {"agent-b": {"count": 1, "first": root}})
+
     def test_structured_quote_keeps_the_exact_field_and_revision(self):
         root, reply, _ = self.dossier()
         criterion = "Finish **the report**."

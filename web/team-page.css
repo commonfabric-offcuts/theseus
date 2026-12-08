@@ -22,17 +22,38 @@
   display: inline-flex;
   align-items: center;
   gap: .25rem;
+  flex: none;
   min-height: 2rem;
   padding-inline: .45rem;
-  border-radius: .55rem;
   color: var(--accent);
   letter-spacing: normal;
   text-decoration: none;
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  font-weight: 650;
 }
-.topic-team-link::after { content: '›' / ''; }
 .topic-team-link:is(:hover, :focus-visible) { background: var(--soft); }
+@media (max-width: 760px) {
+  #topic-people .participants { flex: 1 1 auto; }
+  #topic-people .topic-team-link { margin-inline-start: auto; }
+}
+#topic-people .pill-name + .wake-light { margin-inline-start: 0; }
+#topic-people .person-pill { max-inline-size: 100%; }
+#topic-people .wake-light { margin-inline-start: 0; overflow-wrap: anywhere; }
+.pill-name[data-agent-unread]::after {
+  content: '';
+  inline-size: .38rem;
+  block-size: .38rem;
+  border-radius: 50%;
+  background: var(--danger, #bb2736);
+  margin-inline-start: .32rem;
+  flex: none;
+}
 @media (any-pointer: coarse) {
   #topic-people .topic-team-link,
+  #topic-people .add-chip,
   #topic-people .person-pill .pill-name { min-height: 44px; min-width: 44px; }
   #topic-people .person-pill:has([data-topic-team]) { height: auto; min-height: 44px; }
 }
@@ -269,3 +290,45 @@
 .team-prompt-compare:not(:empty) { display: grid; width: 100%; gap: .6rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .team-prompt-compare pre { margin: .3rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 30rem) { .team-prompt-compare:not(:empty) { grid-template-columns: minmax(0, 1fr); } }
+
+.pill-name[data-agent-waiting]::before {
+  content: attr(data-agent-waiting);
+  order: 1;
+  margin-inline-start: .28rem;
+  padding: .12rem .3rem;
+  border-radius: .35rem;
+  color: var(--accent);
+  background: var(--soft);
+  font-size: .68rem;
+}
+[data-topic-agents] :is(#messages, #topic-pending, #starred-status, .feed-filters, .dossier-window-gap) {
+  display: none;
+}
+.topic-agents-controls,
+.topic-agents-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .38rem;
+}
+.topic-agents-controls { gap: .8rem; margin-block-end: .8rem; }
+.topic-agents-controls .team-back { background: transparent; }
+.topic-agents-short { display: none; }
+@media (max-width: 520px) {
+  .topic-agents-short { display: inline; }
+  .topic-agents-wide { display: none; }
+}
+.topic-agents-page .team-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: 12px;
+}
+@media (min-width: 1100px) {
+  .topic-agents-page { margin-inline: -1.5rem; }
+}
+@media (max-width: 420px) {
+  .topic-agents-page .team-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (any-pointer: coarse) {
+  .topic-agents-page :is(button, .agent-card-topic-link, .agent-card-location) { min-block-size: 44px; }
+}

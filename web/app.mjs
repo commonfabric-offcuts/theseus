@@ -115,6 +115,7 @@ import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine }
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
 import { followTeamCommits, HealthTeamLink, loadTeamCardViews, TeamPage } from './team-page.mjs';
+import { glyph } from './glyphs.mjs';
 import { PeopleAdminPage } from './people-admin-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
 import { NotebookPage } from './notebook-page.mjs';
@@ -177,7 +178,8 @@ let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitl
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+let topicAgents = null;
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { closeTopicAgents(false); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
@@ -1590,6 +1592,10 @@ document.addEventListener('click', event => {
       !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
     const member = teamLink.dataset.topicTeam;
     event.preventDefault();
+    if (member && Object.hasOwn(teamLink.dataset, 'topicAgent')) {
+      run(() => showTopicAgents({ member, opener: teamLink }));
+      return;
+    }
     run(() => openDestination({ kind: 'team', id: topic.workspace_id, ...(member ? { member } : {}) }, teamLink.textContent));
     return;
   }
@@ -2258,6 +2264,7 @@ function paintViews(kind, reactionId = null) {
         // A message the reader folded is one row: a press on it unfolds it (stack-feed.mjs).
         if (foldedClick($('messages'), messageEntries.get(item.id), event)) return;
         const name = event?.target?.closest?.(item.writer_id ? '.delegated-for' : '.author-name');
+        if (name && item.author_kind === 'agent') return run(() => showTopicAgents({ member: item.author_id, opener: card }));
         if (name && item.writer_id && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
         // In a dossier a press on a message's header folds it; its words open it (item 471).
         if (headerClick($('messages'), messageEntries.get(item.id), event)) return;
@@ -3059,6 +3066,7 @@ function paintAgentColors() {
   paintFolderColors($('messages'));
   if (reader?.source && !registry?.current?.sourceUnavailable) reader.paintTone(reader.source);
   participantsPanel?.paint();
+  topicAgents?.page?.paintIdentityColors();
 }
 // A person's or agent's color picker opens under their name. Closing it gives
 // the focus to back. The choices are read first if the page has not read them.
@@ -3099,8 +3107,30 @@ function topicTeamName(person, label) {
     topicTeamNames.set(person.actor_id, name);
   }
   if (name.textContent !== label) name.textContent = label;
-  name.title = person.seat_ended ? 'seat ended' : '';
+  if (person.kind === 'agent') {
+    name.dataset.topicAgent = '';
+    paintTopicAgentAttention(name, views?.dossierPaging?.counts);
+    name.oncontextmenu = event => {
+      event.preventDefault();
+      run(() => showTopicAgents({ member: person.actor_id, opener: name, setup: true }));
+    };
+  }
+  name.title = person.seat_ended ? 'seat ended' : person.kind === 'agent' ? `Open ${label} in Agents` : '';
   return name;
+}
+function paintTopicAgentAttention(name, counts) {
+  const id = name.dataset.topicTeam;
+  const unread = Object.hasOwn(counts?.unread_by_author ?? {}, id) ? counts.unread_by_author[id] : 0;
+  const waiting = Object.hasOwn(counts?.waiting_by_author ?? {}, id) ? counts.waiting_by_author[id]?.count : 0;
+  const words = [];
+  name.toggleAttribute('data-agent-unread', Number.isSafeInteger(unread) && unread > 0);
+  if (name.hasAttribute('data-agent-unread')) words.push(`${unread} unread`);
+  if (Number.isSafeInteger(waiting) && waiting > 0) {
+    name.dataset.agentWaiting = String(waiting);
+    words.push(`${waiting} for you`);
+  } else delete name.dataset.agentWaiting;
+  if (words.length) name.setAttribute('aria-label', [name.textContent, ...words].join(', '));
+  else name.removeAttribute('aria-label');
 }
 // Each person in the topic is one pill in their colour: the reader's own is
 // black, as their messages are.
@@ -3188,13 +3218,16 @@ function paintCardAuthor(author, item) {
   if (principal && item.author_id !== bootstrap.actor) {
     principal.tabIndex = 0;
     principal.setAttribute('role', 'button');
-    principal.setAttribute('aria-haspopup', 'dialog');
-    principal.setAttribute('aria-label', `Change ${displayActor(item.author_id)}’s color`);
+    if (item.author_kind !== 'agent') principal.setAttribute('aria-haspopup', 'dialog');
+    principal.setAttribute('aria-label', item.author_kind === 'agent'
+      ? `Open ${displayActor(item.author_id)} in Agents` : `Change ${displayActor(item.author_id)}’s color`);
     principal.onkeydown = event => {
       if (event.isComposing || event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault();
       event.stopPropagation();
-      run(() => pickColor(item.author_id, principal, principal, item.author_kind));
+      run(() => item.author_kind === 'agent'
+        ? showTopicAgents({ member: item.author_id, opener: author.parentElement })
+        : pickColor(item.author_id, principal, principal, item.author_kind));
     };
   }
   paintWithdrawal(author, item, document);
@@ -4793,8 +4826,13 @@ function validDossierCounts(answer, topicId) {
 function paintDossierCounts(answer, paging) {
   const counts = validDossierCounts(answer, paging.topicId);
   if (answer.commit_seq < paging.countAt) return;
+  const waitsChanged = JSON.stringify(paging.counts?.waiting_by_author) !== JSON.stringify(counts.waiting_by_author);
   paging.countAt = answer.commit_seq;
   paging.counts = counts;
+  for (const name of topicTeamNames.values()) {
+    if (Object.hasOwn(name.dataset, 'topicAgent')) paintTopicAgentAttention(name, counts);
+  }
+  if (waitsChanged && topicAgents?.page?.answer) topicAgents.page.paint();
   openDossiers?.setCount(counts.open_dossiers ?? counts.open, answer.commit_seq);
   stackFeed?.shelf?.setDossierCount(counts.archived);
   paintWindowGaps();
@@ -5333,6 +5371,7 @@ function loadUnread() {
     () => accessEpoch === listAccessEpoch && !topicUnavailable && !authorityReviewPending()).then(async done => {
     if (done) {
       openDossiers?.invalidate();
+      if (views.dossierPaging?.countAt < views.unreadAt) refreshDossierCounts();
       await stackFeed?.shelf?.trash?.refreshUnread();
     }
     return done;
@@ -5385,6 +5424,7 @@ async function checkAvailability(read, current, topicDenied = true) {
   dossierHeads?.invalidate();
   views.resetStars();
   if (topicDenied) {
+    closeTopicAgents(false);
     topicUnavailable = true; ++listAccessEpoch;
     dossierHeads?.invalidate();
     openDossiers?.clear();
@@ -6213,9 +6253,7 @@ async function initialize() {
   }
   openTiming?.burstAnswered();
   const teamLink = $('topic-team-link');
-  teamLink.href = routeHref({ kind: 'team', id: topic.workspace_id });
   const paintWorkspace = workspace => {
-    teamLink.setAttribute('aria-label', `Open ${workspace?.title || result.outcome_target?.workspace_title || topic.workspace_id} Team page`);
     if (!workspace) { $('workspace-name').textContent = topic.workspace_id; return; }
     $('workspace-name').hidden=false;$('workspace-name').textContent = workspace.title;enableNewTopic(workspace.id);here.title = workspace.title;
     // A reached, archived or completed outcome's messages are kept to read: none offers Edit. Read in the background; Core
@@ -6244,10 +6282,14 @@ async function initialize() {
   paintWorkspace(workspace);
   // Those who can be added: the outcome's team, or everyone when the team cannot be read.
   participantsPanel = new PeoplePanel({ host: $('participants'), label: 'Add someone to this topic', dismissible: true,
+    trailing: teamLink,
     candidates: () => outcomeMembers ? outcomeMembers.filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })) : directoryPeople,
     opened: () => { refreshMembers(); refreshDirectory(); },
     add: id => setParticipation(id, true), remove: id => setParticipation(id, false), named: topicTeamName, light: wakeLight, pill: participantPill,
     read: async () => (await readTopic()).participants });
+  teamLink.replaceChildren(glyph('agents', document, 16), node('span', 'Agents'));
+  teamLink.onclick = () => topicAgents ? closeTopicAgents() : run(() => showTopicAgents({ opener: teamLink }));
+  $('new-message').addEventListener('click', () => closeTopicAgents(false), { capture: true });
   // The joined wake/member reads inform the topic's participants and who
   // can receive a message. An unreadable member list retains its fallback.
   paintParticipants(topic, result.participants);
@@ -7822,6 +7864,74 @@ async function initializeTeamPage(route) {
   colors.listen(() => { if (!retired) page.paintIdentityColors(); });
   await Promise.all([colors.load('foreground').catch(() => {}), teamRefresh.refresh()]);
   document.body.dataset.ready = 'true';
+}
+
+function closeTopicAgents(restore = true) {
+  const showing = topicAgents;
+  if (!showing) return;
+  topicAgents = null;
+  showing.refresh?.dispose();
+  showing.cards?.dispose();
+  showing.page?.closeSheet();
+  showing.host.replaceChildren();
+  showing.host.classList.remove('topic-agents-page');
+  showing.host.hidden = true;
+  delete document.body.dataset.topicAgents;
+  const toggle = $('topic-team-link');
+  toggle.setAttribute('aria-expanded', 'false');
+  if (!restore) return;
+  window.scrollTo({ top: showing.scroll, behavior: 'instant' });
+  const focus = showing.opener?.isConnected ? showing.opener : toggle;
+  focus.focus({ preventScroll: true });
+  if (focus.matches('.message-card')) lightWaitingCard(focus);
+}
+
+async function showTopicAgents({ member = null, opener = null, setup = false } = {}) {
+  if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
+  if (topicAgents) {
+    if (member) topicAgents.page?.focusAgent(member, setup);
+    return;
+  }
+  const host = $('team-page'), toggle = $('topic-team-link'), workspace = topic.workspace_id;
+  const showing = topicAgents = { host, opener, scroll: window.scrollY };
+  const current = () => topicAgents === showing && !retired && !topicUnavailable && !authorityReviewPending();
+  const open = node('p', 'Opening Agents…', 'team-note');
+  open.setAttribute('role', 'status');
+  host.replaceChildren(open);
+  host.classList.add('topic-agents-page');
+  host.hidden = false;
+  toggle.setAttribute('aria-expanded', 'true');
+  document.body.dataset.topicAgents = '';
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  let CardViews;
+  try { ({ TeamCardViews: CardViews } = await loadTeamCardViews()); }
+  catch {
+    if (current()) open.textContent = 'Agents could not open. Return to the feed and try again.';
+    return;
+  }
+  if (!current()) return;
+  host.replaceChildren();
+  const cards = showing.cards = new CardViews({ host, workspace, reader: bootstrap.actor,
+    openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
+    readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
+    read: async (name, args) => checkedView(await api.view(name, args, { readClass: 'background' }), bootstrap.instance_id) });
+  const page = showing.page = new TeamPage({ host, workspace, member, cards, current, color: colorShown,
+    read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
+    add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
+      { actor_id, present: true }, { workspace_revision }, operation),
+    topicAgents: { setup, back: () => closeTopicAgents(),
+      directorySize: () => directoryPeople?.filter(person => person.kind === 'agent' && !person.seat_ended).length,
+      color: (id, anchor) => run(() => pickColor(id, anchor)),
+      waiting: id => views?.dossierPaging?.counts?.waiting_by_author?.[id],
+      openWaiting: id => {
+        closeTopicAgents(false);
+        run(() => landOnMessage(id, { dossier: true, highlight: true }));
+      },
+    },
+  });
+  showing.refresh = followTeamCommits({ load: () => page.load(), live, onError: failed });
+  page.back.focus({ preventScroll: true });
+  await showing.refresh.refresh();
 }
 // A copied image address rechecks its source before showing verified bytes.
 async function initializeImagePage(route) {
