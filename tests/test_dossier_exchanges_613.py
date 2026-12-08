@@ -30,8 +30,8 @@ class ExchangeCase(ReaderCase):
     def test_label_is_shared_in_the_same_post(self):
         root = self.opening["id"]
         message = self.committed(self.reply(root, exchange="  Google  sign-ins  "))["message_id"]
-        self.assertEqual(self.sql("SELECT topic_id,actor_id,revision,label,label_key FROM message_exchanges WHERE message_id=?",
-                                  (message,)), [("t1", "agent-a", 1, "Google  sign-ins", "google sign-ins")])
+        self.assertEqual(self.sql("SELECT actor_id,revision,label,label_key FROM message_exchanges WHERE message_id=?",
+                                  (message,)), [("agent-a", 1, "Google  sign-ins", "google sign-ins")])
         page = self.store.view("owner", "topic_messages", {"topic_id": "t1"})
         item = next(item for item in page["items"] if item["id"] == message)
         self.assertEqual(item["exchange"], "Google  sign-ins")

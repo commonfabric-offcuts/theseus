@@ -351,7 +351,7 @@ class Conversation:
         if exchange is not None:
             if "continues" in exchange:
                 dossier_exchanges.check_continuation(self, db, actor, result["message_id"], exchange["continues"])
-            dossier_exchanges.write_label(db, result["message_id"], topic_id, actor, exchange)
+            dossier_exchanges.write_label(db, result["message_id"], actor, exchange)
         if subjects is not None:
             # A post's subjects are written with it, so an ask and its subject never come apart (pipeline.py).
             workspace_id = db.execute("SELECT workspace_id FROM topics WHERE id=?", (target["topic_id"],)).fetchone()[0]

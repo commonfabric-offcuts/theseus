@@ -13,7 +13,6 @@ from .removal import value as removal_value
 EXCHANGE_UP = [
     "CREATE TABLE message_exchanges (id INTEGER PRIMARY KEY AUTOINCREMENT,"
     "message_id TEXT NOT NULL REFERENCES messages(id),"
-    "topic_id TEXT NOT NULL REFERENCES topics(id),"
     "actor_id TEXT NOT NULL REFERENCES actors(id),"
     "label TEXT NOT NULL,label_key TEXT NOT NULL,continues TEXT REFERENCES messages(id),"
     "revision INTEGER NOT NULL CHECK(revision>0),at_ms INTEGER NOT NULL,UNIQUE(message_id,revision))",
@@ -64,12 +63,12 @@ def check_continuation(store, db, actor, message, previous):
         raise Refusal("INVALID_CONTINUATION", problem)
 
 
-def write_label(db, message, topic, actor, exchange):
+def write_label(db, message, actor, exchange):
     display = exchange["label"]
     db.execute(
-        "INSERT INTO message_exchanges(message_id,topic_id,actor_id,label,label_key,continues,revision,at_ms)"
-        " SELECT id,?,?,?,?,?,1,sent_ms FROM messages WHERE id=?",
-        (topic, actor, display, " ".join(display.casefold().split()), exchange.get("continues"), message),
+        "INSERT INTO message_exchanges(message_id,actor_id,label,label_key,continues,revision,at_ms)"
+        " SELECT id,?,?,?,?,1,sent_ms FROM messages WHERE id=?",
+        (actor, display, " ".join(display.casefold().split()), exchange.get("continues"), message),
     )
 
 
