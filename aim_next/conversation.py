@@ -18,7 +18,7 @@ from .reactions import GO_AHEAD_NEEDS_ASK, go_ahead_flag
 from .removal import value as removal_value
 from .questions import record_exact_reply_start
 from .topic_reading import reading_fields, unread_groups, writing_fields
-from .stacks import MEMBERS, StackRoots, current_acts, act_fields, awaiting_fields, record_wait_start, source_dossier, topic_stars
+from .stacks import StackRoots, current_acts, act_fields, awaiting_fields, record_wait_start, source_dossier, topic_stars
 from .message_edit import (current_words, edit_echo_for_source, edit_echo_summaries, edit_history_diff, edit_history_page, edited, is_held, mark, plain, quoted_revision, reading, record_agent_exposure_start, revision,
                            struck, words, withheld)
 
@@ -1027,6 +1027,7 @@ class Conversation:
         # page never stalls on, counts or folds a whisper between others.
         values = {"topic": topic["id"], "actor": actor, "cursor": cursor, "limit": limit + 1}
         dossier = args.get("dossier_id")
+        exchanges = None
         if dossier_preview_ids is not None:
             records = db.execute("SELECT " + columns + " FROM messages m" + parent +
                                  " WHERE m.id IN (SELECT value FROM json_each(?))",
@@ -1035,16 +1036,14 @@ class Conversation:
             rows, limit = [by_id[mid] for mid in dossier_preview_ids], len(dossier_preview_ids)
         elif dossier is not None:
             root = self._message_access(db, actor, dossier)
-            if root["topic_id"] != topic["id"] or StackRoots(db, actor).root(dossier) != dossier:
+            dossier_context = {}
+            roots = dossier_context.setdefault("roots", StackRoots(db, actor))
+            if root["topic_id"] != topic["id"] or roots.root(dossier) != dossier:
                 raise Refusal("INVALID_ARGUMENT", "Name the canonical root of a dossier in this topic")
-            # Admit the root even when the newest members fill the rest of
-            # the page. Unrelated topic messages never enter the walk.
-            before = args.get("cursor")
-            rows = db.execute(MEMBERS + " SELECT " + columns + " FROM members"
-                              " JOIN messages m ON m.id=members.id" + parent +
-                              " WHERE :before IS NULL OR (m.id<>:root AND m.seq<:before)"
-                              " ORDER BY (m.id<>:root), m.seq DESC LIMIT :limit",
-                              {"root": dossier, "actor": actor, "before": before, "limit": limit + 1}).fetchall()
+            ids, exchanges = dossier_exchanges.page(self, db, actor, dossier, args.get("cursor"), limit + 1)
+            rows = db.execute("SELECT " + columns + " FROM json_each(?) window "
+                              "CROSS JOIN messages m ON m.id=window.value" + parent +
+                              " ORDER BY window.key", (_json(ids),)).fetchall()
         elif args.get("message_ids") is not None:
             # Named messages of this topic, in page shape (a page refreshing one it holds, docs/message-edit.md).
             ids = self._named_messages(db, actor, topic, args["message_ids"])
@@ -1150,6 +1149,8 @@ class Conversation:
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
         act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
+        if exchanges is not None:
+            dossier_exchanges.add_fields(db, items, exchanges)
         from .edit_placement import edit_placement_fields
         edit_placement_fields(db, actor, items, dossier_context if dossier_context is not None else {})
         # Whether each of the reader's own messages still waits for a reply (item 475), until the first reply from anyone else.

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import json
+import io
+from pathlib import Path
 import sqlite3
 import time
 
+from aim_next.cli import main
 from aim_next.migrations import MigrationError, migrate
+from aim_next.profile import write_profile
 from reader_fixture import ReaderCase
 from tests.historical_fixture import post_fields
 
@@ -13,6 +17,12 @@ class ExchangeCase(ReaderCase):
     def reply(self, parent, body="Check complete.", actor="agent-a", topic="t1", **args):
         fields = post_fields(self, actor, dict(body=body, reply_to=parent, **args))
         return self.command("message.post", fields, target={"topic_id": topic}, actor=actor)
+
+    def dossier(self, root, actor="owner", topic="t1", **args):
+        return self.store.view(actor, "topic_messages", dict(topic_id=topic, dossier_id=root, **args))
+
+    def tell(self, parent, **args):
+        return self.committed(self.reply(parent, **args))["message_id"]
 
     def test_label_is_a_shared_act_in_the_same_post(self):
         root = self.opening["id"]
@@ -72,3 +82,88 @@ class ExchangeCase(ReaderCase):
         self.assertEqual(error.exception.code, "RECORDS_WOULD_BE_LOST")
         self.assertEqual(self.sql("SELECT count(*) FROM message_acts WHERE message_id=? AND kind='exchange'",
                                   (message,)), [(1,)])
+
+    def test_braided_dossier_has_three_stable_exchanges_across_pages(self):
+        root = self.opening["id"]
+        google_q = self.tell(root, actor="owner", body="Please check sign-ins.")
+        google = self.tell(google_q, exchange="Google  sign-ins")
+        senders_q = self.tell(google, actor="owner", body="I sent it. Do you have the approved list?")
+        senders = self.tell(senders_q, exchange="Approved senders")
+        google_2 = self.tell(senders_q, exchange="google sign-ins")
+        signal_q = self.tell(root, actor="owner", body="Please set up Signal.")
+        signal = self.tell(signal_q, exchange="Signal", addressees=["owner"], intent="ask",
+                           body="Which device should I use for Signal?")
+        parents = [google_2, senders, signal]
+        for index in range(22):
+            group = index % len(parents)
+            parents[group] = self.tell(parents[group], body="Later update %d." % index)
+        page = self.dossier(root, limit=100)
+        self.assertNotIn("error", page, page.get("error"))
+        by_id = {item["id"]: item for item in page["items"]}
+        self.assertEqual(len(by_id), 30)
+        self.assertNotIn("dossier_exchange", by_id[root])
+        self.assertNotIn("exchange", by_id[senders_q])
+        self.assertEqual(by_id[google_q]["dossier_exchange"], by_id[google_2]["dossier_exchange"])
+        self.assertEqual(by_id[senders_q]["dossier_exchange"], by_id[senders]["dossier_exchange"])
+        self.assertEqual({i["dossier_exchange"]["id"] for k, i in by_id.items() if k != root},
+                         {google, senders, signal})
+        self.assertEqual(by_id[google]["dossier_exchange"]["label"], "Google  sign-ins")
+        self.assertEqual(by_id[senders]["dossier_exchange"]["state"], "settled")
+        self.assertEqual(by_id[signal]["dossier_exchange"]["state"], "open")
+
+        latest = self.dossier(root, limit=5)
+        self.assertIn(root, {item["id"] for item in latest["items"]})
+        cached = self.store._dossier_exchange_snapshot
+        older = self.dossier(root, limit=5, cursor=latest["next_cursor"])
+        self.assertIs(self.store._dossier_exchange_snapshot, cached)
+        self.assertNotIn(root, {item["id"] for item in older["items"]})
+        for item in latest["items"] + older["items"]:
+            self.assertEqual(item.get("dossier_exchange"), by_id[item["id"]].get("dossier_exchange"))
+        own = self.tell(senders, actor="owner", body="One more name to add.")
+        new_page = self.dossier(root, limit=8)
+        self.assertEqual(next(item["dossier_exchange"]["state"] for item in new_page["items"]
+                              if item["id"] == own), "open")
+        self.assertIsNot(self.store._dossier_exchange_snapshot, cached)
+
+    def test_provisional_title_and_public_continuation_use_dossier_access(self):
+        root = self.opening["id"]
+        question = self.tell(root, actor="owner", body="Please check the old shipment.")
+        provisional = next(item for item in self.dossier(root)["items"] if item["id"] == question)
+        self.assertEqual(provisional["dossier_exchange"], {
+            "id": question, "label": "Please check the old shipment.", "state": "open",
+        })
+        source = self.tell(question, exchange="Shipment")
+        other = self.tell(root, exchange="Unrelated")
+        destination = "private-613"
+        self.committed(self.save_draft("private-draft", {"kind": "new_topic", "id": "private-source", "workspace_id": "w1"},
+                                      destination, "Continuation dossier",
+                                      opening={"workspace_id": "w1", "title": "Continuation", "participants": ["agent-a"]}))
+        self.committed(self.prepare("private-draft", destination, submission="private-opening", send_op="open-private"))
+        private_root = self.committed(self.command("topic.create_and_send", {"submission_id": "private-opening"},
+                                                   target={"topic_id": destination}, op="open-private"))["message_id"]
+        target = self.tell(private_root, topic=destination, exchange="Shipment", continues=question)
+        moved_summary = next(item["dossier_exchange"] for item in self.dossier(root)["items"] if item["id"] == source)
+        self.assertEqual(moved_summary, {"id": source, "label": "Shipment", "state": "moved_on", "continues_in": private_root})
+        self.assertNotIn("continues_in", next(item["dossier_exchange"] for item in self.dossier(root)["items"]
+                                            if item["id"] == other))
+        self.assertEqual(self.sql("SELECT json_extract(value,'$.continues') FROM message_acts "
+                                  "WHERE message_id=? AND kind='exchange'", (target,)), [(question,)])
+        self.participation("other-reader", True)
+        closed = next(item["dossier_exchange"] for item in self.dossier(root, actor="other-reader")["items"] if item["id"] == source)
+        self.assertEqual(closed, {"id": source, "label": "Shipment", "state": "settled"})
+
+    def test_cli_reply_and_dossier_read_render_the_exchange(self):
+        root = self.opening["id"]
+        profile = Path(self.temp.name) / "dossier-613.json"
+        write_profile(profile, str(self.path), "test-instance", "agent-a", binding=self.binding)
+
+        def call(*args):
+            output, errors = io.StringIO(), io.StringIO()
+            code = main(["--profile", str(profile), *args], stdin=io.BytesIO(), stdout=output, stderr=errors)
+            self.assertEqual(code, 0, errors.getvalue())
+            return output.getvalue()
+
+        call("reply", root, "--exchange", "Google sign-ins", "--without-quote", "Isolated CLI fixture.",
+             "The sign-in check passed.")
+        self.assertIn("[exchange: Google sign-ins]", call("read", "t1"))
+        self.assertIn("[exchange: Google sign-ins · settled]", call("read", "t1", "--dossier", root))
