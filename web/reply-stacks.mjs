@@ -43,6 +43,7 @@ import { coverRevisionFieldLabel, drawCoverRevision } from './cover-revision-det
 
 const ENTRIES = ':scope > [data-id], :scope > .reply-stack > [data-id], :scope > .reply-stack > .stack-replies > [data-id]';
 const states = new WeakMap(), drawnIndexes = new WeakMap();
+const authorCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 // Replacement is the boundary shared by arrange and bounded-record disposal.
 // The index refers only to that current stack snapshot, never evicted bodies.
 function indexedStacks(state, initial) {
@@ -1370,7 +1371,7 @@ function unhead(entry) {
 // its first words, and that it is folded (stack-look.css hides the rest of the
 // card). folded false takes the row away and the card reads whole. A head's
 // row goes after its title row, which stays first.
-function paintFoldedWords(row, item, doc, nameOf, record) {
+function paintFoldedWords(row, item, doc, nameOf, record, capAuthor = false) {
   const [author, words] = row.children;
   const time = row.querySelector(':scope > .stack-record-time');
   if (record && Number.isSafeInteger(item.sent_ms)) {
@@ -1382,6 +1383,15 @@ function paintFoldedWords(row, item, doc, nameOf, record) {
     }
   } else time?.remove();
   paintByline(author, item, nameOf);
+  if (capAuthor) {
+    const name = author.firstChild, full = name?.nodeValue;
+    const after = full?.length > 12 ? Array.from(authorCharacters.segment(full))[12] : null;
+    if (after) {
+      const short = element(doc, 'span', null, full.slice(0, after.index) + '…');
+      short.setAttribute('aria-hidden', 'true');
+      name.replaceWith(element(doc, 'span', 'sr-only', full), short);
+    }
+  }
   words.textContent = messagePreview(item);
   words.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
   paintRemoval(row, item, doc);
@@ -1399,7 +1409,7 @@ function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
     foldedRows.set(card, row);
   }
   row.classList.toggle('stack-record-row', Boolean(record));
-  paintFoldedWords(row, item, doc, nameOf, record);
+  paintFoldedWords(row, item, doc, nameOf, record, !record && foldHeaderContext(entry));
   const title = card.querySelector(':scope > .stack-head'), at = title ? title.nextElementSibling : card.firstElementChild;
   if (at !== row) card.insertBefore(row, at);
   card.dataset.folded = 'true';
