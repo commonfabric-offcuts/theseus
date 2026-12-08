@@ -5844,9 +5844,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await becomes(async () => (await folded(p, ids.three)).row, true, 'three is folded');
     await centre(p, card(ids.three));
     await p.point(card(ids.three) + ' > .message-folded > .folded-words', 'move');
-    // A folded row keeps its bar in a dossier, which offers Unfold (item 473 over 471's barless fold).
-    await until(async () => (await lit(p)).includes(ids.three) && await bar(p) !== null, 'the pointer lights the folded row, with its bar');
-    await until(() => p.evaluate(`(b=>Boolean(b&&!b.hidden&&b.querySelector('[data-act=fold]:not([hidden])')?.getAttribute('aria-label')==='Unfold'))(document.querySelector('.message-bar'))`), 'its bar offers Unfold');
+    await until(async () => (await lit(p)).includes(ids.three) && await bar(p) === null, 'the pointer lights the folded row without the message bar');
     await rightClick(p, card(ids.three));
     await until(() => p.evaluate(`Boolean(document.querySelector('.message-menu-list'))`), 'a right click opens the folded message\'s menu');
     const offered = await p.evaluate(`[...document.querySelector('.message-menu-list').querySelectorAll('button')].map(b=>b.textContent)`);
@@ -6275,12 +6273,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.mine))})) && window.fetchesOut === 0`), 'the answer to the starred reply is drawn');
     assert.equal(await foldOf(topic, ids.kept), false, 'a starred message is not folded by a thumbs-up or a reply, in Core');
     assert.deepEqual(await folded(p, ids.kept), { row: false, words: null, whole: true }, 'and it reads whole');
-    // Taking the thumbs-up back unfolds nothing. In a dossier the folded row lights with its bar, which offers Unfold
-    // (item 473 over 471's barless fold), and shows its own 👍 once given (item 471): that 👍 takes it back.
+    // The folded row lights for the pointer and shows its own 👍 once given.
+    // Pressing that count takes back the thumbs-up and keeps the row folded.
     await centre(p, card(ids.two));
     await p.point(card(ids.two) + ' > .message-folded > .folded-words', 'move');
-    await until(async () => (await lit(p)).includes(ids.two) && await bar(p) !== null, 'the pointer lights reply two\'s row, with its bar');
-    await until(() => p.evaluate(`(b=>Boolean(b&&!b.hidden&&b.querySelector('[data-act=fold]:not([hidden])')?.getAttribute('aria-label')==='Unfold'))(document.querySelector('.message-bar'))`), 'reply two\'s bar offers Unfold');
+    await until(async () => (await lit(p)).includes(ids.two) && await bar(p) === null, 'the pointer lights reply two\'s folded row');
     await p.point(card(ids.two) + ' > .message-folded > .folded-thumb');
     await until(async () => !await thumbedBy(ids.two), 'the thumbs-up on reply two is taken back, in Core');
     assert.equal(await foldOf(topic, ids.two), true, 'and reply two stays folded');
@@ -6467,11 +6464,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       const thumb = `${card(ids.one)} > .message-folded > .folded-thumb`;
       await centre(p, thumb);
       if (device === 'laptop') {
-        // The pointer on the row lights it, and its bar sits clear of the row's 👍, so the 👍 can still be pressed.
         await p.point(card(ids.one) + ' > .message-folded > .folded-words', 'move');
-        await until(async () => (await lit(p)).includes(ids.one) && await bar(p) !== null, 'laptop: the row lights, with its bar');
-        assert.equal(await p.evaluate(`(()=>{const b=document.querySelector('.message-bar').getBoundingClientRect(),t=document.querySelector(${JSON.stringify(thumb)}).getBoundingClientRect();
-          return b.right>t.left&&b.left<t.right&&b.bottom>t.top&&b.top<t.bottom})()`), false, 'laptop: the bar does not cover the row\'s 👍');
+        await until(async () => (await lit(p)).includes(ids.one) && await bar(p) === null, 'laptop: the folded row lights and its 👍 stays exposed');
       }
       await press(p, device, thumb);
       await until(async () => await thumbedBy(ids.one), `${device}: the row's 👍 gives the thumbs-up, in Core`);
@@ -6584,6 +6578,45 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // it: every message stays reachable in place, and what Core stores (the order, the names, the folds) changes only by
   // the reader's own acts, never by how the page shows them. Phones are checked at 320, 375 and 390 wide.
   const PHONES = [320, 375, 390];
+  for (const device of ['laptop', 'phone']) for (const theme of ['light', 'dark']) {
+    await check(`reading item 604 folded dossier rows reserve space for the author ${device} ${theme}`, async () => {
+      const topic = `folded-author-${device}-${theme}`;
+      const reply = { reply_to: 'root', addressees: [facts.actor],
+        reply_without_quote: 'The fixture checks the byline on the whole row.' };
+      const long = 'The preview runs all the way across the row with several lines of words. '.repeat(6);
+      const ids = await seed(topic, [
+        ['root', { sender: other, join: true, addressees: [facts.actor], body: 'Notes for a long day.',
+          read: true, divergence_reason: 'Independent folded byline fixture.' }],
+        ['shortName', { ...reply, sender: other, body: long }],
+        ['longName', { ...reply, sender: 'smarter-agent', join: true, body: long }],
+        ['last', { ...reply, sender: other, body: 'The last reply is a whole card.' }],
+      ]);
+      await dossierFold(topic, ids.shortName);
+      await dossierFold(topic, ids.longName);
+      const p = await open(topic, device, topic, ids.root, 'window.holdReads = true;');
+      try {
+        await dossierTheme(p, theme);
+        await fullyOpen(p, device, ids);
+        const targets = [ids.shortName, ids.longName].map(id => card(id) + ' > .message-folded');
+        await centre(p, targets[1]);
+        await atRest(p, targets[1]);
+        const rows = await p.evaluate(`${JSON.stringify(targets)}.map(selector=>{
+          const row=document.querySelector(selector), name=row.querySelector('.folded-author'), words=row.querySelector('.folded-words');
+          const short=name.querySelector('[aria-hidden=true]'), full=name.querySelector('.sr-only');
+          return { shown:(short??name).textContent, full:full?.textContent??name.textContent,
+            nameFits:name.clientWidth+1>=name.scrollWidth, wordsClip:words.clientWidth>0&&words.scrollWidth>words.clientWidth,
+            rightFits:Math.abs(words.getBoundingClientRect().right-row.getBoundingClientRect().right)<=1,
+            wholePageFits:document.documentElement.scrollWidth===innerWidth };
+        })`);
+        assert.ok(rows.every(row => row.nameFits), `both author labels fit: ${JSON.stringify(rows)}`);
+        assert.deepEqual(rows.map(row => [row.shown, row.full]), [['aim-core', 'aim-core'], ['smarter-agen…', 'smarter-agent']]);
+        assert.ok(rows.every(row => row.wordsClip && row.rightFits && row.wholePageFits), `only the previews clip to their available space: ${JSON.stringify(rows)}`);
+        await shot(p, `604-${device}-${theme}`);
+        assert.deepEqual(p.errors, []);
+      } finally { await p.close(); }
+    });
+  }
+
   const widthsOf = device => (device === 'phone' ? PHONES : [DEVICES.laptop.width]);
   const atWidth = (p, device, width) => (device === 'phone' ? p.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true }) : null);
   const storedActs = async topic => (await view('message_acts', { topic_id: topic })).items.map(item => [item.message_id, Boolean(item.acts.folded), Boolean(item.acts.starred), item.acts.name?.text ?? null]).sort();
@@ -6710,7 +6743,131 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     }
   });
 
-  await check('reading stacks inside a dossier a press on a shown message\'s header folds it for the reader alone, its words open the Reader, a folded row keeps its bar with Unfold on it, and the first message folds by its header and x, unfolds by its row and shows its bar as any message, the title row staying the dossier\'s; a message on its own opens from its header (item 471)', async () => {
+  for (const device of ['laptop', 'phone']) for (const theme of ['light', 'dark']) {
+    await check(`reading item 581 message actions on unfolded dossier cards ${device} ${theme}`, async () => {
+      const topic = `dossier-actions-${device}-${theme}`;
+      const reply = { reply_to: 'root', addressees: [facts.actor],
+        reply_without_quote: 'The fixture checks the whole dossier.' };
+      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], read: true,
+        body: 'A dossier with a quiet run.', divergence_reason: 'Independent dossier action-bar fixture.' }],
+        ...Array.from({ length: 8 }, (_, index) => [`settled${index}`, {
+          ...reply, sender: other, body: `Settled reply ${index}.`, read: true }]),
+        ['target', { ...reply, sender: 'aim-ux', join: true,
+          body: 'A long first line should be readable up to the natural right padding of its quiet row. '.repeat(4) }],
+        ['last', { ...reply, sender: other, body: 'Another current reply.' }],
+        ['lone', { sender: other, addressees: [facts.actor], body: 'A message on its own.',
+          divergence_reason: 'Standalone message action-bar control.' }]]);
+      await dossierFold(topic, ids.target);
+      await dossierFold(topic, ids.lone);
+      const p = await open(topic, device, topic, ids.root, 'window.holdReads = true;');
+      try {
+        await dossierTheme(p, theme);
+        await fullyOpen(p, device, ids);
+        const folder = `#messages .reply-stack[data-stack="${ids.root}"]`;
+        const run = folder + ' .stack-run:not([aria-expanded=true])';
+        const target = card(ids.target), row = target + ' > .message-folded > .folded-words';
+        const titleMenu = folder + ' > .stack-tools [data-tool=menu]';
+        const reads = () => p.calls.map(call => call.payload).filter(payload => ['source', 'topic_images', 'topic_messages'].includes(payload?.name));
+        await centre(p, row);
+        await atRest(p, row);
+        const before = reads();
+        await away(p);
+        await p.point(row, 'move');
+        await until(async () => (await lit(p)).includes(ids.target), 'hover lights the folded row');
+        assert.equal(await bar(p), null, 'hover keeps the folded row free of message actions');
+        const measure = await p.evaluate(`(()=>{const words=document.querySelector(${JSON.stringify(row)}),line=words.parentElement;
+          return { remaining:line.getBoundingClientRect().right-words.getBoundingClientRect().right,
+            clipped:words.scrollWidth>words.clientWidth,overflow:document.documentElement.scrollWidth>innerWidth }})()`);
+        assert.ok(Math.abs(measure.remaining) < 0.5, `the long line reaches the row's end: ${JSON.stringify(measure)}`);
+        assert.equal(measure.clipped, true, 'the long line exercises its full text width');
+        assert.equal(measure.overflow, false, 'the layout has no horizontal overflow');
+        await p.evaluate(`document.querySelector(${JSON.stringify(folder + ' > .stack-toggle')}).focus({preventScroll:true})`);
+        await keyTo(p, ids.target);
+        assert.equal(await focusedOn(p), ids.target);
+        assert.equal(await bar(p), null, 'keyboard focus keeps the message bar hidden');
+        assert.deepEqual(reads(), before, 'hover and focus add no message or source reads');
+        await until(() => p.evaluate(`(menu=>menu?.getClientRects().length&&getComputedStyle(menu).opacity==='1')(document.querySelector(${JSON.stringify(titleMenu)}))`),
+          'the dossier title still has its own menu');
+        await shot(p, `581-${device}-${theme}-folded`);
+
+        if (device === 'phone') {
+          await centre(p, row);
+          await away(p);
+          assert.equal(await focusedOn(p), ids.target, 'the keyboard remains on the row');
+          assert.ok(!(await lit(p)).includes(ids.target), 'moving the pointer away clears the row light');
+          assert.equal(await bar(p), null, 'the tap starts with the bar hidden');
+          await p.evaluate(`(()=>{
+            const card=document.querySelector(${JSON.stringify(target)}), bar=document.querySelector('.message-bar');
+            window.foldedBarFlashed=false;
+            window.foldedBarWatch=new MutationObserver(()=>{
+              if(card.dataset.folded==='true'&&!bar.hidden)window.foldedBarFlashed=true;
+            });
+            window.foldedBarWatch.observe(bar,{attributes:true,attributeFilter:['hidden']});
+          })()`);
+          await tap(p, row, 'corner', async () => {
+            await twoFrames(p);
+            assert.equal(await foldOf(topic, ids.target), true, 'the touch is still on a saved fold');
+            assert.equal(await bar(p), null, 'the bar stays hidden while the finger is down');
+          });
+        } else {
+          await press(p, device, row);
+        }
+        await until(async () => !await foldOf(topic, ids.target), 'one press unfolds the message');
+        await until(async () => (await lit(p)).includes(ids.target) && await bar(p) !== null, 'the unfolded selected card shows the actions');
+        assert.ok(Object.hasOwn(await bar(p), 'more'), 'the unfolded card shows its overflow action');
+        if (device === 'phone') {
+          assert.equal(await p.evaluate('(window.foldedBarWatch.disconnect(), window.foldedBarFlashed)'), false,
+            'the action bar never appears during the folded part of the tap');
+        }
+        await atRest(p, target);
+        const duringPress = reads().slice(before.length);
+        const rail = duringPress.filter(({ name, args }) => name === 'topic_messages' && args.limit === 50 &&
+          args.topic_id === topic && args.direction === 'before' && !args.cursor && !args.message_ids);
+        const media = duringPress.filter(({ name, args }) => name === 'topic_images' && args.topic_id === topic);
+        assert.equal(rail.length, media.length, 'the existing Things rail refresh pairs its messages with images');
+        assert.equal(duringPress.length, rail.length + media.length, 'unfolding a resident card adds no feed or source reads');
+        await shot(p, `581-${device}-${theme}-open`);
+
+        await centre(p, words(ids.target));
+        await p.point(words(ids.target), 'move');
+        await centre(p, run + ' .stack-run-count');
+        await p.point(run + ' .stack-run-count', 'move');
+        await until(async () => await bar(p) === null, 'a run row clears the previous message bar on hover');
+        await p.evaluate(`document.querySelector(${JSON.stringify(run)}).focus({preventScroll:true})`);
+        assert.equal(await p.evaluate(`document.activeElement.matches(${JSON.stringify(run)})`), true);
+        assert.equal(await bar(p), null, 'a focused run row has no message bar');
+        await shot(p, `581-${device}-${theme}-run`);
+
+        await keyTo(p, ids.target);
+        const more = '.message-bar:not([hidden]) [data-act=more]';
+        await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(more)})?.getClientRects().length)`), 'the selected card offers its message menu');
+        await press(p, device, more);
+        await until(() => p.evaluate("Boolean(document.querySelector('.message-menu-list'))"), 'the open card has a floating menu');
+        await control({ method: 'stack_act', sender: facts.actor, kind: 'message.fold', message_id: ids.target,
+          operation_id: topic + '-fold-from-other-client', args: { folded: true } });
+        await until(() => p.evaluate(`document.querySelector(${JSON.stringify(target)})?.dataset.folded==='true'`), 'the target is a row again');
+        await until(() => p.evaluate("!document.querySelector('.message-menu-list')"), 'folding removes the menu attached to the card bar');
+        assert.equal(await focusedOn(p), ids.target, 'closing the menu returns focus to the folded row');
+        await atRest(p, row);
+        assert.equal(await bar(p), null, 'the refolded row keeps keyboard selection');
+        await p.key('ArrowRight', 4);
+        await until(async () => (await positionIn(topic, ids.root)).below, 'Command-Right archives from the focused folded row');
+        await atRest(p, '#messages');
+        await p.key('z', 4);
+        await until(async () => !(await positionIn(topic, ids.root)).below, 'Command-Z restores its dossier');
+        assert.equal(await foldOf(topic, ids.target), true, 'the shortcut round trip preserves the personal fold');
+        const lone = card(ids.lone) + ' > .message-folded > .folded-words';
+        await centre(p, lone);
+        await away(p);
+        await p.point(lone, 'move');
+        await until(async () => (await lit(p)).includes(ids.lone) && Boolean(await bar(p)), 'a folded message on its own still has a message bar');
+        assert.equal(await p.evaluate("document.querySelector('.message-bar [data-act=fold]').title"), 'Unfold');
+        assert.deepEqual(p.errors, []);
+      } finally { await p.close(); }
+    });
+  }
+
+  await check('reading stacks inside a dossier a press on a shown message\'s header folds it for the reader alone, its words open the Reader, a folded row lights without the bar, and the first message folds by its header and x, unfolds by its row and shows its bar as any message, the title row staying the dossier\'s; a message on its own opens from its header (item 471)', async () => {
     for (const device of Object.keys(DEVICES)) for (const width of widthsOf(device)) {
       const topic = `stack-inside-press-${device}-${width}`;
       const ids = await seed(topic, [['primer', { sender: 'aim-ux', join: true, addressees: [facts.actor], body: 'Here to reply.', read: true }],
@@ -6736,12 +6893,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       assert.equal(await foldOf(topic, ids.one, other), false, `${at}: another reader's view is unchanged`);
       await nothingElse('the header press');
       if (device === 'laptop') {
-        // Folded, its row lights under the pointer and keeps its bar, whose Fold is now Unfold (item 473 over 471's
-        // barless fold, by default pending Tony #6363).
         await p.point(row(ids.one), 'move');
-        await until(async () => (await lit(p)).includes(ids.one) && await bar(p) !== null, `${at}: the folded row lights, with its bar`);
-        await until(() => p.evaluate(`(b=>Boolean(b&&!b.hidden&&b.querySelector('[data-act=fold]:not([hidden])')?.getAttribute('aria-label')==='Unfold'))(document.querySelector('.message-bar'))`),
-          `${at}: its bar offers Unfold`);
+        await until(async () => (await lit(p)).includes(ids.one) && await bar(p) === null, `${at}: the folded row lights without the bar`);
       }
       // A press on its row unfolds it; a press on its words opens the Reader, folding nothing.
       await press(p, device, row(ids.one));
@@ -7418,16 +7571,18 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await capture(`item-1101-${device}-${theme}-revealed`);
       await until(async () => (await shape()).whole, '1101 first message shows whole after earlier messages open');
       await light(p, device, ids.root);
-      const expected = on => ({ level:'open',head:'true',folded:on,earlier:false,whole:!on,row:on,label:on?'Unfold':'Fold',sideways:false });
+      const expected = on => ({ level:'open',head:'true',folded:on,earlier:false,whole:!on,row:on,label:on?null:'Fold',sideways:false });
       await becomes(shape, expected(false), '1101 drawn whole head and Fold glyph agree');
       const before = (await actsOf(topic, ids.root))?.fold_revision ?? 0;
       await capture(`item-1101-${device}-${theme}-whole`);
       await press(p, device, '.message-bar [data-act=fold]');
       await until(async () => (await actsOf(topic, ids.root))?.folded === true, '1101 native Fold is kept in Core');
-      await becomes(shape, expected(true), '1101 saved folded row and Unfold glyph agree');
+      await becomes(shape, expected(true), '1101 saved fold is a row without the message bar');
       await capture(`item-1101-${device}-${theme}-folded`);
-      await press(p, device, '.message-bar [data-act=fold]');
-      await until(async () => (await actsOf(topic, ids.root))?.folded === false, '1101 native Unfold is kept in Core');
+      const row = card(ids.root) + ' > .message-folded > .folded-words';
+      await centre(p, row);
+      await press(p, device, row);
+      await until(async () => (await actsOf(topic, ids.root))?.folded === false, '1101 pressing the row unfolds the head in Core');
       await becomes(shape, expected(false), '1101 Unfold shows the whole head rather than another temporary row');
       assert.equal((await actsOf(topic, ids.root)).fold_revision, before + 2);
       assert.equal((await actsOf(topic, ids.root, other))?.folded ?? false, false, 'another reader stays unchanged');
@@ -9684,12 +9839,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await press(p, device, '.message-bar [data-act=fold]');
       await until(async () => (await actsOf(topic, ids.short))?.folded === true, `${device}: Fold folds the message in Core`);
       await until(() => foldedRow(p, ids.short), `${device}: the message shows as its folded row`);
-      // The folded message stays lit, and its bar now offers Unfold (a second tap on a lit message would open it).
-      await until(async () => (await barFacts(p))?.some(b => b.act === 'fold' && b.label === 'Unfold'), `${device}: the bar now offers Unfold`);
-      f = await barFacts(p);
-      assert.deepEqual([named('fold').label, named('fold').title], ['Unfold', 'Unfold'], `${device}: on a folded message the glyph is Unfold`);
-      await press(p, device, '.message-bar [data-act=fold]');
-      await until(async () => (await actsOf(topic, ids.short))?.folded === false, `${device}: Unfold unfolds it in Core`);
+      await until(async () => await barFacts(p) === null, `${device}: a dossier row has no message bar`);
+      const row = card(ids.short) + ' > .message-folded > .folded-words';
+      await centre(p, row);
+      await press(p, device, row);
+      await until(async () => (await actsOf(topic, ids.short))?.folded === false, `${device}: the row unfolds in Core`);
       await until(async () => !await foldedRow(p, ids.short), `${device}: the message reads whole again`);
       assert.equal(await readerOn(p), null, `${device}: no Reader opened`);
       assert.equal((await actsOf(topic, ids.short, other))?.folded ?? false, false, `${device}: nobody else's view changed`);

@@ -901,8 +901,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             raw = self.rfile.read(length)
             self.body_consumed = len(raw)
-            fields = dict(parse_qsl(raw.decode("ascii"), strict_parsing=True, errors="strict", max_num_fields=5))
-            if len(raw) != length or set(fields) != {"token", "instance_id", "media_id", "message_id", "sha256"}:
+            pairs = parse_qsl(raw.decode("ascii"), strict_parsing=True, errors="strict", max_num_fields=6)
+            fields = dict(pairs)
+            common = {"token", "instance_id", "media_id", "sha256"}
+            if len(raw) != length or len(fields) != len(pairs):
+                raise ValueError("Invalid PDF form fields")
+            if set(fields) == common | {"message_id"}:
+                source = {"kind": "message", "id": fields["message_id"]}
+            elif set(fields) == common | {"page_id", "page_revision"} and re.fullmatch(r"[1-9][0-9]{0,15}", fields["page_revision"]):
+                source = {"kind": "memory", "id": fields["page_id"], "revision": int(fields["page_revision"])}
+            else:
                 raise ValueError("Invalid PDF form fields")
         except (ValueError, UnicodeError):
             raise RequestError(400, "INVALID_BODY", "A valid Files PDF preview form is required.")
@@ -911,8 +919,7 @@ class Handler(BaseHTTPRequestHandler):
         self._require_session("Bearer " + fields["token"])
         if fields["instance_id"] != self.server.instance_id or not re.fullmatch(r"[a-f0-9]{64}", fields["sha256"]):
             raise RequestError(409, "MEDIA_UNCONFIRMED", "The PDF no longer matches this instance or attachment.")
-        return self._read_media({"media_id": fields["media_id"],
-                                 "source_ref": {"kind": "message", "id": fields["message_id"]}},
+        return self._read_media({"media_id": fields["media_id"], "source_ref": source},
                                 pdf_sha256=fields["sha256"])
 
     def _read_media(self, args=None, *, pdf_sha256=None):

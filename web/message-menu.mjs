@@ -3,12 +3,12 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // The topic page's light and message bar (docs/interaction.md).
 //
 // The message under the pointer lights, as a passage lights in the Reader,
-// and a small bar of buttons sits over its top corner: Edit for an editable
+// and an unfolded card in a dossier gets buttons over its top corner: Edit for an editable
 // own message, then 👍 (read and
 // understood), ✅ and 🚫 when the message asks the reader for a go-ahead,
 // Reply's glyph (the shared reply bar opens inside that message's card),
 // Show full message while the card cuts the message off, Fold (Unfold
-// on a folded message; none on a starred one), and ⋯, the message's menu (Copy
+// on a folded message on its own; none on a starred one), and ⋯, the message's menu (Copy
 // Link, Mark read or unread; docs/links.md), which a right-click on the message
 // opens too, where the pointer is (item 473: glyphs, each named, with its name
 // as its tooltip). Under the pointer a passage
@@ -147,6 +147,9 @@ export class MessageMenu {
       if (onEarlierRow(entry, event.target)) return;
       if (event.target.closest?.('[data-card-image-control], .stack-name, .stack-pen')) return;
       // A message folded to its row unfolds at the first tap (reply-stacks.mjs).
+      // A focused row can have lost its light to the pointer. Restore it on
+      // touch so the bar appears when the row opens, even without a focusin.
+      if (this.touch && entry !== this.lit && cardIn(entry).dataset.folded === 'true' && this.barless(entry)) this.light(entry);
       if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
           && cardIn(entry).dataset.folded !== 'true') {
@@ -218,7 +221,7 @@ export class MessageMenu {
     // folds and unfolds does (barless). A lit message
     // its stack folds away loses its light, and its bar with it (place).
     new doc.defaultView.MutationObserver(() => { if (this.lit) this.paintBar(); })
-      .observe(host, { subtree: true, attributes: true, attributeFilter: ['data-head-open', 'hidden', 'data-folded'] });
+      .observe(host, { subtree: true, attributes: true, attributeFilter: ['data-head-open', 'data-single', 'hidden', 'data-earlier', 'data-folded'] });
   }
   buildBar() {
     const doc = this.doc, bar = doc.createElement('div');
@@ -332,7 +335,16 @@ export class MessageMenu {
   }
   paintBar() {
     const item = this.lit && this.item(this.lit.dataset.id);
-    if (!item || this.barless()) { this.bar.hidden = true; return; }
+    if (!item || this.barless()) {
+      this.bar.hidden = true;
+      // A fold from another client can remove the button its menu opened on.
+      if (open?.anchor === this.buttons.more) {
+        const focused = open.root.contains(this.doc.activeElement);
+        open.close(false);
+        if (focused && this.lit) this.claim(this.lit);
+      }
+      return;
+    }
     // Also runs when a selected stack opens: its header alone has no message
     // viewport to measure until the original card becomes visible.
     const card = cardIn(this.lit);
@@ -369,14 +381,12 @@ export class MessageMenu {
     this.bar.hidden = false;
     this.place();
   }
-  // Whether the lit message shows no bar: a reply stack's head showing only its
-  // row, the stack's tab (reply-stacks.mjs), until its full message shows. A
-  // message a dossier shows as its folded row keeps its bar, which offers
-  // Unfold (item 473 over item 471's barless fold, by default pending Tony #6363).
-  // Under Only new a stack draws nothing, and its messages read whole.
-  barless() {
-    const card = this.lit && cardIn(this.lit), section = card?.closest('.reply-stack');
+  // The bar belongs to unfolded cards in a dossier. The selected row keeps
+  // its light and keyboard actions. Only new shows messages outside the folder.
+  barless(entry = this.lit) {
+    const card = entry && cardIn(entry), section = card?.closest('.reply-stack');
     if (!section || card.closest('.only-new')) return false;
+    if (section.dataset.single === 'false' && (card.hidden || card.dataset.folded === 'true' || card.dataset.earlier === 'true')) return true;
     return card.classList.contains('stack-head-card') && section.dataset.headOpen === 'false';
   }
   // Over the lit card's top end corner, inside the window while any of the
@@ -685,7 +695,7 @@ export function placeMessageOverlay(root, box, { at = null, sheet = false, win =
 // item's end.
 // sheet: on a phone (a narrow window) the menu opens as a sheet from the
 // bottom of the window, its items full width, rather than under its button.
-export function openMessageMenu({ anchor, at = null, items, label = 'Message', heading = null, sheet = false, selectRow = true, focusKey = null, scrollContainer = null, status = null, doc = globalThis.document, win = globalThis }) {
+export function openMessageMenu({ anchor, at = null, items, label = 'Message', heading = null, sheet = false, selectRow = true, requirePress = false, focusKey = null, scrollContainer = null, status = null, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
   const railSelection = sheet && phoneRailSelection(anchor);
@@ -699,8 +709,8 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   root.setAttribute('role', 'menu'); root.setAttribute('aria-label', label);
   if (heading) root.append(element(doc, 'div', { className: 'menu-heading', textContent: heading }));
   let blockedPress = null;
-  let pressedInMenu = !railSelection;
-  if (railSelection) root.addEventListener('pointerdown', () => { pressedInMenu = true; }, true);
+  let pressedInMenu = !railSelection && !requirePress;
+  if (!pressedInMenu) root.addEventListener('pointerdown', () => { pressedInMenu = true; }, true);
   const blockedKeys = new Set();
   const bindAction = (button, item) => {
     button.onclick = event => {

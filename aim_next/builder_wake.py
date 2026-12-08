@@ -19,6 +19,7 @@ SHUTDOWN = "runner_shutdown"
 TURN = "builder_wake_turn.v1:"
 CLAIM = "builder_wake_claim.v1:"
 DELIVERED = "builder_wake_delivered.v1:"
+IDLE_HAND = "builder_wake_idle_hand.v1:"
 SUPERSEDED = "builder_wake_superseded.v1:"
 SHIP = "builder_wake_ship.v1:"
 SHIP_HANDED = "builder_wake_ship_handed.v1:"
@@ -284,8 +285,16 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
         restart = kind == "restart"
         if restart and ended["runner"] == state["runner_token"]:
             continue
-        if not restart and work is None:
-            continue
+        previous = queue_wake._record(db, CLAIM + actor)
+        if not restart:
+            if work is None or work["stage_id"] != "build":
+                continue
+            # Confirmed native starts keep their own attempt, even if a
+            # replacement claim reconciled the hand after its lease expired.
+            # The latest claim also covers a direct hand from an older runner.
+            if (queue_wake._record(db, IDLE_HAND + actor) == ended["source"]
+                    or previous and previous["attempt"] == ended["source"] and previous["notice"]["kind"] == "idle"):
+                continue
         if restart and startup is None:
             startup = _startup_release(db, state)
         release, record_due = startup if restart else (None, 0)
@@ -322,7 +331,6 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
             due = max(due, assignment_ms) + QUIET_MS
         # A refused or expired dispatch did not necessarily start a turn.
         # Its exact native start is reconciled before another is sent.
-        previous = queue_wake._record(db, CLAIM + actor)
         if previous and previous["source"] == ended["source"]:
             finished = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
                                   (previous["attempt"],)).fetchone()
@@ -409,7 +417,7 @@ def consume_superseded(db, actor, token):
                            (SUPERSEDED + actor, json.dumps(token))).rowcount)
 
 
-def record_delivery(db, actor, source):
+def record_delivery(db, actor, source, attempt, kind=None):
     if isinstance(source, str) and source.startswith("handoff-"):
         queue_wake._save(db, HANDOFF_HANDED + actor, source)
         pending = queue_wake._record(db, HANDOFF_OFFER + actor) or {}
@@ -431,9 +439,18 @@ def record_delivery(db, actor, source):
     previous = queue_wake._record(db, CLAIM + actor)
     if previous and previous["source"] == source:
         queue_wake._save(db, DELIVERED + actor, source)
+        if kind is None:
+            kind = previous["notice"]["kind"]
+    if kind is None:
+        # A native reservation from an older runner only saved the source.
+        ended = queue_wake._record(db, TURN + actor)
+        if ended and ended["source"] == source:
+            kind = ended["kind"]
+    if kind == "idle":
+        queue_wake._save(db, IDLE_HAND + actor, attempt)
 
 
 def record_hand(db, actor, token):
     claim = selected_claim(db, actor, token)
     if claim:
-        record_delivery(db, actor, claim["source"])
+        record_delivery(db, actor, claim["source"], claim["attempt"], claim["notice"]["kind"])

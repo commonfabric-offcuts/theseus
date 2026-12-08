@@ -1451,7 +1451,7 @@ try {
           await replace(p, body);
           const keptX = rows => rows.some(row => row.snapshot.draft.body === body && row.snapshot.context.sourceRef.id === facts.sources[0].id);
           await until(async () => keptX(await localRows(p)), 'typing while the step waits is kept on this device as it lands');
-          assert.deepEqual(await p.evaluate('({send:document.querySelector("#send-reply").disabled,image:document.querySelector("#add-image").disabled})'), { send: true, image: true }, 'sending and images wait for the step');
+          assert.deepEqual(await p.evaluate('({send:document.querySelector("#send-reply").disabled,image:document.querySelector("#choose-image").disabled})'), { send: true, image: true }, 'sending and images wait for the step');
           // A caret moved without typing is no edit, so nothing keeps it until
           // the close does: what the device holds afterwards is the close's own.
           for (let n = 0; n < 3; n++) await p.key('ArrowLeft');

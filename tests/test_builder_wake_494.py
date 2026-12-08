@@ -31,7 +31,8 @@ class BuilderWakeCase(QueueWakeFixture):
         self.move_item(self.next, section="now")
         pipeline = self.store.view("owner", "pipeline", self.workspace)["pipeline"]
         self.committed(self.command("pipeline.stages_set", {
-            "stages": [{"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"}],
+            "stages": [{"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"},
+                       {"stage_id": "wait", "name": "Wait"}],
         }, self.workspace, {"pipeline_revision": pipeline["version"]}))
         anchor = self.committed(self.command("message.post", {
             "body": "Assign the fixture's builder.", "intent": "tell", "addressees": [BUILDER],
@@ -72,18 +73,33 @@ class BuilderWakeCase(QueueWakeFixture):
         self.hand(claim, "wake")
         self.assertEqual(self.claims(), [])
         self.end("wake")
-        after = self.now
-        self.assertEqual(self.schedule(), after + QUIET)
-        self.assertEqual(self.claims(QUIET - 1), [])
-        follow, = self.claims(1)
-        self.assertNotEqual(follow["attempt_id"], claim["attempt_id"])
+        self.assertIsNone(self.schedule())
+        self.assertEqual(self.claims(2 * QUIET), [])
+
+        self.committed(self.command("message.post", {
+            "body": "Here is the information you asked for.", "intent": "tell", "addressees": [BUILDER],
+        }, {"topic_id": "t-queue"}))
+        inbox, = self.claims()
+        self.assertNotIn("builder_wake", inbox)
+        self.hand(inbox, "new-input")
+        self.clear_deliveries()
+        self.end("new-input")
+        follow, = self.claims(QUIET)
+        self.assertEqual(follow["builder_wake"]["kind"], "idle")
+
+    def test_a_clock_binding_outside_build_does_not_supply_idle_work(self):
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "passed"},
+                                    {"piece_id": self.piece}))
+        self.end("original")
+        self.assertIsNone(self.schedule())
+        self.assertEqual(self.claims(QUIET), [])
 
     def test_a_recorded_hold_survives_the_runner_and_is_not_guessed_from_prose(self):
         self.committed(self.command("message.post", {"body": "Pretend this message is a hold."},
                                     {"topic_id": "t-queue"}, actor=BUILDER))
         self.end("original")
         self.assertEqual(self.schedule(), self.now + QUIET)
-        self.state("waiting", note="The fixture's dependency has not finished.")
+        self.state("waiting", note="Waiting for the timed test slot.")
         self.assertIsNone(self.schedule())
         self.assertEqual(self.claims(QUIET), [])
         self.assertIsNone(self.schedule())
@@ -327,11 +343,8 @@ class BuilderWakeCase(QueueWakeFixture):
         self.assertEqual(self.store.finish_wake(self.guard, self.token, replacement["claim_token"],
                                                 "queued", reason="builder_wake_delivered")["status"], "settled")
         self.assertEqual(self.sql("SELECT failed_wakes FROM wake_facts WHERE recipient_id=?", (BUILDER,)), [(0,)])
-        self.assertEqual(self.schedule(), self.now + QUIET)
-        self.assertEqual(self.claims(QUIET - 1), [])
-        follow, = self.claims(1)
-        self.assertEqual(follow["builder_wake"]["kind"], "idle")
-
+        self.assertIsNone(self.schedule())
+        self.assertEqual(self.claims(QUIET), [])
 
     def test_a_failed_start_that_carried_no_delivery_keeps_older_unanswered_wakes(self):
         self.committed(self.command("message.post", {
@@ -379,7 +392,8 @@ class BuilderWakeCase(QueueWakeFixture):
                                   (claim["attempt_id"],)), [("completed", 123, 1)])
         self.assertEqual(self.store.finish_wake(self.guard, self.token, replacement["claim_token"],
                                                 "queued", reason="builder_wake_delivered")["status"], "settled")
-        self.assertEqual(self.schedule(), self.now + QUIET)
+        self.assertIsNone(self.schedule())
+        self.assertEqual(self.claims(QUIET), [])
 
 
 class TwoSeatBuilderRestartCase(native.HostCase):

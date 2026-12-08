@@ -627,6 +627,7 @@ class Runner:
                            (attempt["id"],)).fetchone()
         if known and (known["thread_id"], known["turn_id"]) != (thread, turn["turn_id"]):
             raise RunnerError("INVALID_ARGUMENT", "The reserved builder start names a different turn")
+        builder_wake.record_delivery(db, actor, pending["wake_source"], attempt["id"], pending.get("wake_kind"))
         ended = db.execute("SELECT final_status,error_code FROM hosted_turns INDEXED BY hosted_turns_turn "
                            "WHERE thread_id=? AND turn_id=? AND final_status IS NOT NULL LIMIT 1",
                            (thread, turn["turn_id"])).fetchone()

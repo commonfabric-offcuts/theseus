@@ -1,4 +1,4 @@
-import { currentImages, imageBarrier, imageTypes, pair, samePin, readableUploads } from './upload-state.mjs';
+import { currentImages, fileAttachmentType, imageBarrier, imageTypes, pair, samePin, readableUploads } from './upload-state.mjs';
 const copy = structuredClone;
 export const fileDigest = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
 const newAttempt = (role, contentType) => ({ role, media_id: crypto.randomUUID(), begin_operation_id: crypto.randomUUID(),
@@ -53,11 +53,18 @@ export class Uploads {
     this.editor.imageReservation = token; this.notify(); return token;
   }
   cancel(token) { if (this.editor.imageReservation === token) { this.editor.imageReservation = null; this.notify(); } }
-  async choose(token, file) {
+  takeReservation(token, expired) {
     const valid = this.valid() && this.editor.imageReservation === token && token.cycle === this.editor.clientCycleId && this.registry.isCurrent(token.presentation, this.editor) && !this.editor.adopting;
     this.cancel(token);
-    if (!valid) throw Error('That image selection has expired. Choose it again in the current reply.');
+    if (!valid) throw Error(expired);
+  }
+  async choose(token, file) {
+    this.takeReservation(token, 'That image selection has expired. Choose it again in the current reply.');
     return file ? this.add(file) : null;
+  }
+  async chooseFiles(token, files) {
+    this.takeReservation(token, 'That file selection has expired. Choose it again in the current writing.');
+    return Promise.all(files.map(file => this.add(file, { fromFilePicker: true })));
   }
   admit(file) {
     if (this.editor.uploadOpaque) throw Error('The current image state could not be read. Check recovery before adding another image.');
@@ -75,17 +82,22 @@ export class Uploads {
     if (retained.length >= l.attachment_count || retained.reduce((n, e) => n + (e.file?.size ?? 0), file.size) > l.attachment_bytes) throw Error('Local image storage is full for this reply. Check or discard retained files in Review versions.');
     if (!samePin(this.session.authority, this.registry.runtime.current) || this.editor.authorityRecovery) throw Error('Review the runtime change before adding an image.');
   }
-  async add(file, { start = true } = {}) {
+  async add(file, { start = true, fromFilePicker = false } = {}) {
     this.admit(file);
     this.editor.passiveImages = false;
     const editor = this.editor, state = this.initialize(), selection_id = crypto.randomUUID();
+    const isImage = imageTypes.has(file.type);
+    // Keep the existing file-or-remove choice for unsupported images.
+    const attachAsFile = fromFilePicker && !file.type.startsWith('image/');
+    const attempt = isImage ? newAttempt('image', file.type)
+      : attachAsFile ? newAttempt('file', fileAttachmentType(file)) : null;
     const entry = { selection_id, origin: 'file', binding: { instance_id: editor.context.instanceId, actor_id: editor.context.actor,
       editor_key: editor.key, source_ref: copy(editor.sourceRef), topic_id: editor.context.topicId, captured_cycle_id: editor.clientCycleId,
       authority: pair(this.session.authority), draft_at_selection: { id: editor.draft.id, generation: editor.draft.generation } },
       owner: { kind: 'cycle', id: editor.clientCycleId }, version: 1, selected: true,
       file: { name: file.name, size: file.size, type: file.type, last_modified: file.lastModified ?? 0, sha256: null },
-      bytes_ref: null, bytes_state: 'capturing', choice: imageTypes.has(file.type) ? 0 : null,
-      attempts: imageTypes.has(file.type) ? [newAttempt('image', file.type)] : [], ready_descriptor: null, association: null };
+      bytes_ref: null, bytes_state: 'capturing', choice: attempt ? 0 : null,
+      attempts: attempt ? [attempt] : [], ready_descriptor: null, association: null };
     // Selecting a file starts the writing even while it is still uploading.
     editor.startReplyWriting();
     state.entries.push(entry); state.revision++; this.memory.set(selection_id, file); this.notify();

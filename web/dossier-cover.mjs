@@ -831,6 +831,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       acceptance.append(' ', button, status);
     }
     words.append(' ', acceptance);
+    if (payload.message_id && ctx.topicId) coverActions?.payloadAttachments?.(words, payload.message_id, ctx.topicId);
     row.append(words);
   };
   const structured = structuredCover(cover);
