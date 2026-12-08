@@ -282,10 +282,10 @@ export async function navigationChecks({ check, page, until, root, evidencePath,
     await click(p, 't2'); await ready(p, 't2'); await click(p, 't1'); await ready(p, 't1');
     assert.equal(await p.evaluate('document.querySelector("#inline-writing-body").value'), text+' — newer writing');
 
-    await p.evaluate('document.querySelector("#inline-add-image").scrollIntoView({block:"center"})');
+    await p.evaluate('document.querySelector("#inline-choose-image").scrollIntoView({block:"center"})');
     await p.send('Page.setInterceptFileChooserDialog', { enabled: true });
     p.intercept((_payload, event) => event.request.url.endsWith('/api/media/upload'));
-    await p.point('#inline-add-image');
+    await p.point('#inline-choose-image');
     const chooser = await until(() => p.events.find(e => e.method === 'Page.fileChooserOpened'), 'native image chooser');
     await p.send('DOM.setFileInputFiles', { backendNodeId: chooser.params.backendNodeId, files: [path.join(root, 'tests/fixtures/media/screen.png')] });
     const upload = await until(() => p.held.find(h => h.event.request.url.endsWith('/api/media/upload')), 'held image publication acknowledgement');
@@ -381,7 +381,7 @@ export async function navigationChecks({ check, page, until, root, evidencePath,
     }});
     assert.ok(served.includes('/app.mjs')&&served.includes('/journal.mjs')&&served.includes('/inline-composer.mjs'));
     await old.evaluate('document.querySelector("#inline-writing-body").scrollIntoView({block:"center"})');await old.point('#inline-writing-body');await old.send('Input.insertText',{text:'Old tab private writing survives'});
-    await old.send('Page.setInterceptFileChooserDialog',{enabled:true});await old.point('#inline-add-image');
+    await old.send('Page.setInterceptFileChooserDialog',{enabled:true});await old.point('#inline-choose-image');
     const chooser=await until(()=>old.events.find(e=>e.method==='Page.fileChooserOpened'),'old picker');
     await old.send('DOM.setFileInputFiles',{backendNodeId:chooser.params.backendNodeId,files:[path.join(root,'tests/fixtures/media/screen.png')]});
     await until(()=>old.evaluate('document.querySelector("#inline-attachments").textContent.includes("Ready")'),'old ready image');

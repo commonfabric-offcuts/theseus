@@ -620,8 +620,11 @@ export class Api {
       form.method = 'POST';
       form.action = new URL('/api/media/pdf-preview', doc.location.href).href;
       form.autocomplete = 'off';
+      const source = sourceRef.kind === 'memory'
+        ? { page_id: sourceRef.id, page_revision: sourceRef.revision }
+        : { message_id: sourceRef.id };
       const fields = { token: this.token, instance_id: instanceId, media_id: attachment.id,
-        message_id: sourceRef.id, sha256: attachment.sha256 };
+        sha256: attachment.sha256, ...source };
       for (const [name, value] of Object.entries(fields)) {
         const input = preview.createElement('input');
         Object.assign(input, { type: 'hidden', name, value });

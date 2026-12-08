@@ -16,6 +16,7 @@
 // loads, so its loading moves nothing in the row or below it. A row under
 // 30rem wide (a phone) shows none (aim.css).
 import { paintThumb, openThumbnail } from './image-pick.mjs';
+import { fileGlyph, fileSize } from './file-tile.mjs';
 
 const busy = new WeakSet();
 
@@ -79,7 +80,7 @@ export function holdsItsPress(button) {
   });
 }
 
-export function paintImageRows(host, choices, enabled, press, preview = null) {
+export function paintImageRows(host, choices, enabled, press, previewImage = null) {
   const ids = new Set(choices.map(choice => choice.id));
   for (const row of [...host.children]) if (!ids.has(row.dataset.selection)) row.remove();
   for (const choice of choices) {
@@ -96,15 +97,33 @@ export function paintImageRows(host, choices, enabled, press, preview = null) {
         openImage(row, !row.hasAttribute('data-open'));
       };
       opener.append(document.createElement('span')); row.append(opener); host.append(row);
+      const preview = choice.file ? null : previewImage;
       if (preview) paintThumb(row, choice.id, () => preview(choice.id), image => row.firstElementChild.after(image));
     }
     // Repainted when its state or its choices change.
     const methods = JSON.stringify(choice.actions.map(action => action.method));
     if (row.dataset.view === choice.view && row.dataset.methods === methods) continue;
     row.dataset.view = choice.view; row.dataset.methods = methods;
-    const words = row.firstElementChild.firstElementChild; words.textContent = choice.text;
+    const opener = row.firstElementChild, words = opener.firstElementChild;
+    row.toggleAttribute('data-file', Boolean(choice.file));
+    words.className = choice.file ? 'file-chip-words' : '';
+    words.textContent = choice.text;
+    if (choice.file) {
+      const doc = row.ownerDocument, { name, size } = choice.file;
+      const stem = doc.createElement('span'), suffix = doc.createElement('span'), bytes = doc.createElement('span');
+      stem.className = 'file-chip-stem';
+      suffix.className = 'file-chip-suffix';
+      bytes.className = 'file-chip-size';
+      const dot = name.lastIndexOf('.');
+      stem.textContent = dot > 0 && name.length - dot <= 12 ? name.slice(0, dot) : name;
+      suffix.textContent = name.slice(stem.textContent.length);
+      bytes.textContent = fileSize(size);
+      words.replaceChildren(fileGlyph(doc), stem, suffix, bytes);
+      opener.setAttribute('aria-label', [choice.text, bytes.textContent].filter(Boolean).join(' · '));
+      opener.title = choice.text;
+    }
     // A mark sits on an image that still needs a choice: more than Remove.
-    row.toggleAttribute('data-needs', choice.actions.length > 1);
+    row.toggleAttribute('data-needs', !choice.file && choice.actions.length > 1);
     const labels = new Set(choice.actions.map(action => action.label));
     const kept = new Map();
     // After its words, a row holds its thumbnail, then its buttons (data-action).
@@ -117,9 +136,9 @@ export function paintImageRows(host, choices, enabled, press, preview = null) {
       if (!button) {
         button = document.createElement('button'); button.type = 'button';
         button.textContent = action.label; button.dataset.action = action.label; button.dataset.method = action.method; holdsItsPress(button);
-        // In a strip Remove is the thumbnail's ×, so its name says which image.
-        if (action.method === 'remove') button.setAttribute('aria-label', `Remove ${choice.text.split(' · ')[0]}`);
       }
+      // A retained attachment can acquire its name after the button is mounted.
+      if (action.method === 'remove') button.setAttribute('aria-label', `Remove ${choice.file?.name ?? choice.text.split(' · ')[0]}`);
       button.onclick = async () => {
         if (busy.has(button)) return;
         busy.add(button); button.disabled = true;

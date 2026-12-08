@@ -1,11 +1,9 @@
 import { glyph } from './glyphs.mjs';
 import { showLine } from './lines.mjs';
-import { imageTypes } from './upload-state.mjs';
+import { fileAttachmentType, imageTypes } from './upload-state.mjs';
 import { fileDigest } from './uploads.mjs';
 
 const node = (doc, tag, props) => Object.assign(doc.createElement(tag), props);
-const pdfType = 'application/pdf';
-const downloadType = 'application/octet-stream';
 const describe = count => count === 1 ? 'Added 1 file.' : `Added ${count} files.`;
 
 function request(bootstrap, kind, target, args, expected = {}, operation_id = crypto.randomUUID()) {
@@ -25,8 +23,7 @@ function selectedFiles(files, limits) {
   }
   if (files.length > limits.attachment_count || total > limits.attachment_bytes)
     throw Error('The selected files exceed the count or total size limit.');
-  return files.map(file => ({ file, type: imageTypes.has(file.type) ? file.type
-    : file.type === pdfType || /\.pdf$/i.test(file.name) ? pdfType : downloadType }));
+  return files.map(file => ({ file, type: fileAttachmentType(file) }));
 }
 
 // The picker owns one ordinary post. Media uses the same Core upload and

@@ -1,5 +1,5 @@
 import { arrangeCardFocusRows, cardFocusRow } from './team-card-focus.js';
-import { paintFileTile } from './things-rail.mjs';
+import { paintFileTile } from './file-tile.mjs';
 import { datedTime } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 

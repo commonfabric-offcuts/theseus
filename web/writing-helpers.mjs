@@ -1,4 +1,4 @@
-import { imageBarrier } from './upload-state.mjs';
+import { imageBarrier, imageTypes } from './upload-state.mjs';
 import { holdsWriting, written } from './editor.mjs';
 import { timeNode } from './times.mjs';
 
@@ -72,7 +72,10 @@ export function imageChoices(uploads, active = true) {
       if ((!a || a.publish_response?.error?.code === 'MEDIA_INVALID') && e.bytes_state === 'durable' && !e.local_error) actions.push({ label: 'Attach as download', method: 'asDownload' });
     }
     actions.push({ label: 'Remove', method: 'remove' });
-    return { id: e.selection_id, text: `${e.file?.name ?? e.ready_descriptor?.name ?? 'Attachment'} · ${state}`,
+    const name = e.file?.name ?? e.ready_descriptor?.name ?? 'Attachment';
+    const type = e.ready_descriptor?.content_type ?? a?.content_type;
+    const file = type && !imageTypes.has(type) ? { name, size: e.file?.size ?? e.ready_descriptor?.size_bytes } : null;
+    return { id: e.selection_id, text: `${name} · ${state}`, file,
       view: JSON.stringify([state, e.version, a?.phase, a?.retry_allowed, running, active]), actions };
   });
 }

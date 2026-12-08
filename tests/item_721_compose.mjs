@@ -237,7 +237,7 @@ export async function item721Compose(h) {
     if (key === 'image') {
       const image = await readFile(new URL('./fixtures/media/screen.png', import.meta.url));
       await press(p, '#plus-button');
-      const chooser = p.waitForEvent('filechooser'); await press(p, '#add-image');
+      const chooser = p.waitForEvent('filechooser'); await press(p, '#choose-image');
       const published = p.waitForResponse(response => response.url().endsWith('/api/media/upload'));
       await (await chooser).setFiles({ name: 'item721.png', mimeType: 'image/png', buffer: image });
       const imageReceipt = await (await published).json();
@@ -476,7 +476,7 @@ export async function item721Compose(h) {
         } else if (state === 'image-choice' || state === 'send-image') {
           await write(p);
           await press(p, '#plus-button');
-          const chooser = p.waitForEvent('filechooser'); await press(p, '#add-image');
+          const chooser = p.waitForEvent('filechooser'); await press(p, '#choose-image');
           const image = state === 'image-choice' ? { name: 'item721.heic', mimeType: 'image/heic', buffer: Buffer.from('This unsupported image requires a real choice') }
             : { name: 'item721.png', mimeType: 'image/png', buffer: await readFile(new URL('./fixtures/media/screen.png', import.meta.url)) };
           await (await chooser).setFiles(image);

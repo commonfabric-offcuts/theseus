@@ -411,7 +411,7 @@ export async function imageChecks({ check: harnessCheck, page: harnessPage, unti
     for (let i = 0; i < 12 && await p.evaluate('document.activeElement.id') !== 'plus-button'; i++) await p.key('Tab', 8);
     assert.equal(await p.evaluate('document.activeElement.id'), 'plus-button');
     await p.key('Enter');
-    await until(() => p.evaluate('document.activeElement.id === "add-image"'), '+ opens on Add image');
+    await until(() => p.evaluate('document.activeElement.id === "choose-image"'), '+ opens on Add image');
     await p.send('Page.setInterceptFileChooserDialog', { enabled: true });
     await p.key('Enter');
     const chooser = await until(() => p.events.find(e => e.method === 'Page.fileChooserOpened'), 'native file chooser activation');
@@ -427,10 +427,10 @@ export async function imageChecks({ check: harnessCheck, page: harnessPage, unti
     await p.key('Enter'); await p.send('Input.insertText', { text: 'second line' });
     assert.equal(await field(p), 'Reply with the selected image\nsecond line');
     await p.point('#toggle-note'); await replace(p, 'Private note keeps its own writing');
-    assert.equal(await p.evaluate('document.querySelector("#add-image").hidden'), true);
+    assert.equal(await p.evaluate('document.querySelector("#choose-image").hidden'), true);
     await p.point('#toggle-note'); assert.equal(await field(p), 'Reply with the selected image\nsecond line');
     assert.ok((await p.evaluate('document.querySelector("#writing-attachments").textContent')).includes('screen.png'));
-    await p.point('#add-image'); await until(() => p.evaluate('!document.querySelector("#cancel-image").hidden'), 'visible picker release');
+    await p.point('#choose-image'); await until(() => p.evaluate('!document.querySelector("#cancel-image").hidden'), 'visible picker release');
     await p.point('#cancel-image'); assert.equal(await p.evaluate('document.querySelector("#cancel-image").hidden'), true);
     observations.push({ name: 'picker dismissal', evidence: 'Visible Cancel image selection clicked natively. OS picker dismissal remains unproved.' });
     await p.point('#reader-close');
@@ -473,7 +473,7 @@ export async function imageChecks({ check: harnessCheck, page: harnessPage, unti
     const p = await page('images-close-refused', null, true); await p.open(1);
     const writing = await field(p);
     await p.send('Page.setInterceptFileChooserDialog', { enabled: true });
-    await p.point('#add-image'); await until(() => p.evaluate('!document.querySelector("#cancel-image").hidden'), 'image selection reserved');
+    await p.point('#choose-image'); await until(() => p.evaluate('!document.querySelector("#cancel-image").hidden'), 'image selection reserved');
     await until(() => p.events.find(e => e.method === 'Page.fileChooserOpened'), 'native file chooser activation');
     assert.deepEqual(await p.evaluate("({hidden:document.querySelector('#reader-notice').hidden,text:document.querySelector('#reader-notice').textContent})"), { hidden: true, text: '' });
     await p.point('#reader-close');
@@ -530,7 +530,7 @@ export async function imageChecks({ check: harnessCheck, page: harnessPage, unti
     await replace(a, 'Saved text with an image still being confirmed');
     await until(async () => (await view('editor_state', { source_ref: facts.sources[0], topic_id: 't1' })).draft?.body === 'Saved text with an image still being confirmed', 'acknowledged text control');
     a.intercept((_payload, event) => event.request.url.endsWith('/api/media/upload'));
-    await a.send('Page.setInterceptFileChooserDialog', { enabled: true }); await a.point('#add-image');
+    await a.send('Page.setInterceptFileChooserDialog', { enabled: true }); await a.point('#choose-image');
     const chooser = await until(() => a.events.find(e => e.method === 'Page.fileChooserOpened'), 'reload file chooser');
     await a.send('DOM.setFileInputFiles', { backendNodeId: chooser.params.backendNodeId, files: [path.join(root, 'tests/fixtures/media/screen.png')] });
     await until(() => a.held.find(e => e.event.request.url.endsWith('/api/media/upload')), 'held real publication response');
@@ -646,7 +646,7 @@ export async function imageChecks({ check: harnessCheck, page: harnessPage, unti
     const p = await page('remove-focus', null, true); await p.open(1);
     await replace(p, 'Writing kept through Remove');
     const choose = async () => {
-      const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#add-image');
+      const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#choose-image');
       const event = await until(() => p.events.slice(n).find(e => e.method === 'Page.fileChooserOpened'), 'reply chooser');
       await p.send('DOM.setFileInputFiles', { backendNodeId: event.params.backendNodeId, files: [path.join(root, 'tests/fixtures/media/screen.png')] });
       await until(() => p.evaluate('document.querySelector("#writing-attachments .image-choice span")?.textContent === "screen.png · Ready" && [...document.querySelectorAll("#writing-attachments button")].some(b=>b.textContent==="Remove"&&!b.disabled)'), 'ready image with Remove');
@@ -679,7 +679,7 @@ export async function imageChecks({ check: harnessCheck, page: harnessPage, unti
     const p = await page('remove-held', null, true); await p.open(1);
     await replace(p, 'Writing kept through a held Remove');
     p.intercept((_payload, event) => event.request.url.endsWith('/api/media/upload'));
-    const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#add-image');
+    const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#choose-image');
     const event = await until(() => p.events.slice(n).find(e => e.method === 'Page.fileChooserOpened'), 'reply chooser');
     await p.send('DOM.setFileInputFiles', { backendNodeId: event.params.backendNodeId, files: [path.join(root, 'tests/fixtures/media/screen.png')] });
     const held = await until(() => p.held.find(x => x.event.request.url.endsWith('/api/media/upload')), 'held upload');
@@ -696,7 +696,7 @@ export async function imageChecks({ check: harnessCheck, page: harnessPage, unti
   // grows and the Reader, which keeps its footer in place, moves Remove up;
   // the press still removes the image.
   const choose = async (p, file, upload = 'reply chooser') => {
-    const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#add-image');
+    const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#choose-image');
     const event = await until(() => p.events.slice(n).find(e => e.method === 'Page.fileChooserOpened'), upload);
     await p.send('DOM.setFileInputFiles', { backendNodeId: event.params.backendNodeId, files: [file] });
   };
@@ -880,8 +880,8 @@ export async function imageChecks({ check: harnessCheck, page: harnessPage, unti
     await until(() => p.evaluate('document.querySelector("#reader").open && document.querySelector("#reader-origin").textContent.includes("Notebook")'), 'Notebook Reader');
     await until(() => p.evaluate("document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(animation=>animation.playState!=='running')"), 'settled Notebook reader');
     const choose = async filename => {
-      await until(() => p.evaluate('!document.querySelector("#add-image").disabled'), 'Notebook image action ready');
-      const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#add-image');
+      await until(() => p.evaluate('!document.querySelector("#choose-image").disabled'), 'Notebook image action ready');
+      const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#choose-image');
       const event = await until(() => p.events.slice(n).find(e => e.method === 'Page.fileChooserOpened'), 'Notebook chooser');
       await p.send('DOM.setFileInputFiles', { backendNodeId: event.params.backendNodeId, files: [filename] });
     };
