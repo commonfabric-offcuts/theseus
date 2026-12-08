@@ -70,14 +70,15 @@ window leaves the others' reading times alone. A quota reset, a decrease
 in usage or a changed account starts a new comparison. With at least 30
 minutes of increasing usage between readings, Health estimates when the
 window will reach its limit at that rate. It shows the earliest estimate
-that falls before a reset, warns when it is within 24 hours, and shows
-reached limits separately. Readings older than 90 minutes, or a window
+that falls before a reset and warns when it is within 24 hours. If an
+account has reached its limit, Health names the reset when all reached
+windows are due to reopen. Readings older than 90 minutes, or a window
 whose reset has passed, do not produce estimates. If the host cannot supply
 a reading or there is not enough history, Health says so.
 
 The `health` view returns `codex_quotas` with each row's `seats`,
 `observed_ms`, `windows` (duration, percent, reset and optional estimated
-run-out), and derived `status`. The page and `aim-next health` use these
+run-out), derived `status` and `resumes_ms` when the quota has been reached. The page and `aim-next health` use these
 facts for the same estimate and warning.
 
 ### What the link shows

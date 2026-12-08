@@ -65,8 +65,12 @@ function failedPhrase(failing, now) {
 }
 const why = failing => `Why: ${failing.why}.`;
 
+function quotaSeats(seats) {
+  return seats.length > 2 ? `${seats.slice(0, 2).join(', ')} +${seats.length - 2}` : list(seats);
+}
+
 function quotaSummary(quota, now) {
-  if (quota.status === 'reached') return 'Quota reached';
+  if (quota.status === 'reached') return `Quota reached · resets at ${datedTime(quota.resumes_ms)}`;
   if (quota.status === 'unavailable') return 'No recent quota reading';
   if (!Number.isInteger(quota.runs_out_ms)) return 'No run-out estimate yet';
   return quota.runs_out_ms <= now
@@ -112,7 +116,13 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
     problems.push(`The agent runner ${runnerPhrase(answer.runner, now)}, so no wakes are going out.${waiting}`);
   }
   for (const quota of answer.codex_quotas ?? []) {
-    if (quotaWarning(quota)) problems.push(`Codex quota for ${list(quota.seats)}. ${quotaSummary(quota, now ?? answer.read_ms)}.`);
+    if (!quotaWarning(quota)) continue;
+    const subject = `Codex quota for ${quotaSeats(quota.seats)}`;
+    if (quota.status === 'reached') problems.push(`${subject} is used up until ${datedTime(quota.resumes_ms)}.`);
+    else {
+      const words = quota.runs_out_ms <= (now ?? answer.read_ms) ? 'may have run out at' : 'runs out around';
+      problems.push(`${subject} ${words} ${datedTime(quota.runs_out_ms)}.`);
+    }
   }
   if (answer.mail_watcher?.red) {
     const words = mailWatcherPhrase(answer.mail_watcher, now);
@@ -300,8 +310,9 @@ export function healthLines(answer, { now, feed } = {}) {
   for (const quota of answer.codex_quotas ?? []) {
     const details = quota.windows.map(window =>
       `${quotaWindow(window.minutes)} · ${window.used_percent}% used · Resets at ${datedTime(window.resets_ms)}`);
+    if (quota.seats.length > 2) details.unshift(`Seats sharing this quota: ${list(quota.seats)}.`);
     if (Number.isInteger(quota.observed_ms)) details.push(`Last reading at ${datedTime(quota.observed_ms)}.`);
-    lines.push({ group: 'Codex quotas', key: `quota:${quota.seats.join(',')}`, label: list(quota.seats),
+    lines.push({ group: 'Codex quotas', key: `quota:${quota.seats.join(',')}`, label: quotaSeats(quota.seats),
       summary: quotaSummary(quota, now ?? answer.read_ms), details, bad: quotaWarning(quota) });
   }
 

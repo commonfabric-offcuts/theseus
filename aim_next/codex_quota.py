@@ -127,11 +127,11 @@ def view(db, homes, now):
             | {"runs_out_ms": _estimate(sample, sample["observed_ms"])}
             for sample in samples if 0 <= now - sample["observed_ms"] <= STALE_MS and sample["resets_ms"] > now
         ]
-        reached = any(window["used_percent"] == 100 for window in windows)
+        resumes = max((window["resets_ms"] for window in windows if window["used_percent"] == 100), default=None)
         forecasts = [window["runs_out_ms"] for window in windows if window["runs_out_ms"] is not None]
-        runs_out = None if reached else min(forecasts, default=None)
-        status = ("reached" if reached else "unavailable" if not windows else "observing" if runs_out is None
+        runs_out = min(forecasts, default=None) if resumes is None else None
+        status = ("reached" if resumes is not None else "unavailable" if not windows else "observing" if runs_out is None
                   else "warning" if runs_out - now <= DAY_MS else "forecast")
         accounts.append({"seats": sorted(seats), "observed_ms": observed, "windows": windows,
-                         "status": status, "runs_out_ms": runs_out})
+                         "status": status, "runs_out_ms": runs_out, "resumes_ms": resumes})
     return accounts

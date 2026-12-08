@@ -1124,20 +1124,27 @@ def report_lines(answer, at):
         problems.append(answer['queue_build_warning'])
     quotas = []
     for row in answer.get("codex_quotas", ()):
-        seats = ", ".join(row["seats"])
+        names = row["seats"]
+        seats = ", ".join(names[:2]) + (f" +{len(names) - 2}" if len(names) > 2 else "")
         status = row["status"]
         if status == "reached":
-            words = "Quota reached"
+            reset = at(row["resumes_ms"])
+            words = "Quota reached · resets at " + reset
+            problems.append(f"Codex quota for {seats} is used up until {reset}.")
         elif row["runs_out_ms"] is not None:
-            action = "May have run out at " if row["runs_out_ms"] <= answer["read_ms"] else "Estimated to run out at "
-            words = action + at(row["runs_out_ms"])
+            run_out = at(row["runs_out_ms"])
+            past = row["runs_out_ms"] <= answer["read_ms"]
+            words = ("May have run out at " if past else "Estimated to run out at ") + run_out
+            if status == "warning":
+                action = "may have run out at" if past else "runs out around"
+                problems.append(f"Codex quota for {seats} {action} {run_out}.")
         elif status == "observing":
             words = "No run-out estimate yet"
         else:
             words = "No recent quota reading"
         quotas.append(f"Codex quota ({seats}): {words}.")
-        if status in ("warning", "reached"):
-            problems.append(quotas[-1])
+        if len(names) > 2:
+            quotas.append("  Seats sharing this quota: " + ", ".join(names) + ".")
     lines = ["Needs attention:"] + ["  - " + line for line in problems] if problems else [
         "Everything is working: the agent runner is sending wakes and they are getting through."]
     lines.append("Agent runner: " + runner_words)

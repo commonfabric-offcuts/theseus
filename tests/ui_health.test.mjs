@@ -21,18 +21,24 @@ test('Health shows the Build-role warning when Core keeps the previous queue tar
 
 test('Codex quotas warn about approaching exhaustion and say when there are no recent readings', () => {
   const quotas = [
-    { seats: ['build-a', 'build-b'], status: 'warning', observed_ms: NOW,
+    { seats: ['build-a', 'build-b', 'coder', 'designer'], status: 'warning', observed_ms: NOW,
       runs_out_ms: NOW + 120 * MIN, windows: [
         { minutes: 10080, used_percent: 81, resets_ms: NOW + 2000 * MIN },
       ] },
+    { seats: ['reviewer'], status: 'reached', observed_ms: NOW, runs_out_ms: null, resumes_ms: NOW + 360 * MIN, windows: [] },
     { seats: ['design'], status: 'unavailable', observed_ms: null, runs_out_ms: null, windows: [] },
   ];
   const current = answer({ codex_quotas: quotas });
-  assert.match(healthProblems(current, { now: NOW })[0], /^Codex quota for build-a and build-b. Estimated to run out at 11:00 AM/);
-  assert.equal(healthProblems(current, { now: NOW }).length, 1);
-  const [warning, unavailable] = healthLines(current, { now: NOW }).filter(row => row.group === 'Codex quotas');
+  const warnings = healthProblems(current, { now: NOW });
+  assert.match(warnings[0], /^Codex quota for build-a, build-b \+2 runs out around 11:00 AM/);
+  assert.match(warnings[1], /^Codex quota for reviewer is used up until 3:00 PM/);
+  assert.equal(warnings.length, 2);
+  const [warning, reached, unavailable] = healthLines(current, { now: NOW }).filter(row => row.group === 'Codex quotas');
+  assert.equal(warning.label, 'build-a, build-b +2');
   assert.equal(warning.bad, true);
-  assert.match(warning.details[0], /81% used/);
+  assert.match(warning.details[0], /build-a, build-b, coder and designer/);
+  assert.match(warning.details[1], /81% used/);
+  assert.match(reached.summary, /^Quota reached · resets at 3:00 PM/);
   assert.equal(unavailable.summary, 'No recent quota reading');
   assert.equal(unavailable.bad, false);
 });
