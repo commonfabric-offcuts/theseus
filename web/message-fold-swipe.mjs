@@ -112,7 +112,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
       // Start holding the tail when the pull releases, even after a pause.
       if (ready) finishRailWheel(surface);
       else { bursts.delete(doc); endDrag(burst); }
-    }, ready ? RELEASE_IDLE : GAP);
+    }, ready ? (burst.act.idle ?? RELEASE_IDLE) : GAP);
     return;
   }
   if (burst.drag) {

@@ -1,5 +1,6 @@
 import { scrollsSideways } from './stack-feed.mjs';
 import { finishRailWheel, wheelSwipe } from './message-fold-swipe.mjs';
+import { CLOSE_HOLD } from './fold-motion.mjs';
 
 const SLOP = 8;
 const FLICK_DISTANCE = 48;
@@ -113,6 +114,7 @@ export function notebookSheetSwipe(dialog, surface, { signal, current, scrolls, 
       const local = localEscape();
       const act = across => settle({ distance: -across, width });
       act.threshold = width / 3;
+      act.idle = CLOSE_HOLD;
       act.drag = {
         move: distance => paint(distance, width, local),
         end: accepted => { if (!accepted) springBack(); },
