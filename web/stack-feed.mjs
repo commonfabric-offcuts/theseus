@@ -191,14 +191,19 @@ export class StackFeed {
     earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, unsent = () => false, dossierNotice = null,
-    focusOpenHeading = null, currentDossier = null, tagSwitches = null, doc = document }) {
+    focusOpenHeading = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.keepArchivedStarred = keepArchivedStarred;
     this.unsent = unsent;
     this.dossierNotice = dossierNotice;
+    this.pendingEdit = pendingEdit;
+    this.showPendingCard = showPendingCard;
     this.focusOpenHeading = focusOpenHeading;
     this.currentDossier = currentDossier;
+    this.exchangeHref = exchangeHref;
+    this.continueExchange = continueExchange;
+    this.exchangeEntry = exchangeEntry;
     this.archiveReads = new Map();
     this.starredFoldFeedback = new StarredFoldFeedback(doc);
     this.thumbPending = thumbPending;
@@ -403,17 +408,22 @@ export class StackFeed {
       earlier: (stack, count) => this.say(`${count === 1 ? 'The earlier message is' : `${count} earlier messages are`} shown, for this visit`),
       arranged: () => this.arranged(), acted: id => this.acted(id), newest: (stack, mark) => this.newest(stack, mark),
       landReply: (id, options) => this.landReply(id, options),
+      exchangeHref: this.exchangeHref, continueExchange: this.continueExchange,
+      exchangeEntry: this.exchangeEntry, entryFor: id => this.entryFor(id),
       earlierReplies: this.earlierReplies,
       readCoverRevisions: this.readCoverRevisions,
       readCoverRevision: this.readCoverRevision,
       focusRecordMessage: id => this.focusOn(id),
+      pendingEdit: this.pendingEdit,
+      showPendingCard: this.showPendingCard,
       coverRevisionsChanged: root => this.hold(() => this.arrange(), null, { recordReading: root }),
       ...(this.readNamed && { readEditEcho: async ref =>
         checkedView(await this.readNamed('source', { source_ref: ref }), this.instanceId) }),
       // Reply targets the newest loaded message; the menu remains the dossier's.
       reply: stack => {
         const latest = [stack.head, ...stack.replies].reduce((a, b) => b.seq > a.seq ? b : a);
-        const entry = this.entryFor(latest.id); if (entry) this.reply(latest.id, cardIn(entry));
+        const entry = this.entryFor(latest.id);
+        if (entry) this.reply(latest.id, cardIn(Object.hasOwn(entry.dataset, 'exchangePlaceholder') ? reveal(entry) : entry));
       },
       aside: (stack, below) => this.setAside(stack, below),
       // The shelf drawn or not decides whether the feed's Archived (N) and Earlier messages show (shownView's shelved).

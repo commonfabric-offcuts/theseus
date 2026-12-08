@@ -342,6 +342,7 @@
 /* The replies: sheets in the folder, oldest first. */
 .stack-replies{position:relative;display:flex;flex-direction:column;gap:0;margin:0}
 .stack-replies:empty{display:none}
+[data-exchange-placeholder]{display:none}
 .reply-echo{--echo-fill:var(--stack-read-sheet);--echo-hover:var(--stack-read-hover);
   --echo-tag:color-mix(in srgb,var(--ink) 7%,var(--echo-fill));align-self:stretch;display:grid;align-content:center;box-sizing:border-box;
   min-width:0;min-height:2.6rem;margin:var(--stack-sheet-gap) 0 0;padding:.2rem 1.15rem;border:0;border-radius:var(--stack-r-sheet);
@@ -384,6 +385,7 @@
 .message-fold:has(>.reply-echo-marker)>.message-card{grid-column:1/-1}
 .reply-echo+[data-id]{margin-top:.15rem}
 .message-card[data-reply-echo]>.message-reply-to,
+:is(.message-card[data-dossier-exchange], [data-dossier-exchange] .message-card)[data-reply-parent-visible]>.message-reply-to,
 .message-card:is([data-reply-echo],[data-reply-parent-visible])>.message-preview>.reply-basis-mark{display:none}
 @media(max-width:640px),(pointer:coarse){.reply-echo{min-height:44px}}
 /* Later faces paint above earlier ones in DOM order. The root stays static:
@@ -509,6 +511,25 @@
 .stack-run-chevron{grid-column:3;font-size:1.12rem;line-height:1}
 @media(hover:hover){.stack-run:hover{border-color:var(--muted)}}
 .stack-run:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.stack-exchanges-heading{display:flex;align-items:center;justify-content:space-between;gap:.5rem;
+  margin:0 0 var(--stack-sheet-gap);color:var(--stack-meta-ink)}
+.stack-exchanges-title{font-variant-caps:all-small-caps;letter-spacing:.06em;font-weight:650}
+.stack-exchanges-all,.stack-exchange-toggle{background:transparent;color:inherit;border:0;cursor:pointer}
+.stack-exchanges-all{padding:.25rem .5rem;text-decoration:underline;text-underline-offset:.18em}
+.stack-exchange{border:1px solid var(--line);border-radius:var(--stack-r-sheet);margin-block-end:var(--stack-sheet-gap)}
+.stack-exchange-toggle{display:grid;grid-template-columns:1em minmax(0,1fr) max-content;align-content:center;
+  align-items:center;gap:0 .45rem;width:100%;min-height:44px;padding:.25rem .65rem;text-align:start;line-height:1.15}
+.stack-exchange-state{color:var(--stack-cover-accent)}
+.stack-exchange[data-state=moved_on] .stack-exchange-state{color:var(--warn)}
+.stack-exchange-label,.stack-exchange-preview,.stack-exchange-continues{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.stack-exchange-preview{grid-column:2/-1;color:var(--stack-meta-ink);font-size:.77rem}
+.stack-exchange-counts{display:flex;gap:.4rem;color:var(--stack-meta-ink);font:.72rem ui-monospace,monospace}
+.stack-exchange-time::before{content:'· '}
+.stack-exchange-continues{display:block;margin:0 .65rem .38rem 2.1rem;color:var(--stack-cover-accent);font-size:.8rem}
+.stack-exchange-continues[hidden]{display:none}
+.stack-exchange-toggle:focus-visible,.stack-exchanges-all:focus-visible,.stack-exchange-continues:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.reply-stack:not(.only-new *) .stack-replies>[data-dossier-exchange]{margin-inline-start:clamp(.6rem,2vw,1.25rem)}
+@media(max-width:540px){.stack-exchange-time{display:none}}
 .stack-edit-marker{display:flex;align-items:center;width:100%;gap:.2rem;padding:5px 10px;
   border:1px dashed var(--line);border-radius:6px;white-space:nowrap}
 .stack-edit-marker::before{content:none}
@@ -528,11 +549,35 @@
   color:var(--stack-folder-ink);font-size:.84rem
 }
 .stack-pending-question[data-sent-focus]:focus{outline:2px solid var(--focus);outline-offset:2px}
+.stack-pending-question{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:.3rem
+}
+.stack-pending-question>:is(.stack-answer-waiting,.stack-pending-elsewhere){grid-column:1/-1}
+.stack-pending-question>.stack-answer-question{
+  width:100%;min-height:2rem;padding:0;border:0;background:none;text-align:start;font:inherit;cursor:pointer
+}
+.stack-pending-question>.stack-answer-question:hover{color:var(--stack-folder-ink)}
+.stack-pending-question>.stack-pending-edit{
+  display:grid;place-items:center;min-width:44px;min-height:44px;padding:0;border:0;
+  background:none;opacity:0;cursor:pointer
+}
+.stack-pending-edit>.choice-chip{justify-content:center;min-width:44px;min-height:0;height:28px;padding:0 .55rem}
+.stack-pending-question:is(:hover,:focus-within)>.stack-pending-edit{opacity:1}
+.stack-pending-edit:hover>.choice-chip{background:var(--row-hover)}
+.stack-pending-question>.stack-answer-question:focus-visible,
+.stack-pending-edit:focus-visible>.choice-chip{outline:2px solid var(--focus);outline-offset:1px}
+.stack-pending-question>button[hidden]{display:none}
+@media(hover:none),(pointer:coarse){
+  .stack-pending-question>.stack-pending-edit{opacity:1}
+  .stack-pending-edit>.choice-chip{height:44px}
+  .stack-pending-question>.stack-answer-question{min-height:44px}
+}
 .stack-answer-pair[data-unread=true]{
   --answer-rule:var(--stack-cover-accent);
   background:color-mix(in srgb,var(--answer-rule) 13%,transparent)
 }
 .stack-answer-question,.stack-answer-reply{display:flex;min-width:0;align-items:baseline;gap:.42rem}
+.stack-answer-question[hidden]{display:none}
 .stack-answer-question{color:var(--stack-meta-ink)}
 .stack-answer-question strong{flex:none;white-space:nowrap}
 .stack-answer-question span,.stack-answer-words{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1380,7 +1425,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 @media (max-width:760px), (pointer:coarse) {
   button.ask-choice-chip { min-inline-size:44px; min-block-size:44px; }
 }
-.no-agent-notified { display:inline-flex; align-items:center; }
+.no-agent-notified { color:var(--muted); font-size:.8rem; }
 
 /* The same red as dossier New, on each message that arrived this visit. */
 .message-visit-new{color:var(--stack-new);font-weight:700;margin-left:.4em;white-space:nowrap;flex:none}

@@ -7,7 +7,7 @@ const superseded = () => Object.assign(Error('This link was superseded.'), { cod
 const invalid = () => Object.assign(Error('The destination could not be confirmed. Retry the link.'), { code: 'LINK_DESTINATION_UNCONFIRMED' });
 const missing = error => ['FORBIDDEN', 'NOT_FOUND', 'TOPIC_NOT_FOUND'].includes(error?.details?.error?.code ?? error?.code);
 
-export async function resolveTopicLink(route, { read, instanceId, workspaceId = null, ownerScope = null, limit = 20, current = () => true, confirm = false, currentTopicId = null }) {
+export async function resolveTopicLink(route, { read, instanceId, workspaceId = null, ownerScope = null, limit = 20, current = () => true, confirm = false, currentTopicId = null, openedPage = null }) {
   routeKey(route);
   const pageId = route.page ?? (route.kind === 'cards' ? route.id : null);
   if (!pageId && (!confirm && (route.kind !== 'topic' || topicId(route.id)) || confirm && route.kind !== 'topic')) return route;
@@ -33,6 +33,7 @@ export async function resolveTopicLink(route, { read, instanceId, workspaceId = 
       if (route.kind === 'cards') return route;
       const resolved = { ...route, kind: scope.kind, id: scope.id };
       try { routeKey(resolved); } catch (error) { if (confirm) throw invalid(); throw error; }
+      if (!route.revision) openedPage?.(page);
       return resolved;
     }
     // A canonical spelling is not evidence that an authored destination exists.

@@ -303,6 +303,25 @@ as they stand. Ordinary topic and dossier openings keep their existing reads.
 The requested exchange page uses one member walk for its window and exchange
 projection, reused across pages of the same bound snapshot.
 
+The topic feed carries the same `dossier_exchange` identity and state for
+labelled groups in eligible dossiers. These rows also carry the visible
+message count, time range and continuation link, plus a preview of the latest
+agent reply. The browser requests this shape on its existing dossier-scoped
+pages with `exchange_layout: true`. It uses no independent exchange read.
+A dossier groups replies when it opens with complete membership and at least
+two labelled exchanges. If there are members left to load, the visit keeps
+its ordinary order, even after Show earlier replies supplies the last page. Settled and moved-on exchanges start folded, ordered by their first
+message. Open exchanges follow in order of last activity. Replies without a
+labelled exchange keep their own chronological positions among the earlier
+rows. Opening an exchange shows the messages already loaded for it. Earlier
+pages continue through Show earlier replies. No exchange disclosure reads
+its own page.
+
+During the visit, a reply already drawn stays in its exchange even when a new
+answer changes the exchange's state or label. New replies join the same block
+in send order. An exchange that settles stays open until the dossier closes
+and reopens. Fold all and Open all change the visit alone.
+
 ## Personal tag switches
 
 In a topic and the outcome Conversation, the Tags panel shows the reader’s six most recently
@@ -589,6 +608,13 @@ their acts.
   waiting. The question appears once. The dots stay still
   under reduced motion. When the answer arrives, the usual answer pair draws
   from the loaded dossier messages. The page makes no extra reads.
+- **Opening and editing your pending question (item 624).** Press “You asked”
+  or use Return to open the question as its message card in the dossier. Edit
+  or E opens the card's existing correction editor. Edit shows on hover and
+  focus and remains visible on touch. The waiting line stays under the card.
+  When the answer arrives, the waiting line goes away and the open card
+  keeps its place and editor focus until the reader changes the dossier view.
+  An elsewhere link still opens that reply by itself.
 - **A reply elsewhere in the dossier (item 616).** Under the folded waiting
   Ask, a link shows the time and first words of the newest later readable
   reply from one of its addressed agents back to the asker when that reply

@@ -455,15 +455,14 @@ that is no address, or sit inside one, are words), so a
 hostile message costs work in proportion to its length, not to its square. What it draws is too: a table draws no more cells
 than were written, plus one a short row, never its rows times its columns.
 
-## A message no agent received (676)
+## No agent notified (676, 625)
 On the reader's own public messages in either topic kind, where reply waiting
 already applies, `no_agent_notified` is true when publication delivered to no
 agent and addressed no agent. The delivery record preserves the audience at
-send time. A static crossed-eye glyph occupies the reply-indicator position,
-with accessible words saying no agent was addressed or listening when sent.
-It makes no claim about read access. Existing addressed/listener reply waiting
-is unchanged. Private messages keep their existing rules; an outcome's
-Conversation uses this same public-message projection.
+send time. The reply-status row shows “No agent notified” as text. People
+with access can still read the message and receive their usual deliveries.
+Waiting dots appear when an agent received the message and a reply is due.
+The same public-message rule applies in an outcome's Conversation.
 
 ## New arrivals above the reading place (785)
 
@@ -536,6 +535,14 @@ replies are available. `newest_seq` is the topic's latest visible message
 sequence, even when the initial dossier page does not include that message.
 `unread_dossier_id` is the canonical root of the oldest unread message, when
 there is one.
+
+An existing human topic feed can carry a labelled dossier's full visible
+membership when it fits the page row and byte bounds. It gives the ordinary
+previews space first. The browser's existing dossier-scoped pages accept
+`exchange_layout: true` to carry the same projection, expanding the first
+page when the eligible dossier fits the bounds. A reply cursor means there
+are still members to load. Folding and opening a loaded exchange are local
+acts.
 
 The counts use the same reader-specific canonical roots, visibility and
 archive boundary as the feed. `counts.open` is the feed total and
