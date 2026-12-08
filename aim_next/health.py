@@ -58,7 +58,7 @@ from .database_contention import longest_write
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS
-from . import machine_health, owner_signal, runner_faults
+from . import machine_health, mail_watcher_health, owner_signal, runner_faults
 from .agent_roles import roles_in_mask
 
 
@@ -1014,6 +1014,9 @@ class Health:
                 "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": machine, "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
                 "longest_database_write": longest_write(self.path)}
+        watcher = mail_watcher_health.view(self.path, self.instance_id, _now_ms())
+        if watcher is not None:
+            answer['mail_watcher'] = watcher
         if release_gap is not None:
             answer['release_gap'] = release_gap
         from . import queue_wake
@@ -1088,6 +1091,21 @@ def report_lines(answer, at):
         if percent is not None and percent < machine_health.LOW_BATTERY_PERCENT:
             subject = "The Mac is on battery" if machine.get("power_source") == "battery" else "The Mac battery is"
             problems.append(f"{subject} at {percent}%.")
+    watcher = answer.get('mail_watcher')
+    watcher_words = None
+    if watcher:
+        state = watcher['state']
+        watcher_words = 'running' if state == 'watching' else state
+        if state in ('watching', 'starting'):
+            watcher_words += when(watcher['started_ms'])
+        if state == 'retrying':
+            watcher_words += when(watcher['since_ms'])
+        if watcher.get('reason'):
+            watcher_words += ' · ' + watcher['reason']
+        if watcher['red']:
+            problems.append('Mail watcher: ' + watcher_words)
+        if watcher['last_email_posted_ms'] is not None:
+            watcher_words += ' · last email posted ' + at(watcher['last_email_posted_ms'])
     if answer.get('release_gap'):
         problems.append(answer['release_gap'])
     if answer.get('queue_build_warning'):
@@ -1095,6 +1113,8 @@ def report_lines(answer, at):
     lines = ["Needs attention:"] + ["  - " + line for line in problems] if problems else [
         "Everything is working: the agent runner is sending wakes and they are getting through."]
     lines.append("Agent runner: " + runner_words)
+    if watcher_words is not None:
+        lines.append("Mail watcher: " + watcher_words)
     for person in signal_people:
         signal_summary = [
             f"{number:,} {words}" for number, words in (
