@@ -1,3 +1,4 @@
+import { actorName, paintActorChoice } from './actor-names.mjs';
 import { TeamInlineSetup } from './team-inline-setup.js';
 import { arrangeCardFocusRows, cardFocusRow, matchingCardControl } from './team-card-focus.js';
 import { TeamCardCalendar } from './team-agent-calendar.js';
@@ -114,10 +115,10 @@ export function openInlineAgentSetup(host, page, row, options) {
   return setup;
 }
 
-function cardSignature(row, page) {
+function cardSignature(row, page, name) {
   const { holds, ...member } = row;
   const counts = Object.values(holds ?? {}).map(entry => [entry.count, entry.opening, entry.preview, entry.targets]);
-  return JSON.stringify([member, counts, page.answer.owner_id, page.answer.coordinator_id,
+  return JSON.stringify([member, counts, name, page.answer.owner_id, page.answer.coordinator_id,
     page.topicAgents?.waiting?.(row.actor_id)]);
 }
 
@@ -162,7 +163,8 @@ export class TeamCardViews {
   }
 
   render(page, row) {
-    const signature = cardSignature(row, page);
+    const name = page.identityName?.(row) ?? actorName(row);
+    const signature = cardSignature(row, page, name);
     const mounted = this.mounts.get(row.actor_id);
     const setupOpen = mounted?.setup && !mounted.setup.closed && !mounted.card.hasAttribute('data-retiring-agent');
     const sameRights = setupOpen && page.canEdit(row) === page.canEdit(mounted.setup.row) &&
@@ -176,7 +178,6 @@ export class TeamCardViews {
     const buttons = new Map();
     page.buttons.set(row.actor_id, buttons);
     const { doc } = this;
-    const name = row.name || row.actor_id;
     const card = element(doc, 'article', 'team-card team-agent-card');
     const entry = { card, buttons, signature, setup: null };
     this.mounts.set(row.actor_id, entry);
@@ -195,7 +196,9 @@ export class TeamCardViews {
     const kind = row.kind === 'person'
       ? row.actor_id === page.answer.owner_id ? 'Owner' : 'Person'
       : row.kind === 'mac' ? "On Tony's Mac" : ['Hosted', role].filter(Boolean).join(' · ');
-    identity.append(element(doc, 'h2', 'agent-card-name', name), element(doc, 'p', 'agent-card-kind', kind));
+    const title = element(doc, 'h2', 'agent-card-name');
+    paintActorChoice(title, row.actor_id, name);
+    identity.append(title, element(doc, 'p', 'agent-card-kind', kind));
     const status = element(doc, 'div', 'agent-card-status');
     status.append(element(doc, 'span', 'agent-card-label', activity.since == null && activity.label === 'Last wrote'
       ? 'No recorded writes yet' : activity.label));

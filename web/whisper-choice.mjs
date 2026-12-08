@@ -1,3 +1,4 @@
+import { nameForId } from './actor-names.mjs';
 // How a message is sent: Whisper, Tell or Ask (docs/whispers.md), and the
 // line above Send that says in words who will see it.
 import { authorTimeAnchor, detailText } from './card-detail-dom.mjs';
@@ -172,7 +173,7 @@ export function sendWord(state, names) {
 // place: where the writing is posted when that is not the topic being read (audienceWords).
 // to: the quiet line that says who it goes to (toWords), when the composer has one.
 export function paintChoice(row, { draft, names, kindOf, everyone, send, field, chip = null, lineHost = null, readOnly = false, answeringWhisper = false, replyDefault = false,
-  place = null, to = null, onChoose, nameOf = id => id }) {
+  place = null, to = null, onChoose, nameOf = nameForId }) {
   if (!row.querySelector('.intent-choice')) {
     const group = node('div', undefined, 'intent-choice');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'How this is sent');
@@ -254,12 +255,12 @@ export const mayStartFrom = source => !source?.whisper || source.author_kind ===
 // Repainting keeps one of each. The card's name says who, to whom, when and
 // the marks of what it carries (item 127, docs/topic-reading.md), as the
 // words of every other card do, then its words.
-export function whisperWords(item, viewer) {
-  return `whisper to ${item.private_to === viewer ? 'you' : item.private_to}`;
+export function whisperWords(item, viewer, nameOf = nameForId) {
+  return `whisper to ${item.private_to === viewer ? 'you' : nameOf(item.private_to)}`;
 }
-export function paintWhisperAuthor(author, item, viewer, doc = document) {
+export function paintWhisperAuthor(author, item, viewer, doc = document, nameOf = nameForId) {
   let label = author.querySelector('.whisper-label'), wait = author.querySelector('.whisper-wait');
-  const words = whisperWords(item, viewer);
+  const words = whisperWords(item, viewer, nameOf);
   if (!label) { label = doc.createElement('span'); label.className = 'whisper-label'; }
   detailText(label, ` · ${words}`);
   if (label.parentElement !== author) author.insertBefore(label, authorTimeAnchor(author));
@@ -269,6 +270,6 @@ export function paintWhisperAuthor(author, item, viewer, doc = document) {
   const card = author.closest('.message-card');
   const time = author.querySelector('.message-time')?.querySelector('time')?.textContent;
   const carried = [...author.querySelectorAll('.carry')].map(mark => `, ${mark.getAttribute('aria-label')}`).join('');
-  const spoken = `${item.author_id}, ${words}${time ? `, ${time}` : ''}${carried}. ${item.body}`;
+  const spoken = `${nameOf(item.author_id)}, ${words}${time ? `, ${time}` : ''}${carried}. ${item.body}`;
   if (card && card.getAttribute('aria-label') !== spoken) card.setAttribute('aria-label', spoken);
 }

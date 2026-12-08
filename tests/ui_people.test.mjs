@@ -1,6 +1,7 @@
+import { actorChoice } from '../web/actor-names.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PeoplePanel, fillNames, markReach, readDirectory, readMembers, listWords, paintAddress } from '../web/people.mjs';
+import { PeoplePanel, bindNameField, fillNames, nameEntered, markReach, readDirectory, readMembers, listWords, paintAddress } from '../web/people.mjs';
 
 class Element {
   constructor(tag) {
@@ -87,6 +88,50 @@ test('names become options valued by id, labelled by name and kind, each id once
   assert.deepEqual(list.children.map(option => [option.value, option.label ?? null]), [['fable', 'Fable · agent'], ['tony', 'human'], ['bare', null]]);
   fillNames(list, []);
   assert.deepEqual(list.children, []);
+});
+
+test('person suggestions carry public choices and keep equal names from naming either actor', t => {
+  dom(t);
+  const list = new Element('datalist');
+  const cynthia = { id: 'p-' + '1'.repeat(32), name: 'Cynthia', kind: 'human' };
+  const other = { id: 'p-' + '2'.repeat(32), name: 'Cynthia', kind: 'human' };
+  const field = { list: { get options() { return list.children; } } };
+  fillNames(list, [cynthia]);
+  assert.equal(list.children[0].value, 'Cynthia');
+  assert.equal(nameEntered(field, 'Cynthia'), cynthia.id);
+  fillNames(list, [other, cynthia]);
+  const names = list.children.map(option => option.value);
+  assert.deepEqual(names, ['Cynthia · blue', 'Cynthia · green']);
+  assert.equal(nameEntered(field, 'Cynthia'), null);
+  assert.equal(nameEntered(field, names[0]), other.id);
+  assert.equal(nameEntered(field, names[1]), cynthia.id);
+});
+
+test('topic suggestions use the directory colors and a pending choice cannot change people', t => {
+  dom(t);
+  const person = digit => ({ id: 'p-' + digit.repeat(32), name: 'Cynthia', kind: 'human' });
+  const [first, second, third] = ['1', '2', '3'].map(person);
+  const directory = new Element('datalist'), topic = new Element('datalist');
+  let roster = [first, second, third];
+  const label = person => actorChoice(person, roster);
+  fillNames(directory, roster, label);
+  fillNames(topic, [second, third], label);
+  assert.deepEqual(topic.children.map(option => option.value), directory.children.slice(1).map(option => option.value));
+
+  const [, secondChoice] = directory.children;
+  let input;
+  const field = { value: secondChoice.value, list: { get options() { return topic.children; } },
+    addEventListener(event, listener) { assert.equal(event, 'input'); input = listener; } };
+  bindNameField(field);
+  input();
+  assert.equal(nameEntered(field, field.value), second.id);
+
+  roster = [second, third];
+  fillNames(topic, roster, label);
+  assert.equal(topic.children[1].value, field.value, 'the old label now offers another person');
+  assert.equal(nameEntered(field, field.value), null, 'a roster change cannot transfer the pending selection');
+  input();
+  assert.equal(nameEntered(field, field.value), third.id, 'a new selection can choose the person now offered');
 });
 
 const people = list => list.map(actor_id => ({ actor_id }));

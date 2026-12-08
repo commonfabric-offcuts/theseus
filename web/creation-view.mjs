@@ -1,3 +1,4 @@
+import { bindNameField, nameEntered, nameOnList } from './people.mjs';
 import { validActorId } from './creation.mjs';
 import { routeHref } from './topic-navigation.mjs';
 
@@ -18,13 +19,15 @@ export class ActorChoices {
   constructor({host,label,owner,get,set,readOnly,limit,notice}) {
     Object.assign(this,{host,owner,get,set,readOnly,limit,notice});
     this.chips=el('div');this.chips.className='chips';this.input=el('input');this.input.placeholder='Add a name';this.input.autocomplete='off';this.input.setAttribute('list','directory-names');
+    bindNameField(this.input);
     this.input.setAttribute('aria-label',label);this.add=button('Add',()=>this.addActor());
     this.input.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();if(!event.repeat)this.addActor();}};
     host.append(this.chips,this.input,this.add);this.paint();
   }
   addActor(){
-    if(this.readOnly())return;const id=this.input.value.trim();
-    if(!validActorId(id)){this.notice('Enter a known actor ID of at most 200 characters, without control characters.');return;}
+    if(this.readOnly())return;const id=nameEntered(this.input,this.input.value.trim());
+    if(id===null){this.notice('More than one person has that name. Choose a suggestion.');return;}
+    if(!validActorId(id)){this.notice('Enter someone’s name or choose a suggestion.');return;}
     const next=[...new Set([this.owner,...this.get(),id])];
     if(next.length>this.limit){this.notice('The limit includes you. Remove a name before adding another.');return;}
     this.set(next.filter(x=>x!==this.owner));this.input.value='';this.paint();this.input.focus();
@@ -32,8 +35,9 @@ export class ActorChoices {
   paint(){
     this.chips.replaceChildren();const locked=this.readOnly();
     for(const id of [...new Set([this.owner,...this.get()])]){
-      const chip=el('span',id+(id===this.owner?' · you':''));chip.className='chip';
-      if(id!==this.owner){const remove=button('×',()=>{if(this.readOnly())return;this.set(this.get().filter(x=>x!==id));this.paint();this.input.focus();});remove.setAttribute('aria-label','Remove '+id);remove.disabled=locked;chip.append(remove);}
+      const label=nameOnList(this.input,id);
+      const chip=el('span',label+(id===this.owner?' · you':''));chip.className='chip';
+      if(id!==this.owner){const remove=button('×',()=>{if(this.readOnly())return;this.set(this.get().filter(x=>x!==id));this.paint();this.input.focus();});remove.setAttribute('aria-label','Remove '+label);remove.disabled=locked;chip.append(remove);}
       this.chips.append(chip);
     }
     this.input.disabled=locked;this.add.disabled=locked;
