@@ -244,8 +244,7 @@ export class TeamPage {
       button.addEventListener('click', () => {
         this.filter = filter;
         this.paint();
-        if (filter.id === 'retired' && (this.retiredPage.revision !== this.answer?.retired_revision || this.retiredPage.error))
-          void this.loadRetired(true);
+        void this.refreshRetired({ retry: true });
       });
       this.filterBar.append(button);
       return button;
@@ -298,7 +297,10 @@ export class TeamPage {
     this.allAgents = el(doc, 'button', 'team-filter', 'All agents');
     for (const button of [this.thisTeam, this.allAgents]) {
       button.type = 'button';
-      button.onclick = () => this.showOutside(button === this.allAgents);
+      button.onclick = () => {
+        this.showOutside(button === this.allAgents);
+        void this.refreshRetired({ retry: true });
+      };
       scope.append(button);
     }
     controls.append(scope);
@@ -440,7 +442,7 @@ export class TeamPage {
           card.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'instant' : 'smooth' });
         }
       }
-      if (!this.outside && this.filter.id === 'retired' && this.retiredPage.revision !== answer.retired_revision) await this.loadRetired(true);
+      await this.refreshRetired();
       if (this.sheet.open) {
         const { member, action, category } = this.opener;
         const row = answer.items.find(item => item.actor_id === member);
@@ -488,6 +490,12 @@ export class TeamPage {
       this.note.textContent = error?.message || 'Team could not be read.';
       return false;
     }
+  }
+
+  refreshRetired({ retry = false } = {}) {
+    if (!this.answer || this.outside || this.filter.id !== 'retired') return;
+    const page = this.retiredPage;
+    if (page.revision !== this.answer.retired_revision || (retry && page.error)) return this.loadRetired(true);
   }
 
   async loadRetired(first) {

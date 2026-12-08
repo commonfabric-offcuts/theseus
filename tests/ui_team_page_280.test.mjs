@@ -3,9 +3,10 @@ import { test } from 'node:test';
 import { routeHref, parseRoute } from '../web/topic-navigation.mjs';
 import { replyLine } from '../web/replies.mjs';
 import { rememberActorHistory } from '../web/retired-actors.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 
 process.env.TZ = 'UTC';
-const { followTeamCommits, teamFilterRows, teamOrder, teamStatus, teamSummary } = await import('../web/team-page.mjs');
+const { TeamPage, followTeamCommits, teamFilterRows, teamOrder, teamStatus, teamSummary } = await import('../web/team-page.mjs');
 const ms = text => Date.parse(`2026-11-${text}:00Z`);
 const now = ms('26T08:23');
 
@@ -72,6 +73,46 @@ test('the Retired filter keeps the old identity separate from its replacement', 
   const replacement = {actor_id: 'scribe-2', name: 'Scribe', kind: 'hosted'};
   assert.deepEqual(teamFilterRows([historic, replacement], 'everyone'), [replacement]);
   assert.deepEqual(teamFilterRows([historic, replacement], 'retired'), [historic]);
+});
+
+test('returning to This team refreshes Retired only when its cached roster is stale', async () => {
+  const doc = miniDocument();
+  const host = Object.assign(doc.byId('team'), { ownerDocument: doc });
+  const retiredReads = [];
+  let revision = '1/0';
+  const team = new TeamPage({ host, workspace: 'w1', read: async (view, args) => {
+    if (view === 'workspace_team') return {
+      workspace_id: 'w1', items: [], workspace_revision: 1, retired_revision: revision,
+      hosted_seats: { in_use: 0, limit: 8 },
+    };
+    if (view === 'actors') return { items: [], next_cursor: null };
+    assert.equal(view, 'workspace_retired');
+    retiredReads.push(args);
+    const actors = revision === '1/0' ? ['formerly-retired'] : ['formerly-retired', 'newly-retired'];
+    return { workspace_id: 'w1', retired_revision: revision, next_cursor: null,
+      items: actors.map(actor_id => ({ actor_id, retired: true })) };
+  } });
+  team.grid.contains = team.additions.grid.contains = () => false;
+  const visible = () => team.grid.children.map(card => card.dataset.teamActor);
+
+  assert.equal(await team.load(), true);
+  const retired = team.filterButtons.find(button => button.textContent === 'Retired');
+  retired.listeners.click();
+  await Promise.resolve();
+  assert.deepEqual(visible(), ['formerly-retired']);
+
+  team.allAgents.onclick();
+  revision = '2/0';
+  assert.equal(await team.load(), true);
+  assert.equal(retiredReads.length, 1, 'an All agents refresh leaves the Retired roster alone');
+  team.thisTeam.onclick();
+  await Promise.resolve();
+  assert.deepEqual(visible(), ['formerly-retired', 'newly-retired']);
+  assert.deepEqual(retiredReads, [{ workspace_id: 'w1' }, { workspace_id: 'w1' }]);
+
+  team.allAgents.onclick();
+  team.thisTeam.onclick();
+  assert.equal(retiredReads.length, 2, 'an unchanged revision keeps its cached roster');
 });
 
 function refreshFixture(load = () => true) {
