@@ -22,7 +22,7 @@ from .route_pins import RoutePinError
 from .stacks import current_acts
 from .standing_conversation import excerpt
 from .team_outputs import TeamOutputs
-from .topic_preview import opening
+from .topic_preview import OPENING_CHARS, opening
 from .work import work_by_topic
 
 
@@ -32,6 +32,7 @@ MESSAGE_WRITES = ("message.post", "message.send", "topic.create_and_send", "open
 
 CARD_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
 CARD_TOPIC_LIMIT = 3
+AGENT_DOSSIER_OPENING_CHARS = 1024
 CARD_HISTORY_CURSOR_LIMIT = 256
 CARD_HISTORY_TOKEN_BYTES = 24
 _CARD_HISTORY_CURSORS = OrderedDict()
@@ -92,10 +93,10 @@ CARD_POSTS = (
     " WHERE m.seq IN (SELECT value FROM json_each(?))")
 
 
-def card_first_line(body):
+def card_first_line(body, *, limit=OPENING_CHARS):
     for line in (body or "").splitlines():
         line = CARD_MENTIONS.sub("", line.strip())
-        text, truncated = opening(line)
+        text, truncated = opening(line, limit=limit)
         if text:
             return text, truncated
     return "", False
@@ -454,7 +455,8 @@ class Team(TeamOutputs):
         roots = [row["root_id"] for row in candidates[:6]]
         acts = current_acts(db, actor, roots)
         sources = {row["id"]: row for row in db.execute(
-            "SELECT m.id," + revision("m") + " AS revision," + words("m", chars=1024, plain=True) + " AS body "
+            "SELECT m.id," + revision("m") + " AS revision,"
+            + words("m", chars=AGENT_DOSSIER_OPENING_CHARS, plain=True) + " AS body "
             "FROM messages m WHERE m.id IN (SELECT value FROM json_each(:roots)) AND " + VISIBLE,
             {"actor": actor, "roots": _json(roots)})}
         budget = LIMITS["summary_utf8_bytes"] // 3
@@ -465,7 +467,7 @@ class Team(TeamOutputs):
             title = (value.get("name") or {}).get("text")
             if not title:
                 source = sources[root]
-                opening_text, _ = card_first_line(source["body"])
+                opening_text, _ = card_first_line(source["body"], limit=AGENT_DOSSIER_OPENING_CHARS)
                 title = mark(root, source["revision"], opening_text)
             item = {"root_id": root, "topic_id": topic_id, "topic_title": topics[topic_id],
                     "title": title,

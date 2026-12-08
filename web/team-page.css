@@ -581,7 +581,6 @@
 }
 .agent-day-location a,
 .agent-day-link,
-.agent-day-cover > a,
 .agent-day-other a,
 .agent-day-waits a { color: var(--accent); text-decoration: underline; text-underline-offset: .18em; }
 .agent-day-button,
@@ -644,7 +643,21 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   background: var(--day-fill);
   overflow-wrap: anywhere;
 }
-.agent-day-cover > a { font-weight: 600; }
+.agent-day-cover-heading { margin: 0; font-size: 1rem; font-weight: 600; }
+.agent-day-cover-heading > a {
+  display: inline-grid;
+  max-inline-size: 100%;
+  color: var(--ink);
+  text-decoration: none;
+  text-underline-offset: .18em;
+}
+.agent-day-cover-heading > a:is(:hover, :focus-visible) { text-decoration: underline; }
+.agent-day-cover-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 .agent-day-cover-topic { display: block; font-size: .8rem; margin-block: .22rem; }
 .agent-day-cover > .dossier-cover { margin-block: .35rem; padding: .55rem; border-radius: .42rem; }
 .agent-day-group > button { margin-block: .4rem; }
@@ -663,10 +676,11 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   .agent-day-gear { grid-row: 1; grid-column: 3; }
 }
 @media (pointer: coarse) {
-  .team-agent-day :is(button, .agent-day-other a, .agent-day-location a, .agent-day-cover > a, .agent-day-waits a) {
+  .team-agent-day :is(button, .agent-day-other a, .agent-day-location a, .agent-day-cover-heading > a, .agent-day-waits a) {
     min-block-size: 44px;
   }
-  .team-agent-day :is(.agent-day-other a, .agent-day-location a, .agent-day-cover > a, .agent-day-waits a) {
+  .agent-day-cover-heading > a { align-items: center; }
+  .team-agent-day :is(.agent-day-other a, .agent-day-location a, .agent-day-waits a) {
     display: inline-flex;
     align-items: center;
     max-inline-size: 100%;
