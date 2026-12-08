@@ -84,7 +84,11 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     assert.ok(selector, `${label} is in the menu`);
     await press(p, device, selector);
   };
-  const closeMenu = async p => { await p.key('Escape'); await until(() => p.evaluate(`!document.querySelector('.message-menu-list')`), 'Escape closes the menu'); };
+  const closeMenu = async p => {
+    await p.evaluate(`document.querySelector('.message-menu-list button:not([disabled])')?.focus({ preventScroll: true })`);
+    await p.key('Escape');
+    await until(() => p.evaluate(`!document.querySelector('.message-menu-list')`), 'Escape closes the menu');
+  };
   // The Reader in its edit mode: the field, holding words, in place of the message's words, with the cursor in it.
   const editing = async (p, device, body) => {
     await until(() => p.evaluate(`document.querySelector('#reader').open && document.querySelector('#reader').dataset.editing === 'true'
@@ -194,13 +198,13 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   // or reply actions. Use it for tests of the Reader and its edit session.
   const openReader = async (p, device, id, starts) => {
     const locator = '#edit-test-reader-link';
-    await p.evaluate(`(() => {
-      const link = document.createElement('a');
+    await p.evaluate(`(async () => {
+      const script = document.querySelector('script[type="module"][src$="/app.mjs"]');
+      const { linkNode, writtenLink } = await import(new URL('links.mjs', script.src));
       const url = new URL(location.href);
       url.searchParams.set('message', ${JSON.stringify(id)});
+      const link = linkNode(document, 'Read the message', writtenLink(url.href));
       link.id = '${locator.slice(1)}';
-      link.href = url.href;
-      link.textContent = 'Read the message';
       link.style.cssText = 'position:fixed;left:10px;top:20px;z-index:25';
       document.querySelector('#messages').append(link);
     })()`);
@@ -209,7 +213,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     await p.evaluate(`document.querySelector('${locator}')?.remove()`);
   };
   const editInReader = async (p, device, id) => {
-    await openReader(p, device, id, '');
+    if (await readerOn(p) === null) await openReader(p, device, id, '');
     await readerMenu(p);
     await choose(p, device, 'Edit');
   };
@@ -226,6 +230,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     // An unsent reply to the message, and words in the composer under the topic: Edit leaves both as they are.
     await openReader(p, 'laptop', ids.mine, 'My own words');
     await into(p, 'laptop', '#writing-body'); await p.send('Input.insertText', { text: 'An unsent reply.' });
+    await until(() => p.evaluate(`document.querySelector('#save-state').textContent === 'Saved to Theseus'`), 'the Reader keeps the reply');
     await closeReader(p, 'laptop');
     await into(p, 'laptop', '#inline-writing-body'); await p.send('Input.insertText', { text: 'A line in the composer.' });
     await p.evaluate('document.activeElement?.blur()');
@@ -705,8 +710,8 @@ export async function editChecks({ check, until, view, control, facts, shot = as
 
   await check('reading edit save elsewhere changes the right rail\'s pull request and preview links without a reload', async () => {
     const topic = 'edit-rail-laptop', ids = await seed(topic, [
-      ['theirs', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Where is the fix?' }],
-      ['mine', { sender: 'person', body: 'The fix is [First try](https://github.com/acme/field/pull/1); see http://bench.example.ts.net:5192/preview/one.' }],
+      ['theirs', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Where is the fix?', divergence_reason: 'A separate fixture message for the rail.' }],
+      ['mine', { sender: 'person', body: 'The fix is [First try](https://github.com/acme/field/pull/1); see http://bench.example.ts.net:5192/preview/one.', divergence_reason: 'A separate fixture message with links.' }],
     ]);
     const p = await open(topic, 'laptop', topic, ids.mine, EDIT_FAULTS);
     const things = () => p.evaluate(`(()=>{const t=document.getElementById('things');return {prs:[...t.querySelectorAll('[data-key=prs] a.row')].map(a=>a.getAttribute('href')),
