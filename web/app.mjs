@@ -2315,8 +2315,12 @@ function paintViews(kind, reactionId = null) {
     learnReply(views.messages, item, bootstrap.actor);
     if (topic?.kind === 'topic' && bootstrap.actor_kind === 'human') views.learnDossierReply(item);
   }
-  // The stacks are drawn with the new messages in before any of them is dealt with (stack-feed.mjs, arrived).
-  if (kind === 'messages') { syncDossierHeads(); feedOf().arrived([...views.messages.values()], reading); paintCardReading(); }
+  if (kind === 'messages') {
+    syncDossierHeads();
+    // A direct answer settles the Ask before the folded summary is drawn.
+    paintCardReading();
+    feedOf().arrived([...views.messages.values()], reading);
+  }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
     placeLine(); menu?.paint(); paintDossierSourceStatus();
