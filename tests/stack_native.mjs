@@ -7357,6 +7357,49 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     }
   });
 
+  await check('reading item 620 folded agent replies show their own words in an open dossier', async () => {
+    for (const device of ['phone', 'laptop']) {
+      const topic = `folded-preview-620-${device}`;
+      const rootBody = 'Which readings changed after the check?\n\n' + 'Archive note. '.repeat(76);
+      const ids = await seed(topic, [
+        ['root', { sender: other, join: true, addressees: [facts.actor], body: rootBody, read: true,
+          divergence_reason: 'Independent folded preview fixture.' }],
+        ['reason', { sender: 'aim-ux', join: true, reply_to: 'root', addressees: [other],
+          body: 'I checked the full report.', reply_without_quote: 'Answers the whole post.' }],
+      ]);
+      ids.quote = (await control({ method: 'agent_message', operation_id: topic + '-quote', topic_id: topic,
+        sender: 'aim-ux', reply_to: ids.root, addressees: [other], body: 'The second reading changed.',
+        reply_passage: { source: { kind: 'message', id: ids.root, revision: 1 }, start: 0, end: rootBody.length } })).result.message_id;
+      await control({ method: 'agent_message', operation_id: topic + '-last', topic_id: topic,
+        sender: other, reply_to: ids.root, addressees: [facts.actor], body: 'The latest reply.',
+        reply_without_quote: 'Answers the whole post.' });
+      const p = await open(topic, device, topic, ids.root, 'window.holdReads = true;');
+      try {
+        await fullyOpen(p, device, ids);
+        const folder = `#messages .reply-stack[data-stack="${ids.root}"]`;
+        const run = folder + ' .stack-run[aria-expanded="false"]';
+        if (await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(run)}))`)) {
+          await centre(p, run); await press(p, device, run);
+        }
+        const lines = [ids.reason, ids.quote].map(id => `${folder} .message-fold[data-id="${id}"] > .fold-line`);
+        const expected = ['I checked the full report.', 'The second reading changed.'].map(words =>
+          ({ words: ' to aim-core: ' + words, visible: true, expanded: 'false' }));
+        for (const theme of ['light', 'dark']) {
+          await dossierTheme(p, theme);
+          const shown = () => p.evaluate(`${JSON.stringify(lines)}.map(selector => {
+            const line = document.querySelector(selector);
+            return line && { words: line.querySelector('.fold-words').textContent,
+              visible: Boolean(line.getClientRects().length), expanded: line.getAttribute('aria-expanded') };
+          })`);
+          await becomes(shown, expected, `${device} ${theme}: the folded reason and quote both show the reply's words`);
+          await centre(p, lines[0]); await away(p);
+          await shot(p, `folded-reply-620-${DEVICES[device].width}-${theme}`);
+        }
+        assert.deepEqual(p.errors, []);
+      } finally { await p.close(); }
+    }
+  });
+
   // Item 430: a message between others is one quiet line in a dossier too, and its line answers the pointer and shows
   // when it is open, as it does anywhere.
   await check('reading stacks a fold line in a dossier answers the pointer and shows it is open, at 320, 375 and 390 wide and on a laptop, light and dark (item 430)', async () => {

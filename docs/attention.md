@@ -48,7 +48,9 @@ anywhere.
 In the topic page, a message between others is one quiet line, such as
 "aim-core to aim-ux: the wake check fails on…": its author, whom it is to, and
 its first words, on one line that ends in an ellipsis rather than widen the
-page on a narrow screen. The line is a button, reached with Tab like any
+page on a narrow screen. The line uses the same preview as other folded
+messages. A reply starts with its author's own words after Core's quote or
+reply reason. The line is a button, reached with Tab like any
 other: a tap, a click, or Enter or Space opens the full card below it, and
 pressing it again folds the card away. The open card is a card like any
 other, opened in the Reader by a click. A message between others that the

@@ -51,6 +51,11 @@ revision, original author, span and excerpt, or explicit reason. The immutable
 operation receipt is the structured record (no schema change), addressed by
 messages.author_id/operation_id. Source and topic-message reads expose it as
 `reply_basis` (null for older/human/root messages), respecting edit holds.
+For a person, a clipped topic-message item with a visible stored basis may carry
+`reply_words_preview`. Its `tail` continues the authored words already in the
+item body, up to 1,024 UTF-8 bytes of authored text in total. `partial` says
+whether that authored excerpt was clipped. Folded rows use this excerpt.
+The item body and source quote offsets follow the existing projection.
 Generated prefixes must remain at the start on later agent message edits;
 REPLY_BASIS_REQUIRED refuses their removal. Other writing can be corrected.
 Old replies are not retrospectively rejected or rewritten.
