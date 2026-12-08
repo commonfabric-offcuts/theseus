@@ -146,8 +146,8 @@ export class OutlineDossiers {
     this.states.clear();
     this.saved = null;
   }
-  snapshot() {
-    return [...this.states.values()].filter(state => state.loaded && !state.error).map(state => ({
+  snapshot(known) {
+    return [...this.states.values()].filter(state => known.has(state.id) && state.loaded && !state.error).map(state => ({
       id: state.id, next: state.next,
       stars: state.stars.map(star => this.pageStars
         ? { topic_id: star.topic_id, star: star.star, item_id: star.item_id, title: star.title, owner_scope: star.owner_scope }

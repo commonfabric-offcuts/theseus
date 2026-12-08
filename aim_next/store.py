@@ -691,8 +691,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             kind = identity["kind"]
             if view_name == "capabilities":
                 from .dossier_positions import FORMAT
+                outline_version = db.execute("SELECT value FROM metadata WHERE key=?", ('outcome_list:' + actor,)).fetchone()
                 return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"], "outline_star_pages": ["outline-star-pages-v1"]}, "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
                         "authority": self._authority.facts(fence.record), "runner": self._runner_facts(db),
+                        "outline_version": outline_version[0] if outline_version else '0',
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
                         "actor_name": identity["name"], **({"delegated_acts": True} if delegation.enabled()
                                                          or delegation.operator_writer(identity) else {}),

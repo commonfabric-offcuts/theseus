@@ -6193,7 +6193,10 @@ async function initialize() {
     unavailable: reason => run(() => identity && readPeopleSessionMarker(window)?.pending
       ? identity.check('marker') : pausePeopleSession(reason)),
     personChange: () => identity?.generation() ?? 0,
-    adopted: fresh => { document.querySelector('meta[name="aim-next-session"]').content = fresh; } });
+    adopted: (fresh, answer) => {
+      document.querySelector('meta[name="aim-next-session"]').content = fresh;
+      if (answer.outline_session !== bootstrap.outline_session) shell.outline?.clearSnapshot?.();
+    } });
   if (bootstrap.person) {
     guardPeopleHistory(document, window);
     identity = guardPeopleIdentity(document, { api, renewal, pause: () => shell.pausePeopleMoves(),

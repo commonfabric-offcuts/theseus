@@ -5,7 +5,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const engine = process.env.AIM_ENGINE ?? 'chromium';
+const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const output = process.argv[2];
 assert.ok(output, 'Supply an evidence directory.');
 await mkdir(output, { recursive: true });
@@ -41,7 +42,7 @@ try {
   const star = await control({ method: 'stack_act', operation_id: '630-star-mark', sender: actor,
     kind: 'message.star', message_id: starred, args: { starred: true } });
   assert.equal(star.status, 'committed');
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [1280, 390]) for (const mode of ['release', 'pipeline']) {
     const phone = width === 390;
     const context = await browser.newContext({

@@ -590,10 +590,13 @@ export class TopicRail {
         const children = nodes.flatMap(node => {
           const group = [node];
           for (let child = node.nextElementSibling; child && child.dataset.parentTopicId === node.dataset.topicId;
-            child = child.nextElementSibling) group.push(child);
+            child = child.nextElementSibling) {
+            if (child.children.length) group.push(child);
+          }
           return group;
         });
-        arrange(list.host, children, focused);
+        const focusedStars = focused?.closest?.('.ol-dossiers');
+        arrange(list.host, children, children.includes(focusedStars) ? focusedStars : focused);
       });
       for (const [id, link] of this.links) if (!owner.has(id) && link !== focused) { link.remove(); this.links.delete(id); }
     }

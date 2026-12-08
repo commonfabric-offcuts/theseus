@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 from aim_next import Store, passkey_helper
 from aim_next import store as store_module
 from aim_next.people_http import COOKIE_NAME, bearer
+from aim_next.passkey_setup import encoded
 import test_people_http_352 as fixtures
 import test_store as storage_fixtures
 
@@ -83,6 +84,24 @@ class PeopleIdentityCase(unittest.TestCase):
         value = self.envelope('workspace.create', 'spent-session', {'id': 'never', 'title': 'Never'})
         with patch.object(Store, 'command', return_value=refused):
             self.assertEqual(self.call('/api/command', payload=value, **alice)[0], 401)
+
+    def test_outline_session_distinguishes_two_logins_of_the_same_person(self):
+        first = self.signed('alice', 10)
+        second_id, secret = encoded(b'\x0b' * 18), b'\x0c' * 32
+        self.sql('INSERT INTO person_sessions(id,secret_digest,person_id,credential_id,authority_id,authority_epoch,'
+                 'created_ms,last_used_ms,expires_ms) SELECT ?,?,person_id,credential_id,authority_id,authority_epoch,'
+                 'created_ms,last_used_ms,expires_ms FROM person_sessions WHERE id=?',
+                 (second_id, hashlib.sha256(secret).digest(), first['cookie'].partition('.')[0]))
+        second = {'cookie': second_id + '.' + encoded(secret),
+                  'authorization': bearer(self.people.people_bearer_key, second_id)}
+
+        def identity(session):
+            status, _, raw = self.call('/api/bootstrap', **session)
+            self.assertEqual(status, 200, raw)
+            return json.loads(raw)['outline_session']
+
+        self.assertEqual(identity(first), identity(first))
+        self.assertNotEqual(identity(first), identity(second))
 
     def test_people_read_uses_one_session_connection_and_one_view_connection(self):
         alice = self.signed('alice', 10)

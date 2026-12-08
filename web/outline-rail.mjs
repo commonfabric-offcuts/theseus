@@ -441,7 +441,7 @@ export class OutlineRail {
   confirmSnapshot(bootstrap) {
     const key = this.sessionFenced() ? null : outlineSnapshotKey(bootstrap, this.sessionMarker());
     if (key === this.snapshotKey) return;
-    const saved = readOutlineSnapshot(this.tabStorage, key, bootstrap.instance_id);
+    const saved = readOutlineSnapshot(this.tabStorage, key, bootstrap.instance_id, bootstrap.outline_version);
     this.snapshotKey = key;
     this.savedProjection = saved;
   }
@@ -449,6 +449,18 @@ export class OutlineRail {
     clearOutlineSnapshot(this.tabStorage);
     this.snapshotKey = null;
     this.savedProjection = null;
+  }
+  clearRows() {
+    for (const outcome of this.outcomes.values()) {
+      outcome.rail?.invalidate();
+      outcome.fold.dispose();
+      outcome.li.remove();
+    }
+    this.outcomes.clear();
+    this.dossiers.reset();
+    this.notebookStars.reset();
+    this.savedTopicPages = null;
+    this.restored = false;
   }
   scheduleSnapshot() {
     if (!this.snapshotKey || !this.listRead) return;
@@ -464,24 +476,27 @@ export class OutlineRail {
     }
     if (!this.snapshotKey) return;
     const topics = [];
+    const known = new Set();
     for (const [id, { rail }] of this.outcomes) {
       if (!rail || rail.denied || !this.pages.loaded.has(id)) continue;
       for (const { name, pages } of rail.lists) {
-        if (pages.started) topics.push({ id, name, page: snapshotPage(pages), readAt: pages.readAt });
+        if (!pages.started) continue;
+        const page = snapshotPage(pages);
+        topics.push({ id, name, page, readAt: pages.readAt });
+        for (const item of page.items) known.add(item.id);
+        if (page.conversation_topic) known.add(page.conversation_topic.id);
       }
     }
-    writeOutlineSnapshot(this.tabStorage, this.snapshotKey, { outcomes: snapshotPage(this.pages), topics,
-      dossiers: this.dossiers.snapshot(), pages: this.notebookStars.snapshot() });
+    writeOutlineSnapshot(this.tabStorage, this.snapshotKey, this.readOutcomesKey ?? this.bootstrap.outline_version,
+      { outcomes: snapshotPage(this.pages), topics,
+        dossiers: this.dossiers.snapshot(known), pages: this.notebookStars.snapshot(known) });
   }
   initialize(bootstrap, pageMax = PAGE) {
     this.confirmSnapshot(bootstrap);
-    const identity = [bootstrap.instance_id, bootstrap.actor, bootstrap.authority?.authority_id,
-      bootstrap.authority?.authority_epoch, this.snapshotKey];
-    if (this.started && JSON.stringify(this.identity) === JSON.stringify(identity)) return;
-    if (this.started) {
-      for (const outcome of this.outcomes.values()) { outcome.fold.dispose(); outcome.li.remove(); }
-      this.outcomes.clear(); this.dossiers.reset(); this.notebookStars.reset();
-    }
+    const identity = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority?.authority_id,
+      bootstrap.authority?.authority_epoch, this.snapshotKey]);
+    if (this.started && this.identity === identity) return;
+    if (this.started) this.clearRows();
     this.started = true; this.bootstrap = bootstrap; this.pageMax = pageMax; this.identity = identity;
     this.listRead = false; this.failed = false;
     this.opened = new Opened(this.storage, `aim-next.outline-open.${JSON.stringify([bootstrap.instance_id, bootstrap.actor])}`);
@@ -555,7 +570,11 @@ export class OutlineRail {
     catch (error) {
       if (!mine()) return true;
       if (reportScriptFault(error)) return false;
-      if (readFailure(error).kind === 'forbidden') this.clearSnapshot();
+      if (readFailure(error).kind === 'forbidden') {
+        this.clearSnapshot();
+        this.clearRows();
+        this.pages = this.pages.empty();
+      }
       this.failed = error; this.listRead = true; this.paint(); return false;
     }
     this.listRead = true;
@@ -949,7 +968,11 @@ export class OutlineRail {
     outcome.rail = new TopicRail({ reader: this.bootstrap.actor, pageMax: this.pageMax,
       // An outcome's Build topics are the right rail's (item 297): its open list here leaves them out.
       pages: new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true), ...outcome.parts,
-      storage: this.storage, area: outcome.own, denied: error => readFailure(error).kind === 'forbidden',
+      storage: this.storage, area: outcome.own, denied: error => {
+        const denied = readFailure(error).kind === 'forbidden';
+        if (denied) clearOutlineSnapshot(this.tabStorage);
+        return denied;
+      },
       painted: () => { outcome.fold.soon(); this.publishTopics(); this.scheduleSnapshot(); },
       read: async args => {
         const run = this.run;
@@ -1006,7 +1029,7 @@ export class OutlineRail {
   shownItems() {
     const items = this.pages?.items ?? [];
     if (!this.here || items.some(item => item.id === this.here)) return items;
-    if (this.restored && !this.listRead) return items;
+    if ((this.restored && !this.listRead) || (this.failed && readFailure(this.failed).kind === 'forbidden')) return items;
     const here = { id: this.here, title: this.handles?.workspaceTitle || 'This outcome', title_truncated: false, unread: 0, addressed: 0, light: null, provisional: true };
     return [...items, here].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
