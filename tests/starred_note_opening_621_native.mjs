@@ -79,9 +79,9 @@ try {
           return setTimeout(() => callback?.call(this, event), 1500);
         }
         if (!delayed.has(this)) return callback?.call(this, event);
-        sample.recoveryStarted = performance.now();
+        sample.recoveryStarted ??= performance.now();
         setTimeout(() => {
-          sample.recoveryFinished = performance.now();
+          sample.recoveryFinished ??= performance.now();
           callback?.call(this, event);
         }, 3200);
       });
