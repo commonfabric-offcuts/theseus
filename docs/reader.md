@@ -387,13 +387,12 @@ written. Whether it whispers, tells or asks follows the composer's own rule
 reply to a whisper, to its one agent, a whisper.
 
 Choosing a person in the @ picker inserts their registered one-word name
-when it uniquely names them under this rule. The picker uses actor IDs for
-agents, shared names, names that collide with another ID, and names the
-addressing rule cannot read as one word. It uses IDs while team or topic
-membership is still loading or being refreshed. Each choice leads with the
-token it inserts and shows the other form alongside it when it differs.
-If that token changes while the picker is open, choosing it refreshes the
-row so the changed token is visible before the next selection.
+when it uniquely names them and the team and topic membership are current.
+Choose in To when people share a name or their names cannot be entered as
+one @word. The To picker uses distinct colors for people with the same name.
+Agents’ readable handles remain available in the @ picker.
+If a choice changes while the picker is open, choosing it refreshes the
+menu before it can change the writing.
 
 **The line under the chip** says who it goes to as it is typed on a laptop,
 in the composer's quiet words: "To auditor", "To auditor and build-master", or the

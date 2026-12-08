@@ -1,3 +1,4 @@
+import { nameForId } from './actor-names.mjs';
 import { timingCall } from './action-timing.mjs';
 import { questionOf, terminalQuestion } from './question-state.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
@@ -38,13 +39,13 @@ export const currentThumbs = item => reactionsOf(item).thumbs.filter(thumb => !b
 const earlierThumbs = item => reactionsOf(item).thumbs.filter(thumb => beforeEdit(item, thumb));
 export const thumbed = (item, viewer) => currentThumbs(item).some(thumb => thumb.actor_id === viewer);
 export const answerOf = (item, viewer) => reactionsOf(item).answers.find(answer => answer.actor_id === viewer)?.answer ?? null;
-const thumbNames = (thumbs, viewer) => thumbs.map(thumb => thumb.actor_id === viewer ? 'you' : thumb.actor_id);
+const thumbNames = (thumbs, viewer, nameOf) => thumbs.map(thumb => thumb.actor_id === viewer ? 'you' : nameOf(thumb.actor_id));
 
-function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = false } = {}) {
+function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = false, nameOf = nameForId } = {}) {
   const mine = mayThumb(item, viewer) && thumbs.some(thumb => thumb.actor_id === viewer);
   const chip = node(doc, mine && repeat ? 'button' : 'span', undefined, 'reaction-count reaction-stale');
   chip.append(node(doc, 'span', '👍', 'reaction-stale-emoji'), doc.createTextNode(' ' + thumbs.length));
-  chip.title = 'Thumbed before the latest edit: ' + thumbNames(thumbs, viewer).join(', ');
+  chip.title = 'Thumbed before the latest edit: ' + thumbNames(thumbs, viewer, nameOf).join(', ');
   chip.setAttribute('aria-label', chip.title);
   if (mine) {
     chip.setAttribute('aria-pressed', 'false');
@@ -68,10 +69,10 @@ function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = fal
 // The card's own line: a current thumbs-up switch and any earlier thumbs,
 // along with the answers and choices for a go-ahead ask. MessageMenu shares
 // the switch's action with the bar over the lit card.
-export function paintReactions(card, item, viewer, kind, doc = card.ownerDocument, pending = null, { thumbsOnly = false } = {}) {
+export function paintReactions(card, item, viewer, kind, doc = card.ownerDocument, pending = null, { thumbsOnly = false, nameOf = nameForId } = {}) {
   const value = reactionsOf(item), goAhead = !thumbsOnly && item.go_ahead === true;
   const answerable = goAhead && mayAnswer(item, viewer, kind), allowed = mayThumb(item, viewer);
-  const key = JSON.stringify([value.version, item.edited_ms, goAhead, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => t.actor_id), pending]);
+  const key = JSON.stringify([value.version, item.edited_ms, goAhead, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => [t.actor_id, nameOf(t.actor_id)]), value.answers.map(a => nameOf(a.actor_id)), pending]);
   let line = card.querySelector(':scope > .message-reactions');
   if (line?.dataset.key === key) return;
   const first = allowed && !item.removal && !value.thumbs.length;
@@ -85,7 +86,7 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
   const current = currentThumbs(item), earlier = earlierThumbs(item);
   let count;
   if (current.length || first) {
-    const names = thumbNames(current, viewer).join(', '), mine = thumbed(item, viewer);
+    const names = thumbNames(current, viewer, nameOf).join(', '), mine = thumbed(item, viewer);
     count = node(doc, allowed ? 'button' : 'span', current.length ? '👍 ' : undefined, current.length ? 'reaction-count' : 'reaction-first');
     count.dataset.thumbChip = '';
     if (current.length) {
@@ -109,9 +110,9 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
     count.classList.toggle('mine', mine);
     line.append(count);
   }
-  const earlierChip = earlier.length ? earlierThumbChip(doc, item, earlier, viewer) : null;
+  const earlierChip = earlier.length ? earlierThumbChip(doc, item, earlier, viewer, { nameOf }) : null;
   if (earlierChip) line.append(earlierChip);
-  if (goAhead) line.append(...answerParts(doc, item, viewer, kind));
+  if (goAhead) line.append(...answerParts(doc, item, viewer, kind, { nameOf }));
   if (pending !== null) {
     const saving = node(doc, 'span', pending ? '👍 Saving…' : '👍 Removing…', 'reaction-pending');
     saving.setAttribute('aria-label', thumbPendingWords(pending));
@@ -131,7 +132,7 @@ export function paintThumbPending(button, pending = null) {
 
 // One owner of the decision words, eligibility and recorded answers. A card
 // needs spans inside its button; the Reader offers buttons of their own.
-export function answerParts(doc, item, viewer, kind, { buttons = false, busy = false, answer = () => {}, prior = [] } = {}) {
+export function answerParts(doc, item, viewer, kind, { buttons = false, busy = false, answer = () => {}, prior = [], nameOf = nameForId } = {}) {
   if (!item?.go_ahead || item.removal) return [];
   const value = reactionsOf(item), answerable = mayAnswer(item, viewer, kind), mine = answerOf(item, viewer), parts = [];
   if (answerable) for (const name of ['yes', 'no']) {
@@ -147,7 +148,7 @@ export function answerParts(doc, item, viewer, kind, { buttons = false, busy = f
     parts.push(choice);
   }
   const others = value.answers.filter(answer => answer.actor_id !== viewer || !answerable);
-  if (others.length) parts.push(node(doc, 'span', others.map(a => `${a.answer === 'yes' ? '✅' : '🚫'} ${a.actor_id === viewer ? 'you' : a.actor_id}`).join(' · '), 'reaction-said'));
+  if (others.length) parts.push(node(doc, 'span', others.map(a => `${a.answer === 'yes' ? '✅' : '🚫'} ${a.actor_id === viewer ? 'you' : nameOf(a.actor_id)}`).join(' · '), 'reaction-said'));
   else if (!item.withdrawal && !terminalQuestion(questionOf(item)) && !answerable && !value.answers.length) parts.push(node(doc, 'span', 'Asks for a go-ahead', 'reaction-said'));
   return parts;
 }
@@ -169,16 +170,16 @@ export function paintReaderThumb(button, item, viewer, busy = false, pending = n
 
 // The Reader's line below the message shares its card's decisions. The
 // separate 👍 beside Send remains the reader's own thumbs-up action.
-export function paintReaderReactions(line, item, viewer, kind, { busy = false, answer = () => {}, repeat = null, answersOnly = false } = {}) {
+export function paintReaderReactions(line, item, viewer, kind, { busy = false, answer = () => {}, repeat = null, answersOnly = false, nameOf = nameForId } = {}) {
   const doc = line.ownerDocument, parts = [];
   const thumbs = answersOnly ? [] : currentThumbs(item), earlier = answersOnly ? [] : earlierThumbs(item);
   if (thumbs.length) {
-    const names = thumbNames(thumbs, viewer).join(', ');
+    const names = thumbNames(thumbs, viewer, nameOf).join(', ');
     parts.push(node(doc, 'span', `👍 ${thumbs.length} ${names}`));
     line.title = `👍 ${names}: read and understood`;
   } else line.removeAttribute('title');
-  if (earlier.length) parts.push(earlierThumbChip(doc, item, earlier, viewer, { busy, repeat }));
-  parts.push(...answerParts(doc, item, viewer, kind, { buttons: true, busy, answer, prior: [...line.children] }));
+  if (earlier.length) parts.push(earlierThumbChip(doc, item, earlier, viewer, { busy, repeat, nameOf }));
+  parts.push(...answerParts(doc, item, viewer, kind, { buttons: true, busy, answer, nameOf, prior: [...line.children] }));
   // Reuse a decision button while it still answers this exact source. A
   // result or an unrelated repaint must not replace a control under a press.
   for (const child of [...line.children]) if (!parts.includes(child)) child.remove();

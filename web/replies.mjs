@@ -1,3 +1,4 @@
+import { actorName, opaquePersonId } from './actor-names.mjs';
 // What a reply card says of the message it answers: whose it is and how it
 // begins, on one quiet line. A message that answers none says nothing.
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
@@ -18,7 +19,7 @@ function parentName(item, context) {
   const id = item?.reply_to_author;
   if (!id) return 'an earlier message';
   const history = context?.authorHistory?.has(id) ? context.authorHistory.get(id) : item.reply_to_author_history;
-  return history?.retired && history.actor_id === id ? retiredName(history) : id;
+  return history?.retired && history.actor_id === id ? retiredName(history) : opaquePersonId(id) ? context?.nameOf?.(id) ?? actorName({ id, name: history?.name }) : id;
 }
 
 export function replyLine(item, context) {

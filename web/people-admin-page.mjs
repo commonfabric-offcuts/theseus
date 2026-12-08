@@ -1,3 +1,4 @@
+import { actorChoice, actorName, opaquePersonId } from './actor-names.mjs';
 import { glyph } from './glyphs.mjs';
 import { dayStart, shownTime } from './times.mjs';
 
@@ -22,19 +23,19 @@ function active(ms) {
 
 const actions = {
   link: { label: 'New setup link…', confirm: 'Make setup link', kind: 'people.setup_link',
-    words: p => `Make a setup link for ${p.name}? It works once, for 60 minutes, and adds a passkey on the device that opens it.` },
+    words: p => `Make a setup link for ${actorName(p)}? It works once, for 60 minutes, and adds a passkey on the device that opens it.` },
   revoke: { label: 'Revoke…', confirm: 'Revoke passkey', kind: 'people.revoke_passkey', danger: true,
-    words: (p, key, n) => `Revoke the passkey ${p.name} added ${added(key.added_ms)}? It can’t sign in again${n ? `, and its ${ends(n)}` : ''}.`,
+    words: (p, key, n) => `Revoke the passkey ${actorName(p)} added ${added(key.added_ms)}? It can’t sign in again${n ? `, and its ${ends(n)}` : ''}.`,
     done: (_p, key, n) => `Revoked the passkey added ${added(key.added_ms)}.${ended(n)}` },
   signOut: { label: 'Sign out everywhere…', confirm: 'Sign out everywhere', kind: 'people.sign_out_all',
-    words: p => `Sign ${p.name} out everywhere? ${possessive(p.name)} ${ends(p.sessions.length)}. ${p.keys.length === 1 ? 'The passkey keeps' : 'Passkeys keep'} working, so ${p.name} can sign in again.`,
-    done: (p, _key, n) => n ? `Signed ${p.name} out of ${count(n, 'session')}.` : `${p.name} had no sessions left to end.` },
+    words: p => `Sign ${actorName(p)} out everywhere? ${possessive(actorName(p))} ${ends(p.sessions.length)}. ${p.keys.length === 1 ? 'The passkey keeps' : 'Passkeys keep'} working, so ${actorName(p)} can sign in again.`,
+    done: (p, _key, n) => n ? `Signed ${actorName(p)} out of ${count(n, 'session')}.` : `${actorName(p)} had no sessions left to end.` },
   off: { label: 'Switch off…', confirm: 'Switch off', kind: 'people.set_enabled', args: { enabled: false }, danger: true,
-    words: p => `Switch ${p.name} off? ${p.sessions.length ? `${possessive(p.name)} ${ends(p.sessions.length)}, and passkeys` : 'Passkeys'} stop working until you switch ${p.name} back on. Messages and work stay.`,
-    done: (p, _key, n) => `Switched ${p.name} off.${ended(n)}` },
+    words: p => `Switch ${actorName(p)} off? ${p.sessions.length ? `${possessive(actorName(p))} ${ends(p.sessions.length)}, and passkeys` : 'Passkeys'} stop working until you switch ${actorName(p)} back on. Messages and work stay.`,
+    done: (p, _key, n) => `Switched ${actorName(p)} off.${ended(n)}` },
   on: { label: 'Switch back on…', confirm: 'Switch back on', kind: 'people.set_enabled', args: { enabled: true },
-    words: p => `Switch ${p.name} back on? Passkeys work again, and ${p.name} signs in afresh.`,
-    done: p => `Switched ${p.name} back on.` },
+    words: p => `Switch ${actorName(p)} back on? Passkeys work again, and ${actorName(p)} signs in afresh.`,
+    done: p => `Switched ${actorName(p)} back on.` },
 };
 
 function el(doc, tag, className, words) {
@@ -149,14 +150,14 @@ export class PeopleAdminPage {
     card.dataset.person = person.id;
     if (!person.enabled) card.dataset.off = '';
     const head = el(doc, 'div', 'team-card-heading');
-    const name = el(doc, 'h2', 'team-card-name', person.name);
+    const name = el(doc, 'h2', 'team-card-name', opaquePersonId(person.id) ? actorChoice(person, this.people) : actorName(person));
     name.tabIndex = -1;
     head.append(el(doc, 'span', 'team-identity-dot'), name, el(doc, 'span', 'team-role',
       person.operator ? 'Owner' : person.enabled ? 'On' : 'Off'));
     card.append(head);
     if (person.operator || !person.enabled) {
       card.append(el(doc, 'p', 'people-detail', person.operator ? 'This Mac’s operator, so always on'
-        : `Switched off. Passkeys don’t work until you switch ${person.name} back on.`));
+        : `Switched off. Passkeys don’t work until you switch ${actorName(person)} back on.`));
     }
     const section = el(doc, 'section', 'people-passkeys');
     section.append(el(doc, 'h3', 'people-section-title', 'Passkeys'));
@@ -343,7 +344,7 @@ export class PeopleAdminPage {
       this.paint(person.id);
     });
     const buttons = el(doc, 'div', 'people-buttons');
-    panel.append(el(doc, 'p', 'people-link-title', `Setup link for ${person.name}`));
+    panel.append(el(doc, 'p', 'people-link-title', `Setup link for ${actorName(person)}`));
     if (url) {
       const address = el(doc, 'code', 'people-link-address', url);
       const feedback = el(doc, 'p', 'people-detail');
@@ -366,7 +367,7 @@ export class PeopleAdminPage {
       });
       buttons.append(copy);
       panel.append(address, buttons, el(doc, 'p', 'people-detail',
-        `Shown once: after Done it can’t be shown again. It works once, until ${when(expires)}. Send it to ${person.name} yourself.`), feedback);
+        `Shown once: after Done it can’t be shown again. It works once, until ${when(expires)}. Send it to ${actorName(person)} yourself.`), feedback);
     } else {
       panel.append(el(doc, 'p', 'people-detail', 'A setup link was made, but the link is unavailable. Choose Done, then New setup link to make another.'), buttons);
     }

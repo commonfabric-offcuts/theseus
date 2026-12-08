@@ -1,5 +1,6 @@
 import { checkedView } from './freshness.mjs';
 import { closeOnOutsidePress } from './dismiss.mjs';
+import { actorChoice as distinctName, actorId, actorName, nameForId, opaquePersonId, paintActorChoice } from './actor-names.mjs';
 
 // Who can be named. Two lists feed every input that names someone, as a
 // datalist the browser offers while the person types: the instance's
@@ -9,21 +10,12 @@ import { closeOnOutsidePress } from './dismiss.mjs';
 
 const PAGE = 100;
 
-// Names are presentation; membership and addressing still use the stable ID.
-const actorName = person => person.name || person.id || person.actor_id;
-const actorId = person => person.id ?? person.actor_id;
 const folded = value => String(value ?? '').toLowerCase();
 export function markSeatEnded(node, ended, title = '') {
   if (ended) node.setAttribute('data-seat-ended', '');
   else if (node.hasAttribute?.('data-seat-ended')) node.removeAttribute('data-seat-ended');
   if (ended || title || node.title) node.title = ended ? 'seat ended' : title;
 }
-function distinctName(person, people) {
-  const name = actorName(person), id = actorId(person);
-  return people.some(other => other && actorId(other) !== id && folded(actorName(other)) === folded(name))
-    ? `${name} (${id})` : name;
-}
-
 // Every enabled person and agent, up to pages * PAGE of them; more says the
 // directory went on past what was read.
 export async function readDirectory(api, instanceId, { pages = 10, readClass = 'background' } = {}) {
@@ -50,21 +42,35 @@ export async function readMembers(api, instanceId, workspaceId) {
   return items;
 }
 
-// people: [{ id, name?, kind? }]. Each becomes an option whose value is the id
-// an input needs and whose label says who it is.
+// Native suggestions show their value in the field. Keep the selection's ID
+// on the option and put only public names in a person's suggested value.
 export function fillNames(list, people) {
   const seen = new Set(), options = [];
   for (const person of people) {
     if (seen.has(person.id)) continue;
     seen.add(person.id);
     const option = document.createElement('option');
-    option.value = person.id;
-    const label = [person.name && person.name !== person.id ? person.name : '', person.kind ?? ''].filter(Boolean).join(' · ');
+    option.value = opaquePersonId(person.id) ? distinctName(person, people) : person.id;
+    option.dataset.actorId = person.id;
+    const name = actorName(person);
+    if (opaquePersonId(person.id)) option.dataset.personName = name;
+    const label = [name !== option.value ? name : '', person.kind ?? ''].filter(Boolean).join(' · ');
     if (label) option.label = label;
     options.push(option);
   }
-  list.replaceChildren();
-  for (const option of options) list.append(option);
+  list.replaceChildren(...options);
+}
+
+export function nameEntered(field, words) {
+  const options = Array.from(field.list?.options ?? []);
+  const match = options.filter(option => folded(option.value) === folded(words));
+  if (match.length > 1 || !match.length && options.some(option =>
+    option.dataset.personName && folded(option.dataset.personName) === folded(words))) return null;
+  return match[0]?.dataset.actorId ?? words;
+}
+
+export function nameOnList(field, id) {
+  return Array.from(field.list?.options ?? []).find(option => option.dataset.actorId === id)?.value ?? nameForId(id);
 }
 
 const element = (tag, props = {}, ...children) => {
@@ -77,7 +83,7 @@ const element = (tag, props = {}, ...children) => {
 // the topic, and add, given to a reader who may change its participants,
 // offers to make them one, which also sends them every later message. answer
 // is reach(name), when the caller has already asked.
-export function markReach(chip, name, reach, answer = reach?.(name), nameOf = id => id) {
+export function markReach(chip, name, reach, answer = reach?.(name), nameOf = nameForId) {
   if (!answer || answer.reachable) return;
   chip.classList.add('unreachable');
   if (answer.disabled) {
@@ -166,7 +172,7 @@ function placeChips(host, chips) {
 // phone (docs/reader.md): everyone named, each with only a ×, and opener
 // (+ Someone) for the rest. It never lists anyone not named, so it is the
 // same size however big the team.
-export function paintAddress(host, field, { people, named, toggle, remove, reach, summary = null, nameOf = id => id, seatEnded = () => false }) {
+export function paintAddress(host, field, { people, named, toggle, remove, reach, summary = null, nameOf = nameForId, seatEnded = () => false }) {
   const at = document.activeElement, holder = [...host.children].find(chip => chip === at || [...chip.children ?? []].includes(at));
   const held = holder ? { name: holder.dataset.name, inner: holder !== at ? at.textContent : null } : null;
   const was = new Map([...host.children].map(chip => [chip.dataset.name, chip]));
@@ -178,8 +184,8 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
   };
   const offered = people.filter((id, index) => people.indexOf(id) === index);
   const chips = offered.map(id => {
-    const chip = kept(id, 'choice', () => element('button', { type: 'button', className: 'choice-chip', textContent: id }));
-    if (chip.textContent !== nameOf(id)) chip.textContent = nameOf(id);
+    const chip = kept(id, 'choice', () => element('button', { type: 'button', className: 'choice-chip' }));
+    paintActorChoice(chip, id, nameOf(id));
     markSeatEnded(chip, seatEnded(id));
     chip.setAttribute('aria-pressed', named.includes(id) ? 'true' : 'false');
     chip.onclick = () => toggle(id, !named.includes(id));
@@ -307,7 +313,7 @@ export class PeoplePanel {
       const exact = candidates.find(person => folded(person.id) === folded(words));
       const names = candidates.filter(person => folded(actorName(person)) === folded(words));
       if (!exact && new Set(names.map(person => person.id)).size > 1) {
-        this.error = 'More than one person has that name. Choose their button or type their ID.';
+        this.error = 'More than one person has that name. Choose their button.';
         this.paint(); return;
       }
       const id = exact?.id ?? names[0]?.id ?? words;
@@ -388,8 +394,8 @@ export class PeoplePanel {
       }
       if (this.topicAdd) chip.className = ['choice-chip', 'topic-add-person', this.pill?.({ ...person, actor_id: person.id })].filter(Boolean).join(' ');
       const label = distinctName(person, this.candidates());
-      if (chip.textContent !== label) chip.textContent = label;
-      markSeatEnded(chip, person.seat_ended, person.name && person.name !== person.id ? person.name : '');
+      paintActorChoice(chip, person.id, label);
+      markSeatEnded(chip, person.seat_ended, actorName(person));
       chip.disabled = this.busy;
       return chip;
     });
@@ -555,7 +561,7 @@ export class CoordinatorChoice {
     this.paintedBinding = binding;
     Object.assign(this, { workspace, members, available });
     const person = members.find(person => person.actor_id === workspace.coordinator_id);
-    const coordinator = workspace.coordinator_id ? person ? distinctName(person, members) : workspace.coordinator_id : 'Nobody';
+    const coordinator = workspace.coordinator_id ? person ? distinctName(person, members) : nameForId(workspace.coordinator_id) : 'Nobody';
     // The words stay one phrase; data-name lets the panel set the name apart at the row's end (topic-dense.css).
     this.opener.textContent = `Coordinator: ${coordinator}`; this.opener.dataset.name = coordinator;
     this.opener.hidden = !available; this.opener.disabled = this.busy;

@@ -1,3 +1,4 @@
+import { actorName } from './actor-names.mjs';
 const node = (doc, tag, classname, words) => {
   const el = doc.createElement(tag);
   if (classname) el.className = classname;
@@ -129,7 +130,7 @@ export class TeamManagement {
   }
 
   async openRetire(row, opener) {
-    const name = row.name || row.actor_id;
+    const name = actorName(row);
     const serial = this.begin(`Retire ${name}`, opener);
     if (serial === null) return;
     this.status.textContent = 'Checking what closes with this retirement…';
@@ -161,7 +162,7 @@ export class TeamManagement {
     successor.setAttribute('aria-label', 'Successor');
     successor.append(Object.assign(node(doc, 'option', '', 'Choose an agent'), {value: ''}));
     for (const candidate of preview.successors) {
-      successor.append(Object.assign(node(doc, 'option', '', candidate.name || candidate.actor_id), {value: candidate.actor_id}));
+      successor.append(Object.assign(node(doc, 'option', '', actorName(candidate)), {value: candidate.actor_id}));
     }
     successor.disabled = !preview.successors.length;
     handling.append(handoffLabel, successor);

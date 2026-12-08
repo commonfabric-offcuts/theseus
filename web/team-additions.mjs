@@ -1,3 +1,4 @@
+import { actorName } from './actor-names.mjs';
 const node = (doc, tag, cls, text) => {
   const element = doc.createElement(tag);
   if (cls) element.className = cls;
@@ -126,7 +127,7 @@ export class TeamAdditions {
 
   card(row) {
     const { doc } = this;
-    const name = row.name || row.id;
+    const name = actorName(row);
     const element = node(doc, 'article', 'team-card team-outside-card');
     element.dataset.outsideActor = row.id;
     element.tabIndex = -1;
@@ -147,7 +148,7 @@ export class TeamAdditions {
   async join(row) {
     if (!this.snapshot?.may_add_members || !this.current() || this.pending.has(row.id) || this.confirmed.has(row.id) ||
         this.snapshot.items.some(member => member.actor_id === row.id)) return;
-    const name = row.name || row.id;
+    const name = actorName(row);
     const make = revision => ({ revision, id: crypto.randomUUID() });
     let attempt = this.attempts.get(row.id) ?? make(this.snapshot.workspace_revision);
     this.attempts.set(row.id, attempt);

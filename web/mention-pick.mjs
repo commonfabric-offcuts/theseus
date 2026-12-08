@@ -1,3 +1,4 @@
+import { opaquePersonId } from './actor-names.mjs';
 import { leadingNames } from './at-names.mjs';
 import { markSeatEnded } from './people.mjs';
 
@@ -18,12 +19,13 @@ export function mentionChoices(members, filter) {
 }
 
 function mentionToken({ id, name, preferName }, members) {
-  if (!preferName || !name || /[^A-Za-z0-9_.-]/.test(name) || name.endsWith('.')) return id;
+  const fallback = opaquePersonId(id) ? null : id;
+  if (!preferName || !name || /[^A-Za-z0-9_.-]/.test(name) || name.endsWith('.')) return fallback;
   const enabled = members.filter(person => person.enabled !== false);
   const key = name.toLowerCase();
-  // Keep the exact ID when the name is shared, even if the selected ID would win.
-  if (enabled.some(other => other.id !== id && (other.id.toLowerCase() === key || other.name?.toLowerCase() === key))) return id;
-  return leadingNames(`@${name}`, enabled)[0] === id ? name : id;
+  // Shared names must be chosen in To when there is no public handle.
+  if (enabled.some(other => other.id !== id && (other.id.toLowerCase() === key || other.name?.toLowerCase() === key))) return fallback;
+  return leadingNames(`@${name}`, enabled)[0] === id ? name : fallback;
 }
 
 export class MentionPick {
@@ -65,19 +67,19 @@ export class MentionPick {
   }
   paint(selectedId) {
     const members = this.members();
-    const choices = mentionChoices(members, this.query.filter);
+    const choices = mentionChoices(members, this.query.filter)
+      .map(person => ({ person, token: mentionToken(person, members) })).filter(({ token }) => token);
     if (!choices.length) { this.close(); return; }
     this.ensureList();
-    const selected = choices.findIndex(person => person.id === selectedId);
+    const selected = choices.findIndex(({ person }) => person.id === selectedId);
     this.active = selected >= 0 ? selected : Math.max(0, Math.min(this.active, choices.length - 1));
-    const rows = choices.map((person, index) => {
+    const rows = choices.map(({ person, token }, index) => {
       const row = this.doc.createElement('button'); row.type = 'button'; row.tabIndex = -1;
       row.dataset.actorId = person.id;
       row.id = `${this.list.id}-${index}`; row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(index === this.active));
-      const token = mentionToken(person, members);
       row.dataset.token = token;
-      const detail = token === person.id ? person.name : person.id;
+      const detail = opaquePersonId(person.id) ? '' : token === person.id ? person.name : person.id;
       row.textContent = `@${token}${detail && detail !== token ? ' · ' + detail : ''}`;
       markSeatEnded(row, person.seat_ended);
       row.onclick = () => this.pick(row); return row;

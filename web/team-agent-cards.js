@@ -1,3 +1,4 @@
+import { actorName } from './actor-names.mjs';
 import { TeamInlineSetup } from './team-inline-setup.js';
 import { arrangeCardFocusRows, cardFocusRow, matchingCardControl } from './team-card-focus.js';
 import { TeamCardCalendar } from './team-agent-calendar.js';
@@ -176,7 +177,7 @@ export class TeamCardViews {
     const buttons = new Map();
     page.buttons.set(row.actor_id, buttons);
     const { doc } = this;
-    const name = row.name || row.actor_id;
+    const name = actorName(row);
     const card = element(doc, 'article', 'team-card team-agent-card');
     const entry = { card, buttons, signature, setup: null };
     this.mounts.set(row.actor_id, entry);

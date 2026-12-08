@@ -1,3 +1,4 @@
+import { nameForId } from './actor-names.mjs';
 // Shared reply destinations, asks and saved writing. The conversation is an
 // ordinary topic page (835); Core still owns its coordinator and routing rules.
 import { WRITING_FIELDS, noWriting } from './editor.mjs';
@@ -44,14 +45,15 @@ export function waitingDots(doc, words) {
 
 // "About fable's message in Agent loop and Codex hosting", above a message
 // sent here from another topic, linking back for whoever can open it (I7).
-export function paintAbout(card, message, reader, open, doc = document) {
+export function paintAbout(card, message, reader, open, doc = document, nameOf = nameForId) {
   let line = card.querySelector(':scope > .about-line');
   const about = message?.about;
   if (!about || about.hidden) { line?.remove(); return; }
   if (!line) { line = element(doc, 'span', { className: 'about-line' }); card.prepend(line); }
   const mine = about.author_id === reader;
-  if (shows(line, open, JSON.stringify([about, mine]))) return;
-  line.replaceChildren(`About ${mine ? 'your' : `${about.author_id}'s`} message in `, itemLink(doc, line, about.topic_title, 'message', about.message_id));
+  const author = nameOf(about.author_id);
+  if (shows(line, open, JSON.stringify([about, mine, author]))) return;
+  line.replaceChildren(`About ${mine ? 'your' : `${author}'s`} message in `, itemLink(doc, line, about.topic_title, 'message', about.message_id));
 }
 
 // The small "Asks you" label after the author's name, on a card whose ask waits on the reader.
@@ -141,7 +143,7 @@ export function answererChoices({ coordinator, members, names, reader }) {
 // and refuses quietly when the writing cannot change now.
 // A chip that held focus hands it to the same person's new chip. Returns the
 // ids shown, whose plain recipient chips the row then leaves out.
-export function paintAnswerers(host, { coordinator, members, names, reader, toggle, doc = document, nameOf = id => id }) {
+export function paintAnswerers(host, { coordinator, members, names, reader, toggle, doc = document, nameOf = nameForId }) {
   const held = doc.activeElement?.parentElement === host ? doc.activeElement.dataset.answerer : undefined;
   const choices = answererChoices({ coordinator, members, names, reader });
   host.replaceChildren(...choices.map(({ id, pressed, fallback }) => {

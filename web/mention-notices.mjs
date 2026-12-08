@@ -1,3 +1,4 @@
+import { actorChoice, opaquePersonId } from './actor-names.mjs';
 import { checkedView, readFailure } from './freshness.mjs';
 import { finishPageNotice } from './page-notices.mjs';
 
@@ -64,20 +65,23 @@ export class MentionNotices {
     const button=(label,action)=>{const node=element(doc,'button',label);node.type='button';node.onclick=action;return node;};
     entry.node.append(element(doc,'p',`Sent. These mentions are outside this message’s audience in ${entry.scope.title}:`));
     const list=element(doc,'ul');entry.node.append(list);
-    for(const person of entry.people.values()) {
-      const row=element(doc,'li'), label=person.name===person.actor_id?`@${person.actor_id}`:`${person.name} (@${person.actor_id})`;
+    const people = [...entry.people.values()];
+    for(const person of people) {
+      const row = element(doc, 'li');
+      const target = opaquePersonId(person.actor_id) ? actorChoice(person, people) : `@${person.actor_id}`;
+      const label = opaquePersonId(person.actor_id) || person.name === person.actor_id ? target : `${person.name} (${target})`;
       row.append(element(doc,'span',label));list.append(row);
       if(entry.scope.kind==='outcome' && person.kind==='agent')row.append(element(doc,'p','Team membership does not subscribe an agent to this Conversation. Name them in To on future messages.'));
       if(person.refused)row.append(element(doc,'p',person.refused));
       else if(person.added)row.append(element(doc,'p',`Added to ${entry.scope.kind} · not resent`));
       else if(entry.scope.may_add && person.may_add!==false) {
-        const add=button(`Add @${person.actor_id} to ${entry.scope.kind}`,()=>this.add(entry,person,add));
+        const add=button(`Add ${target} to ${entry.scope.kind}`,()=>this.add(entry,person,add,target));
         add.title=`Add to ${entry.scope.kind} for future ${entry.scope.kind==='outcome' && person.kind==='agent'?'addressing':'messages'}. This message will not be resent.`;row.append(add);
       }
     }
     finishPageNotice(entry.node,()=>{entry.dismissed=true;entry.node.remove();});
   }
-  async add(entry,person,button) {
+  async add(entry,person,button,target) {
     if(!this.live(entry) || entry.dismissed || person.busy || person.added || person.refused)return;
     const scope=entry.scope,outcome=scope.kind==='outcome',field=outcome?'workspace_revision':'topic_revision';
     const make=revision=>({v:1,instance_id:this.instanceId,operation_id:crypto.randomUUID(),
@@ -106,7 +110,7 @@ export class MentionNotices {
         throw Error('The add could not be confirmed.');
       }
     } catch(error) {
-      if(this.live(entry) && !entry.dismissed){button.textContent=person.request?`Check add @${person.actor_id}`:`Try add @${person.actor_id} again`;button.title=error.message;}
+      if(this.live(entry) && !entry.dismissed){button.textContent=person.request?`Check add ${target}`:`Try add ${target} again`;button.title=error.message;}
     } finally {person.busy=false;if(this.live(entry) && !entry.dismissed)button.disabled=Boolean(person.added || person.refused);}
   }
   dispose(){this.disposed=true;for(const entry of this.entries.values()){
