@@ -125,6 +125,17 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 .chip .wake-light { color: var(--warn); }
 .chip.unreachable button:not([aria-label]) { font-size: .75rem; color: var(--warn); text-decoration: underline; }
 .message-time { font-weight: 400; color: var(--muted); }
+.message-card .message-author > .author-name {
+  display: inline-block;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  overflow-x: clip;
+  overflow-y: visible;
+  text-overflow: ellipsis;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+.message-time:has(> .unread-mark) { display: inline-block; white-space: nowrap; }
 
 /* Reading colors: paint only; passage bounds and writing geometry stay put. The page is neutral, never the green that is Fable's card; an agent's message is read on its card's color under the pointer. */
 .reading-pane { background: #eff0f0; }
@@ -213,7 +224,7 @@ main::after{content:"";display:block;height:var(--line-room,0px)}
 .message-card:not(.own-message):not(.agent-card,.person-card):hover{--muted:#56616a;background:#eff0f0}
 @media(prefers-color-scheme:dark){.message-card:not(.own-message):not(.agent-card,.person-card):hover{--muted:#9aaba8;--accent:#79c7ab;background:#252b2e}}
 @media(prefers-color-scheme:dark){.agent-green{--agent-card:#263d35;--agent-tag:#385a4d;--agent-hover:#29403a}.agent-blue{--agent-card:#202d3c;--agent-tag:#32465d;--agent-hover:#243242}.agent-indigo{--agent-card:#222339;--agent-tag:#363759;--agent-hover:#262740}.agent-violet{--agent-card:#2d2438;--agent-tag:#463757;--agent-hover:#32283e}.agent-rose{--agent-card:#39222a;--agent-tag:#593641;--agent-hover:#40262f}.agent-peach{--agent-card:#372d26;--agent-tag:#57453a;--agent-hover:#3d312a}.agent-cyan{--agent-card:#223539;--agent-tag:#365259;--agent-hover:#263b40}.agent-olive{--agent-card:#313626;--agent-tag:#4c543b;--agent-hover:#373c2a}.deck-card.deck-tinted{--muted:#9aaba8;--accent:#79c7ab;}.message-card.agent-card,.message-card.person-card{--muted:#9aaba8;--accent:#79c7ab}}
-:is(.agent-card,.person-card) .message-author:not(:has(.delegated-for)) .author-name{background:var(--agent-tag);padding:0 .3rem;border-radius:.3rem;-webkit-box-decoration-break:clone;box-decoration-break:clone}:is(.agent-card,.person-card) .author-name-start{padding-right:0;border-top-right-radius:0;border-bottom-right-radius:0}:is(.agent-card,.person-card) .author-name-end{padding-left:0;border-top-left-radius:0;border-bottom-left-radius:0}
+:is(.agent-card,.person-card) .message-author:not(:has(.delegated-for)) .author-name{background:var(--agent-tag);padding:0 .3rem;border-radius:.3rem}
 :is(.agent-card,.person-card) .message-author .delegated-for{background:var(--agent-tag);border-color:transparent}
 /* Choosing an agent's color (docs/reading-colors.md): its name, on a card or in the participants, opens a small picker of the palette's swatches. */
 .agent-card .author-name:hover,.person-card:not(:has(.delegated-for)) .author-name:hover,.delegated-for[role=button]:hover{text-decoration:underline}
