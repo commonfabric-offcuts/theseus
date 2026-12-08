@@ -220,12 +220,26 @@ class QueueWakeCase(RecordedQueueFixture):
         self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": True},
                                     second, {"pipeline_revision": version}))
         replacement, = self.claims(routed=(self.reviewer,))
-        self.assertEqual(replacement["queue_item"], queued)
-        (value,), = self.sql("SELECT value FROM metadata WHERE key=?",
-                             (queue_wake.CLAIM_KEY + ":" + self.reviewer,))
-        self.assertEqual(json.loads(value)["workspace"], second["workspace_id"])
+        self.assertEqual((replacement["recipient_id"], replacement["queue_item"]), (self.reviewer, queued))
         result = self.store.begin_hosted_observation(self.guard, self.token, self.builder,
                                                     self.destination, original["claim_token"], False)
+        self.assertEqual(result["status"], "stale")
+
+    def test_pre_upgrade_queue_claim_passes_adapter_validation_and_is_reoffered(self):
+        for _ in range(14):
+            self.assertEqual(self.claims(20000), [])
+        claim, = self.claims(20000)
+        wake_adapter._claim(claim)
+        current_key = queue_wake.CLAIM_KEY + ":" + self.builder
+        (value,), = self.sql("SELECT value FROM metadata WHERE key=?", (current_key,))
+        legacy = json.loads(value)
+        del legacy["workspace"]
+        legacy["actor_id"] = self.builder
+        self.sql("UPDATE metadata SET key=?,value=? WHERE key=?",
+                 (queue_wake.CLAIM_KEY, json.dumps(legacy), current_key))
+
+        result = self.store.begin_hosted_observation(self.guard, self.token, self.builder,
+                                                     self.destination, claim["claim_token"], False)
         self.assertEqual(result["status"], "stale")
 
     def test_five_quiet_minutes_and_one_wake_with_the_first_next_item(self):
