@@ -117,6 +117,10 @@ try {
         }
         const size = await edit.boundingBox();
         assert.ok(size.width >= 44 && size.height >= 44, 'Edit has a 44 by 44 pixel target');
+        const face = await edit.locator('.choice-chip').evaluate(chip => ({
+          height: chip.getBoundingClientRect().height, outline: getComputedStyle(chip).borderTopStyle,
+        }));
+        assert.deepEqual(face, { height: width === 390 ? 44 : 28, outline: 'solid' });
       }
       assert.equal(await dossier.getAttribute('data-fold'), 'folded');
       const throughSend = [...views];

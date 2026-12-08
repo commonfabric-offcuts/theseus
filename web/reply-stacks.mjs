@@ -1012,10 +1012,11 @@ function paintPendingQuestion(section, pending, elsewhere, entry, { state, nameO
     question.type = 'button';
     question.id = `pending-question-${pending.id}`;
     row.setAttribute('aria-labelledby', question.id);
-    const edit = element(doc, 'button', 'stack-pending-edit', 'Edit');
+    const edit = element(doc, 'button', 'stack-pending-edit');
     edit.type = 'button';
     edit.setAttribute('aria-label', 'Edit your question');
     edit.setAttribute('aria-keyshortcuts', 'E');
+    edit.append(element(doc, 'span', 'choice-chip', 'Edit'));
     const waiting = element(doc, 'div', 'stack-answer-waiting');
     waiting.append(element(doc, 'span', 'stack-pending-recipients'), waitingDots(doc, 'Waiting for a reply'));
     row.append(question, edit, waiting);
