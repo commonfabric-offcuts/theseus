@@ -165,7 +165,7 @@ def _export(commit, destination):
                         require(entry.isfile(), "The guard archive may contain only regular files and directories")
                         with archive.extractfile(entry) as source, target.open("xb") as output:
                             shutil.copyfileobj(source, output)
-                        target.chmod(0o700 if entry.mode & 0o111 else 0o600)
+                        target.chmod(0o500 if entry.mode & 0o111 else 0o400)
         finally:
             git.stdout.close()
         require(git.wait() == 0, "Git could not export the reviewed commit")
@@ -190,23 +190,31 @@ def _sync(path):
         os.close(fd)
 
 
+def _seal(checkout):
+    # The existing landing readers can write bytecode by default. With no
+    # writable directories in the snapshot, their imports read the source.
+    for folder, _, _ in os.walk(checkout, topdown=False):
+        Path(folder).chmod(0o500)
+
+
 def _verify(checkout, files, digests):
     _directory(checkout, "The installed guard checkout")
+    require(not checkout.stat().st_mode & 0o222, "The installed guard checkout must be read-only")
     for name, (executable, oid) in files.items():
         path = checkout / name
         require(path.resolve() == path and path.is_file(), "Missing or linked guard file: " + name)
         data = _read(path, name)
         blob = hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + b"\0")
         blob.update(data)
-        require(blob.hexdigest() == oid and bool(path.stat().st_mode & 0o111) == executable and
+        mode = path.stat().st_mode
+        require(blob.hexdigest() == oid and not mode & 0o222 and bool(mode & 0o111) == executable and
                 (name not in digests or hashlib.sha256(data).hexdigest() == digests[name]),
                 "Installed guard bytes differ for " + name)
     for path in checkout.rglob("*"):
         if path.relative_to(checkout).as_posix() in files:
             continue
-        require(not path.is_symlink() and (path.is_dir() or
-                (path.is_file() and path.parent.name == "__pycache__" and path.suffix == ".pyc")),
-                "Unexpected file in the installed guard: " + path.name)
+        require(not path.is_symlink() and path.is_dir() and not path.stat().st_mode & 0o222,
+                "Unexpected file or writable directory in the installed guard: " + path.name)
 
 
 def _check_settings(path):
@@ -246,6 +254,7 @@ def _install(output, settings, commit, tree):
                 _write(staging / SETTINGS, settings_data)
                 _check_settings(staging / SETTINGS)
                 _export(commit, staging / GUARD_CHECKOUT)
+                _seal(staging / GUARD_CHECKOUT)
                 _verify(staging / GUARD_CHECKOUT, files, digests)
                 _write(staging / manifest, manifest_data)
                 _sync(staging)
@@ -283,6 +292,9 @@ def main(argv=None):
         require(all(entries.get(name, (False,))[0] and (args.live / name).is_file()
                     and os.access(args.live / name, os.X_OK) for name in LIVE_ENTRIES),
                 "The live checkout lacks the executable Theseus CLI, server or runner")
+        command, environment = _git(args.live, "check-ref-format", "refs/heads/" + args.release_branch)
+        require(subprocess.run(command, capture_output=True, env=environment).returncode == 0,
+                "The release branch is not a valid Git branch name")
         _directory(args.output.parent, "The output parent")
         require(args.output.is_absolute() and args.output.resolve() == args.output,
                 "The output must be a canonical absolute path")

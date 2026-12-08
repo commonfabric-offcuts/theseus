@@ -515,8 +515,8 @@ Use a new directory under an existing directory protected from other writers.
 The installer exports the named Git commit, reads the owner profile, runner
 identity and routes from that instance's bootstrap, and checks their binding.
 It installs `deploy-trains.json` and
-`deploy-tool-<commit>-installed.json` together with a private snapshot of the
-guard checkout. The manifest records the commit, tree and SHA-256 digests in
+`deploy-tool-<commit>-installed.json` together with a private, read-only
+snapshot of the guard checkout. The manifest records the commit, tree and SHA-256 digests in
 the format used by the landing kit. Run the same command again to verify the
 installed settings, route inputs and full guard snapshot against Git. A different configuration or modified guard
 needs a new destination to preserve the existing installation.

@@ -3,6 +3,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -102,6 +103,13 @@ print(json.dumps([deployment.__file__, str(config.instance), str(config.routes)]
             expected = subprocess.check_output(["git", "-C", str(self.repo), "show", self.commit + ":" + relative])
             self.assertEqual(installed["verified_file_sha256"][relative], hashlib.sha256(expected).hexdigest())
 
+        checkout = Path(installed["checkout"])
+        self.assertEqual(checkout.stat().st_mode & 0o777, 0o500)
+        if os.geteuid() != 0:
+            subprocess.run([sys.executable, "-I", "-c",
+                            "import sys; sys.path.insert(0, sys.argv[1]); from tools import deploy",
+                            str(checkout)], check=True)
+            self.assertEqual(list(checkout.rglob("__pycache__")), [])
         before = {path: (path.read_bytes(), path.stat().st_ino, path.stat().st_mtime_ns) for path in (guard, settings)}
         self.assertEqual(self.installed()["status"], "verified")
         self.assertEqual(before, {path: (path.read_bytes(), path.stat().st_ino, path.stat().st_mtime_ns)
@@ -112,7 +120,9 @@ print(json.dumps([deployment.__file__, str(config.instance), str(config.routes)]
         guard = self.output / first["guard"]
         manifest = json.loads(guard.read_text())
         target = Path(manifest["checkout"]) / "tools/gauntlet_admission.py"
+        target.chmod(0o600)
         target.write_bytes(target.read_bytes() + b"\n# Local edit\n")
+        target.chmod(0o400)
         result = self.run_install()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("Installed guard bytes differ for tools/gauntlet_admission.py", result.stderr)
@@ -129,7 +139,9 @@ print(json.dumps([deployment.__file__, str(config.instance), str(config.routes)]
         dependency = "aim_next/contract.py"
         self.assertNotIn(dependency, manifest["verified_file_sha256"])
         target = Path(manifest["checkout"]) / dependency
+        target.chmod(0o600)
         target.write_bytes(target.read_bytes() + b"\n# Local edit\n")
+        target.chmod(0o400)
         result = self.run_install()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("Installed guard bytes differ for " + dependency, result.stderr)
@@ -172,6 +184,9 @@ print(json.dumps([deployment.__file__, str(config.instance), str(config.routes)]
         result = self.run_install("--commit", "a" * 40)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("full reviewed commit", result.stderr)
+        result = self.run_install("--release-branch", "release/workshop.lock")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("not a valid Git branch name", result.stderr)
         options = self.fresh.root / "options.json"
         options.write_text(json.dumps({"pipeline_profile": str(self.fresh.root / "other.profile.json")}))
         result = self.run_install("--settings", str(options))
