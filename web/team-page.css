@@ -44,6 +44,9 @@
 }
 #topic-people .pill-name + .wake-light { margin-inline-start: 0; }
 #topic-people .person-pill { max-inline-size: 100%; }
+@media (max-width: 760px) {
+  #topic-people .person-pill .pill-name { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }
+}
 #topic-people .wake-light { margin-inline-start: 0; overflow-wrap: anywhere; }
 #topic-people .participants > .topic-add-row:not([hidden]) {
   position: static;
@@ -245,6 +248,9 @@
 .team-card-facts dd { margin: 0; }
 .team-hold-links { display: flex; align-items: center; flex-wrap: wrap; column-gap: .65rem; }
 .team-link { border: 0; background: transparent; padding: 0; color: var(--accent); min-height: 2.75rem; }
+@media (max-width: 760px) {
+  .team-hold-links .team-link { min-inline-size: 0; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+}
 .team-link:hover { background: transparent; text-decoration: underline; }
 .team-sheet {
   box-sizing: border-box;
@@ -512,6 +518,7 @@
   --day-accent: var(--agent-tag, var(--accent));
   min-inline-size: 0;
   padding-inline: clamp(0rem, 1.5vw, 1.4rem);
+  overflow-wrap: anywhere;
   color: var(--ink);
 }
 
@@ -523,6 +530,7 @@
   border-block-end: 1px solid var(--day-rule);
   padding-block: .55rem .8rem;
 }
+.agent-day-header > * { min-inline-size: 0; }
 
 .agent-day-pill.person-pill {
   justify-self: start;
@@ -661,6 +669,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   .team-agent-day :is(.agent-day-other a, .agent-day-location a, .agent-day-cover > a, .agent-day-waits a) {
     display: inline-flex;
     align-items: center;
+    max-inline-size: 100%;
   }
 }
 

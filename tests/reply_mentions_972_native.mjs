@@ -8,10 +8,10 @@ import { fixtureControl } from './fixture_control.mjs';
 const engines = await import(process.env.AIM_PLAYWRIGHT_CORE), engine = process.env.AIM_BROWSER ?? 'chromium';
 const evidence = process.argv[2]; await mkdir(evidence, { recursive: true });
 const filter = new RegExp(process.argv[3] ?? '');
-const sourceFiles = ['web/app.mjs', 'web/at-names.mjs', 'web/mention-pick.mjs', 'web/writing-input.mjs', 'web/inline-composer.mjs', 'web/reader.mjs', 'web/aim.css', new URL(import.meta.url)];
+const sourceFiles = ['web/app.mjs', 'web/at-names.mjs', 'web/actor-names.mjs', 'web/people.mjs', 'web/mention-pick.mjs', 'web/writing-input.mjs', 'web/inline-composer.mjs', 'web/reader.mjs', 'web/aim.css', new URL(import.meta.url)];
 const hashes = Object.fromEntries(await Promise.all(sourceFiles.map(async path => [path, createHash('sha256').update(await readFile(path)).digest('hex')])));
 await writeFile(`${evidence}/source.json`, JSON.stringify({ base: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), hashes }, null, 2));
-const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--other-person']);
+const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--other-person', '--opaque-people-637']);
 const { control, exit, errors } = fixtureControl(child);
 const results = [], cleanup = {}; let browser, origin, profile, activePage, failure;
 const owned = new Set();
@@ -211,6 +211,161 @@ try {
         await writeFile(`${evidence}/observations.json`, JSON.stringify(results, null, 2));
         retainChildren();
         await context.close();
+      }
+    }
+  }
+  const widths = [1280, 390].filter(width => filter.test('637-person-names-' + width));
+  if (widths.length) {
+    const outside = 'p-' + '0'.repeat(32), cynthia = 'p-' + '1'.repeat(32), other = 'p-' + '2'.repeat(32);
+    const opaque = /p-[0-9a-f]{32}/i;
+    for (const [actor_id, name] of [
+      ['fixture-other-person', 'Fixture Person'], ['fixture-outside-agent', 'Outside Guide'], ['fixture-planning-agent', 'Planning Guide'],
+    ]) await control({ method: 'actor_name', actor_id, name });
+    const [today] = await control({ method: 'navigation_topics', topics: [{ id: 'today-fixture', title: 'Today' }] });
+    assert.equal(today.status, 'committed');
+    const agent = await control({ method: 'agent_message', operation_id: '637-grid-agent', sender: facts.agent, member: true,
+      whole_topic: true, post_args: { divergence_reason: 'Native person display fixture' }, body: 'A guide’s note for the team' });
+    assert.equal(agent.status, 'committed');
+    for (const [sender, body] of [[cynthia, 'Cynthia’s note for today'], [other, 'Morgan’s update']]) {
+      const made = await control({ method: 'agent_message', operation_id: '637-seed-' + sender, sender, member: true, join: true,
+        whole_topic: true, body });
+      assert.equal(made.status, 'committed');
+    }
+    const todayMessage = await control({ method: 'agent_message', operation_id: '637-today', sender: cynthia, join: true,
+      topic_id: 'today-fixture', whole_topic: true, post_args: { divergence_reason: 'Native Today fixture' }, body: 'A person’s note in Today' });
+    assert.equal(todayMessage.status, 'committed');
+    for (const width of widths) {
+      const key = '637-person-names-' + width;
+      const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width === 390, isMobile: width === 390 });
+      const page = await context.newPage();
+      activePage = page;
+      page.setDefaultTimeout(6000);
+      const result = { key, errors: [] };
+      page.on('pageerror', error => result.errors.push(error.message));
+      const visibleNames = async (stage, expected = /Cynthia/) => {
+        const words = await page.locator('body').innerText();
+        assert.doesNotMatch(words, opaque, stage);
+        assert.match(words, expected, stage);
+        assert.deepEqual(await page.locator('[title], [aria-label]').evaluateAll(nodes => nodes
+          .filter(node => node.getClientRects().length && [node.title, node.getAttribute('aria-label')].some(value => /p-[0-9a-f]{32}/i.test(value)))
+          .map(node => node.className)), [], stage + ' accessible names');
+        await page.screenshot({ path: `${evidence}/${key}-${stage}.png`, animations: 'disabled' });
+      };
+      const ready = async route => {
+        await page.goto(origin + route);
+        await page.locator('body[data-ready=true]').waitFor();
+      };
+      const send = async () => {
+        const committed = page.waitForResponse(response => {
+          try { return response.request().postDataJSON()?.kind === 'message.send'; } catch { return false; }
+        });
+        await page.locator('#inline-send').click();
+        const receipt = await (await committed).json();
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+        return receipt.result.message_id;
+      };
+      const deliveries = async (actor, id) => {
+        const answer = await control({ method: 'agent_view', actor, name: 'deliveries' });
+        assert.ok(Array.isArray(answer.items), JSON.stringify(answer));
+        return answer.items.filter(item => item.message_id === id);
+      };
+      const addressed = async (actor, id) => {
+        const answer = await control({ method: 'agent_view', actor, name: 'attention' });
+        assert.ok(Array.isArray(answer.latest_addressed), JSON.stringify(answer));
+        return answer.latest_addressed.some(item => item.message.id === id);
+      };
+      try {
+        await control({ method: 'actor_name', actor_id: outside, name: 'Avery' });
+        await control({ method: 'actor_name', actor_id: other, name: 'Morgan' });
+        await ready('/?topic=t1');
+        await page.locator('#participants').getByText('Cynthia', { exact: true }).waitFor();
+        const offeredCynthia = await page.locator('#addressable-names option').evaluateAll((options, id) =>
+          options.find(option => option.dataset.actorId === id || option.value === id)?.value, cynthia);
+        assert.equal(offeredCynthia, 'Cynthia');
+        await visibleNames('topic');
+        await page.locator('#topic-team-link').click();
+        await page.locator('#team-page').getByText('Mention Guide', { exact: true }).first().waitFor();
+        await visibleNames('agents', /Mention Guide/);
+        await ready('/?topic=today-fixture');
+        await page.getByRole('heading', { name: 'Today', exact: true }).waitFor();
+        await page.locator('#participants').getByText('Cynthia', { exact: true }).waitFor();
+        await visibleNames('today');
+        await ready('/?team=w1');
+        await page.locator('#team-page').getByText('Cynthia', { exact: true }).first().waitFor();
+        await visibleNames('team');
+        await ready('/?people');
+        await page.locator('#team-page').getByRole('heading', { name: 'Cynthia', exact: true }).waitFor();
+        await visibleNames('people');
+        await ready('/?topic=t1');
+        const field = page.locator('#inline-writing-body');
+        await field.pressSequentially('@Cyn');
+        const option = page.getByRole('listbox', { name: 'People to mention' }).getByRole('option', { name: '@Cynthia', exact: true });
+        await option.waitFor();
+        await visibleNames('mentions');
+        if (width === 390) await option.tap(); else await field.press('Tab');
+        assert.equal(await field.inputValue(), '@Cynthia ');
+        await field.pressSequentially('Please review this note.');
+        await page.locator('#inline-who-chip').click();
+        const ask = page.locator('#inline-intent-row button[data-intent="ask"]');
+        await ask.click();
+        assert.equal(await ask.getAttribute('aria-pressed'), 'true');
+        await visibleNames('ask');
+        await page.locator('#inline-who-done').click();
+        const mentioned = await send();
+        assert.ok((await deliveries(cynthia, mentioned)).length, 'the mentioned person is delivered the writing');
+        assert.equal(await addressed(cynthia, mentioned), true);
+        assert.equal(await addressed(other, mentioned), false);
+
+        await control({ method: 'actor_name', actor_id: outside, name: 'Cynthia' });
+        await control({ method: 'actor_name', actor_id: other, name: 'Cynthia' });
+        await ready('/?topic=t1');
+        await field.fill('Please check the second draft.');
+        await page.locator('#inline-who-chip').click();
+        if (width === 390) await page.locator('#inline-recipient-open').click();
+        const choices = page.locator('#inline-recipient-chips');
+        const first = choices.locator(`button[data-name="${cynthia}"]`), second = choices.locator(`button[data-name="${other}"]`);
+        await second.waitFor();
+        const labels = await Promise.all([first.innerText(), second.innerText()]);
+        assert.notEqual(labels[0], labels[1]);
+        assert.ok(labels.every(label => label.startsWith('Cynthia')));
+        await page.locator(`#directory-names [data-actor-id="${outside}"]`).waitFor({ state: 'attached' });
+        const expectedLabels = await page.locator('#directory-names option').evaluateAll((options, ids) =>
+          ids.map(id => options.find(option => option.dataset.actorId === id)?.value), [cynthia, other]);
+        assert.deepEqual(labels, expectedLabels, 'the topic keeps directory colors with one person outside it');
+        const dot = button => button.evaluate(node => {
+          const style = getComputedStyle(node, '::before');
+          return { width: style.width, height: style.height, color: style.backgroundColor };
+        });
+        const marks = await Promise.all([dot(first), dot(second)]);
+        assert.ok(marks.every(mark => mark.width === '10px' && mark.height === '10px'));
+        assert.notEqual(marks[0].color, marks[1].color);
+        if (width === 390) assert.equal(await first.evaluate(node => getComputedStyle(node).justifyContent), 'flex-start');
+        const pill = page.locator(`#participants [data-topic-team="${other}"]`);
+        assert.deepEqual(await dot(pill), marks[1], 'the topic pill and To choice use the same color');
+        await visibleNames('duplicate');
+        await second.click();
+        assert.equal(await second.getAttribute('aria-pressed'), 'true');
+        assert.equal(await first.getAttribute('aria-pressed'), 'false');
+        if (width === 390) await page.locator('#inline-recipient-done').click();
+        await page.locator('#inline-who-done').click();
+        const selected = await send();
+        const source = await control({ method: 'agent_view', actor: facts.actor, name: 'source',
+          args: { source_ref: { kind: 'message', id: selected } } });
+        assert.deepEqual(source.addressees.map(actor => typeof actor === 'string' ? actor : actor.actor_id), [other]);
+        assert.ok((await deliveries(other, selected)).length, 'the chosen person is delivered the writing');
+        assert.equal(await addressed(other, selected), true);
+        assert.equal(await addressed(cynthia, selected), false);
+        assert.deepEqual(result.errors, []);
+        result.pass = true;
+      } catch (error) {
+        result.error = error.stack;
+        await page.screenshot({ path: `${evidence}/${key}-failure.png`, fullPage: true });
+        await writeFile(`${evidence}/${key}-failure.html`, await page.content());
+      } finally {
+        results.push(result);
+        retainChildren();
+        await context.close();
+        await writeFile(`${evidence}/observations.json`, JSON.stringify(results, null, 2));
       }
     }
   }

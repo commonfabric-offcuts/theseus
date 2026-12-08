@@ -1,3 +1,4 @@
+import { actorName, nameForId, opaquePersonId } from './actor-names.mjs';
 import { keepOnEscape } from './keep-on-escape.mjs';
 // Where a topic stands, as its participants say: a row mark in topic lists,
 // its chips and lines in Topic settings, set in place, and the topics that
@@ -14,7 +15,7 @@ export const organises = (record, actor) => actor != null && [record?.owner_id, 
 export const managesTopic = (topic, actor) => organises(topic, actor) || (actor != null && topic?.creator_id === actor);
 const LABELS = { active: 'Active', waiting: 'Waiting', review: 'Ready for review', done: 'Done' };
 
-const named = (id, reader) => id === reader ? 'you' : id;
+const named = (id, reader, nameOf = nameForId) => id === reader ? 'you' : nameOf(id);
 
 // The open asks a topic carries: each waits on the person asked until they write in it.
 const asksOf = item => Array.isArray(item?.asks) ? item.asks.filter(ask => typeof ask?.actor_id === 'string') : [];
@@ -31,30 +32,30 @@ export function waitsOn(item) {
   return [...new Set([...said, ...asksOf(item).map(ask => ask.actor_id)])];
 }
 
-export function stateLabel(item, reader) {
+export function stateLabel(item, reader, nameOf) {
   const state = STATES.includes(item?.state) ? item.state : 'active';
   const waiting = waitsOn(item);
   // The reader comes first, so a list cut short never cuts them.
-  const names = [...waiting.filter(id => id === reader), ...waiting.filter(id => id !== reader)].map(id => named(id, reader)).join(', ');
+  const names = [...waiting.filter(id => id === reader), ...waiting.filter(id => id !== reader)].map(id => named(id, reader, nameOf)).join(', ');
   if (!names) return LABELS[state];
   // An ask waits without changing what was said: a topic ready for review can still wait on an answer.
   return state === 'waiting' || state === 'active' ? `Waiting on ${names}` : `${LABELS[state]} · waiting on ${names}`;
 }
 
 // Each open ask, as who asked whom ("fable asked you") and since when.
-const askParts = (item, reader) => asksOf(item).map(ask => ({ words: `${named(ask.by, reader)} asked ${ask.actor_id === reader ? 'you' : ask.actor_id}`,
+const askParts = (item, reader, nameOf) => asksOf(item).map(ask => ({ words: `${named(ask.by, reader, nameOf)} asked ${named(ask.actor_id, reader, nameOf)}`,
   since: Number.isSafeInteger(ask.since_ms) ? ask.since_ms : null }));
 
 // "fable asked you, since 7:41 AM Thu Nov 5": how long each open ask has
 // waited, dated, for a title.
-export function askLines(item, reader) {
+export function askLines(item, reader, nameOf) {
   const asks = asksOf(item);
-  return askParts(item, reader).map(({ words, since }, index) => words +
+  return askParts(item, reader, nameOf).map(({ words, since }, index) => words +
     (!asks[index].withheld && asks[index].excerpt ? `: ${asks[index].excerpt}` : '') + (since === null ? '' : `, since ${datedTime(since)}`));
 }
 
-export const stateTitle = (item, reader) => [stateLabel(item, reader),
-  ...(typeof item.state_note === 'string' && item.state_note ? [item.state_note] : []), ...askLines(item, reader)].join(' · ');
+export const stateTitle = (item, reader, nameOf) => [stateLabel(item, reader, nameOf),
+  ...(typeof item.state_note === 'string' && item.state_note ? [item.state_note] : []), ...askLines(item, reader, nameOf)].join(' · ');
 
 // Whether work is observed on a topic, by the server's one rule (aim_next/work.py),
 // as a state and a time (item 86): "aim-spec · 6:45 AM" (who worked in it
@@ -63,10 +64,10 @@ export const stateTitle = (item, reader) => [stateLabel(item, reader),
 // when. The server reads the rule for this reader, so who it names is never
 // the reader. A waiting topic's words are its pill's ("Waiting on you"),
 // passed as waiting; without them it waits on someone the page cannot name.
-export function workNote(work, reader, waiting = '') {
+export function workNote(work, reader, waiting = '', nameOf) {
   if (!work || typeof work !== 'object') return '';
   const when = Number.isSafeInteger(work.seen_ms) ? spokenTime(work.seen_ms, 'short') : null;
-  const by = typeof work.by === 'string' ? named(work.by, reader) : null;
+  const by = typeof work.by === 'string' ? named(work.by, reader, nameOf) : null;
   // The server counts every wait as observed work.
   if (work.waits) {
     const who = waiting || 'Waiting on someone';
@@ -80,9 +81,9 @@ export function workNote(work, reader, waiting = '') {
 // screen-reader text say what was seen and when. A waiting row's title begins
 // with its pill's words; its screen-reader words follow the pill, which the
 // row already says, so they do not say it twice.
-export function paintWork(host, item, reader) {
-  const pill = pillMarked(item) && waitsOn(item).length ? stateLabel(item, reader) : '';
-  const note = workNote(item?.work, reader, pill);
+export function paintWork(host, item, reader, nameOf) {
+  const pill = pillMarked(item) && waitsOn(item).length ? stateLabel(item, reader, nameOf) : '';
+  const note = workNote(item?.work, reader, pill, nameOf);
   if (!note) { host.removeAttribute('title'); return; }
   host.setAttribute('title', note);
   if (item.work.observed) {
@@ -102,14 +103,14 @@ const pillMarked = item => STATES.includes(item?.state) && !(item.state === 'act
 
 // A row in a topic list says where its topic stands unless it is simply active
 // and waits on nobody. The caller has just set the row's text, so the row holds no earlier mark.
-export function paintState(host, item, reader) {
+export function paintState(host, item, reader, nameOf) {
   if (!pillMarked(item)) return;
   const mark = document.createElement('span');
   mark.className = 'topic-state'; mark.dataset.state = waitsOn(item).length ? 'waiting' : item.state;
   if (waitsOn(item).includes(reader)) mark.classList.add('mine');
-  mark.textContent = stateLabel(item, reader);
+  mark.textContent = stateLabel(item, reader, nameOf);
   // A long state ends in an ellipsis; its title holds the whole of it, and how long each ask has waited.
-  mark.title = stateTitle(item, reader);
+  mark.title = stateTitle(item, reader, nameOf);
   host.append(mark);
 }
 
@@ -156,7 +157,7 @@ export function responsibilities(participants, reader) {
   const said = (Array.isArray(participants) ? participants : [])
     .filter(person => typeof person?.actor_id === 'string' && typeof person.responsibility === 'string' && person.responsibility.trim());
   return [...said.filter(person => person.actor_id === reader), ...said.filter(person => person.actor_id !== reader)]
-    .map(person => ({ who: named(person.actor_id, reader), note: person.responsibility + (person.responsibility_truncated ? '…' : '') }));
+    .map(person => ({ who: person.actor_id === reader ? 'you' : opaquePersonId(person.actor_id) ? actorName(person) : person.actor_id, note: person.responsibility + (person.responsibility_truncated ? '…' : '') }));
 }
 
 // A chip that is tapped once: aria-pressed says whether it is lit.
@@ -205,8 +206,8 @@ export class TopicStatePanel {
   // topic painted; read() gives {topic, participants}, read once after a
   // refusal or a lost answer to show what Core holds; attention() asks the
   // page to show Topic settings when a line's words are refused.
-  constructor({ host, reader, send, sendNote = null, refresh = () => {}, painted = () => {}, read = null, attention = () => {}, titleSurface = null }) {
-    Object.assign(this, { host, reader, send, sendNote, refresh, painted, read, attention, titleSurface });
+  constructor({ host, reader, nameOf = nameForId, send, sendNote = null, refresh = () => {}, painted = () => {}, read = null, attention = () => {}, titleSurface = null }) {
+    Object.assign(this, { host, reader, nameOf, send, sendNote, refresh, painted, read, attention, titleSurface });
     // kept: the refusal said over a line's words, while they stay unsaved.
     // running: each answer still awaited. at: the topic version Core said
     // each part of what shows at: the last read, what a topic.update answers
@@ -611,13 +612,13 @@ export class TopicStatePanel {
       for (const [value, button] of controls.states) lit(button, value === state);
       this.people(state === 'waiting');
     } else {
-      const mark = element('span', { className: 'choice-chip', textContent: stateLabel(topic, reader) });
+      const mark = element('span', { className: 'choice-chip', textContent: stateLabel(topic, reader, this.nameOf) });
       mark.setAttribute('aria-pressed', 'true');
       controls.chips.replaceChildren(mark);
       controls.note.textContent = topic.state_note ?? ''; controls.note.hidden = !topic.state_note;
     }
-    const by = topic.state_by ? [`Set by ${named(topic.state_by, reader)}`, ...whole(', ', topic.state_ms)] : [];
-    const asks = askParts(topic, reader).map(({ words, since }) => [words, ...whole(', since ', since)]);
+    const by = topic.state_by ? [`Set by ${named(topic.state_by, reader, this.nameOf)}`, ...whole(', ', topic.state_ms)] : [];
+    const asks = askParts(topic, reader, this.nameOf).map(({ words, since }) => [words, ...whole(', since ', since)]);
     const said = joined([by, ...asks, topic.archived ? ['Archived'] : []], ' · ');
     controls.by.replaceChildren(...said); controls.by.hidden = !said.length;
     const duties = responsibilities(this.participants, reader).filter(({ who }) => !(controls.duty && who === 'you'));
@@ -642,7 +643,11 @@ export class TopicStatePanel {
     for (const id of order) if (!personChips.has(id)) personChips.set(id, chip(named(id, reader), toggle(id)));
     for (const [id, button] of personChips) if (!order.includes(id)) { button.remove(); personChips.delete(id); }
     if (order.some((id, index) => people.children[index] !== personChips.get(id))) people.append(...order.map(id => personChips.get(id)));
-    for (const id of order) lit(personChips.get(id), said.includes(id));
+    for (const id of order) {
+      const button = personChips.get(id), label = named(id, reader, this.nameOf);
+      if (button.textContent !== label) button.textContent = label;
+      lit(button, said.includes(id));
+    }
   }
 
   // message: words, or a list of parts holding times. quiet: a plain
@@ -667,7 +672,7 @@ export class TopicStatePanel {
 
   // "Waiting on tony · Needs a call on the deck — fable, 5:33 PM Thu Nov 5"
   standing(topic) {
-    return [stateLabel(topic, this.reader), ...(topic.state_note ? [' · ', topic.state_note] : []),
+    return [stateLabel(topic, this.reader, this.nameOf), ...(topic.state_note ? [' · ', topic.state_note] : []),
       ...(topic.state_by ? [` — ${named(topic.state_by, this.reader)}`, ...at(', ', topic.state_ms)] : [])];
   }
 
@@ -703,7 +708,7 @@ export function blockedWords(blocks) {
 // question, labelled with what it holds: "Blocking a release (release 44):
 // Deploy, in Theseus — fable asked at 6:20 AM" (item 259); its topic is not
 // listed again below it.
-export function paintWaiting(host, answer, open) {
+export function paintWaiting(host, answer, open, nameOf = nameForId) {
   const blocking = (Array.isArray(answer?.blocking) ? answer.blocking : [])
     .filter(item => typeof item?.topic_id === 'string' && ['release', 'piece'].includes(item.blocks?.kind));
   const held = new Set(blocking.map(item => item.topic_id));
@@ -721,7 +726,7 @@ export function paintWaiting(host, answer, open) {
   };
   const outcomeOf = item => item.workspace && typeof item.workspace.title === 'string'
     ? [`, in ${item.workspace.title}${item.workspace.title_truncated ? '…' : ''}`] : [];
-  const asked = ask => ask && typeof ask.by === 'string' ? [`${ask.by} asked`, ...(Number.isSafeInteger(ask.since_ms) ? [' ', ...spoken(ask.since_ms)] : [])] : [];
+  const asked = ask => ask && typeof ask.by === 'string' ? [`${nameOf(ask.by)} asked`, ...(Number.isSafeInteger(ask.since_ms) ? [' ', ...spoken(ask.since_ms)] : [])] : [];
   const blockingRows = blocking.map(item => {
     const label = element('strong', { className: 'blocking-label', textContent: item.blocks.kind === 'release' ? 'Blocking a release' : 'Blocking a piece' });
     const detail = asked(item);
@@ -731,7 +736,7 @@ export function paintWaiting(host, answer, open) {
   const list = element('ul', { className: 'waiting-list' }, ...blockingRows, ...items.map(item => {
     const ask = asked(item.ask);
     // A topic whose state also says it waits keeps those words, as they were, before the ask.
-    const said = item.said === false ? [] : joined([item.note ? [item.note] : [], item.state_by ? [item.state_by, ...at(', ', item.state_ms)] : []], ' — ');
+    const said = item.said === false ? [] : joined([item.note ? [item.note] : [], item.state_by ? [nameOf(item.state_by), ...at(', ', item.state_ms)] : []], ' — ');
     const detail = joined([said, ask], ' · ');
     return element('li', {}, topicLink(item.id, item.title, item.title_truncated), ...outcomeOf(item), ...(detail.length ? [element('span', { className: 'muted' }, ' — ', ...detail)] : []));
   }));

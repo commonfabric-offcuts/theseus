@@ -1,3 +1,4 @@
+import { actorName, nameForId } from './actor-names.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { protectTouchBounds } from './creation-view.mjs';
 import { namedPastedImage } from './writing-helpers.mjs';
@@ -78,7 +79,7 @@ export class OpeningView {
     event.preventDefault();
     for(const item of items){const file=item.getAsFile();await this.run(()=>{if(!file)throw Error('Could not read the pasted image. Use Add image.');return this.draft.attach(namedPastedImage(file));});}
   }
-  name(id){const m=this.draft.members.find(m=>m.actor_id===id);return m?`${m.name}${m.name_truncated?'…':''}`:id;}
+  name(id){const m=this.draft.members.find(m=>m.actor_id===id);return m?`${actorName(m)}${m.name_truncated?'…':''}`:nameForId(id);}
   paint() {
     const d=this.draft,w=d.writing,editable=d.editable,focused=document.activeElement;
     this.state.textContent=[d.phase==='loading'?'Loading…':d.status,d.device].filter(Boolean).join(' · ');

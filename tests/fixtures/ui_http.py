@@ -367,6 +367,9 @@ def main():
         if "--other-person" in sys.argv:
             # A second person, whose messages are neither the person's own nor an agent's.
             actors.append({"id": "fixture-other-person", "kind": "human"})
+        if '--opaque-people-637' in sys.argv:
+            actors.extend({'id': 'p-' + digit * 32, 'kind': 'human', 'name': name}
+                          for digit, name in [('0', 'Avery'), ('1', 'Cynthia'), ('2', 'Morgan')])
         binding = initialize(path, instance, actors,
                              authority_path=root / "control" / "authority.json")["binding"]
 
@@ -1009,7 +1012,7 @@ def main():
                             command("draft.save", prefix + "-save", {
                                 "source_ref": {"kind": "new_topic", "id": prefix, "workspace_id": workspace},
                                 "topic_id": topic_id, "generation": prefix + "-generation", "body": "Fixture conversation " + topic_id,
-                                "opening": {"workspace_id": workspace, "title": item["title"], "participants": []}},
+                                "opening": {"workspace_id": workspace, "title": item["title"], "participants": item.get("participants", [])}},
                                 {"draft_id": draft_id}, {"draft_revision": 0})
                             command("submission.prepare", prefix + "-prepare", {
                                 "draft_id": draft_id, "submission_id": prefix + "-submission", "send_operation_id": prefix + "-send"},
@@ -1122,6 +1125,10 @@ def main():
                         answer = tools_seed(request)
                     elif freshness and request["method"] == "agent_message":
                         answer = agent_message(request)
+                    elif freshness and request["method"] == "health_answer_link":
+                        answer = command("message.answered_in", request["operation_id"],
+                                         {"answer_id": request["answer_id"]}, {"message_id": request["post_id"]},
+                                         sender="fixture-notebook-agent")
                     elif freshness and request["method"] == "attachment_removal_preview":
                         from aim_next import media_removal
                         sender = "fixture-notebook-agent"
