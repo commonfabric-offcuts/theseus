@@ -349,12 +349,9 @@ class Conversation:
         exchange = dossier_exchanges.write_value(self, db, actor, snapshot, args)
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot)
         if exchange is not None:
-            message = db.execute("SELECT id,topic_id,seq,author_id,private_to FROM messages WHERE id=?",
-                                 (result["message_id"],)).fetchone()
             if "continues" in exchange:
-                dossier_exchanges.check_continuation(self, db, actor, message["id"], exchange["continues"])
-            version = self._record_act(db, "exchange", message, "", actor, exchange, 1)
-            affected.append({"kind": "acts", "id": topic_id, "version": version})
+                dossier_exchanges.check_continuation(self, db, actor, result["message_id"], exchange["continues"])
+            dossier_exchanges.write_label(db, result["message_id"], topic_id, actor, exchange)
         if subjects is not None:
             # A post's subjects are written with it, so an ask and its subject never come apart (pipeline.py).
             workspace_id = db.execute("SELECT workspace_id FROM topics WHERE id=?", (target["topic_id"],)).fetchone()[0]
@@ -1159,6 +1156,7 @@ class Conversation:
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
         act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
+        dossier_exchanges.add_labels(db, items)
         if exchanges is not None:
             dossier_exchanges.add_fields(db, items, exchanges)
         from .edit_placement import edit_placement_fields

@@ -10,6 +10,18 @@ from .contract import READABLE, Refusal, _identifier
 from .message_edit import current_words, reading, withheld
 from .removal import value as removal_value
 
+EXCHANGE_UP = [
+    "CREATE TABLE message_exchanges (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "message_id TEXT NOT NULL REFERENCES messages(id),"
+    "topic_id TEXT NOT NULL REFERENCES topics(id),"
+    "actor_id TEXT NOT NULL REFERENCES actors(id),"
+    "label TEXT NOT NULL,label_key TEXT NOT NULL,continues TEXT REFERENCES messages(id),"
+    "revision INTEGER NOT NULL CHECK(revision>0),at_ms INTEGER NOT NULL,UNIQUE(message_id,revision))",
+    "CREATE INDEX exchange_continues ON message_exchanges(continues) WHERE continues IS NOT NULL",
+]
+EXCHANGE_DOWN = ["DROP INDEX exchange_continues", "DROP TABLE message_exchanges"]
+EXCHANGE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_exchanges)"
+
 # The HTTP adapter opens a fresh Store for each request. Keep only the last
 # snapshot in this process so consecutive pages can reuse the member walk.
 _last_snapshot = None
@@ -52,12 +64,34 @@ def check_continuation(store, db, actor, message, previous):
         raise Refusal("INVALID_CONTINUATION", problem)
 
 
+def write_label(db, message, topic, actor, exchange):
+    display = exchange["label"]
+    db.execute(
+        "INSERT INTO message_exchanges(message_id,topic_id,actor_id,label,label_key,continues,revision,at_ms)"
+        " SELECT id,?,?,?,?,?,1,sent_ms FROM messages WHERE id=?",
+        (topic, actor, display, " ".join(display.casefold().split()), exchange.get("continues"), message),
+    )
+
+
+def add_labels(db, items):
+    visible = {item["id"]: item for item in items if not item.get("withheld") and not item.get("removal")}
+    if not visible:
+        return
+    for row in db.execute(
+        "SELECT e.message_id,e.label FROM json_each(?) page"
+        " CROSS JOIN message_exchanges e ON e.id=(SELECT latest.id FROM message_exchanges latest"
+        " WHERE latest.message_id=page.value ORDER BY latest.revision DESC LIMIT 1)",
+        (json.dumps(list(visible)),),
+    ):
+        visible[row["message_id"]]["exchange"] = row["label"]
+
+
 def _membership(rows, root):
     assignments, groups, labels, assigned_by_reply = {}, {}, {}, {}
     for row in rows:
         if row["id"] == root or not row["label"]:
             continue
-        key = " ".join(row["label"].casefold().split())
+        key = row["label_key"]
         group = labels.setdefault(key, row["id"])
         assignments[row["id"]] = group
         assigned_by_reply.setdefault(row["reply_to"], group)
@@ -87,14 +121,14 @@ def _continuations(db, actor, root, assignments, groups):
     # last one that reader can see.
     rows = db.execute(
         "SELECT old.value AS previous,m.id,m.seq FROM json_each(:members) old "
-        "CROSS JOIN message_acts a INDEXED BY exchange_continues "
-        "ON json_extract(a.value,'$.continues')=+old.value AND a.kind='exchange' "
+        "CROSS JOIN message_exchanges a INDEXED BY exchange_continues "
+        "ON a.continues=old.value "
         "JOIN messages m ON m.id=a.message_id JOIN topics t ON t.id=m.topic_id "
         "JOIN workspaces w ON w.id=t.workspace_id "
         "LEFT JOIN message_removals removal ON removal.message_id=m.id "
-        "WHERE a.owner='' AND m.private_to IS NULL AND removal.message_id IS NULL AND "
-        "a.revision=(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id "
-        "AND b.kind='exchange' AND b.owner='') AND " + READABLE + " ORDER BY m.seq DESC",
+        "WHERE m.private_to IS NULL AND removal.message_id IS NULL AND "
+        "a.revision=(SELECT max(b.revision) FROM message_exchanges b WHERE b.message_id=a.message_id) "
+        "AND " + READABLE + " ORDER BY m.seq DESC",
         {"members": json.dumps(list(assignments)), "actor": actor},
     ).fetchall()
     roots = StackRoots(db, actor)
@@ -144,11 +178,11 @@ def _dossier(store, db, actor, topic, root):
         return cached[1]
     rows = db.execute(
         MEMBERS + " SELECT m.id,m.seq,m.reply_to,m.intent,m.private_to,author.kind AS author_kind,"
-        "removal.kind AS removed,json_extract(act.value,'$.label') AS label "
+        "removal.kind AS removed,act.label,act.label_key "
         "FROM members JOIN messages m ON m.id=members.id JOIN actors author ON author.id=m.author_id "
         "LEFT JOIN message_removals removal ON removal.message_id=m.id "
-        "LEFT JOIN message_acts act ON act.id=(SELECT a.id FROM message_acts a "
-        "WHERE a.message_id=m.id AND a.kind='exchange' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) "
+        "LEFT JOIN message_exchanges act ON act.id=(SELECT a.id FROM message_exchanges a "
+        "WHERE a.message_id=m.id ORDER BY a.revision DESC LIMIT 1) "
         "ORDER BY m.seq", {"root": root, "actor": actor},
     ).fetchall()
     members = [(row["seq"], row["id"]) for row in rows if row["id"] != root]

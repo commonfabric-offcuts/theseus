@@ -281,9 +281,10 @@ Reads:
 ## Exchanges within a dossier
 
 An agent labels a public reply through `message.post` with `exchange` and
-optionally `continues`, a member of an earlier exchange. The label is a
-shared, revisioned act. Ordinary message rows with an authored label carry
-`exchange`; the label and its revision are also in their `acts`.
+optionally `continues`, a member of an earlier exchange. Core writes the
+shared label and its initial revision in `message_exchanges` in the same
+commit as the reply. Ordinary message rows with an authored label carry
+`exchange` when the reader can see the message's words.
 
 `topic_messages` with an existing `dossier_id` and `exchanges: true` carries `dossier_exchange`
 on each eligible reply in the page. It has `id`, `label`, `state`, and

@@ -13,6 +13,7 @@ from aim_next.profile import write_profile
 from aim_next.store import Store
 from reader_fixture import ReaderCase
 from tests.historical_fixture import post_fields
+from tools.landing.rehearsal_checks import changed_tables, migrate as observed_migrate, snapshot
 
 
 class ExchangeCase(ReaderCase):
@@ -26,15 +27,14 @@ class ExchangeCase(ReaderCase):
     def tell(self, parent, **args):
         return self.committed(self.reply(parent, **args))["message_id"]
 
-    def test_label_is_a_shared_act_in_the_same_post(self):
+    def test_label_is_shared_in_the_same_post(self):
         root = self.opening["id"]
         message = self.committed(self.reply(root, exchange="  Google  sign-ins  "))["message_id"]
-        self.assertEqual(self.sql("SELECT owner,revision,value FROM message_acts WHERE kind='exchange' AND message_id=?",
-                                  (message,)), [("", 1, '{"label":"Google  sign-ins"}')])
+        self.assertEqual(self.sql("SELECT topic_id,actor_id,revision,label,label_key FROM message_exchanges WHERE message_id=?",
+                                  (message,)), [("t1", "agent-a", 1, "Google  sign-ins", "google sign-ins")])
         page = self.store.view("owner", "topic_messages", {"topic_id": "t1"})
         item = next(item for item in page["items"] if item["id"] == message)
         self.assertEqual(item["exchange"], "Google  sign-ins")
-        self.assertEqual(item["acts"]["exchange_revision"], 1)
 
     def test_only_agent_public_replies_can_label_one_line(self):
         root = self.opening["id"]
@@ -46,7 +46,7 @@ class ExchangeCase(ReaderCase):
         self.rejected(self.reply(root, continues=root), "INVALID_ARGUMENT")
         self.rejected(self.reply(root, exchange="Google", continues=root), "INVALID_CONTINUATION")
         self.assertEqual(self.public_state(), before)
-        self.assertEqual(self.sql("SELECT id FROM message_acts WHERE kind='exchange'"), [])
+        self.assertEqual(self.sql("SELECT id FROM message_exchanges"), [])
         self.committed(self.reply(root, exchange="🐠" * 40))
 
     def test_migration_rehearsal_preserves_rows_and_sequence_and_fences_rollback(self):
@@ -64,16 +64,24 @@ class ExchangeCase(ReaderCase):
         before = self.sql("SELECT * FROM message_acts ORDER BY id")
         seq = self.sql("SELECT seq FROM sqlite_sequence WHERE name='message_acts'")
         self.assertGreaterEqual(len(before), acts)
+        original = snapshot(self.path)
+        existing = sorted(original["tables"])
         start = time.perf_counter()
-        self.assertEqual(migrate(self.path, "test-instance", self.binding)["schema_version"], "91")
+        result, written, replaced = observed_migrate(self.path, "test-instance", self.binding, "91", existing)
+        self.assertEqual(result["schema_version"], "91")
         print("exchange migration rehearsal: %d rows in %.3fs" % (len(before), time.perf_counter() - start))
+        upgraded = snapshot(self.path, original)
+        self.assertEqual(set(upgraded["tables"]) - set(existing), {"message_exchanges"})
+        self.assertEqual(changed_tables(original, upgraded, written=written, replaced=replaced), [])
         self.assertEqual(self.sql("SELECT * FROM message_acts ORDER BY id"), before)
         self.assertEqual(self.sql("SELECT seq FROM sqlite_sequence WHERE name='message_acts'"), seq)
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
-        plan = self.sql("EXPLAIN QUERY PLAN SELECT id FROM message_acts "
-                        "WHERE kind='exchange' AND json_extract(value,'$.continues')=?", (root,))
+        plan = self.sql("EXPLAIN QUERY PLAN SELECT id FROM message_exchanges WHERE continues=?", (root,))
         self.assertTrue(any("exchange_continues" in row[3] for row in plan), plan)
-        migrate(self.path, "test-instance", self.binding, "90")
+        result, written, replaced = observed_migrate(self.path, "test-instance", self.binding, "90", existing)
+        self.assertEqual(result["schema_version"], "90")
+        self.assertEqual(changed_tables(original, snapshot(self.path, original), written=written,
+                                        replaced=replaced, restored=True), [])
         self.assertEqual(self.sql("SELECT * FROM message_acts ORDER BY id"), before)
         self.assertEqual(self.sql("SELECT seq FROM sqlite_sequence WHERE name='message_acts'"), seq)
         self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='exchange_continues'"), [])
@@ -82,7 +90,7 @@ class ExchangeCase(ReaderCase):
         with self.assertRaises(MigrationError) as error:
             migrate(self.path, "test-instance", self.binding, "90")
         self.assertEqual(error.exception.code, "RECORDS_WOULD_BE_LOST")
-        self.assertEqual(self.sql("SELECT count(*) FROM message_acts WHERE message_id=? AND kind='exchange'",
+        self.assertEqual(self.sql("SELECT count(*) FROM message_exchanges WHERE message_id=?",
                                   (message,)), [(1,)])
 
     def test_braided_dossier_has_three_stable_exchanges_across_pages(self):
@@ -153,8 +161,8 @@ class ExchangeCase(ReaderCase):
         self.assertEqual(moved_summary, {"id": source, "label": "Shipment", "state": "moved_on", "continues_in": private_root})
         self.assertNotIn("continues_in", next(item["dossier_exchange"] for item in self.dossier(root)["items"]
                                             if item["id"] == other))
-        self.assertEqual(self.sql("SELECT json_extract(value,'$.continues') FROM message_acts "
-                                  "WHERE message_id=? AND kind='exchange'", (target,)), [(question,)])
+        self.assertEqual(self.sql("SELECT continues FROM message_exchanges WHERE message_id=?",
+                                  (target,)), [(question,)])
         self.participation("other-reader", True)
         closed = next(item["dossier_exchange"] for item in self.dossier(root, actor="other-reader")["items"] if item["id"] == source)
         self.assertEqual(closed, {"id": source, "label": "Shipment", "state": "settled"})
