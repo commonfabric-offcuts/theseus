@@ -40,7 +40,7 @@ function forget(host) { if (waiting.delete(host)) near.unobserve(host); }
 // The attachments a card shows as thumbnails: the supported picture types, in
 // the order sent. Other files keep the Reader's Open/Download affordance on
 // the card (app.mjs,1117).
-export const cardImages = item => (item?.attachments ?? []).filter(isPictureAttachment);
+export const cardImages = item => (item?.attachments ?? []).filter(file => !file?.removal && isPictureAttachment(file));
 
 // Puts card's thumbnails in place after its words (and the excerpt's cue): one
 // strip, each image a square named for a screen reader and under the pointer
@@ -65,11 +65,11 @@ export function paintCardImages(card, item, read) {
       host.cardAttachment = structuredClone(attachment);
       const words = doc.createElement('span'); words.className = 'card-image-name'; words.setAttribute('aria-hidden', 'true');
       host.append(words); host.dataset.coming = '';
-      whenNear(host, () => { delete host.dataset.coming; paintThumb(host, key, () => read(attachment), undefined, { later: true, inlineName: name }); });
+      whenNear(host, () => { delete host.dataset.coming; paintThumb(host, key, () => read(attachment), undefined, { later: true, alt: name, cardControl: true }); });
     }
     if (strip.children[index] !== host) strip.insertBefore(host, strip.children[index] ?? null);
     host.setAttribute('aria-label', `Image: ${name}`); host.title = name;
-    host.lastElementChild.textContent = name;
+    host.querySelector('.card-image-name').textContent = name;
   });
 }
 
@@ -87,7 +87,7 @@ export function adoptCardImages(card, item, read) {
     else {
       image?.remove(); host.dataset.coming = '';
       whenNear(host, () => { delete host.dataset.coming; paintThumb(host, key, () => read(attachment), undefined,
-        { later: true, inlineName: attachment.name || 'Image' }); });
+        { later: true, alt: attachment.name || 'Image', cardControl: true }); });
     }
   }
 }

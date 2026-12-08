@@ -43,6 +43,7 @@ import { coverRevisionFieldLabel, drawCoverRevision } from './cover-revision-det
 
 const ENTRIES = ':scope > [data-id], :scope > .reply-stack > [data-id], :scope > .reply-stack > .stack-replies > [data-id]';
 const states = new WeakMap(), drawnIndexes = new WeakMap();
+const authorCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 // Replacement is the boundary shared by arrange and bounded-record disposal.
 // The index refers only to that current stack snapshot, never evicted bodies.
 function indexedStacks(state, initial) {
@@ -74,7 +75,7 @@ const replyMarkers = new WeakMap();
 export function forgetStackMessages(list, retained) {
   const state = states.get(list); if (!state) return;
   readingFrames.delete(list);
-  for (const name of ['kept', 'unreadKept', 'reading', 'newOpen', 'peeked', 'earlier', 'whole', 'waiting', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows', 'recordOpen', 'recordRows', 'coverChangesOpen']) {
+  for (const name of ['kept', 'unreadKept', 'reading', 'newOpen', 'peeked', 'replySources', 'earlier', 'whole', 'waiting', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows', 'recordOpen', 'recordRows', 'coverChangesOpen']) {
     const set = state[name]; if (set) for (const id of set) if (!retained.has(id)) set.delete(id);
   }
   // Sections still own their DOM until arrange moves surviving children and
@@ -255,7 +256,7 @@ export function stackState(list) {
       if (left || top) scrolled.set(box, { left, top });
       else scrolled.delete(box);
     }, { capture: true, passive: true });
-    const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), newOpen: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), here: new Map(), renaming: null,
+    const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), newOpen: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), replySources: new Set(), here: new Map(), renaming: null,
     stacks: [], sections: new Map(), folded: new Set(), coordination: new Set(), showCoordination: false, coordinationHere: new Set(), below: new Set(), viewer: null, again: () => {}, waiting: new Set(), trashed: new Set(), trashedRoots: new Set(), coverChangesOpen: new Set(),
       checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), openRuns: new Map(),
       sentRows: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set() };
@@ -1370,7 +1371,7 @@ function unhead(entry) {
 // its first words, and that it is folded (stack-look.css hides the rest of the
 // card). folded false takes the row away and the card reads whole. A head's
 // row goes after its title row, which stays first.
-function paintFoldedWords(row, item, doc, nameOf, record) {
+function paintFoldedWords(row, item, doc, nameOf, record, capAuthor = false) {
   const [author, words] = row.children;
   const time = row.querySelector(':scope > .stack-record-time');
   if (record && Number.isSafeInteger(item.sent_ms)) {
@@ -1382,6 +1383,15 @@ function paintFoldedWords(row, item, doc, nameOf, record) {
     }
   } else time?.remove();
   paintByline(author, item, nameOf);
+  if (capAuthor) {
+    const name = author.firstChild, full = name?.nodeValue;
+    const after = full?.length > 12 ? Array.from(authorCharacters.segment(full))[12] : null;
+    if (after) {
+      const short = element(doc, 'span', null, full.slice(0, after.index) + '…');
+      short.setAttribute('aria-hidden', 'true');
+      name.replaceWith(element(doc, 'span', 'sr-only', full), short);
+    }
+  }
   words.textContent = messagePreview(item);
   words.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
   paintRemoval(row, item, doc);
@@ -1399,7 +1409,7 @@ function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
     foldedRows.set(card, row);
   }
   row.classList.toggle('stack-record-row', Boolean(record));
-  paintFoldedWords(row, item, doc, nameOf, record);
+  paintFoldedWords(row, item, doc, nameOf, record, !record && foldHeaderContext(entry));
   const title = card.querySelector(':scope > .stack-head'), at = title ? title.nextElementSibling : card.firstElementChild;
   if (at !== row) card.insertBefore(row, at);
   card.dataset.folded = 'true';
@@ -1799,7 +1809,6 @@ function paintStack(section, stack, byId, context) {
   // (stack-order.mjs, gather) is headed by one of its replies, a card of its
   // own before 550: folded, it shows whole, as each reply kept in view does,
   // never as its tab alone.
-  const whole = single || open || stack.dossier !== stack.id || stack.head.yours?.note === true || state.writing.has(stack.head.id);
   const kept = item => {
     if (state.kept.has(item.id)) return true;
     if (!unread(item)) return false;
@@ -1816,6 +1825,9 @@ function paintStack(section, stack, byId, context) {
   const key = coverKey(cover, coverContext);
   const hasRecord = hasDossierRecord(state, stack, cover);
   const record = hasRecord && level !== 'open' ? state.recordOpen.has(stack.id) : null;
+  const isReplySource = item => state.replySources.has(item.id) && state.peeked.has(item.id);
+  const whole = single || open || stack.dossier !== stack.id || stack.head.yours?.note === true ||
+    state.writing.has(stack.id) || record === false && isReplySource(stack.head);
   if (!record) {
     p.coverHistory = null;
     state.recordOpen.delete(stack.id);
@@ -1841,14 +1853,15 @@ function paintStack(section, stack, byId, context) {
   const answer = record === false && state.headerUnread ? latestAnswerForReader(stack, cover, state.viewer, context.messages) : null;
   const pending = record === false && state.headerUnread && !state.only
     ? latestPendingQuestion(stack, state.viewer, answer, context.messages) : null;
-  const pendingPair = paintPendingQuestion(section, pending, context);
-  const answerPair = pendingPair ? null : paintAnswerPair(section, answer, context);
+  const pendingSource = pending && isReplySource(pending);
+  const pendingPair = pendingSource ? null : paintPendingQuestion(section, pending, context);
+  const answerPair = pendingPair || pendingSource || answer && isReplySource(answer) ? null : paintAnswerPair(section, answer, context);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? byId.get(answer.id) : null;
   const openDecisions = new Set((cover?.waiting ?? [])
     .filter(wait => !wait.met && (wait.go_ahead || wait.options?.length)).map(wait => wait.ask_id));
   let newestRecord = record === false && !state.only
     ? [stack.head, ...stack.replies].reduce((latest, item) => {
-      if (openDecisions.has(item.id) || pendingPair && item.id === pending.id ||
+      if (isReplySource(item) || openDecisions.has(item.id) || pendingPair && item.id === pending.id ||
           answerPair && (item.id === answer.id || item.id === answer.reply_to)) return latest;
       return latest && compareReplies(latest, item, stack.dossier) >= 0 ? latest : item;
     }, null) : null;
@@ -2199,6 +2212,9 @@ function hasCardWriting(entry) {
   return card?.getAttribute('data-card-reply') != null || card?.getAttribute('data-card-edit') != null;
 }
 
+function forgetClosedReplySources(state) {
+  for (const id of state.replySources) if (!state.peeked.has(id)) state.replySources.delete(id);
+}
 
 // Repaint existing affected folders without gathering, sorting or reconciling
 // the outer list. False asks the caller to use the ordinary arrangement owner.
@@ -2232,6 +2248,7 @@ export function repaintStackReading(list, ids, messages) {
       ...(source ? { sourceStack: { ...source, head: messages.get(source.head.id), replies: source.replies.map(item => messages.get(item.id)) } } : {}) }, section, byId });
   }
   const { keep = () => false, unread = () => false, nameOf = id => id, colorOf = () => null, doc = list.ownerDocument } = frame.options;
+  forgetClosedReplySources(state);
   const active = list.contains(doc.activeElement) ? doc.activeElement : null, moved = [];
   const restoreFocus = keepArrangementFocus(doc, active);
   try {
@@ -2272,6 +2289,7 @@ export function repaintStackReading(list, ids, messages) {
 export function arrangeStacks(list, messages, options = {}) {
   const { keep = () => false, unread = () => false, quiet = () => false, viewer = null, nameOf = id => id, colorOf = () => null, on = null, home = null, coordinationHost = null, doc = list.ownerDocument } = options;
   const state = stackState(list);
+  forgetClosedReplySources(state);
   Object.assign(state, { viewer, colorOf, actorName: options.actorName ?? nameOf, keepArchivedStarred: options.keepArchivedStarred,
     headerUnread: options.headerUnread,
     again: on?.arrange ?? (() => arrangeStacks(list, messages, options)) });

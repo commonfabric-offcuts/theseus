@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
+import { checkCoverAttachments } from './cover_ask_587_native.mjs';
 
 const [out, mode, cell] = process.argv.slice(2);
 assert.ok(out);
@@ -114,13 +115,29 @@ try {
       await page.waitForTimeout(1200);
       results.push({ label, opening: [...requests].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))) });
       if (mode === '--opening-only') continue;
+      if (mode === '--attachments' || mode === '--cover-geometry') {
+        results.at(-1).emptyCoverHeight = (await cover.boundingBox()).height;
+        results.at(-1).emptyFieldHeight = (await field.boundingBox()).height;
+      }
+      if (mode === '--cover-geometry') {
+        await cover.screenshot({ path: out + '/' + label + '-empty.png' });
+        results.at(-1).verified = true;
+        continue;
+      }
+      if (mode === '--attachments') {
+        await checkCoverAttachments({ page, context, cover, field, ask, open, normal, agent, actor, width,
+          first, topic, origin, out, label, control, ready });
+        assert.deepEqual(pageErrors, []);
+        results.at(-1).verified = true;
+        continue;
+      }
       const firstSize = await field.boundingBox();
       if (width === 390) assert.equal(firstSize.height, 44);
       assert.equal(await open.isVisible(), false);
       assert.equal(await field.getAttribute('placeholder'), `Ask ${agent} about this…`);
       assert.equal(await field.getAttribute('aria-label'), `Ask ${agent} about this…`);
       await cover.screenshot({ path: `${out}/${label}-empty.png` });
-      const words = 'Could we confirm the transfer?\nCheck north access.\nCheck evening access.';
+      const words = 'Confirm the transfer.\nCheck north access.\nCheck evening access.';
       const countBeforeTyping = requests.filter(row => ['source', 'editor_state'].includes(row[1])).length;
       const [line, ...rest] = words.split('\n');
       await field.fill(line);
@@ -215,7 +232,7 @@ try {
       assert.equal(await normal.inputValue(), `> ${passage}\n\nA separate cover Ask`);
       assert.equal(await field.inputValue(), '');
       await page.locator(`#reply-${first.id}-plus-button`).click();
-      await page.locator(`#reply-${first.id}-add-image`).waitFor();
+      await page.getByRole('button', { name: 'Add file', exact: true }).and(page.locator(`#reply-${first.id}-choose-image`)).waitFor();
       await page.locator(`#reply-${first.id}-plus-done`).click();
       assert.match(await page.locator(`#reply-${first.id}-who-chip`).textContent(), new RegExp(agent));
       assert.equal(await page.locator(`#reply-${first.id}-recipient-open`).isEnabled(), true);

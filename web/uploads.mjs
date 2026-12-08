@@ -1,4 +1,4 @@
-import { currentImages, imageBarrier, imageTypes, pair, samePin, readableUploads } from './upload-state.mjs';
+import { currentImages, fileAttachmentType, imageBarrier, imageTypes, pair, samePin, readableUploads } from './upload-state.mjs';
 const copy = structuredClone;
 export const fileDigest = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
 const newAttempt = (role, contentType) => ({ role, media_id: crypto.randomUUID(), begin_operation_id: crypto.randomUUID(),
@@ -6,23 +6,26 @@ const newAttempt = (role, contentType) => ({ role, media_id: crypto.randomUUID()
   publish_envelope: null, begin_response: null, publish_response: null, last_attempt_error: null, ready_descriptor: null });
 
 export class Uploads {
-  constructor(session, registry) {
-    this.session = session; this.editor = session.editor; this.registry = registry;
+  constructor(session, registry, localDraft = null) {
+    this.session = session; this.editor = session.editor; this.registry = registry; this.localDraft = localDraft;
     this.api = session.api; this.journal = session.journal;
-    this.memory = new Map(); this.running = new Map(); this.aborters = new Map();
+    this.memory = new Map(); this.running = new Map(); this.aborters = new Map(); this.removing = new Set();
   }
-  valid() { return !this.registry.disposed && this.registry.sessions.get(this.editor.key) === this.session; }
+  valid() { return !this.registry.disposed && (this.localDraft ? this.localDraft.current() : this.registry.sessions.get(this.editor.key) === this.session); }
   initialize() {
     return this.editor.uploadState ??= { format: 2, revision: 0, client_cycle_id: this.editor.clientCycleId, entries: [], submission_links: {} };
   }
   current() { return currentImages(this.editor); }
   find(id) { const e = this.editor.uploadState?.entries.find(e => e.selection_id === id); if (!e) throw Error('This image is not in this editor.'); return e; }
   pending() { return Boolean(imageBarrier(this.editor)); }
-  notify() { this.registry.changed(this.editor); }
-  selected(e) { return this.valid() && e.selected && e.owner.kind === 'cycle' && e.owner.id === this.editor.clientCycleId; }
+  notify() { if (this.localDraft) this.localDraft.changed(); else this.registry.changed(this.editor); }
+  schedule() { if (!this.localDraft) this.registry.schedule(this.editor); }
+  ownsSelection(e) { return this.valid() && e.selected && e.owner.kind === 'cycle' && e.owner.id === this.editor.clientCycleId; }
+  selected(e) { return this.ownsSelection(e) && !e.remove_requested && !this.removing.has(e.selection_id); }
   pinned(e) { return samePin(e.binding.authority, this.session.authority) && samePin(e.binding.authority, this.registry.runtime.current) && !this.editor.authorityRecovery; }
   status(id) {
     const e = this.find(id), a = e.attempts[e.choice];
+    if (e.remove_requested) return 'Removal pending';
     if (e.local_error) return e.local_error;
     if (e.origin === 'retained-ref' && !e.ready_descriptor) return 'Checking attachment';
     if (e.bytes_state === 'memory-only') return 'Bytes not saved on this device';
@@ -53,11 +56,18 @@ export class Uploads {
     this.editor.imageReservation = token; this.notify(); return token;
   }
   cancel(token) { if (this.editor.imageReservation === token) { this.editor.imageReservation = null; this.notify(); } }
-  async choose(token, file) {
+  takeReservation(token, expired) {
     const valid = this.valid() && this.editor.imageReservation === token && token.cycle === this.editor.clientCycleId && this.registry.isCurrent(token.presentation, this.editor) && !this.editor.adopting;
     this.cancel(token);
-    if (!valid) throw Error('That image selection has expired. Choose it again in the current reply.');
+    if (!valid) throw Error(expired);
+  }
+  async choose(token, file) {
+    this.takeReservation(token, 'That image selection has expired. Choose it again in the current reply.');
     return file ? this.add(file) : null;
+  }
+  async chooseFiles(token, files) {
+    this.takeReservation(token, 'That file selection has expired. Choose it again in the current writing.');
+    return Promise.all(files.map(file => this.add(file, { fromFilePicker: true })));
   }
   admit(file) {
     if (this.editor.uploadOpaque) throw Error('The current image state could not be read. Check recovery before adding another image.');
@@ -75,17 +85,22 @@ export class Uploads {
     if (retained.length >= l.attachment_count || retained.reduce((n, e) => n + (e.file?.size ?? 0), file.size) > l.attachment_bytes) throw Error('Local image storage is full for this reply. Check or discard retained files in Review versions.');
     if (!samePin(this.session.authority, this.registry.runtime.current) || this.editor.authorityRecovery) throw Error('Review the runtime change before adding an image.');
   }
-  async add(file, { start = true } = {}) {
+  async add(file, { start = true, fromFilePicker = false } = {}) {
     this.admit(file);
     this.editor.passiveImages = false;
     const editor = this.editor, state = this.initialize(), selection_id = crypto.randomUUID();
+    const isImage = imageTypes.has(file.type);
+    // Keep the existing file-or-remove choice for unsupported images.
+    const attachAsFile = fromFilePicker && !file.type.startsWith('image/');
+    const attempt = isImage ? newAttempt('image', file.type)
+      : attachAsFile ? newAttempt('file', fileAttachmentType(file)) : null;
     const entry = { selection_id, origin: 'file', binding: { instance_id: editor.context.instanceId, actor_id: editor.context.actor,
       editor_key: editor.key, source_ref: copy(editor.sourceRef), topic_id: editor.context.topicId, captured_cycle_id: editor.clientCycleId,
       authority: pair(this.session.authority), draft_at_selection: { id: editor.draft.id, generation: editor.draft.generation } },
       owner: { kind: 'cycle', id: editor.clientCycleId }, version: 1, selected: true,
       file: { name: file.name, size: file.size, type: file.type, last_modified: file.lastModified ?? 0, sha256: null },
-      bytes_ref: null, bytes_state: 'capturing', choice: imageTypes.has(file.type) ? 0 : null,
-      attempts: imageTypes.has(file.type) ? [newAttempt('image', file.type)] : [], ready_descriptor: null, association: null };
+      bytes_ref: null, bytes_state: 'capturing', choice: attempt ? 0 : null,
+      attempts: attempt ? [attempt] : [], ready_descriptor: null, association: null };
     // Selecting a file starts the writing even while it is still uploading.
     editor.startReplyWriting();
     state.entries.push(entry); state.revision++; this.memory.set(selection_id, file); this.notify();
@@ -220,7 +235,7 @@ export class Uploads {
         await this.accept(e, a, 'publish', await this.api.upload(a.publish_envelope, checked.blob, { signal: abort.signal, whileBusy: () => this.selected(e) && this.pinned(e) }));
       });
       this.registry.uploadTail = transport; await transport;
-      if (this.selected(e) && e.association) this.registry.schedule(this.editor);
+      if (this.selected(e) && e.association) this.schedule();
     } catch (error) {
       if (!this.valid()) throw error;
       await this.transition(() => {
@@ -231,7 +246,7 @@ export class Uploads {
   }
   async check(id) {
     const e = this.find(id), a = e.attempts[e.choice];
-    this.registry.cancelSave(this.editor);
+    if (!this.localDraft) this.registry.cancelSave(this.editor);
     if (e.origin === 'retained-ref') return this.checkRetained(e);
     if (!a || this.running.has(id)) throw Error('Wait for this image attempt to finish.');
     await this.transition(() => { a.retry_allowed = false; });
@@ -257,19 +272,80 @@ export class Uploads {
     await this.transition(() => { e.attempts.push(newAttempt('explicit-download', 'application/octet-stream')); e.choice = e.attempts.length - 1; });
     return this.run(e);
   }
+  detachSelection(e) {
+    e.selected = false; e.version++;
+    delete e.remove_requested;
+    const media = e.association?.media_id ?? e.retained_ref?.id;
+    if (media && this.editor.draft.attachments.some(r => r.id === media))
+      this.editor.edit({ attachments: this.editor.draft.attachments.filter(r => r.id !== media) });
+    e.association = null;
+    if (!e.bytes_ref) { e.bytes_state = 'released'; this.memory.delete(e.selection_id); }
+  }
+
   async remove(id) {
     const e = this.find(id);
     if (e.owner.kind !== 'cycle' || e.owner.id !== this.editor.clientCycleId) throw Error('An image frozen in an earlier reply cannot be removed.');
-    await this.transition(() => {
-      e.selected = false; e.version++;
-      const media = e.association?.media_id ?? e.retained_ref?.id;
-      if (media && this.editor.draft.attachments.some(r => r.id === media)) this.editor.edit({ attachments: this.editor.draft.attachments.filter(r => r.id !== media) });
-      e.association = null;
-      if (!e.bytes_ref) { e.bytes_state = 'released'; this.memory.delete(id); }
-    });
+    if (this.localDraft) {
+      if (e.bytes_state === 'capturing') throw Error('Wait for the file to be saved before removing it.');
+      if (e.bytes_ref) return this.removeLocalSelection(e);
+    }
+    await this.transition(() => this.detachSelection(e));
     this.aborters.get(id)?.abort();
-    this.registry.schedule(this.editor);
+    this.schedule();
   }
+  // Keep the intent before deleting bytes. If cleanup is interrupted, a
+  // recovered cover still offers Remove and cannot send this selection.
+  async removeLocalSelection(entry) {
+    const { selection_id: id, bytes_ref: ref } = entry;
+    if (this.removing.has(id) || !this.ownsSelection(entry)) return;
+    this.removing.add(id);
+    this.notify();
+    try {
+      this.aborters.get(id)?.abort();
+      await this.transition(() => {
+        if (!this.ownsSelection(entry)) throw Error('The file changed before it was removed. Try again.');
+        // Capture reserves a byte pointer before committing it. If Remove
+        // cancelled that capture, there are no durable bytes to retire.
+        if (!entry.bytes_ref && entry.bytes_state === 'memory-only') {
+          this.detachSelection(entry);
+          return;
+        }
+        if (entry.bytes_ref !== ref || entry.bytes_state !== 'durable')
+          throw Error('The file changed before it was removed. Try again.');
+        entry.remove_requested = true; entry.version++;
+      });
+      if (!entry.remove_requested) return;
+      await this.running.get(id)?.catch(() => {});
+      const editor = this.editor, version = editor.localVersion, selectionVersion = entry.version;
+      const current = () => this.ownsSelection(entry) && entry.bytes_ref === ref && entry.version === selectionVersion &&
+        editor.localVersion === version && !this.running.has(id);
+      const media = entry.association?.media_id;
+      const detach = file => {
+        delete file.remove_requested;
+        Object.assign(file, { selected: false, association: null, bytes_ref: null, bytes_state: 'released',
+          discarded: true, version: file.version + 1 });
+      };
+      const release = await this.journal.releaseBytes(editor.key, () => {
+        const snapshot = this.session.snapshot();
+        detach(snapshot.uploadState.entries.find(file => file.selection_id === id));
+        snapshot.uploadState.revision++;
+        if (snapshot.draft.attachments.some(attachment => attachment.id === media)) {
+          snapshot.draft.attachments = snapshot.draft.attachments.filter(attachment => attachment.id !== media);
+          snapshot.localVersion++;
+        }
+        return snapshot;
+      }, [ref], current, () => {
+        detach(entry);
+        editor.uploadState.revision++;
+        editor.imageStorageError = null;
+        if (editor.draft.attachments.some(attachment => attachment.id === media))
+          editor.edit({ attachments: editor.draft.attachments.filter(attachment => attachment.id !== media) });
+        this.notify();
+      });
+      if (!release) throw Error('The file changed before it was removed. Try again.');
+    } finally { this.removing.delete(id); this.notify(); }
+  }
+
   // A confirmed Notebook creation consumes the exact ready selections with
   // its writing. One journal transition checks the caller's current writing
   // before changing either; retained bytes keep their normal cleanup owner.
@@ -315,20 +391,35 @@ export class Uploads {
     this.importRetained();
     for (const e of this.current().filter(e => e.origin === 'retained-ref' && !e.ready_descriptor && !e.local_error)) await this.checkRetained(e, { passive: true, readOptions });
   }
+  async readRetained(ref, readOptions) {
+    const result = await this.api.view('media', { media_id: ref.id }, readOptions);
+    if (result?.instance_id !== this.editor.context.instanceId || result.media_id !== ref.id ||
+        result.state !== 'ready' || result.media_revision !== 2 || typeof result.name !== 'string' ||
+        typeof result.content_type !== 'string' || !Number.isInteger(result.size_bytes) || result.size_bytes < 1 ||
+        !/^[a-f0-9]{64}$/.test(result.sha256 ?? '') || typeof result.inline !== 'boolean' ||
+        !Object.entries(ref).every(([key, value]) => key === 'id' || result[key] === value)) return null;
+    return result;
+  }
+  acceptRetained(e, result) {
+    if (!result || !this.pinned(e)) { e.local_error = 'Retained attachment is unavailable — check or remove it'; return; }
+    e.local_error = null;
+    e.ready_descriptor = copy(result);
+    e.association = { cycle_id: this.editor.clientCycleId, media_id: result.media_id };
+  }
+  useVerifiedRetained(verified) {
+    this.importRetained();
+    for (const e of this.current().filter(entry => entry.origin === 'retained-ref')) {
+      const result = verified.get(e.retained_ref.id);
+      if (result) this.acceptRetained(e, result);
+    }
+  }
   async checkRetained(e, { passive = false, readOptions } = {}) {
     const version = e.version;
     let result;
-    try { result = await this.api.view('media', { media_id: e.retained_ref.id }, readOptions); }
+    try { result = await this.readRetained(e.retained_ref, readOptions); }
     catch (error) { if (!passive) throw error; }
-    const valid = result?.instance_id === this.editor.context.instanceId && result.media_id === e.retained_ref.id &&
-      result.state === 'ready' && result.media_revision === 2 && typeof result.name === 'string' && typeof result.content_type === 'string' &&
-      Number.isInteger(result.size_bytes) && result.size_bytes > 0 && /^[a-f0-9]{64}$/.test(result.sha256 ?? '') && typeof result.inline === 'boolean' &&
-      Object.entries(e.retained_ref).every(([k, v]) => k === 'id' || result[k] === v);
     const accept = () => {
-      if (!this.selected(e) || e.version !== version) return;
-      if (!valid || !this.pinned(e)) { e.local_error = 'Retained attachment is unavailable — check or remove it'; return; }
-      e.local_error = null; e.ready_descriptor = copy(result);
-      if (this.selected(e)) e.association = { cycle_id: this.editor.clientCycleId, media_id: result.media_id };
+      if (this.selected(e) && e.version === version) this.acceptRetained(e, result);
     };
     // A read of an already-saved ref is derived state, not a new recovery copy.
     if (passive) { accept(); this.notify(); }

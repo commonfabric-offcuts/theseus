@@ -26,13 +26,6 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
     await p.locator(selector).first().evaluate(image => image.scrollIntoView({ block: 'nearest', behavior: 'instant' }));
     await until(p, s => { const i = document.querySelector(s); return i && !i.hidden && i.complete && i.naturalWidth > 0; }, 'the thumbnail decoded', selector, 15000);
   };
-  const expand = async (p, selector) => {
-    const tabs = p.ctx.pages().length;
-    await press(p, selector);
-    await until(p, s => document.querySelector(s)?.parentElement.hasAttribute('data-image-expanded'),
-      'the thumbnail expands in its card', selector);
-    assert.equal(p.ctx.pages().length, tabs, 'the first press keeps the image in the card');
-  };
   const openImage = async (p, selector, key = false) => {
     const src = await p.locator(selector).first().evaluate(el => (el.matches('img') ? el : el.parentElement.querySelector('img.image-thumb')).src);
     const TOUCH_PX_TOLERANCE = .5;
@@ -88,7 +81,6 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
       const selector = `.message-card[data-id="${reply}"] .image-thumb`;
       await ready(p, selector);
       await picture(p, 'item-651-dossier-before-press');
-      await expand(p, selector);
       await openImage(p, selector);
       assert.equal(await p.locator('#reader').evaluate(d => d.open), false, 'the thumbnail does not open the Reader');
       await openImage(p, selector, true);
@@ -104,7 +96,6 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
       await ready(p, selector);
       const words = await p.locator(scope).first().textContent();
       await picture(p, 'item-651-' + surface.replaceAll(' ', '-'));
-      if (surface === 'Notebook cards') await expand(p, selector);
       await openImage(p, selector);
       assert.equal(await p.locator(scope).first().textContent(), words, 'the picture caption and words stay exact');
       assert.equal(await p.locator('.deck-writing').count(), 0, 'opening the image does not edit its card');
@@ -134,7 +125,7 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
       const destination = await p.locator(chip).textContent();
       await press(p, reader ? '#plus-button' : '#inline-plus-button');
       const chooser = p.waitForEvent('filechooser');
-      await press(p, reader ? '#add-image' : '#inline-add-image');
+      await press(p, reader ? '#choose-image' : '#inline-choose-image');
       await (await chooser).setFiles({ name: 'landscape.png', mimeType: 'image/png', buffer: png });
       const strip = reader ? '#writing-attachments' : '#inline-attachments';
       await ready(p, strip + ' .image-thumb');
@@ -221,12 +212,12 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
     { name: 'no-new-tab', file: 'web/image-pick.mjs', from: "window.open(image.src, '_blank', 'noopener');", to: 'void image.src;', expected: /thumbnail opens a new tab/, target: 'card' },
     { name: 'strip-not-forwarded', file: 'web/image-rows.mjs', from: "openThumbnail(row.querySelector(':scope > img.image-thumb'), event);", to: 'void event;', expected: /thumbnail opens a new tab/, target: 'strip' },
     { name: 'no-keyboard-open', file: 'web/image-pick.mjs',
-      from: "event.key === 'Enter' || event.key === ' '",
-      to: "event.key === ' '", expected: /thumbnail opens a new tab/, target: 'key' },
+      from: "if (event.key === 'Enter') openThumbnail(image, event);\n    else if (cardControl && event.key === ' ') openThumbnail(image, event);",
+      to: "if (cardControl && event.key === ' ') openThumbnail(image, event);", expected: /thumbnail opens a new tab/, target: 'key' },
     { name: 'first-touch-intercepted-mutant', file: 'web/message-menu.mjs',
       from: "if (event.target.closest?.('[data-card-image-control]')) return;",
       to: "if (this.touch && event.target.closest?.('[data-card-image-control]')) { event.preventDefault(); event.stopPropagation(); return; }",
-      expected: /thumbnail expands in its card/, target: 'card' },
+      expected: /thumbnail opens a new tab/, target: 'card' },
     { name: 'thumbnail-edits-card', file: 'web/image-pick.mjs', from: 'event?.preventDefault(); event?.stopPropagation();', to: 'event?.preventDefault();', expected: /the thumbnail does not edit its card/, target: 'parent' },
   ];
   for (const mutation of breaks) await check(`item 651 applied mutant ${mutation.name} and restored source`, async () => {
@@ -245,18 +236,17 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
         if (mutation.target === 'strip') {
           await press(p, '#new-message'); await p.locator('#inline-writing-body').fill('Mutant writing kept.');
           await press(p, '#inline-plus-button');
-          const chooser = p.waitForEvent('filechooser'); await press(p, '#inline-add-image');
+          const chooser = p.waitForEvent('filechooser'); await press(p, '#inline-choose-image');
           await (await chooser).setFiles({ name: 'landscape.png', mimeType: 'image/png', buffer: png });
           await ready(p, '#inline-attachments .image-thumb');
           await openImage(p, '#inline-attachments .image-open');
         } else if (mutation.target === 'parent') {
           const selector = '.deck-image .image-thumb'; await ready(p, selector);
-          await expand(p, selector); await openImage(p, selector);
+          await openImage(p, selector);
           assert.equal(await p.locator('.deck-writing').count(), 0, 'the thumbnail does not edit its card');
         } else {
           const selector = `.message-card[data-id="${reply}"] .image-thumb`; await ready(p, selector);
-          await expand(p, selector);
-          await openImage(p, selector, mutation.target === 'key');
+            await openImage(p, selector, mutation.target === 'key');
         }
       } catch (error) { failure = error; }
       assert.ok(failure, 'the applied mutation must fail its behavioral check');

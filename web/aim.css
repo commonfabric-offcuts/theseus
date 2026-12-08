@@ -1202,6 +1202,22 @@ dialog.naming-sheet[open] .chip{flex-wrap:wrap;width:100%;min-height:2.75rem;pad
 dialog.naming-sheet[open] .chip>.reach{flex:1}
 dialog.naming-sheet[open] input.name-filter{flex:none;width:100%;max-width:none;min-height:2.75rem;padding:.5rem 1rem;border:1px solid var(--line);border-radius:1.4rem;background:var(--panel);font-size:16px}
 .tiles{display:flex;flex-wrap:wrap;gap:.5rem}
+.plus-path-hint{margin:.45rem 0 0;color:var(--muted);font-size:.78rem}
+.plus-path-hint kbd{font-family:monospace}
+@media (pointer:coarse){.plus-path-hint{display:none}.plus-panel .tile{min-width:44px;min-height:44px}}
+.attachment-file-page{margin:12vh auto 2rem;max-width:36rem;padding:1.5rem;color:var(--ink);overflow-wrap:anywhere}
+.attachment-file-page p{color:var(--muted)}
+:root{--sent-file-bg:#101010;--sent-file-line:#242525;--sent-file-ink:#e5e5e5}
+:root[data-look=paper]{--sent-file-bg:#1b1f20;--sent-file-line:#2e3333;--sent-file-ink:#e0e8e5}
+@media(prefers-color-scheme:light){:root[data-look=paper]{--sent-file-bg:#d9d9d5;--sent-file-line:#c7c8c5;--sent-file-ink:#222a30}}
+button.sent-file-tile{display:inline-flex;flex-direction:column;justify-content:space-between;align-items:stretch;gap:.4rem;vertical-align:middle;
+  min-height:4.5rem;width:6rem;max-width:100%;padding:.4rem .45rem;border:1px solid var(--sent-file-line);
+  border-radius:.4rem;background:var(--sent-file-bg);color:var(--sent-file-ink);text-align:left}
+button.sent-file-tile:hover{border-color:var(--muted)}
+.sent-file-tile .file-kind{display:flex;align-items:center;gap:.25rem;font-size:.68rem;letter-spacing:.06em}
+.sent-file-tile .file-kind svg{width:14px;height:14px;flex:none;color:var(--muted)}
+.sent-file-tile .file-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
+  width:100%;white-space:normal;font-size:.75rem;line-height:1.25;overflow-wrap:anywhere}
 .tile{min-height:2.5rem;padding:.35rem .9rem;border-radius:1.2rem;font-size:.85rem}
 .tile:disabled{opacity:.45}
 /* Images: a strip of thumbnails above the field, each with its ×; a mark on one that needs a choice; a press on a thumbnail opens its choices. */
@@ -1351,7 +1367,27 @@ dialog.composer-home[open] .inline-composer .taller-field{display:none}
 #inline-composer>#inline-retry{grid-area:retry}
 /* A thumbnail's center opens its choices. Remove has its own slot, even
    before those choices open: a finger-sized corner overlay covers that center. */
-#inline-composer .image-choice>button[data-method=remove]{position:static;width:auto;height:auto;min-width:2.75rem;min-height:2.75rem}
+#inline-composer .image-choice:not([data-file])>button[data-method=remove]{position:static;width:auto;height:auto;min-width:2.75rem;min-height:2.75rem}
+.image-strip>.image-choice[data-file]{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0;
+  width:max-content;max-width:min(18rem,100%);flex:0 1 auto;padding:0;border:1px solid var(--line);
+  border-radius:.5rem;background:var(--panel)}
+.image-strip>.image-choice[data-file]>.image-open{grid-area:1/1;min-width:0;width:100%;max-width:none;
+  min-height:2.625rem;padding:0 .25rem 0 .55rem;border:0;background:transparent}
+.image-strip>.image-choice[data-file]>.image-open>.file-chip-words{display:flex;align-items:center;width:100%;
+  min-width:0;white-space:nowrap;overflow:hidden}
+.file-chip-words svg{width:1em;height:1em;flex:none;margin-right:.3rem;color:var(--muted)}
+.file-chip-stem{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.file-chip-suffix,.file-chip-size{flex:none}
+.file-chip-size{margin-left:.4rem;color:var(--muted)}
+.image-strip>.image-choice[data-file]>button[data-method=remove]{display:inline-grid;place-items:center;
+  grid-area:1/2;position:static;width:24px;height:24px;min-width:0;min-height:0;padding:0;margin:0 .25rem;
+  border:0;border-radius:.3rem;background:transparent;font-size:0}
+.image-strip>.image-choice[data-file]>button[data-method=remove]::before{content:'×';display:grid;place-items:center;
+  width:24px;height:24px;border:0;border-radius:.3rem;background:var(--soft);font-size:1rem;line-height:1}
+.image-strip>.image-choice[data-file]>button[data-method]:not([data-method=remove]){grid-column:1/-1}
+@media(pointer:coarse){
+  .image-strip>.image-choice[data-file]>button[data-method=remove]{width:44px;height:44px;margin:0}
+}
 @media(max-width:760px){#inline-composer :is(button,input,textarea,select,[role=button]){min-width:2.75rem!important;min-height:2.75rem!important}}
 /* The pencil has its own phone panel row below writing, including Retry. */
 @media(max-width:760px){#inline-composer>.compose-panel{grid-area:phone-panel}}
@@ -1927,10 +1963,10 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .card-documents{margin-block:.25rem;max-width:100%;min-width:0}
 .card-document{display:flex;flex-direction:column;align-items:flex-start;max-width:100%;min-width:0}
 .card-document .attachment-label{max-width:100%;min-width:0}
-.card-document button,.card-document a{display:inline-flex;align-items:center;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.card-document :is(button,a):not(.sent-file-tile){display:inline-flex;align-items:center;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 :root{--file-chip-ink:var(--ink);--file-chip-panel:var(--panel);--file-chip-hover:var(--soft)}
-.card-document button{color:var(--file-chip-ink);background:var(--file-chip-panel)}
-.card-document button:hover{background:var(--file-chip-hover)}
+.card-document button:not(.sent-file-tile){color:var(--file-chip-ink);background:var(--file-chip-panel)}
+.card-document button:not(.sent-file-tile):hover{background:var(--file-chip-hover)}
 .card-document-notice{font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}
 
 /*1135 one release notice, outside the writing surfaces; never takes focus. */

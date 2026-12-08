@@ -98,7 +98,7 @@ async function verify(page, facts, key, scenario) {
     if (width === 320) {
       await page.touchscreen.tap(add.x + add.width / 2, add.y + add.height / 2);
       const panel = composer.getByRole('dialog', { name: 'Add to this message', exact: true });
-      await panel.getByRole('button', { name: 'Add image', exact: true }).waitFor();
+      await panel.getByRole('button', { name: 'Add file', exact: true }).waitFor();
       if (output) await page.screenshot({ path: output + '/' + key + '-image-panel.png', animations: 'disabled' });
       await panel.getByRole('button', { name: 'Close', exact: true }).tap();
       const reply = 'I can confirm the readings.';
@@ -384,7 +384,7 @@ async function verify(page, facts, key, scenario) {
   await plus.click();
   if (output) await page.screenshot({ path: output + '/' + key + '-plus.png', animations: 'disabled' });
   const fileChooser = page.waitForEvent('filechooser');
-  await composer.getByRole('button', { name: 'Add image', exact: true }).click();
+  await composer.getByRole('button', { name: 'Add file', exact: true }).click();
   await (await fileChooser).setFiles({ name: 'chosen.png', mimeType: 'image/png', buffer: png });
   await composer.getByRole('button', { name: 'chosen.png · Ready', exact: true }).waitFor();
   const newer = 'A newer note arrived during image selection.';

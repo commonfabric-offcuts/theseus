@@ -358,6 +358,8 @@ def main():
             actors.append({"id": "fixture-outside-agent", "kind": "agent"})
             # Agents a topic can wait on, so a waiting list can run long.
             actors.extend({"id": "fixture-%s-agent" % name, "kind": "agent"} for name in ("planning", "reviewing", "writing"))
+        if freshness:
+            actors.append({"id": "smarter-agent", "kind": "agent"})
         if "--agent-colors" in sys.argv:
             # The team's agents, each with its own color, and one the page
             # colors by its id alone.

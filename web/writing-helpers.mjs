@@ -1,4 +1,4 @@
-import { imageBarrier } from './upload-state.mjs';
+import { imageBarrier, imageTypes } from './upload-state.mjs';
 import { holdsWriting, written } from './editor.mjs';
 import { timeNode } from './times.mjs';
 
@@ -65,14 +65,17 @@ export function imageChoices(uploads, active = true) {
   return uploads.current().map(e => {
     const a = e.attempts[e.choice], running = uploads.running.has(e.selection_id), state = uploads.status(e.selection_id);
     const actions = [];
-    if (!running) {
+    if (!running && !e.remove_requested) {
       if (e.bytes_state === 'memory-only') actions.push({ label: 'Retry device save', method: 'retry' });
       else if (e.origin === 'retained-ref' || a && !['captured', 'prepared'].includes(a.phase)) actions.push({ label: 'Check confirmation', method: 'check' });
       if (a && (a.retry_allowed || ['captured', 'prepared', 'begun'].includes(a.phase))) actions.push({ label: ['begun', 'captured', 'prepared'].includes(a.phase) ? 'Continue upload' : 'Retry upload', method: 'retry' });
       if ((!a || a.publish_response?.error?.code === 'MEDIA_INVALID') && e.bytes_state === 'durable' && !e.local_error) actions.push({ label: 'Attach as download', method: 'asDownload' });
     }
     actions.push({ label: 'Remove', method: 'remove' });
-    return { id: e.selection_id, text: `${e.file?.name ?? e.ready_descriptor?.name ?? 'Attachment'} · ${state}`,
+    const name = e.file?.name ?? e.ready_descriptor?.name ?? 'Attachment';
+    const type = e.ready_descriptor?.content_type ?? a?.content_type;
+    const file = type && !imageTypes.has(type) ? { name, size: e.file?.size ?? e.ready_descriptor?.size_bytes } : null;
+    return { id: e.selection_id, text: `${name} · ${state}`, file,
       view: JSON.stringify([state, e.version, a?.phase, a?.retry_allowed, running, active]), actions };
   });
 }

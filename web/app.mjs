@@ -1,6 +1,7 @@
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, actionReporter, timingCall } from './action-timing.mjs';
-import { removedAttachmentText } from './attachment-open.mjs';
+import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
+import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
@@ -36,14 +37,14 @@ import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdat
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
-import { Api, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN, sessionRefused } from './api.mjs';
+import { Api, Deadline, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN, sessionRefused } from './api.mjs';
 import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
-import { readableUploads, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
+import { currentImages, readableUploads, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
 import { typingField } from './writing-input.mjs';
 import { Freshness, initialViews, actorBaseline, readFailure, checkedView, bindingOf } from './freshness.mjs';
 import { OutcomeChanges, outcomeReads } from './outcome-refresh.mjs';
@@ -227,7 +228,7 @@ let readingStopped = false;
 // had its first fill, so no card the page counts as seen moves (noteRead).
 let laidOut = false;
 const listLoads = new Map();
-const candidates = new Map(), mediaURLs = new Set();
+const candidates = new Map(), mediaURLs = new Set(), readerFileDownloads = new Set();
 const review = $('version-review');
 let comparison = null, reviewSerial = 0, reviewOpener = null;
 // Whether each agent's wakes are getting through, said on its name where it is not.
@@ -303,22 +304,27 @@ function savedWritingVersion(candidate, { destination = '', recovered = false } 
   return section;
 }
 
-async function showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, copies, canRecover, recover }) {
+async function showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, currentFiles, copies, canRecover, recover }) {
   if (!coverCurrent()) return;
   const serial = beginReview('Saved writing and recovery', opener);
   const current = () => serial === reviewSerial && review.open && coverCurrent();
   const host = $('review-content');
-  host.append(version('Your current writing', currentWords(), 'Ask from the cover'));
+  const showFiles = (section, files) => {
+    if (files.length) section.append(node('p', files.join(' · '), 'muted'));
+    return section;
+  };
+  host.append(showFiles(version('Your current writing', currentWords(), 'Ask from the cover'), currentFiles()));
   const retry = $('review-retry');
   retry.hidden = false;
-  retry.onclick = () => run(() => showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, copies, canRecover, recover }));
+  retry.onclick = () => run(() => showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, currentFiles, copies, canRecover, recover }));
   async function draw(cursor, previous) {
     try {
       const page = await copies(cursor);
       if (!current()) return;
       previous?.remove();
       for (const candidate of page.items) {
-        const section = savedWritingVersion(candidate, { destination: 'Ask from the cover' });
+        const section = showFiles(savedWritingVersion(candidate, { destination: 'Ask from the cover' }),
+          currentImages(candidate.snapshot ?? {}).map(file => file.file?.name ?? 'Attachment'));
         if (candidate.availability === 'available') {
           const adopt = button('Recover this version', async () => {
             if (!current() || !canRecover()) return;
@@ -634,12 +640,16 @@ function focusPendingSend(item, current = () => true, fallback = null) {
   const active = document.activeElement;
   if (target?.isConnected && !(target.contains(active) && active?.getClientRects().length)) target.focus({ preventScroll: true });
 }
+function keepPendingReplySource(item) {
+  return stackFeed?.keepClosedReplySource(pendingSendReplyTo(item));
+}
 async function handoffReaderSend(p, editor, item, current, owns) {
   const access = listAccessEpoch, destination = topic;
   const available = () => !retired && !registry.disposed && !topicUnavailable && !authorityReviewPending() &&
     topic === destination && listAccessEpoch === access && !item.detached && !editor.unavailable && !editor.conflict && !editor.authorityRecovery &&
     item.authority?.authority_id === registry.runtime.current.authority_id && item.authority?.authority_epoch === registry.runtime.current.authority_epoch;
   if (!current() || !available() || !pendingSendCard(item.id)?.getClientRects().length) return false;
+  const feed = stackFeed, keptSource = keepPendingReplySource(item);
   // close keeps both registered editors locally; its predicate fences input
   // and Reader state that could change during that keep. No command is awaited.
   const finish = cardReplies?.trackReaderHandoff(p, editor, item);
@@ -647,6 +657,7 @@ async function handoffReaderSend(p, editor, item, current, owns) {
   try { handed = await registry.close(p, { current: () => owns() && available() }); }
   finally { finish?.(handed); }
   if (!handed) return false;
+  if (keptSource && feed === stackFeed && available()) feed.arrange();
   if (!registry.current && !registry.pendingOpen && available() && owns(false)) focusPendingSend(item);
   return true;
 }
@@ -739,7 +750,11 @@ function placeSubmittedWriting(editor, item) {
   const task = (async () => {
     const id = item.receipt.result.message_id;
     if (!current()) return false;
-    const regroup = () => item.sourceRef?.kind === 'message' && regroupDossierAfterReply($('messages'), item.sourceRef.id);
+    const regroup = () => {
+      const kept = stackFeed?.keepClosedReplyReceipt(pendingSendReplyTo(item), views.messages.get(id));
+      const grouped = item.sourceRef?.kind === 'message' && regroupDossierAfterReply($('messages'), item.sourceRef.id);
+      return kept || grouped;
+    };
     if (!views.messages.has(id)) {
       const placement = await foregroundRead(registry.cleanup, async options => {
         let seq = item.receipt.result.seq;
@@ -1072,7 +1087,11 @@ function stopReadTracking() {
   seenEntries.clear(); halfShown.clear(); atMiddle.clear();
   if (topic?.kind === 'topic') coverReadEntries.clear();
 }
-function revokeMedia() { for (const url of mediaURLs) URL.revokeObjectURL(url); mediaURLs.clear(); }
+function revokeMedia() {
+  for (const url of mediaURLs) URL.revokeObjectURL(url);
+  mediaURLs.clear();
+  for (const release of readerFileDownloads) release();
+}
 async function present(presentation, timing = null) {
   if (presentation.surface === 'card') { cardReplies?.surface(presentation)?.show(presentation); cardReplies?.paint(); return; }
   if (presentation.surface === 'inline') {
@@ -1371,9 +1390,77 @@ function attachmentControl(attachment, sourceRef, current, notice, keepURL = url
 }
 // One of a Notebook page's images, read through the page at ref (page-image.mjs): the Reader's and a page in place.
 async function pageImage(attachment, ref) { return (await api.media(bootstrap.instance_id, attachment, ref)).blob; }
+function sentAttachmentControl(attachment, sourceRef, current, notice, { topicId = topic?.id, downloads } = {}) {
+  if (attachment.removal) return node('span', removedAttachmentText(attachment), 'attachment-label attachment-removal');
+  if (isPictureAttachment(attachment) && (sourceRef?.kind === 'message' || attachment.inline === true))
+    return readerPicture(attachment, sourceRef, current, notice, topicId);
+  const control = node('button'); control.type = 'button';
+  return sentFileTile(control, { attachment, source: sourceRef, topicId, api, instanceId: bootstrap.instance_id,
+    current: () => control.isConnected && current(), notice, downloads });
+}
+
+function drawCoverPayloadFiles(words, messageId, topicId) {
+  const known = views && feedMessages().get(messageId);
+  const host = node('span', undefined, 'attachments cover-payload-files');
+  const page = shell.page, source = { kind: 'message', id: messageId };
+  const current = () => host.isConnected && shell.page === page && !retired && !api.signedOut &&
+    !topicUnavailable && !authorityReviewPending() && !host.closest('[hidden], details:not([open]), dialog:not([open])');
+  const line = node('span'); line.setAttribute('role', 'status'); line.tabIndex = -1;
+  const paint = attachments => {
+    const original = JSON.stringify(attachments);
+    const showing = () => {
+      if (!current()) return false;
+      const latest = views && feedMessages().get(messageId);
+      return !latest || latest.topic_id === topicId && !latest.withheld && !latest.removal &&
+        JSON.stringify(latest.attachments ?? []) === original;
+    };
+    paintSentAttachmentTiles(host, attachments, { source, topicId, api, instanceId: bootstrap.instance_id,
+      current: showing, notice: failure => showLine(line, failure || '') });
+    host.append(line);
+  };
+  if (known?.topic_id === topicId) {
+    if (!known.withheld && !known.removal && known.attachments?.length) {
+      words.append(host);
+      paint(known.attachments);
+    }
+    return;
+  }
+  const reveal = button('Show attachments', async () => {
+    if (!current()) return;
+    reveal.disabled = true;
+    try {
+      const item = checkedView(await api.view('source', source, { readClass: 'foreground' }), bootstrap.instance_id);
+      if (!current()) return;
+      if (item.topic_id !== topicId || item.source_ref?.id !== messageId || item.withheld || item.removal)
+        throw Error('The attachments are unavailable.');
+      const focused = document.activeElement === reveal;
+      reveal.remove();
+      paint(item.attachments ?? []);
+      if (!item.attachments?.length) showLine(line, 'No attachments.');
+      if (focused) {
+        const target = host.querySelector('button, img');
+        (target ?? line).focus();
+      }
+    } catch (error) {
+      if (current()) { showLine(line, error); reveal.disabled = false; }
+    }
+  });
+  words.append(host);
+  host.append(reveal, line);
+}
+
+const notebookAttachmentOptions = (source, current, notice) => ({
+  source: source.source_ref, scope: source.owner_scope, topicId: source.topic_id ?? (source.owner_scope?.kind === 'topic' ? source.owner_scope.id : null),
+  api, instanceId: bootstrap.instance_id, current, notice,
+});
+
+function notebookPictureMenu(host, attachment, source, current, notice) {
+  bindAttachmentMenu(host, { ...attachmentActions({ ...notebookAttachmentOptions(source, current, notice), attachment, inline: true }),
+    anchor: () => host.querySelector('img') });
+}
 // Reader pictures share the thumbnail reader's verified bytes and lifecycle,
 // and scroll below the message's words at the width of its reading pane.
-function readerPicture(attachment, sourceRef, current, notice) {
+function readerPicture(attachment, sourceRef, current, notice, topicId = topic?.id) {
   const host = node('div', undefined, 'reader-picture');
   const name = attachment.name || 'Image';
   const available = () => !retired && host.isConnected && current();
@@ -1399,6 +1486,9 @@ function readerPicture(attachment, sourceRef, current, notice) {
     if (available()) openThumbnail(host.querySelector('img'), event);
   };
   host.append(retry, open);
+  bindAttachmentMenu(host, { ...attachmentActions({ attachment, source: sourceRef, topicId, api,
+    instanceId: bootstrap.instance_id, current: available, notice, inline: true }),
+    anchor: () => host.querySelector('img') });
   paint();
   return host;
 }
@@ -1406,12 +1496,10 @@ function sourceAttachments(presentation) {
   const { source_ref: ref, attachments } = presentation.source;
   const picture = attachment => ref.kind === 'message' && isPictureAttachment(attachment);
   const items = attachments ?? [];
-  const hasRemoval = items.some(attachment => attachment.removal);
   const pictures = reader.sourcePictures;
   pictures?.replaceChildren();
   const host = $('source-attachments');
-  if (hasRemoval) host.replaceChildren();
-  else reader.drawAttachments(host, items.filter(attachment => !picture(attachment)));
+  host.replaceChildren();
   const removed = [];
   const current = () => registry.isSourceCurrent(presentation) && !registry.current.sourceUnavailable && !registry.current.availabilityUnconfirmed;
   // A refusal names its attachment. An open clears the notice only if this
@@ -1420,7 +1508,7 @@ function sourceAttachments(presentation) {
   let last = null;
   for (const attachment of items) {
     if (attachment.removal) {
-      removed.push(attachmentControl(attachment, ref));
+      removed.push(sentAttachmentControl(attachment, ref));
       continue;
     }
     const mine = {};
@@ -1428,13 +1516,9 @@ function sourceAttachments(presentation) {
       if (failure) { mine.said = [`${attachment.name ?? 'attachment'}:`, failure]; last = mine; reader.notice(mine.said); }
       else if (last === mine && $('reader-notice').textContent === lineText(mine.said)) { reader.notice(''); last = null; }
     };
-    if (picture(attachment)) pictures.append(readerPicture(attachment, ref, current, notice));
-    else if (hasRemoval) {
-      const file = node('span', undefined, 'source-attachment');
-      file.append(node('span', attachment.name ?? attachment.id ?? 'Attached image', 'attachment-label'),
-        attachmentControl(attachment, ref, current, notice));
-      host.append(file);
-    } else host.append(attachmentControl(attachment, ref, current, notice));
+    if (picture(attachment)) pictures.append(readerPicture(attachment, ref, current, notice, presentation.source.topic_id));
+    else host.append(sentAttachmentControl(attachment, ref, current, notice, {
+      topicId: presentation.source.topic_id, downloads: readerFileDownloads }));
   }
   host.append(...removed);
   reader.placeEnd?.();
@@ -2206,6 +2290,7 @@ function paintViews(kind, reactionId = null) {
       // Its images as thumbnails after its words, each read through the message (card-images.mjs, item 474).
       if (adoption) adoptCardImages(card, item, cardImageBytes(item.id));
       paintCardImages(card, item, cardImageBytes(item.id));
+      bindCardImageMenus(card, item);
       // A message between others is one quiet line that opens its card.
       const entry = betweenOthers(item, bootstrap.actor, bootstrap.actor_kind) ? foldCard(card, item, document) : card;
       paintFold(entry, marks?.state(item.id)?.marked === true);
@@ -2430,8 +2515,8 @@ const cardDocumentKey = item => JSON.stringify([item.id, revisionOf(item), item.
 function dropCardDocuments(root = null) {
   for (const [card, state] of cardDocumentStates) if (!root || root === card || root.contains(card)) {
     state.active = false;
-    for (const url of state.urls) URL.revokeObjectURL(url);
-    state.urls.clear(); state.strip.remove(); cardDocumentStates.delete(card);
+    for (const release of state.downloads) release();
+    state.strip.remove(); cardDocumentStates.delete(card);
   }
 }
 function paintCardDocuments(card, item) {
@@ -2446,7 +2531,7 @@ function paintCardDocuments(card, item) {
   // Preserve the native button/link act without also replying or folding.
   strip.addEventListener('click', event => event.stopPropagation());
   strip.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); });
-  const state = { key, epoch, strip, urls: new Set(), active: true };
+  const state = { key, epoch, strip, active: true, downloads: new Set() };
   cardDocumentStates.set(card, state);
   const current = () => {
     const latest = feedMessages().get(item.id);
@@ -2457,8 +2542,9 @@ function paintCardDocuments(card, item) {
   for (const file of files) {
     const row = node('span', undefined, 'card-document');
     const notice = node('span', undefined, 'card-document-notice'); notice.setAttribute('role', 'status'); showLine(notice, '');
-    row.append(attachmentControl(file, { kind: 'message', id: item.id }, current,
-      failure => showLine(notice, failure ? [`${file.name ?? 'attachment'}:`, failure] : ''), url => state.urls.add(url)), notice);
+    row.append(sentAttachmentControl(file, { kind: 'message', id: item.id }, current,
+      failure => showLine(notice, failure ? [`${file.name ?? 'attachment'}:`, failure] : ''),
+      { topicId: item.topic_id, downloads: state.downloads }), notice);
     strip.append(row);
   }
   card.append(strip);
@@ -2466,6 +2552,21 @@ function paintCardDocuments(card, item) {
 // A card's image, read through its message, so only a reader of the message gets it (item 474).
 const cardImageBytes = id => async attachment => (await api.media(
   bootstrap.instance_id, attachment, { kind: 'message', id }, { messagePicture: true })).blob;
+function bindCardImageMenus(card, item) {
+  for (const host of card.querySelectorAll('.card-image')) {
+    const attachment = host.cardAttachment;
+    const current = () => host.isConnected && !retired && !topicUnavailable && !registry?.disposed &&
+      !authorityReviewPending() && feedMessages().get(item.id)?.attachments?.some(file => file.id === attachment.id && file.sha256 === attachment.sha256);
+    let notice = host.querySelector('.card-document-notice');
+    bindAttachmentMenu(host, { ...attachmentActions({ attachment, source: { kind: 'message', id: item.id }, topicId: item.topic_id, api,
+      instanceId: bootstrap.instance_id, current, inline: true, notice: words => {
+        notice ??= node('span', undefined, 'card-document-notice');
+        notice.setAttribute('role', 'status');
+        host.after(notice);
+        showLine(notice, words);
+      } }), anchor: () => host.querySelector('img') });
+  }
+}
 // Prefer the reader’s saved choice. Only agents have default colors.
 const colorShown = (id, kind = 'agent') => id === bootstrap.actor ? null : colors?.color(id, kind) ?? defaultColor(id, kind);
 // Only the label changes; all record lookup, color and routing keep the ID.
@@ -3702,7 +3803,7 @@ function publicCoverRoot(root, id, topicId) {
   return source;
 }
 
-async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, direct }) {
+async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments, attachmentProofs, opener, direct }) {
   const available = () => coverWritingAvailable(topicId);
   const reachable = () => coverAskRecipient(keeper, topicId);
   if (!available()) return;
@@ -3747,8 +3848,12 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, dire
   }
   const p = await cardReplies.open(id, card, { focus: false, coverOnly: true });
   const composer = cardReplies.surface(p), editor = composer?.editor;
-  const held = () => available() && editor && registry.isCurrent(p, editor) && !p.sourceUnavailable &&
-    p.source?.topic_id === topicId && p.source?.source_ref?.id === id && !composer.state().readOnly;
+  const transferLock = Symbol();
+  const presented = () => available() && editor && registry.isCurrent(p, editor) &&
+    p.source?.topic_id === topicId && p.source?.source_ref?.id === id;
+  const held = () => presented() && !p.sourceUnavailable &&
+    !p.availabilityUnconfirmed && !editor.unavailable && !editor.conflict && !editor.authorityRecovery &&
+    (editor.adopting === transferLock || !composer.state().readOnly);
   if (!held()) throw Error('The reply composer is unavailable. Your Ask is kept on the cover.');
   const whisper = p.source.whisper === true;
   if ((fromReader || direct) && whisper) throw Error('This cover belongs to a whisper. Your Ask is kept on the cover.');
@@ -3759,34 +3864,100 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, dire
   const intent = whisper ? null : 'ask';
   const block = quote.excerpt.split('\n').map(line => '> ' + line).join('\n');
   const quoted = `${block}\n\n${body}`;
-  const writing = { ...noWriting(), body: quoted, quotes: [quote], addressees: recipients, intent, whisper,
+  const writing = { ...noWriting(), body: quoted, quotes: [quote], addressees: recipients, attachments, intent, whisper,
     caret: { start: quoted.length, end: quoted.length, direction: 'none' } };
   const draft = editor.draft;
   const sameAsk = WRITING_FIELDS.every(field => field === 'caret' || same(draft[field], writing[field]));
   const openComposer = () => replyInCard(id, card);
-  if (uploadWork(editor) || holdsWriting(draft) && !sameAsk) {
+  if (!sameAsk && (uploadWork(editor) || holdsWriting(draft))) {
     await openComposer();
     throw Error('There is a reply already in the composer. Your Ask is kept on the cover.');
   }
-  if (!sameAsk) editor.receive(writing);
-  const version = editor.localVersion;
-  const current = () => held() && editor.localVersion === version;
-  composer.drawEditor();
-  composer.paintRecipients(); composer.paintChoice();
-  await registry.persistLocal(editor);
-  // Even if the page leaves just after the cover's local copy goes away,
-  // the ordinary draft makes the reply discoverable on the next opening.
-  if (!current()) return;
-  const saved = await registry.flush(editor);
-  if (!current()) return;
-  if ((saved && saved.status !== 'committed') || editor.ackVersion < version || editor.journalError)
-    throw Error('The reply could not be kept in the composer. Your Ask is kept on the cover.');
-  return { current, finish: async () => {
+  const before = editor.localVersion, cycle = editor.clientCycleId;
+  const uploadVersion = editor.uploadState?.revision, reservation = editor.imageReservation;
+  const session = registry.sessionFor(editor), authority = session.authority;
+  const currentDestination = () => held() && editor.localVersion === before && editor.clientCycleId === cycle &&
+    editor.uploadState?.revision === uploadVersion && editor.imageReservation === reservation &&
+    samePin(authority, session.authority) &&
+    samePin(authority, registry.runtime.current);
+  let verified;
+  if (attachments.length) {
+    const descriptors = await Promise.all(attachmentProofs.map(ref => session.uploads.readRetained(ref, { readClass: 'foreground' })));
+    if (!currentDestination()) return;
+    if (descriptors.some(ref => !ref) || descriptors.length !== attachments.length)
+      throw Error('An attachment could not be verified. Your Ask is kept on the cover.');
+    verified = new Map(descriptors.map(ref => [ref.media_id, ref]));
+    if (attachments.some(ref => !verified.has(ref.id)))
+      throw Error('The attachment selection changed. Your Ask is kept on the cover.');
+  }
+  if (session.sends.size) {
+    const deadline = new Deadline(1000, 'Wait for the earlier reply to finish sending, then try this Ask again.');
+    await deadline.bound(Promise.allSettled(session.sends.values()));
+    if (!currentDestination()) return;
+  }
+  // A visible ordinary reply stays locked while the device journal moves
+  // ownership. The cover clear and the new reply are one durable write.
+  const owner = registry;
+  editor.adopting = transferLock;
+  owner.changed(editor);
+  const release = () => {
+    if (editor.adopting === transferLock) {
+      editor.adopting = false;
+      owner.changed(editor);
+    }
+  };
+  let installedVersion;
+  const ownsEditor = () => !owner.disposed && owner.sessions.get(editor.key) === session &&
+    editor.adopting === transferLock && editor.clientCycleId === cycle &&
+    editor.imageReservation === reservation;
+  return { release, keep: async (row, clear) => {
+    const current = () => ownsEditor() && currentDestination();
+    const saved = await session.keepCoverReplacement(async () => {
+      if (!current() || session.unsettledSave() || session.sends.size) return false;
+      const keys = ['draft', 'localVersion', 'offered', 'replyEdit', 'uploadState', 'passiveImages'];
+      const prior = Object.fromEntries(keys.map(key => [key, editor[key]]));
+      let installed, snapshot;
+      try {
+        editor.draft = structuredClone(editor.draft);
+        editor.uploadState = structuredClone(editor.uploadState);
+        if (!sameAsk) editor.receive(writing);
+        if (verified) session.uploads.useVerifiedRetained(verified);
+        installed = Object.fromEntries(keys.map(key => [key, editor[key]]));
+        snapshot = session.snapshot();
+      } finally { Object.assign(editor, prior); }
+      const kept = await owner.journal.transferCover(row, clear, snapshot, current);
+      if (kept && ownsEditor() && editor.localVersion === before) {
+        Object.assign(editor, installed);
+        installedVersion = editor.localVersion;
+      }
+      return kept;
+    });
+    if (installedVersion !== undefined) {
+      owner.changed(editor);
+      if (cardReplies.surface(p) === composer && composer.editor === editor) {
+        composer.drawEditor(); composer.paintRecipients(); composer.paintChoice();
+      }
+    }
+    return saved;
+  }, finish: async () => {
+    const current = () => ownsEditor() && presented() && editor.localVersion === installedVersion;
     if (!current()) return;
-    if (!direct) { await openComposer(); return; }
+    let saved, saveError;
+    if (held()) {
+      try { saved = await owner.flush(editor); } catch (error) { saveError = error; }
+    }
+    if (!current()) return;
+    release();
+    if (!direct || !held() || !samePin(authority, owner.runtime.current) || !samePin(authority, session.authority) ||
+        saveError || saved && saved.status !== 'committed' ||
+        editor.ackVersion < installedVersion || editor.journalError) {
+      await openComposer();
+      if (saveError) throw saveError;
+      return;
+    }
     if (reachable()) await composer.send();
     if (holdsWriting(editor.draft) && held()) {
-      registry.schedule(editor);
+      owner.schedule(editor);
       await openComposer();
     }
   } };
@@ -4662,6 +4833,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
       else if (cue) { cue.textContent = CUE; cue.hidden = false; }
     }
     paintCardImages(card, item, cardImageBytes(id));
+    bindCardImageMenus(card, item);
     paintCardDocuments(card, item);
     paintReleaseCard(card, item);
     paintFoldWords(entry, item);
@@ -5839,13 +6011,15 @@ async function initialize() {
   configureCoverAnswers(() => ({ reactions, changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
   coverAsks = new CoverAsks({ instanceId: bootstrap.instance_id, actor: bootstrap.actor, nameOf: displayActor,
     available: coverWritingAvailable, eligible: coverAskRecipient, replyBelow: (...args) => run(() => replyBelowCover(...args)),
-    transfer: transferCoverAsk, review: showCoverAskRecovery });
-  configureCoverActions({ accept: acceptCoverPayload, privateReply: (id, topicId, ...args) => run(() => {
+    transfer: transferCoverAsk, review: showCoverAskRecovery,
+    members: topicId => whisperPeople().members(topicId), uploadOwner: () => registry });
+  configureCoverActions({ accept: acceptCoverPayload, payloadAttachments: drawCoverPayloadFiles, privateReply: (id, topicId, ...args) => run(() => {
       if (coverWritingAvailable(topicId)) return askFromCover(id, topicId, ...args);
     }),
     writeAsk: (...args) => coverAsks.mount(...args),
     makeRule: (id, topicId, button, quote) => run(() => askFromCover(id, topicId, button, quote, 'tony-hands')),
     sendChoices: sendCoverChoices, useExample: bootstrap.actor_kind === 'human' ? useCoverAsExample : null });
+  configureAttachmentMenus(messageAttachmentMenuActions);
   configureCoverRefresh(() => ({ api, bootstrap: { ...bootstrap, authority: registry?.runtime.current ?? bootstrap.authority },
     changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
   shareLinksFrom(bootstrap.links?.origin);
@@ -6207,7 +6381,11 @@ async function initialize() {
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
     send: (editor, p, replyArchiveConfirmed) => registry.send(editor, { presentation: p, stay: true, replyArchiveConfirmed, timing: beginTiming('send') }),
-    pending: (_p, _editor, item) => Boolean(pendingSendCard(item.id)?.getClientRects().length),
+    pending: (_p, _editor, item) => {
+      if (!pendingSendCard(item.id)?.getClientRects().length) return false;
+      keepPendingReplySource(item);
+      return true;
+    },
     settled: (editor, item) => timingCall(item && registry.sessions.get(editor.key)?.timingFor?.(item), 'endpoint', 'composer_settled'),
     pendingFocus: focusPendingSend,
     sent: (_p, result, current) => focusPendingSend(result, current),
@@ -6220,7 +6398,7 @@ async function initialize() {
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
-    images: topicImages, imageBytes, pageImage, displayRules,
+    images: topicImages, imageBytes, pageImage, notebookPictureMenu, displayRules,
     cancelOpen: () => registry.cancelOpen(),
     noticeSurface: placeUpdateStatus,
     messageChanges: () => messageChanges, toggleMessageChanges,
@@ -6521,7 +6699,7 @@ async function initialize() {
   for (const kind of ['pointercancel', 'keydown']) readerMore.addEventListener(kind, () => { readerCopyHeld = null; });
   readerMore.onclick = () => openReaderMenu();
   const readerDoor = $('reader');
-  const readerMenuHost = target => target.closest('a, button, input, textarea, select, [contenteditable]') ? null : target.closest('.dossier-cover, #source-body');
+  const readerMenuHost = target => target.closest('[data-attachment-menu], a, button, input, textarea, select, [contenteditable]') ? null : target.closest('.dossier-cover, #source-body');
   const cancelReaderHold = menuDoor(readerDoor, readerMenuHost, (host, at) => openReaderMenuAt(at, host), { context: false });
   readerDoor.addEventListener('contextmenu', event => {
     const host = readerMenuHost(event.target);
@@ -6542,7 +6720,7 @@ async function initialize() {
   $('reader-star').onclick = () => starFromReader();
   $('reader-aside').onclick = () => asideFromReader();
   const cancelDossierHold = menuDoor($('messages'), target => {
-    if (target.closest('[data-thumb-chip], a, input, textarea, select, [contenteditable]')) return null;
+    if (target.closest('[data-thumb-chip], [data-attachment-menu], a, input, textarea, select, [contenteditable]')) return null;
     const section = target.closest('.reply-stack');
     if (section?.parentElement === $('messages') && (target === section || target.closest('.stack-head, .stack-frame-head, .stack-toggle'))) return section;
     return target.closest('.dossier-cover') ?? entryOf($('messages'), target);
@@ -7954,22 +8132,51 @@ function railDossierTagAnchor(rail, row, id) {
 
 let railTagCommands = null;
 
-function tagRailResource(row, focusTarget = row) {
-  const handles = shell.handles, rail = row?.closest?.('#things'), resource = row?.railTagResource;
-  if (!topic || !registry || !handles || !rail || !resource || resource.writable === false ||
+async function messageAttachmentMenuActions(file, anchor, active, notice) {
+  const handles = shell.handles;
+  if (!handles || retired) return [];
+  const current = () => active() && shell.handles === handles && !retired &&
+    handles.current?.() !== false && handles.readable?.() !== false;
+  const items = [];
+  if (topic?.id === file.topic_id && bootstrap.actor_kind === 'human' && canReadOpenDossiers()) {
+    const resource = { target: { media_id: file.attachment.id, topic_id: file.topic_id }, title: file.attachment.name };
+    items.push({ label: 'Tags…', glyph: 'dossier', keys: '⌥T', act: () => {
+      if (current()) tagRailResource(anchor, anchor, resource);
+    } });
+  }
+  const plan = await fileArchive.prepare(handles, file, current).catch(() => null);
+  if (plan && current()) items.push(fileArchive.item(handles, plan, current, (words, undo) => {
+    if (!undo) { notice(words); return; }
+    const line = node('span', words, 'attachment-action-notice');
+    line.setAttribute('role', 'status');
+    const restore = button('Undo', async () => {
+      try { await undo(); line.remove(); handles.menuChanged?.(); }
+      catch (error) { if (line.isConnected) notice(error); }
+    });
+    line.append(' ', restore);
+    (anchor.closest('.attachments, .reader-picture, .card-images') ?? anchor.parentElement)?.after(line);
+  }));
+  return items;
+}
+
+function tagRailResource(row, focusTarget = row, resource = row?.railTagResource) {
+  const handles = shell.handles, rail = row?.closest?.('#things');
+  if (!topic || !registry || !handles || !resource || resource.writable === false ||
       !canReadOpenDossiers() || bootstrap.actor_kind !== 'human' || handles.topic?.id !== topic.id) return false;
   const target = resource.target, workspace = topic.workspace_id;
   if (target.link_seq === undefined ? target.topic_id !== topic.id : target.workspace_id !== workspace) return false;
   const identity = JSON.stringify(target);
   if (!visibleRailTagControl(row)) return false;
-  const locate = () => [...rail.querySelectorAll(railTagRowSelector)]
-    .find(item => item.railTagResource?.writable !== false && JSON.stringify(item.railTagResource?.target) === identity && visibleRailTagControl(item));
+  const locate = () => rail ? [...rail.querySelectorAll(railTagRowSelector)]
+    .find(item => item.railTagResource?.writable !== false && JSON.stringify(item.railTagResource?.target) === identity && visibleRailTagControl(item))
+    : visibleRailTagControl(row) ? row : null;
   const focusedImage = focusTarget?.matches?.('img.image-thumb');
   const current = () => shell.handles === handles && canReadOpenDossiers() &&
     handles.current?.() !== false && handles.readable?.() !== false;
   dossierTags?.close();
   dossierTags = openDossierTagPicker({
-    anchor: row, ...railTagAnchor(rail, row, locate), isCurrent: current,
+    anchor: row, ...(rail ? railTagAnchor(rail, row, locate)
+      : { resolveAnchor: locate, watchAnchor: row.closest('article, dialog') ?? row.parentElement }), isCurrent: current,
     resolveFocus: present => focusedImage && visibleRailTagControl(present.querySelector('img.image-thumb'))
       ? present.querySelector('img.image-thumb') : present,
     dossierName: resource.title, outcomeName: here?.title || 'this outcome',
@@ -8000,7 +8207,7 @@ function tagRailResource(row, focusTarget = row) {
       }).catch(callbacks.refused);
     },
   });
-  placeRailTagPicker(rail);
+  if (rail) placeRailTagPicker(rail);
   return true;
 }
 
@@ -8035,12 +8242,16 @@ function openNotebook(id, options = {}) {
 // An outcome's Notebook page opening in place, on a page of the outcome's with no
 // topic of its own: the outcome's page, its pipeline, its Measurements, a new topic.
 function pagesInPlace(workspace,recorded) {
+  const page = shell.page;
   const reads=new PageReads({recorded,send:(id,revision)=>{
     const {authority_id,authority_epoch}=bootstrap.authority;
     return api.command({v:1,instance_id:bootstrap.instance_id,operation_id:crypto.randomUUID(),kind:'memory.read',
       target:{item_id:id},expected:{authority:{authority_id,authority_epoch}},args:{revision}});
   }});
-  pageHere=new PageHere({host:$('page-here'),reads,read:ref=>pipelineView('source',ref),status:id=>pipelineView('memory_status',{item_id:id}),media:pageImage,cards:id=>routeHref({kind:'cards',id,view:'text'}),passages:notebookPassagesOf()});pageHereOutcome=workspace;
+  pageHere=new PageHere({host:$('page-here'),reads,read:ref=>pipelineView('source',ref),status:id=>pipelineView('memory_status',{item_id:id}),media:pageImage,cards:id=>routeHref({kind:'cards',id,view:'text'}),passages:notebookPassagesOf(),
+    pictureMenu: notebookPictureMenu, fileTiles: (host, source, current, notice) =>
+      paintSentAttachmentTiles(host, (source.attachments ?? []).filter(file => !isPictureAttachment(file) || file.removal),
+        notebookAttachmentOptions(source, () => !retired && shell.page === page && host.isConnected && current(), notice))});pageHereOutcome=workspace;
   const shown=pageHere;followCommits(()=>shown.follow());
 }
 // The outcome's own page lists its Notebook pages first, each opening
