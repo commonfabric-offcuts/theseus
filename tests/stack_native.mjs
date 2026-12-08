@@ -6584,6 +6584,45 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // it: every message stays reachable in place, and what Core stores (the order, the names, the folds) changes only by
   // the reader's own acts, never by how the page shows them. Phones are checked at 320, 375 and 390 wide.
   const PHONES = [320, 375, 390];
+  for (const device of ['laptop', 'phone']) for (const theme of ['light', 'dark']) {
+    await check(`reading item 604 folded dossier rows reserve space for the author ${device} ${theme}`, async () => {
+      const topic = `folded-author-${device}-${theme}`;
+      const reply = { reply_to: 'root', addressees: [facts.actor],
+        reply_without_quote: 'The fixture checks the byline on the whole row.' };
+      const long = 'The preview runs all the way across the row with several lines of words. '.repeat(6);
+      const ids = await seed(topic, [
+        ['root', { sender: other, join: true, addressees: [facts.actor], body: 'Notes for a long day.',
+          read: true, divergence_reason: 'Independent folded byline fixture.' }],
+        ['shortName', { ...reply, sender: other, body: long }],
+        ['longName', { ...reply, sender: 'smarter-agent', join: true, body: long }],
+        ['last', { ...reply, sender: other, body: 'The last reply is a whole card.' }],
+      ]);
+      await dossierFold(topic, ids.shortName);
+      await dossierFold(topic, ids.longName);
+      const p = await open(topic, device, topic, ids.root, 'window.holdReads = true;');
+      try {
+        await dossierTheme(p, theme);
+        await fullyOpen(p, device, ids);
+        const targets = [ids.shortName, ids.longName].map(id => card(id) + ' > .message-folded');
+        await centre(p, targets[1]);
+        await atRest(p, targets[1]);
+        const rows = await p.evaluate(`${JSON.stringify(targets)}.map(selector=>{
+          const row=document.querySelector(selector), name=row.querySelector('.folded-author'), words=row.querySelector('.folded-words');
+          const short=name.querySelector('[aria-hidden=true]'), full=name.querySelector('.sr-only');
+          return { shown:(short??name).textContent, full:full?.textContent??name.textContent,
+            nameFits:name.clientWidth+1>=name.scrollWidth, wordsClip:words.clientWidth>0&&words.scrollWidth>words.clientWidth,
+            rightFits:Math.abs(words.getBoundingClientRect().right-row.getBoundingClientRect().right)<=1,
+            wholePageFits:document.documentElement.scrollWidth===innerWidth };
+        })`);
+        assert.ok(rows.every(row => row.nameFits), `both author labels fit: ${JSON.stringify(rows)}`);
+        assert.deepEqual(rows.map(row => [row.shown, row.full]), [['aim-core', 'aim-core'], ['smarter-agen…', 'smarter-agent']]);
+        assert.ok(rows.every(row => row.wordsClip && row.rightFits && row.wholePageFits), `only the previews clip to their available space: ${JSON.stringify(rows)}`);
+        await shot(p, `604-${device}-${theme}`);
+        assert.deepEqual(p.errors, []);
+      } finally { await p.close(); }
+    });
+  }
+
   const widthsOf = device => (device === 'phone' ? PHONES : [DEVICES.laptop.width]);
   const atWidth = (p, device, width) => (device === 'phone' ? p.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true }) : null);
   const storedActs = async topic => (await view('message_acts', { topic_id: topic })).items.map(item => [item.message_id, Boolean(item.acts.folded), Boolean(item.acts.starred), item.acts.name?.text ?? null]).sort();
