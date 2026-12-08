@@ -141,8 +141,28 @@ async function check({ origin, actor, agent }, width, look) {
     await field.press('Escape');
     await field.waitFor({ state: 'detached' });
     assert.equal((await source()).revision, 3);
+
+    // A person who opens a message link and chooses Edit in the Reader keeps
+    // the Reader's controls and its own Cancel behavior.
+    await page.goto(origin + '/?' + new URLSearchParams({ topic, message: id }));
+    const reader = page.locator('#reader[open]');
+    await reader.getByText('Printed labels are ready elsewhere.', { exact: true }).filter({ visible: true }).waitFor();
+    await press(reader.locator('#reader-menu'));
+    await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+    const readerField = reader.locator('#message-edit-field');
+    await readerField.waitFor();
+    assert.equal(await readerField.inputValue(), 'Text that stays after Cancel');
+    await press(reader.getByRole('button', { name: 'Cancel' }));
+    await readerField.waitFor({ state: 'hidden' });
+    assert.equal(await reader.isVisible(), true);
+    assert.equal(await reader.locator('#reader-menu').evaluate(menu => menu === document.activeElement), true);
+    await press(reader.locator('#reader-menu'));
+    await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+    await readerField.waitFor();
+    assert.equal(await readerField.inputValue(), 'Printed labels are ready elsewhere.');
+    assert.equal((await source()).revision, 3);
     assert.deepEqual(errors, []);
-    observations.push({ key, folded: true, sentFolded, exactSave: true, conflict: true, focus: true, noSourceOnEdit: true });
+    observations.push({ key, folded: true, sentFolded, exactSave: true, conflict: true, focus: true, noSourceOnEdit: true, readerCancel: true });
   } catch (error) {
     await page.screenshot({ path: join(out, key + '-failure.png') });
     throw error;

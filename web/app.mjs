@@ -4427,6 +4427,7 @@ async function editMessageInCard(id) {
       card.querySelector(':scope > .message-preview').before(host);
       card.dataset.cardEdit = '';
     });
+    menu?.paintBar();
     session.host = host;
     session.opener = card;
     const view = new MessageEdit({ host, writing, doc: document,
@@ -4500,7 +4501,10 @@ function leaveEdit(session, { closing = false } = {}) {
       session.host?.remove();
       if (session.opener) delete session.opener.dataset.cardEdit;
     };
-    if (session.host?.isConnected && !retired) keepListAnchor(remove); else remove();
+    if (session.host?.isConnected && !retired) {
+      keepListAnchor(remove);
+      menu?.paintBar();
+    } else remove();
     if (!closing && !retired && session.opener?.isConnected) session.opener.focus({ preventScroll: true });
     return;
   }

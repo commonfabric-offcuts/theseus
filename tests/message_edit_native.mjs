@@ -57,7 +57,7 @@ export const EDIT_FAULTS = `(()=>{window.edits=0;window.session=[];window.faultO
   return go(fault==='drop')};})()`;
 
 export async function editChecks({ check, until, view, control, facts, shot = async () => {}, engine = 'chrome' }, helpers) {
-  const { seed, open, centre, tap, press, lit, light, openReader, closeReader, readerOn, into, valueOf, card, words, DEVICES } = helpers;
+  const { seed, open, centre, tap, press, lit, light, closeReader, readerOn, into, valueOf, card, words, DEVICES } = helpers;
   await messageChanges1169({ check, until, control, shot }, helpers);
   const FIELD = '#message-edit-field', EDIT = '#message-edit';
   const button = act => `${EDIT} button[data-act=${act}]`;
@@ -190,6 +190,24 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     return p.evaluate(`[...document.querySelectorAll('.message-menu-list button')].map(b=>b.firstChild.textContent)`);
   };
 
+  // The same-topic message link opens the Reader without using the feed's edit
+  // or reply actions. Use it for tests of the Reader and its edit session.
+  const openReader = async (p, device, id, starts) => {
+    const locator = '#edit-test-reader-link';
+    await p.evaluate(`(() => {
+      const link = document.createElement('a');
+      const url = new URL(location.href);
+      url.searchParams.set('message', ${JSON.stringify(id)});
+      link.id = '${locator.slice(1)}';
+      link.href = url.href;
+      link.textContent = 'Read the message';
+      link.style.cssText = 'position:fixed;left:10px;top:20px;z-index:25';
+      document.querySelector('#messages').append(link);
+    })()`);
+    await press(p, device, locator);
+    await until(async () => (await readerOn(p))?.startsWith(starts), `${device}: the source link opens the Reader`);
+    await p.evaluate(`document.querySelector('${locator}')?.remove()`);
+  };
   const editInReader = async (p, device, id) => {
     await openReader(p, device, id, '');
     await readerMenu(p);
@@ -288,9 +306,9 @@ export async function editChecks({ check, until, view, control, facts, shot = as
 
   await check('reading edit mode is offered on a person\'s dossier reply and in its Reader', async () => {
     const topic = 'edit-dossier-laptop', ids = await seed(topic, [
-      ['root', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Which room should we use?' }],
-      ['middle', { sender: 'aim-ux', join: true, reply_to: 'root', addressees: [facts.actor], body: 'The small room is free.' }],
-      ['mine', { sender: 'person', reply_to: 'root', body: 'My reply in the stack.' }],
+      ['root', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Which room should we use?', divergence_reason: 'A separate room-planning dossier.' }],
+      ['middle', { sender: 'aim-ux', join: true, reply_to: 'root', addressees: [facts.actor], body: 'The small room is free.', reply_without_quote: 'The fixture answers the root as a whole.' }],
+      ['mine', { sender: 'person', reply_to: 'root', body: 'My reply in the stack.', reply_without_quote: 'The fixture answers the root as a whole.' }],
     ]);
     const p = await open(topic, 'laptop', topic, ids.root, EDIT_FAULTS);
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.mine))})?.closest('.reply-stack'))`), 'the person\'s reply is a row of the stack');
@@ -411,7 +429,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     const topic = 'edit-unloaded-laptop', ids = await seed(topic, [
       ['mine', { sender: 'person', body: 'Ship it at 5.' }],
       ...Array.from({ length: 31 }, (_, n) => [`said${n}`, { sender: 'person', body: `Another word of mine, ${n + 1}.` }]),
-      ['reply', { sender: 'aim-core', join: true, reply_to: 'mine', addressees: [facts.actor], body: 'On it.' }],
+      ['reply', { sender: 'aim-core', join: true, reply_to: 'mine', addressees: [facts.actor], body: 'On it.', reply_without_quote: 'The fixture answers the earlier message as a whole.' }],
     ]);
     const p = await open(topic, 'laptop', topic, ids.reply, EDIT_FAULTS);
     const line = () => p.evaluate(`document.querySelector(${JSON.stringify(card(ids.reply) + ' > .message-reply-to')})?.textContent ?? null`);
