@@ -113,6 +113,14 @@ class EmojiCase(ReactionCase):
         self.assertEqual(error.exception.code, "RECORDS_WOULD_BE_LOST")
         self.assertEqual(self.reactions(message)["emoji_revisions"], {"🚀": 2})
 
+    def test_emoji_18_reaction_can_be_added_and_removed(self):
+        message = self.post()
+        emoji = "\U0001faeb"
+        self.assertEqual(self.committed(self.react(message, emoji))["emoji"], emoji)
+        self.assertEqual(self.reactions(message)["emoji"][0]["emoji"], emoji)
+        self.committed(self.react(message, emoji, on=False, revision=1))
+        self.assertEqual(self.reactions(message)["emoji_revisions"], {emoji: 2})
+
     def test_invalid_values_and_distinct_emoji(self):
         message = self.post()
         for emoji in ("", "ok", "🚀🚀", "❤️️", "👍"):

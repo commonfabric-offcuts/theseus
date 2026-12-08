@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-# Derived from Unicode Emoji 17.0 emoji-test.txt.
-# https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt
+# Derived from Unicode Emoji 18.0 emoji-test.txt.
+# https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt
+# Source SHA-256 8f3735cda1f92a779d78af67cf86066bb1f07143dc22f2ac29394d9bc57ab21a
 # Unicode license and copyright notice in aim_next/UNICODE-LICENSE.txt.
 # Keep the qualified and accepted alternate forms separate so malformed
 # presentation selectors cannot be stripped into valid input.
@@ -337,6 +338,8 @@ QUALIFIED = """
 🇹🇹 🇹🇻 🇹🇼 🇹🇿 🇺🇦 🇺🇬 🇺🇲 🇺🇳 🇺🇸 🇺🇾 🇺🇿 🇻🇦
 🇻🇨 🇻🇪 🇻🇬 🇻🇮 🇻🇳 🇻🇺 🇼🇫 🇼🇸 🇽🇰 🇾🇪 🇾🇹 🇿🇦
 🇿🇲 🇿🇼 🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿
+🫫 🫹 🫹🏻 🫹🏼 🫹🏽 🫹🏾 🫹🏿 🫺 🫺🏻 🫺🏼 🫺🏽 🫺🏾
+🫺🏿 🫌 🫝 🛙 🪋 🪌 🪍
 """.split()
 
 ALTERNATES = """

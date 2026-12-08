@@ -222,7 +222,7 @@ can read from someone else. Use `aim-next react MESSAGE '🚀'` and append
 uses `message.thumb` and keeps the effects described above. Skin tone variants
 are separate emoji. Go-ahead buttons continue to use `message.answer`.
 
-Core accepts one emoji from the [Unicode Emoji 17.0 data](https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt).
+Core accepts one emoji from the [Unicode Emoji 18.0 data](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt).
 It stores the fully qualified form, so variants with and without the optional
 emoji presentation selector share a reaction. Each actor's emoji revision is
 0 before the first reaction, odd when present and even after removal. The
