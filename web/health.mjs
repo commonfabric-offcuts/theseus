@@ -150,6 +150,9 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
   }
   if (typeof answer.release_gap === 'string' && answer.release_gap) problems.push(answer.release_gap);
   if (typeof answer.queue_build_warning === 'string' && answer.queue_build_warning) problems.push(answer.queue_build_warning);
+  if (Array.isArray(answer.queue_review_warnings)) {
+    problems.push(...answer.queue_review_warnings.filter(line => typeof line === 'string' && line));
+  }
   return problems;
 }
 
