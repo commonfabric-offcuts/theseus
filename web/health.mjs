@@ -93,6 +93,13 @@ function signalRecipients(answer) {
   return signal?.recipients ?? (signal ? [{ ...signal, recipient: 'tony', name: 'Tony' }] : []);
 }
 
+function waitingLine(key, label, report, link, moreWords) {
+  const { items, more } = report;
+  const summary = more ? `At least ${count(items.length + 1)} waiting on agents` : `${count(items.length)} waiting on agents`;
+  return { group: 'Theseus', key, label, summary, links: items.map(link),
+    details: more ? [moreWords] : [], bad: true };
+}
+
 function mailWatcherPhrase(watcher, now) {
   if (watcher.state === 'watching') return `Running since ${at(watcher.started_ms, now)}`;
   if (watcher.state === 'retrying') return `Retrying since ${at(watcher.since_ms, now)}`;
@@ -274,6 +281,24 @@ export function healthLines(answer, { now, feed } = {}) {
       summary = `${summary.replace(/\.$/, '')} · Last email posted ${at(watcher.last_email_posted_ms, now)}`;
     }
     lines.push({ group: 'Theseus', key: 'mail-watcher', label: 'Mail watcher', summary, details: [], bad: watcher.red });
+  }
+  const refreshes = answer.refresh_requests;
+  if (refreshes?.items.length) {
+    lines.push(waitingLine('refresh-requests', 'Refresh requests', refreshes, row => ({
+      topic_id: row.topic_id,
+      message_id: row.message_id,
+      label: `${row.kind === 'cover_refresh' ? 'Cover refresh' : 'Message update'} in ${row.topic_title}`,
+      detail: `Waiting on ${row.agent} since ${at(row.requested_ms, now)}`,
+    }), 'More refresh requests are waiting.'));
+  }
+  const ownerPosts = answer.owner_posts;
+  if (ownerPosts?.items.length) {
+    lines.push(waitingLine('owner-posts', 'Owner posts', ownerPosts, row => ({
+      topic_id: row.topic_id,
+      message_id: row.message_id,
+      label: row.topic_title,
+      detail: `Waiting on ${row.agent} since ${at(row.sent_ms, now)}`,
+    }), 'More owner posts are waiting.'));
   }
   const server = answer.server;
   if (server) {
@@ -506,6 +531,14 @@ export class HealthPage {
         const work=line.execution.work, link=this.el('a',line.execution.state==='waiting'?'Open the question':'Open queued work');
         link.href='/?'+new URLSearchParams({topic:work.topic_id,message:work.message_id});
         const row=this.el('p');row.append(link);details.append(row);
+      }
+      for (const item of line.links ?? []) {
+        const link = this.el('a', item.label);
+        link.href = '/?' + new URLSearchParams({ topic: item.topic_id, message: item.message_id });
+        const row = this.el('p');
+        row.append(link);
+        if (item.detail) row.append(' · ' + item.detail);
+        details.append(row);
       }
       for (const words of line.details) details.append(this.el('p', words, 'muted'));
       for (const measure of line.measures ?? []) {

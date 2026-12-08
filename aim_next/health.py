@@ -53,7 +53,7 @@ import os
 import re
 import uuid
 
-from .contract import ACTOR_SEAT_ENDED, Refusal
+from .contract import ACTOR_SEAT_ENDED, Refusal, _prefix
 from .database_contention import longest_write
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
@@ -951,6 +951,36 @@ class Health:
         unit = 'item' if waiting == 1 else 'items'
         return f'No release in {elapsed_ms // MINUTE_MS} min; {waiting} approved {unit} waiting'
 
+    def _health_owner_posts(self, db, actor, workspace_id, before_ms):
+        # Scope to the pipeline owner's writing and the indexed replies to each
+        # post. Reading or acknowledging a delivery does not answer the post.
+        rows = db.execute(
+            "SELECT m.id AS message_id,m.topic_id,m.sent_ms,a.name,"
+            "substr(CAST(t.title AS BLOB),1,256) AS topic_title "
+            "FROM messages m JOIN topics t ON t.id=m.topic_id "
+            "JOIN json_each(m.addressees) addressed JOIN actors a ON a.id=addressed.value "
+            "WHERE m.author_id=(SELECT owner_id FROM workspaces WHERE id=?) AND m.sent_ms<=? "
+            "AND m.private_to IS NULL AND m.writer_id IS NULL "
+            "AND (m.operation_id IS NULL OR m.operation_id NOT LIKE 'cli-%') AND a.kind='agent' "
+            "AND NOT EXISTS (SELECT 1 FROM message_removals removed WHERE removed.message_id=m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.reply_to=m.id AND q.author_id=a.id "
+            "AND q.private_to IS NULL AND NOT EXISTS (SELECT 1 FROM message_removals removed WHERE removed.message_id=q.id)) "
+            "ORDER BY m.seq DESC,a.id", (workspace_id, before_ms))
+        items = []
+        for row in rows:
+            try:
+                self._topic(db, actor, row["topic_id"])
+            except Refusal as error:
+                if error.code != "FORBIDDEN":
+                    raise
+                continue
+            if len(items) == 5:
+                return {"items": items, "more": True}
+            title, _ = _prefix(row["topic_title"], 256)
+            items.append({"topic_id": row["topic_id"], "message_id": row["message_id"],
+                          "topic_title": title, "sent_ms": row["sent_ms"], "agent": row["name"]})
+        return {"items": items, "more": False} if items else None
+
     def _view_health(self, db, actor, args):
         """The runner, each agent's waiting work and wakes, the Mac's load and the latest release, read together."""
         from .delivery import _now_ms
@@ -1049,8 +1079,14 @@ class Health:
             answer['mail_watcher'] = watcher
         if release_gap is not None:
             answer['release_gap'] = release_gap
+        refreshes = self._health_refresh_requests(db, actor, now - 10 * MINUTE_MS)
+        if refreshes is not None:
+            answer['refresh_requests'] = refreshes
         from . import queue_wake
         if workspace_id is not None:
+            owner_posts = self._health_owner_posts(db, actor, workspace_id, now - 5 * MINUTE_MS)
+            if owner_posts is not None:
+                answer["owner_posts"] = owner_posts
             _, warning = queue_wake.build_target(self, db, now, workspace_id)
             if warning is not None:
                 answer['queue_build_warning'] = warning
@@ -1173,6 +1209,21 @@ def report_lines(answer, at):
     lines.extend(quotas)
     if watcher_words is not None:
         lines.append("Mail watcher: " + watcher_words)
+    refreshes = answer.get("refresh_requests")
+    if refreshes:
+        lines.append("Refresh requests waiting on agents:")
+        for row in refreshes["items"]:
+            kind = "Cover refresh" if row["kind"] == "cover_refresh" else "Message update"
+            lines.append(f"  {row['agent']} · {kind} in {row['topic_title']} · requested {at(row['requested_ms'])}")
+        if refreshes["more"]:
+            lines.append("  More refresh requests are waiting.")
+    posts = answer.get("owner_posts")
+    if posts:
+        lines.append("Owner posts waiting on agents:")
+        for row in posts["items"]:
+            lines.append(f"  {row['agent']} · {row['topic_title']}" + when(row["sent_ms"], "posted"))
+        if posts["more"]:
+            lines.append("  More owner posts are waiting.")
     for person in signal_people:
         signal_summary = [
             f"{number:,} {words}" for number, words in (

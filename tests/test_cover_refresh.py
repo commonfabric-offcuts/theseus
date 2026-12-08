@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+from unittest.mock import patch
 
 from aim_next import Store
 from aim_next.contract import StoreError
@@ -115,6 +116,28 @@ class CoverRefreshCase(ReaderCase):
         for _ in range(3):
             self.read()
         self.assertEqual(self.records(), snapshot, "reading never completes, migrates or publishes")
+
+    def test_health_shows_aged_refresh_until_the_requested_write(self):
+        health = lambda actor: self.store.view(actor, "health", {})
+        self.assertNotIn("refresh_requests", health("agent-b"))
+        request = self.committed(self.refresh())["refresh"]
+        self.committed(self.refresh(actor="agent-a"))
+        self.assertNotIn("refresh_requests", health("agent-b"))
+        with patch("aim_next.delivery._now_ms", return_value=request["at_ms"] + 600_000):
+            title = self.store.view("agent-b", "topic", {"topic_id": "t1"})["topic"]["title"]
+            report = health("agent-b")["refresh_requests"]
+            self.assertEqual(report, {
+                "items": [{"kind": "cover_refresh", "topic_id": "t1", "message_id": self.root,
+                           "topic_title": title, "requested_ms": request["at_ms"], "agent": "agent-b"}],
+                "more": False,
+            })
+            self.assertEqual(health("owner")["refresh_requests"], report)
+            self.assertNotIn("refresh_requests", health("outsider"))
+            delivery = next(row for row in self.store.view("agent-b", "deliveries", {})["items"] if row.get("request"))
+            self.committed(self.command("delivery.ack", target={"delivery_id": delivery["id"]}, actor="agent-b"))
+            self.assertEqual(health("agent-b")["refresh_requests"], report)
+            self.write({"stands": "The road is open"})
+            self.assertNotIn("refresh_requests", health("agent-b"))
 
     def test_real_changed_agent_cover_completes_atomically_and_preserves_payload(self):
         pending = self.committed(self.refresh())["refresh"]

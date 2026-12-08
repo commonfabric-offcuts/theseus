@@ -1447,6 +1447,26 @@ class ReleaseGapCase(PipelineCase):
         self.assertEqual(self.store.view('owner', 'health', {})['work_pipeline_id'], 'w1')
         self.assertIsNone(self.store.view('outsider', 'health', {})['work_pipeline_id'])
 
+    def test_health_aged_owner_posts_clear_after_the_addressed_agent_replies(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.participation('agent-b', True)
+        recent = self.store.view('owner', 'health', {})['read_ms']
+        owner_post = self.post('Owner update', actor='owner', addressees=['agent-a'], intent='tell')
+        private_post = self.post('Private update', actor='owner', addressees=['agent-a'], whisper=True)
+        agent_post = self.post('Another agent update', actor='agent-b', addressees=['agent-a'], intent='tell')
+        self.assertNotIn('owner_posts', self.store.view('agent-a', 'health', {}))
+        with mock.patch('aim_next.delivery._now_ms', return_value=recent + 301_000):
+            posts = self.store.view('agent-a', 'health', {})['owner_posts']['items']
+            self.assertEqual([(row['message_id'], row['agent']) for row in posts], [(owner_post, 'agent-a')])
+            self.assertNotIn(private_post, [row['message_id'] for row in posts])
+            self.assertNotIn(agent_post, [row['message_id'] for row in posts])
+            self.assertNotIn('owner_posts', self.store.view('outsider', 'health', {}))
+            for author in ('agent-b', 'agent-a'):
+                self.post('I checked it.', actor=author, reply_to=owner_post, reply_without_quote='The complete update.')
+                if author == 'agent-b':
+                    self.assertIn('owner_posts', self.store.view('agent-a', 'health', {}))
+            self.assertNotIn('owner_posts', self.store.view('agent-a', 'health', {}))
+
     def test_health_release_gap_uses_deployment_order_and_breaks_ties_by_number(self):
         self.committed(self.on(ships_in_releases=True))
         self.add('Next review', section='next')
