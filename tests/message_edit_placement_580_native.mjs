@@ -91,6 +91,7 @@ async function check({ origin, actor, agent }, width, look) {
     }
     await page.screenshot({ path: join(out, key + '-moved.png') });
 
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await marker.focus();
     await page.keyboard.press('Enter');
     await page.waitForFunction(id => document.activeElement?.dataset.id === id, revision);
@@ -98,6 +99,7 @@ async function check({ origin, actor, agent }, width, look) {
       node.classList.contains('waiting-landing'), getComputedStyle(node).outlineWidth,
       getComputedStyle(node).animationName, getComputedStyle(node).animationDelay,
     ]), [true, '2px', 'waiting-landing-fade', '1.5s']);
+    await edited.screenshot({ path: join(out, key + '-landing-outline.png'), animations: 'allow' });
     assert.equal(await page.locator('#new-message-sheet').evaluate(sheet => sheet.open), false);
     if (width === 390) {
       await marker.tap();
@@ -110,7 +112,6 @@ async function check({ origin, actor, agent }, width, look) {
       node.classList.contains('waiting-landing'), getComputedStyle(node).outlineWidth,
       getComputedStyle(node).animationName,
     ]), [true, '2px', 'none']);
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await press(dossier.getByRole('button', { name: /Go to your message from/ }));
     await page.waitForFunction(id => document.activeElement?.dataset.id === id, revision);
     const changes = edited.getByRole('button', { name: 'Changes', exact: true });
