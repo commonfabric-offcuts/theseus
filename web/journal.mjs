@@ -110,6 +110,12 @@ export class RecoveryJournal {
       return removed;
     });
   }
+  transferCover(source, cleared, destination, guard) {
+    return this.enqueue(source.editorKey, () => this.enqueue(destination.key, () => {
+      if (!guard()) return false;
+      return this.backend.transferCover(source, this.row(cleared), this.row(destination), guard);
+    }));
+  }
   retireAcknowledged(editorKey, candidate, confirm) { return this.backend.retireAcknowledged(editorKey, candidate, confirm); }
   retireImageCandidate(editorKey, candidate, prove) { return this.backend.retireImageCandidate?.(editorKey, candidate, prove); }
   changeCandidateImages(editorKey, candidate, action) { return this.backend.changeCandidateImages(editorKey, candidate, action); }
@@ -403,6 +409,38 @@ export async function openJournal({ instanceId, actor, person = false, win = glo
         if (!--remaining) { store.put(next); finish(true); }
       });
     })),
+    transferCover: (source, cleared, destination, guard) => transact('readwrite', (store, finish, get) => {
+      scopedKey(source.editorKey);
+      scopedKey(destination.editorKey);
+      const left = source.snapshot.context, right = destination.snapshot.context;
+      if (left.sourceRef.kind !== 'cover' || right.sourceRef.kind !== 'message' ||
+          left.sourceRef.id !== right.sourceRef.id || left.topicId !== right.topicId ||
+          source.id !== cleared.id || source.writerId !== writerId || destination.writerId !== writerId ||
+          !valid(cleared, source.editorKey) || !valid(destination, destination.editorKey) ||
+          holdsWriting(cleared.snapshot.draft) || cleared.snapshot.format !== 1)
+        throw Error('The cover and reply do not share the expected writing destination.');
+      get(source.id, current => {
+        if (!valid(current, source.editorKey) || current.stamp !== source.stamp ||
+            current.active !== 1 || current.superseded_by || !held.has(writerId) || !guard()) { finish(false); return; }
+        get(destination.id, previous => {
+          if (previous && (!valid(previous, destination.editorKey) || previous.superseded_by)) { finish(false); return; }
+          const refs = current.snapshot.uploadState?.entries.map(file => file.bytes_ref).filter(Boolean) ?? [];
+          const move = () => {
+            if (!guard()) { finish(false); return; }
+            for (const ref of refs) store.delete(ref);
+            store.put(cleared);
+            store.put(destination);
+            finish(true);
+          };
+          if (!refs.length) { move(); return; }
+          let pending = refs.length;
+          for (const ref of refs) get(ref, bytes => {
+            if (!validBytes(bytes, current)) throw Error('The selected file bytes could not be retired.');
+            if (!--pending) move();
+          });
+        });
+      });
+    }),
     adopt: async (key, { id, stamp }, guard = () => true, { replaceEmpty = null } = {}) => {
       scopedKey(key);
       const source = await transact('readonly', (_store, finish, get) => get(id, finish));

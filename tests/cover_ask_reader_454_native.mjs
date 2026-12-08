@@ -149,7 +149,7 @@ try {
         assert.deepEqual(state.draft.addressees, [agent]);
         assert.equal(state.draft.source_ref.id, root);
         await page.locator(`#reply-${root}-plus-button`).tap();
-        await page.locator(`#reply-${root}-add-image`).waitFor();
+        await page.getByRole('button', { name: 'Add file', exact: true }).and(page.locator(`#reply-${root}-choose-image`)).waitFor();
       }
       assert.ok(requests.some(rootSource));
       observed.push({ action, root, openedReply: leaf, passed: true });
