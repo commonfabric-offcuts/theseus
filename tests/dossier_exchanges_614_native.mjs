@@ -126,9 +126,9 @@ try {
         await page.locator('body[data-ready=true]').waitFor();
         const supplied = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
         const toggle = supplied.locator('.stack-toggle');
-        if (await toggle.getAttribute('aria-expanded') === 'true') {
+        if (await supplied.getAttribute('data-fold') === 'open') {
           await toggle.click();
-          await supplied.locator('.stack-toggle[aria-expanded=false]').waitFor();
+          await supplied.locator('xpath=self::*[not(@data-fold="open")]').waitFor();
         }
         const before = reads.length;
         await toggle.click();
