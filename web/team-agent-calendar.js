@@ -5,6 +5,7 @@ const BATCH = 8;
 const RECORDS_BEGIN = '2026-11-26';
 const shortDate = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric' });
 const longDate = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' });
+const shortWeekday = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'narrow' });
 const isoDay = (day, offset = 0) => new Date(Date.parse(day) + offset * DAY).toISOString().slice(0, 10);
 
 function todayIn(zone) {
@@ -17,6 +18,9 @@ function todayIn(zone) {
 
 export function currentCalendarStart(today) {
   return isoDay(today, -7 - new Date(today).getUTCDay());
+}
+function calendarStart(today, bars) {
+  return bars ? isoDay(today, -7 - (new Date(today).getUTCDay() + 6) % 7) : currentCalendarStart(today);
 }
 
 function element(doc, tag, className, text = '') {
@@ -58,20 +62,21 @@ export class TeamCardCalendar {
     this.cards = new Map();
   }
 
-  mount(card, row) {
-    const state = this.cards.get(row.actor_id) ?? { start: currentCalendarStart(this.today), ranges: new Map() };
+  mount(card, row, { bars = false } = {}) {
+    const state = this.cards.get(row.actor_id) ?? { start: calendarStart(this.today, bars), ranges: new Map(), bars };
     const { doc } = this;
     const section = element(doc, 'section', 'agent-calendar');
+    section.classList.toggle('agent-calendar-bars', bars);
     section.tabIndex = -1;
     const header = element(doc, 'header', 'agent-calendar-header');
-    const label = element(doc, 'h3', 'agent-card-label', 'Calendar');
+    const label = element(doc, 'h3', 'agent-card-label', bars ? 'Two weeks' : 'Calendar');
     const range = element(doc, 'span', 'agent-calendar-range');
     const controls = element(doc, 'div', 'agent-calendar-controls');
     const back = button(doc, 'Previous two weeks', '‹', () => this.navigate(state, isoDay(state.start, -DAYS)));
-    const today = button(doc, 'Today', 'Today', () => this.navigate(state, currentCalendarStart(this.today)));
+    const today = button(doc, 'Today', 'Today', () => this.navigate(state, calendarStart(this.today, bars)));
     const forward = button(doc, 'Next two weeks', '›', () => {
       const next = isoDay(state.start, DAYS);
-      const current = currentCalendarStart(this.today);
+      const current = calendarStart(this.today, bars);
       this.navigate(state, next < current ? next : current);
     });
     back.dataset.agentCardFocus = 'calendar:previous';
@@ -106,7 +111,7 @@ export class TeamCardCalendar {
     const atStart = state.start <= this.recordsBegin;
     state.back.setAttribute('aria-disabled', String(atStart));
     state.back.title = atStart ? `Records begin ${shortDate.format(Date.parse(this.recordsBegin))}` : '';
-    const current = currentCalendarStart(this.today);
+    const current = calendarStart(this.today, state.bars);
     state.forward.setAttribute('aria-disabled', String(state.start >= current));
     state.today.setAttribute('aria-disabled', String(state.start === current));
     const focusedDay = [...state.buttons].find(([, day]) => day === doc.activeElement)?.[0];
@@ -118,6 +123,12 @@ export class TeamCardCalendar {
         const date = isoDay(state.start, offset);
         const day = button(doc, longDate.format(Date.parse(date)), String(Number(date.slice(-2))),
           event => void this.openDay(state, date, event.currentTarget));
+        if (state.bars) {
+          const weekday = shortWeekday.format(Date.parse(date));
+          day.replaceChildren(element(doc, 'span', 'agent-calendar-bar'),
+            element(doc, 'span', 'agent-calendar-day-label', weekday[0]),
+            element(doc, 'span', 'agent-calendar-day-label', String(Number(date.slice(-2)))));
+        }
         day.classList.add('agent-calendar-day');
         day.dataset.calendarDate = date;
         day.dataset.agentCardFocus = 'calendar:day:' + date;
@@ -128,6 +139,7 @@ export class TeamCardCalendar {
     const value = state.ranges.get(state.start)?.days;
     state.grid.setAttribute('aria-busy', String(!value));
     const counts = new Map(value?.map(row => [row.date, row]) ?? []);
+    const peak = state.bars ? Math.max(1, ...[...counts.values()].map(row => row.post_count)) : 1;
     for (const [date, day] of state.buttons) {
       const { post_count: posts = 0, output_count: outputs = 0 } = counts.get(date) ?? {};
       const outside = date < this.recordsBegin || date > this.today;
@@ -136,6 +148,10 @@ export class TeamCardCalendar {
       day.toggleAttribute('data-outside', outside);
       day.toggleAttribute('data-output-only', !posts && outputs > 0);
       day.dataset.dot = dotSize(posts);
+      if (state.bars) {
+        day.style.setProperty('--post-share', String(outside ? 0 : posts / peak));
+        day.toggleAttribute('data-posts', !outside && posts > 0);
+      }
       const name = [longDate.format(Date.parse(date))];
       if (posts) name.push(`${posts} ${posts === 1 ? 'post' : 'posts'}`);
       if (outputs) name.push(`${outputs} ${outputs === 1 ? 'output' : 'outputs'}`);
@@ -155,11 +171,12 @@ export class TeamCardCalendar {
     const now = Date.now();
     const today = todayIn(this.zone);
     if (today !== this.today) {
-      const previous = currentCalendarStart(this.today);
+      const previous = this.today;
       this.today = today;
       for (const state of this.cards.values()) {
-        if (state.start === previous && state.start !== currentCalendarStart(today)) {
-          state.start = currentCalendarStart(today);
+        const current = calendarStart(today, state.bars);
+        if (state.start === calendarStart(previous, state.bars) && state.start !== current) {
+          state.start = current;
         }
         this.paint(state);
       }

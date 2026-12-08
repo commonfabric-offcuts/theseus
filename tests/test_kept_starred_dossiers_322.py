@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+from test_topic_dossiers import placement_counts
+
 from aim_next import stacks
 from test_stacks import StackCase
 
@@ -44,7 +46,7 @@ class KeptStarredDossiersCase(StackCase):
                 answer = self.read(view)
                 self.assertEqual(stars.call_count, lookups, view)
             if view != "dossier_archive":
-                self.assertEqual(answer["counts"], expected)
+                self.assertEqual(placement_counts(answer["counts"]), expected)
         rail = self.read("topic_open_dossiers")
         self.assertEqual(self.ids(rail), [mid for mid in before if mid != archived])
         self.assertEqual([(row["root_id"], row["starred"]) for row in rail["items"] if row.get("kept")],
@@ -159,7 +161,7 @@ class KeptStarredDossiersCase(StackCase):
         self.assertEqual((after["through"], after["aside_revision"]), (before["through"], before["aside_revision"]))
         self.assertEqual(self.ids(self.read("dossier_archive"), field="message_id"), [root])
         self.assertNotIn(root, self.ids(self.read("topic_open_dossiers")))
-        self.assertEqual(self.read("topic_dossier_counts")["counts"], {"open": 1, "archived": 1})
+        self.assertEqual(placement_counts(self.read("topic_dossier_counts")["counts"]), {"open": 1, "archived": 1})
 
     def test_unsending_the_only_starred_message_reclassifies_the_archive(self):
         root = self.post("A dossier with private reading acts")
@@ -205,7 +207,7 @@ class KeptStarredDossiersCase(StackCase):
         self.archive(root, revision=1)
         self.assertFalse(self.acts(root).get("aside_keep"))
         self.assertNotIn(root, self.ids(self.read("topic_open_dossiers")))
-        self.assertEqual(self.read("topic_dossier_counts")["counts"], {"open": 1, "archived": 1})
+        self.assertEqual(placement_counts(self.read("topic_dossier_counts")["counts"]), {"open": 1, "archived": 1})
 
     def test_an_eligible_reply_or_ask_returns_a_hidden_dossier(self):
         for intent in ("tell", "ask"):
@@ -235,4 +237,4 @@ class KeptStarredDossiersCase(StackCase):
         self.assertTrue(result["changed"])
         self.assertFalse(self.acts(root).get("aside_keep"))
         self.assertNotIn(root, self.ids(self.read("topic_open_dossiers")))
-        self.assertEqual(self.read("topic_dossier_counts")["counts"], {"open": 1, "archived": 1})
+        self.assertEqual(placement_counts(self.read("topic_dossier_counts")["counts"]), {"open": 1, "archived": 1})

@@ -316,7 +316,9 @@ test('the top of a topic is the eyebrow, the title row with the gear, the subtit
   // Item 465: the people are the Team, in the header after the subtitle, which aim.css sets on the title row's right.
   const team = header.indexOf('id="topic-people"');
   assert.ok(team > subtitle, 'the Team follows the subtitle, in the header');
-  assert.match(header, /<section id="topic-people" class="topic-people" aria-labelledby="people-heading"><h2 id="people-heading"><a id="topic-team-link"[^>]*>Team<\/a><\/h2><div id="participants"/);
+  assert.match(header, /<section id="topic-people" class="topic-people" aria-labelledby="people-heading"><h2 id="people-heading" class="sr-only">Topic participants<\/h2><div id="participants"/);
+  assert.ok(order(['participants', 'topic-team-link'])[0] < order(['participants', 'topic-team-link'])[1]);
+  assert.match(header, /<button type="button" id="topic-team-link"[^>]*aria-controls="team-page" aria-expanded="false">Agents<\/button>/);
   assert.equal(main.slice(main.indexOf('</header>')).includes('id="topic-people"'), false, 'no People after the messages');
   // The New message composer at rest is in the feed (reply-stacks.mjs places it just above More).
   const feed = main.slice(main.indexOf('<section id="messages"'), main.indexOf('</section>', main.indexOf('<section id="messages"')));

@@ -86,6 +86,10 @@ class DossierAncestryParity(unittest.TestCase):
                         roots.root(id)
 
 
+def placement_counts(counts):
+    return {name: counts[name] for name in ("open", "archived", "open_dossiers") if name in counts}
+
+
 class TopicDossiersCase(StackCase):
     def page(self, cursor=None, limit=2):
         args = {"topic_id": "t1", "limit": limit}
@@ -116,7 +120,9 @@ class TopicDossiersCase(StackCase):
             self.committed(self.command("topic.read_through", {"seq": opening["newest_seq"]},
                                         {"topic_id": "t1"}, actor="owner"))
             listing = self.store.view("owner", "topic_open_dossiers", args)
-            self.assertEqual(listing["counts"], opening["counts"])
+            self.assertEqual(listing["counts"], placement_counts(opening["counts"]))
+            self.assertEqual(opening["counts"]["unread_by_author"], {"agent-a": 2})
+            self.assertEqual(self.counts()["unread_by_author"], {})
             self.assertEqual([row["root_id"] for row in listing["items"]][:2], [latest, kept])
             self.assertEqual(classified.call_count, first_scan, "both views reuse the same reader checkpoint")
 
@@ -166,7 +172,7 @@ class TopicDossiersCase(StackCase):
         first, middle, newest = [self.post("Dossier %d" % n) for n in range(3)]
         replies = [self.post("Reply %d" % n, reply_to=newest) for n in range(32)]
         page = self.page()
-        self.assertEqual(page["counts"], {"open": 4, "archived": 0})
+        self.assertEqual(placement_counts(page["counts"]), {"open": 4, "archived": 0})
         self.assertEqual([row["root_id"] for row in page["dossiers"]], [newest, middle])
         self.assertCountEqual([row["id"] for row in page["items"]], [newest, middle] + replies[-2:])
         self.assertEqual(page["newest_seq"], page["items"][-1]["seq"])
@@ -231,18 +237,18 @@ class TopicDossiersCase(StackCase):
         self.committed(self.join(joined, destination))
         self.committed(self.command("stack.trash", {"trashed": True}, target={"message_id": trashed},
                                     expected={"trash_revision": 0}, actor="owner"))
-        self.assertEqual(self.page()["counts"], {"open": 2, "archived": 1})
+        self.assertEqual(placement_counts(self.page()["counts"]), {"open": 2, "archived": 1})
         self.assertEqual(self.counts(), self.page()["counts"])
         self.assertEqual([row["root_id"] for row in self.page()["dossiers"]], [destination, opening])
         self.post("A reply by this reader leaves it in Archive", actor="owner", reply_to=old)
-        self.assertEqual(self.counts(), {"open": 2, "archived": 1})
+        self.assertEqual(placement_counts(self.counts()), {"open": 2, "archived": 1})
         self.post("Someone else brings it back", reply_to=old)
-        self.assertEqual(self.counts(), {"open": 3, "archived": 0})
+        self.assertEqual(placement_counts(self.counts()), {"open": 3, "archived": 0})
 
     def test_counts_and_pages_respect_access_and_bad_cursors(self):
         for name in ("topic_dossiers", "topic_dossier_counts"):
             self.assertIn("error", self.store.view("outsider", name, {"topic_id": "t1"}))
-        self.assertEqual(self.page()["counts"], {"open": 1, "archived": 0})
+        self.assertEqual(placement_counts(self.page()["counts"]), {"open": 1, "archived": 0})
         self.assertIsNone(self.page()["next_cursor"])
         self.assertIn("error", self.store.view("owner", "topic_dossiers", {"topic_id": "t1", "cursor": [True, 1, 2]}))
 
@@ -276,7 +282,7 @@ class TopicDossiersCase(StackCase):
         args["window"]["root_ids"].append(roots[5])
         self.archive(roots[1])
         counts = self.store.view("owner", "topic_dossier_counts", args)
-        self.assertEqual(counts["counts"], {"open": 6, "archived": 1})
+        self.assertEqual(placement_counts(counts["counts"]), {"open": 6, "archived": 1})
         self.assertEqual([(row["after"], row["count"]) for row in counts["gaps"]], [(roots[4], 1), (roots[2], 2)])
 
     def test_open_list_pages_canonical_metadata_beyond_the_feed(self):
@@ -292,7 +298,7 @@ class TopicDossiersCase(StackCase):
                                     expected={"trash_revision": 0}, actor="owner"))
         view = lambda **args: self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1", **args})
         page = view(limit=1)
-        self.assertEqual(page["counts"], self.counts())
+        self.assertEqual(page["counts"], placement_counts(self.counts()))
         self.assertEqual(page["items"][0]["root_id"], starred)
         self.assertEqual(page["items"][0]["title"], "Creek crossing")
         self.assertTrue(page["items"][0]["starred"])
@@ -313,7 +319,7 @@ class TopicDossiersCase(StackCase):
         hidden = self.post("A private title", actor="owner", addressees=["agent-a"], whisper=True)
         denied = self.store.view("agent-b", "topic_open_dossiers", args)
         self.assertNotIn(hidden, [row["root_id"] for row in denied["items"]])
-        self.assertEqual(denied["counts"], self.store.view("agent-b", "topic_dossier_counts", args)["counts"])
+        self.assertEqual(denied["counts"], placement_counts(self.store.view("agent-b", "topic_dossier_counts", args)["counts"]))
         visible = self.store.view("agent-a", "topic_open_dossiers", args)
         self.assertIn(hidden, [row["root_id"] for row in visible["items"]])
 
@@ -351,8 +357,15 @@ class TopicDossiersCase(StackCase):
         def lookup(actor="owner", root_id=root):
             return self.store.view(actor, "dossier_oldest_unread", {"topic_id": "t1", "root_id": root_id})
 
+        def agent_attention():
+            answer = self.store.view("owner", "topic_unread", {"topic_id": "t1", "agent_attention": True})
+            return answer["agent_attention"]["unread_by_author"]
+
         before = self.records()
         self.assertEqual(lookup()["oldest_unread"]["id"], joined)
+        self.assertEqual(self.counts()["unread_by_author"], {"agent-a": 2})
+        self.assertEqual(agent_attention(), {"agent-a": 2})
+        self.assertNotIn("agent_attention", self.store.view("owner", "topic_unread", {"topic_id": "t1"}))
         rail = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})
         self.assertNotIn("oldest_unread", next(row for row in rail["items"] if row["root_id"] == root))
         self.assertEqual(self.records(), before)
@@ -361,9 +374,13 @@ class TopicDossiersCase(StackCase):
 
         self.committed(self.command("message.mark", {"marked": False}, target=mark, expected={"mark_revision": 1}, actor="owner"))
         self.assertEqual(lookup()["oldest_unread"]["id"], latest)
+        self.assertEqual(self.counts()["unread_by_author"], {"agent-a": 1})
+        self.assertEqual(agent_attention(), {"agent-a": 1})
         seq = self.sql("SELECT seq FROM messages WHERE id=?", (latest,))[0][0]
         self.committed(self.command("topic.read_through", {"seq": seq, "from_seq": seq}, target={"topic_id": "t1"}, actor="owner"))
         self.assertIsNone(lookup()["oldest_unread"])
+        self.assertEqual(self.counts()["unread_by_author"], {})
+        self.assertEqual(agent_attention(), {})
 
     def test_dossier_unread_lookup_never_reveals_a_hidden_root_or_reply(self):
         self.participation("agent-b", True)

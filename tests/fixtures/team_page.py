@@ -52,6 +52,8 @@ class TeamPreview(TeamCase):
         self.create_topic()
         self.sql("UPDATE actors SET name='Tony' WHERE id='owner'")
         self.sql("UPDATE actors SET name='Builder' WHERE id='agent-a'")
+        if "--long-agent" in sys.argv:
+            self.sql("UPDATE actors SET name='smarter-agent' WHERE id='agent-a'")
         self.sql("UPDATE actors SET name='Reviewer' WHERE id='agent-b'")
         self.sql("UPDATE workspaces SET title='Release work' WHERE id='w1'")
         self.sql("INSERT INTO actors(id,kind,name,enabled) VALUES ('visitor','agent','Visiting agent',1),"
@@ -86,6 +88,10 @@ class TeamPreview(TeamCase):
         self.post("Check the release copy", ms=now - 180000, addressees=["agent-b"], intent="ask")
 
         self.post("The Windows check is ready", ms=now - 120000, actor="relay")
+        self.committed(self.command("memory.create",
+            {"title": "Build notes", "body": "The carry includes the native check.", "attachments": [], "references": []},
+            {"item_id": "team-fixture-notes", "owner_scope": {"kind": "workspace", "id": "w1"}},
+            {"item_revision": 0}, actor="agent-a"))
         idle_thread = THREAD[:-1] + "3"
         self.set_pin("watcher", thread=idle_thread)
         self.hand_in_topic("watcher", idle_thread, "t1", now - 1800000, ended=now - 1500000)
@@ -133,6 +139,24 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "topic-author-post":
+                    identity = case.post("The next build is ready to check.", ms=int(time.time() * 1000),
+                                         actor="agent-a", addressees=["owner"], intent="tell")
+                    seq, = case.sql("SELECT seq FROM messages WHERE id=?", (identity,))[0]
+                    answer = {"message": identity, "seq": seq}
+                elif request["method"] == "topic-visitor-post":
+                    root, = case.sql("SELECT id FROM messages WHERE topic_id='t1' ORDER BY seq LIMIT 1")[0]
+                    identity = case.post("A note from the visiting agent.", ms=int(time.time() * 1000),
+                                         actor="visitor", reply_to=root, addressees=["owner"], intent="tell",
+                                         reply_without_quote="The visiting agent is adding a note to the topic.")
+                    answer = {"message": identity, "root": root}
+                elif request["method"] == "topic-author-read":
+                    seq = request["seq"]
+                    answer = case.committed(case.command("topic.read_through", {"seq": seq, "from_seq": seq},
+                                                         {"topic_id": "t1"}))
+                elif request["method"] == "topic-author-mark":
+                    answer = case.committed(case.command("message.mark", {"marked": request["marked"]},
+                        {"message_id": request["message"]}, {"mark_revision": request["revision"]}))
                 elif request["method"] == "unrelated-commit":
                     answer = case.committed(case.command("color.set", {"color": request["color"]}, {"actor_id": "relay"},
                                                         {"color_revision": request["revision"]}))

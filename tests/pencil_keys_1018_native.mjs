@@ -84,7 +84,7 @@ try {
       else { assert.equal(source.title, body.split('\n')[0]); assert.ok(source.body.includes('Second line')); }
     };
     await check('option-n-opens-note-from-page', async ({ result }) => {
-      await page.locator('#people-heading').click();
+      await page.locator('#topic-title').click();
       assert.equal(await page.locator(':focus:is(input, textarea, select, [contenteditable])').count(), 0);
       const before = await snapshot(page);
       await page.keyboard.press('Alt+KeyN'); await selected('note-card', before);
