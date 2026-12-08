@@ -1696,6 +1696,7 @@ class Host:
                     accepted = receipt.get("windows", ())
                     if child.quota_request is not None:
                         child.quota_updates.update(accepted)
+                        child.quota_updates.update(receipt.get("invalidated", ()))
                     if any(sample is not None and name not in accepted for name, sample in windows.items()):
                         sooner = self.monotonic() + codex_quota.RECHECK_SECONDS
                         child.quota_due = min(child.quota_due, sooner)

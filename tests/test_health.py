@@ -84,6 +84,27 @@ class HealthCase(HostedFixture):
         self.now += 91 * 60_000
         self.assertEqual(quota()["status"], "unavailable")
 
+    def test_codex_quota_poll_cannot_restore_a_window_invalidated_by_a_sparse_update(self):
+        from aim_next.codex_quota import fingerprint
+
+        token = self.runner
+        child = self.store.record_hosted_child(self.hosting, token, str(self.home), 12345, "fixture")["child_id"]
+        self.store.hosted_child_ready(self.hosting, token, child, "fixture")
+        account = fingerprint("fixture-account")
+        resets = self.now // 1000 + 10_000
+        initial = {"rateLimits": {"primary": {"windowDurationMins": 300, "usedPercent": 85, "resetsAt": resets}}}
+        self.assertEqual(self.store.record_hosted_quota(self.hosting, token, child, account, initial)["status"], "recorded")
+
+        # A notification named a different reset but gave no duration. An
+        # already outstanding poll still describes the original window.
+        update = {"rateLimits": {"primary": {"usedPercent": 15, "resetsAt": resets + 600}}}
+        receipt = self.store.record_hosted_quota(self.hosting, token, child, account, update, partial=True)
+        self.assertEqual(receipt["invalidated"], ["primary"])
+        self.assertEqual(receipt["windows"], [])
+        self.store.record_hosted_quota(self.hosting, token, child, account, initial, preserve=receipt["invalidated"])
+        row, = self.health()["codex_quotas"]
+        self.assertEqual((row["status"], row["windows"]), ("unavailable", []))
+
     def light(self, actor="owner"):
         answer = self.store.view(actor, "health_light", {})
         self.assertNotIn("error", answer, answer)

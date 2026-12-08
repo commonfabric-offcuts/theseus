@@ -800,9 +800,10 @@ class Runner:
             row = self._own_child(db, guard, runner_token, now, child_id)
             if row is None or row["user_agent"] is None or row["exited_ms"] is not None:
                 return {"status": "stale"}, False
-            changed, accepted = codex_quota.record(db, row["codex_home"], account, windows, now,
-                                                   partial=partial, preserve=preserve, snapshot_id=snapshot_id)
-            return {"status": "recorded" if changed else "unchanged", "windows": accepted}, changed
+            changed, accepted, invalidated = codex_quota.record(
+                db, row["codex_home"], account, windows, now, partial=partial, preserve=preserve, snapshot_id=snapshot_id)
+            return {"status": "recorded" if changed else "unchanged", "windows": accepted,
+                    "invalidated": invalidated}, changed
 
         return self._effect(guard, action, content_unchanged=True)
 

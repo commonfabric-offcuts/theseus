@@ -79,7 +79,7 @@ def record(db, home, account, windows, now, *, partial=False, preserve=(), snaps
     key = PREFIX + fingerprint(home)
     old = _load(db, key)
     if account is None:
-        return bool(db.execute("DELETE FROM metadata WHERE key=?", (key,)).rowcount), []
+        return bool(db.execute("DELETE FROM metadata WHERE key=?", (key,)).rowcount), [], []
     old_id = old.get("snapshot_id")
     same_account = old.get("account") == account and (snapshot_id is None or old_id in (None, snapshot_id))
     previous = old.get("windows", {}) if same_account else {}
@@ -87,11 +87,11 @@ def record(db, home, account, windows, now, *, partial=False, preserve=(), snaps
         preserve = ()
     if windows is None:
         if same_account:
-            return False, []
+            return False, [], []
         windows = {}
 
     current = {name: row for name, row in previous.items() if partial or name in preserve}
-    accepted = []
+    accepted, invalidated = [], []
     for name, row in windows.items():
         if name in preserve:
             continue
@@ -104,7 +104,8 @@ def record(db, home, account, windows, now, *, partial=False, preserve=(), snaps
         if any(key not in row for key in time_fields):
             if (not prior or prior["resets_ms"] <= now
                     or any(key in row and row[key] != prior[key] for key in time_fields)):
-                current.pop(name, None)
+                if current.pop(name, None) is not None:
+                    invalidated.append(name)
                 continue
             row = {**{key: prior[key] for key in time_fields}, **row}
         if row["resets_ms"] <= now:
@@ -126,10 +127,10 @@ def record(db, home, account, windows, now, *, partial=False, preserve=(), snaps
 
     current_id = snapshot_id if snapshot_id is not None else old_id if same_account else None
     if same_account and current == previous and current_id == old_id:
-        return False, accepted
+        return False, accepted, invalidated
     value = {"account": account, "snapshot_id": current_id, "windows": current}
     db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)", (key, json.dumps(value)))
-    return True, accepted
+    return True, accepted, invalidated
 
 
 def _estimate(row, observed):
