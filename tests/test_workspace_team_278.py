@@ -92,7 +92,15 @@ class TeamCase(unittest.TestCase):
         added = self.committed(self.command("workspace.hosted_seat_add", {"name": "Hosted visitor", "role": "Read work."},
                                             {"workspace_id": "w1"}, {"workspace_revision": 1}))
         member = added["agent"]["id"]
+        roster = {"workspace_id": "w1", "directory_count": True}
+        active = self.store.view("owner", "workspace_team", roster)["directory_agents"]
+        directory = self.store.view("owner", "actors", {"kind": "agent", "with_runtime": True})["items"]
+        kinds = {row["id"]: row["runtime"] for row in directory}
+        self.assertEqual(kinds[member], "hosted")
+        self.assertEqual(kinds["agent-a"], "mac")
+        self.assertNotIn("runtime", self.store.view("owner", "actors", {"kind": "agent"})["items"][0])
         self.assertEqual(self.end_hosted_seat("w1", added["seat"])["state"], "ended")
+        self.assertEqual(self.store.view("owner", "workspace_team", roster)["directory_agents"], active - 1)
         self.assertEqual(self.sql("SELECT enabled FROM actors WHERE id=?", (member,)), [(1,)])
 
         refused = self.command("workspace.member_set", {"actor_id": member, "present": True},

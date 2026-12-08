@@ -87,6 +87,54 @@ test('names become options valued by id, labelled by name and kind, each id once
 });
 
 const people = list => list.map(actor_id => ({ actor_id }));
+
+test('topic Add gives 800 ms to type a team member’s name without adding anyone', t => {
+  dom(t);
+  const host = new Element('div'), sent = [];
+  const choices = [{ id: 'sara', name: 'Sara' }, { id: 'smarter-agent', name: 'smarter-agent' }];
+  let keydown;
+  host.addEventListener = (name, handler) => { if (name === 'keydown') keydown = handler; };
+  host.classList.toggle = () => {};
+  const panel = new PeoplePanel({ host, label: 'Add to topic', dismissible: true, candidates: () => choices,
+    add: id => sent.push(id), topicAdd: { title: () => 'Theseus Build', showAll() {} } });
+  panel.paint(people(['owner']), true);
+  panel.toggle(true);
+  assert.equal(host.find(node => node.tag === 'input'), undefined);
+  const key = (value, timeStamp) => keydown({ key: value, timeStamp, preventDefault() {}, stopPropagation() {} });
+  key('s', 10);
+  assert.equal(document.activeElement.dataset.id, 'sara');
+  key('m', 809);
+  assert.equal(document.activeElement.dataset.id, 'smarter-agent');
+  key('s', 1609);
+  assert.equal(document.activeElement.dataset.id, 'sara');
+  key('Escape', 1610);
+  assert.equal(panel.row.hidden, true);
+  assert.equal(document.activeElement, panel.opener);
+  assert.deepEqual(sent, []);
+});
+
+test('confirmed topic adds leave the picker before a delayed roster read and both arrivals get an outline', async t => {
+  dom(t);
+  const host = new Element('div'), sent = [];
+  const candidates = [{ id: 'sara' }, { id: 'smarter-agent' }];
+  host.addEventListener = () => {};
+  host.classList.toggle = () => {};
+  const panel = new PeoplePanel({ host, label: 'Add to topic', dismissible: true, candidates: () => candidates,
+    add: async id => { sent.push(id); return { status: 'committed', result: { version: sent.length + 1 } }; },
+    topicAdd: { title: () => 'Theseus Build', showAll() {} } });
+  panel.paint(people(['owner']), true, 1);
+  panel.toggle(true);
+  const offered = () => panel.choices.children.map(chip => chip.dataset.id).filter(Boolean);
+  await panel.choices.children[0].onclick();
+  assert.deepEqual(offered(), ['smarter-agent']);
+  await panel.choices.children[0].onclick();
+  assert.deepEqual(offered(), []);
+  panel.paint(people(['owner']), true, 1);
+  assert.deepEqual(offered(), [], 'an unrelated stale repaint cannot offer the confirmed choices again');
+  panel.paint(people(['owner', 'sara', 'smarter-agent']), true, 3);
+  for (const id of sent) assert.match(panel.pills.get(id).chip.className, /\bteam-card-arrival\b/);
+  assert.deepEqual(sent, ['sara', 'smarter-agent']);
+});
 const chips = host => host.filter(node => node.className === 'chip').map(chip => chip.children[0].textContent);
 const removable = host => host.filter(node => node.tag === 'button' && node.textContent === '×').map(node => node.attributes['aria-label']);
 const field = host => host.find(node => node.tag === 'input');

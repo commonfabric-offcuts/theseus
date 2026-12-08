@@ -45,6 +45,46 @@
 #topic-people .pill-name + .wake-light { margin-inline-start: 0; }
 #topic-people .person-pill { max-inline-size: 100%; }
 #topic-people .wake-light { margin-inline-start: 0; overflow-wrap: anywhere; }
+#topic-people .participants > .topic-add-row:not([hidden]) {
+  position: static;
+  flex: 1 1 100%;
+  width: auto;
+  min-width: 0;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem;
+  padding: .65rem .75rem;
+  box-shadow: none;
+}
+.topic-add-team, .team-outside-heading {
+  color: var(--muted);
+  font-size: .73rem;
+  font-weight: 650;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.topic-add-hint { flex-basis: 100%; margin: 0; color: var(--muted); font-size: .73rem; }
+#participants .topic-add-row .topic-add-person {
+  min-height: 1.8rem;
+  height: auto;
+  border-radius: 1rem;
+  background: var(--agent-tag, var(--soft));
+  color: var(--ink);
+  border-color: transparent;
+  overflow-wrap: anywhere;
+}
+#participants .topic-add-row .topic-add-person:hover { border-color: var(--accent); }
+.topic-add-row .topic-add-directory {
+  align-self: start;
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+.topic-add-directory:hover { text-decoration: underline; }
+.topic-add-open .person-pill .pill-remove { width: auto; min-width: 1.65rem; margin: 0; }
 .pill-name[data-agent-unread]::after {
   content: '';
   inline-size: .38rem;
@@ -59,6 +99,8 @@
   #topic-people .add-chip,
   #topic-people .person-pill .pill-name { min-height: 44px; min-width: 44px; }
   #topic-people .person-pill:has([data-topic-team]) { height: auto; min-height: 44px; }
+  #topic-people #participants.topic-add-open .person-pill .pill-remove,
+  #topic-people #participants .topic-add-row button { min-height: 44px; min-width: 44px; }
 }
 .team-card-arrival {
   animation: team-card-arrival 1.8s ease-out both;
@@ -93,11 +135,33 @@
 .health-team-links a { display: inline-flex; align-items: center; min-height: 2.75rem; overflow-wrap: anywhere; }
 .team-grid { display: grid; gap: .9rem; grid-template-columns: minmax(0, 1fr); }
 .team-additions { margin-top: .75rem; }
-.team-additions > summary { min-height: 2.75rem; align-content: center; color: var(--accent); cursor: pointer; font-size: .9rem; }
+.team-outside-heading { margin: .8rem 0 .45rem; }
 .team-candidates { margin-block: .35rem .75rem; }
-.team-outside-card { box-shadow: none; }
-.team-membership { display: flex; align-items: center; flex-wrap: wrap; gap: 0 .7rem; color: var(--warn); font-size: .85rem; }
-.team-membership .team-link { font-weight: 600; }
+.team-card.team-outside-card {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .35rem .75rem;
+  padding: .5rem .65rem;
+  background: transparent;
+  box-shadow: none;
+}
+.team-outside-card .team-card-heading { flex-wrap: wrap; }
+.team-outside-name {
+  max-width: 100%;
+  margin: 0;
+  padding: .25rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  color: var(--ink);
+  font-size: .85rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.team-outside-runtime { color: var(--muted); font-size: .75rem; }
+.team-outside-card > .team-link { font-weight: 600; }
+@media (any-pointer: coarse) {
+  .team-outside-card > .team-link { min-height: 44px; }
+}
 .team-add-notice:empty { margin: 0; }
 .team-add-notice { color: var(--muted); font-size: .85rem; margin-bottom: .85rem; }
 .team-card {
@@ -309,7 +373,7 @@
   display: none;
 }
 .topic-agents-controls,
-.topic-agents-scope {
+.topic-agents-scope:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

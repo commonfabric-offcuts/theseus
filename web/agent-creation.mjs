@@ -661,6 +661,7 @@ export class AgentDraft {
     if (!this.created || this.busy || this.creation.record?.pending) return;
     const onTeam = this.creation.record.form.outcomes.some(row => row.id === this.workspace);
     this.creation.save(null);
-    this.finished(this.created.agent, this.state.textContent, this.color, onTeam);
+    const runtime = this.created.seat ? 'hosted' : 'mac';
+    this.finished({ ...this.created.agent, runtime }, this.state.textContent, this.color, onTeam);
   }
 }

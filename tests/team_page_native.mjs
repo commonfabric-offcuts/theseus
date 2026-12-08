@@ -9,8 +9,9 @@ import { fixtureControl } from './fixture_control.mjs';
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const output = process.argv[2];
 const topicOnly = process.argv.includes('--topic-agents-only');
+const scopeOnly = process.argv.includes('--item-609-only');
 await mkdir(output, { recursive: true });
-const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py', '--long-location', ...(topicOnly ? ['--long-agent'] : [])]);
+const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py', '--long-location', ...(topicOnly || scopeOnly ? ['--long-agent'] : [])]);
 const fixture = fixtureControl(child);
 let browser, releasePage, endedSeatRefused = false, aboveReturns = 0;
 const cases = [];
@@ -61,6 +62,81 @@ try {
     await colorPicker.waitFor({ state: 'hidden' });
     assert.equal(reads.filter(name => name === 'workspace_team').length, 0);
     assert.equal(await page.evaluate(() => window.openingCountReads), 0);
+    const topicAdd = page.locator('#participants .add-chip');
+    const picker = page.locator('#participants .topic-add-row');
+    await follow(topicAdd);
+    await picker.waitFor();
+    assert.equal(await topicAdd.textContent(), 'Done');
+    assert.equal(await picker.locator('input').count(), 0);
+    assert.equal(await picker.getByText('On Release work', { exact: true }).count(), 1);
+    const openAll = picker.getByRole('button', { name: 'Someone else? All agents ›', exact: true });
+    if (width === 390) {
+      for (const button of await picker.getByRole('button').all()) assert.ok((await button.boundingBox()).height >= 44);
+    }
+    if (scopeOnly) {
+      const reviewer = picker.locator('[data-id=agent-b]');
+      await reviewer.waitFor();
+      await page.keyboard.press('r');
+      assert.equal(await reviewer.evaluate(button => button === document.activeElement), true);
+      await follow(reviewer);
+      await reviewer.waitFor({ state: 'detached' });
+      const added = page.locator('#participants .person-pill:has([data-topic-team=agent-b])');
+      await added.waitFor();
+      assert.match(await added.getAttribute('class'), /\bteam-card-arrival\b/);
+      await follow(added.locator('.pill-remove'));
+      await added.waitFor({ state: 'detached' });
+      await reviewer.waitFor();
+    }
+    await follow(openAll);
+    const outsideFromTopic = page.locator('.topic-agents-page .team-additions');
+    const outsideHeading = outsideFromTopic.getByRole('heading', { name: /^Outside this team · / });
+    await outsideHeading.waitFor();
+    assert.equal(await outsideHeading.evaluate(heading => heading === document.activeElement), true);
+    const visitingOutside = outsideFromTopic.locator('[data-outside-actor=visitor]');
+    await visitingOutside.getByText("On Tony's Mac", { exact: true }).waitFor();
+    assert.equal(await visitingOutside.getByRole('button', { name: 'Add Visiting agent to this team' }).count(), 1);
+    for (const palette of ['quiet', 'vivid']) {
+      await page.evaluate(color => { document.documentElement.dataset.agentColors = color; }, palette);
+      await page.screenshot({ path: join(output, `609-outside-${width}-${colorScheme}-${palette}.png`) });
+    }
+    await page.evaluate(() => scrollTo(0, 0));
+    for (const palette of ['quiet', 'vivid']) {
+      await page.evaluate(color => { document.documentElement.dataset.agentColors = color; }, palette);
+      await page.screenshot({ path: join(output, `609-scope-${width}-${colorScheme}-${palette}.png`) });
+    }
+    await page.getByRole('button', { name: '‹ Feed', exact: true }).click();
+    assert.equal(await topicAdd.evaluate(button => button === document.activeElement), true);
+    assert.equal(await picker.isVisible(), false);
+    await follow(topicAdd);
+    for (const palette of ['quiet', 'vivid']) {
+      await page.evaluate(color => { document.documentElement.dataset.agentColors = color; }, palette);
+      await page.screenshot({ path: join(output, `609-topic-add-${width}-${colorScheme}-${palette}.png`) });
+    }
+    await page.keyboard.press('Escape');
+    await picker.waitFor({ state: 'hidden' });
+    if (scopeOnly) {
+      await page.goto(origin + '/?team=w1');
+      await page.locator('body[data-ready=true]').waitFor();
+      const outside = page.locator('.team-additions');
+      assert.equal(await outside.isVisible(), false);
+      const team = page.getByRole('button', { name: /^This team · / });
+      const all = page.getByRole('button', { name: /^All agents · / });
+      await follow(all);
+      const outsideVisitor = outside.locator('[data-outside-actor=visitor]');
+      const add = outsideVisitor.getByRole('button', { name: 'Add Visiting agent to this team' });
+      await add.waitFor();
+      if (width === 390) assert.ok((await add.boundingBox()).height >= 44);
+      await follow(add);
+      await page.locator('.team-grid [data-team-actor=visitor]').waitFor();
+      await outsideVisitor.waitFor({ state: 'detached' });
+      await follow(team);
+      await outside.waitFor({ state: 'hidden' });
+      await fixture.control({ method: 'remove-visitor' });
+      assert.deepEqual(errors, []);
+      cases.push({ width, colorScheme, errors });
+      await context.close();
+      continue;
+    }
     if (width === 390) {
       assert.ok((await fromTopic.boundingBox()).height >= 44);
       assert.ok((await memberPill.boundingBox()).height >= 44);
@@ -374,7 +450,9 @@ try {
     const outside = page.locator('.team-additions');
     assert.equal(await outside.evaluate(panel => Boolean(
       document.querySelector('.team-grid').compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
-    assert.equal(await outside.getAttribute('open'), null);
+    assert.equal(await outside.isVisible(), false);
+    const teamScopeAll = page.getByRole('button', { name: /^All agents · / });
+    const teamScopeLocal = page.getByRole('button', { name: /^This team · / });
     if (checkPaging) await page.route('**/api/view', async route => {
       const envelope = route.request().postDataJSON();
       if (envelope?.name === 'actors' && envelope.args.kind === 'agent') {
@@ -382,7 +460,7 @@ try {
       }
       return route.fallback();
     });
-    await follow(outside.locator('summary'));
+    await follow(teamScopeAll);
     const visiting = outside.locator('.team-outside-card').filter({ hasText: 'Visiting agent' });
     if (checkPaging) {
       const moreAgents = outside.getByRole('button', { name: 'More agents', exact: true });
@@ -391,14 +469,15 @@ try {
         await page.waitForFunction(() => document.querySelector('.team-additions .quiet')?.getAttribute('aria-disabled') === null);
         await moreAgents.press('Enter');
       }
-      const additional = outside.getByRole('button', { name: 'Add Additional agent to team', exact: true });
+      const additional = outside.getByRole('button', { name: 'Add Additional agent to this team', exact: true });
       await additional.waitFor();
       assert.equal(await additional.evaluate(button => button === document.activeElement), true);
     }
-    await visiting.getByText('Not on Release work’s team', { exact: true }).waitFor();
+    await visiting.getByText("On Tony's Mac", { exact: true }).waitFor();
+    assert.equal(await teamScopeAll.getAttribute('aria-pressed'), 'true');
     assert.equal(await outside.getByText(/Offline agent|Visiting person|Ended seat/).count(), 0);
     await page.screenshot({ path: join(output, `add-team-${width}-${colorScheme}.png`), fullPage: true });
-    const add = visiting.getByRole('button', { name: 'Add Visiting agent to team', exact: true });
+    const add = visiting.getByRole('button', { name: 'Add Visiting agent to this team', exact: true });
     if (checkPaging) {
       const operations = [];
       await page.route('**/api/command', async route => {
@@ -425,11 +504,12 @@ try {
     }
     await fixture.control({ method: 'remove-visitor' });
     if (width === 390 && colorScheme === 'dark') {
-      await follow(outside.locator('summary'));
+      await follow(teamScopeLocal);
       const added = await fixture.control({ method: 'create-outsider-seat' });
-      const staleAdd = outside.getByRole('button', { name: 'Add Outside hosted seat to team', exact: true });
-      await follow(outside.locator('summary'));
+      const staleAdd = outside.getByRole('button', { name: 'Add Outside hosted seat to this team', exact: true });
+      await follow(teamScopeAll);
       await staleAdd.waitFor();
+      assert.equal(await outside.locator(`[data-outside-actor="${added.agent.id}"] .team-outside-runtime`).textContent(), 'Hosted');
       const refreshedTeam = page.waitForResponse(response => response.request().postDataJSON()?.name === 'workspace_team');
       const ended = await fixture.control({ method: 'end-outsider-seat', seat: added.seat });
       assert.equal(ended.state, 'ended');

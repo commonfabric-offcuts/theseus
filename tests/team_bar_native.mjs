@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 // The topic's Team is exercised in the colors step because that page runs in
 // both Chromium and WebKit. Every press below is a native mouse click or tap.
 export async function teamBarChecks({ check, page, until, shot, control, view, facts, prefix = 'colors', onlySpelling = false }) {
-  const opener = '#participants .add-chip', field = '#participants .people-add input';
+  const opener = '#participants .add-chip', label = '#participants .topic-add-team';
   const shown = p => p.evaluate(`!document.querySelector('#participants .people-add').hidden`);
   const word = p => p.evaluate(`document.querySelector('${opener}').textContent`);
   const membership = async () => (await view('topic', { topic_id: 't1' })).participants.map(x => x.actor_id).sort();
@@ -13,7 +13,7 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
   const fit = p => p.evaluate(`(()=>{const nodes=[...document.querySelectorAll('#topic-team-link,#participants button,#participants input,#participants .notice')].filter(e=>e.getClientRects().length);
     return {sideways:document.documentElement.scrollWidth>innerWidth+${fitTolerancePx},out:nodes.filter(e=>{const b=e.getBoundingClientRect();return b.left<-${fitTolerancePx}||b.right>innerWidth+${fitTolerancePx}}).map(e=>e.textContent||e.tagName),
       small:matchMedia('(pointer:coarse)').matches?nodes.filter(e=>e.matches('#topic-team-link,.add-chip,.people-add button')&&e.getBoundingClientRect().height<44-${fitTolerancePx}).map(e=>e.textContent):[]}})()`);
-  const place = p => p.evaluate(`['#topic-title','#topic-description','#topic-team-link','#participants .person-pill'].map(s=>{const e=document.querySelector(s),r=document.createRange();r.selectNodeContents(e);const b=s==='#topic-description'?r.getBoundingClientRect():e.getBoundingClientRect();return [b.x,b.y,b.width,b.height]})`);
+  const place = p => p.evaluate(`['#topic-title','#topic-description'].map(s=>{const e=document.querySelector(s),r=document.createRange();r.selectNodeContents(e);const b=s==='#topic-description'?r.getBoundingClientRect():e.getBoundingClientRect();return [b.x,b.y,b.width,b.height]})`);
   for (const width of [320, 375, 390, 1280]) for (const theme of ['light', 'dark']) {
     const tag = `${width}-${theme}`;
     const setup = async p => {
@@ -22,26 +22,50 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
     };
     const candidate = 'fixture-outside-agent';
+    const choice = `#participants .people-chips button[data-id="${candidate}"]`;
     const openPage = async suffix => {
       await control({ method: 'outcome_change', operation_id: `item-643-candidate-${tag}-${suffix}`, sender: 'fixture-person', workspace_id: 'w1', member: candidate, present: true });
-      const p = await page(`item-643-${tag}-${suffix}`, null, true, { beforeNavigate: setup });
+      const p = await page(`item-643-${tag}-${suffix}`, null, true, { beforeNavigate: async p => {
+        await setup(p);
+        if (!['refused', 'error', 'busy'].includes(suffix)) return;
+        await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(()=>{
+          const send=window.fetch, state=${JSON.stringify(suffix)};
+          window.fetch=async function(resource, options) {
+            const request=String(resource).endsWith('/api/command') && options?.body && JSON.parse(options.body);
+            if(request?.kind!=='participation.set' || request.args.actor_id!==${JSON.stringify(candidate)})
+              return send.call(this,resource,options);
+            if(state==='error') throw new TypeError('Fixture connection lost');
+            if(state==='busy'){
+              window.item643ResponseHeld=true;
+              await new Promise(resolve=>window.item643Release=resolve);
+            }
+            return new Response(JSON.stringify({instance_id:request.instance_id,operation_id:request.operation_id,
+              kind:request.kind,status:'rejected',recorded:false,error:{code:'FORBIDDEN',message:'Fixture refused this addition.'}}),
+              {headers:{'Content-Type':'application/json'}});
+          };
+        })()` });
+      } });
       await until(() => p.evaluate(`Boolean(document.querySelector('${opener}')?.getClientRects().length)&&Boolean(document.querySelector('#participants .person-pill'))`), 'Team is drawn');
       if (width >= 760) await until(() => p.evaluate(`!document.querySelector('#things [data-key=notebook]').hidden&&!document.querySelector('#things [data-key=images]').hidden`), 'Notebook and Images are drawn before the screenshot');
       await p.evaluate('scrollTo(0,0)'); return p;
     };
     const press = async (p, selector) => {
+      await p.evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({block:'nearest'})`);
+      await until(() => p.evaluate(`(e=>{const b=e?.getBoundingClientRect();return b&&e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))})(document.querySelector(${JSON.stringify(selector)}))`),
+        `the native press can reach ${selector}`);
       if (width >= 760) return p.point(selector);
       const b = await p.box(selector);
       await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }] });
       await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     };
-    const open = async p => { await press(p, opener); await until(() => shown(p), 'Add shows the choices and field');
-      if (!await p.evaluate(`document.querySelector('${field}').value`)) await until(() => p.evaluate(`Boolean(document.querySelector('#participants .people-chips button[data-id="${candidate}"]'))`), 'available agent pill shows'); };
+    const open = async p => {
+      await press(p, opener); await until(() => shown(p), 'Add shows the team members');
+      await until(() => p.evaluate(`Boolean(document.querySelector('${choice}'))`), 'available team-member pill shows');
+    };
     const keepOnDrag = async (p, state) => {
-      const typed = await p.evaluate(`document.querySelector('${field}').value`);
       // Native pointer gestures even at phone widths: click.target for a drag
       // is the common ancestor, not necessarily the node under pointerup.
-      for (const [from, to, direction] of [['#topic-team-link', field, 'in'], [field, '#topic-team-link', 'out'], ['#topic-team-link', '#participants .people-chips', 'choices']]) {
+      for (const [from, to, direction] of [['#topic-team-link', label, 'in'], [label, '#topic-team-link', 'out'], ['#topic-team-link', '#participants .people-chips', 'choices']]) {
         await p.evaluate(`(()=>{window.item643Gesture={};for(const type of ['pointerup','click'])document.addEventListener(type,event=>{window.item643Gesture[type]={tag:event.target.tagName,id:event.target.id,landed:document.elementFromPoint(event.clientX,event.clientY)?.tagName}},{once:true,capture:true})})()`);
         const a = await p.box(from), b = await p.box(to);
         const start = { x: a.x + a.width - 4, y: a.y + a.height / 2 }, end = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
@@ -52,12 +76,11 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
         await until(() => p.evaluate('Boolean(window.item643Gesture.click)'), 'the native drag click is delivered');
         const gesture = await p.evaluate('window.item643Gesture');
         if (direction === 'in') {
-          assert.equal(gesture.pointerup.tag, 'INPUT', 'the press actually releases in the name field');
+          assert.equal(gesture.pointerup.tag, 'SPAN', 'the press actually releases at the team label');
           assert.equal(gesture.click.id, 'participants', 'the browser retargets the click to the participants ancestor');
         }
         await shot(p, `item-643-${tag}-${state}-drag-${direction}`);
         assert.equal(await shown(p), true, `${state}: a drag ${direction} keeps the picker open despite its common-ancestor click`);
-        assert.equal(await p.evaluate(`document.querySelector('${field}').value`), typed, 'dragging preserves the exact filter');
         assert.deepEqual(await fit(p), { sideways: false, out: [], small: [] }, `${tag}: fitTolerancePx=${fitTolerancePx} CSS px for page edges and 44px touch targets`);
       }
     };
@@ -73,38 +96,39 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
     await check(`${prefix} item 643 Add becomes Done and closes without adding ${tag}`, async () => {
       const p = await openPage('toggle'), before = await membership(), placed = await place(p);
       await open(p);
-      await until(() => p.evaluate(`document.querySelector('${field}')===document.activeElement`), 'the field has focus');
+      await until(() => p.evaluate(`document.querySelector('${opener}')===document.activeElement`), 'Done has focus');
+      assert.equal(await p.evaluate("document.querySelector('#participants .topic-add-row input')"), null);
       await shot(p, `item-643-${tag}-open`);
-      assert.equal(await word(p), 'Done', 'Add reads Done while the choices and field show');
+      assert.equal(await word(p), 'Done', 'Add reads Done while the team choices show');
       assert.equal(await p.evaluate(`document.querySelector('${opener}').getAttribute('aria-expanded')`), 'true');
       const geometryTolerancePx = 0.5, openedPlace = await place(p);
-      for (const [index, selector] of ['#topic-title', '#topic-description', '#topic-team-link', '#participants .person-pill'].entries()) {
+      for (const [index, selector] of ['#topic-title', '#topic-description'].entries()) {
         for (const [dimension, axis] of ['x', 'y', 'width', 'height'].entries()) {
           const delta = Math.abs(openedPlace[index][dimension] - placed[index][dimension]);
           assert.ok(delta <= geometryTolerancePx, `${tag}: opening keeps ${selector} ${axis} within geometryTolerancePx=${geometryTolerancePx} CSS px; moved ${delta}`);
         }
       }
       assert.deepEqual(await fit(p), { sideways: false, out: [], small: [] }, `${tag}: fitTolerancePx=${fitTolerancePx} CSS px for page edges and 44px touch targets`);
-      await press(p, field); await p.send('Input.insertText', { text: 'not-added-item-643' });
-      await press(p, opener); await until(async () => !await shown(p), 'Done closes the choices and field');
+      const initial = await p.evaluate(`document.querySelector('${choice}').textContent.trim()[0].toLowerCase()`);
+      await p.key(initial);
+      await until(() => p.evaluate(`document.activeElement===document.querySelector('${choice}')`), 'a name leads the focus to its pill');
+      await press(p, opener); await until(async () => !await shown(p), 'Done closes the choices');
       assert.equal(await word(p), '+ Add');
       assert.equal(await p.evaluate(`document.querySelector('${opener}').getAttribute('aria-expanded')`), 'false');
-      assert.deepEqual(await membership(), before, 'Done never submits the unconfirmed name');
+      assert.deepEqual(await membership(), before, 'typing to focus and pressing Done do not add anyone');
       await open(p);
-      assert.equal(await p.evaluate(`document.querySelector('${field}').value`), 'not-added-item-643', 'closing keeps the filter');
       await p.key('Escape'); await until(async () => !await shown(p), 'Escape still closes');
       assert.equal(await word(p), '+ Add');
       await p.close();
     });
     await check(`${prefix} item 643 outside closes and inside stays open ${tag}`, async () => {
       const p = await openPage('outside'), before = await membership();
-      await open(p); await press(p, field);
+      await open(p); await press(p, label);
       assert.equal(await shown(p), true, 'a press inside never closes');
-      await p.send('Input.insertText', { text: 'not-added-item-643' });
       await press(p, '#topic-title');
       await until(async () => !await shown(p), 'a click outside closes as Done');
       assert.equal(await word(p), '+ Add');
-      assert.deepEqual(await membership(), before, 'outside never adds a typed name');
+      assert.deepEqual(await membership(), before, 'outside never adds a team member');
       // The outside press must still do its own work, without a second press.
       await open(p); await press(p, '#new-message');
       await until(() => p.evaluate(`document.querySelector('#new-message-sheet').open`), 'the outside New message press also opens writing');
@@ -113,22 +137,20 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
     });
     await check(`${prefix} item 643 agent choice stays open and adds once ${tag}`, async () => {
       const p = await openPage('choice'); await open(p);
-      const choice = `#participants .people-chips button[data-id="${candidate}"]`;
       await press(p, choice);
       await until(async () => (await membership()).includes(candidate), 'the native pill press adds its actor');
       assert.equal(await shown(p), true); assert.equal(await word(p), 'Done');
       await until(() => p.evaluate(`Boolean(document.querySelector('#participants .person-pill .pill-name[title="Change ${candidate}’s color"]'))||!document.querySelector('#participants .people-chips button[data-id="${candidate}"]')`), 'the chosen agent leaves the choices');
       const calls = p.calls.filter(c => c.payload?.kind === 'participation.set' && c.payload.args.actor_id === candidate && c.payload.args.present);
       assert.equal(calls.length, 1, 'a pill adds once');
-      await press(p, opener); await until(async () => !await shown(p), 'Done closes after adding');
+      await until(() => p.evaluate(`Boolean(document.querySelector('#participants .team-card-arrival'))`), 'the new participant gets the landing outline');
       await press(p, `#participants .pill-remove[aria-label="Remove ${candidate}"]`);
       await until(async () => !(await membership()).includes(candidate), 'this case restores its added member');
+      await press(p, opener); await until(async () => !await shown(p), 'Done closes after removing');
       await p.close();
     });
     await check(`${prefix} item 643 B1 drag endpoints keep picker open ${tag}`, async () => {
       const p = await openPage('drag'), before = await membership(); await open(p);
-      await p.send('Input.insertText', { text: 'fixture' });
-      await until(() => p.evaluate(`Boolean(document.querySelector('#participants .people-chips button[data-id="${candidate}"]'))`), 'the filter still offers an agent');
       await keepOnDrag(p, 'available');
       assert.deepEqual(await membership(), before, 'dragging submits no name');
       await press(p, '#topic-title');
@@ -138,7 +160,7 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       await p.close();
     });
     await check(`${prefix} item 643 read-only Team ${tag}`, async () => {
-      const elsewhere = await control({ method: 'elsewhere_ask', operation_id: `item-643-readonly-${tag}`, body: 'Read-only Team fixture' });
+      const elsewhere = await control({ method: 'elsewhere_ask', operation_id: `item-643-readonly-${tag}`, body: 'Read-only Team fixture', tell: true });
       const p = await page(`item-643-${tag}-readonly`, null, true, { url: `${facts.origin}/?topic=${elsewhere.topic_id}`, beforeNavigate: setup });
       await until(() => p.evaluate(`Boolean(document.querySelector('#participants .person-pill'))`), 'read-only Team drawn');
       await shot(p, `item-643-${tag}-readonly`);
@@ -149,18 +171,11 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
     });
     for (const state of ['empty', 'refused', 'error', 'busy']) await check(`${prefix} item 643 ${state} picker closes with Done or outside ${tag}`, async () => {
       const p = await openPage(state), before = await membership(); await open(p);
-      await press(p, field); await p.send('Input.insertText', { text: `unknown-item-643-${state}` });
+      if (state !== 'empty') await press(p, choice);
       if (state === 'busy') {
-        // Hold the real command's response, not its handler or the Store. This
-        // same network boundary is available in both browser engines. Api
-        // captures fetch at construction, but reads Response.json at delivery.
-        await p.evaluate(`(()=>{const json=Response.prototype.json;Response.prototype.json=async function(){const body=await json.call(this);if(this.url.endsWith('/api/command')){window.item643ResponseHeld=true;await new Promise(resolve=>window.item643Release=resolve)}return body}})()`);
-        await p.key('Enter');
-        await until(() => p.evaluate('window.item643ResponseHeld===true'), 'real participation response held');
-      } else if (state === 'refused' || state === 'error') {
-        if (state === 'error') await p.evaluate(`(()=>{const json=Response.prototype.json;Response.prototype.json=async function(){if(this.url.endsWith('/api/command'))throw Error('item 643 lost response');return json.call(this)}})()`);
-        await p.key('Enter');
-        await until(() => p.evaluate(`!document.querySelector('#participants .notice').hidden`), 'the refused or unconfirmed change is reported');
+        await until(() => p.evaluate('window.item643ResponseHeld===true'), 'the participation response is held');
+      } else if (state !== 'empty') {
+        await until(() => p.evaluate(`!document.querySelector('#participants .notice').hidden`), 'the unavailable change is reported');
       }
       await shot(p, `item-643-${tag}-${state}`);
       assert.equal(await word(p), 'Done'); assert.deepEqual(await fit(p), { sideways: false, out: [], small: [] }, `${tag}: fitTolerancePx=${fitTolerancePx} CSS px for page edges and 44px touch targets`);
@@ -172,7 +187,7 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
         await until(() => p.evaluate(`!document.querySelector('#participants .notice').hidden`), 'the held refusal arrives');
         assert.equal(await shown(p), false, 'late response never reopens the picker');
       }
-      assert.deepEqual(await membership(), before, 'no unknown name is added');
+      assert.deepEqual(await membership(), before, 'a failed or dismissed choice leaves membership as it was');
       await p.close();
     });
   }

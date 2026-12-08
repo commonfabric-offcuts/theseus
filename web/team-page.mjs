@@ -282,32 +282,35 @@ export class TeamPage {
     this.editAttempts = new Map();
     this.setupAttempts = new Map();
     const controls = el(doc, 'div', 'team-management-controls');
+    this.outside = Boolean(topicAgents?.outside);
     if (topicAgents) {
       controls.classList.add('topic-agents-controls');
       controls.append(this.back);
-      const scope = el(doc, 'div', 'topic-agents-scope');
-      scope.setAttribute('role', 'group');
-      scope.setAttribute('aria-label', 'Agents shown');
-      this.thisTeam = el(doc, 'button', 'team-filter', 'This team');
-      this.allAgents = el(doc, 'button', 'team-filter', 'All agents');
-      for (const button of [this.thisTeam, this.allAgents]) {
-        button.type = 'button';
-        button.onclick = () => this.showOutside(button === this.allAgents);
-        scope.append(button);
-      }
-      controls.append(scope);
     } else {
       backHost.append(this.back);
       controls.append(this.summary);
     }
+    const scope = this.scope = el(doc, 'div', 'topic-agents-scope');
+    scope.setAttribute('role', 'group');
+    scope.setAttribute('aria-label', 'Agents shown');
+    scope.hidden = true;
+    this.thisTeam = el(doc, 'button', 'team-filter', 'This team');
+    this.allAgents = el(doc, 'button', 'team-filter', 'All agents');
+    for (const button of [this.thisTeam, this.allAgents]) {
+      button.type = 'button';
+      button.onclick = () => this.showOutside(button === this.allAgents);
+      scope.append(button);
+    }
+    controls.append(scope);
     if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current, undoCurrent});
     if (this.management) {
       if (topicAgents) scopeLabel(this.management.add, '+ New agent', '+ New');
       this.management.add.onclick = () => void this.openCreation();
     }
     host.append(controls, this.filterBar, this.note, this.grid, this.moreRetired);
-    this.additions = new TeamAdditions({ host, workspace, read, reload, add, current, color,
+    this.additions = new TeamAdditions({ host, workspace, read, reload, add, current,
       focusMember: id => this.buttons.get(id)?.get('more'),
+      focusScope: () => this.allAgents,
       exclude: id => this.outside && this.arrival?.agent.id === id });
     host.append(this.sheet);
   }
@@ -316,10 +319,9 @@ export class TeamPage {
     this.outside = outside;
     this.thisTeam.setAttribute('aria-pressed', String(!outside));
     this.allAgents.setAttribute('aria-pressed', String(outside));
-    this.additions.details.open = outside;
-    this.additions.details.hidden = !outside || !this.additions.snapshot;
     this.paint();
-    this.additions.paintCards();
+    this.additions.paint(this.answer);
+    this.additions.show(outside);
   }
 
   async openCreation() {
@@ -407,7 +409,7 @@ export class TeamPage {
   async load() {
     if (!this.current()) return false;
     try {
-      const answer = await this.read('workspace_team', { workspace_id: this.workspace, ...(this.cards && { card_locations: true }) });
+      const answer = await this.read('workspace_team', { workspace_id: this.workspace, directory_count: true, ...(this.cards && { card_locations: true }) });
       if (!this.current()) return false;
       if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items) || !answer.hosted_seats) {
         throw Error('Team could not be confirmed.');
@@ -416,18 +418,12 @@ export class TeamPage {
       this.management?.paint(answer);
       if (this.management && !this.createAgent) this.management.add.hidden = true;
       void this.draft?.observe(answer);
-      this.filterBar.hidden = Boolean(this.topicAgents);
       if (!this.topicAgents) this.back.textContent = answer.title ? `← ${answer.title}` : '← Outcome';
       this.summary.textContent = teamSummary(answer);
-      this.paint();
-      this.additions.paint(answer);
-      if (this.topicAgents) {
-        scopeLabel(this.thisTeam, 'This team', 'Team', answer.items.filter(topicAgent).length);
-        const size = this.topicAgents.directorySize();
-        scopeLabel(this.allAgents, 'All agents', 'All', size);
-        this.allAgents.hidden = !this.additions.snapshot;
-        this.showOutside(Boolean(this.outside && this.additions.snapshot));
-      }
+      this.scope.hidden = false;
+      this.thisTeam.textContent = `This team · ${answer.items.filter(topicAgent).length}`;
+      this.allAgents.textContent = Number.isSafeInteger(answer.directory_agents) ? `All agents · ${answer.directory_agents}` : 'All agents';
+      this.showOutside(this.outside);
       if (this.member) {
         if (this.topicAgents) {
           const row = answer.items.find(item => item.actor_id === this.member && topicAgent(item));
@@ -444,7 +440,7 @@ export class TeamPage {
           card.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'instant' : 'smooth' });
         }
       }
-      if (this.filter.id === 'retired' && this.retiredPage.revision !== answer.retired_revision) await this.loadRetired(true);
+      if (!this.outside && this.filter.id === 'retired' && this.retiredPage.revision !== answer.retired_revision) await this.loadRetired(true);
       if (this.sheet.open) {
         const { member, action, category } = this.opener;
         const row = answer.items.find(item => item.actor_id === member);
@@ -485,6 +481,7 @@ export class TeamPage {
       this.grid.replaceChildren();
       this.cards?.observe(this.grid);
       this.additions.paint(null);
+      this.scope.hidden = true;
       this.moreRetired.hidden = true;
       this.summary.textContent = '';
       this.note.hidden = false;
@@ -529,14 +526,16 @@ export class TeamPage {
   paint() {
     const roster = this.answer?.items ?? [];
     const all = this.topicAgents ? roster.filter(topicAgent) : roster;
+    this.filterBar.hidden = !this.answer || Boolean(this.topicAgents) || this.outside;
+    const selected = this.outside ? filters[0] : this.filter;
     for (const [index, filter] of filters.entries()) {
       const button = this.filterButtons[index];
       button.textContent = filter.id === 'retired' ? filter.label : `${filter.label} · ${teamFilterRows(all, filter.id).length}`;
-      button.setAttribute('aria-pressed', String(filter === this.filter));
+      button.setAttribute('aria-pressed', String(filter === selected));
     }
-    const retired = this.filter.id === 'retired';
+    const retired = selected.id === 'retired';
     const page = this.retiredPage;
-    const rows = teamOrder(teamFilterRows(retired ? page.items : all, this.filter.id), this.answer?.owner_id);
+    const rows = teamOrder(teamFilterRows(retired ? page.items : all, selected.id), this.answer?.owner_id);
     if (this.topicAgents) rows.sort((a, b) => activityRank(a) - activityRank(b));
     const arrived = rows.findIndex(row => row.actor_id === this.arrival?.agent.id);
     if (arrived > 0) rows.unshift(...rows.splice(arrived, 1));
@@ -559,7 +558,7 @@ export class TeamPage {
         arrival.outsideCard = { element, button };
       }
       const { element, button } = arrival.outsideCard;
-      button.disabled = this.answer?.may_add_members !== true;
+      button.hidden = this.answer?.may_add_members !== true;
       cards.unshift(element);
     }
     if (this.draft) cards.unshift(this.draft.card);
@@ -569,7 +568,7 @@ export class TeamPage {
     this.paintCreationArrival();
     this.note.textContent = this.topicAgents ? (rows.length || this.draft || this.outside ? '' : 'No agents on this team.')
       : retired && page.error ? page.error : rows.length ? ''
-      : retired && page.loading ? 'Reading retired agents…' : retired && page.next ? '' : this.filter.empty;
+      : retired && page.loading ? 'Reading retired agents…' : retired && page.next ? '' : selected.empty;
     this.note.hidden = !this.note.textContent;
     this.moreRetired.hidden = !retired || page.next === null;
     this.moreRetired.disabled = page.loading;
