@@ -473,7 +473,15 @@ class Memory(MemoryTransfers):
         """A Notebook page as it stands, at the revision its answer's source_ref names.
         A source_ref without a revision never reads the latest one; this is asked for by name."""
         item = self._memory_identity(db, actor, args.get("item_id"))
-        return self._memory_source(db, actor, {"kind": "memory", "id": item["id"], "revision": item["current_revision"]}, current=True)
+        answer = self._memory_source(db, actor, {"kind": "memory", "id": item["id"], "revision": item["current_revision"]}, current=True)
+        answer["commit_seq"] = self._commit_seq(db)
+        answer["relevant_versions"] = {"notebook": self._notebook_version(db, answer["owner_scope"])}
+        return answer
+
+    def _notebook_version(self, db, scope):
+        row = db.execute("SELECT version FROM memory_notebooks WHERE scope_kind=? AND scope_id=?",
+                         (scope["kind"], scope["id"])).fetchone()
+        return row[0] if row else 0
 
     def _view_memory_items(self, db, actor, args):
         """A Notebook's pages, and whether the reader may write in it (reader_may_write), which a page reads before it
@@ -525,11 +533,10 @@ class Memory(MemoryTransfers):
                 break
             items.append(item)
             size += encoded
-        version = db.execute("SELECT version FROM memory_notebooks WHERE scope_kind=? AND scope_id=?", (scope["kind"], scope["id"])).fetchone()
         answer = {"instance_id": self.instance_id, "items": items,
                   "reader_may_write": self._reader_may_write(db, actor, scope["kind"], scope["id"]),
                   "next_cursor": items[-1]["seq"] if len(rows) > len(items) else None,
-                  "relevant_versions": {"notebook": version[0] if version else 0}}
+                  "relevant_versions": {"notebook": self._notebook_version(db, scope)}}
         if count:
             answer["total"] = total
         return answer

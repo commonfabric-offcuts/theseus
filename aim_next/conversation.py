@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
-from . import delegation, dossier_exchanges
+from . import delegation, dossier_exchanges, mail_delivery
 from . import reply_passages
 
 import json
@@ -171,7 +171,7 @@ IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
-POST_FIELDS |= {"exchange", "continues"}
+POST_FIELDS |= {"exchange", "continues", "mail_delivery"}
 
 
 def _preview(value, size=1024):
@@ -351,13 +351,14 @@ class Conversation:
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"topic_id"} or "body" not in args or set(args) - POST_FIELDS:
             raise Refusal("INVALID_ARGUMENT", "A post names one topic and carries its body, and optionally attachments, addressees, intent, reply_to, quotes and whisper")
+        delivery = mail_delivery.validate(actor, self._actor_kind(db, actor), args) if "mail_delivery" in args else None
         subjects, blocks = args.get("subjects"), args.get("blocks")
         confirmation = args.get("no_decision")
         if "no_decision" in args and (args.get("intent") != "tell" or args.get("whisper")
                 or not isinstance(confirmation, str) or not confirmation.strip() or len(confirmation) > 300):
             raise Refusal("INVALID_ARGUMENT", "A no-decision confirmation names a reason of up to 300 characters for a public Tell")
         snapshot = self._writing({key: value for key, value in args.items()
-                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues")})
+                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues", "mail_delivery")})
         # An Ask that asks for a go-ahead offers its people ✅ and 🚫 (reactions.py); only a post says so.
         snapshot["go_ahead"] = go_ahead_flag(args)
         if snapshot.get("reply_to") is not None:
@@ -365,6 +366,8 @@ class Conversation:
         topic_id = _identifier(target["topic_id"], "topic_id")
         exchange = dossier_exchanges.write_value(self, db, actor, snapshot, args)
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot)
+        if delivery is not None:
+            mail_delivery.record(db, result["message_id"], delivery)
         if exchange is not None:
             if "continues" in exchange:
                 dossier_exchanges.check_continuation(self, db, actor, result["message_id"], exchange["continues"])
@@ -782,6 +785,8 @@ class Conversation:
         if echo is not None:
             result["edit_echo"] = echo
         self._removal_fields(db, actor, [result])
+        if row["author_id"] == mail_delivery.WATCHER:
+            mail_delivery.add_to_read(db, actor, message_id, result)
         from .release_cards import enrich
         enrich(db, [result])
         return result
@@ -919,11 +924,14 @@ class Conversation:
             "instance_id": self.instance_id,
             "topic_id": topic_id,
             "header": header,
-            "feed": self._view_topic_dossiers(db, actor, args),
+            "feed": None,
+            "commit_seq": self._commit_seq(db),
             "topic_changes": self._view_changes(db, actor, {"scope": {"kind": "topic", "id": topic_id}}),
             "actor_changes": self._view_changes(db, actor, {"scope": {"kind": "actor", "id": actor}}),
             "editor": None,
         }
+        feed_budget = LIMITS["summary_utf8_bytes"] - _json_bytes(plain(answer)) + len("null")
+        answer["feed"] = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget)
         left = LIMITS["summary_utf8_bytes"] - len(_json(plain(answer)).encode("utf-8"))
         if left < 0:
             raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
@@ -949,7 +957,7 @@ class Conversation:
             result["gaps"] = gaps
         return result
 
-    def _view_topic_dossiers(self, db, actor, args):
+    def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None):
         from .dossier_feed import PAGE_SIZE, REPLIES, cursor_key, key, page_roots, recent_members
         from .edit_placement import latest_moved_reply
         topic = self._topic(db, actor, args.get("topic_id"))
@@ -967,9 +975,15 @@ class Conversation:
                 moved = latest_moved_reply(db, actor, root, context)
                 if moved is not None and moved not in preview_ids:
                     preview_ids.append(moved)
-        answer = self._view_topic_messages(db, actor, {"topic_id": topic["id"]}, dossier_preview_ids=preview_ids,
-                                           dossier_context=context)
+        layouts = (dossier_exchanges.feed_layouts(self, db, actor, topic, members, preview_ids)
+                   if self._actor_kind(db, actor) == "human" else {})
+        expanded_ids = preview_ids + [mid for extras, _ in layouts.values() for mid in extras]
+        answer = self._view_topic_messages(db, actor, {"topic_id": topic["id"]}, dossier_preview_ids=expanded_ids,
+                                           dossier_context=context, dossier_layouts=layouts, opening_budget=opening_budget)
         handed = {item["id"] for item in answer["items"]}
+        partial = {mid for extras, _ in layouts.values() if not handed.issuperset(extras) for mid in extras}
+        if partial:
+            answer["items"] = [item for item in answer["items"] if item["id"] not in partial]
         dossiers = []
         for root, replies in members.items():
             if root not in handed:
@@ -978,7 +992,9 @@ class Conversation:
             # reply added for display may also be the one lookahead row.
             shown = [row["seq"] for row in replies[:REPLIES] if row["id"] in handed]
             earlier = None
-            if len(shown) < len(replies):
+            complete = (root in layouts and len(shown) == min(REPLIES, len(replies)) and
+                        handed.issuperset(layouts[root][0]))
+            if not complete and len(shown) < len(replies):
                 earlier = min(shown) if shown else replies[0]["seq"] + 1
             dossiers.append({"root_id": root, "message_cursor": earlier})
         if roots and not dossiers:
@@ -1013,7 +1029,8 @@ class Conversation:
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "counts": counts,
                 "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
 
-    def _view_topic_messages(self, db, actor, args, *, dossier_preview_ids=None, dossier_context=None):
+    def _view_topic_messages(self, db, actor, args, *, dossier_preview_ids=None, dossier_context=None,
+                             dossier_layouts=None, opening_budget=None):
         topic = self._topic(db, actor, args.get("topic_id"))
         # Named messages are read alone: a page's position, size or form would be a second question.
         if args.get("message_ids") is not None and set(args) & {"cursor", "direction", "limit", "items", "audience"}:
@@ -1055,9 +1072,10 @@ class Conversation:
             roots = StackRoots(db, actor)
             if root["topic_id"] != topic["id"] or roots.root(dossier) != dossier:
                 raise Refusal("INVALID_ARGUMENT", "Name the canonical root of a dossier in this topic")
-            if args.get("exchanges"):
+            if args.get("exchanges") or args.get("exchange_layout"):
                 dossier_context = {"roots": roots}
-                ids, exchanges = dossier_exchanges.page(self, db, actor, topic, dossier, args.get("cursor"), limit + 1)
+                ids, exchanges, limit = dossier_exchanges.page(
+                    self, db, actor, topic, dossier, args.get("cursor"), limit + 1, layout=args.get("exchange_layout", False))
                 rows = db.execute("SELECT " + columns + " FROM json_each(?) window "
                                   "CROSS JOIN messages m ON m.id=window.value" + parent +
                                   " ORDER BY window.key", (_json(ids),)).fetchall()
@@ -1169,6 +1187,8 @@ class Conversation:
         self._question_fields(db, actor, items)
         from .ask_choice_views import reply_choice
         for item in items:
+            if item["author_id"] == mail_delivery.WATCHER:
+                mail_delivery.add_to_read(db, actor, item["id"], item)
             if item["reply_to"] and not (item["withheld"] or item["removal"] or item["whisper"]):
                 choice = reply_choice(db, actor, item["id"], item["reply_to"], item["author_id"])
                 if choice is not None:
@@ -1181,8 +1201,19 @@ class Conversation:
         # What the reader and the topic recorded about each message in its stack (stacks.py).
         act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
         dossier_exchanges.add_labels(db, items)
-        if exchanges is not None:
+        if exchanges is not None and args.get("exchange_layout"):
+            dossier_exchanges.add_layout_fields(db, items, exchanges)
+        elif exchanges is not None:
             dossier_exchanges.add_fields(db, items, exchanges)
+        elif dossier_layouts:
+            extras = {mid for ids, _ in dossier_layouts.values() for mid in ids}
+            for item in items:
+                if item["id"] in extras:
+                    item["dossier_layout_extra"] = True
+            dossier_exchanges.add_feed_fields(self, db, actor, topic, items, dossier_layouts)
+        elif (dossier_preview_ids is None and topic["kind"] == "topic" and dossier is None and
+              (not backwards or args.get("message_ids") is not None) and self._actor_kind(db, actor) == "human"):
+            dossier_exchanges.add_feed_fields(self, db, actor, topic, items)
         from .edit_placement import edit_placement_fields
         edit_placement_fields(db, actor, items, dossier_context if dossier_context is not None else {})
         # Whether each of the reader's own messages still waits for a reply (item 475), until the first reply from anyone else.
@@ -1194,11 +1225,12 @@ class Conversation:
         # private-writing and act fields added afterward. Bound the final plain
         # envelope too, dropping only the far end of this traversal. Markers
         # from dropped rows never reach the shared exposure boundary.
-        byte_limit = LIMITS["summary_utf8_bytes"] - (4096 if dossier_preview_ids is not None else 0)
+        total_budget = min(LIMITS["summary_utf8_bytes"], opening_budget) if opening_budget is not None else LIMITS["summary_utf8_bytes"]
+        byte_limit = total_budget - (4096 if dossier_preview_ids is not None else 0)
         _trim_topic_messages(answer, byte_limit, named=args.get("message_ids") is not None,
                              backwards=backwards, dossier=dossier, preview_ids=dossier_preview_ids)
         from .dossier_positions import pack_positions
-        return pack_positions(answer, args, byte_limit=LIMITS["summary_utf8_bytes"])
+        return pack_positions(answer, args, byte_limit=total_budget)
 
     def _mark_message_files(self, db, actor, topic, items, *, human):
         from .file_tags import file_carrier_pairs, file_marks

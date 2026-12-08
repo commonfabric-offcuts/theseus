@@ -32,6 +32,7 @@ COMMANDS = {
     **{"assessment."+name: "_command_assessment_"+name for name in ("request","attach","finish","renew","abandon")},
     "agent.execution": "_command_agent_execution",
     "agent_prompt.save": "_command_agent_prompt_save",
+    "agent_invitation.sign_in": "_command_agent_invitation_sign_in",
     "agent_roles.set": "_command_agent_roles_set",
     "agent.retire": "_command_agent_retire",
     "agent.retire_undo": "_command_agent_retire_undo",
@@ -126,7 +127,7 @@ COMMANDS = {
     "stack.cover_refresh": "_command_stack_cover_refresh",
     "tool.use": "_command_tool_use", "tool.link": "_command_tool_link", "tool.record": "_command_tool_record",
 }
-EXPECTED = {"release_card.create": set(), "release_card.update": {"message_revision"}, "current_rule.update": {"rule_revision", "item_revision"},"workspace.link_set": {"link_revision"},**{"assessment."+name:set() for name in ("request","attach","finish","renew","abandon")},"agent.execution": {"execution_revision"}, "agent.retire": set(), "agent.retire_undo": set(), "workspace.create": {"workspace_revision"}, "draft.save": {"draft_revision"},
+EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "release_card.update": {"message_revision"}, "current_rule.update": {"rule_revision", "item_revision"},"workspace.link_set": {"link_revision"},**{"assessment."+name:set() for name in ("request","attach","finish","renew","abandon")},"agent.execution": {"execution_revision"}, "agent.retire": set(), "agent.retire_undo": set(), "workspace.create": {"workspace_revision"}, "draft.save": {"draft_revision"},
             "note.save": {"note_revision"}, "submission.prepare": {"draft_revision", "reply_archive_confirmed", "reply_through", "reply_edit_commit"},
             "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
             "participation.set": {"topic_revision"}, "topic.update": {"topic_revision", "topic_fields"}, "message.send": set(), "topic.create_and_send": set(), "delivery.ack": set(),
@@ -246,6 +247,7 @@ VIEWS = {
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
     "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
     "agent_roles": {"actor_id", "before_version", "limit"},
+    "agent_invitation": {"workspace_id", "actor_id"},
     "role_stations": {"workspace_id"},
     "search": {"query", "workspace_id", "topic_id", "everywhere", "kinds", "limit", "more"},
     "agent_prompt": {"actor_id", "version"},
@@ -275,7 +277,7 @@ VIEWS = {
     "outcome_light": {"workspace_id"},
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build"}, "topic": {"topic_id"},
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id"},
-    "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "position_format", "exchanges"}, "source": {"source_ref", "kind", "id", "revision"},
+    "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "position_format", "exchanges", "exchange_layout"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_dossiers": {"topic_id", "cursor", "through", "limit"}, "topic_dossier_counts": {"topic_id", "window"},
     "topic_open_dossiers": {"topic_id", "cursor", "limit"},
     "dossier_oldest_unread": {"topic_id", "root_id"},
@@ -430,9 +432,12 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "card_locations is true or false")
     if name == "topic_messages" and "exchanges" in args and ("dossier_id" not in args or type(args["exchanges"]) is not bool):
         raise Refusal("INVALID_ARGUMENT", "exchanges is a boolean on a dossier read")
+    if name == "topic_messages" and "exchange_layout" in args and (
+            "dossier_id" not in args or "exchanges" in args or type(args["exchange_layout"]) is not bool):
+        raise Refusal("INVALID_ARGUMENT", "exchange_layout is a boolean on a dossier read")
     if name == "topic_messages" and "dossier_id" in args:
         _identifier(args["dossier_id"], "dossier_id")
-        if set(args) - {"topic_id", "dossier_id", "cursor", "limit", "position_format", "exchanges"}:
+        if set(args) - {"topic_id", "dossier_id", "cursor", "limit", "position_format", "exchanges", "exchange_layout"}:
             raise Refusal("INVALID_ARGUMENT", "A dossier landing has its own page")
     if (name == "editor_state" and args.get("topic_id") is None
             and isinstance(args.get("source_ref"), dict) and args["source_ref"].get("kind") not in ("new_topic", "topic")):

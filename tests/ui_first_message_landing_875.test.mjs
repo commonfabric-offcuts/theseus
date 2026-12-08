@@ -92,7 +92,7 @@ test('875 actual starred rail handler and app landing draw newest seven and the 
   OutlineDossiers.prototype.paint.call(rail, state);
   state.links.get('m1').onclick({ button: 0, preventDefault() {} }); await result;
   assert.deepEqual(requested, { kind: 'topic', id: 'isolated-topic', message: 'm1', land: 'dossier' });
-  assert.deepEqual(scope, { name: 'topic_messages', args: { topic_id: 'isolated-topic', dossier_id: 'm1', limit: 30 } });
+  assert.deepEqual(scope, { name: 'topic_messages', args: { topic_id: 'isolated-topic', dossier_id: 'm1', exchange_layout: true, limit: 30 } });
   assert.deepEqual(f.visible(), newest, 'the actual rail-to-landing path must retain the seven-message window');
   assert.equal(f.section().dataset.headOpen, 'true');
   assert.equal(f.earlier().querySelector('.stack-earlier-words').textContent, '6 earlier replies');

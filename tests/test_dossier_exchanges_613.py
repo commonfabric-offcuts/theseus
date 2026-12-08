@@ -39,6 +39,55 @@ class ExchangeCase(ReaderCase):
         item = next(item for item in page["items"] if item["id"] == message)
         self.assertEqual(item["exchange"], "Google  sign-ins")
 
+    def test_feed_carries_complete_exchange_members_when_labels_are_older_than_the_preview(self):
+        root = self.opening["id"]
+        supplies = self.tell(root, exchange="Supplies")
+        signs = self.tell(root, exchange="Signs")
+        supplies_detail = self.tell(supplies)
+        signs_detail = self.tell(signs)
+        recent_supplies = self.tell(supplies_detail, body="Use the supplies by the door.")
+        recent_signs = self.tell(signs_detail, body="The signs are finished.")
+        feed = self.store.view("owner", "topic_dossiers", {"topic_id": "t1"})
+        by_id = {row["id"]: row for row in feed["items"]}
+        self.assertTrue(by_id[supplies]["dossier_layout_extra"])
+        self.assertTrue(by_id[signs]["dossier_layout_extra"])
+        self.assertNotIn("dossier_layout_extra", by_id[recent_signs])
+        self.assertIsNone(next(row["message_cursor"] for row in feed["dossiers"] if row["root_id"] == root))
+        summary = by_id[recent_supplies]["dossier_exchange"]
+        self.assertEqual((summary["id"], summary["label"], summary["count"], summary["state"]),
+                         (supplies, "Supplies", 3, "settled"))
+        self.assertEqual(summary["answer"]["body"], "Use the supplies by the door.")
+        self.assertNotIn("dossier_exchange", by_id[root])
+        anchored = self.store.view("owner", "topic_messages", {
+            "topic_id": "t1", "dossier_id": root, "exchange_layout": True, "limit": 3,
+        })
+        self.assertEqual(next(row["dossier_exchange"]["id"] for row in anchored["items"]
+                              if row["id"] == recent_signs), signs)
+        self.assertEqual({row["id"] for row in anchored["items"]}, set(by_id))
+        self.assertIsNone(anchored["next_cursor"])
+        next_question = self.tell(recent_signs, actor="owner", body="Where do they go?")
+        live = self.store.view("owner", "topic_messages", {
+            "topic_id": "t1", "limit": 1, "direction": "after", "cursor": by_id[recent_signs]["seq"],
+        })
+        self.assertEqual(live["items"][0]["id"], next_question)
+        self.assertEqual(live["items"][0]["dossier_exchange"]["state"], "open")
+
+    def test_layout_lands_on_oldest_member_within_the_existing_page_bounds(self):
+        root = self.opening["id"]
+        oldest = self.tell(root, exchange="Oldest")
+        newest = self.tell(root, exchange="Newest")
+        for _ in range(42):
+            newest = self.tell(newest, body="Keep the existing replies.")
+        scoped = {"topic_id": "t1", "dossier_id": root, "limit": 12}
+        ordinary = self.store.view("owner", "topic_messages", scoped)
+        self.assertIsNotNone(ordinary["next_cursor"])
+        self.assertNotIn(oldest, {item["id"] for item in ordinary["items"]})
+        layout = self.store.view("owner", "topic_messages", dict(scoped, exchange_layout=True))
+        self.assertIsNone(layout["next_cursor"])
+        self.assertEqual(len(layout["items"]), 45)
+        self.assertEqual(next(row["dossier_exchange"]["label"] for row in layout["items"]
+                              if row["id"] == oldest), "Oldest")
+
     def test_only_agent_public_replies_can_label_one_line(self):
         root = self.opening["id"]
         before = self.public_state()
@@ -201,6 +250,29 @@ class ExchangeCase(ReaderCase):
                 # Simulate an older writer advancing the commit without a content stamp.
                 Store._advance_commit_seq(db)
             self.assertEqual(label(), changed)
+
+    def test_retracted_continuation_root_keeps_link_without_opening_words(self):
+        root = self.opening["id"]
+        source = self.tell(root, exchange="Shipment")
+        self.tell(root, exchange="Inventory")
+        title = "Afternoon shipment notes"
+        destination = self.committed(self.command("message.post", {"body": title},
+                                                  target={"topic_id": "t1"}, actor="owner"))["message_id"]
+        self.tell(destination, exchange="Next shipment", continues=source)
+
+        def continuation():
+            page = self.store.view("owner", "topic_messages", {
+                "topic_id": "t1", "dossier_id": root, "exchange_layout": True,
+            })
+            return next(item["dossier_exchange"] for item in page["items"] if item["id"] == source)
+
+        self.assertEqual(continuation()["continues_title"], title)
+        self.committed(self.command("message.retract", target={"message_id": destination}, actor="owner"))
+        summary = continuation()
+        self.assertEqual(summary["state"], "moved_on")
+        self.assertEqual(summary["continues_in"], destination)
+        self.assertEqual(summary["continues_topic"], "t1")
+        self.assertEqual(summary["continues_title"], "")
 
     def test_provisional_title_and_public_continuation_use_dossier_access(self):
         root = self.opening["id"]

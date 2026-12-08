@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { resolve } from 'node:path';
+import test from 'node:test';
+import { fixtureControl } from './fixture_control.mjs';
+
+const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+
+async function withDraft(use, route = '?topic=t1', touch = false) {
+  const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+  const fixture = fixtureControl(child);
+  let browser;
+  try {
+    const { origin } = await fixture.control({ method: 'ready' });
+    await fixture.control({ method: 'creation-coordinator', actor: 'owner' });
+    browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+    const page = await browser.newPage(touch ? { hasTouch: true, viewport: { width: 390, height: 950 } } : {});
+    page.setDefaultTimeout(12000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const open = async () => {
+      await page.goto(origin + '/' + route);
+      await page.locator('body[data-ready=true]').waitFor();
+      if (route.startsWith('?topic=')) await page.locator('#topic-team-link').click();
+      await page.getByRole('button', { name: '+ New agent', exact: true }).click();
+      const draft = page.locator('[data-agent-draft]');
+      await draft.locator('[data-outcome="health-work"]').waitFor();
+      return draft;
+    };
+    await use({ page, fixture, open });
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    child.stdin.end();
+    assert.equal((await fixture.exit).code, 0, fixture.errors());
+  }
+}
+
+async function fillMac(draft, name) {
+  await draft.getByRole('button', { name: 'Codex', exact: true }).click();
+  await draft.getByRole('textbox', { name: 'Agent name' }).fill(name);
+}
+
+async function promptFor(draft, actor) {
+  const prompt = draft.getByRole('textbox', { name: 'Sign-in prompt' });
+  await prompt.waitFor();
+  const profile = (await prompt.inputValue()).match(/^Your sign-in file is (.+)\. It is private:/m)?.[1];
+  assert.ok(profile?.endsWith('/' + actor + '.profile.json'));
+  return profile;
+}
+
+async function outlinedTouchTarget(button) {
+  const size = await button.boundingBox();
+  const border = await button.evaluate(node => getComputedStyle(node).borderTopStyle);
+  assert.ok(size.width >= 44 && size.height >= 44);
+  assert.equal(border, 'solid');
+}
+
+function signIn(profile) {
+  execFileSync('/usr/bin/python3', ['-I', resolve('bin/aim-next'), '--profile', profile, 'sign-in']);
+}
+
+test('a saved invitation survives an unknown and then refused secondary membership', async () => {
+  await withDraft(async ({ page, fixture, open }) => {
+    const requests = [];
+    let invitations = 0;
+    await page.route('**/api/command', async route => {
+      const request = route.request().postDataJSON();
+      if (request.kind === 'workspace.agent_invite') invitations++;
+      if (request.kind !== 'workspace.member_set' || request.target.workspace_id !== 'health-work') {
+        await route.continue();
+        return;
+      }
+      requests.push(request);
+      if (requests.length === 1) {
+        const response = await route.fetch();
+        const receipt = await response.json();
+        assert.equal(receipt.status, 'rejected');
+        assert.equal(receipt.error.code, 'FORBIDDEN');
+        await route.abort();
+      } else await route.continue();
+    });
+    let draft = await open();
+    await fillMac(draft, 'Partial create');
+    await draft.locator('[data-outcome="health-work"]').click();
+    await fixture.control({ method: 'creation-coordinator', actor: null });
+    await draft.getByRole('button', { name: 'Create', exact: true }).click();
+    await draft.locator('[data-phase=error]').waitFor();
+    const profile = await promptFor(draft, 'partial-create');
+    const omit = draft.getByRole('button', { name: 'Continue without Shared until removed' });
+    assert.equal(await omit.isVisible(), false, 'an unknown operation cannot be skipped');
+
+    draft = await open();
+    await draft.getByRole('button', { name: 'Continue creation' }).click();
+    await omit.waitFor();
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[0], requests[1], 'recovery submits the saved envelope unchanged');
+    draft = await open();
+    await omit.waitFor();
+    assert.equal(await promptFor(draft, 'partial-create'), profile);
+    const retry = draft.getByRole('button', { name: 'Try Shared until removed again' });
+    const copy = draft.getByRole('button', { name: 'Copy', exact: true });
+    const warning = draft.getByText('Partial create is created. Shared until removed refused it: no permission there.');
+    assert.equal(await warning.isVisible(), true);
+    assert.ok((await warning.boundingBox()).y < (await retry.boundingBox()).y);
+    for (const choice of [retry, omit, copy]) await outlinedTouchTarget(choice);
+    await omit.click();
+    await draft.getByText('Waiting for it to sign in…', { exact: true }).waitFor();
+    signIn(profile);
+    const show = draft.getByRole('button', { name: 'Show card' });
+    await show.waitFor();
+    await outlinedTouchTarget(show);
+    await show.click();
+    await page.locator('[data-team-actor="partial-create"][data-creation-arrival]').waitFor();
+    assert.equal(invitations, 1);
+    assert.equal(requests.length, 2, 'skipping a settled refusal sends no more membership requests');
+  }, '?topic=t1', true);
+});
+
+test('standalone Team retains the arrival when creation selects another outcome only', async () => {
+  await withDraft(async ({ page, open }) => {
+    const draft = await open();
+    await fillMac(draft, 'Other team arrival');
+    await draft.locator('[data-outcome="w1"]').click();
+    await draft.locator('[data-outcome="health-work"]').click();
+    const submitted = page.waitForRequest(request => request.method() === 'POST' &&
+      request.url().endsWith('/api/command') && request.postDataJSON().kind === 'workspace.agent_invite');
+    await draft.getByRole('button', { name: 'Create', exact: true }).click();
+    assert.equal((await submitted).postDataJSON().target.workspace_id, 'health-work');
+    signIn(await promptFor(draft, 'other-team-arrival'));
+    const card = page.locator('[data-team-actor="other-team-arrival"][data-creation-arrival]');
+    await draft.getByRole('button', { name: 'Show card' }).click();
+    await card.waitFor();
+    assert.equal(await card.getByText('Signed in just now', { exact: true }).count(), 1);
+    assert.equal(await card.getByText('Not on Release work’s team', { exact: true }).count(), 1);
+    assert.equal(await card.getByRole('button', { name: 'Add Other team arrival to team' }).isEnabled(), true);
+    assert.equal(await draft.count(), 0);
+  }, '?team=w1');
+});

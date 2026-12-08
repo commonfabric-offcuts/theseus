@@ -254,7 +254,7 @@ export class NotebookSheet {
   }
 
   // opener: what takes the focus back on close. write: 'new' opens the first card of an empty page.
-  async open(id, { opener = null, write = null, mode = null, beside = false, card = null } = {}) {
+  async open(id, { opener = null, write = null, mode = null, beside = false, card = null, initialSource = null } = {}) {
     if (!this.dialog) return false;
     this.swipe?.reset();
     const serial = ++this.serial;
@@ -278,7 +278,7 @@ export class NotebookSheet {
     const kept = first ? take(WRITING + id) : null;
     page.readAt = undefined;
     let loaded = false;
-    try { loaded = await page.load(); } catch (error) { page.say?.(`${error.message} The page could not be read.`, 'attention'); }
+    try { loaded = await page.load(initialSource); } catch (error) { page.say?.(`${error.message} The page could not be read.`, 'attention'); }
     if (serial !== this.serial || this.current !== page || !this.showing) return loaded;
     if (mode) page.switchView(mode);
     if (mode === 'cards') { page.picked = 0; page.paint(); }
