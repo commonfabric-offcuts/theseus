@@ -37,7 +37,8 @@ function geometry({ width, guard }) {
     return element.localName + [...element.classList].slice(0, 2).map(name => '.' + CSS.escape(name)).join('');
   };
   const edges = [];
-  for (const element of root.querySelectorAll('*')) {
+  const nodes = root === document.body ? root.querySelectorAll('*') : [root, ...root.querySelectorAll('*')];
+  for (const element of nodes) {
     if (element.closest('[hidden],[inert]') || !element.getClientRects().length ||
         style(element).visibility !== 'visible' || excludes(element)) continue;
     const rect = element.getBoundingClientRect(), computed = style(element);
@@ -71,7 +72,9 @@ async function checkLocalScroll(locator) {
     element.scrollLeft = Math.min(80, range);
     const moved = element.scrollLeft;
     element.scrollLeft = 0;
-    return { range, moved, pageX: window.scrollX, passed: range > 0 && moved > 0 && window.scrollX === left };
+    const overflow = getComputedStyle(element).overflowX;
+    return { range, moved, overflow, pageX: window.scrollX,
+      passed: ['auto', 'scroll'].includes(overflow) && range > 0 && moved > 0 && window.scrollX === left };
   });
 }
 
@@ -110,9 +113,16 @@ let browser;
 try {
   const { origin, root, notebook } = await fixture.control({ method: 'ready' });
   const today = '/?topic=t1';
+  const agentCard = page => page.locator('#team-page [data-team-actor=agent-a]');
+  const waitForCardContent = async page => {
+    const card = agentCard(page);
+    await card.scrollIntoViewIfNeeded();
+    await card.locator('.agent-card-topic-link').getByText(/Prepare the next build a4428c45/).waitFor();
+    await card.locator('.agent-output-grid .file-tile').nth(2).waitFor();
+  };
   const agentCards = async page => {
     await page.locator('#topic-team-link').tap();
-    await page.locator('#team-page [data-team-actor=agent-a] .agent-card-queue').waitFor();
+    await waitForCardContent(page);
   };
   const surfaces = [
     ['feed', '/?topic=build-topic', '#messages .message-card'],
@@ -128,10 +138,10 @@ try {
     ['Agents grid', today, '#topic-team-link', agentCards],
     ['Agent Day', today, '#topic-team-link', async page => {
       await agentCards(page);
-      await page.locator('#team-page [data-team-actor=agent-a] .person-pill button').tap();
+      await agentCard(page).locator('.person-pill button').tap();
       await page.locator('[data-agent-view=agent-a] .agent-output-grid .file-tile').first().waitFor();
     }],
-    ['Team page', '/?team=w1', '#team-page [data-team-actor=agent-a]'],
+    ['Team page', '/?team=w1', '#team-page [data-team-actor=agent-a]', waitForCardContent],
     ['Pipeline & pages', today, '#things-open', async page => {
       await page.locator('#things-open').tap();
       await page.locator('#things').waitFor();
@@ -188,11 +198,7 @@ try {
           row.table = await checkLocalScroll(page.locator('#messages .md-table-wrap').first());
           row.code = await checkLocalScroll(page.locator('#messages .md-pre').first());
         }
-        if (name === 'Agents grid') {
-          const strip = page.locator('[data-team-actor=agent-a] .agent-output-grid');
-          await strip.locator('.file-tile').nth(2).waitFor();
-          row.outputs = await checkLocalScroll(strip);
-        }
+        if (name === 'Agents grid') row.outputs = await checkLocalScroll(agentCard(page).locator('.agent-output-grid'));
         if (name === 'pop-up sheet') row.sticky = await checkStickyHeader(page.locator('.team-sheet[open]'));
         if (name === 'Today') row.todayControls = await checkTodayControls(page, root);
         if (row.normal.guard && ['Today', 'Agents grid', 'dossier cover'].includes(name)) {
@@ -207,7 +213,7 @@ try {
         const guardWorks = row.normal.guard && row.normal.pageOverflow === 'clip' &&
           (row.normal.bodyOverflow === 'clip' || drawerLocked && row.normal.bodyOverflow === 'hidden');
         const details = [row.table, row.code, row.outputs, row.sticky, row.pagePan, row.todayControls].filter(Boolean);
-        row.passed = fits(row.unguarded) && fits(row.normal) && (guardWorks || control) &&
+        row.passed = !row.unguarded.guard && fits(row.unguarded) && fits(row.normal) && (guardWorks || control) &&
           details.every(check => check.passed) && row.errors.length === 0;
         console.log(`${row.passed ? 'PASS' : 'FAIL'} ${name}: ${describe(row.unguarded)}`);
         if (!row.passed) {

@@ -412,7 +412,7 @@ punctuation shows it as written, and before anything else stays.
 - **Code.** A fence closes only on a line of its own marker, at least as long,
   with nothing after it, so a line like `` ```js `` inside it stays code; its
   language is kept on the block (`data-lang`). Lines ending in CR LF read as
-  lines.
+  lines. Wide lines scroll inside the code block.
 - **Quotes** hold blocks (lists, headings, code, quotes) up to nine deep;
   deeper, the words are one paragraph.
 - **In a line** (a paragraph, a heading, a list item or a table cell) the
