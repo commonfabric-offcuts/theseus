@@ -31,8 +31,8 @@ class FirstStart(unittest.TestCase):
         self.rules = self.root / "rules.md"
         self.rules.write_text("# Rules\nKeep the checked path.\n")
 
-    def bootstrap(self, pipeline="first-steps", *, on_pipeline=True):
-        names = ["Coder", "Auditor", "Build Master", "Tony Hands"]
+    def bootstrap(self, pipeline="first-steps", *, on_pipeline=True, standing=True):
+        names = ["Coder", "Auditor", "Build Master", "Tony Hands"] if standing else ["Harbor Builder"]
         self.roster_path.write_text(json.dumps({
             "v": 1, "instance_id": "first-start-fixture", "owner": {"id": "owner", "name": "Owner"},
             "outcomes": [{"id": pipeline, "title": "Build"}, {"id": "lab", "title": "Lab"}],
@@ -164,3 +164,9 @@ class FirstStart(unittest.TestCase):
             with self.assertRaises(Refusal) as failure:
                 verify_bootstrap_rules(self.instance, replace(profile, authority_epoch="different-epoch"))
         self.assertEqual(failure.exception.code, "BINDING_MISMATCH")
+
+    def test_managed_generic_roster_keeps_its_existing_startup_contract(self):
+        receipt = self.bootstrap("work", standing=False)
+        profile = load_profile(receipt["owner_profile"])
+        with patch("aim_next.first_start.read_binding", side_effect=AssertionError("read an archival owner profile")):
+            verify_bootstrap_rules(self.instance, replace(profile, authority_epoch="different-epoch"))

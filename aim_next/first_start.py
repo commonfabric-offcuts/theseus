@@ -44,7 +44,10 @@ def _receipt(instance):
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise ValueError("not a private bootstrap receipt")
-            return json.load(stream)
+            value = json.load(stream)
+            if not isinstance(value, dict) or not isinstance(value.get("agents"), dict):
+                raise ValueError("invalid bootstrap agent roster")
+            return value
     except (OSError, ValueError, RecursionError):
         raise Refusal("FIRST_START_RECEIPT", "Choose an instance with a readable private bootstrap receipt.") from None
 
@@ -90,17 +93,15 @@ def _seed_rules(store, owner, scope, body):
                       "The existing rules page was preserved. Supply the published rules or resolve the page first.")
 
 
-def _bound_bootstrap(instance):
-    receipt = _receipt(instance)
+def _bound_bootstrap(instance, receipt):
     owner_path = instance / "owner.profile.json"
-    if (not isinstance(receipt, dict) or receipt.get("owner_profile") != str(owner_path)
-            or receipt.get("routes") != str(instance / "routes.json") or not isinstance(receipt.get("agents"), dict)):
+    if receipt.get("owner_profile") != str(owner_path) or receipt.get("routes") != str(instance / "routes.json"):
         raise Refusal("FIRST_START_RECEIPT", "The bootstrap receipt must name the owner and routes in this instance.")
     profile = read_binding(owner_path)
     if (profile.db_path != instance / "data.sqlite3" or profile.authority_path != instance / "authority.json"
             or receipt.get("instance_id") != profile.instance_id):
         raise Refusal("BINDING_MISMATCH", "The bootstrap owner profile belongs to a different instance.")
-    return receipt, profile
+    return profile
 
 
 def _standing_seats(receipt):
@@ -160,13 +161,14 @@ def verify_bootstrap_rules(instance, selected):
     """Keep roster rules readable when starting the managed runner."""
     if not any(os.path.lexists(instance / name) for name in ("bootstrap-plan.json", "bootstrap.json")):
         return
-    receipt, profile = _bound_bootstrap(instance)
-    if (profile.instance_id != selected.instance_id or profile.db_path != selected.db_path
-            or profile.binding != selected.binding):
-        raise Refusal("BINDING_MISMATCH", "The bootstrap owner profile and managed runner bind different authorities.")
+    receipt = _receipt(instance)
     standing = _standing_seats(receipt)
     if not standing:
         return
+    profile = _bound_bootstrap(instance, receipt)
+    if (profile.instance_id != selected.instance_id or profile.db_path != selected.db_path
+            or profile.binding != selected.binding):
+        raise Refusal("BINDING_MISMATCH", "The bootstrap owner profile and managed runner bind different authorities.")
     outcome = _identifier(receipt.get("pipeline"), "pipeline outcome")
     marker = _checked_marker(instance, profile, outcome)
     checked = _checked(marker)
@@ -184,7 +186,8 @@ def verify_bootstrap_rules(instance, selected):
 def prepare(instance, rules):
     """Return the runner argv only after the selected instance's rules read back."""
     instance = Path(instance)
-    receipt, profile = _bound_bootstrap(instance)
+    receipt = _receipt(instance)
+    profile = _bound_bootstrap(instance, receipt)
     routes = instance / "routes.json"
     runner_id = _identifier(receipt.get("runner_id"), "runner ID")
     store = profile.store()
