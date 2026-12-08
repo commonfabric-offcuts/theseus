@@ -1,7 +1,7 @@
 """Retire a landing seat's copies and archive expired evidence after publication."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import hashlib
 import json
@@ -577,20 +577,59 @@ def different_volume(source, destination):
     return source.stat().st_dev != existing.stat().st_dev
 
 
-def sweep_test_evidence(instance, archive_setting, archive_root, archived, archive_skips):
+def private_test_hold(folder):
+    info = folder.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError('The test archive hold must be a private owned directory')
+
+
+def sweep_test_evidence(instance, archive_setting, archive_root, archived, archive_skips, *, archive_only=False):
     if not archive_setting:
         return host_work.sweep_test_temp(instance)
+    root, _ = host_work.temp_scope(instance)
+    held = root / host_work.ARCHIVE_HOLD
+    deferred = None
     if archive_root is None:
-        return {'status': 'archive unavailable'}
+        deferred = 'archive unavailable'
+    elif contains(root, archive_root) or contains(archive_root, root):
+        deferred = 'archive overlaps the owned test-temp root'
+    elif root.exists() and not different_volume(root, archive_root):
+        deferred = 'archive on test-temp source volume'
 
-    def archive_directory(path):
-        if contains(path.parent, archive_root) or contains(archive_root, path.parent):
-            archive_skips.append({'path': str(path), 'reason': 'archive overlaps the owned test-temp root'})
+    def stage_directory(path):
+        if deferred or has_checkout(path):
             return False
-        relative = Path('test-temp') / path.parent.name / path.name
-        return retire_evidence(path, relative, archive_root, archived, archive_skips, require_idle=True)
+        held.mkdir(mode=0o700, exist_ok=True)
+        private_test_hold(held)
+        target = held / path.name
+        if os.path.lexists(target):
+            return False
+        path.rename(target)
+        archive.sync_directory(held)
+        archive.sync_directory(root)
+        return True
 
-    return host_work.sweep_test_temp(instance, archive_directory=archive_directory)
+    result = host_work.sweep_test_temp(instance, stage_directory=stage_directory, keep_files=archive_only)
+    if deferred:
+        return dict(result, archive_status='deferred', archive_reason=deferred)
+    if result['status'] != 'swept' or not os.path.lexists(held):
+        return result
+    try:
+        private_test_hold(held)
+        pending = sorted(held.iterdir())
+    except (OSError, ValueError) as error:
+        return dict(result, archive_status='deferred', archive_reason=str(error))
+    for path in pending:
+        if not path.is_dir() or path.is_symlink():
+            result['retained'].append(str(path))
+            continue
+        relative = Path('test-temp') / root.name / path.name
+        if retire_evidence(path, relative, archive_root, archived, archive_skips, require_idle=True):
+            result['removed'].append(str(root / path.name))
+        else:
+            result['retained'].append(str(path))
+    after = shutil.disk_usage(root).free
+    return dict(result, free_bytes_after=after, freed_bytes=max(0, after - result['free_bytes_before']))
 
 
 def clean(settings, item=None, release=None, *, before_effects=None, attempt=None, archive_only=False):
@@ -739,7 +778,8 @@ def clean(settings, item=None, release=None, *, before_effects=None, attempt=Non
                 retire_evidence(path, archive_base / 'landing' / name, archive_root, archived, archive_skips,
                                 require_idle=archive_only)
 
-    test_temp = sweep_test_evidence(settings.get('instance'), archive_setting, archive_root, archived, archive_skips)
+    test_temp = sweep_test_evidence(settings.get('instance'), archive_setting, archive_root, archived, archive_skips,
+                                    archive_only=archive_only)
     print('test temp sweep', json.dumps(test_temp))
 
     cutoff = time.time() - QUIET_SECONDS
@@ -842,13 +882,21 @@ def released_work_lock(settings, mode):
 def archive_due(settings):
     mode = fcntl.LOCK_NB
     try:
-        with host_work.lock('landing-running', fcntl.LOCK_SH | mode), host_work.idle_disk(), released_work_lock(
-                settings, fcntl.LOCK_EX | mode):
-            result = clean(settings, archive_only=True)
+        with ExitStack() as locks:
+            # Pass the same pending gate as a lane run. The running lease
+            # remains held, and a waiting landing blocks later admissions.
+            with host_work.lock('landing-pending', fcntl.LOCK_SH | mode):
+                locks.enter_context(host_work.lock('landing-running', fcntl.LOCK_SH | mode))
+            locks.enter_context(host_work.idle_disk())
+            locks.enter_context(released_work_lock(settings, fcntl.LOCK_EX | mode))
             root = Path(settings.get('cleanup_root') or settings['work']).resolve(strict=True)
             ledger = root / '.scheduled-archive.jsonl'
             fd = os.open(ledger, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, 'a', encoding='utf-8') as handle:
+                try:
+                    result = clean(settings, archive_only=True)
+                except (OSError, ValueError, Refused, subprocess.SubprocessError) as error:
+                    result = {'status': 'refused', 'reason': str(error)}
                 handle.write(json.dumps(dict(result, recorded_ms=int(time.time() * 1000))) + '\n')
             return result
     except BlockingIOError:
@@ -858,7 +906,10 @@ def archive_due(settings):
 def main():
     settings = config.load()
     if sys.argv[1:] == ['--archive-due']:
-        print(json.dumps(archive_due(settings)))
+        result = archive_due(settings)
+        print(json.dumps(result))
+        if result.get('status') == 'refused':
+            raise SystemExit(2)
         return
     if len(sys.argv) == 3 and sys.argv[1] == '--describe-copy':
         print(json.dumps(describe_copy(settings, sys.argv[2])))

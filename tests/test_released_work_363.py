@@ -467,6 +467,8 @@ class ReleasedWork(unittest.TestCase):
                 self.assertEqual(cleanup.archive_due(self.settings)["status"], "busy")
             with cleanup.host_work.lock("landing-running", fcntl.LOCK_EX):
                 self.assertEqual(cleanup.archive_due(self.settings)["status"], "busy")
+            with cleanup.host_work.lock("landing-pending", fcntl.LOCK_EX):
+                self.assertEqual(cleanup.archive_due(self.settings)["status"], "busy")
             with cleanup.released_work_lock(self.settings, fcntl.LOCK_EX):
                 self.assertEqual(cleanup.archive_due(self.settings)["status"], "busy")
         self.assertTrue(tree.exists())
@@ -489,6 +491,78 @@ class ReleasedWork(unittest.TestCase):
         self.assertEqual((declared / "proof").read_text(), "original")
         self.assertTrue(tree.exists())
         self.assertIn("archive contents do not match", result["archive_skips"][0]["reason"])
+
+    def test_publication_defers_old_test_folder_on_missing_drive_and_periodic_run_retries_it(self):
+        drive = self.parent / "archive"
+        self.settings["archive_root"] = str(drive)
+        old = time.time() - 2 * cleanup.host_work.TEMP_MAX_AGE
+        archive = cleanup.archive.archive
+        copies = []
+
+        def checked_copy(source, root, relative):
+            if source.parent.name == cleanup.host_work.ARCHIVE_HOLD:
+                with cleanup.host_work.lock(lease, fcntl.LOCK_SH | fcntl.LOCK_NB):
+                    copies.append(source)
+                    if len(copies) == 1:
+                        raise OSError("interrupted SSD copy")
+            return archive(source, root, relative)
+
+        with patch.dict(os.environ, {"THESEUS_LOCK_DIR": str(self.parent / "locks")}), patch.object(
+                cleanup.host_work, "TEST_TEMP", self.parent / "owned-temp"), patch.object(
+                cleanup.host_work, "has_open_files", return_value=False), patch.object(
+                cleanup, "releases", return_value=self.records), patch.object(
+                cleanup, "different_volume", return_value=True), patch.object(
+                cleanup.archive, "archive", side_effect=checked_copy), redirect_stdout(io.StringIO()):
+            instance = self.settings["instance"]
+            managed = cleanup.host_work.test_temp(instance=instance)
+            _, lease = cleanup.host_work.temp_scope(instance)
+            stale = managed / "old-test"
+            stale.mkdir()
+            details = stale / "details"
+            details.write_text("disposable test output")
+            loose = managed / "loose"
+            loose.write_text("expired scratch")
+            for path in (stale, details, loose):
+                os.utime(path, (old, old))
+
+            publication = self.clean()["test_temp"]
+            self.assertEqual(publication["archive_status"], "deferred")
+            self.assertEqual(publication["archive_reason"], "archive unavailable")
+            self.assertIn(str(stale), publication["retained"])
+            self.assertIn(str(loose), publication["removed"])
+            self.assertTrue(details.is_file())
+            self.assertFalse(loose.exists())
+
+            drive.mkdir()
+            interrupted = cleanup.archive_due(self.settings)
+            held = managed / cleanup.host_work.ARCHIVE_HOLD / stale.name
+            self.assertEqual(interrupted["archive_skips"][0]["reason"], "interrupted SSD copy")
+            self.assertFalse(stale.exists())
+            self.assertTrue((held / details.name).is_file())
+            cleanup.host_work.sweep_test_temp(instance)
+            self.assertTrue((held / details.name).is_file())
+
+            resumed = cleanup.archive_due(self.settings)
+            self.assertEqual(copies, [held, held])
+            self.assertFalse(held.exists())
+            self.assertIn(str(stale), resumed["test_temp"]["removed"])
+            saved = drive / "test-temp" / managed.name / stale.name / "evidence" / details.name
+            self.assertEqual(saved.read_text(), "disposable test output")
+
+    def test_periodic_archive_records_release_refusal_in_its_ledger(self):
+        _, _, declared = self.item(32, 12)
+        drive = self.parent / "archive"
+        drive.mkdir()
+        self.settings["archive_root"] = str(drive)
+        self.records[0]["commit"] = "a" * 40
+        with patch.dict(os.environ, {"THESEUS_LOCK_DIR": str(self.parent / "locks")}), patch.object(
+                cleanup, "releases", return_value=self.records), patch.object(cleanup, "different_volume", return_value=True):
+            result = cleanup.archive_due(self.settings)
+        self.assertEqual(result["status"], "refused")
+        self.assertIn("does not match the live checkout", result["reason"])
+        logged = json.loads((self.root / ".scheduled-archive.jsonl").read_text())
+        self.assertEqual(logged["reason"], result["reason"])
+        self.assertTrue(declared.exists())
 
     def test_archive_retry_finishes_a_partially_retired_source(self):
         _, _, declared = self.item(32, 12)
