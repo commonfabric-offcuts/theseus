@@ -263,7 +263,7 @@ class SearchResults:
                 shown = cover.get(field)
             if not shown:
                 return None
-        archived = bool(row['archived'] or acts.get('aside') is not None)
+        archived = bool(row['archived'] or (acts.get('aside') is not None and not acts.get('aside_keep')))
         trashed = bool(acts.get('trashed'))
         title = (acts.get('name') or {}).get('text') or row['topic_title']
         group = 'trash' if trashed and not tagged_file else row['kind']
