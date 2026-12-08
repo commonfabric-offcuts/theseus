@@ -66,10 +66,13 @@ class MailWatcherTest(unittest.TestCase):
         self.state = Path(directory.name) / 'cursor.json'
         self.inbox = TestInbox()
         self.delivered = {}
+        self.delivery_metadata = {}
 
-    def publish(self, operation, body):
+    def publish(self, operation, body, mail_delivery=None):
         previous = self.delivered.setdefault(operation, body)
         self.assertEqual(previous, body)
+        previous_metadata = self.delivery_metadata.setdefault(operation, mail_delivery)
+        self.assertEqual(previous_metadata, mail_delivery)
 
     def catch_up(self, publish=None, approval=APPROVAL):
         publish = publish or self.publish
@@ -108,6 +111,21 @@ class MailWatcherTest(unittest.TestCase):
                 else:
                     self.assertEqual(body, f'Held: an email from {sender}, not from an approved sender.')
         self.assertEqual(json.loads(self.state.read_text())['uid'], 20 + len(cases))
+
+    def test_mail_provenance_distinguishes_allowlist_forwarding_and_held_mail(self):
+        self.catch_up()
+        forwarding = 'spf=pass smtp.mailfrom=forwarder+caf_=inbox=example.test@gmail.com'
+        self.inbox.mail[21] = email_with_attachment()
+        self.inbox.mail[22] = email_with_attachment(authentication=(GMAIL_DMARC + '; ' + forwarding,))
+        self.inbox.mail[23] = email_with_attachment(sender='other@example.test')
+        self.catch_up()
+        self.assertEqual(self.delivery_metadata['mail-fixture-7-21'], {
+            'admission_path': 'dmarc_allowlist', 'approved_from': 'test@example.test',
+        })
+        self.assertEqual(self.delivery_metadata['mail-fixture-7-22'], {
+            'admission_path': 'forwarded', 'approved_from': None,
+        })
+        self.assertIsNone(self.delivery_metadata['mail-fixture-7-23'])
 
     def test_held_address_is_one_line_and_at_most_eighty_characters(self):
         self.catch_up()
@@ -696,7 +714,8 @@ class MailCoreTest(unittest.TestCase):
             self.assertEqual(made['status'], 'committed', made)
             owner = root / 'owner.json'
             mail = root / 'mail.json'
-            for actor, profile in (('owner', owner), ('mail', mail)):
+            kalyan = root / 'kalyan.json'
+            for actor, profile in (('owner', owner), ('mail', mail), ('kalyan', kalyan)):
                 write_profile(profile, str(database), instance, actor, binding=binding)
             cli = watcher.ROOT / 'bin' / 'aim-next'
             opening = 'open-fixture-mail'
@@ -706,6 +725,16 @@ class MailCoreTest(unittest.TestCase):
                                      '--with', 'mail,kalyan', '--title', 'Mail', '--operation', opening, 'Isolated fixture'],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(opened.returncode, 0, opened.stderr)
+            approved_delivery = {
+                'admission_path': 'dmarc_allowlist', 'approved_from': 'test@example.test',
+            }
+            denied = core.command('owner', {
+                'v': 1, 'instance_id': instance, 'kind': 'message.post', 'operation_id': 'mail-fixture-other-actor',
+                'target': {'topic_id': topic}, 'expected': {'authority': authority},
+                'args': {'body': 'An informational note.', 'intent': 'tell', 'addressees': ['kalyan'],
+                         'mail_delivery': approved_delivery},
+            })
+            self.assertEqual(denied['error']['code'], 'FORBIDDEN', denied)
             outbox = root / 'outbox'
             outbox.mkdir(mode=0o700)
             real_call = watcher.Publisher.call
@@ -733,15 +762,19 @@ class MailCoreTest(unittest.TestCase):
 
             cursor = root / 'inbox-cursor.json'
             saved = dict(identity='fixture', validity=7, uid=20, skipped=None,
-                         pending=dict(uid=21, body='Fixture mail body', kind='preview', approval=APPROVAL[1]))
+                         pending=dict(uid=21, body='Fixture mail body', kind='preview', approval=APPROVAL[1],
+                                      mail_delivery=approved_delivery))
             watcher.save_cursor(cursor, saved)
             with patch.object(watcher.Publisher, 'call', post_with_work_context):
                 watcher.deliver_pending(cursor, saved, 'mail-fixture-7', publish, APPROVAL[1])
             self.assertEqual(len(attempts), 1)
             self.assertIn('post', attempts[0])
+            self.assertNotIn(approved_delivery['approved_from'], ' '.join(attempts[0]))
             self.assertEqual(json.loads(cursor.read_text())['uid'], 21)
             self.assertNotIn('pending', json.loads(cursor.read_text()))
-            publish('mail-fixture-7-21', 'A retry must use the saved body')
+            publish('mail-fixture-7-21', 'A retry must use the saved body', {
+                'admission_path': 'forwarded', 'approved_from': None,
+            })
             saved.update(uid=20, pending=dict(uid=21, body='Legacy copy of an already posted email'))
             watcher.save_cursor(cursor, saved)
             attempts.clear()
@@ -754,10 +787,31 @@ class MailCoreTest(unittest.TestCase):
             messages = [item for item in items if item['message']['author_id'] == 'mail']
             self.assertEqual(len(messages), 1, items)
             self.assertIn('addressed', messages[0]['reasons'])
-            source = core.view('kalyan', 'source', {'source_ref': {'kind': 'message', 'id': messages[0]['message_id']}})
+            ref = {'source_ref': {'kind': 'message', 'id': messages[0]['message_id']}}
+            source = core.view('kalyan', 'source', ref)
             self.assertEqual(source['body'], 'Fixture mail body')
             self.assertEqual(source['addressees'], ['kalyan'])
             self.assertEqual(source['intent'], 'tell')
+            self.assertEqual(source['mail_delivery'], approved_delivery)
+            self.assertNotIn('mail_delivery', core.view('owner', 'source', ref))
+            publish('mail-fixture-7-notice', 'Informational mail_delivery notice')
+            page = core.view('kalyan', 'topic_messages', {'topic_id': topic})['items']
+            addressed = {item['body']: item for item in page if item['author_id'] == 'mail'}
+            self.assertEqual(addressed['Fixture mail body']['mail_delivery'], approved_delivery)
+            self.assertNotIn('mail_delivery', addressed['Informational mail_delivery notice'])
+            read = subprocess.run(['/usr/bin/python3', '-I', str(cli), '--profile', str(kalyan),
+                                   'read', topic], capture_output=True, text=True, check=False)
+            self.assertEqual(read.returncode, 0, read.stderr)
+            self.assertIn(
+                '[Mail delivery: approved From test@example.test, domain DMARC pass, informational]', read.stdout
+            )
+            edited = core.command('mail', {
+                'v': 1, 'instance_id': instance, 'kind': 'message.edit', 'operation_id': 'mail-fixture-edit',
+                'target': {'message_id': messages[0]['message_id']},
+                'expected': {'authority': authority, 'message_revision': 1}, 'args': {'body': 'Corrected preview'},
+            })
+            self.assertEqual(edited['status'], 'committed', edited)
+            self.assertNotIn('mail_delivery', core.view('kalyan', 'source', ref))
 
 
 if __name__ == '__main__':

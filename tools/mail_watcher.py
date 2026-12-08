@@ -26,6 +26,12 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from aim_next.mail_delivery import WATCHER, normalized_address
+
+
 PRIVATE_DIR = Path.home() / '.config' / 'theseus-mail-watcher'
 TEXT_LIMIT = 16 * 1024
 MESSAGE_LIMIT = 64 * 1024 * 1024
@@ -37,9 +43,6 @@ CLI_TEMPORARY_FAILURE = 75
 HEADER_BREAKS = str.maketrans({character: ' ' for character in '\r\n\v\f\x85\u2028\u2029'})
 HEADER_LIMIT = 64 * 1024
 GMAIL_HOSTS = {'imap.gmail.com', 'imap.googlemail.com'}
-DOT_ATOM = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
-DOMAIN_LABEL = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
-ADDRESS = re.compile(rf'({DOT_ATOM}(?:\.{DOT_ATOM})*)@({DOMAIN_LABEL}(?:\.{DOMAIN_LABEL})*)')
 AUTH_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\((?:\\.|[^()\\])*\)|[^;()"]+|;')
 AUTH_METHOD = re.compile(r'([a-z0-9_-]+)(?:/[0-9]+)?\s*=\s*([a-z0-9_-]+)(.*)', re.I)
 AUTH_PROPERTY = re.compile(r'\s+([a-z][a-z0-9_.-]*)\s*=\s*("(?:\\.|[^"\\])*"|[^\s"]+)', re.I)
@@ -221,17 +224,6 @@ def bounded_header(value, limit):
     return bounded(value.translate(HEADER_BREAKS), limit)
 
 
-def normalized_address(value):
-    if len(value) > 254:
-        return None
-    match = ADDRESS.fullmatch(value)
-    if match is None or len(match[1]) > 64:
-        return None
-    local, domain = match.groups()
-    domain = domain.lower()
-    return (local.lower() if domain == 'gmail.com' else local) + '@' + domain
-
-
 def approved_senders(path):
     addresses = {normalized_address(line.strip()) for line in read_private(path, mode=0o600).splitlines() if line.strip()}
     if not addresses or None in addresses:
@@ -293,10 +285,12 @@ def sender_envelope(raw):
     return sender, authentication_results(auth)
 
 
-def sender_may_post(sender, results, approved):
+def sender_admission(sender, results, approved):
+    domain_aligned = False
+    forwarding_accounts = set()
     for method, facts in results:
         if method == 'dmarc' and sender in approved and facts.get('header.from', '').lower() == sender.rsplit('@', 1)[1]:
-            return True
+            domain_aligned = True
         if method in ('spf', 'dkim'):
             envelope = facts.get('smtp.mailfrom', '')
             if envelope.startswith('<') and envelope.endswith('>'):
@@ -305,9 +299,15 @@ def sender_may_post(sender, results, approved):
             if forwarded is not None:
                 local, domain = forwarded.rsplit('@', 1)
                 account, marker, destination = local.partition('+caf_=')
-                if domain == 'gmail.com' and marker and destination and f'{account}@gmail.com' in approved:
-                    return True
-    return False
+                if domain == 'gmail.com' and account and marker and destination:
+                    forwarding_accounts.add(f'{account}@gmail.com')
+    # A visible forwarding path makes the evidence ambiguous even if DMARC
+    # also passed for a From address on the approved list.
+    if forwarding_accounts and (domain_aligned or forwarding_accounts & approved):
+        return dict(admission_path='forwarded', approved_from=None)
+    if domain_aligned:
+        return dict(admission_path='dmarc_allowlist', approved_from=sender)
+    return None
 
 
 def held_notice(sender):
@@ -385,7 +385,7 @@ class Publisher:
             time.sleep(delay)
             delay = min(delay * 2, BINDING_RETRY_MAX_SECONDS)
         binding = self.response(completed).get('binding') if completed.returncode == 0 else None
-        if not isinstance(binding, dict) or binding.get('actor_id') != 'mail' or not binding.get('instance_id'):
+        if not isinstance(binding, dict) or binding.get('actor_id') != WATCHER or not binding.get('instance_id'):
             raise SetupError('Use a dedicated mail actor profile for this watcher.')
         self.instance = binding['instance_id']
         self.status_scope = {'instance_id': self.instance, 'db_path': binding.get('db_path')}
@@ -408,15 +408,18 @@ class Publisher:
                 return response
         return {}
 
-    def __call__(self, operation, body):
+    def __call__(self, operation, body, mail_delivery=None):
         saved = self.outbox / f'{operation}.request.json'
         arguments = ['--json', '--outbox', str(self.outbox)]
         if saved.exists():
             completed = self.call(arguments + ['retry', operation])
         else:
-            completed = self.call(arguments + ['post', self.topic, '--tells', self.recipient,
-                                                '--divergence-reason', 'The mailbox watcher publishes an automatic Mail update.',
-                                                '--operation', operation, '-'], body)
+            post = ['post', self.topic, '--tells', self.recipient, '--operation', operation,
+                    '--divergence-reason', 'The mailbox watcher publishes an automatic Mail update.']
+            if mail_delivery is not None:
+                post.append('--mail-delivery')
+                body = json.dumps(dict(body=body, mail_delivery=mail_delivery))
+            completed = self.call(arguments + post + ['-'], body)
         receipt = self.response(completed, operation)
         result = receipt.get('result')
         if (receipt.get('status') == 'committed' and receipt.get('recorded')
@@ -487,7 +490,11 @@ def deliver_pending(state_path, saved, prefix, publish, fingerprint, status=None
     if kind in ('held', 'approval-held'):
         publish(operation + ('-approval-held' if kind == 'approval-held' else ''), pending['body'])
     elif kind == 'preview' and pending.get('approval') == fingerprint:
-        publish(operation, pending['body'])
+        delivery = pending.get('mail_delivery')
+        if delivery is None:
+            publish(operation, pending['body'])
+        else:
+            publish(operation, pending['body'], delivery)
         if status is not None:
             status.posted()
     elif publish.already_posted(operation):
@@ -516,12 +523,14 @@ def deliver_new(mailbox, state_path, saved, prefix, publish, approval, status=No
             except Exception:
                 # Header parser errors can contain unapproved mail.
                 sender, results = None, []
-            if sender_may_post(sender, results, approved):
+            delivery = sender_admission(sender, results, approved)
+            if delivery is not None:
                 try:
                     body = message_text(raw)
                 except Exception as error:
                     body = f'Email UID {uid} could not be read ({type(error).__name__}).'
                 saved['pending'] = dict(uid=uid, body=body, kind='preview', approval=fingerprint)
+                saved['pending']['mail_delivery'] = delivery
             else:
                 saved['pending'] = dict(uid=uid, body=held_notice(sender), kind='held')
             save_cursor(state_path, saved)
