@@ -35,30 +35,32 @@ class RoleStationsCase(unittest.TestCase):
         self.assign("outside", ["build"])
         self.assertEqual(self.holders("build"), [])
         self.assertEqual(self.read("outside")["error"]["code"], "FORBIDDEN")
-        self.assign("agent-a", ["build", "design"])
+        self.assign("agent-a", ["build", "preview"])
         with self.store.runner_guard("work-through-roles") as guard:
             destination = {"kind": "codex-hosted-stdio", "protocol_version": 1,
                            "codex_home": str(Path(self.temp.name).resolve()),
                            "thread_id": "adffa4d9-2008-43e7-9ac8-d7fa8099a273"}
             self.assertEqual(self.store.provision_route_pin(guard, "agent-a", destination)["status"], "provisioned")
         self.assertEqual(self.holders("build"), [{"actor_id": "agent-a", "hosted": True}])
-        self.assertEqual(self.holders("design"), self.holders("build"))
+        self.assertEqual(self.holders("preview"), self.holders("build"))
         self.assign("agent-b", ["build"])
         self.assertEqual(self.holders("build"), [
             {"actor_id": "agent-a", "hosted": True}, {"actor_id": "agent-b", "hosted": False},
         ])
-        self.assign("agent-a", ["design"], 1)
+        self.assign("agent-a", ["preview"], 1)
         self.assertEqual(self.holders("build"), [{"actor_id": "agent-b", "hosted": False}])
 
     def test_full_team_with_long_multibyte_ids_fits_the_view_budget(self):
-        self.assign("agent-a", ["design", "triage", "filing", "build", "preview", "audit"])
-        self.assign("agent-b", ["design", "triage", "filing", "build", "preview", "audit"])
+        self.assign("agent-a", ["intake", "build", "preview", "audit", "operate"])
+        self.assign("agent-b", ["intake", "build", "preview", "audit", "operate"])
         agents = ["🧪" * 196 + "%04d" % index for index in range(LIMITS["workspace_members"] - 3)]
         with sqlite3.connect(self.path) as db:
             db.execute("PRAGMA foreign_keys=ON")
             db.executemany("INSERT INTO actors(id,kind,name) VALUES (?,'agent','Fixture agent')", [(actor,) for actor in agents])
             db.executemany("INSERT INTO workspace_members VALUES ('w1',?)", [(actor,) for actor in agents])
-            db.executemany("INSERT INTO agent_role_versions VALUES (?,1,63,'tony',0)", [(actor,) for actor in agents])
+            db.executemany(
+                "INSERT INTO agent_role_versions(actor_id,version,role_mask,editor_id,recorded_ms,operate) "
+                "VALUES (?,1,63,'tony',0,1)", [(actor,) for actor in agents])
         roster = self.read()
         self.assertEqual(len(roster["holders"]), LIMITS["workspace_members"] - 1)
         self.assertTrue(all(indices == roster["stations"]["build"] for indices in roster["stations"].values()))

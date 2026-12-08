@@ -84,3 +84,15 @@ test('live stations read role holders and replay keeps the actors in recorded wo
   assert.equal(page.detail.textContent, 'Build');
   assert.equal(page.canvas.title, 'Build');
 });
+
+test('live activity always lands on a drawn station for Intake and Operate holders', () => {
+  const page = Object.create(WorkThroughPage.prototype);
+  page.run = { mode: 'live' };
+  page.seats = new Map();
+  const intake = [{ actor_id: 'intake-agent', hosted: true }];
+  page.tools = { stations: {
+    intake, operate: [{ actor_id: 'operator', hosted: true }], triage: intake, filing: intake,
+  } };
+  assert.equal(page.stationFor('intake-agent'), 'triage');
+  assert.equal(page.stationFor('operator'), 'asks');
+});

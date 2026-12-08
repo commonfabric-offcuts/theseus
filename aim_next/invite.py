@@ -28,12 +28,12 @@ import stat
 import unicodedata
 
 from .contract import LIMITS, Refusal, organises, _body, _identifier, _revision
+from .agent_roles import AGENT_ROLES
 from .retirement_undo import FINALIZED_AGENT
 
 
 # The programs an invited agent runs in, as the page names them.
 HARNESSES = {"codex": "Codex", "claude-code": "Claude Code"}
-SETUP_ROLES = frozenset(('design', 'triage', 'filing', 'build', 'preview', 'audit', 'coordinate'))
 NAME_MAX = 60
 ID_MAX = 40
 CODE_ROOT = Path(__file__).resolve().parents[1]
@@ -160,7 +160,7 @@ class Invites:
             if not isinstance(detail, dict) or set(detail) != {'roles', 'prompt'} or not isinstance(detail['roles'], list):
                 raise Refusal('INVALID_ARGUMENT', 'Give the setup roles and prompt')
             roles, writing = detail['roles'], _body(detail['prompt'])
-            if (len(roles) > len(SETUP_ROLES) or any(not isinstance(role, str) or role not in SETUP_ROLES for role in roles)
+            if (len(roles) > len(AGENT_ROLES) or any(not isinstance(role, str) or role not in AGENT_ROLES for role in roles)
                     or len(set(roles)) != len(roles) or len(writing.encode('utf-8')) > 16 * 1024 or '\0' in writing):
                 raise Refusal('INVALID_ARGUMENT', 'Choose the named setup roles and use a prompt up to 16 KiB')
             setup = {'setup': {'roles': roles, 'prompt': writing}}

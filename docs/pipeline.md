@@ -142,8 +142,10 @@ The response includes no thread IDs or individual command details.
 
 The Work through Theseus canvas also reads `role_stations` with
 `workspace_id`. The view lists eligible team holders once with their actor
-IDs and hosted-route flags. Each station lists its indices into that
-roster. This read updates independently of the event cursor. Live shows
+IDs and hosted-route flags. Each role lists its indices into that
+roster. The canvas uses Intake for both the Triage and Filing steps and
+Preview for both the Design and Preview steps. This read updates
+independently of the event cursor. Live shows
 two holders and an overflow count in the canvas and names every holder
 in the readable summary. Replay keeps the actors recorded in the work.
 
