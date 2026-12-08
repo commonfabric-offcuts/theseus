@@ -75,6 +75,23 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
   await readyChip(longName).waitFor();
   assert.equal(await field.inputValue(), drafting);
 
+  let refusedMedia = 0;
+  const failMediaRead = route => {
+    if (route.request().method() === 'POST' && route.request().postDataJSON()?.name === 'media') {
+      refusedMedia++;
+      return route.abort();
+    }
+    return route.continue();
+  };
+  await page.route('**/api/view', failMediaRead);
+  await press(open);
+  await cover.locator('.cover-answer-status').filter({ hasText: /failed|network/i }).waitFor();
+  await page.unroute('**/api/view', failMediaRead);
+  assert.ok(refusedMedia, 'the attempted transfer checked an attachment');
+  assert.equal(await field.inputValue(), drafting, 'failed verification leaves the exact Ask draft');
+  assert.equal(await chips.count(), 2);
+  assert.equal(await normal.isVisible(), false, 'failed verification does not expose another sendable draft');
+
   if (phone) await press(ask); else await field.press('Meta+Enter');
   let sent;
   for (let i = 0; i < 40 && !sent; ++i) {

@@ -153,6 +153,10 @@ export class CoverAsks {
   write(entry, target, body, keepTarget = false) {
     const writing = body || keepTarget || entry.uploads?.current().length ? { ...target, body } : null;
     entry.writing = writing;
+    if (!writing && entry.editor.uploadState && !entry.editor.uploadState.entries.some(file => file.bytes_ref)) {
+      entry.editor = new Editor(entry.context);
+      entry.uploads = entry.session = entry.snapshot = null;
+    }
     entry.editor.edit({ body, quotes: writing ? [writing.quote] : [], addressees: writing ? [writing.keeper] : [] });
     return this.save(entry);
   }
@@ -271,12 +275,8 @@ export class CoverAsks {
         if (action.method === 'remove') {
           await running?.catch(() => {});
           await uploads.discard(choice.id);
-          if (uploads === entry.uploads && !this.hasWriting(entry) && entry.writing && !entry.writing.body &&
-              !entry.editor.uploadState.entries.some(file => file.bytes_ref)) {
-            entry.editor = new Editor(entry.context);
-            entry.uploads = entry.session = entry.snapshot = null;
+          if (uploads === entry.uploads && !this.hasWriting(entry) && entry.writing && !entry.writing.body)
             await this.write(entry, entry.writing, '');
-          }
           if (controls.row.isConnected && controls.field.ownerDocument.activeElement === controls.field.ownerDocument.body)
             controls.field.focus({ preventScroll: true });
         }
