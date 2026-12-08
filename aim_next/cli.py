@@ -193,9 +193,9 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| delegate OUTCOME AGENT [--off] | owner OUTCOME ACTOR | coordinator OUTCOME ACTOR|--none | participant TOPIC ACTOR "
          "| seat-add OUTCOME NAME --role TEXT|- [--template ID] [--model MODEL] [--effort LEVEL] [--operation ID] | seat-retry OUTCOME SEAT_REQUEST [--template ID] [--operation ID] | seat-templates OUTCOME | seat-end OUTCOME SEAT_REQUEST [--operation ID] | seat-status OUTCOME [SEAT_REQUEST] "
          "| link-add OUTCOME URL [--title TITLE] | link-rename OUTCOME URL TITLE | link-remove OUTCOME URL "
-         "| topics OUTCOME [--archived] | read TOPIC [--after SEQ] [--limit N] "
-         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
-         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
+         "| topics OUTCOME [--archived] | read TOPIC [--after SEQ | --dossier ROOT [--before SEQ]] [--limit N] "
+         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
+         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
          "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
@@ -344,7 +344,10 @@ def _parser(verbs_out=None):
     topics.add_argument("--archived", action="store_true")
     read = verb("read")
     read.add_argument("topic")
-    read.add_argument("--after", type=int, default=0)
+    read.add_argument("--dossier", metavar="ROOT", help="read one dossier with exchange labels and state")
+    cursor = read.add_mutually_exclusive_group()
+    cursor.add_argument("--after", type=int)
+    cursor.add_argument("--before", type=int)
     read.add_argument("--limit", type=int, default=LIMITS["page_default"])
     verb("inbox")
     for name in ("post", "reply"):
@@ -357,6 +360,8 @@ def _parser(verbs_out=None):
             post.add_argument("--reply-to")
         # A message to someone asks or tells them; --to, which said neither, is refused by name.
         self_quote_options(post)
+        post.add_argument("--exchange", metavar="LABEL", help="label the exchange this public agent reply advances")
+        post.add_argument("--continues", metavar="MESSAGE", help="with --exchange, the message in the earlier dossier this exchange carries on from")
         post.add_argument("--divergence-reason")
         post.add_argument("--asks")
         post.add_argument("--decide", metavar="PERSON", help="ask a person for a named decision on the dossier cover")
@@ -1453,9 +1458,20 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
 
     def do_read(self):
         options = self.options
+        dossier = options.dossier is not None
+        if (dossier and options.after is not None) or (not dossier and options.before is not None):
+            self.refuse("INVALID_ARGUMENT", "Use --before for a dossier page or --after for a topic page")
         answer = self.view("topic", {"topic_id": options.topic})
         topic = answer["topic"]
-        page = self.view("topic_messages", {"topic_id": options.topic, "cursor": options.after, "limit": options.limit})
+        args = {"topic_id": options.topic, "limit": options.limit}
+        if dossier:
+            args["dossier_id"] = options.dossier
+            args["exchanges"] = True
+            if options.before is not None:
+                args["cursor"] = options.before
+        else:
+            args["cursor"] = options.after or 0
+        page = self.view("topic_messages", args)
         self.out.plain("%s  %s" % (topic["id"], _one_line(topic["title"])))
         # The outcome's target, closed, so an agent reads what done looks like with the conversation (D10).
         target = answer.get("outcome_target")
@@ -1468,14 +1484,18 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 self.out.plain("  %s: %s" % (item["actor_id"], _one_line(item["responsibility"], 200)))
         waits = self.view("conversation", {"workspace_id": topic["workspace_id"]})["conversation"]["waits"] if topic.get("kind") == "conversation" else []
         for item in page["items"]:
-            self.message_lines(options.topic, item, waits)
+            self.message_lines(options.topic, item, waits, dossier=dossier)
         if page["next_cursor"] is not None:
             self.out.plain("")
-            self.out.plain("more after #%s: read %s --after %s" % (page["next_cursor"], options.topic, page["next_cursor"]))
+            if dossier:
+                self.out.plain("more before #%s: read %s --dossier %s --before %s" %
+                               (page["next_cursor"], options.topic, options.dossier, page["next_cursor"]))
+            else:
+                self.out.plain("more after #%s: read %s --after %s" % (page["next_cursor"], options.topic, page["next_cursor"]))
         elif not page["items"]:
-            self.out.plain("no messages after #%s" % options.after)
+            self.out.plain("no older dossier messages" if dossier else "no messages after #%s" % (options.after or 0))
 
-    def message_lines(self, topic_id, item, waits=()):
+    def message_lines(self, topic_id, item, waits=(), *, dossier=False):
         """One message as `read` prints it, with a conversation item's lines under it."""
         body = item["body"]
         if item["preview"]:
@@ -1488,6 +1508,15 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             heading += {"ask": " asks ", "tell": " tells "}.get(item.get("intent"), " to ") + ", ".join(item["addressees"])
         if item["reply_to"]:
             heading += " replying to " + item["reply_to"]
+        summary = item.get("dossier_exchange")
+        exchange = summary["label"] if summary else None if dossier else item.get("exchange")
+        if exchange:
+            words = _one_line(exchange)
+            if summary:
+                words += " · " + summary["state"].replace("_", " ")
+                if summary.get("continues_in"):
+                    words += " · continues in " + summary["continues_in"]
+            heading += " [exchange: " + words + "]"
         if item.get("revision", 1) > 1:
             heading += " (edited, revision %d)" % item["revision"]
         self.out.plain("")
@@ -1949,6 +1978,9 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             args["divergence_reason"] = options.divergence_reason
         if options.reply_to:
             args["reply_to"] = options.reply_to
+        for field in ("exchange", "continues"):
+            if getattr(options, field) is not None:
+                args[field] = getattr(options, field)
         if options.part:
             args["part"] = True
         if options.go_ahead is not None:

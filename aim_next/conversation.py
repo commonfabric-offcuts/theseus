@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
-from . import delegation
+from . import delegation, dossier_exchanges
 from . import reply_passages
 
 import json
@@ -171,6 +171,7 @@ IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
+POST_FIELDS |= {"exchange", "continues"}
 
 
 def _preview(value, size=1024):
@@ -342,12 +343,18 @@ class Conversation:
                 or not isinstance(confirmation, str) or not confirmation.strip() or len(confirmation) > 300):
             raise Refusal("INVALID_ARGUMENT", "A no-decision confirmation names a reason of up to 300 characters for a public Tell")
         snapshot = self._writing({key: value for key, value in args.items()
-                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision")})
+                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues")})
         # An Ask that asks for a go-ahead offers its people ✅ and 🚫 (reactions.py); only a post says so.
         snapshot["go_ahead"] = go_ahead_flag(args)
         if snapshot.get("reply_to") is not None:
             _identifier(snapshot["reply_to"], "reply_to")
-        result, affected = self._publish(db, actor, envelope["operation_id"], _identifier(target["topic_id"], "topic_id"), snapshot)
+        topic_id = _identifier(target["topic_id"], "topic_id")
+        exchange = dossier_exchanges.write_value(self, db, actor, snapshot, args)
+        result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot)
+        if exchange is not None:
+            if "continues" in exchange:
+                dossier_exchanges.check_continuation(self, db, actor, result["message_id"], exchange["continues"])
+            dossier_exchanges.write_label(db, result["message_id"], actor, exchange)
         if subjects is not None:
             # A post's subjects are written with it, so an ask and its subject never come apart (pipeline.py).
             workspace_id = db.execute("SELECT workspace_id FROM topics WHERE id=?", (target["topic_id"],)).fetchone()[0]
@@ -1024,6 +1031,7 @@ class Conversation:
         # page never stalls on, counts or folds a whisper between others.
         values = {"topic": topic["id"], "actor": actor, "cursor": cursor, "limit": limit + 1}
         dossier = args.get("dossier_id")
+        exchanges = None
         if dossier_preview_ids is not None:
             records = db.execute("SELECT " + columns + " FROM messages m" + parent +
                                  " WHERE m.id IN (SELECT value FROM json_each(?))",
@@ -1032,16 +1040,24 @@ class Conversation:
             rows, limit = [by_id[mid] for mid in dossier_preview_ids], len(dossier_preview_ids)
         elif dossier is not None:
             root = self._message_access(db, actor, dossier)
-            if root["topic_id"] != topic["id"] or StackRoots(db, actor).root(dossier) != dossier:
+            roots = StackRoots(db, actor)
+            if root["topic_id"] != topic["id"] or roots.root(dossier) != dossier:
                 raise Refusal("INVALID_ARGUMENT", "Name the canonical root of a dossier in this topic")
-            # Admit the root even when the newest members fill the rest of
-            # the page. Unrelated topic messages never enter the walk.
-            before = args.get("cursor")
-            rows = db.execute(MEMBERS + " SELECT " + columns + " FROM members"
-                              " JOIN messages m ON m.id=members.id" + parent +
-                              " WHERE :before IS NULL OR (m.id<>:root AND m.seq<:before)"
-                              " ORDER BY (m.id<>:root), m.seq DESC LIMIT :limit",
-                              {"root": dossier, "actor": actor, "before": before, "limit": limit + 1}).fetchall()
+            if args.get("exchanges"):
+                dossier_context = {"roots": roots}
+                ids, exchanges = dossier_exchanges.page(self, db, actor, topic, dossier, args.get("cursor"), limit + 1)
+                rows = db.execute("SELECT " + columns + " FROM json_each(?) window "
+                                  "CROSS JOIN messages m ON m.id=window.value" + parent +
+                                  " ORDER BY window.key", (_json(ids),)).fetchall()
+            else:
+                # Admit the root even when the newest members fill the rest of
+                # the page. Unrelated topic messages never enter the walk.
+                before = args.get("cursor")
+                rows = db.execute(MEMBERS + " SELECT " + columns + " FROM members"
+                                  " JOIN messages m ON m.id=members.id" + parent +
+                                  " WHERE :before IS NULL OR (m.id<>:root AND m.seq<:before)"
+                                  " ORDER BY (m.id<>:root), m.seq DESC LIMIT :limit",
+                                  {"root": dossier, "actor": actor, "before": before, "limit": limit + 1}).fetchall()
         elif args.get("message_ids") is not None:
             # Named messages of this topic, in page shape (a page refreshing one it holds, docs/message-edit.md).
             ids = self._named_messages(db, actor, topic, args["message_ids"])
@@ -1147,6 +1163,9 @@ class Conversation:
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
         act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
+        dossier_exchanges.add_labels(db, items)
+        if exchanges is not None:
+            dossier_exchanges.add_fields(db, items, exchanges)
         from .edit_placement import edit_placement_fields
         edit_placement_fields(db, actor, items, dossier_context if dossier_context is not None else {})
         # Whether each of the reader's own messages still waits for a reply (item 475), until the first reply from anyone else.

@@ -37,14 +37,14 @@ import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdat
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
-import { Api, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN, sessionRefused } from './api.mjs';
+import { Api, Deadline, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN, sessionRefused } from './api.mjs';
 import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
-import { readableUploads, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
+import { currentImages, readableUploads, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
 import { typingField } from './writing-input.mjs';
 import { Freshness, initialViews, actorBaseline, readFailure, checkedView, bindingOf } from './freshness.mjs';
 import { OutcomeChanges, outcomeReads } from './outcome-refresh.mjs';
@@ -306,22 +306,27 @@ function savedWritingVersion(candidate, { destination = '', recovered = false } 
   return section;
 }
 
-async function showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, copies, canRecover, recover }) {
+async function showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, currentFiles, copies, canRecover, recover }) {
   if (!coverCurrent()) return;
   const serial = beginReview('Saved writing and recovery', opener);
   const current = () => serial === reviewSerial && review.open && coverCurrent();
   const host = $('review-content');
-  host.append(version('Your current writing', currentWords(), 'Ask from the cover'));
+  const showFiles = (section, files) => {
+    if (files.length) section.append(node('p', files.join(' · '), 'muted'));
+    return section;
+  };
+  host.append(showFiles(version('Your current writing', currentWords(), 'Ask from the cover'), currentFiles()));
   const retry = $('review-retry');
   retry.hidden = false;
-  retry.onclick = () => run(() => showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, copies, canRecover, recover }));
+  retry.onclick = () => run(() => showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, currentFiles, copies, canRecover, recover }));
   async function draw(cursor, previous) {
     try {
       const page = await copies(cursor);
       if (!current()) return;
       previous?.remove();
       for (const candidate of page.items) {
-        const section = savedWritingVersion(candidate, { destination: 'Ask from the cover' });
+        const section = showFiles(savedWritingVersion(candidate, { destination: 'Ask from the cover' }),
+          currentImages(candidate.snapshot ?? {}).map(file => file.file?.name ?? 'Attachment'));
         if (candidate.availability === 'available') {
           const adopt = button('Recover this version', async () => {
             if (!current() || !canRecover()) return;
@@ -637,12 +642,16 @@ function focusPendingSend(item, current = () => true, fallback = null) {
   const active = document.activeElement;
   if (target?.isConnected && !(target.contains(active) && active?.getClientRects().length)) target.focus({ preventScroll: true });
 }
+function keepPendingReplySource(item) {
+  return stackFeed?.keepClosedReplySource(pendingSendReplyTo(item));
+}
 async function handoffReaderSend(p, editor, item, current, owns) {
   const access = listAccessEpoch, destination = topic;
   const available = () => !retired && !registry.disposed && !topicUnavailable && !authorityReviewPending() &&
     topic === destination && listAccessEpoch === access && !item.detached && !editor.unavailable && !editor.conflict && !editor.authorityRecovery &&
     item.authority?.authority_id === registry.runtime.current.authority_id && item.authority?.authority_epoch === registry.runtime.current.authority_epoch;
   if (!current() || !available() || !pendingSendCard(item.id)?.getClientRects().length) return false;
+  const feed = stackFeed, keptSource = keepPendingReplySource(item);
   // close keeps both registered editors locally; its predicate fences input
   // and Reader state that could change during that keep. No command is awaited.
   const finish = cardReplies?.trackReaderHandoff(p, editor, item);
@@ -650,6 +659,7 @@ async function handoffReaderSend(p, editor, item, current, owns) {
   try { handed = await registry.close(p, { current: () => owns() && available() }); }
   finally { finish?.(handed); }
   if (!handed) return false;
+  if (keptSource && feed === stackFeed && available()) feed.arrange();
   if (!registry.current && !registry.pendingOpen && available() && owns(false)) focusPendingSend(item);
   return true;
 }
@@ -742,7 +752,11 @@ function placeSubmittedWriting(editor, item) {
   const task = (async () => {
     const id = item.receipt.result.message_id;
     if (!current()) return false;
-    const regroup = () => item.sourceRef?.kind === 'message' && regroupDossierAfterReply($('messages'), item.sourceRef.id);
+    const regroup = () => {
+      const kept = stackFeed?.keepClosedReplyReceipt(pendingSendReplyTo(item), views.messages.get(id));
+      const grouped = item.sourceRef?.kind === 'message' && regroupDossierAfterReply($('messages'), item.sourceRef.id);
+      return kept || grouped;
+    };
     if (!views.messages.has(id)) {
       const placement = await foregroundRead(registry.cleanup, async options => {
         let seq = item.receipt.result.seq;
@@ -2308,8 +2322,12 @@ function paintViews(kind, reactionId = null) {
     learnReply(views.messages, item, bootstrap.actor);
     if (topic?.kind === 'topic' && bootstrap.actor_kind === 'human') views.learnDossierReply(item);
   }
-  // The stacks are drawn with the new messages in before any of them is dealt with (stack-feed.mjs, arrived).
-  if (kind === 'messages') { syncDossierHeads(); feedOf().arrived([...views.messages.values()], reading); paintCardReading(); }
+  if (kind === 'messages') {
+    syncDossierHeads();
+    // A direct answer settles the Ask before the folded summary is drawn.
+    paintCardReading();
+    feedOf().arrived([...views.messages.values()], reading);
+  }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
     placeLine(); menu?.paint(); paintDossierSourceStatus();
@@ -3822,7 +3840,7 @@ function publicCoverRoot(root, id, topicId) {
   return source;
 }
 
-async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, direct }) {
+async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments, attachmentProofs, opener, direct }) {
   const available = () => coverWritingAvailable(topicId);
   const reachable = () => coverAskRecipient(keeper, topicId);
   if (!available()) return;
@@ -3867,8 +3885,12 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, dire
   }
   const p = await cardReplies.open(id, card, { focus: false, coverOnly: true });
   const composer = cardReplies.surface(p), editor = composer?.editor;
-  const held = () => available() && editor && registry.isCurrent(p, editor) && !p.sourceUnavailable &&
-    p.source?.topic_id === topicId && p.source?.source_ref?.id === id && !composer.state().readOnly;
+  const transferLock = Symbol();
+  const presented = () => available() && editor && registry.isCurrent(p, editor) &&
+    p.source?.topic_id === topicId && p.source?.source_ref?.id === id;
+  const held = () => presented() && !p.sourceUnavailable &&
+    !p.availabilityUnconfirmed && !editor.unavailable && !editor.conflict && !editor.authorityRecovery &&
+    (editor.adopting === transferLock || !composer.state().readOnly);
   if (!held()) throw Error('The reply composer is unavailable. Your Ask is kept on the cover.');
   const whisper = p.source.whisper === true;
   if ((fromReader || direct) && whisper) throw Error('This cover belongs to a whisper. Your Ask is kept on the cover.');
@@ -3879,34 +3901,100 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, dire
   const intent = whisper ? null : 'ask';
   const block = quote.excerpt.split('\n').map(line => '> ' + line).join('\n');
   const quoted = `${block}\n\n${body}`;
-  const writing = { ...noWriting(), body: quoted, quotes: [quote], addressees: recipients, intent, whisper,
+  const writing = { ...noWriting(), body: quoted, quotes: [quote], addressees: recipients, attachments, intent, whisper,
     caret: { start: quoted.length, end: quoted.length, direction: 'none' } };
   const draft = editor.draft;
   const sameAsk = WRITING_FIELDS.every(field => field === 'caret' || same(draft[field], writing[field]));
   const openComposer = () => replyInCard(id, card);
-  if (uploadWork(editor) || holdsWriting(draft) && !sameAsk) {
+  if (!sameAsk && (uploadWork(editor) || holdsWriting(draft))) {
     await openComposer();
     throw Error('There is a reply already in the composer. Your Ask is kept on the cover.');
   }
-  if (!sameAsk) editor.receive(writing);
-  const version = editor.localVersion;
-  const current = () => held() && editor.localVersion === version;
-  composer.drawEditor();
-  composer.paintRecipients(); composer.paintChoice();
-  await registry.persistLocal(editor);
-  // Even if the page leaves just after the cover's local copy goes away,
-  // the ordinary draft makes the reply discoverable on the next opening.
-  if (!current()) return;
-  const saved = await registry.flush(editor);
-  if (!current()) return;
-  if ((saved && saved.status !== 'committed') || editor.ackVersion < version || editor.journalError)
-    throw Error('The reply could not be kept in the composer. Your Ask is kept on the cover.');
-  return { current, finish: async () => {
+  const before = editor.localVersion, cycle = editor.clientCycleId;
+  const uploadVersion = editor.uploadState?.revision, reservation = editor.imageReservation;
+  const session = registry.sessionFor(editor), authority = session.authority;
+  const currentDestination = () => held() && editor.localVersion === before && editor.clientCycleId === cycle &&
+    editor.uploadState?.revision === uploadVersion && editor.imageReservation === reservation &&
+    samePin(authority, session.authority) &&
+    samePin(authority, registry.runtime.current);
+  let verified;
+  if (attachments.length) {
+    const descriptors = await Promise.all(attachmentProofs.map(ref => session.uploads.readRetained(ref, { readClass: 'foreground' })));
+    if (!currentDestination()) return;
+    if (descriptors.some(ref => !ref) || descriptors.length !== attachments.length)
+      throw Error('An attachment could not be verified. Your Ask is kept on the cover.');
+    verified = new Map(descriptors.map(ref => [ref.media_id, ref]));
+    if (attachments.some(ref => !verified.has(ref.id)))
+      throw Error('The attachment selection changed. Your Ask is kept on the cover.');
+  }
+  if (session.sends.size) {
+    const deadline = new Deadline(1000, 'Wait for the earlier reply to finish sending, then try this Ask again.');
+    await deadline.bound(Promise.allSettled(session.sends.values()));
+    if (!currentDestination()) return;
+  }
+  // A visible ordinary reply stays locked while the device journal moves
+  // ownership. The cover clear and the new reply are one durable write.
+  const owner = registry;
+  editor.adopting = transferLock;
+  owner.changed(editor);
+  const release = () => {
+    if (editor.adopting === transferLock) {
+      editor.adopting = false;
+      owner.changed(editor);
+    }
+  };
+  let installedVersion;
+  const ownsEditor = () => !owner.disposed && owner.sessions.get(editor.key) === session &&
+    editor.adopting === transferLock && editor.clientCycleId === cycle &&
+    editor.imageReservation === reservation;
+  return { release, keep: async (row, clear) => {
+    const current = () => ownsEditor() && currentDestination();
+    const saved = await session.keepCoverReplacement(async () => {
+      if (!current() || session.unsettledSave() || session.sends.size) return false;
+      const keys = ['draft', 'localVersion', 'offered', 'replyEdit', 'uploadState', 'passiveImages'];
+      const prior = Object.fromEntries(keys.map(key => [key, editor[key]]));
+      let installed, snapshot;
+      try {
+        editor.draft = structuredClone(editor.draft);
+        editor.uploadState = structuredClone(editor.uploadState);
+        if (!sameAsk) editor.receive(writing);
+        if (verified) session.uploads.useVerifiedRetained(verified);
+        installed = Object.fromEntries(keys.map(key => [key, editor[key]]));
+        snapshot = session.snapshot();
+      } finally { Object.assign(editor, prior); }
+      const kept = await owner.journal.transferCover(row, clear, snapshot, current);
+      if (kept && ownsEditor() && editor.localVersion === before) {
+        Object.assign(editor, installed);
+        installedVersion = editor.localVersion;
+      }
+      return kept;
+    });
+    if (installedVersion !== undefined) {
+      owner.changed(editor);
+      if (cardReplies.surface(p) === composer && composer.editor === editor) {
+        composer.drawEditor(); composer.paintRecipients(); composer.paintChoice();
+      }
+    }
+    return saved;
+  }, finish: async () => {
+    const current = () => ownsEditor() && presented() && editor.localVersion === installedVersion;
     if (!current()) return;
-    if (!direct) { await openComposer(); return; }
+    let saved, saveError;
+    if (held()) {
+      try { saved = await owner.flush(editor); } catch (error) { saveError = error; }
+    }
+    if (!current()) return;
+    release();
+    if (!direct || !held() || !samePin(authority, owner.runtime.current) || !samePin(authority, session.authority) ||
+        saveError || saved && saved.status !== 'committed' ||
+        editor.ackVersion < installedVersion || editor.journalError) {
+      await openComposer();
+      if (saveError) throw saveError;
+      return;
+    }
     if (reachable()) await composer.send();
     if (holdsWriting(editor.draft) && held()) {
-      registry.schedule(editor);
+      owner.schedule(editor);
       await openComposer();
     }
   } };
@@ -5967,7 +6055,8 @@ async function initialize() {
   configureCoverAnswers(() => ({ reactions, changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
   coverAsks = new CoverAsks({ instanceId: bootstrap.instance_id, actor: bootstrap.actor, nameOf: displayActor,
     available: coverWritingAvailable, eligible: coverAskRecipient, replyBelow: (...args) => run(() => replyBelowCover(...args)),
-    transfer: transferCoverAsk, review: showCoverAskRecovery });
+    transfer: transferCoverAsk, review: showCoverAskRecovery,
+    members: topicId => whisperPeople().members(topicId), uploadOwner: () => registry });
   configureCoverActions({ accept: acceptCoverPayload, payloadAttachments: drawCoverPayloadFiles, privateReply: (id, topicId, ...args) => run(() => {
       if (coverWritingAvailable(topicId)) return askFromCover(id, topicId, ...args);
     }),
@@ -6338,7 +6427,11 @@ async function initialize() {
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
     send: (editor, p, replyArchiveConfirmed) => registry.send(editor, { presentation: p, stay: true, replyArchiveConfirmed, timing: beginTiming('send') }),
-    pending: (_p, _editor, item) => Boolean(pendingSendCard(item.id)?.getClientRects().length),
+    pending: (_p, _editor, item) => {
+      if (!pendingSendCard(item.id)?.getClientRects().length) return false;
+      keepPendingReplySource(item);
+      return true;
+    },
     settled: (editor, item) => timingCall(item && registry.sessions.get(editor.key)?.timingFor?.(item), 'endpoint', 'composer_settled'),
     pendingFocus: focusPendingSend,
     sent: (_p, result, current) => focusPendingSend(result, current),

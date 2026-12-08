@@ -6,7 +6,7 @@ import re
 import sqlite3
 import uuid
 
-from . import delivery, machine_health, owner_signal, queue_wake
+from . import codex_quota, delivery, machine_health, owner_signal, queue_wake
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
 from .database_contention import WriteHold, read_refusals
@@ -392,7 +392,7 @@ class Runner:
                     offer = queue_wake.offer(self, db, queue_started, json.loads(ready_routes), now)
                     actor = None
                     if offer is not None and offer[0] <= now:
-                        _, queue_item, placement, actor = offer
+                        _, queue_item, placement, actor, queue_workspace = offer
                 if actor is not None:
                     self._ensure_recipient_schedule(db, actor)
                     rows = db.execute("SELECT * FROM recipient_schedule WHERE recipient_id=?", (actor,)).fetchall()
@@ -425,7 +425,7 @@ class Runner:
                                "route_binding": {"instance_id": self.instance_id, "actor_id": row["recipient_id"], "db_path": str(self.path),
                                                  "authority_id": self.binding["authority_id"], "authority_epoch": self.binding["authority_epoch"]}})
                 if queue_item is not None:
-                    queue_wake.record_claim(db, row["recipient_id"], queue_item, placement, attempt, claim, now)
+                    queue_wake.record_claim(db, row["recipient_id"], queue_workspace, queue_item, placement, attempt, claim, now)
                     claims[-1]["queue_item"] = queue_item
                 elif row["recipient_id"] in ready_builds:
                     build = ready_builds[row["recipient_id"]]
@@ -627,6 +627,7 @@ class Runner:
                            (attempt["id"],)).fetchone()
         if known and (known["thread_id"], known["turn_id"]) != (thread, turn["turn_id"]):
             raise RunnerError("INVALID_ARGUMENT", "The reserved builder start names a different turn")
+        builder_wake.record_delivery(db, actor, pending["wake_source"], attempt["id"], pending.get("wake_kind"))
         ended = db.execute("SELECT final_status,error_code FROM hosted_turns INDEXED BY hosted_turns_turn "
                            "WHERE thread_id=? AND turn_id=? AND final_status IS NOT NULL LIMIT 1",
                            (thread, turn["turn_id"])).fetchone()
@@ -782,6 +783,29 @@ class Runner:
             db.execute("UPDATE hosted_children SET user_agent=? WHERE id=?", (user_agent, child_id))
             return {"status": "recorded"}, True
         return self._effect(guard, action)
+
+    def record_hosted_quota(self, guard, runner_token, child_id, account, payload=None, partial=False, preserve=()):
+        """Accept the default Codex quota from a child this runner still owns."""
+        _text(child_id, "child_id")
+        if account is not None and (not isinstance(account, str) or re.fullmatch("[0-9a-f]{64}", account) is None):
+            raise RunnerError("INVALID_ARGUMENT", "Use the signed-in account fingerprint")
+        if type(partial) is not bool or not isinstance(preserve, (list, tuple)) or any(name not in codex_quota.WINDOWS for name in preserve):
+            raise RunnerError("INVALID_ARGUMENT", "Name the quota windows to preserve")
+        windows = codex_quota.snapshot(payload)
+        snapshot_id = None if partial else codex_quota.snapshot_account(payload)
+
+        def action(db, now):
+            if self._ownership(self._runner_state(db), guard, runner_token, now) != "running":
+                return {"status": "stale"}, False
+            row = self._own_child(db, guard, runner_token, now, child_id)
+            if row is None or row["user_agent"] is None or row["exited_ms"] is not None:
+                return {"status": "stale"}, False
+            changed, accepted, invalidated = codex_quota.record(
+                db, row["codex_home"], account, windows, now, partial=partial, preserve=preserve, snapshot_id=snapshot_id)
+            return {"status": "recorded" if changed else "unchanged", "windows": accepted,
+                    "invalidated": invalidated}, changed
+
+        return self._effect(guard, action, content_unchanged=True)
 
     def end_hosted_child(self, guard, runner_token, child_id, exit_status, cleanup):
         """Record a reaped child's exit once; 'confirmed' means its pipes are closed and it was reaped."""

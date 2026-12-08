@@ -6,6 +6,7 @@ import json
 
 from . import delivery, queue_wake
 from .agent_roles import role_holders
+from .releases import release_workspace_id
 from .contract import Refusal
 from .piece_clock import PREFIX as CLOCK_PREFIX
 from .piece_freeze import HANDOFF, HANDOFF_OFFER
@@ -18,6 +19,7 @@ SHUTDOWN = "runner_shutdown"
 TURN = "builder_wake_turn.v1:"
 CLAIM = "builder_wake_claim.v1:"
 DELIVERED = "builder_wake_delivered.v1:"
+IDLE_HAND = "builder_wake_idle_hand.v1:"
 SUPERSEDED = "builder_wake_superseded.v1:"
 SHIP = "builder_wake_ship.v1:"
 SHIP_HANDED = "builder_wake_ship_handed.v1:"
@@ -54,7 +56,7 @@ def _before_upgrade(db, actor, thread):
              "kind": "idle", "runner": None} if row else None)
 
 
-def _work(db, routed, fallback_builder):
+def _work(db, routed, release_workspace, fallback_builder):
     # The partial index keeps this on open stage entries. Prefer a current
     # clock binding to the Build entrant. Like take-next, choose the most
     # recent active Build entry. A clock edit does not reopen a Build entry.
@@ -78,7 +80,7 @@ def _work(db, routed, fallback_builder):
         (CLOCK_PREFIX, HANDOFF))
     for row in rows:
         actor = row["lane"]
-        if (actor is None and row["workspace_id"] == queue_wake.WORKSPACE
+        if (actor is None and row["workspace_id"] == release_workspace
                 and row["stage_id"] == "build" and row["entered_by"] == fallback_builder):
             actor = fallback_builder
         if actor in actors and row["number"] is not None:
@@ -92,8 +94,6 @@ def _held(store, db, actor, work):
         return True
     workspace = work["workspace_id"]
     reviewers = {person for role in ("audit", "preview") for person in role_holders(db, workspace, role)}
-    if workspace == queue_wake.WORKSPACE:
-        reviewers.update(("auditor", "designer"))
     if work["stage_id"] == "review":
         return True
     waits = db.execute(
@@ -264,8 +264,9 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
             if startup is None:
                 startup = _startup_release(db, state)
             restart_skips.append(dict(skipped, release=startup[0]))
-    fallback_builder, _ = queue_wake.build_target(store, db, now)
-    pieces = _work(db, actors, fallback_builder)
+    workspace = release_workspace_id(db)
+    fallback_builder = queue_wake.build_target(store, db, now, workspace)[0] if workspace else None
+    pieces = _work(db, actors, workspace, fallback_builder)
     result = []
     for actor in sorted(actors):
         work = pieces.get(actor)
@@ -284,8 +285,16 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
         restart = kind == "restart"
         if restart and ended["runner"] == state["runner_token"]:
             continue
-        if not restart and work is None:
-            continue
+        previous = queue_wake._record(db, CLAIM + actor)
+        if not restart:
+            if work is None or work["stage_id"] != "build":
+                continue
+            # Confirmed native starts keep their own attempt, even if a
+            # replacement claim reconciled the hand after its lease expired.
+            # The latest claim also covers a direct hand from an older runner.
+            if (queue_wake._record(db, IDLE_HAND + actor) == ended["source"]
+                    or previous and previous["attempt"] == ended["source"] and previous["notice"]["kind"] == "idle"):
+                continue
         if restart and startup is None:
             startup = _startup_release(db, state)
         release, record_due = startup if restart else (None, 0)
@@ -322,7 +331,6 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
             due = max(due, assignment_ms) + QUIET_MS
         # A refused or expired dispatch did not necessarily start a turn.
         # Its exact native start is reconciled before another is sent.
-        previous = queue_wake._record(db, CLAIM + actor)
         if previous and previous["source"] == ended["source"]:
             finished = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
                                   (previous["attempt"],)).fetchone()
@@ -409,7 +417,7 @@ def consume_superseded(db, actor, token):
                            (SUPERSEDED + actor, json.dumps(token))).rowcount)
 
 
-def record_delivery(db, actor, source):
+def record_delivery(db, actor, source, attempt, kind=None):
     if isinstance(source, str) and source.startswith("handoff-"):
         queue_wake._save(db, HANDOFF_HANDED + actor, source)
         pending = queue_wake._record(db, HANDOFF_OFFER + actor) or {}
@@ -431,9 +439,18 @@ def record_delivery(db, actor, source):
     previous = queue_wake._record(db, CLAIM + actor)
     if previous and previous["source"] == source:
         queue_wake._save(db, DELIVERED + actor, source)
+        if kind is None:
+            kind = previous["notice"]["kind"]
+    if kind is None:
+        # A native reservation from an older runner only saved the source.
+        ended = queue_wake._record(db, TURN + actor)
+        if ended and ended["source"] == source:
+            kind = ended["kind"]
+    if kind == "idle":
+        queue_wake._save(db, IDLE_HAND + actor, attempt)
 
 
 def record_hand(db, actor, token):
     claim = selected_claim(db, actor, token)
     if claim:
-        record_delivery(db, actor, claim["source"])
+        record_delivery(db, actor, claim["source"], claim["attempt"], claim["notice"]["kind"])

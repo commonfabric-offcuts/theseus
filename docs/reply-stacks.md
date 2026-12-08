@@ -278,6 +278,31 @@ Reads:
   `root_id`, `name`, `name_revision` (the fence a mint is sent on), `namer`
   (an actor or null) and `why` (below).
 
+## Exchanges within a dossier
+
+An agent labels a public reply through `message.post` with `exchange` and
+optionally `continues`, a member of an earlier exchange. Core writes the
+shared label and its initial revision in `message_exchanges` in the same
+commit as the reply. Ordinary message rows with an authored label carry
+`exchange` when the reader can see the message's words.
+
+`topic_messages` with an existing `dossier_id` and `exchanges: true` carries `dossier_exchange`
+on each eligible reply in the page. It has `id`, `label`, `state`, and
+`continues_in` when a later, readable continuation applies. The dossier's
+first message has no exchange. The first spelling of a label in the dossier
+is displayed, using case-folded and whitespace-collapsed matching. An
+agent's label sets its own exchange. The earliest labelled agent reply to a
+person assigns that person's message. Other messages inherit from their
+reply target in this dossier or start an exchange using their first words.
+
+The newest person message or a waiting Ask or Decide keeps an exchange open.
+Otherwise its state is moved on when a later readable continuation names a
+member in this exchange, and settled when no such continuation exists. The
+link names the destination dossier's current root. Joins and moves are read
+as they stand. Ordinary topic and dossier openings keep their existing reads.
+The requested exchange page uses one member walk for its window and exchange
+projection, reused across pages of the same bound snapshot.
+
 ## Personal tag switches
 
 In a topic and the outcome Conversation, the Tags panel shows the reader’s six most recently
@@ -564,6 +589,24 @@ their acts.
   waiting. The question appears once. The dots stay still
   under reduced motion. When the answer arrives, the usual answer pair draws
   from the loaded dossier messages. The page makes no extra reads.
+- **A reply elsewhere in the dossier (item 616).** Under the folded waiting
+  Ask, a link shows the time and first words of the newest later readable
+  reply from one of its addressed agents back to the asker when that reply
+  belongs to a different message in this dossier. The link fits on one line
+  on desktop and up to two on narrow screens. An explicitly addressed reply
+  must include the asker. A plain reply must be to the asker's message. The
+  link opens that exact reply, even if it was written under a note sent after
+  the Ask. It appears only
+  while the Ask waits, using the messages already loaded. An Ask outside the
+  opening preview appears after the reader loads the earlier Record messages.
+- **Sending a reply in a closed Record (item 611).** The source card stays
+  open for the visit while the local reply is sent or its draft is restored.
+  Its full card takes the place of any Record summary for that message.
+  If the source is an unanswered Ask, it still waits while its full card
+  takes the place of “You asked”. Closing the peek restores the waiting row.
+  The confirmed Tell takes its place below the source in the closed dossier.
+  A confirmed Ask uses the usual pending question row. The reader's saved
+  folds and the Record disclosure keep their existing values.
 - **Earlier messages (item 476).** In the legacy Conversation feed, open, a dossier of more than seven
   messages shows its newest seven as cards and one row at the top of the
   folder for the rest: "8 earlier messages", with how many of them are new

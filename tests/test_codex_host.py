@@ -623,6 +623,38 @@ class BrokenChildCase(HostCase):
         self.assertEqual((len(attempts), len(set(attempts))), (2, 2))
 
 
+class HostedQuotaCase(HostCase):
+    def test_account_poll_and_account_wide_update_reach_health(self):
+        resets = int(time.time()) + 7 * 86400
+        primary = {"usedPercent": 40, "windowDurationMins": 300, "resetsAt": resets - 6 * 86400}
+        limit = {"limitId": "codex", "primary": primary,
+                 "secondary": {"usedPercent": 60, "windowDurationMins": 10080, "resetsAt": resets}}
+        update = {"limitId": "codex", "primary": {"usedPercent": 100}, "secondary": None}
+        (self.home / "fake-script.json").write_text(json.dumps({
+            "account_email": None, "quota_account_id": "fixture-opaque-account", "quota_poll": limit,
+            "turns": [{"reply": "Done", "quota_event": update}],
+        }))
+        runner = self.runner()
+        runner.event("host_quota_sample")
+        before, = self.store.view("lead", "health", {})["codex_quotas"]
+        self.assertEqual([row["used_percent"] for row in before["windows"]], [40, 60])
+        self.open_topic("Check the connected account")
+        runner.event("host_turn_end", status="completed")
+        quota, = self.store.view("lead", "health", {})["codex_quotas"]
+        self.assertEqual(quota["seats"], [AGENT])
+        self.assertEqual([row["used_percent"] for row in quota["windows"]], [100, 60])
+        self.assertEqual(quota["windows"][1], before["windows"][1])
+        self.assertEqual((quota["status"], quota["resumes_ms"]), ("reached", primary["resetsAt"] * 1000))
+        self.assertNotIn("fixture-opaque-account", json.dumps(quota))
+        self.assertNotIn(str(self.home), json.dumps(quota))
+        poll, = [entry["in"] for entry in self.wire()
+                 if "in" in entry and entry["in"].get("method") == "account/rateLimits/read"]
+        self.assertNotIn("params", poll)
+        self.assertTrue(any(entry.get("out", {}).get("id") == poll["id"]
+                            and entry["out"].get("result", {}).get("rateLimits") == limit for entry in self.wire()))
+        self.stopped_cleanly(runner)
+
+
 class TurnErrorCase(HostCase):
     turns = [{"fail": "contextWindowExceeded"}, {"fail": "contextWindowExceeded"}, {"fail": "unauthorized"}, {"reply": "back"}]
 

@@ -32,6 +32,11 @@ import re
 from .contract import Refusal, _bounded_page, _json, _page_size
 
 
+def release_workspace_id(db):
+    row = db.execute("SELECT workspace_id FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
+    return row[0] if row else None
+
+
 RELEASE_SCHEMA = [
     "CREATE TABLE releases (number INTEGER PRIMARY KEY CHECK(number>0), commit_sha TEXT NOT NULL UNIQUE, "
     "previous_sha TEXT, deployed_at TEXT NOT NULL, deployed_ms INTEGER NOT NULL, items TEXT NOT NULL, "

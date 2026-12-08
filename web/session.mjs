@@ -218,6 +218,15 @@ export class EditorSession {
       activeAuthority: copy(this.authority), authorityRecovery: copy(this.recovery) };
   }
 
+  keepCoverReplacement(keep) {
+    return this.enqueue(async () => {
+      // Let earlier receipts settle before staging the replacement. A local
+      // keep from navigation must read the result, never the interim draft.
+      const moving = this.coverReplacement = Promise.resolve().then(keep);
+      try { return await moving; } finally { this.coverReplacement = null; }
+    });
+  }
+
   notify() {
     if (!this.sends.size) { this.changed(this.editor); return; }
     if (this.noticeTimer !== undefined) return;
@@ -225,6 +234,7 @@ export class EditorSession {
   }
 
   async persist(timing) {
+    if (this.coverReplacement) await this.coverReplacement.catch(() => {});
     const snapshot = this.snapshot(), meaningful = meaningfulSnapshot(snapshot);
     const sameAuthority = () => same(authorityPair(this.authority), authorityPair(this.runtime.current));
     if (!sameSnapshot(meaningful, this.acknowledgedSnapshot) || !sameAuthority()) this.acknowledgedSnapshot = null;

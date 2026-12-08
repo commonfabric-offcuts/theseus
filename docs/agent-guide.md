@@ -276,6 +276,10 @@ or reply-target override. It refuses missing or unreadable targets without
 posting. Answer a whisper with `whisper`, never `reply` or `post`.
 See [the command contract](agent-replies.md).
 
+Label each reply with the exchange it advances (`--exchange`). Keep a label
+stable for the life of the exchange. Use `--continues MESSAGE` when you carry
+an exchange into another dossier, naming a message in the earlier exchange.
+
 When a piece you are building, or the release being put together, truly
 cannot go on until the answer comes, say which with `--blocks`:
 

@@ -102,7 +102,6 @@ class HostedPrompts:
                     if 'wake_source' in pending:
                         if observation.get('turn_status') is None:
                             return {'status': 'unconfirmed'}, False
-                        builder_wake.record_delivery(db, actor, pending['wake_source'])
                         self._recover_builder_hand(db, now, actor, thread, pending, observation)
                         recovered["recovered_start"] = {"turn_id": before, "client_id": pending["client_id"]}
                     if pending.get('apply_prompt', True):
@@ -128,7 +127,7 @@ class HostedPrompts:
                 announced = observation.get('announced_seq', 0)
                 if announced > attempt['captured_seq']:
                     raise RunnerError('INVALID_ARGUMENT', 'A wake can only announce captured deliveries')
-                state['pending'].update(wake_source=wake['source'], announced_seq=announced,
+                state['pending'].update(wake_source=wake['source'], wake_kind=wake['notice']['kind'], announced_seq=announced,
                                         apply_prompt=version is not None)
             _write(db, actor, thread, state)
             if version is None:

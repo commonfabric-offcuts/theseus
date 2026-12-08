@@ -1,4 +1,79 @@
-import { Editor, editorKey } from './editor.mjs';
+import { Editor, editorKey, restoreEditor } from './editor.mjs';
+import { EditorSession } from './session.mjs';
+import { Uploads } from './uploads.mjs';
+import { currentImages, imageBarrier } from './upload-state.mjs';
+import { WritingInput } from './writing-input.mjs';
+import { MentionPick } from './mention-pick.mjs';
+import { retainTouchSendFocus } from './compose-bar.mjs';
+import { paintImageRows } from './image-rows.mjs';
+import { imageChoices, namedPastedImage } from './writing-helpers.mjs';
+import { clipboardHoldsImage, clipboardImage } from './image-pick.mjs';
+import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
+
+let nextAsk = 0;
+
+function attachmentBlock(entry) {
+  if (!entry.uploads) return null;
+  if (entry.uploads.removing.size) return 'Wait for the file to be removed.';
+  if (entry.uploads.current().some(file => file.remove_requested)) return 'Retry removing the file before sending.';
+  return imageBarrier(entry.editor);
+}
+
+function paintFileStemGaps(chips) {
+  const cuts = [...chips.querySelectorAll('.file-chip-stem')].map(stem => {
+    const suffix = stem.nextElementSibling;
+    // Measure the space the stem would have before adding its suffix gap.
+    // Including the current gap keeps a near-fit name from toggling on resize.
+    const gap = parseFloat(stem.ownerDocument.defaultView.getComputedStyle(suffix).marginInlineStart);
+    const room = Math.round(stem.getBoundingClientRect().width + gap);
+    return [stem, room > 0 && stem.scrollWidth > room];
+  });
+  for (const [stem, cut] of cuts) stem.toggleAttribute('data-truncated', cut);
+}
+
+function drawExtras(doc, fieldBox, field) {
+  const make = (tag, className, text) => {
+    const node = doc.createElement(tag);
+    node.className = className;
+    if (tag === 'button') node.type = 'button';
+    if (text) node.textContent = text;
+    return node;
+  };
+  field.id = 'cover-ask-field-' + ++nextAsk;
+  const plus = make('button', 'plus-button cover-ask-plus');
+  const square = make('span', '');
+  square.setAttribute('aria-hidden', 'true');
+  square.append(make('span', '', '+'));
+  plus.append(square);
+  plus.hidden = true;
+  plus.setAttribute('aria-label', 'Add to this Ask');
+  plus.setAttribute('aria-haspopup', 'dialog');
+  plus.setAttribute('aria-expanded', 'false');
+  const panel = make('div', 'compose-panel plus-panel cover-ask-panel');
+  panel.id = field.id + '-plus';
+  panel.hidden = true;
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', 'Add to this Ask');
+  plus.setAttribute('aria-controls', panel.id);
+  const close = make('button', 'panel-done', '✕');
+  close.setAttribute('aria-label', 'Close');
+  const tiles = make('div', 'tiles');
+  const choose = make('button', 'tile', 'Add file');
+  const paste = make('button', 'tile', 'Paste image');
+  paste.hidden = true;
+  tiles.append(choose, paste);
+  const hint = make('p', 'plus-path-hint');
+  hint.append('Paste a path: ', make('kbd', '', '⌘⇧G'), ' in the file dialog');
+  hint.hidden = true;
+  panel.append(tiles, close, hint);
+  const picker = doc.createElement('input');
+  picker.type = 'file';
+  picker.multiple = true;
+  picker.hidden = true;
+  const chips = make('div', 'attachments image-strip cover-ask-chips');
+  fieldBox.append(plus, picker);
+  return { plus, panel, close, choose, paste, picker, chips, hint };
+}
 
 export function drawCoverAsk(doc, row) {
   const fieldBox = doc.createElement('div');
@@ -26,17 +101,18 @@ export function drawCoverAsk(doc, row) {
   const reply = doc.createElement('button');
   reply.type = 'button'; reply.className = 'cover-ask-reply'; reply.hidden = true;
   reply.textContent = 'Reply below';
-  row.append(fieldBox, ask, composer, recoveryBox, status, reply);
+  const extras = drawExtras(doc, fieldBox, field);
+  row.append(fieldBox, ask, extras.panel, extras.chips, composer, recoveryBox, status, reply);
   row.onclick = event => event.stopPropagation();
   row.onkeydown = event => event.stopPropagation();
-  return { row, fieldBox, field, mirror, ask, composer, recoveryBox, recovery, status, reply };
+  return { row, fieldBox, field, mirror, ask, composer, recoveryBox, recovery, status, reply, ...extras };
 }
 
-// The field owns only this cover's unsent words. The journal protects them
-// until the normal reply editor has durably taken the exact writing.
+// The cover owns its own draft and uploaded selections until the normal
+// reply editor durably takes the writing and verified attachment refs.
 export class CoverAsks {
-  constructor({ instanceId, actor, nameOf, available, eligible, replyBelow, transfer, review }) {
-    Object.assign(this, { instanceId, actor, nameOf, available, eligible, replyBelow, transfer, review });
+  constructor({ instanceId, actor, nameOf, available, eligible, replyBelow, transfer, review, members, uploadOwner }) {
+    Object.assign(this, { instanceId, actor, nameOf, available, eligible, replyBelow, transfer, review, members, uploadOwner });
     this.drafts = new Map();
   }
 
@@ -45,7 +121,10 @@ export class CoverAsks {
     const key = editorKey(context);
     if (!this.drafts.has(key)) this.drafts.set(key, { id, topicId, context, key, controls: new Set(), writing: null, ready: false });
     const entry = this.drafts.get(key);
-    for (const other of entry.controls) if (other !== controls && !other.row.isConnected) entry.controls.delete(other);
+    for (const other of entry.controls) if (other !== controls && !other.row.isConnected) {
+      other.chipSizes?.disconnect();
+      entry.controls.delete(other);
+    }
     entry.controls.add(controls);
     controls.target = { keeper, quote };
     controls.field.oninput = () => {
@@ -55,8 +134,8 @@ export class CoverAsks {
         return;
       }
       const body = controls.field.value;
-      entry.writing = body ? { ...target, body } : null;
-      this.save(entry);
+      this.write(entry, target, body);
+      controls.mention?.update();
     };
     const submit = (event, direct) => {
       event.preventDefault?.();
@@ -72,7 +151,7 @@ export class CoverAsks {
     controls.reply.onclick = event => {
       event.stopPropagation();
       if (!controls.row.isConnected || !this.available(topicId)) return;
-      if (entry.writing?.body.trim() && entry.writing.quote)
+      if (this.hasWriting(entry) && entry.writing.quote)
         return this.submit(entry, controls.reply, false);
       return this.replyBelow(id, topicId, controls.reply);
     };
@@ -80,12 +159,168 @@ export class CoverAsks {
       opener: controls.recovery, field: controls.field,
       current: () => controls.row.isConnected && this.available(entry.topicId),
       currentWords: () => entry.writing?.body ?? '',
+      currentFiles: () => currentImages(entry.editor ?? {}).map(file => file.file?.name ?? 'Attachment'),
       copies: cursor => this.copies(entry, cursor),
       canRecover: () => this.canRecover(entry),
       recover: (candidate, current) => this.adopt(entry, candidate, current),
     });
+    if (this.uploadOwner && !controls.attachmentsMounted) this.mountExtras(entry, controls);
     this.paint(entry);
     this.recover(entry);
+  }
+
+  hasWriting(entry) {
+    return Boolean(entry.writing?.body.trim() || entry.uploads?.current().length);
+  }
+
+  write(entry, target, body, keepTarget = false) {
+    const writing = body || keepTarget || entry.uploads?.current().length ? { ...target, body } : null;
+    entry.writing = writing;
+    if (!writing && entry.editor.uploadState && !entry.editor.uploadState.entries.some(file => file.bytes_ref)) {
+      entry.editor = new Editor(entry.context);
+      entry.uploads = entry.session = entry.snapshot = null;
+    }
+    entry.editor.edit({ body, quotes: writing ? [writing.quote] : [], addressees: writing ? [writing.keeper] : [] });
+    return this.save(entry);
+  }
+
+  ensureUploads(entry) {
+    if (entry.uploads) return entry.uploads;
+    const registry = this.uploadOwner(), editor = entry.editor;
+    if (!registry || registry.disposed || !editor) throw Error('The Ask draft is unavailable.');
+    const session = new EditorSession(editor, { api: registry.api, journal: this.journal,
+      authority: registry.runtime.current, runtime: registry.runtime, snapshot: entry.snapshot });
+    const current = () => entry.editor === editor && this.journal === session.journal;
+    session.registered = current;
+    entry.session = session;
+    return entry.uploads = new Uploads(session, registry, { current, changed: () => this.paint(entry) });
+  }
+
+  mountExtras(entry, controls) {
+    controls.attachmentsMounted = true;
+    const { row, field, plus, panel, close, choose, paste, picker, hint } = controls;
+    showFilePickerHint(hint);
+    retainTouchSendFocus(plus, field);
+    retainTouchSendFocus(controls.ask, field);
+    // Keep the quiet plus in place between a mouse press and its click.
+    plus.addEventListener('mousedown', event => {
+      if (event.button === 0 && field.ownerDocument.activeElement === field) event.preventDefault();
+    });
+    const admits = () => row.isConnected && this.canWrite(entry) && Boolean(this.target(entry, controls));
+    const closePanel = () => { panel.hidden = true; plus.setAttribute('aria-expanded', 'false'); };
+    const input = new WritingInput({ field, admits });
+    controls.mention = new MentionPick({ field, admits, members: () => this.members(entry.topicId),
+      insert: text => input.insertText(text) });
+    field.addEventListener('focusin', () => { closePanel(); this.paint(entry); });
+    row.addEventListener('focusout', event => {
+      if (!row.contains(event.relatedTarget)) { closePanel(); controls.mention.close(); }
+      queueMicrotask(() => this.paint(entry));
+    });
+    plus.onclick = async () => {
+      if (!admits()) return;
+      if (!panel.hidden) { closePanel(); field.focus(); return; }
+      controls.mention.close();
+      panel.hidden = false; plus.setAttribute('aria-expanded', 'true');
+      choose.focus();
+      const hasImage = await clipboardHoldsImage();
+      if (admits() && !panel.hidden) paste.hidden = !hasImage;
+    };
+    close.onclick = () => { closePanel(); field.focus(); };
+    controls.closePanel = closePanel;
+    panel.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { event.preventDefault(); closePanel(); field.focus(); }
+    });
+    choose.onclick = () => {
+      if (!admits()) return;
+      controls.fileSelection = entry.editor;
+      picker.value = '';
+      picker.click();
+      closePanel();
+      field.focus({ preventScroll: true });
+    };
+    picker.addEventListener('cancel', () => { controls.fileSelection = null; });
+    picker.onchange = () => {
+      const selected = controls.fileSelection;
+      controls.fileSelection = null;
+      if (selected === entry.editor && admits()) return this.attach(entry, controls, [...picker.files], true);
+    };
+    paste.onclick = async () => {
+      if (!admits()) return;
+      const editor = entry.editor;
+      const file = await clipboardImage();
+      if (editor !== entry.editor || !admits()) return;
+      closePanel();
+      if (file) await this.attach(entry, controls, [namedPastedImage(file)]);
+      field.focus({ preventScroll: true });
+    };
+    field.addEventListener('paste', event => {
+      const images = [...(event.clipboardData?.items ?? [])].filter(item => item.type.startsWith('image/'));
+      if (!images.length || !admits()) return;
+      event.preventDefault();
+      return this.attach(entry, controls, images.map(item => {
+        const file = item.getAsFile();
+        return file && namedPastedImage(file);
+      }));
+    });
+    listenForFileDrop(field, admits, files => this.attach(entry, controls, files, true));
+  }
+
+  async attach(entry, controls, files, fromFilePicker = false) {
+    const target = this.target(entry, controls);
+    if (!files.length || !controls.row.isConnected || !this.canWrite(entry) || !target) return;
+    entry.notice = '';
+    try {
+      if (files.some(file => !file)) throw Error('Could not read the pasted image. Try Add file.');
+      const uploads = this.ensureUploads(entry);
+      if (!entry.writing) await this.write(entry, target, '', true);
+      if (!this.canWrite(entry) || !controls.row.isConnected) return;
+      const results = await Promise.allSettled(files.map(file => uploads.add(file, { fromFilePicker })));
+      const failures = results.filter(result => result.status === 'rejected');
+      if (failures.length) entry.notice = failures.map(result => result.reason.message).join(' ');
+    } catch (error) { entry.notice = error.message; }
+    finally {
+      if (!this.hasWriting(entry) && entry.writing && !entry.writing.body) {
+        const notice = entry.notice;
+        await this.write(entry, target, '');
+        if (notice) entry.notice = notice;
+      }
+      this.paint(entry);
+    }
+  }
+
+  paintAttachments(entry, controls, active) {
+    const uploads = entry.uploads;
+    const choices = uploads ? imageChoices(uploads, active).map(choice => {
+      const file = uploads.find(choice.id).file;
+      return { ...choice, file: file ? { name: file.name, size: file.size } : choice.file };
+    }) : [];
+    paintImageRows(controls.chips, choices, active, async (action, choice, control) => {
+      if (uploads !== entry.uploads || !controls.row.isConnected || !this.canWrite(entry)) return;
+      entry.notice = '';
+      try {
+        await uploads[action.method](choice.id);
+        if (action.method === 'remove') {
+          if (uploads === entry.uploads && !this.hasWriting(entry) && entry.writing && !entry.writing.body)
+            await this.write(entry, entry.writing, '');
+          if (controls.row.isConnected && controls.field.ownerDocument.activeElement === controls.field.ownerDocument.body)
+            controls.field.focus({ preventScroll: true });
+        }
+      } catch (error) { entry.notice = error.message; }
+      finally {
+        if (control.isConnected) control.disabled = !this.canWrite(entry) || !this.target(entry, controls);
+        this.paint(entry);
+      }
+    });
+    if (choices.length) {
+      paintFileStemGaps(controls.chips);
+      if (!controls.chipSizes) {
+        controls.chipSizes = new ResizeObserver(() => paintFileStemGaps(controls.chips));
+        controls.chipSizes.observe(controls.chips);
+      }
+    } else if (controls.chipSizes) {
+      controls.chipSizes.disconnect();
+      controls.chipSizes = null;
+    }
   }
 
   useJournal(journal) {
@@ -101,7 +336,9 @@ export class CoverAsks {
   }
 
   get unprotected() {
-    return [...this.drafts.values()].some(entry => entry.saving || entry.saveFailed);
+    return [...this.drafts.values()].some(entry => entry.saving || entry.saveFailed ||
+      entry.editor?.imageBusy || entry.editor?.imageStorageError ||
+      currentImages(entry.editor ?? {}).some(file => ['capturing', 'memory-only'].includes(file.bytes_state)));
   }
 
   target(entry, controls) {
@@ -118,7 +355,8 @@ export class CoverAsks {
   }
 
   paint(entry) {
-    const text = entry.writing?.body ?? '', typed = Boolean(text.trim());
+    const text = entry.writing?.body ?? '', typed = this.hasWriting(entry);
+    const blocked = attachmentBlock(entry);
     for (const controls of entry.controls) {
       const { fieldBox, field, mirror, ask, composer, status, reply } = controls;
       const keeper = this.target(entry, controls)?.keeper;
@@ -138,10 +376,17 @@ export class CoverAsks {
       const busy = Boolean(entry.busy || entry.adopting);
       reply.disabled = busy;
       field.readOnly = busy;
-      ask.disabled = !available || busy || !typed;
-      composer.disabled = !available || busy;
+      ask.disabled = !available || busy || !typed || Boolean(blocked);
+      composer.disabled = !available || busy || Boolean(blocked);
       composer.hidden = !hasTarget || !typed;
-      status.textContent = entry.notice ?? '';
+      status.textContent = entry.notice || blocked || '';
+      if (controls.attachmentsMounted) {
+        controls.plus.hidden = !available || !(typed || fieldBox.contains(field.ownerDocument.activeElement) ||
+          controls.panel.contains(field.ownerDocument.activeElement));
+        controls.plus.disabled = busy;
+        if (!available || busy) { controls.closePanel(); controls.mention.close(); }
+        this.paintAttachments(entry, controls, available && !busy);
+      }
       controls.recoveryBox.hidden = !entry.hasCopies;
       controls.recovery.disabled = !this.available(entry.topicId) || Boolean(entry.loading || busy);
     }
@@ -149,7 +394,8 @@ export class CoverAsks {
 
   async copies(entry, cursor = null) {
     const page = await this.journal.candidates(entry.key, { cursor, limit: 10 });
-    return { ...page, items: page.items.filter(copy => copy.availability !== 'available' || copy.snapshot?.draft?.body) };
+    return { ...page, items: page.items.filter(copy => copy.availability !== 'available' || copy.snapshot?.draft?.body ||
+      currentImages(copy.snapshot).length) };
   }
 
   mayReplace(entry) {
@@ -162,7 +408,12 @@ export class CoverAsks {
 
   take(entry, row) {
     const draft = row?.snapshot.draft;
-    entry.writing = draft?.body ? { body: draft.body, quote: draft.quotes[0], keeper: draft.addressees[0] } : null;
+    entry.snapshot = row?.snapshot;
+    entry.editor = row?.snapshot.format === 2 ? restoreEditor(entry.context, null, row.snapshot) : new Editor(entry.context, draft);
+    entry.session = entry.uploads = null;
+    if (row?.snapshot.format === 2 && this.uploadOwner) this.ensureUploads(entry);
+    entry.writing = draft && (draft.body || currentImages(entry.editor).length)
+      ? { body: draft.body, quote: draft.quotes[0], keeper: draft.addressees[0] } : null;
     entry.stamp = row?.stamp;
     entry.notice = '';
     entry.ready = true;
@@ -217,9 +468,11 @@ export class CoverAsks {
   }
 
   save(entry) {
-    const { body = '', quote, keeper } = entry.writing ?? {};
-    const editor = new Editor(entry.context, { body, quotes: quote ? [quote] : [], addressees: keeper ? [keeper] : [] });
-    const saving = this.journal.save(editor.snapshot()).then(stamp => {
+    const editor = entry.editor;
+    const snapshot = () => entry.session?.snapshot() ?? editor.snapshot();
+    const put = editor.uploadState ? this.journal.saveLatest(entry.key, snapshot, () => entry.editor === editor)
+      : this.journal.save(snapshot());
+    const saving = put.then(stamp => {
       entry.stamp = stamp;
       if (entry.saving === saving) { entry.notice = ''; entry.saveFailed = false; }
     }, () => {
@@ -236,24 +489,35 @@ export class CoverAsks {
   }
 
   async submit(entry, opener, direct) {
-    if (!this.canWrite(entry) || !entry.writing?.body.trim()) return;
+    if (!this.canWrite(entry) || !this.hasWriting(entry) || attachmentBlock(entry)) return;
     entry.busy = true;
     entry.notice = '';
     this.paint(entry);
+    let moved;
     try {
       await entry.saving;
       if (entry.saveFailed) await this.save(entry);
       if (entry.saveFailed || !this.available(entry.topicId)) return;
-      const moved = await this.transfer({ ...entry.writing, id: entry.id, topicId: entry.topicId, opener, direct });
+      const row = await this.journal.own(entry.key);
+      const cleared = new Editor(entry.context);
+      if (!row) throw Error('Your Ask could not be read from the device journal. Try saving it again.');
+      const attachments = entry.editor.draft.attachments;
+      const attachmentProofs = entry.uploads?.current().map(file => ({
+        ...file.ready_descriptor, id: file.ready_descriptor.media_id,
+      })) ?? [];
+      moved = await this.transfer({ ...entry.writing, attachments, attachmentProofs,
+        id: entry.id, topicId: entry.topicId, opener, direct });
       if (!moved) return;
-      if (!await this.journal.removeExact(entry.key, entry.stamp, moved.current))
-        throw Error('The Ask draft is still on the cover. Review both drafts before sending.');
-      entry.writing = null; entry.stamp = null;
+      if (!await moved.keep(row, cleared.snapshot()))
+        throw Error('Your Ask is still on the cover. Try moving it again.');
+      entry.editor = cleared; entry.session = entry.uploads = entry.snapshot = null;
+      entry.writing = null; entry.stamp = (await this.journal.own(entry.key))?.stamp;
       this.paint(entry);
       await moved.finish();
     } catch (error) {
       entry.notice = error.message;
     } finally {
+      moved?.release?.();
       entry.busy = false;
       this.paint(entry);
     }
