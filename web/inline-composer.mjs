@@ -35,6 +35,10 @@ function addressedToAgentDay(draft, id) {
   return draft.addressees.length === 1 && draft.addressees[0] === id && draft.intent === 'tell' && !draft.whisper;
 }
 
+function agentDayWritingIsEmpty(editor, draft = editor.draft) {
+  return !(holdsWriting(draft) || currentImages(editor).length || imageBarrier(editor));
+}
+
 // The inline DOM adapter shares the existing registry/session/upload owners.
 // It has no source body, note editor or retry scheduler of its own.
 export class InlineComposer {
@@ -802,7 +806,7 @@ export class InlineComposer {
   agentDayDraftFits(editor, id) {
     const draft = editor.draft;
     if (draft.reply_to || draft.opening || draft.exchange_id || draft.whisper) return false;
-    return addressedToAgentDay(draft, id) || (!holdsWriting(draft) && !currentImages(editor).length && !imageBarrier(editor));
+    return addressedToAgentDay(draft, id) || agentDayWritingIsEmpty(editor);
   }
 
   showAgentDay(host, { id, name, current, leave }) {
@@ -842,7 +846,7 @@ export class InlineComposer {
     this.field.placeholder = day.placeholder;
     this.sheet.append(this.root);
     if (day.addressed && day.editor === this.editor && this.admits() && addressedToAgentDay(day.editor.draft, day.id) &&
-        !holdsWriting({ ...day.editor.draft, addressees: [] }) && !currentImages(day.editor).length && !imageBarrier(day.editor)) {
+        agentDayWritingIsEmpty(day.editor, { ...day.editor.draft, addressees: [] })) {
       day.editor.edit({ addressees: [], intent: null, whisper: null });
       this.callbacks.edit(day.editor, this.presentation);
     }
