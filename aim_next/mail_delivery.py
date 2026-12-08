@@ -9,6 +9,8 @@ from .contract import Refusal, _json
 
 WATCHER = "mail"
 PREFIX = "mail_delivery.v1:"
+REQUEST_NOTE_LIMIT = 4096
+REQUEST_SUBJECT_LIMIT = 512
 DOT_ATOM = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
 DOMAIN_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 ADDRESS = re.compile(rf"({DOT_ATOM}(?:\.{DOT_ATOM})*)@({DOMAIN_LABEL}(?:\.{DOMAIN_LABEL})*)")
@@ -33,12 +35,21 @@ def validate(actor, actor_kind, args):
             or set(args) - {"body", "intent", "addressees", "divergence_reason", "mail_delivery"}):
         raise Refusal("INVALID_ARGUMENT", "Mail delivery metadata belongs to an addressed watcher Tell")
     delivery = args["mail_delivery"]
-    if isinstance(delivery, dict) and set(delivery) == {"admission_path", "approved_from"}:
-        path, sender = delivery["admission_path"], delivery["approved_from"]
-        if (path == "dmarc_allowlist" and isinstance(sender, str) and normalized_address(sender) == sender
-                or path == "forwarded" and sender is None):
-            return delivery
-    raise Refusal("INVALID_ARGUMENT", "Mail delivery metadata needs a consistent DMARC allowlist or forwarding path")
+    if not isinstance(delivery, dict) or set(delivery) - {"request"} != {"admission_path", "approved_from"}:
+        raise Refusal("INVALID_ARGUMENT", "Mail delivery metadata needs an admission path and matched From")
+    path, sender, request = delivery["admission_path"], delivery["approved_from"], delivery.get("request")
+    if path == "forwarded" and sender is None and request is None:
+        return dict(delivery, instruction_eligible=False)
+    if path != "dmarc_allowlist" or not isinstance(sender, str) or normalized_address(sender) != sender:
+        raise Refusal("INVALID_ARGUMENT", "Mail delivery metadata needs a consistent DMARC allowlist or forwarding path")
+    if request is not None:
+        if not isinstance(request, dict) or set(request) != {"subject", "note"}:
+            raise Refusal("INVALID_ARGUMENT", "A Mail request needs a subject and note")
+        subject, note = request["subject"], request["note"]
+        if (not isinstance(subject, str) or not isinstance(note, str) or not (subject.strip() or note.strip())
+                or len(subject) > REQUEST_SUBJECT_LIMIT or len(note) > REQUEST_NOTE_LIMIT):
+            raise Refusal("INVALID_ARGUMENT", "A Mail request needs bounded subject and note text")
+    return dict(delivery, instruction_eligible=request is not None)
 
 
 def record(db, message_id, delivery):

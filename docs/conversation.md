@@ -101,13 +101,14 @@ each press after it the next (item 148, docs/outcome-light.md).
 An addressed `message.post` Tell from the dedicated `mail` agent may carry
 `mail_delivery`, an object with `admission_path` (`dmarc_allowlist` or
 `forwarded`) and `approved_from` (the exact matched From address for the
-DMARC allowlist path or null for forwarding). This object is independent of
-the message body. Core accepts it only from the bound Mail watcher actor
-without delegation and records it with publication. The addressed reader's
-`source` and `topic_messages` reads expose it on the original visible
-message revision. Legacy, edited, held, or removed messages have no trusted
-mail metadata. Neither path authorizes an action by email. See [the Mail
-watcher](mail-watcher.md).
+DMARC allowlist path or null for forwarding). For eligible mail it also
+contains `request` with `subject` and `note` strings for the recipient to
+consider. Core records `instruction_eligible` from the validated request
+and admission path. Core accepts the object only from the bound Mail watcher
+actor without delegation and records it with publication, separately from
+the body. The addressed reader's `source` and `topic_messages` reads expose
+the evidence on the original visible revision. Legacy, edited, held, and
+removed messages have no trusted request evidence. See [the Mail watcher](mail-watcher.md).
 
 A message sent to the conversation from the Reader about a message in another
 topic carries `about_id`, that message, set by `message.send`. Switching the

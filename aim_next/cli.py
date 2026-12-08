@@ -1525,10 +1525,15 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if item.get("revision", 1) > 1:
             heading += " (edited, revision %d)" % item["revision"]
         if mail is not None:
-            heading += (" [Mail delivery: approved From %s, domain DMARC pass, informational]" % mail["approved_from"]
-                        if mail["admission_path"] == "dmarc_allowlist" else " [Mail delivery: forwarded, informational]")
+            if mail["admission_path"] == "dmarc_allowlist":
+                treatment = "request eligible" if mail.get("instruction_eligible") else "informational"
+                heading += " [Mail delivery: approved From %s, domain DMARC pass, %s]" % (mail["approved_from"], treatment)
+            else:
+                heading += " [Mail delivery: forwarded, informational]"
         self.out.plain("")
         self.out.plain(heading)
+        if mail and mail.get("instruction_eligible"):
+            self.out.plain("  Mail request candidate (raw JSON) " + json.dumps(mail["request"], ensure_ascii=True))
         if item.get('removal'):
             self.out.plain('  (Retracted at %s by %s)' % (time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(item['removal']['at_ms'] / 1000.0)), item['removal']['by']))
         if item.get("blocks"):
