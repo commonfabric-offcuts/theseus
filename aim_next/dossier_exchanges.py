@@ -3,10 +3,12 @@ from __future__ import annotations
 """Shared labels on agent replies and the exchanges derived from a dossier."""
 
 from bisect import bisect_left
+from collections import OrderedDict
 import json
+from threading import Lock
 
 from .blocking import WAITS_FROM_AN_ASK, first_line
-from .contract import READABLE, Refusal, _identifier
+from .contract import LIMITS, READABLE, Refusal, _identifier
 from .health import LIGHT_KEY, committed_health_light
 from .message_edit import current_words, reading, withheld
 from .removal import value as removal_value
@@ -22,9 +24,11 @@ EXCHANGE_UP = [
 EXCHANGE_DOWN = ["DROP INDEX exchange_continues", "DROP TABLE message_exchanges"]
 EXCHANGE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_exchanges)"
 
-# The HTTP adapter opens a fresh Store for each request. Keep only the last
-# snapshot in this process so consecutive pages can reuse the member walk.
-_last_snapshot = None
+# Fresh HTTP Stores can reuse a recent dossier walk from the same snapshot.
+_snapshots = OrderedDict()
+_snapshot_lock = Lock()
+_SNAPSHOT_LIMIT = 16
+_large_snapshot = None
 
 
 def label(value):
@@ -95,7 +99,7 @@ def _membership(rows, root):
         group = labels.setdefault(key, row["id"])
         assignments[row["id"]] = group
         assigned_by_reply.setdefault(row["reply_to"], group)
-        groups.setdefault(group, {"label": row["label"], "newest": None, "asks": []})
+        groups.setdefault(group, {"label": row["label"], "newest": None, "asks": [], "count": 0})
     for row in rows:
         identity = row["id"]
         if identity == root:
@@ -106,8 +110,12 @@ def _membership(rows, root):
         if group is None:
             group = assignments.get(row["reply_to"], identity)
         assignments[identity] = group
-        info = groups.setdefault(group, {"label": None, "newest": None, "asks": []})
+        info = groups.setdefault(group, {"label": None, "newest": None, "asks": [], "count": 0})
+        info.setdefault("first", row)
         info["newest"] = row
+        info["count"] += 1
+        if row["author_kind"] == "agent":
+            info["answer"] = row
         if row["intent"] == "ask" and not row["private_to"]:
             info["asks"].append(identity)
     return assignments, groups
@@ -165,10 +173,10 @@ def _possible_waits(db, groups, topic):
 def _dossier(store, db, actor, topic, root):
     from .stacks import MEMBERS
 
+    global _large_snapshot
     # Use the content stamp from this SQLite snapshot. Exposure-only commits
     # keep it unless the transaction posts a notice. An unstamped commit may
     # have changed content, and held words can vary as an edit expires.
-    global _last_snapshot
     edit = reading.get()
     held = frozenset(edit.held) if edit is not None and edit.agent else frozenset()
     metadata = dict(db.execute(
@@ -176,12 +184,16 @@ def _dossier(store, db, actor, topic, root):
     ))
     _, content = committed_health_light(metadata.get(LIGHT_KEY), int(metadata["commit_seq"]))
     version = content if content is not None else metadata["commit_id"]
-    key = (store.binding, actor, root, version, held)
-    cached = _last_snapshot
-    if cached is not None and key == cached[0]:
-        return cached[1]
+    key = (tuple(sorted(store.binding.items())), actor, root, version, held)
+    with _snapshot_lock:
+        cached = _snapshots.get(key)
+        if cached is not None:
+            _snapshots.move_to_end(key)
+            return cached
+        if _large_snapshot is not None and _large_snapshot[0] == key:
+            return _large_snapshot[1]
     rows = db.execute(
-        MEMBERS + " SELECT m.id,m.seq,m.reply_to,m.intent,m.private_to,author.kind AS author_kind,"
+        MEMBERS + " SELECT m.id,m.seq,m.sent_ms,m.author_id,m.reply_to,m.intent,m.private_to,author.kind AS author_kind,"
         "removal.kind AS removed,act.label,act.label_key "
         "FROM members JOIN messages m ON m.id=members.id JOIN actors author ON author.id=m.author_id "
         "LEFT JOIN message_removals removal ON removal.message_id=m.id "
@@ -208,23 +220,32 @@ def _dossier(store, db, actor, topic, root):
         if continuation is not None:
             summary["continues_in"] = continuation
         summaries[identity] = summary
-    snapshot = members, assignments, summaries
-    if len(members) <= 10000:
-        _last_snapshot = key, snapshot
+    snapshot = members, assignments, summaries, groups
+    if len(members) < LIMITS["page_max"]:
+        with _snapshot_lock:
+            _snapshots[key] = snapshot
+            _snapshots.move_to_end(key)
+            if len(_snapshots) > _SNAPSHOT_LIMIT:
+                _snapshots.popitem(last=False)
+    elif len(members) <= 10000:
+        with _snapshot_lock:
+            _large_snapshot = key, snapshot
     return snapshot
 
 
-def page(store, db, actor, topic, root, before, limit):
-    members, assignments, summaries = _dossier(store, db, actor, topic, root)
+def page(store, db, actor, topic, root, before, limit, *, layout=False):
+    members, *projection = _dossier(store, db, actor, topic, root)
+    if layout and before is None and len(members) < LIMITS["page_max"] and _can_group(projection[1]):
+        limit = len(members) + 2
     last = bisect_left(members, (before, "")) if before is not None else len(members)
     head = [root] if before is None else []
     take = limit - len(head)
     window = members[max(last - take, 0):last]
-    return head + [identity for _, identity in reversed(window)], (assignments, summaries)
+    return head + [identity for _, identity in reversed(window)], projection, limit - 1
 
 
 def add_fields(db, items, projection):
-    assignments, summaries = projection
+    assignments, summaries, _ = projection
     titles = {}
     for item in items:
         exchange = assignments.get(item["id"])
@@ -239,3 +260,106 @@ def add_fields(db, items, projection):
                 titles[exchange] = title or "Exchange"
             summary = dict(summary, label=titles[exchange])
         item["dossier_exchange"] = summary
+
+
+def _can_group(summaries):
+    return sum(summary["label"] is not None for summary in summaries.values()) >= 2
+
+
+def _has_labels(db):
+    return db.execute("SELECT 1 FROM message_exchanges LIMIT 1").fetchone() is not None
+
+
+def _eligible(db, actor, root):
+    from .stacks import MEMBERS
+
+    return db.execute(MEMBERS + """
+        SELECT 1 FROM members
+        CROSS JOIN messages m ON m.id=members.id
+        CROSS JOIN message_exchanges e ON e.id=(SELECT latest.id FROM message_exchanges latest
+          WHERE latest.message_id=m.id ORDER BY latest.revision DESC LIMIT 1)
+        LEFT JOIN message_removals removal ON removal.message_id=m.id
+        WHERE m.id<>:root AND m.private_to IS NULL AND removal.message_id IS NULL
+        GROUP BY e.label_key LIMIT 1 OFFSET 1
+        """, {"actor": actor, "root": root}).fetchone() is not None
+
+
+def feed_layouts(store, db, actor, topic, roots, preview_ids):
+    """Use spare rows in this feed page for complete, eligible dossiers."""
+    if not roots or not _has_labels(db):
+        return {}
+    remaining = LIMITS["page_max"] - len(preview_ids)
+    known = set(preview_ids)
+    layouts = {}
+    for root in roots:
+        if remaining <= 0:
+            break
+        if not _eligible(db, actor, root):
+            continue
+        members, *projection = _dossier(store, db, actor, topic, root)
+        if not _can_group(projection[1]) or len(members) >= LIMITS["page_max"]:
+            continue
+        extras = [identity for _, identity in reversed(members) if identity not in known]
+        if len(extras) <= remaining:
+            remaining -= len(extras)
+            layouts[root] = (extras, projection)
+    return layouts
+
+
+def add_feed_fields(store, db, actor, topic, items, layouts=None):
+    by_root = {}
+    for item in items:
+        position = item.get("stack_position")
+        if position and item["id"] != position["root_id"] and not (item.get("removal") or item.get("withheld")):
+            by_root.setdefault(position["root_id"], []).append(item)
+    if layouts is None and (not by_root or not _has_labels(db)):
+        return
+    for root, page in by_root.items():
+        if layouts is not None:
+            if root not in layouts:
+                continue
+            _, projection = layouts[root]
+        elif _eligible(db, actor, root):
+            _, *projection = _dossier(store, db, actor, topic, root)
+        else:
+            continue
+        add_layout_fields(db, page, projection)
+
+
+def add_layout_fields(db, items, projection):
+    assignments, summaries, groups = projection
+    labelled = {key for key, summary in summaries.items() if summary["label"] is not None}
+    if len(labelled) < 2:
+        return
+    details = {}
+    for item in items:
+        key = assignments.get(item["id"])
+        if key not in labelled:
+            continue
+        if key not in details:
+            group = groups[key]
+            first, last = group["first"], group["newest"]
+            summary = dict(summaries[key], labelled=True, count=group["count"],
+                           first_seq=first["seq"], last_seq=last["seq"],
+                           first_ms=first["sent_ms"], last_ms=last["sent_ms"])
+            if group.get("answer"):
+                answer = group["answer"]
+                words, _, _ = current_words(db, answer["id"], shape=_answer_line)
+                summary["answer"] = {"author_id": answer["author_id"], "body": words}
+            if summary.get("continues_in"):
+                destination = summary["continues_in"]
+                continued = db.execute(
+                    "SELECT m.topic_id, removal.kind AS removed FROM messages m"
+                    " LEFT JOIN message_removals removal ON removal.message_id=m.id WHERE m.id=?",
+                    (destination,),
+                ).fetchone()
+                title = ""
+                if continued["removed"] is None:
+                    title, _, _ = current_words(db, destination, shape=first_line)
+                summary.update(continues_topic=continued["topic_id"], continues_title=title)
+            details[key] = summary
+        item["dossier_exchange"] = details[key]
+
+
+def _answer_line(body):
+    return first_line("\n".join(part for part in (body or "").splitlines() if not part.lstrip().startswith(">")))

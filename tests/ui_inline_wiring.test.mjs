@@ -7810,7 +7810,7 @@ test('448 a drawn outline jump keeps its stack and confirms uncertain targets wi
     assert.equal(f.views.messages.get(reply).unread, true);
   }
   assert.deepEqual(anchored, [], 'the current visible root lands with no dossier read');
-  const request = { topic_id: 't1', limit: 30, dossier_id: root };
+  const request = { topic_id: 't1', limit: 30, dossier_id: root, exchange_layout: true };
   for (const freshness of [
     { dirty: new Map([['dossier_move', { version: 1 }]]) },
     { stopped: true },

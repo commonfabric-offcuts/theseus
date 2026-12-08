@@ -69,10 +69,11 @@ export class NotebookWriting {
     return next;
   }
   notify() { this.changed(this); }
-  async read() {
-    const source = await this.api.view('memory_current', { item_id: this.item });
+  async read(initialSource = null) {
+    const source = initialSource ?? await this.api.view('memory_current', { item_id: this.item });
     if (source.instance_id !== this.bootstrap.instance_id || source.source_ref?.kind !== 'memory' ||
         source.source_ref.id !== this.item || !Number.isInteger(source.source_ref.revision)) throw Error('This is not the requested Notebook page.');
+    this.readCommit = source.commit_seq;
     // Each read of the page as it stands says whether Core lets this person write it now (refresh, a newer
     // revision answering a save, Discard my writing): no path that takes the latest page back can miss it.
     this.observe(source);
@@ -85,7 +86,7 @@ export class NotebookWriting {
         !Number.isSafeInteger(state.source_ref.revision))throw Error('The page status could not be confirmed.');
     this.observe(state);this.notify();
   }
-  async open(beforeRetry = async () => {}) {
+  async open(beforeRetry = async () => {}, preparedSource = null) {
     const held = await this.store.get();
     if (held) {
       if (held.v !== 1 || !same(held.binding, this.binding)) throw Error('The saved writing belongs to a different Notebook page.');
@@ -95,11 +96,15 @@ export class NotebookWriting {
       // Refusals are scoped to this opening. A fresh bootstrap and a new
       // revision-fenced request decide access again, including old v1 journals.
     }
+    // A kept operation can change the page. Its replay must be followed by a fresh read.
+    const mayReuse = !this.actionPending && !this.deleteUndo?.undoRequested && !this.pending;
     await beforeRetry(this);
     if (this.actionPending) await this.retryAction();
     if (this.deleteUndo?.undoRequested) await this.finishDeleteUndo();
     if (this.pending) await this.flush();
-    await this.refresh();
+    const source = preparedSource?.();
+    const reuse = source && mayReuse && source.source_ref.revision >= (this.pageState?.source_ref.revision ?? 0);
+    await this.refresh(reuse ? source : null);
     if (this.dirty && !this.pending && !this.actionPending && !this.conflict && !this.readOnly) this.schedule();
     this.notify();
   }
@@ -132,10 +137,10 @@ export class NotebookWriting {
     this.dirtySince ??= Date.now();
     this.timer = setTimeout(() => { this.timer = null; this.flush(); }, Math.max(0,Math.min(this.delay,3000-(Date.now()-this.dirtySince))));
   }
-  async refresh() {
+  async refresh(initialSource = null) {
     if (this.running || this.pending || this.actionRunning || this.actionPending || this.closed) return false;
     try {
-      const latest = await this.read();
+      const latest = await this.read(initialSource);
       if (this.running || this.pending || this.actionRunning || this.actionPending || this.closed || (this.base && latest.revision <= this.base.revision)) return true;
       this.takeLatest(latest);
       await this.persist(); this.error = null; this.notify(); return true;

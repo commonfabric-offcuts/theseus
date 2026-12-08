@@ -200,15 +200,15 @@ export class NotebookPage extends DeckPage {
       : this.openPageMenu(at);
     if(menu){this.contextClick=Boolean(event.ctrlKey);event.preventDefault();}
   }
-  load() {
+  load(initialSource = null) {
     if(this.detached)return Promise.resolve(false);
     if(this.openingLoad)return this.openingLoad;
     if(this.writing)return this.loadPage(false);
     // A refresh or second opener needs the same writer, device lock and first paint.
-    this.openingLoad=this.loadPage(true).finally(()=>{this.openingLoad=null;});
+    this.openingLoad=this.loadPage(true, initialSource).finally(()=>{this.openingLoad=null;});
     return this.openingLoad;
   }
-  async loadPage(opening) {
+  async loadPage(opening, prepared = null) {
     if (opening) {
       try {
         await this.deleteUI?.beforeOpen(this.item);
@@ -221,15 +221,39 @@ export class NotebookPage extends DeckPage {
         this.store={get:async()=>null,put:async()=>{},close:()=>{}};
       }
       if(this.detached){this.store.close();return false;}
-      this.writing=new NotebookWriting({item:this.item,bootstrap:this.bootstrap,api:this.api,store:this.store,changed:()=>{if(!this.detached)this.writingChanged();this.deleteUI?.changed(this.writing);},
+      let preparing = Boolean(prepared), reused = false;
+      this.writing=new NotebookWriting({item:this.item,bootstrap:this.bootstrap,api:this.api,store:this.store,changed:()=>{
+        if(!this.detached && !preparing)this.writingChanged();
+        this.deleteUI?.changed(this.writing);
+      },
         reconcile:(base,mine,theirs)=>this.mergeIncoming(base,mine,theirs),localActive:()=>Boolean(this.editing&&this.boxChanged(this.editing))});
       if(this.unavailable)this.writing.readOnly=true;
-      await this.writing.open();
+      await this.writing.open(undefined, prepared && (() => {
+        reused = prepared.currentAt(prepared.confirmedThrough);
+        return reused ? prepared.source : null;
+      }));
       if(this.detached)return false;
       await this.deleteUI?.register(this);
       if(this.detached)return false;
       globalThis.addEventListener('pagehide',()=>{this.writing.close();this.writing.serial.finally(()=>this.store.close());},{signal:this.listening.signal});
       globalThis.addEventListener('pageshow',event=>{if(event.persisted)globalThis.location.reload();},{signal:this.listening.signal});
+      // Preparing the writer can wait for a device copy or persistence. Drain
+      // changes heard during these waits before publishing the first revision.
+      let readAt = Math.max(this.writing.readCommit ?? 0, reused ? prepared.confirmedThrough : 0);
+      while (prepared && (reused && !prepared.currentAt(readAt) || prepared.currentCommit() > readAt)) {
+        reused = false;
+        const beforeRead = prepared.currentCommit();
+        const current = await this.writing.refresh();
+        if (this.detached) return false;
+        if (!current) {
+          preparing = false;
+          this.say(this.writing.error ?? 'The current page could not be confirmed.', 'attention', () => this.load());
+          return false;
+        }
+        readAt = this.writing.readCommit ?? beforeRead;
+      }
+      preparing = false;
+      if (prepared && !this.writing.base) this.writingChanged();
     } else {
       if(this.writing.running){
         if(!this.refreshOwed){this.refreshOwed=true;this.writing.running.finally(()=>{this.refreshOwed=false;if(!this.writing.closed)this.load().catch(error=>{this.writing.error=error.message;this.writingChanged();});});}

@@ -6,6 +6,8 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { resolveTopicLink, topicLinkNeedsLookup } from '../web/topic-link-route.mjs';
 import { parseRoute, routeHref } from '../web/topic-navigation.mjs';
+import { TopicOpeningTiming } from '../web/action-timing.mjs';
+import { bindingOf } from '../web/freshness.mjs';
 const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
 const start=source.indexOf('async function openDestination('), end=source.indexOf('// Why the page stayed,',start);
 assert.ok(start>=0&&end>start);
@@ -14,7 +16,7 @@ const query=text=>parseRoute(new URL(text,'https://fixture/'));
 const refusal=code=>Object.assign(Error('Read refused'),{details:{error:{code}}});
 function fixture({surface='message',read=async()=>{throw refusal('FORBIDDEN');}}={}) {
   const calls=[], notices=[], writing={body:'Exact unsaved writing',selection:[3,8]}, opener={isConnected:true};
-  const context=vm.createContext({resolveTopicLink,topicLinkNeedsLookup,routeHref,
+  const context=vm.createContext({resolveTopicLink,topicLinkNeedsLookup,routeHref,TopicOpeningTiming,bindingOf,
     landingSerial:0,retired:false,topic:{id:'t-current',workspace_id:'w1'},views:{},
     bootstrap:{instance_id:'i'},linkOwnerScope:null,pageHereOutcome:null,
     api:{view:async(name,args,options)=>{calls.push(['read',name,args,options]);return read(name,args);}},
