@@ -361,6 +361,32 @@ export class DeckPage {
     else if (this.owed) { this.owed = false; this.load(); }
   }
 
+  // Escape belongs to the focused editor, Ask, or card selection before it
+  // belongs to the sheet that hosts the deck.
+  escapeAction(target) {
+    if (this.host.hidden || target?.closest?.('.fence-copy, [data-card-image-control]')) return null;
+    let action;
+    if (this.editing) {
+      if (target !== this.editing.field) return null;
+      action = () => this.finish();
+    } else if (this.asking?.form.contains(target)) action = () => this.endAsk(true);
+    else if (this.selected.size && (target === this.doc.body || this.list.contains(target))) action = () => this.pick(this.picked);
+    else return null;
+    return () => {
+      const keyed = this.keyed;
+      this.keyed = true;
+      try { action(); }
+      finally { this.keyed = keyed; }
+    };
+  }
+
+  handleEscape(target, acceptPicker) {
+    const action = this.escapeAction(target, acceptPicker);
+    if (!action) return false;
+    action();
+    return true;
+  }
+
   // The keys work while the deck or nothing has the focus, and while a card is written, only its own. An input
   // method's keys are its own, among them the key that ends a composition, which Safari sends with isComposing false
   // and keyCode 229.
@@ -368,6 +394,10 @@ export class DeckPage {
     if (this.host.hidden || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (event.target.closest?.('.fence-copy, [data-card-image-control]')) return;
     const command = event.metaKey || event.ctrlKey, up = event.key === 'ArrowUp', down = event.key === 'ArrowDown';
+    if (event.key === 'Escape' && this.handleEscape(event.target, !command && !event.altKey)) {
+      event.preventDefault();
+      return;
+    }
     // The box's line keys come first. Escape and ⌘Return finish; Notebook's
     // nonblank selection keeps its split command. ⌥Return adds above.
     // ⌘↑/↓ move the card. At the text boundaries, ↑/↓ continue writing beside it; ←/→ finish in display mode.
@@ -384,7 +414,7 @@ export class DeckPage {
       }
       // The composer's writing keys come first: ⌥↑ and ⌥↓ move a line, and the line keys of a Mac (writing-input.mjs).
       if (this.editing.input.writingKey(event) || this.editing.input.indentKey(event)) return;
-      if (event.key === 'Escape' || event.key === 'Enter' && command && event.shiftKey && !event.altKey) this.finish();
+      if (event.key === 'Enter' && command && event.shiftKey && !event.altKey) this.finish();
       else if (event.key === 'Enter' && command) this.writeNext();
       else if (event.key === 'Enter' && event.altKey && !event.shiftKey) { this.finish(); if (!this.editing) this.start(true); }
       else if (event.key === 'Tab' && !command) { /* Keep focus even when the line cannot change. */ }
@@ -400,7 +430,7 @@ export class DeckPage {
     // ↑ and ↓ going on to the card beside; the writing waits for the card's next ask.
     if (this.asking?.form.contains(event.target)) {
       const plain = !command && !event.shiftKey && !event.altKey, empty = !/\S/.test(this.asking.field.value);
-      if (event.key === 'Escape' || (plain && empty && event.target === this.asking.field && (up || down || event.key === 'ArrowLeft'))) {
+      if (plain && empty && event.target === this.asking.field && (up || down || event.key === 'ArrowLeft')) {
         event.preventDefault();
         this.endAsk(true);
         if (!this.asking && (up || down)) this.pick(this.beside(this.picked, up ? -1 : 1));
@@ -446,7 +476,6 @@ export class DeckPage {
     else if (event.key === 'Enter' && command) this.edit();
     else if (event.key === 'Enter' && !event.shiftKey) this.start(event.altKey);
     else if (event.key === 'Backspace' && command) this.actOn('remove');
-    else if (event.key === 'Escape' && this.selected.size) this.pick(this.picked);
     else if (event.key.toLowerCase() === 'z' && command && !event.shiftKey && !event.altKey) this.undo();
     else if (event.key === 'ArrowRight' && event.altKey && !command && !event.shiftKey) this.toBubble();
     else return;

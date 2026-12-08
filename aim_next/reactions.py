@@ -88,7 +88,7 @@ def reaction_row(db, actor, message_id, kind):
     return db.execute("SELECT value,revision,at_ms FROM message_reactions WHERE actor_id=? AND message_id=? AND kind=?",
                       (actor, message_id, kind)).fetchone()
 
-def answered_since(db, topic, actor, message):
+def answered_since(db, topic, actor, message, *, excluding=None):
     """Read exact reply evidence and preserve the answer effect of older writing."""
     from .questions import exact_reply_start
     start = exact_reply_start(db)
@@ -102,14 +102,17 @@ def answered_since(db, topic, actor, message):
         answer = reaction_row(db, actor, message["id"], "answer")
         if answer is not None and answer["value"] is not None:
             return True
+    excluded = "AND m.id<>? " if excluding is not None else ""
+    excluded_arg = (excluding,) if excluding is not None else ()
     if db.execute("SELECT 1 FROM messages m INDEXED BY message_reply_links WHERE reply_to=? AND author_id=? "
                   "AND seq<? AND (private_to IS NULL OR private_to=?) "
+                  + excluded +
                   "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
                   "AND (m.seq<? OR NOT EXISTS (SELECT 1 FROM conversation_takes k WHERE k.item_id=m.reply_to "
                   "AND k.kind='answer' AND k.ref=m.id AND k.part=1)) "
                   "UNION ALL SELECT 1 FROM metadata WHERE key=? LIMIT 1",
-                  (message["id"], actor, start if decision else 9223372036854775807, message["author_id"], start,
-                   receipt_key(message["id"], actor))).fetchone():
+                  (message["id"], actor, start if decision else 9223372036854775807, message["author_id"]) +
+                  excluded_arg + (start, receipt_key(message["id"], actor))).fetchone():
         return True
     if is_conversation(topic) or message["seq"] >= start:
         return False
@@ -425,6 +428,9 @@ class Reactions:
             raise Refusal("NOT_A_GO_AHEAD", "This message does not ask for a go-ahead; reply to it instead")
         if actor not in json.loads(message["addressees"]) or self._actor(db, actor)["kind"] != "human":
             raise Refusal("NOT_ASKED", "Only a person this message asks can answer it")
+        from .ask_cover import is_closed_as_stale
+        if is_closed_as_stale(db, message["id"], actor):
+            raise Refusal("QUESTION_NOT_WAITING", "Reopen the stale Ask before answering")
         if self._withdrawal_value(db, message["id"]) is not None or removal_value(db, message["id"]) is not None:
             raise Refusal("QUESTION_WITHDRAWN", "This question was withdrawn; reply in words instead", recorded=False)
         if self._question_closed(db, message["id"]) is not None:

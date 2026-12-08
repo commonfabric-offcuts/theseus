@@ -31,6 +31,7 @@ export function reactionsOf(item) {
 export const mayThumb = (item, viewer) => Boolean(item) && item.author_id !== viewer;
 // Whether the reader may answer it: a person it asks for a go-ahead.
 export const mayAnswer = (item, viewer, kind) => item?.go_ahead === true && !item.withdrawal && !item.removal && !terminalQuestion(questionOf(item)) && kind === 'human' &&
+  !questionOf(item)?.choice_rows?.some(row => row.actor_id === viewer && row.answer?.kind === 'stale') &&
   Array.isArray(item.addressees) && item.addressees.includes(viewer);
 const beforeEdit = (item, thumb) => integer(item?.edited_ms) && integer(thumb.at_ms) && thumb.at_ms < item.edited_ms;
 export const currentThumbs = item => reactionsOf(item).thumbs.filter(thumb => !beforeEdit(item, thumb));

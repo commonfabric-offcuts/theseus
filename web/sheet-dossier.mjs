@@ -523,6 +523,7 @@ export class SheetDossier {
     const waiting = question?.archived === false && question.state === 'waiting' && question.waiting_on?.includes(viewer);
     const pickable = waiting && choices.some(row => row.actor_id === viewer && row.can_choose === true);
     const replyAfterEdit = waiting && choices.some(row => row.actor_id === viewer && row.can_reply_after_edit === true);
+    const staleAction = choices.some(row => row.can_close_stale || row.can_reopen_stale);
     const goAhead = this.goAheadAvailable(item);
     const decision = item.go_ahead ? this.goAheadRow(item) : null;
     if (!choices.length && !decision && !waiting) return;
@@ -540,7 +541,7 @@ export class SheetDossier {
       host.className = 'sheet-dossier-choices';
       const words = item.body.trim();
       const asked = choices[0].text;
-      paintChoiceRows(host, choices, { ...context, readOnly: !pickable && !replyAfterEdit, replyAfterEdit, choices: this.askChoices,
+      paintChoiceRows(host, choices, { ...context, readOnly: !pickable && !replyAfterEdit && !staleAction, replyAfterEdit, choices: this.askChoices,
         current: () => this.askChoices.current() && this.entries.get(item.id)?.item === item }, {
         showQuestion: choices.length > 1 || item.preview || !(words === asked || words.endsWith('\n\n' + asked)),
       });
@@ -559,12 +560,15 @@ export class SheetDossier {
     const viewer = this.bootstrap.actor;
     const goAhead = this.bootstrap.actor_kind === 'human' && wait.go_ahead === true &&
       Number.isSafeInteger(wait.answer_revision) && wait.answer_revision >= 0;
-    const acceptsReply = row => row.can_choose === true || row.can_reply_after_edit === true;
-    if (!wait.ask_id || wait.actor_id !== viewer || !goAhead && !acceptsReply(wait)) return null;
+    const acceptsReply = row => row.can_choose === true || row.can_reply_after_edit === true || row.can_close_stale === true;
+    const reopening = wait.can_reopen_stale === true;
+    if (!wait.ask_id || !reopening && (wait.actor_id !== viewer || !goAhead && !acceptsReply(wait))) return null;
     const current = () => this.askChoices.current() && this.posted?.rootId === rootId &&
-      this.entries.get(rootId)?.item.acts?.cover?.waiting?.some(row =>
+      (reopening ? coverOf(this.entries.get(rootId)?.item)?.answered_choices?.some(row =>
+        row.can_reopen_stale && row.answer?.reply_id === wait.answer?.reply_id)
+      : this.entries.get(rootId)?.item.acts?.cover?.waiting?.some(row =>
         row.ask_id === wait.ask_id && row.actor_id === viewer && row.revision === wait.revision &&
-        (goAhead ? row.go_ahead && row.answer_revision === wait.answer_revision : acceptsReply(row)));
+        (goAhead ? row.go_ahead && row.answer_revision === wait.answer_revision : acceptsReply(row))));
     return { readOnly: false, choices: this.askChoices, current, replyAfterEdit: true,
       answerState: this.goAheadAttempts.get(wait.ask_id),
       answerWait: goAhead ? (row, answer) => this.answerGoAhead(row.ask_id, answer, { row, current }) : undefined,

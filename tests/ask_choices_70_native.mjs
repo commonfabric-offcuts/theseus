@@ -79,6 +79,12 @@ try {
       const inReader = page.locator('#reader-ask-choices').getByRole('group', { name: longQuestion });
       const measure = async group => {
         await group.locator('button[data-wrapped]').nth(1).waitFor();
+        const sameRow = await group.evaluate(element => {
+          const close = element.querySelector('.ask-choice-close').getBoundingClientRect();
+          const other = element.querySelector('.ask-choice-other').getBoundingClientRect();
+          return close.left >= other.right && close.top < other.bottom && close.bottom > other.top;
+        });
+        assert.equal(sameRow, true, 'Close remains beside Other on the final choice row');
         const view = await group.locator('button .ask-choice-label').evaluateAll(labels => labels.map(label => {
           const chip = label.parentElement, css = getComputedStyle(chip), box = chip.getBoundingClientRect();
           const range = document.createRange();
@@ -155,8 +161,8 @@ try {
         const second = inReader.getByRole('button', { name: choices[1], exact: true });
         await press(second);
         await waitUntil(() => result.reopened, 'Core did not reopen the exact Ask after unsending the recorded choice');
-        await waitUntil(async () => (await inReader.locator('button:enabled').count()) === 3 &&
-          (await inCover.locator('button:enabled').count()) === 3, 'The reopened Ask did not regain all choices on both surfaces');
+        await waitUntil(async () => (await inReader.locator('button.ask-choice-chip:enabled').count()) === 3 &&
+          (await inCover.locator('button.ask-choice-chip:enabled').count()) === 3, 'The reopened Ask did not regain all choices on both surfaces');
         assert.equal(await page.locator('#messages [data-id="' + result.reopened.replyId + '"]').count(), 0);
         assert.equal(await reader.isVisible(), true, 'an already unsent choice keeps the Reader open');
 
@@ -307,7 +313,7 @@ try {
       const friday = row.getByRole('button', { name: options[1], exact: true });
       const other = row.getByRole('button', { name: 'Other…' });
       await morning.waitFor();
-      assert.equal(await row.locator('button').count(), 3);
+      assert.equal(await row.locator('button').count(), 4);
       const border = button => button.evaluate(el => {
         const css = getComputedStyle(el);
         return { color: css.borderTopColor, width: css.borderTopWidth };
@@ -338,7 +344,7 @@ try {
       if (!await cardDefault.isVisible()) await press(askCard.locator('.stack-head .stack-who'));
       await cardDefault.waitFor();
       await askCard.getByText(question, { exact: true }).waitFor();
-      assert.equal(await cardRow.locator('button').count(), 3);
+      assert.equal(await cardRow.locator('button').count(), 4);
       if (mobile) assert.ok((await cardFriday.boundingBox()).height >= 44);
       await picture(askCard, 'ask-card');
       const coverWait = cover.getByRole('link', { name: 'Waits on you' });
@@ -452,9 +458,9 @@ try {
       try {
         if (chooseInReader) assert.equal(await reader.isVisible(), true, 'the Reader stays open while the choice sends');
         await actionRow.getByRole('button', { name: /sending/ }).waitFor();
-        assert.equal(await actionRow.locator('button:disabled').count(), 3);
-        assert.equal(await row.locator('button:disabled').count(), 3);
-        assert.equal(await cardRow.locator('button:disabled').count(), 3);
+        assert.equal(await actionRow.locator('button:disabled').count(), 4);
+        assert.equal(await row.locator('button:disabled').count(), 4);
+        assert.equal(await cardRow.locator('button:disabled').count(), 4);
         await picture(choiceHost, 'sending');
       } finally { release(); }
       if (chooseInReader) {

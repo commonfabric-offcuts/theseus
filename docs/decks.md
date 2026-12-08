@@ -722,6 +722,16 @@ from the pencil while Notebook is docked; its close/send leaves Notebook intact.
 Below the header the dossier picker, recovery, page notices, card count and
 same vertical cards remain in the scroller. The short keyboard hints remain.
 
+Dragging the Notebook sheet right by a third of its width or flicking right
+acts as Escape does. A swipe from outside a field first finishes focused
+card writing or renaming, dismisses an Ask with its words kept, or clears
+the card selection when those controls own Escape. The sheet stays open
+after that action. A horizontal trackpad swipe follows the same rule on
+release. A short pull springs back, and the backdrop fades as the
+sheet moves. Reduced motion keeps the sheet still and acts at the distance
+threshold. Writing fields and horizontally scrollable content keep their
+gestures, and a vertical swipe still scrolls the cards.
+
 ✕ and Escape close either layout; only the layout control switches between
 beside and over the feed. A press on the modal backdrop also closes it. While a card is being written
 the first Escape finishes the card and a second closes the sheet; ✕ and a press

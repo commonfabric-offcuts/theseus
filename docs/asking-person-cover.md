@@ -123,6 +123,26 @@ An exact operation replay returns its original receipt. A new press for an
 inactive wait, an outdated revision or an invalid position is refused before
 sending. Thumbs-up that answers Yes and its Undo retain their normal behavior.
 
+## Close a stale choice
+
+`message.close_stale` takes the same Ask target and expected message revision
+as `message.choose`, with `args.generation` set to the displayed
+`stale_generation`. A reopened wait advances this generation. The addressed person can close a waiting
+multiple-choice Ask or a linked go-ahead decision with a default. Core
+publishes a Tell to the asker in the existing stack and settles the same linked
+wait. The Ask remains open on the page for Reopen. The result's `choice` includes `kind: "stale"`, `reply_id`, the reply
+words in `option`, and `ordinal: null`. Choices and go-ahead answers are
+available again after the stale reply is reopened.
+
+`message.reopen_stale` takes the Ask target and `args.reply_id`, the exact
+current stale reply. The person who closed the Ask or the original asker can
+withdraw that generated reply while its original words still stand. Core
+records a retraction and reapplies the existing reply-removal rules for the
+addressed person's wait. The result identifies the Ask, topic and retracted
+reply. A later stale reply, a regular choice or a reply written in words cannot
+be withdrawn by this command. Both commands keep their original operation
+identity when retried.
+
 After any choice has been written, roll back the choice command while retaining
 the preceding compatibility change. It clears settled choice metadata when a
 wait reopens and excludes it from the active waiting cover.
@@ -151,6 +171,11 @@ source contributes no choice provenance. The cover summary reads the
 existing link records, including choices written before the projection.
 It filters to the requested root, orders the linked reply records by their
 answer time, and takes eight rows at most in the same cover read.
+
+The same views project stale answers with `kind: "stale"` and no selected
+ordinal. Choice rows and Waiting expose `can_close_stale` when the reader can
+close the Ask. A settled row exposes `can_reopen_stale` when the reader can
+reopen it. The card, Waiting and Reader use those permissions.
 
 The existing cover sheet and singleton pills, Reader and CLI readout show the
 actual person, question, literal options and default, or plainly "No choices"

@@ -467,7 +467,8 @@ class Conversation:
             return "tell"
         return intent
 
-    def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False, decision_reply=False):
+    def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
+                 decision_reply=False, fold_answered=True):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -675,9 +676,11 @@ class Conversation:
         if private is not None:
             result["whisper"] = True
         # A person's reply folds the message it answers for them (Stacks._fold_answered).
-        folded = self._fold_answered(db, actor, snapshot["reply_to"]) if snapshot.get("reply_to") else []
-        if not record_only and snapshot.get('reply_to'):
-            folded += self._fold_author_answered(db, actor, snapshot['reply_to'])
+        folded = []
+        if fold_answered:
+            folded = self._fold_answered(db, actor, snapshot["reply_to"]) if snapshot.get("reply_to") else []
+            if not record_only and snapshot.get("reply_to"):
+                folded += self._fold_author_answered(db, actor, snapshot["reply_to"])
         return result, [{"kind": "topic", "id": topic_id, "version": version}, {"kind": "message", "id": message_id, "version": 1}] + cover_affected + folded + covered
 
     def _message_access(self, db, actor, message_id, removal=False):
