@@ -400,9 +400,6 @@ export class OutlineRail {
     for (const outcome of this.outcomes.values()) outcome.rail?.updateCurrent(this.currentTopicIn(outcome.id));
     this.doc.getElementById('rail')?.setAttribute('aria-label', 'Outcomes');
     this.paint();
-    this.host.hidden = false;
-    this.dossiers.sync();
-    this.notebookStars.sync();
     if (!handles.outcomeChanges) {
       const projection = this.sidebarChanges.enabled ? changed() : this.reload();
       // The first lists can reveal the topic rows that supply the star loads.
@@ -466,11 +463,12 @@ export class OutlineRail {
     this.restored = false;
   }
   scheduleSnapshot() {
-    if (!this.snapshotKey || !this.listRead) return;
+    if (!this.tabStorage || !this.snapshotKey || !this.listRead) return;
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = setTimeout(() => this.saveSnapshot(), 150);
   }
   saveSnapshot() {
+    if (!this.tabStorage) return;
     clearTimeout(this.snapshotTimer);
     if (!this.handles || !this.listRead || !this.pages.started || this.failed) return;
     if (this.sessionFenced() || this.snapshotKey !== outlineSnapshotKey(this.bootstrap, this.sessionMarker())) {
@@ -1157,6 +1155,9 @@ export class OutlineRail {
     if (failure) this.message.textContent = `${failure.message ?? 'The outcomes could not be read.'} Retry outcomes.`;
     this.more.hidden = !this.pages || this.pages.next === null;
     this.paintHeader();
+    // Restore rows before revealing the host. Cold workspace arrival still
+    // gives the current topic list its foreground reads before any stars.
+    if (this.host.hidden) this.host.hidden = false;
     if (!this.starting || this.restored) { this.dossiers.sync(); this.notebookStars.sync(); }
     if (this.pages?.started || this.failed) this.handles.outcomeList?.(this.pages.items, this.failed || null, () => this.reload());
     this.publishTopics();

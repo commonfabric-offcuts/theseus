@@ -23,7 +23,6 @@ function railFixture() {
   const subject=Object.create(OutlineRail.prototype);
   Object.defineProperty(subject,'phone',{value:false});
   Object.assign(subject,{run:1,outcomes:new Map(),doc:{visibilityState:'visible',getElementById:()=>null},
-    host:{hidden:true},dossiers:{sync(){}},notebookStars:{sync(){}},
     dimming:{bind(){}},opened:{read(){}},initialize(){},paint(){},changeContext:context,
     reload:async dirty=>{
       loads.push(dirty);
