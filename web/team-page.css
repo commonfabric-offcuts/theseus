@@ -651,7 +651,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   text-decoration: none;
   text-underline-offset: .18em;
 }
-.agent-day-cover-heading > a:is(:hover, :focus-visible) { text-decoration: underline; }
+.agent-day-cover-heading > a:is(:hover, :focus-visible) .agent-day-cover-title { text-decoration: underline; }
 .agent-day-cover-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -679,7 +679,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   .team-agent-day :is(button, .agent-day-other a, .agent-day-location a, .agent-day-cover-heading > a, .agent-day-waits a) {
     min-block-size: 44px;
   }
-  .agent-day-cover-heading > a { align-items: center; }
+  .agent-day-cover-heading > a { min-inline-size: 44px; align-items: center; }
   .team-agent-day :is(.agent-day-other a, .agent-day-location a, .agent-day-waits a) {
     display: inline-flex;
     align-items: center;

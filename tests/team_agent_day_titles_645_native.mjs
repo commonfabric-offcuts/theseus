@@ -50,12 +50,13 @@ try {
             headingLevel: link.parentElement.tagName,
             color: style.color,
             ink: getComputedStyle(link.closest('.team-agent-day')).color,
-            decoration: style.textDecorationLine,
+            decoration: words.textDecorationLine,
             weight: style.fontWeight,
             clamp: words.webkitLineClamp,
             lines: Math.round(height / parseFloat(words.lineHeight)),
             overflowing: title.scrollHeight > title.clientHeight,
             hitHeight: link.getBoundingClientRect().height,
+            hitWidth: link.getBoundingClientRect().width,
           };
         });
         const layout = { engine, width, colorScheme, long: await measure(long), short: await measure(short),
@@ -77,7 +78,7 @@ try {
           assert.equal(heading.decoration, 'none');
           assert.equal(heading.color, heading.ink);
           assert.equal(heading.weight, '600');
-          if (phone) assert.ok(heading.hitHeight >= 44);
+          if (phone) assert.ok(heading.hitHeight >= 44 && heading.hitWidth >= 44);
         }
         assert.equal(layout.long.clamp, '2');
         assert.equal(layout.long.lines, 2);
@@ -86,7 +87,7 @@ try {
         assert.equal(layout.short.overflowing, false);
         assert.equal(layout.tooltip, title);
         assert.equal(await long.textContent(), title);
-        assert.equal(await short.getAttribute('title'), 'Check the handoff');
+        assert.equal(await short.getAttribute('title'), 'QA');
         assert.ok(layout.inline.every(link => link.color === link.expected && link.decoration === 'underline'));
         const href = new URL(await long.getAttribute('href'), origin);
         assert.equal(href.searchParams.get('topic'), 't1');
@@ -99,10 +100,16 @@ try {
           await long.hover();
           assert.equal((await measure(long)).decoration, 'underline');
           await page.mouse.move(0, 0);
-          for (let tab = 0; tab < 40 && !await long.evaluate(link => link === document.activeElement); tab++) {
+          if (engine === 'webkit') {
+            // The headless macOS browser's default Tab order skips links.
             await page.keyboard.press('Tab');
+            await long.focus();
+          } else {
+            for (let tab = 0; tab < 40 && !await long.evaluate(link => link === document.activeElement); tab++) {
+              await page.keyboard.press('Tab');
+            }
           }
-          assert.ok(await long.evaluate(link => link.matches(':focus-visible')), 'keyboard focus reaches the dossier title');
+          assert.ok(await long.evaluate(link => link.matches(':focus-visible')), 'the dossier title gets a keyboard focus indicator');
           assert.equal((await measure(long)).decoration, 'underline');
           await page.keyboard.press('Enter');
         }

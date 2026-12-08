@@ -216,7 +216,7 @@ def main():
                     now = int(time.time() * 1000)
                     long_title = ("Release notes and comparison evidence " * 8)[:299] + "."
                     long_root = case.post(long_title + "\nKeep the supporting details here.", ms=now, actor="agent-a")
-                    short_root = case.post("Check the handoff", ms=now + 1, actor="agent-a")
+                    short_root = case.post("QA", ms=now + 1, actor="agent-a")
                     case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
                                                 {"topic_id": "t1"}))
                     cover = case.store.view("agent-a", "dossier_cover", {"message_id": short_root})
