@@ -82,9 +82,9 @@ def record(db, home, account, windows, now, *, partial=False, preserve=(), snaps
         return bool(db.execute("DELETE FROM metadata WHERE key=?", (key,)).rowcount), [], []
     old_id = old.get("snapshot_id")
     same_account = old.get("account") == account and (snapshot_id is None or old_id in (None, snapshot_id))
+    # An identity change discards stored readings. A newer event still
+    # takes precedence over an outstanding poll issued by this child.
     previous = old.get("windows", {}) if same_account else {}
-    if not same_account:
-        preserve = ()
     if windows is None:
         if same_account:
             return False, [], []
@@ -104,8 +104,8 @@ def record(db, home, account, windows, now, *, partial=False, preserve=(), snaps
         if any(key not in row for key in time_fields):
             if (not prior or prior["resets_ms"] <= now
                     or any(key in row and row[key] != prior[key] for key in time_fields)):
-                if current.pop(name, None) is not None:
-                    invalidated.append(name)
+                current.pop(name, None)
+                invalidated.append(name)
                 continue
             row = {**{key: prior[key] for key in time_fields}, **row}
         if row["resets_ms"] <= now:

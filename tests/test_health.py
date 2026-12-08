@@ -141,20 +141,39 @@ class CodexQuotaHealthCase(HostedFixture):
         token = self.runner
         child = self.store.record_hosted_child(self.hosting, token, str(self.home), 12345, "fixture")["child_id"]
         self.store.hosted_child_ready(self.hosting, token, child, "fixture")
-        account = fingerprint("fixture-account")
         resets = self.now // 1000 + 10_000
-        initial = {"rateLimits": {"primary": {"windowDurationMins": 300, "usedPercent": 85, "resetsAt": resets}}}
-        self.assertEqual(self.store.record_hosted_quota(self.hosting, token, child, account, initial)["status"], "recorded")
+        original = {"windowDurationMins": 300, "usedPercent": 100, "resetsAt": resets}
+        newer = {"usedPercent": 15, "resetsAt": resets + 600}
 
-        # A notification named a different reset but gave no duration. An
-        # already outstanding poll still describes the original window.
-        update = {"rateLimits": {"primary": {"usedPercent": 15, "resetsAt": resets + 600}}}
-        receipt = self.store.record_hosted_quota(self.hosting, token, child, account, update, partial=True)
-        self.assertEqual(receipt["invalidated"], ["primary"])
-        self.assertEqual(receipt["windows"], [])
-        self.store.record_hosted_quota(self.hosting, token, child, account, initial, preserve=receipt["invalidated"])
-        row, = self.health()["codex_quotas"]
-        self.assertEqual((row["status"], row["windows"]), ("unavailable", []))
+        for had_window, poll_account_id in ((True, "earlier"), (False, "earlier"), (False, "new-id")):
+            with self.subTest(had_window=had_window, poll_account_id=poll_account_id):
+                account = fingerprint(f"fixture-{had_window}-{poll_account_id}")
+                startup = {"accountId": "earlier"}
+                if had_window:
+                    startup["rateLimits"] = {"primary": original}
+                self.assertEqual(
+                    self.store.record_hosted_quota(self.hosting, token, child, account, startup)["status"], "recorded")
+
+                # An account event arrived after the poll was sent. Its newer
+                # reset gives no duration, so only a subsequent poll can fill it in.
+                update = {"rateLimits": {"primary": newer}}
+                receipt = self.store.record_hosted_quota(self.hosting, token, child, account, update, partial=True)
+                self.assertEqual(receipt["invalidated"], ["primary"])
+                self.assertEqual(receipt["windows"], [])
+                stale = {"accountId": poll_account_id, "rateLimits": {"primary": original}}
+                self.store.record_hosted_quota(self.hosting, token, child, account, stale,
+                                               preserve=receipt["invalidated"])
+                row, = self.health()["codex_quotas"]
+                self.assertEqual((row["status"], row["windows"]), ("unavailable", []))
+
+                fresh = {"accountId": poll_account_id,
+                         "rateLimits": {"primary": dict(newer, windowDurationMins=300)}}
+                self.store.record_hosted_quota(self.hosting, token, child, account, fresh)
+                row, = self.health()["codex_quotas"]
+                window, = row["windows"]
+                self.assertEqual((row["status"], window["used_percent"], window["resets_ms"]),
+                                 ("observing", 15, (resets + 600) * 1000))
+
 
 @own_cases
 class MailWatcherCase(HealthCase):
