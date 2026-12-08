@@ -7001,7 +7001,7 @@ test('926 changing kind preserves the shared file reservation for the same writi
   const f = pencil894(), calls = [];
   const files = [{}];
   f.inline.imagePicker = { token: 'pending', uploads: { cancel: id => calls.push(['cancel', id]),
-    chooseFiles: (id, chosen) => calls.push(['choose', id, chosen]) } };
+    chooseFiles: (id, chosen) => calls.push(['choose', id, Array.from(chosen)]) } };
   f.choose('note-card'); await f.get('inline-image-file').onchange({ target: { files } });
   assert.deepEqual(calls, [['choose', 'pending', files]]); assert.equal(f.editor.draft.body, 'Title\nBody');
 });
