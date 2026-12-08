@@ -297,7 +297,7 @@ VIEWS = {
     "opening": {"opening_id"}, "openings": {"workspace_id", "cursor", "limit"},
     "retirement": {"retirement_id"},
     "workspace_members": {"workspace_id", "cursor", "limit"},
-    "workspace_team": {"workspace_id", "card_locations"},
+    "workspace_team": {"workspace_id", "card_locations", "directory_count"},
     "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor"},
@@ -309,7 +309,7 @@ VIEWS = {
     "agent_retirement_preview": {"workspace_id", "actor_id", "handoff_to"},
     "workspace_retired_name": {"workspace_id", "name"},
     "topic_author_history": {"topic_id", "message_ids"},
-    "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind"},
+    "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind", "with_runtime"},
     "marks": {"topic_id", "cursor", "limit"}, "topic_unread": {"topic_id", "agent_attention"},
     "reactions": {"message_id"},
     "colors": {"cursor", "limit"},
@@ -430,6 +430,10 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "include_examples is true or false")
     if name == "workspace_team" and type(args.get("card_locations", False)) is not bool:
         raise Refusal("INVALID_ARGUMENT", "card_locations is true or false")
+    if name == "workspace_team" and type(args.get("directory_count", False)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "directory_count is true or false")
+    if name == "actors" and type(args.get("with_runtime", False)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "with_runtime is true or false")
     if name == "topic_messages" and "exchanges" in args and ("dossier_id" not in args or type(args["exchanges"]) is not bool):
         raise Refusal("INVALID_ARGUMENT", "exchanges is a boolean on a dossier read")
     if name == "topic_messages" and "exchange_layout" in args and (

@@ -1160,21 +1160,29 @@ export async function headerChecks({ check, page, until, control, view, facts, s
       const lines=tops.sort((x,y)=>x-y).filter((top,i)=>!i||top-tops[i-1]>8).length;
       return {addOpen:!add.hidden&&a.height>0,addUnder:add.hidden||a.top>=Math.max(pill.bottom,agents.bottom)-0.5,
         agentsWithPills:document.querySelector('#participants .add-chip').nextElementSibling?.id==='topic-team-link',
+        subtitleWidth:sub.getBoundingClientRect().width,
+        removing:[...document.querySelectorAll('#participants .pill-remove')].some(button=>button.getClientRects().length),
         lines,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
-    for (const [device, width] of [['laptop', 1280], ['laptop', 1440], ['phone', 390]]) for (const theme of ['light', 'dark']) {
+    for (const [device, width] of [['laptop', 1280], ['laptop', 1440], ['touch-laptop', 1280], ['phone', 390]]) for (const theme of ['light', 'dark']) {
       const size = q => q.send('Emulation.setDeviceMetricsOverride', { width, height: device === 'phone' ? 844 : 900, deviceScaleFactor: 1, mobile: device === 'phone' });
-      const p = await page(`header-add-open-${device}-${width}-${theme}`, null, true, { beforeNavigate: device === 'phone' ? both(phone, size, scheme(theme)) : both(size, scheme(theme)) });
+      const touch = device !== 'laptop';
+      const p = await page(`header-add-open-${device}-${width}-${theme}`, null, true, { beforeNavigate: touch ? both(phone, size, scheme(theme)) : both(size, scheme(theme)) });
       await until(() => p.evaluate(`Boolean(document.querySelector('#participants .add-chip')?.getClientRects().length) && Boolean(document.querySelector('#topic-people .person-pill'))`), `${width}: the Team painted with "+ Add"`);
       await p.evaluate('scrollTo(0, 0)');
       const closed = await measure(p);
-      assert.deepEqual([closed.addOpen, closed.sideways], [false, false], `${width} ${theme}: closed without sideways scrolling: ${JSON.stringify(closed)}`);
-      if (device === 'phone') await tapOn(p, '#participants .add-chip'); else await p.point('#participants .add-chip');
+      assert.deepEqual([closed.addOpen, closed.removing, closed.sideways], [false, false, false], `${width} ${theme}: closed without remove buttons or sideways scrolling: ${JSON.stringify(closed)}`);
+      if (device === 'laptop' && width === 1280) await shot(p, `header-add-closed-${device}-${width}-${theme}`);
+      if (touch) await tapOn(p, '#participants .add-chip'); else await p.point('#participants .add-chip');
       await until(() => p.evaluate(`!document.querySelector('#participants .people-add').hidden`), `${width} ${theme}: the people to add show`);
       const open = await measure(p);
       assert.deepEqual([open.addOpen, open.addUnder, open.sideways], [true, true, false], `${width} ${theme}: the people to add show under the pills, nothing sideways: ${JSON.stringify(open)}`);
+      assert.equal(open.removing, true, `${width} ${theme}: remove buttons appear while open`);
       assert.ok(open.agentsWithPills, `${width} ${theme}: with "+ Add" open, Agents stays with the pills: ${JSON.stringify({ closed, open })}`);
       // Its lines, not its box: the subtitle shares its row with the Team, and its box grows with the row.
-      if (device === 'laptop') assert.equal(open.lines, closed.lines, `${width} ${theme}: with "+ Add" open, the subtitle keeps its lines: ${JSON.stringify({ closed, open })}`);
+      if (device !== 'phone') {
+        assert.equal(open.lines, closed.lines, `${width} ${theme}: with "+ Add" open, the subtitle keeps its lines: ${JSON.stringify({ closed, open })}`);
+        assert.ok(Math.abs(open.subtitleWidth - closed.subtitleWidth) <= .5, `${width} ${theme}: the subtitle keeps its width: ${JSON.stringify({ closed, open })}`);
+      }
       await shot(p, `header-add-open-${device}-${width}-${theme}`);
       assert.deepEqual(p.errors, []); await p.close();
     }

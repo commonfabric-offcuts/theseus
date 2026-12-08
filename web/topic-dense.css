@@ -43,12 +43,7 @@
   .add-chip{min-height:0;height:var(--sheet-chip-h);padding:0 .55rem;border:1px solid var(--sheet-hair);border-radius:.45rem;background:transparent;
     font-size:.75rem;font-weight:500;color:var(--sheet-quiet)}
   .add-chip:hover{background:var(--soft);color:var(--ink)}
-  /* Adding someone: the chip turns into the panel's ×, and the panel opens under the team. */
-  .topic-people .add-chip::before{content:"✕";grid-area:word;visibility:hidden;font-size:.8rem}
-  /* It keeps the width "+ Add" gives it, so opening moves nothing in the row; its × sits where the words were. */
-  .topic-people .add-chip[aria-expanded=true]{border-color:transparent}
-  .topic-people .add-chip[aria-expanded=true]::before{visibility:visible}
-  .topic-people .add-chip[aria-expanded=true]>span{visibility:hidden}
+  .topic-people .add-chip[aria-expanded=true]{background:var(--soft);color:var(--accent)}
   .topic-people .participants>.people-add{position:absolute;z-index:6;top:calc(100% + .35rem);right:0;width:17rem;margin:0;padding:.45rem .55rem .5rem;
     display:flex;flex-direction:column;align-items:stretch;gap:.4rem;contain:none;
     border:1px solid var(--sheet-hair);border-radius:.55rem;background:color-mix(in srgb,var(--ink) 3%,var(--panel));box-shadow:0 12px 30px -14px rgb(0 0 0/.4)}

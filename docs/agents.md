@@ -418,7 +418,7 @@ The agent still needs a way to be woken: a Claude Code agent runs
 operator ([codex-hosting.md](codex-hosting.md)).
 ## Team read
 
-`workspace_team` takes `{workspace_id}` and returns the outcome's current
+`workspace_team` takes `{workspace_id, directory_count?}` and returns the outcome's current
 team in `items`, ordered by actor ID. The existing outcome access rule and
 128-member limit apply. Choose “Team page ›” beside the outcome's team chips,
 or open Team in Health and choose an active outcome you can
@@ -428,6 +428,8 @@ includes pending and ended hosted seats, whose kind is kept by Core.
 The snapshot includes the outcome title, owner and
 coordinator IDs, and the hosted seat limit with the number of in-use
 managed seats the viewer can see.
+`directory_count: true` adds `directory_agents`, the number of enabled
+agents with an active or unhosted seat in the instance directory.
 
 Each row has `actor_id`, `name`, `name_truncated`, `kind` (`person`,
 `hosted` or `mac`), `enabled`, `seat_state` (null or a hosted setup or End
@@ -538,15 +540,23 @@ rows keep their place and focus. A denial clears the sheet's rows, and a
 denied Team read clears the roster and outcome title. Stale status names
 the last visible turn or says when a turn time is unavailable.
 
+The scope switch offers “This team” and “All agents”. All agents pages the
+enabled agent directory and shows agents outside the outcome below the team.
+`actors` with `kind: "agent", with_runtime: true` includes `runtime` (“hosted”
+or “mac”). The outside cards use directory names and runtime, with teams
+only where the directory already supplies them.
 On an open outcome, `workspace_team` gives its `workspace_revision` and
-`may_add_members` for its owner or coordinator. The “Agents outside this
-team” disclosure pages the enabled agent directory after it is opened.
-The outside cards show directory names and the absence of team membership.
-They offer “Add to team” through `workspace.member_set` with `present: true`
+`may_add_members` for its owner or coordinator.
+“+ Add to this team” uses `workspace.member_set` with `present: true`
 and the confirmed outcome revision. If a hosted seat ended after the
 directory was read, Core refuses the new membership and the page removes
 its outside card. The regular Team roster and its filter counts change
 only after Core confirms the updated snapshot.
+
+In a topic header, “+ Add” shows outcome members who can join the topic.
+Press a pill to send `participation.set`, or type the start of a name to move
+focus within an 800 ms buffer. “Someone else? All agents” opens the directory
+at the outside cards. The “Done” button and Escape close the row.
 
 ### Agent outputs
 
