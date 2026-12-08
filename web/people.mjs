@@ -439,6 +439,20 @@ export class PeoplePanel {
       if (revision >= change.version && (!change.present || !people.some(person => person.actor_id === id)))
         this.topicChanges.delete(id);
     }
+    this.paintPeople();
+    // "+ Add" stays the same node after the pills, so a repaint never takes its focus.
+    if (manage || this.beforeChoice && !this.beforeChoice.hidden) {
+      if (this.opener.parentNode !== this.chips) this.chips.insertBefore(this.opener, this.trailing);
+    }
+    else { this.opener.remove(); this.toggle(false, false); }
+    this.paintChoices();
+    this.notice.textContent = this.error; this.notice.hidden = !this.error;
+    this.host.hidden = false;
+  }
+
+  // The directory can update names without changing team access or notices.
+  paintPeople() {
+    const { people, manage } = this;
     const fixed = new Set(this.fixed());
     // What each chip shows. A name may be a control of its own (named), such as
     // an agent's color; the light says whether this agent's wakes are getting
@@ -450,14 +464,6 @@ export class PeoplePanel {
           ended: person.seat_ended, light: this.light(person), removable: manage && (!this.topicAdd || !this.row.hidden) && !fixed.has(id) };
       });
     this.paintChips(shown);
-    // "+ Add" stays the same node after the pills, so a repaint never takes its focus.
-    if (manage || this.beforeChoice && !this.beforeChoice.hidden) {
-      if (this.opener.parentNode !== this.chips) this.chips.insertBefore(this.opener, this.trailing);
-    }
-    else { this.opener.remove(); this.toggle(false, false); }
-    this.paintChoices();
-    this.notice.textContent = this.error; this.notice.hidden = !this.error;
-    this.host.hidden = false;
   }
 
   // A person whose chip would look the same keeps it, as after a commit that

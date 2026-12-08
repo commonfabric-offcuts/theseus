@@ -7522,7 +7522,7 @@ async function refreshDirectory(fresh = false) {
     directoryPeople = items;
     fillNames($('directory-names'), items, personChoice);
     if (opaquePersonId(bootstrap.actor)) $('instance-label').textContent = `${displayActor(bootstrap.actor)} · ${bootstrap.instance_id}`;
-    if (teamPanel?.people.length) teamPanel.paint();
+    teamPanel?.paintPeople(); teamPanel?.paintChoices();
     const onTopic = topic && shell.handles?.topic?.id === topic.id;
     const hasParticipants = onTopic && views?.participants;
     if (hasParticipants) paintParticipants(topic, views.participants);

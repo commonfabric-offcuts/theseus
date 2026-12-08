@@ -27,7 +27,9 @@ export function actorChoice(person, people) {
 }
 
 export function paintActorChoice(node, id, label) {
-  const colors = opaquePersonId(id) ? label?.split(' · ').at(-1)?.split(' / ') : null;
+  if (node.textContent !== label) node.textContent = label;
+  if (!opaquePersonId(id)) return;
+  const colors = label?.split(' · ').at(-1)?.split(' / ');
   const color = colors?.every(value => AGENT_PALETTE.includes(value)) && label.includes(' · ') ? colors[0] : null;
   const before = node.dataset.personChoiceColor;
   if (before && before !== color) node.classList.remove('agent-' + before);
@@ -35,5 +37,4 @@ export function paintActorChoice(node, id, label) {
     node.classList.add('agent-' + color);
     node.dataset.personChoiceColor = color;
   } else if (before) delete node.dataset.personChoiceColor;
-  if (node.textContent !== label) node.textContent = label;
 }
