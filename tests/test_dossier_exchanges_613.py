@@ -251,6 +251,29 @@ class ExchangeCase(ReaderCase):
                 Store._advance_commit_seq(db)
             self.assertEqual(label(), changed)
 
+    def test_retracted_continuation_root_keeps_link_without_opening_words(self):
+        root = self.opening["id"]
+        source = self.tell(root, exchange="Shipment")
+        self.tell(root, exchange="Inventory")
+        title = "Afternoon shipment notes"
+        destination = self.committed(self.command("message.post", {"body": title},
+                                                  target={"topic_id": "t1"}, actor="owner"))["message_id"]
+        self.tell(destination, exchange="Next shipment", continues=source)
+
+        def continuation():
+            page = self.store.view("owner", "topic_messages", {
+                "topic_id": "t1", "dossier_id": root, "exchange_layout": True,
+            })
+            return next(item["dossier_exchange"] for item in page["items"] if item["id"] == source)
+
+        self.assertEqual(continuation()["continues_title"], title)
+        self.committed(self.command("message.retract", target={"message_id": destination}, actor="owner"))
+        summary = continuation()
+        self.assertEqual(summary["state"], "moved_on")
+        self.assertEqual(summary["continues_in"], destination)
+        self.assertEqual(summary["continues_topic"], "t1")
+        self.assertEqual(summary["continues_title"], "")
+
     def test_provisional_title_and_public_continuation_use_dossier_access(self):
         root = self.opening["id"]
         question = self.tell(root, actor="owner", body="Please check the old shipment.")

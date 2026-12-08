@@ -348,8 +348,14 @@ def add_layout_fields(db, items, projection):
                 summary["answer"] = {"author_id": answer["author_id"], "body": words}
             if summary.get("continues_in"):
                 destination = summary["continues_in"]
-                continued = db.execute("SELECT topic_id FROM messages WHERE id=?", (destination,)).fetchone()
-                title, _, _ = current_words(db, destination, shape=first_line)
+                continued = db.execute(
+                    "SELECT m.topic_id, removal.kind AS removed FROM messages m"
+                    " LEFT JOIN message_removals removal ON removal.message_id=m.id WHERE m.id=?",
+                    (destination,),
+                ).fetchone()
+                title = ""
+                if continued["removed"] is None:
+                    title, _, _ = current_words(db, destination, shape=first_line)
                 summary.update(continues_topic=continued["topic_id"], continues_title=title)
             details[key] = summary
         item["dossier_exchange"] = details[key]
