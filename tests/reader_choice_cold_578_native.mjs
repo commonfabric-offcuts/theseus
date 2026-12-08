@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [out] = process.argv.slice(2);
+const [out, check] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -20,9 +20,11 @@ try {
     ...options, headers: { ...options?.headers, Origin: origin },
   }));
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  for (const [width, interrupt] of [[390, false], [1280, false], [1280, true]]) {
-    const topic = `choice-cold-${width}-${interrupt}`;
-    const result = { width, interrupt, anchored: [], commands: [], errors: [] };
+  const cases = [[390, 'land'], [1280, 'land'], [1280, 'interrupt'], [1280, 'refuse']];
+  for (const [width, mode] of cases) {
+    if (check && check !== mode) continue;
+    const topic = `choice-cold-${width}-${mode}`;
+    const result = { width, mode, anchored: [], commands: [], errors: [] };
     report.cases.push(result);
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Appointment notes' }] });
     const post = async (key, body, postArgs = {}) => {
@@ -59,7 +61,10 @@ try {
       await page.route('**/api/view', async route => {
         if (anchored(route.request())) {
           result.anchored.push(route.request().postDataJSON().args);
-          if (interrupt) await heldPage;
+          if (mode === 'interrupt') await heldPage;
+          if (mode === 'refuse') {
+            return route.fulfill({ status: 422, json: { error: { message: 'The answered card could not be loaded.' } } });
+          }
         }
         return route.continue();
       });
@@ -80,13 +85,17 @@ try {
       await pick.waitFor();
       assert.equal(await card.count(), 0, 'opening a normal same-topic link leaves the feed window in place');
       assert.equal(result.anchored.length, 0);
-      const pageStarted = interrupt
+      const pageStarted = mode === 'interrupt'
         ? page.waitForRequest(request => request.url().endsWith('/api/view') && anchored(request))
         : null;
+      const refusedPage = mode === 'refuse'
+        ? page.waitForResponse(response => response.url().endsWith('/api/view') && anchored(response.request()))
+        : null;
       pageStarted?.catch(() => {});
+      refusedPage?.catch(() => {});
       await press(pick);
       await reader.waitFor({ state: 'hidden' });
-      if (interrupt) {
+      if (mode === 'interrupt') {
         await pageStarted;
         await page.keyboard.press('Tab');
         const focus = await page.evaluateHandle(() => document.activeElement);
@@ -97,6 +106,14 @@ try {
         assert.equal(await focus.evaluate(node => node === document.activeElement), true, 'a newer gesture keeps its focus');
         assert.equal(await card.count(), 0, 'the obsolete page read leaves the feed window alone');
         result.keptNewFocus = true;
+      } else if (refusedPage) {
+        const response = await refusedPage;
+        assert.equal(response.status(), 422);
+        await response.finished();
+        await page.waitForTimeout(200);
+        assert.equal(await page.locator('#app-status').isVisible(), false, 'a refused focus read stays quiet');
+        assert.equal(await opener.evaluate(node => node === document.activeElement), true, 'focus stays on the opener');
+        result.refusalStayedQuiet = true;
       } else {
         await card.waitFor({ state: 'visible' });
         assert.equal(await card.evaluate(node => node === document.activeElement), true, 'the anchored Ask card takes focus');
@@ -112,7 +129,7 @@ try {
       assert.deepEqual(result.errors, []);
     } catch (error) {
       result.failure = error.stack;
-      await page.screenshot({ path: join(out, `failure-${width}-${interrupt}.png`) }).catch(() => {});
+      await page.screenshot({ path: join(out, `failure-${width}-${mode}.png`) }).catch(() => {});
       throw error;
     } finally {
       releasePage();

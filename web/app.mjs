@@ -6134,7 +6134,8 @@ async function initialize() {
           const source = !p.sourceUnavailable && !p.availabilityUnconfirmed && p.source.source_ref?.id === answer.messageId
             ? p.source : null;
           if (current() && !topicUnavailable) {
-            await landOnMessage(answer.messageId, { current, exact: true, cardOnly: true, source });
+            // A failed focus return must not look like a failed answer.
+            await landOnMessage(answer.messageId, { current, exact: true, cardOnly: true, source }).catch(() => {});
           }
         }
         if (reason === 'parent' && !p.sourceUnavailable && p.source.source_ref.kind === 'message' && p.source.topic_id === topic.id) {
