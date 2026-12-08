@@ -232,7 +232,7 @@ try {
       assert.equal(await normal.inputValue(), `> ${passage}\n\nA separate cover Ask`);
       assert.equal(await field.inputValue(), '');
       await page.locator(`#reply-${first.id}-plus-button`).click();
-      await page.locator(`#reply-${first.id}-add-image`).waitFor();
+      await page.getByRole('button', { name: 'Add file', exact: true }).and(page.locator(`#reply-${first.id}-choose-image`)).waitFor();
       await page.locator(`#reply-${first.id}-plus-done`).click();
       assert.match(await page.locator(`#reply-${first.id}-who-chip`).textContent(), new RegExp(agent));
       assert.equal(await page.locator(`#reply-${first.id}-recipient-open`).isEnabled(), true);

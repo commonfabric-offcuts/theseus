@@ -3881,6 +3881,10 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
     if (attachments.some(ref => !verified.has(ref.id)))
       throw Error('The attachment selection changed. Your Ask is kept on the cover.');
   }
+  if (session.sends.size) {
+    await Promise.allSettled(session.sends.values());
+    if (!currentDestination()) return;
+  }
   // A visible ordinary reply stays locked while the device journal moves
   // ownership. The cover clear and the new reply are one durable write.
   const owner = registry;
@@ -3920,7 +3924,9 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
     });
     if (installedVersion !== undefined) {
       owner.changed(editor);
-      if (presented()) { composer.drawEditor(); composer.paintRecipients(); composer.paintChoice(); }
+      if (cardReplies.surface(p) === composer && composer.editor === editor) {
+        composer.drawEditor(); composer.paintRecipients(); composer.paintChoice();
+      }
     }
     return saved;
   }, finish: async () => {

@@ -293,6 +293,7 @@ export class Uploads {
   // keep the selection and its Remove control together with its bytes.
   async removeLocalSelection(entry) {
     const { selection_id: id, bytes_ref: ref } = entry;
+    if (this.removing.has(id) || !this.ownsSelection(entry)) return;
     this.removing.add(id);
     this.notify();
     try {
@@ -326,7 +327,7 @@ export class Uploads {
       if (!release) throw Error('The file changed before it was removed. Try again.');
       this.removalFailures.delete(id);
     } catch (error) {
-      this.removalFailures.add(id);
+      if (this.ownsSelection(entry)) this.removalFailures.add(id);
       throw error;
     } finally { this.removing.delete(id); this.notify(); }
   }
