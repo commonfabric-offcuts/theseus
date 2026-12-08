@@ -11,16 +11,39 @@ const labels = { person: 'Person', hosted: 'Hosted', mac: "On Tony's Mac" };
 const holdWords = { deliveries: 'message', asks: 'ask', pieces: 'piece', teams: 'outcome' };
 const listTitles = { deliveries: 'Waiting deliveries', asks: 'Open asks', pieces: 'Build work', teams: 'Team outcomes' };
 
-// Load the card module from the same asset directory when the Team route opens.
-// The variable keeps Rollup from packing the deferred file into the startup archive.
-const teamCardModule = './team-agent-cards.js';
-const agentCreationModule = './agent-creation.mjs';
-export function loadTeamCardViews() {
-  return import(teamCardModule);
+// These imports stay out of the startup archive and on this document's build.
+async function loadTeamModule(file, shell, current = () => true) {
+  try { return await import(file); }
+  catch (cause) {
+    const served = current() && shell?.build ? await shell.served().catch(() => null) : null;
+    const error = new Error('The Agents view could not open.', { cause });
+    error.updated = Boolean(served && served !== shell.build);
+    throw error;
+  }
 }
-const teamAgentDayModule = './team-agent-day.js';
-export function loadTeamAgentDay() {
-  return import(teamAgentDayModule);
+
+export const loadTeamCardViews = (shell, current) => loadTeamModule('./team-agent-cards.js', shell, current);
+export const loadTeamAgentDay = (shell, current) => loadTeamModule('./team-agent-day.js', shell, current);
+
+// The caller still owns the view, the action to retry, and the place to reload.
+export function showTeamLoadFailure(host, { updated, words, back, retry, reload, backLabel = '‹ Feed' }) {
+  const doc = host.ownerDocument;
+  const status = el(doc, 'p', 'team-note', updated ? 'Theseus updated.' : words);
+  status.setAttribute('role', 'status');
+  const button = (label, act) => {
+    const control = el(doc, 'button', 'choice-chip', label);
+    control.type = 'button';
+    control.onclick = act;
+    return control;
+  };
+  const actions = updated
+    ? [button('Reload', reload)]
+    : [button(backLabel, back), button('Try again', retry)];
+  if (updated) actions[0].classList.add('updated-reload');
+  host.classList.add('team-load-failure');
+  host.hidden = false;
+  host.replaceChildren(status, ...actions);
+  (updated ? actions[0] : actions[1]).focus();
 }
 
 const filters = [
@@ -230,8 +253,9 @@ function holdRowWords(category, row, ordinal) {
 
 export class TeamPage {
   constructor({ host, workspace, member, read, reload, add, send, cards, current = () => true, doc = host.ownerDocument,
-    backHost = host, color = defaultColor, agentColors = null, topicAgents = null, undoCurrent = current, createAgent = null }) {
-    Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors, topicAgents, createAgent });
+    backHost = host, color = defaultColor, agentColors = null, topicAgents = null, undoCurrent = current, createAgent = null,
+    shell = null, reloadAfterUpdate = null }) {
+    Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors, topicAgents, createAgent, shell, reloadAfterUpdate });
     this.back = topicAgents ? el(doc, 'button', 'team-back', '‹ Feed') : el(doc, 'a', 'team-back', '← Outcome');
     if (topicAgents) {
       this.back.type = 'button';
@@ -257,6 +281,8 @@ export class TeamPage {
     });
     this.note = el(doc, 'p', 'team-note', 'Opening Team…');
     this.note.setAttribute('role', 'status');
+    this.creationFailure = el(doc, 'div');
+    this.creationFailure.hidden = true;
     this.grid = el(doc, 'div', 'team-grid');
     this.moreRetired = el(doc, 'button', 'quiet team-more-retired', 'More retired agents');
     this.moreRetired.type = 'button';
@@ -325,7 +351,7 @@ export class TeamPage {
       if (topicAgents) scopeLabel(this.management.add, '+ New agent', '+ New');
       this.management.add.onclick = () => void this.openCreation();
     }
-    host.append(controls, this.filterBar, this.note, this.grid, this.moreRetired);
+    host.append(controls, this.filterBar, this.note, this.creationFailure, this.grid, this.moreRetired);
     this.additions = new TeamAdditions({ host, workspace, read, reload, add, current,
       focusMember: id => this.buttons.get(id)?.get('more'),
       focusScope: () => this.allAgents,
@@ -349,14 +375,30 @@ export class TeamPage {
     this.additions.show(outside);
   }
 
+  clearCreationFailure() {
+    this.creationFailure.hidden = true;
+    this.creationFailure.replaceChildren();
+  }
+
   async openCreation() {
     if (!this.createAgent || !this.answer?.can_add_agent || this.draft || this.openingCreation || !this.current()) return;
     this.openingCreation = true;
+    const current = this.topicAgents?.startCreation?.() ?? this.current;
+    this.clearCreationFailure();
     this.management.add.disabled = true;
     const outside = Boolean(this.outside);
     try {
-      const { AgentCreation, AgentDraft } = await import(agentCreationModule);
-      if (!this.current() || !this.answer?.can_add_agent) return;
+      const code = await loadTeamModule('./agent-creation.mjs', this.shell, current).catch(error => {
+        if (current() && this.answer?.can_add_agent) showTeamLoadFailure(this.creationFailure, {
+          updated: error.updated, words: 'The new agent card could not open.',
+          back: () => this.back.click(), backLabel: this.back.textContent,
+          retry: () => void this.openCreation(), reload: this.reloadAfterUpdate,
+        });
+        return null;
+      });
+      if (!code) return;
+      const { AgentCreation, AgentDraft } = code;
+      if (!current() || !this.answer?.can_add_agent) return;
       const creation = new AgentCreation({ ...this.createAgent, read: this.read, workspace: this.workspace });
       const draft = this.draft = new AgentDraft({ doc: this.doc, workspace: this.workspace, answer: this.answer,
         outside: creation.record?.form.outside ?? outside, color: this.color, creation, read: this.read,
@@ -372,7 +414,7 @@ export class TeamPage {
       this.paint();
       await draft.open();
     } catch (error) {
-      if (this.current()) {
+      if (current()) {
         this.note.hidden = false;
         this.note.textContent = error.message || 'The new agent card could not open.';
       }

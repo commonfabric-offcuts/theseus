@@ -204,14 +204,14 @@ class DayCoverCase(PipelineCase):
         self.build_topic("building")
         self.committed(self.command("pipeline.piece_start", {"numbers": [item], "topic_id": "building", "stage_id": "build"},
                                     WORKSPACE))
-        self.write_cover(nature="Tracking", stands="Original", sections={"how": HOW})
+        written = self.write_cover(nature="Tracking", stands="Original", sections={"how": HOW})["cover"]
         self.tick(40)
         self.assertEqual(self.cover()["cover"]["stands"], "Original")
         self.tick(40, offset=1)
         first = self.cover()
         self.assertIn(f"No release in 40 min; 0 approved items waiting. #{item} A build in progress · Build",
                       first["cover"]["stands"])
-        self.assertEqual(first["cover"]["sections"], [{"key": "how", "text": HOW}])
+        self.assertEqual(first["cover"]["sections"], written["sections"])
         self.restart()
         self.tick(60)
         self.assertEqual(self.cover()["cover_revision"], first["cover_revision"])
@@ -233,7 +233,7 @@ class DayCoverCase(PipelineCase):
     def test_health_warnings_follow_disk_and_refusals_across_agent_edits(self):
         self.committed(self.bind(self.root))
         self.deploy(1)
-        self.write_cover(nature="Tracking", stands=STANDS, sections={"how": HOW})
+        written = self.write_cover(nature="Tracking", stands=STANDS, sections={"how": HOW})["cover"]
         topic_id = "t-" + "a" * 32
         directory = Path(self.path).parent
         (directory / "machine-health.json").write_text(json.dumps({"disk_cleanup_topic": topic_id}))
@@ -245,7 +245,7 @@ class DayCoverCase(PipelineCase):
         first = self.cover()["cover"]
         self.assertIn(f"Health warning: {disk} {busy}", first["stands"])
         self.assertIn("Keep these notes.", first["stands"])
-        self.assertEqual(first["sections"], [{"key": "how", "text": HOW}])
+        self.assertEqual(first["sections"], written["sections"])
 
         revision = self.cover()["cover_revision"]
         with patch("aim_next.stacks._now_ms", return_value=DEPLOYED_MS + MINUTE_MS):
@@ -380,7 +380,8 @@ class DayCoverCase(PipelineCase):
             self.assertEqual(chart["range"], opening["range"])
             self.assertIn("Keep the day's notes.", registered["stands"])
             self.assertIn(f"Release status: Release {release} is Live.", registered["stands"])
-            self.assertIn({"key": "why", "text": "Keep the reason"}, registered["sections"])
+            self.assertIn("Keep the reason", [section["text"] for section in registered["sections"]
+                                              if section["key"] == "why"])
 
     def test_day_chart_keeps_an_authored_next_note_below_the_forecast_and_status(self):
         configured = self.root
@@ -424,7 +425,7 @@ class DayCoverCase(PipelineCase):
     def test_now_lists_active_pipeline_members_and_next_skips_a_blocked_item(self):
         self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"},
                     {"stage_id": "wait", "name": "Wait to combine"})
-        self.write_cover(nature="Tracking", stands=STANDS, sections={"what": HOW})
+        authored = self.write_cover(nature="Tracking", stands=STANDS, sections={"what": HOW})["cover"]
         self.committed(self.bind(self.root))
 
         def start(topic, titles):
@@ -446,7 +447,10 @@ class DayCoverCase(PipelineCase):
         self.assertEqual(self.committed(self.refresh(1)), {"status": "refreshed"})
 
         cover = self.cover()["cover"]
-        rows = next(row["text"] for row in cover["sections"] if row["key"] == "what").splitlines()
+        what = next(row for row in cover["sections"] if row["key"] == "what")
+        self.assertEqual(what["at_ms"], authored["at_ms"])
+        self.assertNotEqual(what["text"], authored["sections"][0]["text"])
+        rows = what["text"].splitlines()
         now = next(row for row in rows if row.startswith("| Now |"))
         expected = (f"#{waiting} Earlier waiting work", f"#{reviewing} Work in Review", f"#{building} Work in Build")
         for words in expected:

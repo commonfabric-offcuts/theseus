@@ -43,7 +43,7 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
         self.assertNotIn("warning: no next step", output)
 
         repeat = self.write(root, "--when", track)
-        self.assertTrue(repeat.startswith("no change to the cover"))
+        self.assertIn("revision 2", repeat)
         self.assertIn("  when: track, 4 steps, at Ready to merge\n", repeat)
         code, readback, error = self.run_cli("cover", root)
         self.assertEqual((code, error), (0, ""))
@@ -138,7 +138,8 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
         read, written = map(json.loads, output.splitlines())
         self.assertIsNone(read["cover"])
         self.assertTrue(written["result"]["changed"])
-        self.assertEqual(written["result"]["cover"]["sections"], [{"key": "what", "text": text}])
+        cover = written["result"]["cover"]
+        self.assertEqual(cover["sections"], [{"key": "what", "text": text, "at_ms": cover["at_ms"]}])
 
     def test_heading_warnings_describe_the_saved_stands_without_changing_it(self):
         root = self.post("Check the cover heading")

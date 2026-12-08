@@ -18,8 +18,10 @@ a named reply counts because it is the owner's own reply to that message. Until 
 """
 
 import json
+from contextlib import closing
 
 from .contract import READABLE, Refusal, _identifier
+from .health import HEALTH_ACTOR
 from .message_edit import revision
 from .whispers import VISIBLE
 
@@ -190,6 +192,39 @@ def stored_value(raw):
     return value
 
 
+def section_written_times(db, message_id, value):
+    """Known authored writes, including text changes in a bounded window of older acts."""
+    if "section_written_ms" in value:
+        return dict(value["section_written_ms"])
+    missing = set(value.get("sections", {}))
+    if not missing:
+        return {}
+    times = {}
+    # One extra row supplies the preceding words for the oldest inspected act.
+    with closing(db.execute(
+        "SELECT revision,actor_id,at_ms,json_extract(value,'$.sections') AS sections "
+        "FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' "
+        "ORDER BY revision DESC LIMIT 41", (message_id,),
+    )) as rows:
+        previous = None
+        for row in rows:
+            sections = json.loads(row["sections"] or "{}")
+            if previous is not None:
+                newer, newer_sections = previous
+                if newer["actor_id"] != HEALTH_ACTOR:
+                    for key in tuple(missing):
+                        if newer_sections.get(key) != sections.get(key):
+                            if key in newer_sections:
+                                times[key] = newer["at_ms"]
+                            missing.remove(key)
+            if not missing:
+                break
+            previous = row, sections
+            if row["revision"] == 1 and row["actor_id"] != HEALTH_ACTOR:
+                times.update((key, row["at_ms"]) for key in missing if key in sections)
+    return times
+
+
 def changed_cover_fields(before, after):
     """Names of fields that differ after normalization, including individual sections."""
     changed = [key for key in ("stands", "waiting", "payload") if before.get(key, EMPTY_COVER[key]) != after.get(key, EMPTY_COVER[key])]
@@ -330,7 +365,11 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
         cover["birth"] = {key: birth[key] for key in ("nature", "done_when") if key in birth}
     if value.get("sections"):
         sections = value["sections"]
-        cover["sections"] = [{"key": key, "text": sections[key]} for key in COVER_SECTIONS if key in sections]
+        times = value.get("section_written_ms", {})
+        cover["sections"] = [
+            dict(key=key, text=sections[key], **({"at_ms": times[key]} if key in times else {}))
+            for key in COVER_SECTIONS if key in sections
+        ]
     if quote_wait_indices:
         cover["quote_wait_indices"] = quote_wait_indices
     return cover

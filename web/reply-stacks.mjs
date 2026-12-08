@@ -39,7 +39,7 @@ import { AGENT_PALETTE } from './author-colors.mjs';
 import { showGlyph, tagMark } from './glyphs.mjs';
 import { activateEditEcho, makeEditEcho } from './edit-echo.mjs';
 import { firstCoverTarget, firstCoverControl, refreshLine } from './cover-refresh.mjs';
-import { coverRevisionFieldLabel, drawCoverRevision } from './cover-revision-detail.mjs';
+import { coverRevisionLabels, drawCoverRevision } from './cover-revision-detail.mjs';
 import { dossierExchangeRows } from './dossier-exchange-rows.mjs';
 
 const ENTRIES = ':scope > [data-id], :scope > .reply-stack > [data-id], :scope > .reply-stack > .stack-replies > [data-id]';
@@ -1672,7 +1672,7 @@ function coverRevisionLine(section, stack, item, { doc, state }) {
     row.dataset.coverRevision = String(item.revision);
     const diamond = element(doc, 'span', 'stack-cover-revision-mark', '◆');
     diamond.setAttribute('aria-hidden', 'true');
-    const fields = item.changed_fields.map(coverRevisionFieldLabel).filter(Boolean);
+    const fields = coverRevisionLabels(item);
     const copy = element(doc, 'span', 'stack-cover-revision-copy');
     if (fields.length || !item.note) copy.append(element(doc, 'span', 'stack-cover-revision-label',
       fields.join(', ') || 'Cover change'));

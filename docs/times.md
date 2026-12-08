@@ -9,6 +9,9 @@ their own time zone:
 | yesterday | `Yesterday 9:12 PM` |
 | any other day, a later one included | `7:41 AM Thu Nov 5` |
 
+Closed cover sections include the date on every earlier day, including
+yesterday, so the last-written time stays clear beside the fold's preview.
+
 The red New line in a topic says the time of the oldest message the reader
 has not read in the same form: "New above · 4:40 AM" (docs/attention.md).
 

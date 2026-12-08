@@ -113,7 +113,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine } from './pipeline.mjs';
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
-import { followTeamCommits, HealthTeamLink, loadTeamAgentDay, loadTeamCardViews, TeamPage } from './team-page.mjs';
+import { followTeamCommits, HealthTeamLink, loadTeamAgentDay, loadTeamCardViews, showTeamLoadFailure, TeamPage } from './team-page.mjs';
 import { glyph } from './glyphs.mjs';
 import { PeopleAdminPage } from './people-admin-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
@@ -179,6 +179,8 @@ const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
 let topicAgents = null;
+const agentsReloadKey = 'agents-reload';
+let agentsReloadArrival = readAgentsReload();
 const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
@@ -7291,6 +7293,7 @@ async function initialize() {
   }
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   shell.finishReady?.(thisRun);
+  restoreTopicAgents();
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.
   // This run's first marks read establishes what its reading act may clear.
@@ -8238,7 +8241,7 @@ async function initializePeopleAdminPage() {
   document.body.dataset.ready = 'true';
 }
 
-async function initializeTeamPage(route) {
+async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(route))) {
   status('');
   drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
   document.querySelector('.rail').hidden = true;
@@ -8247,13 +8250,29 @@ async function initializeTeamPage(route) {
   document.body.dataset.teamPage = '';
   const host = $('team-page');
   host.hidden = false;
-  const { TeamCardViews } = await loadTeamCardViews();
-  if (retired) return;
+  const current = () => !retired && !shell.peopleFenced && !api.signedOut;
+  let TeamCardViews;
+  try { ({ TeamCardViews } = await loadTeamCardViews(shell, current)); }
+  catch (error) {
+    if (!current()) return;
+    const notice = node('div');
+    host.replaceChildren(notice);
+    showTeamLoadFailure(notice, {
+      updated: error.updated, words: 'Agents could not open.', backLabel: '‹ Outcome',
+      back: () => shell.leave(routeHref({ kind: 'workspace', id: route.id })),
+      retry: () => { host.replaceChildren(); run(() => initializeTeamPage(route, resume)); },
+      reload: () => reloadAgents(routeKey(route), resume ?? {}),
+    });
+    document.body.dataset.ready = 'true';
+    return;
+  }
+  if (!current()) return;
   const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor,
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
-  const page = new TeamPage({ host, workspace: route.id, member: route.member, cards, current: () => !retired, backHost: $('workspace-name'), color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
+  const page = new TeamPage({ host, workspace: route.id, member: route.member, cards, current, backHost: $('workspace-name'), color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
+    shell, reloadAfterUpdate: () => reloadAgents(routeKey(route), { creation: true, outside: page.outside }),
     read: (name, args) => pipelineView(name, args), reload: () => teamRefresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
       { actor_id, present: true }, { workspace_revision }, operation) });
@@ -8263,7 +8282,9 @@ async function initializeTeamPage(route) {
   shell.guard(() => cards.holdsRetirement());
   colors.listen(() => { if (!retired) page.paintIdentityColors(); });
   await Promise.all([colors.load('foreground').catch(() => {}), teamRefresh.refresh()]);
-  if (!retired && route.newAgent) await page.openCreation();
+  if (!current()) return;
+  if (resume?.outside && page.answer) page.showOutside(true);
+  if (resume?.creation || route.newAgent) await page.openCreation();
   document.body.dataset.ready = 'true';
 }
 
@@ -8300,7 +8321,58 @@ function showMessageAuthorInAgents(item, opener) {
   return showTopicAgents({ member: item.author_id, opener, sourceName: displayActor(item.author_id) });
 }
 
-async function showTopicAgents({ member = null, opener = null, setup = false, sourceName = null, outside = false } = {}) {
+function reloadAgents(place, options) {
+  if (retired || shell.peopleFenced || api.signedOut) return;
+  const address = window.location.href;
+  const target = new URL(address);
+  // Only the navigation from this button carries the saved choice. A toolbar
+  // refresh after choosing Stay still loads the unmarked address.
+  target.searchParams.set(agentsReloadKey, crypto.randomUUID());
+  try {
+    window.sessionStorage.setItem(agentsReloadKey, JSON.stringify({
+      address, destination: target.href, state: window.history.state,
+      place, options, actor: bootstrap.actor, instance: bootstrap.instance_id, build: shell.build,
+    }));
+  } catch {
+    shell.leave();
+    return;
+  }
+  shell.leave(target.href, { replace: true });
+}
+
+function readAgentsReload() {
+  if (!window.location?.search?.includes(agentsReloadKey + '=')) return null;
+  const address = new URL(window.location.href);
+  const destination = address.href;
+  address.searchParams.delete(agentsReloadKey);
+  let saved = null;
+  try {
+    const record = JSON.parse(window.sessionStorage.getItem(agentsReloadKey));
+    if (record?.destination === destination && new URL(record.address).origin === address.origin) {
+      window.sessionStorage.removeItem(agentsReloadKey);
+      saved = record;
+    }
+  } catch { /* An unrecognized reload address can still open the page. */ }
+  // Restore the clean address and its rail history position before the shell
+  // starts, including when the requested view can no longer be reopened.
+  window.history.replaceState(saved?.state ?? window.history.state, '', saved?.address ?? address.href);
+  return saved;
+}
+
+function takeAgentsReload(place) {
+  const saved = agentsReloadArrival;
+  agentsReloadArrival = null;
+  return saved?.place === place && saved.actor === bootstrap.actor && saved.instance === bootstrap.instance_id && saved.build !== shell.build
+    ? saved.options : null;
+}
+
+function restoreTopicAgents() {
+  const options = takeAgentsReload(topic.id);
+  if (options && !shell.queuedBeforeReady) run(() => showTopicAgents({ ...options, opener: $('topic-team-link') }));
+}
+
+async function showTopicAgents({ member = null, opener = null, setup = false, sourceName = null, outside = false,
+  creation = false, returnToAgents = false, waiting = null } = {}) {
   if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
   if (topicAgents) {
     if (member) {
@@ -8310,24 +8382,40 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
     }
     return;
   }
-  const host = $('team-page'), toggle = $('topic-team-link'), workspace = topic.workspace_id;
+  const host = $('team-page'), toggle = $('topic-team-link');
   const sourceTopic = topic.id;
   const showing = topicAgents = { host, opener, scroll: window.scrollY };
   const undoCurrent = () => topic?.id === sourceTopic && !retired && !topicUnavailable &&
     !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
   const current = () => topicAgents === showing && undoCurrent();
-  const open = node('p', 'Opening Agents…', 'team-note');
-  open.setAttribute('role', 'status');
-  host.replaceChildren(open);
   host.classList.add('topic-agents-page');
   host.hidden = false;
   toggle.setAttribute('aria-expanded', 'true');
   document.body.dataset.topicAgents = '';
   window.scrollTo({ top: 0, behavior: 'instant' });
+  const options = { member, setup, sourceName, outside, creation, returnToAgents, waiting };
+  return loadTopicAgents(showing, options, current, undoCurrent);
+}
+
+async function loadTopicAgents(showing, options, current, undoCurrent) {
+  if (!current()) return;
+  const { host } = showing, workspace = topic.workspace_id;
+  const { member, setup, sourceName, outside, creation, returnToAgents, waiting } = options;
+  const openingNote = node('p', 'Opening Agents…', 'team-note');
+  openingNote.setAttribute('role', 'status');
+  host.replaceChildren(openingNote);
   let CardViews, openSetup;
-  try { ({ TeamCardViews: CardViews, openInlineAgentSetup: openSetup } = await loadTeamCardViews()); }
-  catch {
-    if (current()) open.textContent = 'Agents could not open. Return to the feed and try again.';
+  try { ({ TeamCardViews: CardViews, openInlineAgentSetup: openSetup } = await loadTeamCardViews(shell, current)); }
+  catch (error) {
+    if (current()) {
+      const notice = node('div');
+      host.replaceChildren(notice);
+      showTeamLoadFailure(notice, {
+        updated: error.updated, words: 'Agents could not open.',
+        back: () => closeTopicAgents(), retry: () => run(() => loadTopicAgents(showing, options, current, undoCurrent)),
+        reload: () => reloadAgents(topic.id, options),
+      });
+    }
     return;
   }
   if (!current()) return;
@@ -8340,11 +8428,18 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
     read: async (name, args) => checkedView(await api.view(name, args, { readClass: 'background' }), bootstrap.instance_id),
   };
   const cards = showing.cards = new CardViews({ host: list, ...cardOptions });
+  const startAction = () => {
+    showing.dayFailure?.remove();
+    showing.dayFailure = null;
+    const action = showing.action = Symbol();
+    return () => current() && showing.action === action;
+  };
   const page = showing.page = new TeamPage({ host: list, workspace, member, cards, current, undoCurrent, color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
+    shell, reloadAfterUpdate: () => reloadAgents(topic.id, { outside: page.outside, creation: true }),
     read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),
-    topicAgents: { setup, sourceName, outside, back: () => closeTopicAgents(),
+    topicAgents: { setup, sourceName, outside, back: () => closeTopicAgents(), startCreation: startAction,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
       waiting: id => views?.dossierPaging?.agentAttention?.waiting_by_author?.[id],
       reportRetirementReadFailure: () => showing.day?.inlineSetup?.reportRetirementReadFailure(),
@@ -8352,7 +8447,13 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
         if (!closeTopicAgents(false)) return;
         run(() => landOnMessage(id, { dossier: true, highlight: true }));
       },
-      openAgent: (row, options) => run(() => showing.openAgent(row, options)),
+      openAgent: (row, dayOptions) => {
+        if (row.actor_id === member && !dayOptions.opener && returnToAgents) {
+          const card = [...page.grid.children].find(child => child.dataset.teamActor === member);
+          dayOptions = { ...dayOptions, opener: card?.querySelector('.pill-name') ?? page.back, waiting };
+        }
+        return run(() => showing.openAgent(row, dayOptions));
+      },
     },
   });
   // The shared Team dialog remains available when the gallery is hidden.
@@ -8360,9 +8461,25 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
   showing.openAgent = async (row, { setup: editing = false, waiting = null, opener: fromList = null } = {}) => {
     const mayLeave = () => showing.day?.inlineSetup?.prepareToLeave() !== false && cards.prepareToLeave();
     if (!mayLeave()) return;
-    const request = showing.dayRequest = Symbol();
-    const { TeamAgentDay } = await loadTeamAgentDay();
-    if (!current() || showing.dayRequest !== request || !mayLeave()) return;
+    const requested = startAction();
+    page.clearCreationFailure();
+    let TeamAgentDay;
+    try { ({ TeamAgentDay } = await loadTeamAgentDay(shell, requested)); }
+    catch (error) {
+      if (requested()) {
+        const notice = showing.dayFailure = node('div');
+        list.before(notice);
+        showTeamLoadFailure(notice, {
+          updated: error.updated, words: 'The agent’s day could not open.',
+          back: () => closeTopicAgents(),
+          retry: () => run(() => showing.openAgent(row, { setup: editing, waiting, opener: fromList })),
+          reload: () => reloadAgents(topic.id, { member: row.actor_id, setup: editing, outside: page.outside,
+            returnToAgents: Boolean(fromList), waiting }),
+        });
+      }
+      return;
+    }
+    if (!requested() || !mayLeave()) return;
     showing.day?.dispose();
     page.closeSheet();
     page.management?.pinUndoBefore(list);
@@ -8370,7 +8487,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
     document.body.dataset.agentDay = '';
     const dayCards = new CardViews({ host, ...cardOptions });
     const id = row.actor_id;
-    const still = () => current() && showing.day === day && showing.dayRequest === request;
+    const still = () => current() && showing.day === day;
     const goBack = () => {
       if (!fromList) return closeTopicAgents();
       if (day.inlineSetup?.prepareToLeave() === false) return;
@@ -8453,6 +8570,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
   }, live, onError: failed });
   page.back.focus({ preventScroll: true });
   await showing.refresh.refresh();
+  if (creation && current()) await page.openCreation();
   if (outside && current() && document.activeElement === page.back) page.additions.focus();
 }
 // A copied image address rechecks its source before showing verified bytes.
