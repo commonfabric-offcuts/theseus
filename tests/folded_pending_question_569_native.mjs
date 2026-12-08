@@ -198,8 +198,13 @@ try {
           await entry.locator('.message-preview').waitFor();
           assert.equal(await entry.evaluate(card => card.contains(document.activeElement)), true);
           await dossier.screenshot({ path: join(output, name + '-question-card.png') });
-          await page.reload();
-          await page.locator('body[data-ready=true]').waitFor();
+          // Keep the named Ask loaded. This case has more later replies than
+          // the opening preview returns after a reload.
+          const level = dossier.locator(':scope > .stack-toggle');
+          await level.click();
+          await page.waitForFunction(id => document.querySelector(`[data-dossier="${id}"]`)?.dataset.fold === 'open', root);
+          await level.click();
+          await opener.waitFor();
         } else if (width === 1280) {
           await opener.click();
           await entry.locator('.message-preview').waitFor();
