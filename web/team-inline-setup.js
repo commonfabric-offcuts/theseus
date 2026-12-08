@@ -104,13 +104,23 @@ export class TeamInlineSetup {
     return answer;
   }
 
+  holdsRetirement() {
+    return this.current() && this.pending.has('retire');
+  }
+
+  reportRetirementReadFailure() {
+    if (!this.holdsRetirement()) return false;
+    this.notice.textContent = 'The Team could not be refreshed. Confirm the retirement result here.';
+    return true;
+  }
+
   prepareToLeave() {
     if (!this.current()) return true;
     if (this.writing || this.editor?.saving) {
       this.notice.textContent = 'Wait for Setup to finish saving.';
       return false;
     }
-    if (this.pending.has('retire')) {
+    if (this.holdsRetirement()) {
       this.notice.textContent = 'Retry retirement to confirm the result before leaving.';
       this.retry.focus({ preventScroll: true });
       return false;

@@ -6906,6 +6906,7 @@ async function initialize() {
     load: dossierPaging ? loadEarlierDossiers : loadOlderMessages, failed });
   window.addEventListener('beforeunload', () => marks.leave());
   shell.guard(() => registry.hasUnprotectedWriting || coverAsks.unprotected);
+  shell.guard(() => topicAgents?.day?.inlineSetup?.holdsRetirement() || topicAgents?.cards?.holdsRetirement());
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal?.close(); revokeMedia(); messageEdit?.writing?.close(); });
   const linkedFeed = openingPeopleLink ? $('messages') : null;
@@ -7978,6 +7979,7 @@ async function initializeTeamPage(route) {
   teamRefresh = followTeamCommits({ load: () => page.load(), live, onError: failed });
   const stop = teamRefresh.dispose;
   teamRefresh.dispose = () => { stop(); cards.dispose(); };
+  shell.guard(() => cards.holdsRetirement());
   colors.listen(() => { if (!retired) page.paintIdentityColors(); });
   await Promise.all([colors.load('foreground').catch(() => {}), teamRefresh.refresh()]);
   document.body.dataset.ready = 'true';
@@ -8029,7 +8031,8 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
   const host = $('team-page'), toggle = $('topic-team-link'), workspace = topic.workspace_id;
   const sourceTopic = topic.id;
   const showing = topicAgents = { host, opener, scroll: window.scrollY };
-  const undoCurrent = () => topic?.id === sourceTopic && !retired && !topicUnavailable && !authorityReviewPending();
+  const undoCurrent = () => topic?.id === sourceTopic && !retired && !topicUnavailable &&
+    !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
   const current = () => topicAgents === showing && undoCurrent();
   const open = node('p', 'Opening Agents…', 'team-note');
   open.setAttribute('role', 'status');
@@ -8063,6 +8066,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
       directorySize: () => directoryPeople?.filter(person => person.kind === 'agent' && !person.seat_ended).length,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
       waiting: id => views?.dossierPaging?.agentAttention?.waiting_by_author?.[id],
+      reportRetirementReadFailure: () => showing.day?.inlineSetup?.reportRetirementReadFailure(),
       openWaiting: id => {
         if (!closeTopicAgents(false)) return;
         run(() => landOnMessage(id, { dossier: true, highlight: true }));
@@ -8162,7 +8166,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
   };
   showing.refresh = followTeamCommits({ load: async () => {
     const loaded = await page.load();
-    if (current() && showing.day) await showing.day.load(page.answer?.items.find(row =>
+    if (current() && showing.day && (loaded || !page.answer)) await showing.day.load(page.answer?.items.find(row =>
       row.actor_id === showing.day.actor && !row.retired && row.seat_state !== 'ended'), loaded);
     return loaded;
   }, live, onError: failed });

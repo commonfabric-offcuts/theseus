@@ -232,14 +232,16 @@ export class TeamManagement {
     if (holder === this.toast && !holder.isConnected) this.host.append(holder);
     holder.append(row);
     holder.hidden = false;
+    const focusPinnedReceipt = () => {
+      if (!this.toast.hasAttribute('data-agent-undo-pin') || doc.activeElement !== undo) return;
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+    };
     const finish = text => {
       clearTimeout(timer);
       this.undoControls.delete(identity);
+      focusPinnedReceipt();
       row.replaceChildren(text);
-      if (this.toast.hasAttribute('data-agent-undo-pin') && !this.undoControls.size) {
-        this.toast.remove();
-        delete this.toast.dataset.agentUndoPin;
-      }
       inline?.finished?.(text);
     };
     const request = {kind: 'agent.retire_undo', target: {retirement_id: identity}, args: {}, expected: {}, operation: crypto.randomUUID()};
@@ -251,6 +253,7 @@ export class TeamManagement {
     undo.onclick = async () => {
       if (!this.undoCurrent() || undo.disabled) return;
       sent = true;
+      focusPinnedReceipt();
       undo.disabled = true;
       try {
         await this.issue(request);

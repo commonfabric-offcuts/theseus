@@ -574,6 +574,14 @@ export class TeamCardViews {
     return [...this.mounts.values()].every(({ setup }) => !setup || setup.prepareToLeave());
   }
 
+  holdsRetirement() {
+    return [...this.mounts.values()].some(({ setup }) => setup?.holdsRetirement());
+  }
+
+  reportRetirementReadFailure() {
+    return [...this.mounts.values()].some(({ setup }) => setup?.reportRetirementReadFailure());
+  }
+
   dispose() {
     this.disposed = true;
     this.calendar.dispose();
