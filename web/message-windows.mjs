@@ -63,7 +63,7 @@ export class MessageWindows {
       for (const index of this.windows.values()) {
         this.size(index); this.position(index, index.x, index.y);
       }
-      this.scheduleReading();
+      if (this.hasWindows) this.scheduleReading();
     }, options);
     this.desktop.addEventListener('change', () => {
       if (!this.desktop.matches) this.suspend();
@@ -168,8 +168,14 @@ export class MessageWindows {
     for (const record of this.moved.values()) if (!record.window.folded) yield record.entry;
   }
 
+  readingPanels() {
+    return Array.from(this.windows.values()).filter(index => !index.folded).map(({ panel }) => ({
+      panel, order: Number(panel.style.zIndex), box: panel.getBoundingClientRect(),
+    }));
+  }
+
   scheduleReading() {
-    if (this.disposed || this.readFrame || !this.windows.size || this.gesture?.active) return;
+    if (this.disposed || this.readFrame || this.gesture?.active) return;
     this.readFrame = this.win.requestAnimationFrame(() => {
       this.readFrame = 0;
       if (this.current() && !this.gesture?.active) this.read();
@@ -331,6 +337,7 @@ export class MessageWindows {
     this.readSizes?.unobserve(index.body);
     index.panel.remove();
     this.layout();
+    this.scheduleReading();
     if (save) this.save();
     if (focus) this.shown(id)?.focus({ preventScroll: true });
   }
@@ -338,6 +345,7 @@ export class MessageWindows {
   front(index) {
     if (index.panel.style.zIndex === String(this.sequence)) return;
     index.panel.style.zIndex = String(++this.sequence);
+    this.scheduleReading();
   }
 
   raise(id, focus = false) {

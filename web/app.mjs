@@ -1015,12 +1015,14 @@ function noteRead() {
   }
   if (!laidOut || $('messages').dataset?.openingLink) return;
   const shown = new Set(), arrivals = new Set();
-  const visible = messageWindows?.hasWindows ? [...seenEntries.values(), ...messageWindows.readingEntries()] : seenEntries.values();
+  const windows = messageWindows?.hasWindows ? messageWindows : null;
+  const panels = windows?.readingPanels() ?? null;
+  const visible = windows ? [...seenEntries.values(), ...windows.readingEntries()] : seenEntries.values();
   for (const entry of visible) {
     const seq = Number(entry.dataset.seq), id = entry.dataset.id, item = views.messages.get(id);
     if (!entry.isConnected || messageEntries.get(id) !== entry) { forgetReadEntry(entry); continue; }
     if (item?.topic_id !== topic.id || item.seq !== seq || entry.dataset.stackContext === 'true') continue;
-    if ((entry.dataset.floatingEntry !== undefined || halfShown.has(seq) || atMiddle.has(seq)) && onScreen(entry)) {
+    if ((entry.dataset.floatingEntry !== undefined || halfShown.has(seq) || atMiddle.has(seq)) && onScreen(entry, panels)) {
       const card = cardIn(entry);
       const revision = card !== entry && card.hidden ? foldedWordsRevision(entry)
         : drawnRevision(card.querySelector(':scope > .message-preview'));
@@ -1035,7 +1037,7 @@ function noteRead() {
     if (!id || waitMet !== 'false' || !row.isConnected || !visibility.size || !Number.isSafeInteger(seq)) continue;
     if (item && (item.unread !== true || item.topic_id !== topic.id || item.seq !== seq ||
         revisionOf(item) !== Number(askRevision))) continue;
-    if (!onScreen(row)) continue;
+    if (!onScreen(row, panels)) continue;
     if (!item) {
       // This cover can show an older decision beyond the loaded Record window.
       views.sighted(seq, seq, reportVisibleReading(seq, seq, [], { id, revision: Number(askRevision) }));
@@ -1058,18 +1060,21 @@ function noteRead() {
 // The observers say when that changes; onScreen measures it as it is now,
 // since a layout that moved since (a fill above the messages) is observed a
 // frame late.
-function onScreen(node) {
-  const body = node.closest?.('.message-window-body');
-  if (body) {
-    const bounds = body.getBoundingClientRect(), box = node.getBoundingClientRect();
-    const top = Math.max(0, bounds.top + body.clientTop);
-    const bottom = Math.min(innerHeight, bounds.top + body.clientTop + body.clientHeight);
-    const middle = (top + bottom) / 2, shown = Math.min(box.bottom, bottom) - Math.max(box.top, top);
-    const across = Math.min(box.right, bounds.right, innerWidth) > Math.max(box.left, bounds.left, 0);
-    return across && shown > 0 && (shown >= box.height / 2 || box.top <= middle && box.bottom >= middle);
-  }
-  const box = node.getBoundingClientRect(), shown = Math.min(box.bottom, innerHeight) - Math.max(box.top, 0);
-  return shown > 0 && (shown >= box.height / 2 || box.top <= innerHeight / 2 && box.bottom >= innerHeight / 2);
+function onScreen(node, panels = messageWindows?.hasWindows ? messageWindows.readingPanels() : null) {
+  const box = node.getBoundingClientRect(), body = node.closest?.('.message-window-body');
+  const bounds = body?.getBoundingClientRect();
+  const top = bounds ? Math.max(0, bounds.top + body.clientTop) : 0;
+  const bottom = bounds ? Math.min(innerHeight, bounds.top + body.clientTop + body.clientHeight) : innerHeight;
+  const from = Math.max(box.top, top), through = Math.min(box.bottom, bottom);
+  const middle = (top + bottom) / 2, shown = through - from;
+  if (shown <= 0 || !(shown >= box.height / 2 || box.top <= middle && box.bottom >= middle)) return false;
+  if (!bounds && !panels?.length) return true;
+  const left = Math.max(0, box.left, bounds?.left ?? 0), right = Math.min(innerWidth, box.right, bounds?.right ?? innerWidth);
+  if (right <= left) return false;
+  const x = (left + right) / 2, y = (from + through) / 2;
+  const owner = body?.closest('.message-window'), order = owner ? Number(owner.style.zIndex) : -Infinity;
+  return !panels?.some(({ panel, order: above, box: layer }) =>
+    panel !== owner && above > order && layer.left <= x && x <= layer.right && layer.top <= y && y <= layer.bottom);
 }
 const cardsSeen = (shown, test) => entries => {
   if (readingStopped || retired) return;

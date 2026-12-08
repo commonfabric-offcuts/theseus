@@ -5,7 +5,7 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const scenario = process.argv[2];
-assert.ok(['width', 'reading'].includes(scenario));
+assert.ok(['width', 'reading', 'covered'].includes(scenario));
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const topic = 'window-reading-' + scenario;
@@ -21,6 +21,9 @@ try {
   const body = Array.from({ length: 6 }, (_, i) =>
     `Workshop plan ${i + 1}. Please check the agenda with the registration desk.`).join('\n\n');
   const root = await send({ operation_id: topic + '-root', sender: 'person', whole_topic: true, body });
+  const coverId = scenario === 'covered'
+    ? await send({ operation_id: topic + '-cover', sender: 'person', whole_topic: true, body })
+    : null;
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const page = await browser.newPage({
     viewport: { width: scenario === 'width' ? 750 : 1280, height: 900 },
@@ -37,6 +40,21 @@ try {
   await page.goto(`${origin}/?topic=${topic}&message=${root}&land=dossier`);
   await page.locator('body[data-ready=true]').waitFor();
 
+  const openWindow = async id => {
+    const card = page.locator(`#messages .message-card[data-id="${id}"]`);
+    await card.hover();
+    await card.getByRole('button', { name: 'Pop out message' }).click();
+    const panel = page.locator(`.message-window[data-window-message="${id}"]`);
+    await panel.waitFor();
+    return panel;
+  };
+  const drag = async (panel, x, y) => {
+    const header = await panel.locator('.message-window-header').boundingBox();
+    await page.mouse.move(header.x + 54, header.y + header.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + 54, y + header.height / 2, { steps: 8 });
+    await page.mouse.up();
+  };
   const source = page.locator(`#messages .message-card[data-id="${root}"]`);
   const button = source.getByRole('button', { name: 'Pop out message' });
   if (scenario === 'width') {
@@ -44,18 +62,10 @@ try {
     assert.equal(await button.isVisible(), false, 'the narrow page has no visible Pop out control');
     await page.setViewportSize({ width: 1280, height: 900 });
   }
-  await source.hover();
-  await button.click();
-
-  const floating = page.locator(`.message-window[data-window-message="${root}"]`);
-  await floating.waitFor();
-  if (scenario === 'reading') {
+  const floating = await openWindow(root);
+  if (scenario !== 'width') {
     const viewport = floating.locator('.message-window-body');
-    const header = await floating.locator('.message-window-header').boundingBox();
-    await page.mouse.move(header.x + 54, header.y + header.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(header.x + 54, 33, { steps: 8 });
-    await page.mouse.up();
+    await drag(floating, 438, 24);
 
     const size = await floating.boundingBox();
     const handle = await floating.locator('.message-window-resize').boundingBox();
@@ -81,13 +91,29 @@ try {
     assert.ok(card.height > box.height * 2, 'the entire short viewport cannot show half this reply');
     assert.ok(card.y > box.y + box.height, 'the reply starts below the visible window body');
 
-    const acknowledged = page.waitForResponse(response => {
+    const cover = coverId && await openWindow(coverId);
+    if (cover) {
+      const position = await floating.boundingBox();
+      await drag(cover, position.x + 46, position.y);
+      const overlapping = await cover.boundingBox();
+      assert.ok(overlapping.x < box.x + box.width / 2 && overlapping.y + overlapping.height > box.y + box.height / 2,
+        'the second window covers the first window’s body midpoint');
+    }
+    const acknowledged = () => page.waitForResponse(response => {
       const command = sighting(response.request());
       return command?.kind === 'topic.read_through' && command.args.seen_revisions?.[reply] === 1;
     });
+    let reading = cover ? null : acknowledged();
     await page.mouse.move(box.x + 15, box.y + box.height / 2);
     await page.mouse.wheel(0, Math.round(card.y - box.y + box.height));
-    const receipt = await (await acknowledged).json();
+    if (cover) {
+      await page.waitForFunction(id => document.querySelector(`[data-window-message="${id}"] .message-window-body`).scrollTop > 0, root);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.ok(!sightings.some(seen => seen?.[reply]), 'the covered reply remains unread while its body scrolls');
+      reading = acknowledged();
+      await cover.getByRole('button', { name: /Bring back/ }).click();
+    }
+    const receipt = await (await reading).json();
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     assert.equal(receipt.result.seen_revisions[reply], 1);
     assert.ok(receipt.result.acknowledged > 0, 'scrolling the local viewport cleared the actual delivery');

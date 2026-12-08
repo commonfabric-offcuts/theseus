@@ -13,7 +13,7 @@ const observerStart = source.indexOf('const cardsSeen =');
 const observerEnd = source.indexOf('function revokeMedia()', observerStart);
 assert.ok(observerStart >= 0 && observerEnd > observerStart, 'actual visibility callback boundaries');
 const observerCode = source.slice(observerStart, observerEnd);
-const geometryStart = source.indexOf('function onScreen(node)');
+const geometryStart = source.indexOf('function onScreen(');
 const geometryCode = source.slice(geometryStart, observerStart);
 const eligibilityStart = source.indexOf('function readingAllowed()');
 const readStart = source.indexOf('function noteRead()');

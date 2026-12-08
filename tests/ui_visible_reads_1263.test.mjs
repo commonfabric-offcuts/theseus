@@ -27,7 +27,7 @@ function fixture(count = 3) {
   const document = { visibilityState: 'visible', focused: true, hasFocus() { return this.focused; } };
   let receipt = { recorded: true, status: 'committed', result: { acknowledged: 1 } };
   const context = { retired: false, readingStopped: false, unreadLandingBusy: false, topicUnavailable: false, denied: false, atUnread: false,
-    laidOut: true, messageWindows: null, innerHeight: 800, listAccessEpoch: 0, halfShown: new Set(), atMiddle: new Set(), seenEntries: new Map(),
+    laidOut: true, messageWindows: null, innerWidth: 1200, innerHeight: 800, listAccessEpoch: 0, halfShown: new Set(), atMiddle: new Set(), seenEntries: new Map(),
     coverReadEntries: new Map(),
     bootstrap: { instance_id: 'fixture1263', actor: 'viewer', authority: { authority_id: 'a', authority_epoch: 'e' } },
     topic: { id: 't' }, registry: { disposed: false, cards: new Map(), current: null }, review: { open: false },
@@ -55,7 +55,7 @@ function fixture(count = 3) {
     const item = { id, seq, topic_id: 't', author_id: 'outside', ...extra }; records.set(id, item);
     const entry = { dataset: { id, seq: String(seq) }, isConnected: true, top: 20, height: 100, hidden: false,
       face: { revision: revisionOf(item) }, querySelector() { return this.face; },
-      getBoundingClientRect() { geometry++; return this.hidden ? { top: 0, bottom: 0, height: 0 } : { top: this.top, bottom: this.top + this.height, height: this.height }; },
+      getBoundingClientRect() { geometry++; return this.hidden ? { top: 0, bottom: 0, height: 0 } : { left: 100, right: 600, top: this.top, bottom: this.top + this.height, height: this.height }; },
       remove() { this.isConnected = false; const index = nodes.indexOf(this); if (index >= 0) nodes.splice(index, 1); } };
     nodes.push(entry); actions.register(item, entry); return entry;
   }
@@ -169,6 +169,19 @@ test('1263 a tall card crossing the viewport middle is read without reaching hal
   const f = fixture(); f.nodes[0].height = 2000; f.nodes[0].top = -600;
   f.half([f.nodes[0]], true, 0.4); assert.equal(f.sighted.length, 0);
   f.middle([f.nodes[0]]); await f.flush(); assert.equal(f.envelopes.length, 1);
+});
+
+test('1263 an open window over the feed defers the read until the card is uncovered', async () => {
+  const f = fixture(1);
+  const panels = [{ panel: {}, order: 1, box: { left: 250, right: 650, top: 0, bottom: 230 } }];
+  f.context.messageWindows = { hasWindows: true, readingEntries: () => [], readingPanels: () => panels };
+  f.half([f.nodes[0]]);
+  await f.flush();
+  assert.equal(f.envelopes.length, 0);
+  panels.length = 0;
+  f.actions.noteRead();
+  await f.flush();
+  assert.deepEqual(f.envelopes.map(envelope => envelope.args.seen_revisions), [{ m1: 1 }]);
 });
 
 test('1263 observer truth is remeasured after scroll, resize, hidden/fold and unrelated repaint', async () => {

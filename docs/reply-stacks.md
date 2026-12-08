@@ -292,6 +292,8 @@ The message menu, correction editor, reply composer, and read marking use
 their usual owners. A folded window counts newly arrived replies without
 reading them. Reading in an open window uses its scrolling body: a long
 card can count as seen when it crosses that body's visible midpoint.
+If another open window covers the middle of the visible part of a card,
+the card stays unread until it is uncovered and visible.
 
 Positions, sizes and folds are local to this device, reader and topic. A
 topic keeps up to six windows, restored after the opening and composer are
