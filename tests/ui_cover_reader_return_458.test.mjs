@@ -21,7 +21,7 @@ function readerCover({ loaded = false, removeOnClose = false } = {}) {
     $: id => id === 'reader-cover' ? readerHost : {},
     installCoverQuote: options => options, reader, registry, topic, messageEntries,
     coverActionAvailable: id => id === topic.id, run: work => work(),
-    landOnMessage: async (id, _serial, current, dossier) => {
+    landOnMessage: async (id, { current, dossier }) => {
       assert.equal(id, 'root');
       assert.ok(current());
       assert.equal(dossier, true);
@@ -42,7 +42,7 @@ function readerCover({ loaded = false, removeOnClose = false } = {}) {
     } },
   };
   const capture = new Function(...Object.keys(bindings), `
-    let listAccessEpoch = 1, opening = 1, landingSerial = 0;
+    let listAccessEpoch = 1, opening = 1;
     ${installation.replace('  installCoverQuote(', '  return installCoverQuote(')}
   `)(...Object.values(bindings));
   return { calls, reader, quote: fromReturn => capture.quote({ source: { id: 'root' }, excerpt: 'The authored passage.' },

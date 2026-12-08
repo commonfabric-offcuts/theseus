@@ -117,7 +117,7 @@ try {
       await page.screenshot({ path: join(output, key + '-choice-status.png') });
 
       let retryChoice = choice, retryStatus = uncertain, retrySurface = reader;
-      let confirmed = reader.locator('#reader-ask-choices [data-result="chosen"]');
+      let confirmed = card.locator('.message-ask-choices [data-result="chosen"]');
       if (!committedFirst) {
         await press(reader.getByRole('button', { name: 'Close reader' }));
         await reader.waitFor({ state: 'hidden' });
@@ -152,7 +152,11 @@ try {
       assert.equal(await retryStatus.isVisible(), true);
       failReads = false;
       releaseRetry();
-      await confirmed.waitFor({ state: committedFirst ? 'visible' : 'attached' });
+      if (committedFirst) {
+        await reader.waitFor({ state: 'hidden' });
+        assert.equal(await card.evaluate(node => node === document.activeElement), true);
+      }
+      await confirmed.waitFor({ state: 'attached' });
       await page.locator('#updates-status').waitFor({ state: 'hidden' });
       assert.equal(await notices.count(), 0);
       const canonical = await answers();
@@ -161,10 +165,6 @@ try {
       assert.equal(result.commands.length, 2);
       assert.deepEqual(result.commands[1], result.commands[0]);
       assert.deepEqual(result.errors, []);
-      if (committedFirst) {
-        await press(reader.getByRole('button', { name: 'Close reader' }));
-        await reader.waitFor({ state: 'hidden' });
-      }
       assert.equal(await page.locator('#page-notices #updates-status').count(), 1);
     } catch (error) {
       await page.screenshot({ path: join(output, key + '-failure.png') }).catch(() => {});

@@ -7786,7 +7786,7 @@ test('448 a drawn outline jump keeps its stack and confirms uncertain targets wi
     return { instance_id: 'fixture', items: [...p.sources.values()], next_cursor: null };
   };
   f.views.messagesPage = () => true;
-  const jump = () => f.runObservation(`landOnMessage('${root}', undefined, undefined, true, false, false, () => true)`);
+  const jump = () => f.runObservation(`landOnMessage('${root}', { dossier: true, drawnStarredDossier: () => true })`);
   for (let repeat = 0; repeat < 2; repeat++) {
     assert.equal(await jump(), true);
     assert.equal(f.document.activeElement?.dataset.id, root);
@@ -7842,7 +7842,7 @@ test('448 a star clicked before either scope classifies an announced move uses t
     reads.push(args.dossier_id);
     return { instance_id: boot.instance_id, items: [], next_cursor: null };
   };
-  const jump = () => f.runObservation(`landOnMessage('${root}', undefined, undefined, true, false, false, () => true)`);
+  const jump = () => f.runObservation(`landOnMessage('${root}', { dossier: true, drawnStarredDossier: () => true })`);
   assert.equal(await jump(), true);
   assert.deepEqual(reads, []);
   f.get('main').focus();

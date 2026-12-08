@@ -2591,7 +2591,7 @@ function feedOf() {
     nameOf: id => (id === bootstrap.actor ? 'You' : displayActor(id)),
     actorName: displayActor,
     newest: (stack, mark) => run(() => openDossierNew(stack, mark, topic?.kind === 'topic' ? dossierForYou : newOnPage)),
-    landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
+    landReply: id => run(() => landOnMessage(id, { exact: true })),
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
     tagSwitches: bootstrap.actor_kind === 'human' && topic?.id
@@ -2616,7 +2616,7 @@ function feedOf() {
     },
     landArchive: (id, loaded) => {
       panes.things?.leave();
-      return run(() => landOnMessage(id, undefined, undefined, !loaded, true));
+      return run(() => landOnMessage(id, { dossier: !loaded, exact: true }));
     },
     refreshPositions: () => views.readPositions((name, args) => api.view(name, args)), arranged: stacksRedrawn,
     hold: (paint, act, options) => keepListAnchor(paint, act, options), navigate: () => releaseTopArrivals(), press: pressHold, status, line: () => $('app-status'), reread: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, reply: (id, card) => run(() => replyInCard(id, card)),
@@ -2811,22 +2811,23 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
   } finally { foreground.release(); }
 }
 
-async function landOnMessage(id, serial = ++landingSerial, current = () => true, dossier = false, exact = false,
-  waiting = false, drawnStarredDossier = null) {
+async function landOnMessage(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
+  waiting = false, drawnStarredDossier = null, cardOnly = false, source = null } = {}) {
   const landingTopic = topic.id, landingViews = views;
   const accessEpoch = listAccessEpoch, generation = registry.generation, windowRequest = ++windowReadSerial, windowReadStart = views.windowKnowledge;
   const mine = () => !retired && !registry.disposed && !topicUnavailable &&
     topic?.id === landingTopic && views === landingViews && accessEpoch === listAccessEpoch && serial === landingSerial &&
     generation === registry.generation && windowRequest === windowReadSerial && current();
   if (!mine()) return false;
-  const openExact = () => waiting ? null : openSource({ kind: 'message', id }, document.activeElement);
+  const openExact = () => waiting || cardOnly ? null : openSource({ kind: 'message', id }, document.activeElement);
   const local = exact ? feedMessages().get(id) : null;
   if (local && ownWithdrawnQuestion(local, bootstrap.actor)) return Boolean(await openExact());
   const reuseDrawn = dossier && typeof drawnStarredDossier === 'function' && drawnStarredDossier() && drawnStarredRoot(id);
   if ((dossier && !reuseDrawn) || !(views.messages.has(id) || local && stackFeed.entryFor(id))) {
-    if (!await loadAnchoredMessagePage(id, { dossier, current: mine, windowReadStart })) return false;
+    if (!await loadAnchoredMessagePage(id, { dossier, source, current: mine, windowReadStart })) return false;
   }
   if (!mine()) return false;
+  if (cardOnly && stackFeed.landingEntry(id)?.dataset.id !== id) return false;
   // A loaded same-topic target can land during the rail's tap handler,
   // before its bubbling click closes the drawer and removes main's inertness.
   if (shell.drawer?.isOpen()) shell.drawer.close();
@@ -3504,14 +3505,20 @@ function thumbFromReader(closeOnGive = true, expected = null) {
 }
 // Reader answers (including linked Waiting-on cover choices) use the normal
 // close/save owner after Core records success. A late answer owns only the
-// presentation captured at its press, never a Reader opened meanwhile (889).
-async function closeReaderAfterAnswer(presentation, receipt) {
-  if (receipt?.status === 'committed') return closeReaderAfterAction(presentation);
+// presentation and reading gesture captured at the press.
+function readerAnswerCompletion(presentation) {
+  const gesture = readingGesture;
+  return receipt => {
+    if (receipt?.status !== 'committed' || gesture !== readingGesture) return;
+    const messageId = ['message.choose', 'message.answer'].includes(receipt.kind) ? receipt.result?.message_id : null;
+    return closeReaderAfterAction(presentation, { messageId, topicId: receipt.result?.topic_id,
+      current: () => gesture === readingGesture });
+  };
 }
-async function closeReaderAfterAction(presentation) {
+async function closeReaderAfterAction(presentation, answer) {
   if (!registry.isCurrent(presentation) ||
       reader.presentation !== presentation || !reader.dialog.open) return;
-  return reader.close();
+  return reader.close('close', answer);
 }
 // A swipe waits for the same personal fold the feed uses. Only its recorded
 // answer may close this presentation; the normal close owner keeps writing.
@@ -3534,11 +3541,12 @@ async function foldReaderMessage(source) {
 async function answerFromReader(item, choice) {
   const presentation = registry.current, current = readerItem();
   if (!reactions || !item || current?.id !== item.id || !mayAnswer(current, bootstrap.actor, bootstrap.actor_kind)) return;
+  const complete = readerAnswerCompletion(presentation);
   try {
     const pending = reactions.answer({ ...current, revision: revisionOf(item) }, choice);
     paintReaderThumb$();
     const receipt = await pending;
-    await closeReaderAfterAnswer(presentation, receipt);
+    await complete(receipt);
   } catch (error) { if (registry.isCurrent(presentation)) reader.notice(error); }
   finally { paintReaderThumb$(); }
 }
@@ -6212,10 +6220,20 @@ async function initialize() {
     settled: (editor, item) => timingCall(item && registry.sessions.get(editor.key)?.timingFor?.(item), 'endpoint', 'composer_settled'),
     pending: handoffReaderSend,
     sent: (p, result, current) => cardReplies?.readerSent(p, result, current),
-    close: async (_sessions, reason) => {
+    close: async (_sessions, reason, answer) => {
       const p = reader.presentation;
       try {
-        if (!await registry.close(p, { explicit: true })) return false;
+        if (!await registry.close(p, { explicit: true, current: answer?.current })) return false;
+        if (answer?.messageId && answer.topicId === topic.id) {
+          const current = () => answer.current() && !registry.current && !registry.pendingOpen;
+          // The Reader may have opened a same-topic link beyond the feed window.
+          const source = !p.sourceUnavailable && !p.availabilityUnconfirmed && p.source.source_ref?.id === answer.messageId
+            ? p.source : null;
+          if (current() && !topicUnavailable) {
+            // A failed focus return must not look like a failed answer.
+            await landOnMessage(answer.messageId, { current, exact: true, cardOnly: true, source }).catch(() => {});
+          }
+        }
         if (reason === 'parent' && !p.sourceUnavailable && p.source.source_ref.kind === 'message' && p.source.topic_id === topic.id) {
           const source = p.source, id = source.source_ref.id, accessEpoch = listAccessEpoch;
           if (!views.messages.has(id)) {
@@ -6259,7 +6277,7 @@ async function initialize() {
       try { await resolutions.resolve(id); }
       finally { if (registry.current?.source?.source_ref?.id === id) reader.paintOrigin(registry.current.source); }
     }),
-    answered: closeReaderAfterAnswer,
+    answerCompletion: readerAnswerCompletion,
     foldMessage: foldReaderMessage,
     starredFoldDrag: source => source && source === readerMessage() ? stackFeed?.starredDrag(readerFeedItem(), reader) : null,
     clearStarredFold: () => stackFeed?.starredFoldFeedback?.clear(),
@@ -6404,7 +6422,7 @@ async function initialize() {
         if (!fromReturn && !messageEntries.has(id)) return;
         await reader.close();
         if (reader.dialog.open || registry.current || !current()) return;
-        if (!messageEntries.has(id) && (!fromReturn || !await landOnMessage(id, ++landingSerial, current, true))) return;
+        if (!messageEntries.has(id) && (!fromReturn || !await landOnMessage(id, { current, dossier: true }))) return;
         if (registry.current || !current()) return;
       }
       const entry = messageEntries.get(id);
@@ -6749,13 +6767,13 @@ async function initialize() {
       const gesture = readingGesture;
       const current = () => still() && gesture === readingGesture;
       run(() => firstReading.then(() => {
-        if (current()) return landOnMessage(result.summary.latest_message_id, arrivalNavigation, current);
+        if (current()) return landOnMessage(result.summary.latest_message_id, { serial: arrivalNavigation, current });
       }));
     }
     if (anchored && anchoredLand) {
       run(async () => {
         const arrival = menuArrival && consumeMenuRoute(menuArrival);
-        if (!await landOnMessage(anchored, undefined, undefined, anchoredDossier, false, anchoredLand === 'waiting')) return;
+        if (!await landOnMessage(anchored, { dossier: anchoredDossier, waiting: anchoredLand === 'waiting' })) return;
         if (retired || topicUnavailable) return;
         if (arrival) openDossierMenuRoute(anchored, menuArrival);
         else if (notebookReturning()) notebookSheetOf().resume();
@@ -7165,8 +7183,8 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
     if (target.land) return run(async () => {
       if (target.land === 'waiting' && reader?.dialog.open) await reader.close('parent');
-      if (!await landOnMessage(target.message, landing, undefined, target.land === 'dossier', false,
-        target.land === 'waiting', target.drawnStarredDossier)) return false;
+      if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
+        waiting: target.land === 'waiting', drawnStarredDossier: target.drawnStarredDossier })) return false;
       if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target);
     });
     // Ordinary message links keep their Reader-opening behavior.
