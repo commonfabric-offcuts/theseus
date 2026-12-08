@@ -549,11 +549,35 @@
   color:var(--stack-folder-ink);font-size:.84rem
 }
 .stack-pending-question[data-sent-focus]:focus{outline:2px solid var(--focus);outline-offset:2px}
+.stack-pending-question{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:.3rem
+}
+.stack-pending-question>:is(.stack-answer-waiting,.stack-pending-elsewhere){grid-column:1/-1}
+.stack-pending-question>.stack-answer-question{
+  width:100%;min-height:2rem;padding:0;border:0;background:none;text-align:start;font:inherit;cursor:pointer
+}
+.stack-pending-question>.stack-answer-question:hover{color:var(--stack-folder-ink)}
+.stack-pending-question>.stack-pending-edit{
+  display:grid;place-items:center;min-width:44px;min-height:44px;padding:0;border:0;
+  background:none;opacity:0;cursor:pointer
+}
+.stack-pending-edit>.choice-chip{justify-content:center;min-width:44px;min-height:0;height:28px;padding:0 .55rem}
+.stack-pending-question:is(:hover,:focus-within)>.stack-pending-edit{opacity:1}
+.stack-pending-edit:hover>.choice-chip{background:var(--row-hover)}
+.stack-pending-question>.stack-answer-question:focus-visible,
+.stack-pending-edit:focus-visible>.choice-chip{outline:2px solid var(--focus);outline-offset:1px}
+.stack-pending-question>button[hidden]{display:none}
+@media(hover:none),(pointer:coarse){
+  .stack-pending-question>.stack-pending-edit{opacity:1}
+  .stack-pending-edit>.choice-chip{height:44px}
+  .stack-pending-question>.stack-answer-question{min-height:44px}
+}
 .stack-answer-pair[data-unread=true]{
   --answer-rule:var(--stack-cover-accent);
   background:color-mix(in srgb,var(--answer-rule) 13%,transparent)
 }
 .stack-answer-question,.stack-answer-reply{display:flex;min-width:0;align-items:baseline;gap:.42rem}
+.stack-answer-question[hidden]{display:none}
 .stack-answer-question{color:var(--stack-meta-ink)}
 .stack-answer-question strong{flex:none;white-space:nowrap}
 .stack-answer-question span,.stack-answer-words{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1401,7 +1425,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 @media (max-width:760px), (pointer:coarse) {
   button.ask-choice-chip { min-inline-size:44px; min-block-size:44px; }
 }
-.no-agent-notified { display:inline-flex; align-items:center; }
+.no-agent-notified { color:var(--muted); font-size:.8rem; }
 
 /* The same red as dossier New, on each message that arrived this visit. */
 .message-visit-new{color:var(--stack-new);font-weight:700;margin-left:.4em;white-space:nowrap;flex:none}
