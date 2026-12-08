@@ -162,6 +162,7 @@
   gap: .6rem;
   position: sticky;
   top: 0;
+  z-index: 1;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
   padding: .55rem .9rem;
