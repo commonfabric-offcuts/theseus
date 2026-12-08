@@ -221,7 +221,7 @@ export class NotebookPage extends DeckPage {
         this.store={get:async()=>null,put:async()=>{},close:()=>{}};
       }
       if(this.detached){this.store.close();return false;}
-      let preparing = Boolean(prepared), readAt = 0;
+      let preparing = Boolean(prepared), reused = false;
       this.writing=new NotebookWriting({item:this.item,bootstrap:this.bootstrap,api:this.api,store:this.store,changed:()=>{
         if(!this.detached && !preparing)this.writingChanged();
         this.deleteUI?.changed(this.writing);
@@ -229,28 +229,31 @@ export class NotebookPage extends DeckPage {
         reconcile:(base,mine,theirs)=>this.mergeIncoming(base,mine,theirs),localActive:()=>Boolean(this.editing&&this.boxChanged(this.editing))});
       if(this.unavailable)this.writing.readOnly=true;
       await this.writing.open(undefined, prepared && (() => {
-        readAt = prepared.currentCommit();
-        return Number.isSafeInteger(prepared.confirmedThrough) && readAt <= prepared.confirmedThrough ? prepared.source : null;
+        reused = prepared.currentAt(prepared.confirmedThrough);
+        return reused ? prepared.source : null;
       }));
       if(this.detached)return false;
       await this.deleteUI?.register(this);
       if(this.detached)return false;
+      globalThis.addEventListener('pagehide',()=>{this.writing.close();this.writing.serial.finally(()=>this.store.close());},{signal:this.listening.signal});
+      globalThis.addEventListener('pageshow',event=>{if(event.persisted)globalThis.location.reload();},{signal:this.listening.signal});
       // Preparing the writer can wait for a device copy or persistence. Drain
       // changes heard during these waits before publishing the first revision.
-      while (prepared && prepared.currentCommit() > readAt) {
-        readAt = prepared.currentCommit();
+      let readAt = Math.max(this.writing.readCommit ?? 0, reused ? prepared.confirmedThrough : 0);
+      while (prepared && (reused && !prepared.currentAt(readAt) || prepared.currentCommit() > readAt)) {
+        reused = false;
+        const beforeRead = prepared.currentCommit();
         const current = await this.writing.refresh();
         if (this.detached) return false;
         if (!current) {
           preparing = false;
-          this.writingChanged();
+          this.say(this.writing.error ?? 'The current page could not be confirmed.', 'attention', () => this.load());
           return false;
         }
+        readAt = this.writing.readCommit ?? beforeRead;
       }
       preparing = false;
       if (prepared && !this.writing.base) this.writingChanged();
-      globalThis.addEventListener('pagehide',()=>{this.writing.close();this.writing.serial.finally(()=>this.store.close());},{signal:this.listening.signal});
-      globalThis.addEventListener('pageshow',event=>{if(event.persisted)globalThis.location.reload();},{signal:this.listening.signal});
     } else {
       if(this.writing.running){
         if(!this.refreshOwed){this.refreshOwed=true;this.writing.running.finally(()=>{this.refreshOwed=false;if(!this.writing.closed)this.load().catch(error=>{this.writing.error=error.message;this.writingChanged();});});}

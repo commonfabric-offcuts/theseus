@@ -15,7 +15,8 @@ const topic = 't-' + '1'.repeat(32), other = 't-' + '2'.repeat(32);
 const item = '621-starred-note', words = 'The note opens while reply recovery continues.';
 const reply = 'An unsent reply to keep in the composer.';
 const revised = 'The note changed before its owning topic opened.';
-const lateRevision = mode === 'late-revision';
+const socketDelayed = mode === 'late-revision-no-live';
+const lateRevision = mode === 'late-revision' || socketDelayed;
 const racingRevision = mode === 'revision' || lateRevision, missingEditor = mode === 'editor-fallback';
 const slowSheet = mode === 'slow-sheet' || mode === 'move-away';
 const leavingNote = mode === 'move-away', brokenJournal = mode === 'broken-journal';
@@ -112,6 +113,11 @@ try {
 
   page = await context.newPage();
   page.setDefaultTimeout(12000);
+  let delaySocket = false, heldSockets = 0;
+  if (socketDelayed) await page.routeWebSocket('**/api/live', socket => {
+    if (!delaySocket) socket.connectToServer();
+    else heldSockets++;
+  });
   const traffic = [];
   if (mode === 'revision' || missingEditor) {
     let updated = false;
@@ -139,7 +145,8 @@ try {
   const activate = locator => phone ? locator.tap() : locator.click();
   await page.goto(origin + '/?topic=' + other);
   await page.locator('body[data-ready=true]').waitFor();
-  const measureOpening = !['control', 'revision', 'late-revision', 'editor-fallback'].includes(mode);
+  delaySocket = socketDelayed;
+  const measureOpening = !['control', 'revision', 'editor-fallback'].includes(mode) && !lateRevision;
   for (let pass = 0; pass < (['candidate', 'control'].includes(mode) ? 2 : 1); pass++) {
     if (phone) await activate(page.locator('#rail-open'));
     const star = page.locator('#outline .ol-page[data-page-id="' + item + '"]');
@@ -154,9 +161,10 @@ try {
     const close = page.locator('#notebook-sheet-dialog .notebook-sheet-close');
     if (lateRevision) {
       await page.waitForFunction(() => typeof window.resumeSheetRead === 'function');
+      if (socketDelayed) assert.ok(heldSockets > 0, 'a destination socket is waiting for its first frame');
       // The editor state and note have already arrived. Wait for this live
       // revision to reach the browser before releasing its local device read.
-      const changed = page.waitForResponse(async response => {
+      const changed = socketDelayed ? Promise.resolve() : page.waitForResponse(async response => {
         const request = response.request();
         if (!response.ok() || new URL(request.url()).pathname !== '/api/view' ||
             request.postDataJSON()?.name !== 'changes') return false;

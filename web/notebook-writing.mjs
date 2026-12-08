@@ -73,6 +73,7 @@ export class NotebookWriting {
     const source = initialSource ?? await this.api.view('memory_current', { item_id: this.item });
     if (source.instance_id !== this.bootstrap.instance_id || source.source_ref?.kind !== 'memory' ||
         source.source_ref.id !== this.item || !Number.isInteger(source.source_ref.revision)) throw Error('This is not the requested Notebook page.');
+    this.readCommit = source.commit_seq;
     // Each read of the page as it stands says whether Core lets this person write it now (refresh, a newer
     // revision answering a save, Discard my writing): no path that takes the latest page back can miss it.
     this.observe(source);

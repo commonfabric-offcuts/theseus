@@ -7029,7 +7029,8 @@ async function initialize() {
     if (!stillArriving()) return null;
     return run(async () => (initialNote
       ? openNotebook(pageAnchor.id, { opener: $('main'),
-        initialSource: { source: initialNote, currentCommit: latestContentCommit, confirmedThrough: noteThrough } })
+        initialSource: { source: initialNote, currentCommit: latestContentCommit, confirmedThrough: noteThrough,
+          currentAt: seq => live?.contentCurrentAt(seq) === true } })
       : openNotebook(pageAnchor.id, { opener: $('main') })));
   };
   const showNoteFirst = pageAnchor && !pageAnchor.revision && !opening?.editor;

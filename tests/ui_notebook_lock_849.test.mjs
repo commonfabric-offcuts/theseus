@@ -211,7 +211,8 @@ test('a reused Notebook source catches up to commits received before its first p
     if (page.writing?.base) painted.push(page.writing.base.revision);
     changed();
   };
-  const opening = page.load({ source: structuredClone(f.source), currentCommit: () => commit, confirmedThrough: commit });
+  const opening = page.load({ source: structuredClone(f.source), currentCommit: () => commit,
+    currentAt: checked => checked === commit, confirmedThrough: commit });
   await registered.promise;
   f.source.source_ref.revision = 2;
   commit++;
