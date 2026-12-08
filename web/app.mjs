@@ -937,7 +937,8 @@ function changed(editor) {
   }
   if (inline?.editor === editor) {
     inline.paintStatus();
-    topicAgents?.day?.paintDraft();
+    const mounted = inline.agentDay;
+    if (mounted?.editor !== editor || !inline.agentDayDraftFits(editor, mounted.id)) topicAgents?.day?.paintComposer();
   }
   else inline?.dossier?.paintReply();
   cardReplies?.paint(editor);
@@ -1118,6 +1119,7 @@ async function present(presentation, timing = null) {
   if (presentation.surface === 'card') { cardReplies?.surface(presentation)?.show(presentation); cardReplies?.paint(); return; }
   if (presentation.surface === 'inline') {
     inline.show(presentation);
+    topicAgents?.day?.paintComposer();
     if (presentation.editors.reply.openingRecovery) {
       const discoveryStarted = timingCall(timing, 'span', 'recovery_discovery');
       inlineDiscovery = recoverInlineVersions(presentation);
@@ -4471,6 +4473,7 @@ async function withMenuSource(item, presentation, anchor, act) {
   return act(p);
 }
 async function startNewDossier(presentation, moveReply) {
+  if (inline?.agentDay && !closeTopicAgents(false)) return;
   try {
     const source = presentation.source, people = whisperPeople();
     const moved = await registry.startDossier(presentation, {
@@ -6651,7 +6654,7 @@ async function initialize() {
     renderPending: () => paintReview(),
     retry: () => run(() => holdCardReplyRestores ? recoverTopicWriting() : retryInline()),
     people: whisperPeople,
-    composerClosed: () => topicAgents?.day?.paintDraft(),
+    composerClosed: () => topicAgents?.day?.paintComposer(),
     recipientsPainted: names => { if (here?.conversation || answering.size) answeredBy(inline, $('inline-composer').querySelector('.audience'), names, Boolean(here?.conversation)); },
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
@@ -6924,14 +6927,26 @@ async function initialize() {
     copied.then(done => { if (!done) status(COPY_REFUSED); });
   };
   const coverQuoteHost = $('reader-cover');
-  installCoverQuote({ host: $('messages'), floatingHost: topic.kind === 'topic' ? $('message-windows') : null, readerHost: coverQuoteHost,
-    template: $('quote-selection'),
-    available: (source, surface) => coverActionAvailable(topic?.id) && Boolean(topic) &&
-      (surface === coverQuoteHost ? reader.dialog.open && registry.current?.source?.topic_id === topic.id &&
+  const agentDayQuoteHost = $('team-page');
+  installCoverQuote({ host: $('messages'), floatingHost: topic.kind === 'topic' ? $('message-windows') : null,
+    readerHost: coverQuoteHost, agentDayHost: agentDayQuoteHost, template: $('quote-selection'),
+    available: (source, surface) => {
+      if (!coverActionAvailable(topic?.id) || !topic) return false;
+      if (surface === agentDayQuoteHost) {
+        const day = topicAgents?.day;
+        if (!day?.current() || !inline.agentDay || inline.state().readOnly) return false;
+        const cover = source && (day.waiting.rows.get(source.id) ?? day.working.rows.get(source.id));
+        return !source || cover?.topic_id === topic.id;
+      }
+      return surface === coverQuoteHost ? reader.dialog.open && registry.current?.source?.topic_id === topic.id &&
         !registry.current.sourceUnavailable && (!source || source.id === reader.coverDossier)
-        : !registry.current && (!source || messageEntries.has(source.id))),
+        : !registry.current && (!source || messageEntries.has(source.id));
+    },
     copy: words => copyText(words).then(done => { if (!done) status(COPY_REFUSED); }),
-    quote: (quote, { fromReader, fromReturn, chartWords }) => run(async () => {
+    quote: (quote, { fromReader, fromAgentDay, fromReturn, chartWords }) => run(async () => {
+      if (fromAgentDay) return inline.appendQuote(quote, inline.presentation, chartWords, {
+        coverLink: messageLink(topic.id, quote.source.id),
+      });
       const id = quote.source.id, shownTopic = topic, access = listAccessEpoch, request = opening;
       const current = () => topic === shownTopic && coverActionAvailable(shownTopic.id) &&
         listAccessEpoch === access && opening === request;
@@ -8518,12 +8533,12 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         if (!closeTopicAgents(false)) return;
         return landOnMessage(root, { dossier: true, highlight: true });
       }),
-      draft: () => still() ? inline.agentDraft(id)?.draft.body ?? null : null,
-      write: (body, prior) => still() && inline.writeToAgent(id, body, prior),
-      openComposer: () => { if (still()) inline.pop(); },
-      send: body => {
-        if (!still()) throw Error('Return to this agent before sending.');
-        return inline.sendToAgent(id, body);
+      composer: {
+        mount: (slot, name) => inline.showAgentDay(slot, {
+          id, name, current: () => still() && Boolean(day.row?.enabled), leave: () => closeTopicAgents(false),
+        }),
+        unmount: slot => inline.hideAgentDay(slot),
+        open: () => { if (still() && closeTopicAgents(false)) inline.pop(); },
       },
       reply: (targetTopic, message, anchor) => run(() => replyMessage(message, anchor, null, targetTopic)),
       cover: {

@@ -85,13 +85,17 @@ function selected(words, doc) {
   return text.trim() ? { start, end, text, section: selectionSection(words, range) } : null;
 }
 
-export function installCoverQuote({ host, floatingHost, readerHost, template, available, quote, copy }) {
+export function installCoverQuote({ host, floatingHost, readerHost, agentDayHost, template, available, quote, copy }) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const entryOf = node => element(node)?.closest(FIELD);
   const activeHost = node => {
     if (doc.querySelector('.message-menu-list')) return null;
     const dialogs = doc.querySelectorAll('dialog[open]');
-    if (dialogs.length === 0) return floatingHost?.contains(element(node)) ? floatingHost : host;
+    if (dialogs.length === 0) {
+      const target = element(node);
+      if (agentDayHost?.contains(target)) return agentDayHost;
+      return floatingHost?.contains(target) ? floatingHost : host;
+    }
     if (dialogs.length === 1 && readerHost?.closest('dialog') === dialogs[0]) return readerHost;
     return null;
   };
@@ -104,7 +108,9 @@ export function installCoverQuote({ host, floatingHost, readerHost, template, av
     const start = Array.from(body.slice(0, excerpt.start)).length;
     const end = start + Array.from(excerpt.text).length;
     doc.getSelection()?.removeAllRanges();
-    return quote({ source, start, end, excerpt: excerpt.text, section: excerpt.section }, { fromReader: surface === readerHost, fromReturn, chartWords });
+    return quote({ source, start, end, excerpt: excerpt.text, section: excerpt.section }, {
+      fromReader: surface === readerHost, fromAgentDay: surface === agentDayHost, fromReturn, chartWords,
+    });
   };
   const quoteChart = (target, fromReturn = false) => {
     const chart = releaseChartQuoteSpan(target), words = entryOf(target);
@@ -119,12 +125,15 @@ export function installCoverQuote({ host, floatingHost, readerHost, template, av
     if (button && quoteChart(button)) event.stopPropagation();
   };
   readerHost?.addEventListener('click', chartClick);
+  agentDayHost?.addEventListener('click', chartClick);
   for (const surface of [host, floatingHost].filter(Boolean)) {
     surface.addEventListener('click', chartClick);
-    new DossierSelectionQuote({ host: surface, template, entryOf, selected: words => selected(words, doc),
+    const shareWithAgentDay = surface === host && agentDayHost;
+    new DossierSelectionQuote({ host: shareWithAgentDay ? host.parentElement : surface,
+      template, entryOf, selected: words => selected(words, doc),
       eligible: (_id, words) => {
-        const source = coverQuoteSource(words);
-        return source && available(source, surface);
+        const source = coverQuoteSource(words), active = activeHost(words);
+        return source && (active === surface || shareWithAgentDay && active === agentDayHost) && available(source, active);
       },
       quote: (_id, words, excerpt) => choose(words, excerpt),
       surface: {

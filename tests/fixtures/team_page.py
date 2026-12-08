@@ -195,6 +195,11 @@ def main():
                 elif request["method"] == "agent-day-messages":
                     answer = [dict(body=row[0], to=json.loads(row[1]), reply_to=row[2], topic=row[3]) for row in case.sql(
                         "SELECT body,addressees,reply_to,topic_id FROM messages WHERE author_id='owner' ORDER BY seq")]
+                elif request["method"] == "agent-day-composed":
+                    answer = []
+                    for (message_id,) in case.sql("SELECT id FROM messages WHERE author_id='owner' AND body=?", (request["body"],)):
+                        source = case.store.view("owner", "source", {"kind": "message", "id": message_id})
+                        answer.append({key: source[key] for key in ("body", "topic_id", "reply_to", "addressees", "intent", "attachments", "quotes")})
                 elif request["method"] == "inline-setup":
                     version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
                     seat = case.committed(case.command("workspace.hosted_seat_add",
