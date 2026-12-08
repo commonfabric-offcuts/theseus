@@ -508,6 +508,16 @@
 .stack-run-chevron{grid-column:3;font-size:1.12rem;line-height:1}
 @media(hover:hover){.stack-run:hover{border-color:var(--muted)}}
 .stack-run:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.stack-edit-marker{display:flex;align-items:center;width:100%;gap:.2rem;padding:5px 10px;
+  border:1px dashed var(--line);border-radius:6px;white-space:nowrap}
+.stack-edit-marker::before{content:none}
+.stack-edit-marker-arrow{margin-inline-end:.25rem;color:var(--stack-cover-accent)}
+.stack-edit-marker strong{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:650}
+.stack-edit-marker time{color:var(--stack-meta-ink);font-family:ui-monospace,monospace;font-weight:400}
+.stack-edit-marker-direction{margin-inline-start:auto;padding-inline-start:.3rem;color:var(--stack-cover-accent)}
+.stack-edit-marker:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+@media(width <= 520px){.stack-edit-marker .stack-edit-marker-sent{display:none}}
+@media(hover:hover){.stack-edit-marker:hover{border-color:var(--muted)}}
 :is(.stack-unread-disclosure,.stack-record-toggle,.stack-cover-changes)[aria-expanded=true]::before{transform:rotate(45deg)}
 .stack-record-toggle{width:100%;height:2.75rem;margin-bottom:0}
 .stack-answer-pair{
@@ -1356,6 +1366,11 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   background:var(--stack-read-sheet);color:var(--ink);font-size:.82rem;overflow-wrap:anywhere}
 .edit-echo-change{display:grid;grid-template-columns:3.3rem minmax(0,1fr);gap:.45rem;margin:.15rem 0;white-space:pre-wrap}
 .edit-echo-change strong{color:var(--muted);font-size:.76rem}
+.message-edit-history-button{display:inline-block;margin-inline-start:.45rem;font-size:.78rem;
+  color:var(--ink);text-decoration:underline;text-underline-offset:.14em;cursor:pointer}
+.message-edit-history-button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.message-edit-history:not([hidden]){margin:.2rem 0 .55rem}
+.message-edit-history-revision{min-width:0;color:var(--muted);font-size:.78rem}
 
 .starred-fold-feedback {
   display: flex;

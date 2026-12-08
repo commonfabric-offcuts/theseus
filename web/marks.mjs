@@ -229,7 +229,7 @@ export function carriesNode(doc, carries, marks = carryMarks(carries)) {
 // words were changed after it was sent (docs/message-edit.md), said last.
 export function paintAuthor(author, name, sent, marked, edited = false, carries = null, changes = null, principal = null) {
   const marks = carryMarks(carries);
-  const shows = JSON.stringify([marks, name, principal, sent, sent === null ? null : shownTime(sent), marked, edited, changes?.struck, changes?.shown()]);
+  const shows = JSON.stringify([marks, name, principal, sent, sent === null ? null : shownTime(sent), marked, edited, changes?.struck, changes?.shown(), changes?.revisedAt]);
   if (author.dataset.shows === shows) return;
   author.dataset.shows = shows;
   const details = new Map([...author.children].filter(child => ['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'].some(name => child.classList.contains(name)))

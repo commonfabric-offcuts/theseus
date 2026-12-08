@@ -37,7 +37,7 @@ export function followEdits(items, edits) {
     if (held) {
       const { body, preview, revision, edited_ms } = edited;
       const next = { ...held, body, preview, revision, edited_ms };
-      for (const key of ['edit_echo', 'previous_edit_echoes']) {
+      for (const key of ['edit_echo', 'previous_edit_echoes', 'edit_history', 'edit_placement']) {
         if (Object.hasOwn(edited, key)) next[key] = edited[key];
         else delete next[key];
       }
@@ -891,6 +891,21 @@ export class TopicViews {
       if (revisionOf(answer.items[0]) < version) throw behind();
       if (known ? this.learnRevision(answer.items[0]) : this.learnQuoted(answer.items[0])) this.paint('edited');
       return true;
+    }
+    if (key.startsWith('edit_placement:')) {
+      const id = key.slice('edit_placement:'.length);
+      if (this.messages.has(id) || !this.messages.size) return true;
+      const windowEpoch = this.windowEpoch, windowReadStart = this.windowKnowledge;
+      const answer = await this.named(id, read, current);
+      if (typeof answer === 'boolean') return answer;
+      const item = answer.items?.[0];
+      if (!item) return true;
+      if (item.id !== id || item.topic_id !== this.topicId || answer.items.length !== 1)
+        throw invalid('The edited reply answer is for another message.');
+      if (revisionOf(item) < version) throw behind();
+      const root = item.edit_placement?.root_id;
+      if (!root || ![...this.messages.values()].some(each => each.id === root || each.stack_position?.root_id === root)) return true;
+      return this.messagesPage(answer, { anchored: true, sparse: true, cursor: Number.MAX_SAFE_INTEGER, windowEpoch, windowReadStart });
     }
     if (key.startsWith('yours:')) {
       // The person's own note or saved reply on a message changed (an actor-scope change, item 127): a card this

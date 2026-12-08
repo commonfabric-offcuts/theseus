@@ -614,20 +614,21 @@ def edit_echo_metadata(db, message_id, current, number=None):
 
 
 def edit_echo_summaries(db, message_id, current):
-    """Return the newest revision in each group within the indexed edit window."""
-    groups = {}
+    """Return the grouped summaries and the revision keys in the indexed edit window."""
+    groups, history = {}, []
     for row in db.execute("SELECT revision,edited_ms,edit_echo FROM message_revisions WHERE message_id=? "
                           "AND revision BETWEEN ? AND ? AND edit_echo IS NOT NULL ORDER BY revision DESC",
                           (message_id, max(2, current - EDIT_ECHO_LOOKBACK + 1), current)):
         metadata = json.loads(row["edit_echo"])
         group = metadata["group_revision"]
+        history.append([row["revision"], row["edited_ms"], group])
         if group in groups:
             continue
         # A topic page may show current words. An exact source read owns the
         # permission check for words that have since been replaced.
         groups[group] = dict(metadata, revision=row["revision"], edited_ms=row["edited_ms"],
                              summary=metadata["summary"] if row["revision"] == current else "Revised wording")
-    return list(groups.values())
+    return list(groups.values()), history
 
 
 def _person_exposed_revision(db, actor, message_id):
@@ -830,6 +831,10 @@ class MessageEdit:
         unread_again = self._unread_again(db, message, readers, current) if self._actor_kind(db, actor) == "agent" else 0
         for reader in readers:
             self._change(db, "actor", reader, "edit", message["id"], number)
+            if echo is not None and self._actor_kind(db, reader) == "human":
+                # A substantive edit may bring a reply outside the loaded
+                # window into a dossier already drawn in this topic.
+                self._change(db, "actor", reader, "edit_placement", message["topic_id"] + "/" + message["id"], number)
         refresh_version = self._complete_refresh(db, actor, message, "message_refresh", number)
         return (dict(result, corrections=len(exposed), unread_again=unread_again),
                 [{"kind": "message", "id": message["id"], "version": number}] +

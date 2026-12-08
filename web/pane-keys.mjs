@@ -70,7 +70,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.matches?.('.dossier-cover summary, .dossier-cover a[href], .cover-example-button, .cover-settled-rule, .cover-wait-more') && host.contains(at)) return null;
   if (at?.matches?.('.cover-evidence-toggle') && host.contains(at)) return null;
   if (at?.matches?.('.stack-record-toggle, .stack-cover-changes, .stack-cover-history-control, .stack-cover-revision-summary') && host.contains(at)) return null;
-  if (at?.matches?.('.stack-run, .stack-run-more, .reply-echo-marker') && host.contains(at)) return null;
+  if (at?.matches?.('.stack-run, .stack-run-more, .reply-echo-marker, .stack-edit-marker, .message-edit-history-button') && host.contains(at)) return null;
   if (at?.closest?.('.archive-trash') && at.matches?.('summary, button')) return null;
   if (at?.matches?.('.tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
   if (at?.matches?.('#things button[data-open-dossier]') && !at.closest('[inert], [hidden]') &&

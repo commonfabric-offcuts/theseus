@@ -471,6 +471,26 @@ the card or the Reader's ⋯. ⌘↑, ⌘↓ and the Reader's step buttons do no
 while its edit is open. If starting Edit is delayed and a newer action
 takes focus, the card releases the edit session and keeps its draft.
 
+In a dossier, a substantive revision moves a reply after the messages that
+were already there when the revision landed. A reply that was already last
+keeps its place. The dossier's first message and mechanical corrections keep
+their places. A moved reply leaves one marker at its most recent previous
+place. Opening the editor, typing and cancelling leave the card in place.
+
+For a moved reply, `topic_messages` includes `edit_placement`: the canonical
+dossier `root_id`, the current `position` and `previous` position, and the
+corresponding `at_ms` and `previous_ms`. Each position is a pair of integers:
+the sequence of the last send before that position and a tie offset (zero for
+a send). Receipts break equal timestamp ties. Core derives these positions
+from send times and substantive revisions of the reader-visible members of a
+dossier only when the page includes an edited reply. It returns only the two
+positions of each moved reply on that page. The page can order a partially
+loaded dossier without reading its earlier words. The initial dossier preview
+can include one older reply that moved to its end without advancing the
+earlier reply cursor. A substantive edit also gives people a topic-scoped
+placement notice in their actor changes. A page showing that topic can read
+the edited reply by identity and admit it to a dossier it already holds.
+
 Opening Edit takes the message's edit session in Core
 (`web/message-edit-writing.mjs`): the page names this device by a holder, an
 identifier it keeps on the device (in IndexedDB, under a Web Lock, so one tab
@@ -550,7 +570,10 @@ What the edit mode shows (`web/message-edit.mjs`):
   OUTCOME_REACHED), Save is off and Cancel leaves.
 
 A message's author line, and the Reader's provenance, say "Edited" once it has
-been.
+been. For a substantive edit of a dossier's first message or a reply that
+moved, the feed gives the revision time and Changes in that card instead.
+Changes names each substantive revision in Core's existing edit window and
+uses the existing exact-source permission check when its diff is opened.
 
 ### Added and removed words
 

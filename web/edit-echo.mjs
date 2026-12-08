@@ -1,5 +1,7 @@
 // Each row owns one on-demand read. Its revision, topic and connection to the
 // open dossier must still match when the source arrives.
+import { timeNode } from './times.mjs';
+
 const parts = new WeakMap();
 const unavailable = 'Changes for this revision are unavailable.';
 
@@ -76,5 +78,64 @@ export function activateEditEcho(row, item, echo, latest, read) {
     } catch {
       if (current()) panel.textContent = unavailable;
     }
+  };
+}
+
+const histories = new WeakMap();
+
+export function cardRevisionTime(item) {
+  return (item.edit_placement || item.stack_position?.root_id === item.id) ? item.edit_echo?.edited_ms : null;
+}
+
+export function paintCardEditHistory(author, item, read) {
+  const latest = item.edit_echo, doc = author.ownerDocument;
+  let history = histories.get(author);
+  if (!Number.isSafeInteger(cardRevisionTime(item)) || item.withheld || item.removal || item.withdrawal) {
+    history?.control.remove(); history?.panel.remove();
+    histories.delete(author);
+    return;
+  }
+
+  if (!history) {
+    const control = element(doc, 'span', 'message-edit-history-button', 'Changes');
+    control.tabIndex = 0;
+    control.setAttribute('role', 'button');
+    const panel = element(doc, 'div', 'message-edit-history');
+    panel.id = `edit-history-${item.id}`;
+    panel.hidden = true;
+    panel.onclick = event => event.stopPropagation();
+    control.setAttribute('aria-controls', panel.id);
+    control.setAttribute('aria-expanded', 'false');
+    histories.set(author, history = { control, panel, revision: null });
+  }
+  const { control, panel } = history;
+  if (history.revision !== item.revision) {
+    history.revision = item.revision;
+    control.setAttribute('aria-expanded', 'false');
+    panel.hidden = true;
+    panel.replaceChildren();
+  }
+  if (control.parentElement !== author) author.append(control);
+  if (panel.previousElementSibling !== author) author.after(panel);
+  const toggle = event => {
+    event.preventDefault(); event.stopPropagation();
+    panel.hidden = !panel.hidden;
+    control.setAttribute('aria-expanded', String(!panel.hidden));
+    if (panel.hidden) { panel.replaceChildren(); return; }
+    const echoes = item.edit_history?.map(([revision, edited_ms, group_revision]) =>
+      ({ revision, edited_ms, group_revision })) ?? [latest, ...item.previous_edit_echoes ?? []];
+    for (const echo of echoes) {
+      const label = element(doc, 'span', 'message-edit-history-revision', `Revision ${echo.revision} · `);
+      label.append(timeNode(echo.edited_ms, doc));
+      const row = makeEditEcho(doc, `${panel.id}-${echo.revision}`, label);
+      parts.get(row).toggle.textContent = 'Show diff';
+      activateEditEcho(row, item, echo, echo.revision === latest.revision, read);
+      panel.append(row);
+    }
+  };
+  control.onclick = toggle;
+  control.onkeydown = event => {
+    if (event.isComposing || event.repeat || event.key !== 'Enter' && event.key !== ' ') return;
+    toggle(event);
   };
 }

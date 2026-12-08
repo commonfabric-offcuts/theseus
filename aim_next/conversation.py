@@ -911,6 +911,7 @@ class Conversation:
 
     def _view_topic_dossiers(self, db, actor, args):
         from .dossier_feed import PAGE_SIZE, REPLIES, cursor_key, key, page_roots, recent_members
+        from .edit_placement import latest_moved_reply
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(PAGE_SIZE, _page_size(args))
         context = {}
@@ -921,6 +922,10 @@ class Conversation:
         for root, replies in members.items():
             preview_ids.append(root)
             preview_ids.extend(row["id"] for row in replies[:REPLIES])
+            if replies:
+                moved = latest_moved_reply(db, actor, root, context)
+                if moved is not None and moved not in preview_ids:
+                    preview_ids.append(moved)
         answer = self._view_topic_messages(db, actor, {"topic_id": topic["id"]}, dossier_preview_ids=preview_ids,
                                            dossier_context=context)
         handed = {item["id"] for item in answer["items"]}
@@ -1081,9 +1086,11 @@ class Conversation:
             # struck through (item 614); measured with the item.
             item["struck"] = None if item["withheld"] else struck(db, actor, item["id"], item["revision"], whole, cut if item["preview"] else None)
             if item["revision"] > 1 and not item["withheld"] and not removal_value(db, item["id"]):
-                echoes = edit_echo_summaries(db, item["id"], item["revision"])
+                echoes, history = edit_echo_summaries(db, item["id"], item["revision"])
                 if echoes:
                     item["edit_echo"] = echoes[0]
+                    if len(history) > len(echoes):
+                        item["edit_history"] = history
                 if len(echoes) > 1:
                     item["previous_edit_echoes"] = echoes[1:]
             encoded = len(_json(plain(item)).encode("utf-8")) + 1
@@ -1118,6 +1125,8 @@ class Conversation:
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
         act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
+        from .edit_placement import edit_placement_fields
+        edit_placement_fields(db, actor, items, dossier_context if dossier_context is not None else {})
         # Whether each of the reader's own messages still waits for a reply (item 475), until the first reply from anyone else.
         awaiting_fields(db, actor, topic, items)
         from .dossier_move import membership_revision
