@@ -28,6 +28,7 @@ from aim_next.store import Store, initialize
 
 APPROVAL = ({'test@example.test', 'forwarder@gmail.com'}, 'fixture-policy')
 GMAIL_DMARC = 'mx.google.com; dmarc=pass header.from=example.test'
+FIXTURE_REQUEST = {'subject': 'Fixture mail', 'note': 'Hello from an isolated fixture.\n~~~'}
 
 
 def email_with_attachment(sender='Example <test@example.test>', authentication=(GMAIL_DMARC,)):
@@ -66,10 +67,13 @@ class MailWatcherTest(unittest.TestCase):
         self.state = Path(directory.name) / 'cursor.json'
         self.inbox = TestInbox()
         self.delivered = {}
+        self.delivery_metadata = {}
 
-    def publish(self, operation, body):
+    def publish(self, operation, body, mail_delivery=None):
         previous = self.delivered.setdefault(operation, body)
         self.assertEqual(previous, body)
+        previous_metadata = self.delivery_metadata.setdefault(operation, mail_delivery)
+        self.assertEqual(previous_metadata, mail_delivery)
 
     def catch_up(self, publish=None, approval=APPROVAL):
         publish = publish or self.publish
@@ -96,7 +100,7 @@ class MailWatcherTest(unittest.TestCase):
         )
         for uid, (sender, auth, _) in enumerate(cases, 21):
             self.inbox.mail[uid] = email_with_attachment(sender, auth)
-        with patch.object(watcher, 'message_text', wraps=watcher.message_text) as render:
+        with patch.object(watcher, 'message_preview', wraps=watcher.message_preview) as render:
             self.catch_up()
         self.assertEqual(render.call_count, 3)
         for uid, (sender, _, accepted) in enumerate(cases, 21):
@@ -108,6 +112,93 @@ class MailWatcherTest(unittest.TestCase):
                 else:
                     self.assertEqual(body, f'Held: an email from {sender}, not from an approved sender.')
         self.assertEqual(json.loads(self.state.read_text())['uid'], 20 + len(cases))
+
+    def test_mail_provenance_distinguishes_allowlist_forwarding_and_held_mail(self):
+        self.catch_up()
+        forwarding = 'spf=pass smtp.mailfrom=forwarder+caf_=inbox=example.test@gmail.com'
+        self.inbox.mail[21] = email_with_attachment()
+        self.inbox.mail[22] = email_with_attachment(authentication=(GMAIL_DMARC + '; ' + forwarding,))
+        self.inbox.mail[23] = email_with_attachment(sender='other@example.test')
+        self.inbox.mail[24] = email_with_attachment(authentication=(GMAIL_DMARC + '; ' + forwarding.replace('=pass', '=fail'),))
+        self.inbox.mail[25] = email_with_attachment(authentication=(GMAIL_DMARC + '; dmarc=fail header.from=example.test',))
+        self.inbox.mail[26] = email_with_attachment(sender='forwarder@gmail.com',
+                                                    authentication=('mx.google.com; dmarc=pass header.from=gmail.com',))
+        ambiguous = GMAIL_DMARC + '; dmarc=fail header.from=example.test header.from=example.test'
+        self.inbox.mail[27] = email_with_attachment(authentication=(ambiguous,))
+        self.catch_up()
+        self.assertEqual(self.delivery_metadata['mail-fixture-7-21'], {
+            'admission_path': 'dmarc_allowlist', 'approved_from': 'test@example.test', 'request': FIXTURE_REQUEST,
+        })
+        self.assertEqual(self.delivery_metadata['mail-fixture-7-22'], {
+            'admission_path': 'forwarded', 'approved_from': None,
+        })
+        self.assertIsNone(self.delivery_metadata['mail-fixture-7-23'])
+        self.assertEqual(self.delivery_metadata['mail-fixture-7-24'], self.delivery_metadata['mail-fixture-7-22'])
+        self.assertIsNone(self.delivery_metadata['mail-fixture-7-25'])
+        self.assertEqual(self.delivery_metadata['mail-fixture-7-26']['request'], FIXTURE_REQUEST)
+        self.assertIsNone(self.delivery_metadata['mail-fixture-7-27'])
+
+    def test_request_excludes_forwarded_and_quoted_content_and_automatic_notices(self):
+        self.catch_up()
+        mail = EmailMessage()
+        mail['From'] = 'test@example.test'
+        mail['Authentication-Results'] = GMAIL_DMARC
+        mail['Subject'] = 'Fwd: Earlier subject'
+        mail.set_content('Please review my note.\n\n---------- Forwarded message ---------\nOld request text.')
+        self.inbox.mail[21] = mail.as_bytes()
+        mail.set_content('<p>Please review my note.</p><blockquote><p>Old request text.</p></blockquote>', subtype='html')
+        self.inbox.mail[22] = mail.as_bytes()
+        mail['Auto-Submitted'] = 'auto-replied'
+        self.inbox.mail[23] = mail.as_bytes()
+        del mail['Auto-Submitted']
+        mail.set_content('> Old request text.')
+        self.inbox.mail[24] = mail.as_bytes()
+        mail.replace_header('Subject', 'Status')
+        mail.set_content('On Tuesday,\nsomeone wrote:\nOld request text.')
+        mail.add_alternative('<blockquote><p>Old request text.</p></blockquote>', subtype='html')
+        self.inbox.mail[25] = mail.as_bytes()
+        mail.clear_content()
+        mail.set_content('Old request text.')
+        mail['In-Reply-To'] = '<earlier@example.test>'
+        self.inbox.mail[26] = mail.as_bytes()
+        del mail['In-Reply-To']
+        mail.set_content('A note in an unsupported charset.')
+        mail.set_param('charset', 'fixture-unsupported')
+        self.inbox.mail[27] = mail.as_bytes()
+        mail.set_content('\n' * (watcher.REQUEST_NOTE_LIMIT + 10) + '> Old request text.')
+        self.inbox.mail[28] = mail.as_bytes()
+        self.catch_up()
+        for uid in (21, 22):
+            operation = f'mail-fixture-7-{uid}'
+            self.assertIn('Old request text.', self.delivered[operation])
+            self.assertEqual(self.delivery_metadata[operation]['request'], {
+                'subject': '', 'note': 'Please review my note.',
+            })
+        for uid in (23, 24, 25, 26, 27, 28):
+            self.assertNotIn('request', self.delivery_metadata[f'mail-fixture-7-{uid}'])
+
+    def test_request_requires_plain_and_html_notes_to_agree(self):
+        self.catch_up()
+        mail = EmailMessage()
+        mail['From'] = 'test@example.test'
+        mail['Authentication-Results'] = GMAIL_DMARC
+        mail['Subject'] = 'Review request'
+        note = 'Please review the weekly summary.'
+        mail.set_content(note)
+        mail.add_alternative('<p>Please review the monthly summary.</p>', subtype='html')
+        self.inbox.mail[21] = mail.as_bytes()
+        mail.clear_content()
+        mail.set_content(note)
+        mail.add_alternative('<p>Please review the<br>weekly summary.</p>', subtype='html')
+        self.inbox.mail[22] = mail.as_bytes()
+        self.catch_up()
+        self.assertIn(note, self.delivered['mail-fixture-7-21'])
+        self.assertEqual(self.delivery_metadata['mail-fixture-7-21'], {
+            'admission_path': 'dmarc_allowlist', 'approved_from': 'test@example.test',
+        })
+        self.assertEqual(self.delivery_metadata['mail-fixture-7-22']['request'], {
+            'subject': 'Review request', 'note': note,
+        })
 
     def test_held_address_is_one_line_and_at_most_eighty_characters(self):
         self.catch_up()
@@ -180,7 +271,10 @@ class MailWatcherTest(unittest.TestCase):
         self.assertEqual(len(self.delivered), 1)
         self.inbox.mail[21] = email_with_attachment()
 
-        def unavailable(operation, body):
+        def unavailable(operation, body, mail_delivery):
+            self.assertEqual(mail_delivery, {
+                'admission_path': 'dmarc_allowlist', 'approved_from': 'test@example.test', 'request': FIXTURE_REQUEST,
+            })
             raise watcher.DeliveryUnavailable
 
         with self.assertRaises(watcher.DeliveryUnavailable):
@@ -189,6 +283,9 @@ class MailWatcherTest(unittest.TestCase):
         self.catch_up()
         self.assertEqual(len(self.delivered), 2)
         self.assertEqual(self.inbox.fetched, [21])
+        self.assertEqual(self.delivery_metadata['mail-fixture-7-21'], {
+            'admission_path': 'dmarc_allowlist', 'approved_from': 'test@example.test', 'request': FIXTURE_REQUEST,
+        })
         self.assertEqual(json.loads(self.state.read_text())['uid'], 21)
         self.assertNotIn('pending', json.loads(self.state.read_text()))
 
@@ -203,13 +300,14 @@ class MailWatcherTest(unittest.TestCase):
         self.catch_up()
         for uid in (21, 22, 23):
             self.inbox.mail[uid] = email_with_attachment()
-        real_preview = watcher.message_text(self.inbox.mail[23])
-        with patch.object(watcher, 'message_text', side_effect=[
+        real_preview = watcher.message_preview(self.inbox.mail[23], permit_request=True)
+        with patch.object(watcher, 'message_preview', side_effect=[
                 ValueError('private header'), RecursionError('private content'), real_preview]):
             self.catch_up()
         self.assertEqual(self.delivered['mail-fixture-7-21'], 'Email UID 21 could not be read (ValueError).')
         self.assertEqual(self.delivered['mail-fixture-7-22'], 'Email UID 22 could not be read (RecursionError).')
-        self.assertEqual(self.delivered['mail-fixture-7-23'], real_preview)
+        self.assertEqual(self.delivered['mail-fixture-7-23'], real_preview[0])
+        self.assertNotIn('request', self.delivery_metadata['mail-fixture-7-21'])
         self.assertEqual(json.loads(self.state.read_text())['uid'], 23)
         self.catch_up()
         self.assertEqual(self.inbox.fetched, [21, 22, 23])
@@ -219,7 +317,7 @@ class MailWatcherTest(unittest.TestCase):
                b'Subject: =?utf-8?Q?alpha=0D=0Abeta=C2=85gamma=E2=80=A8delta?=\r\n'
                b'Content-Disposition: attachment; filename*=UTF-8\'\'part%0D%0Aname.txt\r\n'
                b'\r\nFixture.')
-        preview = watcher.message_text(raw)
+        preview, _ = watcher.message_preview(raw)
         self.assertIn('\nSubject: alpha  beta gamma delta\n', preview)
         self.assertIn('\nAttachments: part  name.txt\n', preview)
 
@@ -696,7 +794,8 @@ class MailCoreTest(unittest.TestCase):
             self.assertEqual(made['status'], 'committed', made)
             owner = root / 'owner.json'
             mail = root / 'mail.json'
-            for actor, profile in (('owner', owner), ('mail', mail)):
+            kalyan = root / 'kalyan.json'
+            for actor, profile in (('owner', owner), ('mail', mail), ('kalyan', kalyan)):
                 write_profile(profile, str(database), instance, actor, binding=binding)
             cli = watcher.ROOT / 'bin' / 'aim-next'
             opening = 'open-fixture-mail'
@@ -706,6 +805,25 @@ class MailCoreTest(unittest.TestCase):
                                      '--with', 'mail,kalyan', '--title', 'Mail', '--operation', opening, 'Isolated fixture'],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(opened.returncode, 0, opened.stderr)
+            approved_delivery = {
+                'admission_path': 'dmarc_allowlist', 'approved_from': 'test@example.test', 'request': FIXTURE_REQUEST,
+            }
+            trusted_delivery = dict(approved_delivery, instruction_eligible=True)
+            denied = core.command('owner', {
+                'v': 1, 'instance_id': instance, 'kind': 'message.post', 'operation_id': 'mail-fixture-other-actor',
+                'target': {'topic_id': topic}, 'expected': {'authority': authority},
+                'args': {'body': 'An informational note.', 'intent': 'tell', 'addressees': ['kalyan'],
+                         'mail_delivery': approved_delivery},
+            })
+            self.assertEqual(denied['error']['code'], 'FORBIDDEN', denied)
+            refused_forward = core.command('mail', {
+                'v': 1, 'instance_id': instance, 'kind': 'message.post', 'operation_id': 'mail-fixture-invalid-forward',
+                'target': {'topic_id': topic}, 'expected': {'authority': authority},
+                'args': {'body': 'An informational note.', 'intent': 'tell', 'addressees': ['kalyan'],
+                         'mail_delivery': {'admission_path': 'forwarded', 'approved_from': None,
+                                           'request': FIXTURE_REQUEST}},
+            })
+            self.assertEqual(refused_forward['error']['code'], 'INVALID_ARGUMENT', refused_forward)
             outbox = root / 'outbox'
             outbox.mkdir(mode=0o700)
             real_call = watcher.Publisher.call
@@ -733,15 +851,19 @@ class MailCoreTest(unittest.TestCase):
 
             cursor = root / 'inbox-cursor.json'
             saved = dict(identity='fixture', validity=7, uid=20, skipped=None,
-                         pending=dict(uid=21, body='Fixture mail body', kind='preview', approval=APPROVAL[1]))
+                         pending=dict(uid=21, body='Fixture mail body', kind='preview', approval=APPROVAL[1],
+                                      mail_delivery=approved_delivery))
             watcher.save_cursor(cursor, saved)
             with patch.object(watcher.Publisher, 'call', post_with_work_context):
                 watcher.deliver_pending(cursor, saved, 'mail-fixture-7', publish, APPROVAL[1])
             self.assertEqual(len(attempts), 1)
             self.assertIn('post', attempts[0])
+            self.assertNotIn(approved_delivery['approved_from'], ' '.join(attempts[0]))
             self.assertEqual(json.loads(cursor.read_text())['uid'], 21)
             self.assertNotIn('pending', json.loads(cursor.read_text()))
-            publish('mail-fixture-7-21', 'A retry must use the saved body')
+            publish('mail-fixture-7-21', 'A retry must use the saved body', {
+                'admission_path': 'forwarded', 'approved_from': None,
+            })
             saved.update(uid=20, pending=dict(uid=21, body='Legacy copy of an already posted email'))
             watcher.save_cursor(cursor, saved)
             attempts.clear()
@@ -754,10 +876,31 @@ class MailCoreTest(unittest.TestCase):
             messages = [item for item in items if item['message']['author_id'] == 'mail']
             self.assertEqual(len(messages), 1, items)
             self.assertIn('addressed', messages[0]['reasons'])
-            source = core.view('kalyan', 'source', {'source_ref': {'kind': 'message', 'id': messages[0]['message_id']}})
+            ref = {'source_ref': {'kind': 'message', 'id': messages[0]['message_id']}}
+            source = core.view('kalyan', 'source', ref)
             self.assertEqual(source['body'], 'Fixture mail body')
             self.assertEqual(source['addressees'], ['kalyan'])
             self.assertEqual(source['intent'], 'tell')
+            self.assertEqual(source['mail_delivery'], trusted_delivery)
+            self.assertNotIn('mail_delivery', core.view('owner', 'source', ref))
+            publish('mail-fixture-7-notice', 'Informational mail_delivery notice')
+            page = core.view('kalyan', 'topic_messages', {'topic_id': topic})['items']
+            addressed = {item['body']: item for item in page if item['author_id'] == 'mail'}
+            self.assertEqual(addressed['Fixture mail body']['mail_delivery'], trusted_delivery)
+            self.assertNotIn('mail_delivery', addressed['Informational mail_delivery notice'])
+            read = subprocess.run(['/usr/bin/python3', '-I', str(cli), '--profile', str(kalyan),
+                                   'read', topic], capture_output=True, text=True, check=False)
+            self.assertEqual(read.returncode, 0, read.stderr)
+            self.assertIn(
+                '[Mail delivery: approved From test@example.test, domain DMARC pass, request eligible]', read.stdout
+            )
+            edited = core.command('mail', {
+                'v': 1, 'instance_id': instance, 'kind': 'message.edit', 'operation_id': 'mail-fixture-edit',
+                'target': {'message_id': messages[0]['message_id']},
+                'expected': {'authority': authority, 'message_revision': 1}, 'args': {'body': 'Corrected preview'},
+            })
+            self.assertEqual(edited['status'], 'committed', edited)
+            self.assertNotIn('mail_delivery', core.view('kalyan', 'source', ref))
 
 
 if __name__ == '__main__':
