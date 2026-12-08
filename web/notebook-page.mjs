@@ -15,7 +15,7 @@ import { NotebookEditHistory } from './notebook-edit-history.mjs';
 import { NotebookWriting, notebookStore, mergeCardContent } from './notebook-writing.mjs';
 import { NotebookImages } from './notebook-images.mjs';
 import { ImagePick, paintThumb, readInTurn } from './image-pick.mjs';
-import { openAttachment, removedAttachmentText } from './attachment-open.mjs';
+import { attachmentActions, bindAttachmentMenu, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
 import { lineText } from './lines.mjs';
 import { DRAFT_TIP } from './topic-navigation.mjs';
 import { NotebookViews } from './notebook-view.mjs';
@@ -1051,7 +1051,24 @@ export class NotebookPage extends DeckPage {
     caption.textContent=name+state;
     if(local||own?.ready?.inline||(!own&&attached?.inline))paintThumb(figure,'card:'+image.id,async()=>local??(own?.ready
       ?(await this.api.media(this.bootstrap.instance_id,{...own.ready,id:own.ready.media_id})).blob
-      :(await this.api.media(this.bootstrap.instance_id,attached,w.base.source.source_ref)).blob),img=>caption.before(img),{inlineName:name});
+      :(await this.api.media(this.bootstrap.instance_id,attached,w.base.source.source_ref)).blob),img=>caption.before(img),
+      local || own ? { inlineName: name } : { alt: name, cardControl: true });
+    if (attached?.inline && !attached.removal && !local) this.attachmentMenu(figure, attached, w, true);
+  }
+  attachmentOptions(host, attachment, writing, inline = false) {
+    const { source_ref: source, owner_scope: scope } = writing.base.source;
+    const current = () => host.isConnected && !host.closest('[hidden]') && this.writing === writing &&
+      writing.base?.source.source_ref.revision === source.revision && writing.base.source.attachments.some(file =>
+        file.id === attachment.id && file.sha256 === attachment.sha256 && !file.removal);
+    return { attachment, source, scope, topicId: scope?.kind === 'topic' ? scope.id : null,
+      api: this.api, instanceId: this.bootstrap.instance_id, current, inline, notice: failure => {
+        this.imageError = failure ? lineText([`${attachment.name}:`, failure]) : '';
+        this.writingChanged();
+      } };
+  }
+  attachmentMenu(host, attachment, writing, inline) {
+    bindAttachmentMenu(host, { ...attachmentActions(this.attachmentOptions(host, attachment, writing, inline)),
+      anchor: () => host.querySelector('img') });
   }
   // × on an image in a card box: it leaves the card, and the page, unless another card still shows it; Undo, or its
   // line written again, puts it back (keepNamed).
@@ -1090,17 +1107,6 @@ export class NotebookPage extends DeckPage {
         row.removeButton.type=row.retryButton.type='button';
         row.removeButton.onclick=()=>this.images.remove(row.item.id).catch(error=>{this.imageError=error.message;this.writingChanged();});
         row.retryButton.onclick=()=>this.images.run(row.item.own);
-        row.openButton.onclick=()=>{
-          const attachment=row.item.descriptor, ref=this.writing?.base?.source.source_ref, writing=this.writing;
-          if(!ref||attachment?.inline!==false||attachment.removal)return;
-          const current=()=>row.isConnected&&!row.closest('[hidden]')&&this.writing===writing&&row.item.descriptor?.sha256===attachment.sha256&&
-            writing.base?.source.source_ref.id===ref.id&&writing.base.source.source_ref.revision===ref.revision;
-          const read=async()=>(await this.api.media(this.bootstrap.instance_id,attachment,ref)).blob;
-          return openAttachment(row.openButton,{name:attachment.name,read,current,notice:failure=>{
-            this.imageError=failure?lineText([`${attachment.name}:`,failure]):'';
-            this.writingChanged();
-          }});
-        };
         row.append(row.words,row.openButton,row.removeButton,row.retryButton);
       }
       row.item=item;
@@ -1109,10 +1115,12 @@ export class NotebookPage extends DeckPage {
       row.removeButton.disabled=row.retryButton.disabled=w.readOnly;
       row.removeButton.hidden=w.reading;
       row.retryButton.hidden=!item.own?.error||w.reading;
-      row.openButton.hidden=descriptor?.inline!==false;
+      const published = descriptor && w.base?.source.attachments.some(file => file.id === descriptor.id && !file.removal);
+      row.openButton.hidden = !published || descriptor.inline !== false;
       row.words.hidden=!row.openButton.hidden;
-      row.openButton.textContent=`Open ${item.name}`;
+      if (!row.openButton.hidden) sentFileTile(row.openButton, this.attachmentOptions(row, descriptor, w));
       if(item.own?.bytes||descriptor?.inline)paintThumb(row,item.id,async()=>(item.own?.bytes?new Blob([item.own.bytes],{type:item.own.type}):null)??(await this.api.media(this.bootstrap.instance_id,descriptor,item.own?undefined:w.base.source.source_ref)).blob);
+      if (published && descriptor.inline) this.attachmentMenu(row, descriptor, w, true);
       rows.push(row);
     }
     for(const {id,descriptor} of removed){

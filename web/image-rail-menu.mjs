@@ -129,11 +129,25 @@ export class ImageArchive {
       args: { through: plan.before.through, ...(typeof plan.before.key === 'number' ? { key: plan.before.key } : {}) } };
     return () => this.perform(handles, { ...plan, request: undo, label: 'Undo message action', undo: true, disabled: false }, current);
   }
+  item(handles, plan, current, notice) {
+    return { label: plan.label, glyph: 'archive', description: 'For you, including replies in its dossier', act: async () => {
+      if (!current()) return;
+      try {
+        const undo = await this.perform(handles, plan, current);
+        if (current()) {
+          notice(plan.undo ? 'Message action undone.' : plan.request.args.through === null ? 'Message brought back.' : 'Message archived, for you only.', undo);
+          handles.menuChanged?.();
+        }
+      } catch (error) { if (current()) notice(error.message); }
+    } };
+  }
 }
+
+export const fileArchive = new ImageArchive();
 
 export class ImageRailMenu {
   constructor(rail) {
-    this.rail = rail; this.serial = 0; this.archive = new ImageArchive();
+    this.rail = rail; this.serial = 0; this.archive = fileArchive;
     this.cancelDoor = menuDoor(rail.holder, target => {
       const row = target.closest?.('[data-rail-image], [data-rail-file]');
       return rail.handles && row && rail.holder.contains(row) &&
@@ -205,10 +219,7 @@ export class ImageRailMenu {
           address: () => inline ? imageAddress(image) : placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
           notice: words => this.notice(words) }),
         ...railTileTagChoice(row, () => perform(() => handles.tagRailResource?.(row, anchor))),
-        ...(plan ? [{ label: plan.label, glyph: 'archive', description: 'For you, including replies in its dossier', act: () => perform(async () => {
-          const undo = await this.archive.perform(handles, plan, current);
-          if (current()) { this.notice(plan.undo ? 'Message action undone.' : plan.request.args.through === null ? 'Message brought back.' : 'Message archived, for you only.', undo); handles.menuChanged?.(); }
-        }) }] : []),
+        ...(plan ? [this.archive.item(handles, plan, active, (words, undo) => this.notice(words, undo))] : []),
       ];
       this.menu = openMessageMenu({ anchor, at, label, items, sheet: true, status: archiveError?.message ?? null,
         doc: rail.doc, win: rail.win });

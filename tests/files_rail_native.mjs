@@ -45,15 +45,19 @@ try {
   });
   const press = locator => phone ? locator.tap() : locator.click();
   const readsOf = id => report.requests.filter(request => request.media_id === id);
-  const download = async (activate, id, expectedName, content, source) => {
+  const openFilePage = async (activate, id, expectedName, content, source) => {
     const before = readsOf(id).length;
-    const [savedFile] = await Promise.all([page.waitForEvent('download'), activate()]);
+    const [tab] = await Promise.all([context.waitForEvent('page'), activate()]);
+    await tab.getByRole('heading', { name: expectedName, exact: true }).waitFor();
+    assert.equal(await tab.evaluate(() => window.opener === null), true);
+    const [savedFile] = await Promise.all([tab.waitForEvent('download'), tab.getByRole('link', { name: 'Download' }).click()]);
     assert.equal(savedFile.suggestedFilename(), expectedName);
     assert.deepEqual(await readFile(await savedFile.path()), Buffer.from(content));
     assert.equal(readsOf(id).length, before + 1);
     for (const [key, value] of Object.entries(source)) assert.equal(readsOf(id).at(-1).source_ref[key], value);
+    await tab.close();
   };
-  const preview = async (activate, sourceId, tag) => {
+  const preview = async (activate, source, tag, mediaId = 'fixture-rail-files-media-0') => {
     const [popup, response] = await Promise.all([
       context.waitForEvent('page'),
       context.waitForEvent('response', { predicate: response => new URL(response.url()).pathname === '/api/media/pdf-preview' }),
@@ -64,8 +68,8 @@ try {
     assert.equal(request.method(), 'POST');
     assert.equal((await request.allHeaders()).origin, origin);
     assert.equal((await request.allHeaders()).authorization, undefined);
-    assert.equal(fields.get('message_id'), sourceId);
-    assert.equal(fields.get('media_id'), 'fixture-rail-files-media-0');
+    for (const [key, value] of Object.entries(source)) assert.equal(fields.get(key), value);
+    assert.equal(fields.get('media_id'), mediaId);
     assert.equal(fields.get('sha256'), createHash('sha256').update(pdf).digest('hex'));
     assert.match(headers['content-disposition'], /^inline;/);
     assert.equal(headers['content-type'], 'application/pdf');
@@ -89,7 +93,7 @@ try {
     assert.ok(paint && paint.height >= 25, 'The native viewer painted the PDF fixture');
     report.preview ??= [];
     report.preview.push({ tag, status: response.status(), headers, paint });
-    assert.equal(readsOf('fixture-rail-files-media-0').length, 0);
+    assert.equal(readsOf(mediaId).length, 0);
     await popup.close();
   };
   await page.goto(origin + '/?topic=t1');
@@ -125,7 +129,7 @@ try {
   await tile.scrollIntoViewIfNeeded();
   await page.screenshot({ path: out + '/files-rail.png' });
   const messageRef = { kind: 'message', id: posted.result.message_id };
-  await preview(() => press(tile), messageRef.id, 'pointer');
+  await preview(() => press(tile), { message_id: messageRef.id }, 'pointer');
   if (!phone) {
     await tile.focus();
     await page.keyboard.press('Tab');
@@ -133,13 +137,13 @@ try {
     assert.equal(await tile.evaluate(node => document.activeElement === node), true);
     assert.equal(await tile.evaluate(node => getComputedStyle(node).outlineWidth), '2px');
     await page.screenshot({ path: out + '/files-rail-focus.png' });
-    await preview(() => page.keyboard.press('Enter'), messageRef.id, 'return');
+    await preview(() => page.keyboard.press('Enter'), { message_id: messageRef.id }, 'return');
   }
   report.checks.push('Files opens an authorized sandboxed PDF in its native viewer with the same tile geometry.');
   await page.goto(origin + '/?topic=t1&page=file-references');
   const sheet = page.locator('.notebook-sheet-page:not([hidden])');
-  const pdfButton = sheet.getByRole('button', { name: 'Open ' + name, exact: true });
-  const textButton = sheet.getByRole('button', { name: 'Open Field notes.txt', exact: true });
+  const pdfButton = sheet.getByRole('button', { name: `Open ${name} in a new tab`, exact: true });
+  const textButton = sheet.getByRole('button', { name: 'Open Field notes.txt in a new tab', exact: true });
   const image = sheet.locator('.notebook-image img.image-thumb:not([hidden])');
   await pdfButton.waitFor();
   await image.waitFor();
@@ -150,8 +154,8 @@ try {
   await pdfButton.scrollIntoViewIfNeeded();
   await page.screenshot({ path: out + '/notebook-attachments.png' });
   const pageRef = { kind: 'memory', id: 'file-references', revision: 1 };
-  await download(() => press(pdfButton), 'fixture-notebook-files-media-0', name, pdf, pageRef);
-  await download(() => press(textButton), 'fixture-notebook-files-media-2', 'Field notes.txt', plain, pageRef);
+  await preview(() => press(pdfButton), { page_id: pageRef.id, page_revision: '1' }, 'notebook', 'fixture-notebook-files-media-0');
+  await openFilePage(() => press(textButton), 'fixture-notebook-files-media-2', 'Field notes.txt', plain, pageRef);
   const [popup] = await Promise.all([context.waitForEvent('page'), press(image)]);
   await popup.waitForLoadState();
   assert.match(popup.url(), /^blob:/);

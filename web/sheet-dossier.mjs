@@ -14,9 +14,7 @@ import { samePin } from './upload-state.mjs';
 import { SheetDossierReply } from './sheet-dossier-reply.mjs';
 import { AWAITING_WORDS } from './card-reading.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
-import { isPictureAttachment } from './api.mjs';
-import { attachmentActions, bindAttachmentMenu, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
-import { paintThumb } from './image-pick.mjs';
+import { paintSentAttachmentTiles } from './attachment-open.mjs';
 
 export function conversationReadThrough(api, bootstrap) {
   return new ReadThrough({ send: (topicId, from, seq, versions) => {
@@ -489,29 +487,8 @@ export class SheetDossier {
       status.textContent = failure?.message ?? failure;
       status.hidden = !failure;
     };
-    for (const attachment of item.attachments) {
-      const inline = isPictureAttachment(attachment);
-      const options = { attachment, source, topicId: item.topic_id, instanceId: this.bootstrap.instance_id,
-        api: this.api, current, notice, inline };
-      if (attachment.removal) {
-        const removed = doc.createElement('span');
-        removed.textContent = removedAttachmentText(attachment);
-        strip.append(removed);
-      } else if (inline) {
-        const host = doc.createElement('span');
-        strip.append(host);
-        paintThumb(host, JSON.stringify([item.id, attachment.id, attachment.sha256]), async () => {
-          if (!current()) return null;
-          const media = await this.api.media(this.bootstrap.instance_id, attachment, source, { messagePicture: true });
-          return current() && media.inline ? media.blob : null;
-        }, undefined, { alt: attachment.name });
-        bindAttachmentMenu(host, { ...attachmentActions(options), anchor: () => host.querySelector('img') });
-      } else {
-        const tile = doc.createElement('button');
-        tile.type = 'button';
-        strip.append(sentFileTile(tile, options));
-      }
-    }
+    paintSentAttachmentTiles(strip, item.attachments, { source, topicId: item.topic_id,
+      instanceId: this.bootstrap.instance_id, api: this.api, current, notice });
     card.append(strip, status);
   }
 

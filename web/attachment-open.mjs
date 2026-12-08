@@ -1,6 +1,7 @@
 import { fileKind, fileSize, paintFileTile } from './file-tile.mjs';
-import { readInTurn } from './image-pick.mjs';
+import { paintThumb, readInTurn } from './image-pick.mjs';
 import { attachmentMenuItems, imageAddress } from './image-rail-menu.mjs';
+import { isPictureAttachment } from './api.mjs';
 import { placeLink } from './links.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { openMessageMenu } from './message-menu.mjs';
@@ -10,17 +11,23 @@ export function removedAttachmentText(attachment) {
 }
 
 const model = new WeakMap();
+let messageAttachmentActions = null, menuRevision = 0;
+export const configureAttachmentMenus = actions => { messageAttachmentActions = actions; };
+
 export function bindAttachmentMenu(control, actions) {
   const bound = model.has(control);
   model.set(control, actions);
   if (bound) return;
   const doc = control.ownerDocument;
-  menuDoor(control, () => model.get(control)?.current() ? control : null, (_, at) => {
-    const selected = model.get(control);
-    const current = () => model.get(control) === selected && selected.current();
+  menuDoor(control, () => model.get(control)?.current() ? control : null, async (_, at) => {
+    const selected = model.get(control), revision = ++menuRevision;
+    const current = () => revision === menuRevision && model.get(control) === selected && selected.current();
     if (!current()) return;
-    const items = attachmentMenuItems({ ...selected, doc, current });
-    openMessageMenu({ anchor: selected.anchor?.() ?? control, at, label: selected.label, items, sheet: true,
+    const anchor = selected.anchor?.() ?? control;
+    const additional = await selected.additional?.(anchor, current);
+    if (!current()) return;
+    const items = [...attachmentMenuItems({ ...selected, doc, current }), ...additional ?? []];
+    openMessageMenu({ anchor, at, label: selected.label, items, sheet: true,
       requirePress: true, doc, win: doc.defaultView });
   }, { clearSecondarySelection: true });
 }
@@ -38,7 +45,9 @@ export function attachmentActions({ attachment, source, topicId, scope, api, ins
     return { ...media, attachment };
   });
   const label = inline ? 'Image' : fileKind(attachment) === 'PDF' ? 'PDF' : 'File';
-  return { inline, label, current, notice, address, read };
+  const additional = source?.kind === 'message' && topicId && messageAttachmentActions
+    ? (anchor, active) => messageAttachmentActions({ attachment, source_ref: source, topic_id: topicId }, anchor, active, notice) : null;
+  return { inline, label, current, notice, address, read, additional };
 }
 
 export function wireFileOpen(control, options) {
@@ -69,6 +78,33 @@ export function sentFileTile(control, options) {
   }
   bindAttachmentMenu(control, wireFileOpen(control, options));
   return control;
+}
+
+export function paintSentAttachmentTiles(strip, attachments, options) {
+  const doc = strip.ownerDocument;
+  const { source, api, instanceId, current } = options;
+  for (const attachment of attachments) {
+    if (attachment.removal) {
+      const removed = doc.createElement('span');
+      removed.className = 'attachment-removal';
+      removed.textContent = removedAttachmentText(attachment);
+      strip.append(removed);
+    } else if (isPictureAttachment(attachment)) {
+      const host = doc.createElement('span');
+      strip.append(host);
+      paintThumb(host, JSON.stringify([source, attachment.id, attachment.sha256]), async () => {
+        if (!current()) return null;
+        const media = await api.media(instanceId, attachment, source, { messagePicture: true });
+        return current() && media.inline ? media.blob : null;
+      }, undefined, { alt: attachment.name });
+      bindAttachmentMenu(host, { ...attachmentActions({ ...options, attachment, inline: true }),
+        anchor: () => host.querySelector('img') });
+    } else {
+      const tile = doc.createElement('button');
+      tile.type = 'button';
+      strip.append(sentFileTile(tile, { ...options, attachment }));
+    }
+  }
 }
 
 // A file page shows verified metadata and leaves saving the bytes to Download.

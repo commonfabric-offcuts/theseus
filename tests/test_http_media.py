@@ -224,6 +224,28 @@ class MediaHTTPTests(ReaderCase):
         self.server.actor = 'outsider'
         self.assert_error(self.pdf_preview(sent['id'], 'preview', pdf), 'FORBIDDEN', 403)
 
+    def test_pdf_preview_checks_the_notebook_page_and_exact_revision(self):
+        self.ready('notebook-pdf', PREVIEW_PDF, 'application/pdf', 'Harbor.pdf')
+        self.committed(self.memory('notebook-files', actor='owner', attachments=[{'id': 'notebook-pdf'}]))
+        self.committed(self.memory('other-notebook', actor='owner'))
+        form = {'token': 'isolated-media-session', 'instance_id': 'test-instance',
+                'media_id': 'notebook-pdf', 'sha256': hashlib.sha256(PREVIEW_PDF).hexdigest(),
+                'page_id': 'notebook-files', 'page_revision': '1'}
+
+        def preview(**changes):
+            fields = {**form, **changes}
+            return self.request('/api/media/pdf-preview', urlencode(fields).encode('ascii'), {
+                'Authorization': None, 'Content-Type': 'application/x-www-form-urlencoded'})
+
+        status, headers, data = preview()
+        self.assertEqual((status, data), (200, PREVIEW_PDF))
+        self.assertTrue(headers['Content-Disposition'].startswith('inline;'))
+        self.assert_error(preview(page_id='other-notebook'), 'FORBIDDEN', 403)
+        self.assert_error(preview(page_revision='invalid'), 'INVALID_BODY', 400)
+        self.assert_error(preview(message_id='also-a-message'), 'INVALID_BODY', 400)
+        self.server.actor = 'outsider'
+        self.assert_error(preview(), 'FORBIDDEN', 403)
+
     def test_original_operation_and_authority_are_not_replaced(self):
         envelope, receipt = self.ready()
         repeated = self.upload(envelope, b'exact media bytes')

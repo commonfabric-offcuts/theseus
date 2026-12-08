@@ -155,7 +155,7 @@ const show = (image, picture, row, inlineName, alt) => {
 // later, behind every read that is not (readInTurn). One that brings none
 // leaves its row, so the row's next paint reads the picture again.
 export function paintThumb(row, key, load, place = image => row.prepend(image), {
-  later = false, inlineName = null, alt, linkModifiers = false,
+  later = false, inlineName = null, alt, linkModifiers = false, cardControl = false,
 } = {}) {
   letGo();
   let image = row.querySelector(':scope > img.image-thumb');
@@ -166,11 +166,12 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
   }
   image?.remove();
   image = node(row.ownerDocument, 'img', undefined, 'image-thumb'); image.alt = ''; image.dataset.key = key; image.hidden = true;
+  if (cardControl) image.dataset.cardImageControl = '';
   image.onclick = event => {
     if (linkModifiers && (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)) return;
     openThumbnail(image, event);
   };
-  image.onkeydown = event => { if (event.key === 'Enter') openThumbnail(image, event); };
+  image.onkeydown = event => { if (event.key === 'Enter' || (cardControl && event.key === ' ')) openThumbnail(image, event); };
   place(image);
   if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName, alt); return; }
   const shown = image;

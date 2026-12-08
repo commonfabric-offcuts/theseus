@@ -646,7 +646,11 @@ export class Reader {
       showChanges: source?.source_ref?.kind !== 'message' || (this.callbacks.messageChanges?.()?.shown(source.source_ref.id, revisionOf(source)) ?? true),
       notebook: source?.source_ref?.kind === 'memory',
       displayRules: source?.source_ref?.kind === 'message' ? this.callbacks.displayRules?.() ?? [] : [],
-      images: page ? pageImages(source, attachment => this.callbacks.pageImage(attachment, source.source_ref)) : null,
+      images: page ? pageImages(source, attachment => this.callbacks.pageImage(attachment, source.source_ref),
+        (figure, attachment) => this.callbacks.notebookPictureMenu?.(figure, attachment, source,
+          () => figure.isConnected && this.source === source && this.dialog.open &&
+            !this.presentation?.sourceUnavailable && !this.presentation?.availabilityUnconfirmed,
+          failure => this.notice(failure))) : null,
       afterDraw: () => this.placeEnd() });
     paintReleaseCard(this.sourceBody, source, { mount: node => {
       const parent = this.sourceBody.parentElement ?? this.sourceBody.parentNode;

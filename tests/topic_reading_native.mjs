@@ -3682,7 +3682,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     }
   });
 
-  await check('reading Paste image: where the browser can tell the clipboard holds an image, the button says so and adds it, in the composer and the Reader, and Choose file beside it opens the picker', async () => {
+  await check('reading Paste image: where the browser can tell the clipboard holds an image, Paste image appears and adds it in the composer and Reader, and Add file opens the picker', async () => {
     const topic = 'reading-paste';
     const ids = await seed(topic, [['m', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'A message to answer with an image.' }]]);
     const p = await open('reading-paste', 'laptop', topic, ids.m);
@@ -3698,17 +3698,17 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await until(() => p.evaluate(`(${shown})(document.getElementById('${at}plus-panel'))`), `${at || 'Reader '}+ opens its panel`);
     };
     if (!grant) {
-      // Safari's engine: nothing tells the page what the clipboard holds without a press, so the button stays Add image.
+      // Safari's engine: nothing tells the page what the clipboard holds without a press, so the button stays Add file.
       await into(p, 'laptop', '#inline-writing-body');
       await plus('inline-');
       await settled();
-      assert.deepEqual(await button('inline-'), ['Add image', false], 'webkit composer: Add image');
+      assert.deepEqual(await button('inline-'), ['Add file', false], 'webkit composer: Add file');
       await openReader(p, 'laptop', ids.m, 'A message to answer');
       await plus('');
       await settled();
-      assert.deepEqual(await button(''), ['Add image', false], 'webkit Reader: Add image');
+      assert.deepEqual(await button(''), ['Add file', false], 'webkit Reader: Add file');
       await closeReader(p, 'laptop');
-      observations.push({ name: 'reading Paste image', engine: 'webkit', held: 'the button reads Add image; Safari reads the clipboard only inside a press' });
+      observations.push({ name: 'reading Paste image', engine: 'webkit', held: 'the button reads Add file; Safari reads the clipboard only inside a press' });
       assert.deepEqual(p.errors, []);
       await p.close();
       return;
@@ -3720,7 +3720,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     await into(p, 'laptop', '#inline-writing-body');
     await plus('inline-');
     await settled();
-    assert.deepEqual(await button('inline-'), ['Add image', false], 'composer: an empty clipboard leaves Add image');
+    assert.deepEqual(await button('inline-'), ['Add file', false], 'composer: an empty clipboard leaves Add file');
     // An image copied, as a person's copy puts it on the clipboard; the writing then takes the focus again.
     const copied = await p.evaluate(`(async()=>{try{const c=document.createElement('canvas');c.width=40;c.height=30;const x=c.getContext('2d');x.fillStyle='#2a7';x.fillRect(0,0,40,30);
       const blob=await new Promise(done=>c.toBlob(done,'image/png'));await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);
@@ -3730,18 +3730,18 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     assert.deepEqual(copied, ['granted', ['image/png']], 'the clipboard holds the image copied, and the page may read it');
     await into(p, 'laptop', '#inline-writing-body');
     await plus('inline-');
-    await until(async () => JSON.stringify(await button('inline-')) === JSON.stringify(['Paste image', true]), 'composer: the button says Paste image, with Choose file beside it');
+    await until(async () => JSON.stringify(await button('inline-')) === JSON.stringify(['Add file', true]), 'composer: both Add file and Paste image are visible');
     await shot(p, 'reading-paste-composer');
     const chooser = () => p.events.filter(event => event.method === 'Page.fileChooserOpened').length;
     const chosen = chooser();
-    await p.point('#inline-choose-image');
-    await until(async () => chooser() === chosen + 1, 'composer: Choose file opens the file picker');
+    await p.point('#inline-add-image');
+    await until(async () => chooser() === chosen + 1, 'composer: Add file opens the file picker');
     // A tile puts the panel away; the picker's Cancel is in it, under +.
     await plus('inline-');
     await p.point('#inline-cancel-image');
     await plus('inline-');
-    await until(async () => JSON.stringify(await button('inline-')) === JSON.stringify(['Paste image', true]), 'composer: the picker let go, Paste image is back');
-    await p.point('#inline-add-image');
+    await until(async () => JSON.stringify(await button('inline-')) === JSON.stringify(['Add file', true]), 'composer: the picker let go, Paste image is back');
+    await p.point('#inline-choose-image');
     await until(async () => (await imageRows(p, '#inline-attachments')).join() === 'pasted.png · Ready', 'composer: Paste image adds the clipboard\'s image, and Theseus holds it');
     assert.equal(chooser(), chosen + 1, 'composer: Paste image opens no picker');
     // ⌘V in the writing pastes it too.
@@ -3752,8 +3752,8 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     // The Reader's button reads the clipboard as its writing takes the focus.
     await openReader(p, 'laptop', ids.m, 'A message to answer');
     await plus('');
-    await until(async () => JSON.stringify(await button('')) === JSON.stringify(['Paste image', true]), 'Reader: the button says Paste image, with Choose file beside it');
-    await p.point('#add-image');
+    await until(async () => JSON.stringify(await button('')) === JSON.stringify(['Add file', true]), 'Reader: both Add file and Paste image are visible');
+    await p.point('#choose-image');
     await until(async () => (await imageRows(p, '#writing-attachments')).join() === 'pasted.png · Ready', 'Reader: Paste image adds the clipboard\'s image, and Theseus holds it');
     assert.equal(chooser(), chosen + 1, 'Reader: Paste image opens no picker');
     await shot(p, 'reading-paste-reader');

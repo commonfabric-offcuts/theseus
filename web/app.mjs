@@ -1,6 +1,7 @@
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, actionReporter, timingCall } from './action-timing.mjs';
-import { attachmentActions, bindAttachmentMenu, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
+import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
+import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
@@ -1322,7 +1323,56 @@ function rechecked(session, ids, page) {
     if (registry.isCurrent(presentation, editor)) writingSurface(presentation).notice(error);
   });
 }
-function attachmentControl(attachment, sourceRef, current, notice, topicId = topic?.id) {
+// One attachment of a source: an existing thumbnail beside Open for a verified
+// inline image (653); Open still fetches it, shows it in place and offers the
+// file to save. The thumbnail keeps 651's new-tab act. current() says the place it was
+// offered from still shows that source; a refusal goes to notice, and an open
+// that succeeds sends notice('') to say an earlier refusal no longer holds.
+// Focus pressed onto Open moves to Download, or back to Open on a refusal,
+// unless the person has put it somewhere else meanwhile.
+function attachmentControl(attachment, sourceRef, current, notice, keepURL = url => mediaURLs.add(url)) {
+  if (attachment.removal) return node('span', removedAttachmentText(attachment), 'attachment-label attachment-removal');
+  const host = node('span', undefined, 'attachment-label');
+  const available = () => host.isConnected && current();
+  const unplaced = () => !document.activeElement || document.activeElement === document.body;
+  const messagePicture = sourceRef?.kind === 'message' && isPictureAttachment(attachment);
+  const read = () => messagePicture
+    ? api.media(bootstrap.instance_id, attachment, sourceRef, { messagePicture: true })
+    : api.media(bootstrap.instance_id, attachment, sourceRef);
+  const show = button(`Open ${attachment.name ?? 'attachment'}`, async () => {
+    if (!available()) return;
+    const held = document.activeElement === show;
+    show.disabled = true;
+    try {
+      const media = await read();
+      if (!available()) return;
+      const url = URL.createObjectURL(media.blob);
+      keepURL(url); host.replaceChildren(); host.classList.remove('attachment-control');
+      if (media.inline) { const image = node('img'); image.alt = attachment.name; image.src = url; host.append(image); }
+      const download = node('a', `Download ${attachment.name}`); download.href = url; download.download = attachment.name; host.append(download);
+      notice('');
+      if (held && unplaced()) download.focus();
+    } catch (error) { if (available()) notice(error); }
+    finally { if (available() && show.isConnected) { show.disabled = false; if (held && unplaced()) show.focus(); } }
+  }); host.append(show);
+  // Use the same picture types as cards. Other files keep Open alone.
+  if (messagePicture || (attachment.inline === true && isPictureAttachment(attachment))) {
+    host.classList.add('attachment-control'); show.classList.add('attachment-open');
+    const key = JSON.stringify(['attachment', sourceRef ?? 'own', attachment.id, attachment.sha256]);
+    paintThumb(host, key, async () => {
+      // A queued read belongs only to the control still offering this source.
+      // Open may already have replaced it, or its page may have moved on.
+      const currentImage = () => !retired && available() && show.isConnected;
+      if (!currentImage()) return null;
+      const media = await read();
+      return currentImage() && media.inline ? media.blob : null;
+    });
+  }
+  return host;
+}
+// One of a Notebook page's images, read through the page at ref (page-image.mjs): the Reader's and a page in place.
+async function pageImage(attachment, ref) { return (await api.media(bootstrap.instance_id, attachment, ref)).blob; }
+function sentAttachmentControl(attachment, sourceRef, current, notice, topicId = topic?.id) {
   if (attachment.removal) return node('span', removedAttachmentText(attachment), 'attachment-label attachment-removal');
   if (isPictureAttachment(attachment) && (sourceRef?.kind === 'message' || attachment.inline === true))
     return readerPicture(attachment, sourceRef, current, notice, topicId);
@@ -1330,8 +1380,44 @@ function attachmentControl(attachment, sourceRef, current, notice, topicId = top
   return sentFileTile(control, { attachment, source: sourceRef, topicId, api, instanceId: bootstrap.instance_id,
     current: () => control.isConnected && current(), notice });
 }
-// One of a Notebook page's images, read through the page at ref (page-image.mjs): the Reader's and a page in place.
-async function pageImage(attachment, ref) { return (await api.media(bootstrap.instance_id, attachment, ref)).blob; }
+
+function drawCoverPayloadFiles(words, messageId, topicId) {
+  const known = views && feedMessages().get(messageId);
+  if (known?.topic_id === topicId && !known.attachments?.length) return;
+  const host = node('span', undefined, 'attachments cover-payload-files');
+  const page = shell.page, source = { kind: 'message', id: messageId };
+  const current = () => host.isConnected && shell.page === page && !retired && !api.signedOut &&
+    !topicUnavailable && !authorityReviewPending();
+  const status = node('span'); status.setAttribute('role', 'status');
+  const observe = new IntersectionObserver(async entries => {
+    if (!entries.some(entry => entry.isIntersecting)) {
+      if (!host.isConnected) observe.disconnect();
+      return;
+    }
+    observe.disconnect();
+    if (!current()) return;
+    try {
+      const item = checkedView(await api.view('source', source, { readClass: 'background' }), bootstrap.instance_id);
+      if (!current() || item.topic_id !== topicId || item.source_ref?.id !== messageId || item.withheld || item.removal ||
+          !item.attachments?.length) { host.remove(); return; }
+      paintSentAttachmentTiles(host, item.attachments, { source, topicId, api, instanceId: bootstrap.instance_id,
+        current, notice: failure => showLine(status, failure || '') });
+      host.append(status);
+    } catch { host.remove(); }
+  });
+  words.append(host);
+  observe.observe(words);
+}
+
+const notebookAttachmentOptions = (source, current, notice) => ({
+  source: source.source_ref, scope: source.owner_scope, topicId: source.topic_id ?? (source.owner_scope?.kind === 'topic' ? source.owner_scope.id : null),
+  api, instanceId: bootstrap.instance_id, current, notice,
+});
+
+function notebookPictureMenu(host, attachment, source, current, notice) {
+  bindAttachmentMenu(host, { ...attachmentActions({ ...notebookAttachmentOptions(source, current, notice), attachment, inline: true }),
+    anchor: () => host.querySelector('img') });
+}
 // Reader pictures share the thumbnail reader's verified bytes and lifecycle,
 // and scroll below the message's words at the width of its reading pane.
 function readerPicture(attachment, sourceRef, current, notice, topicId = topic?.id) {
@@ -1382,7 +1468,7 @@ function sourceAttachments(presentation) {
   let last = null;
   for (const attachment of items) {
     if (attachment.removal) {
-      removed.push(attachmentControl(attachment, ref));
+      removed.push(sentAttachmentControl(attachment, ref));
       continue;
     }
     const mine = {};
@@ -1391,7 +1477,7 @@ function sourceAttachments(presentation) {
       else if (last === mine && $('reader-notice').textContent === lineText(mine.said)) { reader.notice(''); last = null; }
     };
     if (picture(attachment)) pictures.append(readerPicture(attachment, ref, current, notice, presentation.source.topic_id));
-    else host.append(attachmentControl(attachment, ref, current, notice, presentation.source.topic_id));
+    else host.append(sentAttachmentControl(attachment, ref, current, notice, presentation.source.topic_id));
   }
   host.append(...removed);
   reader.placeEnd?.();
@@ -2392,7 +2478,7 @@ function paintCardDocuments(card, item) {
   for (const file of files) {
     const row = node('span', undefined, 'card-document');
     const notice = node('span', undefined, 'card-document-notice'); notice.setAttribute('role', 'status'); showLine(notice, '');
-    row.append(attachmentControl(file, { kind: 'message', id: item.id }, current,
+    row.append(sentAttachmentControl(file, { kind: 'message', id: item.id }, current,
       failure => showLine(notice, failure ? [`${file.name ?? 'attachment'}:`, failure] : ''), item.topic_id), notice);
     strip.append(row);
   }
@@ -5785,12 +5871,13 @@ async function initialize() {
   coverAsks = new CoverAsks({ instanceId: bootstrap.instance_id, actor: bootstrap.actor, nameOf: displayActor,
     available: coverWritingAvailable, eligible: coverAskRecipient, replyBelow: (...args) => run(() => replyBelowCover(...args)),
     transfer: transferCoverAsk, review: showCoverAskRecovery });
-  configureCoverActions({ accept: acceptCoverPayload, privateReply: (id, topicId, ...args) => run(() => {
+  configureCoverActions({ accept: acceptCoverPayload, payloadAttachments: drawCoverPayloadFiles, privateReply: (id, topicId, ...args) => run(() => {
       if (coverWritingAvailable(topicId)) return askFromCover(id, topicId, ...args);
     }),
     writeAsk: (...args) => coverAsks.mount(...args),
     makeRule: (id, topicId, button, quote) => run(() => askFromCover(id, topicId, button, quote, 'tony-hands')),
     sendChoices: sendCoverChoices, useExample: bootstrap.actor_kind === 'human' ? useCoverAsExample : null });
+  configureAttachmentMenus(messageAttachmentMenuActions);
   configureCoverRefresh(() => ({ api, bootstrap: { ...bootstrap, authority: registry?.runtime.current ?? bootstrap.authority },
     changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
   shareLinksFrom(bootstrap.links?.origin);
@@ -6165,7 +6252,7 @@ async function initialize() {
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
-    images: topicImages, imageBytes, pageImage, displayRules,
+    images: topicImages, imageBytes, pageImage, notebookPictureMenu, displayRules,
     cancelOpen: () => registry.cancelOpen(),
     noticeSurface: placeUpdateStatus,
     messageChanges: () => messageChanges, toggleMessageChanges,
@@ -7899,22 +7986,51 @@ function railDossierTagAnchor(rail, row, id) {
 
 let railTagCommands = null;
 
-function tagRailResource(row, focusTarget = row) {
-  const handles = shell.handles, rail = row?.closest?.('#things'), resource = row?.railTagResource;
-  if (!topic || !registry || !handles || !rail || !resource || resource.writable === false ||
+async function messageAttachmentMenuActions(file, anchor, active, notice) {
+  const handles = shell.handles;
+  if (!handles || retired) return [];
+  const current = () => active() && shell.handles === handles && !retired &&
+    handles.current?.() !== false && handles.readable?.() !== false;
+  const items = [];
+  if (topic?.id === file.topic_id && bootstrap.actor_kind === 'human' && canReadOpenDossiers()) {
+    const resource = { target: { media_id: file.attachment.id, topic_id: file.topic_id }, title: file.attachment.name };
+    items.push({ label: 'Tags…', glyph: 'dossier', keys: '⌥T', act: () => {
+      if (current()) tagRailResource(anchor, anchor, resource);
+    } });
+  }
+  const plan = await fileArchive.prepare(handles, file, current).catch(() => null);
+  if (plan && current()) items.push(fileArchive.item(handles, plan, current, (words, undo) => {
+    if (!undo) { notice(words); return; }
+    const line = node('span', words, 'attachment-action-notice');
+    line.setAttribute('role', 'status');
+    const restore = button('Undo', async () => {
+      try { await undo(); line.remove(); handles.menuChanged?.(); }
+      catch (error) { if (line.isConnected) notice(error); }
+    });
+    line.append(' ', restore);
+    (anchor.closest('.attachments, .reader-picture, .card-images') ?? anchor.parentElement)?.after(line);
+  }));
+  return items;
+}
+
+function tagRailResource(row, focusTarget = row, resource = row?.railTagResource) {
+  const handles = shell.handles, rail = row?.closest?.('#things');
+  if (!topic || !registry || !handles || !resource || resource.writable === false ||
       !canReadOpenDossiers() || bootstrap.actor_kind !== 'human' || handles.topic?.id !== topic.id) return false;
   const target = resource.target, workspace = topic.workspace_id;
   if (target.link_seq === undefined ? target.topic_id !== topic.id : target.workspace_id !== workspace) return false;
   const identity = JSON.stringify(target);
   if (!visibleRailTagControl(row)) return false;
-  const locate = () => [...rail.querySelectorAll(railTagRowSelector)]
-    .find(item => item.railTagResource?.writable !== false && JSON.stringify(item.railTagResource?.target) === identity && visibleRailTagControl(item));
+  const locate = () => rail ? [...rail.querySelectorAll(railTagRowSelector)]
+    .find(item => item.railTagResource?.writable !== false && JSON.stringify(item.railTagResource?.target) === identity && visibleRailTagControl(item))
+    : visibleRailTagControl(row) ? row : null;
   const focusedImage = focusTarget?.matches?.('img.image-thumb');
   const current = () => shell.handles === handles && canReadOpenDossiers() &&
     handles.current?.() !== false && handles.readable?.() !== false;
   dossierTags?.close();
   dossierTags = openDossierTagPicker({
-    anchor: row, ...railTagAnchor(rail, row, locate), isCurrent: current,
+    anchor: row, ...(rail ? railTagAnchor(rail, row, locate)
+      : { resolveAnchor: locate, watchAnchor: row.closest('article, dialog') ?? row.parentElement }), isCurrent: current,
     resolveFocus: present => focusedImage && visibleRailTagControl(present.querySelector('img.image-thumb'))
       ? present.querySelector('img.image-thumb') : present,
     dossierName: resource.title, outcomeName: here?.title || 'this outcome',
@@ -7945,7 +8061,7 @@ function tagRailResource(row, focusTarget = row) {
       }).catch(callbacks.refused);
     },
   });
-  placeRailTagPicker(rail);
+  if (rail) placeRailTagPicker(rail);
   return true;
 }
 
@@ -7985,7 +8101,10 @@ function pagesInPlace(workspace,recorded) {
     return api.command({v:1,instance_id:bootstrap.instance_id,operation_id:crypto.randomUUID(),kind:'memory.read',
       target:{item_id:id},expected:{authority:{authority_id,authority_epoch}},args:{revision}});
   }});
-  pageHere=new PageHere({host:$('page-here'),reads,read:ref=>pipelineView('source',ref),status:id=>pipelineView('memory_status',{item_id:id}),media:pageImage,cards:id=>routeHref({kind:'cards',id,view:'text'}),passages:notebookPassagesOf()});pageHereOutcome=workspace;
+  pageHere=new PageHere({host:$('page-here'),reads,read:ref=>pipelineView('source',ref),status:id=>pipelineView('memory_status',{item_id:id}),media:pageImage,cards:id=>routeHref({kind:'cards',id,view:'text'}),passages:notebookPassagesOf(),
+    pictureMenu: notebookPictureMenu, fileTiles: (host, source, current, notice) =>
+      paintSentAttachmentTiles(host, (source.attachments ?? []).filter(file => !isPictureAttachment(file) || file.removal),
+        notebookAttachmentOptions(source, current, notice))});pageHereOutcome=workspace;
   const shown=pageHere;followCommits(()=>shown.follow());
 }
 // The outcome's own page lists its Notebook pages first, each opening

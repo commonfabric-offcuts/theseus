@@ -774,14 +774,14 @@ async function run() {
       await close(p);
     });
 
-    await check(`item 644 ${shape}: + holds Add image, the note and Quote${engine === 'chromium' ? ', and Add image says Paste image when the clipboard holds one' : ''}; Quote only while words are selected, and a quote of a passage out of sight brings it just above the reply, where it then stays as the reply shrinks`, async () => {
+    await check(`item 644 ${shape}: + holds Add file, the note and Quote${engine === 'chromium' ? ', and Paste image appears when the clipboard holds one' : ''}; Quote only while words are selected, and a quote of a passage out of sight brings it just above the reply, where it then stays as the reply shrinks`, async () => {
       const p = await page(shape);
       await open(p, second);
       await type(p, 'With an image.');
       await press(p, '#plus-button');
       await until(p, () => !document.querySelector('#plus-panel').hidden, 'the + panel');
       const tiles = () => p.evaluate(() => [...document.querySelectorAll('#plus-panel .tile')].filter(t => t.getClientRects().length).map(t => [t.textContent, t.disabled]));
-      assert.deepEqual(await tiles(), [['Add image', false], ['Add note', false], ['Quote selection', true]]);
+      assert.deepEqual(await tiles(), [['Add file', false], ['Add note', false], ['Quote selection', true]]);
       await p.keyboard.press('Escape');
       // Words selected in the message light Quote, in + and as the pill.
       await p.evaluate(() => { const text = document.querySelector('#source-body span').firstChild, range = document.createRange(); range.setStart(text, 0); range.setEnd(text, 12); getSelection().removeAllRanges(); getSelection().addRange(range); });
@@ -817,10 +817,10 @@ async function run() {
         await p.evaluate(() => getSelection().removeAllRanges());
         // + asks the clipboard as it opens.
         await press(p, '#plus-button');
-        await until(p, () => !document.querySelector('#plus-panel').hidden && document.querySelector('#add-image').textContent === 'Paste image', 'the + panel offering Paste image');
-        assert.deepEqual((await tiles()).map(([label]) => label), ['Paste image', 'Choose file', 'Add note', 'Quote selection']);
+        await until(p, () => !document.querySelector('#plus-panel').hidden && !document.querySelector('#choose-image').hidden, 'the + panel offering Paste image');
+        assert.deepEqual((await tiles()).map(([label]) => label), ['Add file', 'Paste image', 'Add note', 'Quote selection']);
         // A tile does its one thing and puts + away: Paste image adds the image.
-        await press(p, '#add-image');
+        await press(p, '#choose-image');
         await until(p, () => Boolean(document.querySelector('#writing-attachments .image-choice')), 'the pasted image in the strip');
         assert.equal(await p.evaluate(() => document.querySelector('#plus-panel').hidden), true, 'Paste image put + away');
       }
