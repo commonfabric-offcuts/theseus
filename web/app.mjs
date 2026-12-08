@@ -7523,7 +7523,8 @@ async function refreshDirectory(fresh = false) {
     fillNames($('directory-names'), items, personChoice);
     if (opaquePersonId(bootstrap.actor)) $('instance-label').textContent = `${displayActor(bootstrap.actor)} · ${bootstrap.instance_id}`;
     if (teamPanel?.people.length) teamPanel.paint();
-    const hasParticipants = topic && views?.participants;
+    const onTopic = topic && shell.handles?.topic?.id === topic.id;
+    const hasParticipants = onTopic && views?.participants;
     if (hasParticipants) paintParticipants(topic, views.participants);
     // The background directory may arrive after a card. Update labels in
     // place, without reloading content or rearranging what is being read.
@@ -7534,7 +7535,7 @@ async function refreshDirectory(fresh = false) {
         if (opaquePersonId(item.reply_to_author)) paintReplyContext(card, item);
       }
     }
-    if (topic && views) paintHeader(topic);
+    if (onTopic && views) paintHeader(topic);
     if (waitingHost && attention?.last) {
       paintWaiting(waitingHost, attention.last, (id, title) => openDestination({ kind: 'topic', id }, title), displayPerson);
     }
