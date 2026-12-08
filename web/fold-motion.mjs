@@ -89,9 +89,16 @@ export function closeUp(list, change, { holdFor = CLOSE_HOLD } = {}) {
 }
 
 
+export function fadeQuietReturn(node, view = node.ownerDocument?.defaultView, rect = box(node)) {
+  if (!view || !rect || rect.bottom <= 0 || rect.top >= view.innerHeight ||
+      typeof node.animate !== 'function' || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
+  node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CLOSE_SLIDE, easing: CLOSE_EASE });
+  return true;
+}
+
 // Hide quiet uses the feed's normal anchored arrangement. A copy fades where
 // the departing dossier was, while the survivors wait at their previous tops.
-export function quietDossierMotion(list, change, { leaving = [], returning = [] }) {
+export function quietDossierMotion(list, change, { leaving = [], returning = [], didReturn }) {
   const doc = list.ownerDocument, view = doc.defaultView;
   if (!view || typeof list.animate !== 'function' || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return change();
 
@@ -135,8 +142,8 @@ export function quietDossierMotion(list, change, { leaving = [], returning = [] 
 
   for (const [id, { node, rect, root }] of after) {
     const previous = before.get(id);
-    if (returningIds.has(root) && !beforeRoots.has(root) && rect.bottom > 0 && rect.top < view.innerHeight) {
-      node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CLOSE_SLIDE, easing: CLOSE_EASE });
+    if (returningIds.has(root) && !beforeRoots.has(root) && fadeQuietReturn(node, view, rect)) {
+      didReturn?.(node, root);
     } else if (previous) {
       const shift = previous.top - rect.top;
       if (Math.abs(shift) > .5) node.animate([{ transform: `translateY(${shift}px)` }, { transform: 'translateY(0)' }],

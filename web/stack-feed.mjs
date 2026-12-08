@@ -32,7 +32,7 @@ import { mayThumb, thumbed, currentThumbs, paintThumbPending, ungivenThumb } fro
 import { contact, heard, notTaken, NOT_TAKEN } from './api.mjs';
 import { CoordinationChoice } from './coordination-choice.mjs';
 import { firstCoverMenuItem } from './cover-refresh.mjs';
-import { foldInMotion, closeUp, quietDossierMotion } from './fold-motion.mjs';
+import { foldInMotion, closeUp, quietDossierMotion, fadeQuietReturn } from './fold-motion.mjs';
 import { ArchiveShelf } from './archive-shelf.mjs';
 import { TRASH_PAGE_SIZE } from './archive-trash.mjs';
 import { confirmTagPage } from './dossier-tag-panel.mjs';
@@ -360,7 +360,16 @@ export class StackFeed {
       if (kept && !previous.has(root)) leaving.push(root);
       if (!position.below && previous.has(root)) returning.push(root);
     }
-    if (leaving.length || returning.length) return { leaving, returning };
+    if (leaving.length || returning.length) return { leaving, returning, didReturn: (section, root) => {
+      this.quietReturnFades ??= new WeakMap();
+      this.quietReturnFades.set(section, positions.get(root).aside_revision);
+    } };
+  }
+
+  fadeLandedQuietDossier(section, asideRevision) {
+    // A hidden row can load its dossier for the first time, or scroll it into
+    // view after arrangement. Only fade here if that arrangement did not.
+    if (this.quietReturnFades?.get(section) !== asideRevision) fadeQuietReturn(section);
   }
 
   // Only the synchronous pass shares this map. Nested passes take their own,
@@ -997,7 +1006,7 @@ export class StackFeed {
     const before = { ...item, acts: { ...item.acts, aside_revision } };
     try {
       let undo;
-      await this.confirmedAct('stack.aside', before, { through: null }, result => {
+      const restored = await this.confirmedAct('stack.aside', before, { through: null }, result => {
         if (this.gone || !result.changed) return;
         const saved = { ...before, acts: { ...before.acts, aside_revision: result.aside_revision } };
         undo = this.remember(() => {
@@ -1009,7 +1018,8 @@ export class StackFeed {
       if (this.gone) return null;
       this.shelf?.broughtBack(item.id);
       this.arrange();
-      return undo ? { undo, hidden: aside_keep === true } : { already: true, hidden: aside_keep === true };
+      return { ...(undo ? { undo } : { already: true }), hidden: aside_keep === true && restored.changed,
+        asideRevision: restored.aside_revision };
     } catch (error) {
       if (!(error instanceof ActFailure)) throw error;
       return null;
