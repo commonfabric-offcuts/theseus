@@ -1286,7 +1286,7 @@ export class Reader {
       privateRoot: found.privateRoot || source.source_ref.id === dossier && source.whisper === true,
       // An unchanged cover can keep its buttons when Reader moves within the
       // dossier. Capture the presentation at the press, not at this paint.
-      answering: () => { const presentation = this.presentation; return receipt => this.callbacks.answered?.(presentation, receipt); } } : null;
+      answering: () => this.callbacks.answerCompletion?.(this.presentation) } : null;
     // Drawn again only when what it says changes; a Reader that never showed one has nothing to take away.
     const key = found ? coverKey(found.cover, context) : '';
     if ((this.coverShown ?? '') === key) return;
@@ -1366,7 +1366,8 @@ export class Reader {
     const host = this.askChoicesHost;
     if (!host) return;
     const rows = source && !source.withheld && !source.removal ? questionOf(source)?.choice_rows ?? [] : [];
-    paintChoiceRows(host, rows, { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id });
+    paintChoiceRows(host, rows, { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id,
+      answering: () => this.callbacks.answerCompletion?.(this.presentation) });
   }
   // The page the source is read on: an agent's message wears its color, as
   // its card does under the pointer (callbacks.paneClass); anything else is
@@ -1533,12 +1534,12 @@ export class Reader {
     } catch (error) { this.callbacks.error?.(error); }
   }
 
-  async close(reason = 'close') {
+  async close(reason = 'close', answer) {
     if (this.pendingSource) { this.callbacks.cancelOpen?.(); this.finishClose(); return; }
     const token = this.viewToken;
     this.rememberPlace();
     if (this.editor) this.editor.draft.caret = this.caret();
-    if (await this.callbacks.close(this.sessions, reason) === false) return;
+    if (await this.callbacks.close(this.sessions, reason, answer) === false) return;
     if (this.viewToken !== token || !this.dialog.open) return;
     this.finishClose();
   }

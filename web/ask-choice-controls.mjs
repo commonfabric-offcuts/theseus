@@ -44,6 +44,8 @@ export class AskChoices {
       this.staleStates.delete(keyOf(row));
     }
     if (state && (confirmed || state.request && row.revision > state.request.expected.message_revision)) {
+      if (confirmed && state.busy) state.confirmedReply = row.answer.reply_id;
+      if (confirmed && row.answer.reply_id === state.reply && state.afterPaint) queueMicrotask(state.afterPaint);
       return this.states.delete(keyOf(row));
     }
   }
@@ -54,7 +56,7 @@ export class AskChoices {
       if (this.current()) state.changed();
     }
   }
-  async choose(row, ordinal, changed, group) {
+  async choose(row, ordinal, changed, group, answered) {
     const key = keyOf(row), previous = this.state(row);
     if (!this.current() || row.can_choose !== true || this.staleState(row)?.request || previous?.busy || previous?.reply ||
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
@@ -74,16 +76,24 @@ export class AskChoices {
     let receipt, failure;
     try { receipt = await this.api.command(request); }
     catch (error) { failure = error; receipt = attemptOf(error)?.details; }
-    if (this.state(row) !== pending) return;
+    const reply = savedChoice(receipt, request, row);
+    const accepted = reply && !this.removed(reply);
+    const afterPaint = accepted && answered ? () => {
+      if (this.current() && !this.removed(reply)) return answered(receipt);
+    } : null;
+    if (this.state(row) !== pending) {
+      // A fresh read can paint this same answer before its command returns.
+      if (pending.confirmedReply === reply) return afterPaint?.();
+      return;
+    }
     const exact = exactOperation(receipt, request) && receipt.kind === request.kind;
     const recorded = exact && receipt.recorded === true;
-    const reply = savedChoice(receipt, request, row);
     const refused = exact && ['rejected', 'retryable'].includes(receipt.status);
     const missed = refused ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
     if (reply) {
       // An unsend can reach this page before the old choice receipt does.
-      if (this.removed(reply)) this.states.delete(key);
-      else this.states.set(key, { reply, changed, notice: 'Answer saved.', anchor });
+      if (accepted) this.states.set(key, { reply, changed, notice: 'Answer saved.', anchor, afterPaint });
+      else this.states.delete(key);
     } else if (refused && recorded || !previous?.request && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
       const notice = missed.why || NOT_TAKEN[missed.kind] || 'The answer was refused.';
       this.states.set(key, { notice, anchor, ...(missed.kind === 'busy' ? { retry: request } : {}) });
@@ -305,7 +315,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true } = {
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false } = {}) {
+  current = () => true, replyAfterEdit = false, answering } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
@@ -335,7 +345,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       chip.type = 'button'; controls.push(chip);
       chip.onclick = event => {
         event.stopPropagation();
-        if (current()) return owner.choose(row, ordinal, () => showUpdate(doc, key), group);
+        if (!current()) return;
+        return owner.choose(row, ordinal, () => showUpdate(doc, key), group, answering?.());
       };
     } else chip.setAttribute('aria-disabled', 'true');
     lines.append(chip);
