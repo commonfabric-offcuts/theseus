@@ -3,7 +3,6 @@ import { glyph } from './glyphs.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { messageWriter } from './message-attribution.mjs';
 import { shownTime, timeNode } from './times.mjs';
-import { refreshControl } from './cover-refresh.mjs';
 
 const LIMIT = 6;
 const LIFETIME = 30 * 24 * 60 * 60 * 1000;
@@ -24,9 +23,9 @@ function element(doc, tag, className, words = '') {
 // lives in the window. No card, editor or message bytes are copied.
 export class MessageWindows {
   constructor({ layer, list, instanceId, viewer, topicId, current, messages, entry, materialize,
-    layout, nameOf, unread, more, update, reply, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier }) {
+    layout, nameOf, unread, more, update, reply, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate }) {
     Object.assign(this, { layer, list, topicId, viewer, current, messages, entry, materialize, layout, nameOf, unread,
-      more, update, reply, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier });
+      more, update, reply, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate });
     this.storageKey = 'theseus-message-windows:' + JSON.stringify([instanceId, viewer]);
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
@@ -414,7 +413,7 @@ export class MessageWindows {
     const refreshKey = JSON.stringify([cover.root_id, cover.revision, cover.refresh_revision]);
     if (index.refreshKey !== refreshKey) {
       index.refresh?.remove();
-      index.refresh = refreshControl(doc, cover, { nameOf: this.nameOf, topicId: this.topicId, windowHeader: true });
+      index.refresh = this.coverUpdate(cover);
       if (index.refresh) index.actions.insertBefore(index.refresh, index.actions.lastElementChild);
       index.refreshKey = refreshKey;
     }

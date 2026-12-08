@@ -33,7 +33,7 @@ import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
 import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
-import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
+import { configureCoverRefresh, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
@@ -6900,6 +6900,7 @@ async function initialize() {
       },
       notice: status,
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
+      coverUpdate: cover => refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowHeader: true }),
     });
     layer.addEventListener('contextmenu', messageContextMenu);
     window.addEventListener('pagehide', () => messageWindows?.dispose(), { once: true });

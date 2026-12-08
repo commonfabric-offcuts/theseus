@@ -170,7 +170,6 @@ function activity(doc, target, context, existing = null) {
     if (context.windowHeader) {
       const words = pending ? '↻ Asked just now' : busy ? '↻ Requesting update' : '↻ Ask for update';
       control.textContent = words;
-      host.classList.add('cover-window-refresh');
     } else control.append(pending || busy ? waitingDots(doc, label) : glyph(target.first ? 'coverplus' : 'refresh', doc, 17));
     if (!pending) {
       control.type = 'button'; control.setAttribute('aria-disabled', String(busy));

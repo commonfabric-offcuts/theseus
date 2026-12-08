@@ -85,7 +85,7 @@ try {
       const layout = await popup.evaluate(panel => {
         const author = getComputedStyle(panel.querySelector('.cover-window-author'));
         const time = getComputedStyle(panel.querySelector('.cover-window-newest time'));
-        const controls = panel.querySelectorAll('.message-window-more, .cover-window-refresh button, .message-window-back, .cover-window-open');
+        const controls = panel.querySelectorAll('.message-window-more, .message-window-actions>.cover-refresh button, .message-window-back, .cover-window-open');
         return {
           authorShrink: author.flexShrink,
           timeShrink: time.flexShrink,
@@ -108,7 +108,7 @@ try {
       await inside.locator('.ask-choice-chip[data-result=chosen]').filter({ hasText: 'Use Room B' }).waitFor();
       assert.equal(await inside.evaluate(node => node === window.originalCover), true);
       const request = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'stack.cover_refresh');
-      await popup.locator('.cover-window-refresh button').click();
+      await popup.locator('.message-window-actions>.cover-refresh button').click();
       const refreshReceipt = await (await request).json();
       assert.equal(refreshReceipt.status, 'committed', JSON.stringify(refreshReceipt));
       await popup.getByText('↻ Asked just now', { exact: true }).waitFor();
