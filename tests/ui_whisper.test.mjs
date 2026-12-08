@@ -378,6 +378,28 @@ test('the Reader says a whisper is one, from the reader\'s side, and its words w
   assert.deepEqual([origin(), f.r.sourceBody.classList.contains('whispering')], ['fable', false], 'an ordinary message names its author alone, with no "Message"');
 });
 
+test('637 a whisper reply in Reader names its person by display name', t => {
+  const person = 'p-' + '1'.repeat(32);
+  const source = { author: 'fable', source_ref: { kind: 'message', id: 'm-whisper-reply' }, whisper: true, private_to: person };
+  const f = reader(t, { source });
+  const origin = () => f.document.byId('reader-origin').text;
+  f.r.paintTone = () => {};
+  f.r.callbacks.actor = () => 'fable';
+  f.r.callbacks.actorName = id => id === person ? 'Cynthia' : id;
+  f.r.paintOrigin(source);
+  assert.equal(origin(), 'fable · Whisper to Cynthia');
+
+  f.r.callbacks.actor = () => person;
+  f.r.paintOrigin(source);
+  assert.equal(origin(), 'fable · Whisper to you');
+
+  f.r.callbacks.actor = () => 'fable';
+  f.r.callbacks.actorName = id => id;
+  f.r.paintOrigin(source);
+  assert.equal(origin(), 'fable · Whisper to Person');
+  assert.equal(source.private_to, person);
+});
+
 const admission = { version: 1, header: 'X-AIM-Read-Class', foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 }, background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 } };
 const bootstrap = { instance_id: 'i1', actor: 'tony', authority: { authority_id: 'a1', authority_epoch: 'e1' }, transport: { read_admission: admission } };
 const binding = { instance_id: 'i1', actor_id: 'tony', authority_id: 'a1', authority_epoch: 'e1' };
