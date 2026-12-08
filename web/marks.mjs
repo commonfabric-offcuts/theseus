@@ -19,7 +19,6 @@ import { cardRevisionTime, paintCardEditHistory } from './edit-echo.mjs';
 import { shownTime, timeNode } from './times.mjs';
 
 const PAGE = 50;
-const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const pairOf = authority => ({ authority_id: authority?.authority_id, authority_epoch: authority?.authority_epoch });
 const revision = value => Number.isSafeInteger(value) && value >= 0;
 
@@ -219,12 +218,9 @@ export function carriesNode(doc, carries, marks = carryMarks(carries)) {
   return held;
 }
 
-// A card's author line: the name, an Unread pill when the message is marked,
-// joined to the name's last character (a whole grapheme) so a name that wraps
-// keeps the pill on its last line, then the time. The name is held in
-// author-name spans, which an agent's card colors as one: split for a pill,
-// its first part is the start and its last character the end. sent is when
-// the message was sent, or null for one from before times were kept. carries
+// A card's author line keeps the name in one pill. Unread and the time can
+// move together to the next line. sent is when the message was sent, or null
+// for one from before times were kept. carries
 // (carriesOf): beside the time, a small glyph for each thing the message
 // carries, a mark and not a control, named and titled in words. edited: its
 // words were changed after it was sent (docs/message-edit.md), said last.
@@ -241,28 +237,30 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   const details = new Map([...author.children].filter(child => ['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'].some(name => child.classList.contains(name)))
     .map(child => [['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'].find(name => child.classList.contains(name)), child]));
   const content = document.createElement('span');
-  const last = marked && name ? Array.from(graphemes.segment(name)).at(-1).segment : '';
   const named = document.createElement('span');
-  named.className = marked ? 'author-name author-name-start' : 'author-name'; named.append(name.slice(0, name.length - last.length));
+  named.className = 'author-name'; named.append(name);
   content.append(named);
-  if (marked) {
-    const together = document.createElement('span'), pill = document.createElement('span'), spoken = document.createElement('span');
-    together.className = 'together'; pill.className = 'unread-mark'; pill.textContent = 'Unread'; pill.setAttribute('aria-hidden', 'true');
-    spoken.className = 'sr-only'; spoken.textContent = ', marked unread';
-    const end = document.createElement('span');
-    end.className = 'author-name author-name-end'; end.append(last);
-    together.append(end, pill, spoken); content.append(together);
-  }
   if (principal) content.append(' ', delegatePill(document, principal));
+  const unread = [];
+  if (marked) {
+    const pill = document.createElement('span'), spoken = document.createElement('span');
+    pill.className = 'unread-mark'; pill.textContent = 'Unread'; pill.setAttribute('aria-hidden', 'true');
+    spoken.className = 'sr-only'; spoken.textContent = ', marked unread';
+    unread.push(pill, spoken);
+  }
   // The marks are joined to the time, so a line that wraps keeps them beside it.
   const held = carriesNode(document, carries, marks);
   if (sent !== null) {
     const at = document.createElement('span'), time = timeNode(sent, document);
     at.className = 'message-time';
+    at.append(...unread);
     if (held) { const together = document.createElement('span'); together.className = 'together'; together.append(time, held); at.append(' · ', together); }
     else at.append(' · ', time);
     content.append(at);
-  } else if (held) content.append(held);
+  } else {
+    content.append(...unread);
+    if (held) content.append(held);
+  }
   const edit = editChangeMark(document, edited, { ...changes, revisedAt }, '·\u00a0');
   if (edit) content.append(edit);
   const core = [...content.children], at = core.findIndex(child => child.classList.contains('message-time'));

@@ -266,7 +266,7 @@ export function paintWhisperAuthor(author, item, viewer, doc = document) {
   if (item.no_answer) {
     if (!wait) { wait = doc.createElement('span'); wait.className = 'whisper-wait'; wait.textContent = ' · no answer yet'; author.append(wait); }
   } else wait?.remove();
-  const card = author.closest('.message-card'), time = author.querySelector('.message-time')?.textContent.replace(/^ · /, '');
+  const card = author.closest('.message-card'), time = author.querySelector('.message-time time')?.textContent;
   const carried = [...author.querySelectorAll('.carry')].map(mark => `, ${mark.getAttribute('aria-label')}`).join('');
   const spoken = `${item.author_id}, ${words}${time ? `, ${time}` : ''}${carried}. ${item.body}`;
   if (card && card.getAttribute('aria-label') !== spoken) card.setAttribute('aria-label', spoken);

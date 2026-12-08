@@ -230,6 +230,10 @@ then press the actual corners and the message words separately. Their named
 
 ## What a card carries (127)
 
+A card shows the author in a single pill. When the name and metadata do
+not fit together, the Unread chip and time move together below the name.
+A name wider than the entire header ends in an ellipsis.
+
 A card shows at a glance what its message carries: a small, quiet glyph in
 its author line, just after the time, for an image (a picture; "Has 2 images"
 for more than one), for the person's own private note (a page), and for a

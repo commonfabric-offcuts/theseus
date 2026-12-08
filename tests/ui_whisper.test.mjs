@@ -251,8 +251,10 @@ test('a whisper\'s card keeps its author\'s colour, adds the dashed line, says w
   assert.equal(cardClass({ author_id: 'fable', author_kind: 'agent', whisper: false }, 'tony', () => 'teal'), 'message-card agent-card agent-teal');
   const card = (item, viewer) => {
     const host = document.createElement('article'); host.className = 'message-card';
-    const author = document.createElement('div'), time = document.createElement('span');
-    time.className = 'message-time'; time.textContent = ' · 6:50 AM'; author.append(item.author_id, time); host.append(author);
+    const author = document.createElement('div'), metadata = document.createElement('span');
+    const time = document.createElement('time'); time.textContent = '6:50 AM';
+    metadata.className = 'message-time'; metadata.append(' · ', time);
+    author.append(item.author_id, metadata); host.append(author);
     paintWhisperAuthor(author, item, viewer, document);
     return { host, author };
   };
@@ -272,14 +274,16 @@ test('a whisper\'s card keeps its author\'s colour, adds the dashed line, says w
 test('a whisper card\'s name says the marks of what it carries, as the words of every other card do, and only those it shows', () => {
   const document = miniDocument();
   const host = document.createElement('article'); host.className = 'message-card';
-  const author = document.createElement('div'), time = document.createElement('span');
-  time.className = 'message-time'; time.textContent = ' · 6:50 AM';
-  time.append(carriesNode(document, { images: 1, note: true, reply: false })); author.append('tony', time); host.append(author);
+  const author = document.createElement('div'), metadata = document.createElement('span');
+  const time = document.createElement('time'); time.textContent = '6:50 AM';
+  metadata.className = 'message-time';
+  metadata.append(' · ', time, carriesNode(document, { images: 1, note: true, reply: false }));
+  author.append('tony', metadata); host.append(author);
   const item = { author_id: 'tony', private_to: 'aim-ux', body: 'Is the copy final?' };
   paintWhisperAuthor(author, item, 'tony', document);
   assert.equal(host.attributes['aria-label'], 'tony, whisper to aim-ux, 6:50 AM, Has an image, Your private note, which only you can see. Is the copy final?');
   // The note's mark taken away (TopicViews' yours repaint): the name loses it with the card.
-  time.querySelector('.carry-note').remove();
+  metadata.querySelector('.carry-note').remove();
   paintWhisperAuthor(author, item, 'tony', document);
   assert.equal(host.attributes['aria-label'], 'tony, whisper to aim-ux, 6:50 AM, Has an image. Is the copy final?');
 });
