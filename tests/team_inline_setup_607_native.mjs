@@ -40,24 +40,47 @@ try {
       }
       const card = page.locator(`[data-team-actor="${actor}"]`);
       const gear = root => root.getByRole('button', { name: /^Setup for / });
+      const day = page.locator(`[data-agent-view="${actor}"]`);
+      const sideGear = day.getByRole('button', { name: 'Agent setup', exact: true });
       if (surface === 'side') {
         await press(card.getByRole('button', { name: 'smarter-agent-setup', exact: true }));
-        await press(page.locator(`[data-agent-view="${actor}"]`).getByRole('button', { name: 'Agent setup', exact: true }));
+        await day.locator('.agent-day-waits li').first().waitFor();
+        const size = selector => day.locator(selector).first().evaluate(node => getComputedStyle(node).fontSize);
+        assert.equal(await size('.agent-day-waits li'), await size('.agent-day-now p'));
+        if (id === '1280-light-quiet') await page.screenshot({ path: join(output, 'waiting-on-others.png'), fullPage: true });
+        await press(sideGear);
       } else await press(gear(card));
-      const setup = page.locator('.team-inline-setup').filter({ hasText: 'smarter-agent-setup' });
+      const setup = surface === 'side' ? day.locator('.team-inline-setup') : card.locator('.team-inline-setup');
       await setup.getByRole('textbox', { name: 'Prompt', exact: false }).waitFor();
       await setup.getByText('Theseus · Codex', { exact: true }).waitFor();
       assert.equal(await page.locator('dialog[open]').count(), 0);
-      const layout = await setup.evaluate(node => ({
-        overflow: document.documentElement.scrollWidth > innerWidth + 1,
-        name: node.querySelector('h2').textContent,
-        color: document.documentElement.dataset.agentColors ?? 'quiet',
-        swatch: node.querySelector('.agent-setup-swatch').getBoundingClientRect().height,
-      }));
-      assert.equal(layout.name, 'smarter-agent-setup');
+      const layout = await setup.evaluate(node => {
+        const chip = node.querySelector('.agent-setup-chip[aria-pressed=true]');
+        const headings = [...node.querySelectorAll('.agent-setup-heading')]
+          .map(heading => [heading.textContent, getComputedStyle(heading).fontVariantCaps]);
+        return {
+          overflow: document.documentElement.scrollWidth > innerWidth + 1,
+          name: node.querySelector('.agent-setup-header h2')?.textContent ?? null,
+          color: document.documentElement.dataset.agentColors ?? 'quiet',
+          swatch: node.querySelector('.agent-setup-swatch').getBoundingClientRect().height,
+          chipHeight: chip.getBoundingClientRect().height,
+          chipLabel: chip.innerText,
+          chipBackground: getComputedStyle(chip).backgroundColor,
+          headings,
+        };
+      });
+      assert.equal(layout.name, surface === 'side' ? null : 'smarter-agent-setup');
+      if (surface === 'side') assert.match(await day.locator('.person-pill').first().textContent(), /smarter-agent-setup/);
       assert.equal(layout.overflow, false, id);
       assert.equal(layout.color, strength);
       assert.ok(layout.swatch >= (width === 390 ? 44 : 16), id);
+      assert.ok(width === 390 ? layout.chipHeight >= 44 : layout.chipHeight >= 28 && layout.chipHeight < 36, id);
+      assert.match(layout.chipLabel, /^✓ /);
+      assert.notEqual(layout.chipBackground, 'rgba(0, 0, 0, 0)');
+      for (const label of ['Prompt · v1 saved', 'Versions and sources · 1 version', 'Advanced']) {
+        assert.equal(new Map(layout.headings).get(label), 'small-caps', label);
+      }
+      await setup.getByRole('button', { name: 'End seat…', exact: true }).waitFor();
       await page.screenshot({ path: join(output, `${id}-setup.png`), fullPage: true });
 
       if (strength === 'quiet') {
@@ -108,7 +131,7 @@ try {
         const saved = sent('agent_prompt.save');
         await press(setup.getByRole('button', { name: 'Save as v2', exact: true }));
         assert.equal((await saved).status, 'committed');
-        await setup.getByText('v2 saved', { exact: true }).waitFor();
+        await setup.getByText('Prompt · v2 saved', { exact: true }).waitFor();
         await press(setup.getByText('Versions and sources · 2 versions', { exact: true }));
         await press(setup.getByRole('link', { name: 'Compare v1 with the saved prompt', exact: true }));
         await setup.locator('.team-prompt-compare').getByText('Read the work.', { exact: true }).waitFor();
@@ -140,7 +163,7 @@ try {
           await navigateTeam('w1');
           await press(gear(card));
         }
-        if (surface !== 'side') {
+        if (surface !== 'side' || id === '1280-light-quiet') {
           await press(setup.getByRole('button', { name: 'Retire…', exact: true }));
           const handoff = setup.getByRole('combobox', { name: 'What happens to its open work' });
           await handoff.selectOption('relay');
@@ -179,8 +202,14 @@ try {
           await setup.waitFor({ state: 'detached' });
           assert.equal((await fixture.control({ method: 'inline-setup-state', actor, seat })).enabled, true);
           if (surface === 'team') await press(page.getByRole('button', { name: /^Everyone/ }));
-          await press(gear(card));
-          await press(setup.getByText('End seat…', { exact: true }));
+          await press(surface === 'side' ? sideGear : gear(card));
+          const endSeat = setup.getByRole('button', { name: 'End seat…', exact: true });
+          const cancelEnd = setup.getByRole('button', { name: 'Cancel', exact: true });
+          await press(endSeat);
+          assert.equal(await cancelEnd.evaluate(node => node === document.activeElement), true);
+          await press(cancelEnd);
+          assert.equal(await endSeat.evaluate(node => node === document.activeElement), true);
+          await press(endSeat);
           const ended = sent('workspace.hosted_seat_end');
           await press(setup.getByRole('button', { name: 'Confirm end seat', exact: true }));
           assert.equal((await ended).status, 'committed');

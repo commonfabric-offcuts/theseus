@@ -72,7 +72,9 @@ export class TeamAgentEditor {
       if (this.inline) {
         this.advanced = el(this.doc, 'details');
         this.advanced.className = 'agent-setup-advanced';
-        this.advanced.append(el(this.doc, 'summary', 'Advanced'), rolesSection);
+        const summary = el(this.doc, 'summary', 'Advanced');
+        summary.className = 'agent-setup-heading';
+        this.advanced.append(summary, rolesSection);
         this.host.replaceChildren(this.teamReadNote, promptSection, historySection, this.advanced);
       } else this.host.replaceChildren(this.teamReadNote, rolesSection, promptSection, historySection);
       for (const section of [this.roleWrite, this.promptWrite]) {
@@ -133,7 +135,9 @@ export class TeamAgentEditor {
     const guide = el(this.doc, 'p', ROLE_GUIDE);
     guide.className = 'muted';
     this.refreshRolesButton = button(this.doc, 'Read current roles', () => void this.refreshRoles());
-    section.append(el(this.doc, 'h3', 'Roles'), choices);
+    const title = el(this.doc, 'h3', 'Roles');
+    if (this.inline) title.className = 'agent-setup-heading';
+    section.append(title, choices);
     if (this.inline) section.append(this.refreshRolesButton, this.saveRoleButton, this.roleWrite.note);
     else section.append(guide, hint, this.refreshRolesButton);
     return section;
@@ -148,8 +152,13 @@ export class TeamAgentEditor {
     this.text.value = this.attempts.prompt?.args.body ?? this.prompt.prompt?.body ?? '';
     this.text.addEventListener('input', () => this.controls());
     this.promptVersion = el(this.doc, 'span');
-    this.promptVersion.className = 'muted agent-setup-version';
-    label.append(el(this.doc, 'strong', 'Prompt'), ...(this.inline ? [this.promptVersion] : []), this.text);
+    this.promptVersion.className = 'agent-setup-version';
+    const title = el(this.doc, 'strong', 'Prompt');
+    if (this.inline) {
+      title.className = 'agent-setup-heading';
+      title.append(this.promptVersion);
+    }
+    label.append(title, this.text);
     const action = el(this.doc, 'div');
     action.className = 'team-editor-actions';
     this.importSeatButton = button(this.doc, 'Bring in the seat file', () => void this.savePrompt({ seat_file: true }));
@@ -194,6 +203,7 @@ export class TeamAgentEditor {
     this.comparison.id = this.inline ? `team-prompt-comparison-${this.inlineId}` : 'team-prompt-comparison';
     if (this.inline) {
       this.historySummary = el(this.doc, 'summary');
+      this.historySummary.className = 'agent-setup-heading';
       section.append(this.historySummary, this.historyList, this.historyMore, this.comparison,
         this.importSeatButton, this.seatFileNote(), this.notebook);
       section.addEventListener('toggle', () => {
@@ -379,7 +389,7 @@ export class TeamAgentEditor {
     this.saveButton.disabled = Boolean(busy || (pending.roles && this.roleConflict) || promptInvalid ||
       (!pending.roles && !pending.prompt));
     if (this.inline) {
-      this.promptVersion.textContent = this.prompt.current_version ? `v${this.prompt.current_version} saved` : '';
+      this.promptVersion.textContent = this.prompt.current_version ? ` · v${this.prompt.current_version} saved` : '';
       this.text.rows = Math.max(6, Math.min(22, this.text.value.split('\n').length));
       this.savePromptButton.hidden = !pending.prompt;
       this.savePromptButton.disabled = busy || Boolean(promptInvalid);

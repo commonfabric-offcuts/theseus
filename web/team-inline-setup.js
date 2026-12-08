@@ -11,7 +11,7 @@ function element(doc, tag, words, cls) {
 }
 
 export class TeamInlineSetup {
-  constructor({ host, page, row, close, colors, allowColor, retainRetirement }) {
+  constructor({ host, page, row, close, colors, allowColor, retainRetirement, showName = true }) {
     Object.assign(this, { host, page, row, close, colors, allowColor, retainRetirement });
     this.doc = host.ownerDocument;
     this.actor = row.actor_id;
@@ -20,10 +20,13 @@ export class TeamInlineSetup {
     page.setupAttempts.set(this.actor, this.pending);
     this.current = () => host.isConnected && !host.hidden && page.current() && !this.closed;
     const header = this.el('header', undefined, 'agent-setup-header');
-    const pill = this.el('h2', this.name, 'person-pill');
-    pill.dataset.teamIdentity = this.actor;
+    if (showName) {
+      const pill = this.el('h2', this.name, 'person-pill');
+      pill.dataset.teamIdentity = this.actor;
+      header.append(pill);
+    }
     this.done = this.button('Done', () => this.leave());
-    header.append(pill, this.el('span', 'Setup', 'agent-setup-tag'), this.done);
+    header.append(this.el('span', 'Setup', 'agent-setup-tag'), this.done);
     this.notice = this.el('p', undefined, 'agent-setup-status');
     this.notice.setAttribute('role', 'status');
     this.body = this.el('div', undefined, 'agent-setup-body');
@@ -157,7 +160,13 @@ export class TeamInlineSetup {
     const more = this.button('More outcomes', () => void addPage());
     const place = entries => {
       for (const item of entries) {
-        const chip = this.button(item.title, async () => {
+        const check = this.el('span', '✓ ');
+        check.setAttribute('aria-hidden', 'true');
+        const paint = () => {
+          chip.setAttribute('aria-pressed', String(item.present));
+          check.hidden = !item.present;
+        };
+        const chip = this.button(undefined, async () => {
           const present = !item.present;
           const result = await this.send(chip, item.workspace_id, 'workspace.member_set',
             { workspace_id: item.workspace_id }, { actor_id: this.actor, present },
@@ -165,13 +174,14 @@ export class TeamInlineSetup {
           if (!result) return;
           item.present = result.present;
           item.workspace_revision = result.version;
-          chip.setAttribute('aria-pressed', String(item.present));
+          paint();
           const saved = `${item.present ? 'Added to' : 'Taken off'} ${item.title}. Saved.`;
           if (this.facts.runtime?.workspace_id === item.workspace_id) await this.readSettings(saved);
           else note.textContent = saved;
           void this.page.reload();
         }, 'agent-setup-chip');
-        chip.setAttribute('aria-pressed', String(item.present));
+        chip.append(check, item.title);
+        paint();
         chip.disabled = !item.may_edit;
         chips.append(chip);
       }
@@ -228,18 +238,32 @@ export class TeamInlineSetup {
     }
     section.append(selectors);
     if (runtime.can_end) {
-      const confirm = this.el('details');
+      const controls = this.el('div');
+      const confirm = this.el('div');
+      confirm.hidden = true;
       const end = this.button('Confirm end seat', async () => {
         const result = await this.seatWrite(end, runtime, 'workspace.hosted_seat_end', {});
         if (!result) return;
         for (const control of selectors.querySelectorAll('select')) control.disabled = true;
-        confirm.remove();
+        controls.remove();
         this.notice.textContent = 'The seat is ending.';
+        this.done.focus({ preventScroll: true });
         void this.page.reload();
       }, 'agent-setup-danger');
-      confirm.append(this.el('summary', 'End seat…'), this.el('p', `End the hosted seat for ${this.name}?`), end,
-        this.button('Cancel', () => { confirm.open = false; }));
-      section.append(confirm);
+      const opener = this.button('End seat…', () => {
+        opener.hidden = true;
+        confirm.hidden = false;
+        cancel.focus();
+      });
+      const cancel = this.button('Cancel', () => {
+        if (this.writing) return;
+        confirm.hidden = true;
+        opener.hidden = false;
+        opener.focus();
+      });
+      confirm.append(this.el('p', `End the hosted seat for ${this.name}?`), end, cancel);
+      controls.append(opener, confirm);
+      section.append(controls);
     }
     return section;
   }
@@ -257,7 +281,7 @@ export class TeamInlineSetup {
     const prompt = this.section('Prompt');
     prompt.append(this.el('p', 'The agent’s owner manages its prompt.', 'muted'));
     const advanced = this.el('details');
-    advanced.append(this.el('summary', 'Advanced'));
+    advanced.append(this.el('summary', 'Advanced', 'agent-setup-heading'));
     const roles = this.section('Roles');
     for (const [label, resolved] of [['Core uses these roles', true], ['Labels', false]]) {
       const group = this.el('div', undefined, 'agent-setup-role-group');
