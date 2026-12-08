@@ -1,4 +1,4 @@
-import { nameForId } from './actor-names.mjs';
+import { nameForId, paintActorChoice } from './actor-names.mjs';
 // Shared reply destinations, asks and saved writing. The conversation is an
 // ordinary topic page (835); Core still owns its coordinator and routing rules.
 import { WRITING_FIELDS, noWriting } from './editor.mjs';
@@ -147,7 +147,8 @@ export function paintAnswerers(host, { coordinator, members, names, reader, togg
   const held = doc.activeElement?.parentElement === host ? doc.activeElement.dataset.answerer : undefined;
   const choices = answererChoices({ coordinator, members, names, reader });
   host.replaceChildren(...choices.map(({ id, pressed, fallback }) => {
-    const button = element(doc, 'button', { type: 'button', className: 'choice-chip', textContent: nameOf(id), dataset: { answerer: id } });
+    const button = element(doc, 'button', { type: 'button', className: 'choice-chip', dataset: { answerer: id } });
+    paintActorChoice(button, id, nameOf(id));
     button.setAttribute('aria-pressed', String(pressed));
     if (fallback) button.title = `${nameOf(id)} answers when you name nobody`;
     button.onclick = () => { if (!fallback) toggle(id, !pressed); };

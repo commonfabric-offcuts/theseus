@@ -389,7 +389,9 @@ reply to a whisper, to its one agent, a whisper.
 Choosing a person in the @ picker inserts their registered one-word name
 when it uniquely names them and the team and topic membership are current.
 Choose in To when people share a name or their names cannot be entered as
-one @word. The To picker uses distinct colors for people with the same name.
+one @word. The To picker uses the directory’s colors for people with the
+same name. If a selected suggestion changes during a roster refresh, choose
+the intended person again.
 Agents’ readable handles remain available in the @ picker.
 If a choice changes while the picker is open, choosing it refreshes the
 menu before it can change the writing.

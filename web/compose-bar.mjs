@@ -1,4 +1,4 @@
-import { nameEntered } from './people.mjs';
+import { bindNameField, nameEntered } from './people.mjs';
 import { nameForId } from './actor-names.mjs';
 // The composer's shape, shared by the Reader's reply and the topic's new
 // message (docs/reader.md): one quiet line while reading, the who chip and
@@ -262,6 +262,7 @@ export class ComposeBar {
   // opener is not shown (aim.css), so it never opens there. names() says who
   // the writing names now.
   wireNaming({ opener, sheet, field, back }) {
+    bindNameField(field);
     const away = () => { this.takeName(); if (sheet.open) sheet.close(); };
     field.addEventListener('input', () => this.settle());
     field.addEventListener('keydown', event => {

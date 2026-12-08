@@ -202,7 +202,16 @@ main::after{content:"";display:block;height:var(--line-room,0px)}
 @media(prefers-color-scheme:dark){.agent-green{--agent-card:#263d35;--agent-tag:#385a4d;--agent-hover:#29403a}.agent-blue{--agent-card:#202d3c;--agent-tag:#32465d;--agent-hover:#243242}.agent-indigo{--agent-card:#222339;--agent-tag:#363759;--agent-hover:#262740}.agent-violet{--agent-card:#2d2438;--agent-tag:#463757;--agent-hover:#32283e}.agent-rose{--agent-card:#39222a;--agent-tag:#593641;--agent-hover:#40262f}.agent-peach{--agent-card:#372d26;--agent-tag:#57453a;--agent-hover:#3d312a}.agent-cyan{--agent-card:#223539;--agent-tag:#365259;--agent-hover:#263b40}.agent-olive{--agent-card:#313626;--agent-tag:#4c543b;--agent-hover:#373c2a}.deck-card.deck-tinted{--muted:#9aaba8;--accent:#79c7ab;}.message-card.agent-card,.message-card.person-card{--muted:#9aaba8;--accent:#79c7ab}}
 :is(.agent-card,.person-card) .message-author:not(:has(.delegated-for)) .author-name{background:var(--agent-tag);padding:0 .3rem;border-radius:.3rem;-webkit-box-decoration-break:clone;box-decoration-break:clone}:is(.agent-card,.person-card) .author-name-start{padding-right:0;border-top-right-radius:0;border-bottom-right-radius:0}:is(.agent-card,.person-card) .author-name-end{padding-left:0;border-top-left-radius:0;border-bottom-left-radius:0}
 :is(.agent-card,.person-card) .message-author .delegated-for{background:var(--agent-tag);border-color:transparent}
-.choice-chip[data-person-choice-color] { box-shadow: inset 0 -3px var(--agent-tag); }
+[data-person-choice-color]::before {
+  content: "";
+  display: inline-block;
+  inline-size: 10px;
+  block-size: 10px;
+  flex: none;
+  border-radius: 50%;
+  margin-inline-end: .4em;
+  background-color: var(--agent-tag);
+}
 
 /* Choosing an agent's color (docs/reading-colors.md): its name, on a card or in the participants, opens a small picker of the palette's swatches. */
 .agent-card .author-name:hover,.person-card:not(:has(.delegated-for)) .author-name:hover,.delegated-for[role=button]:hover{text-decoration:underline}

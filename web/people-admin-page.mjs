@@ -1,4 +1,4 @@
-import { actorChoice, actorName, opaquePersonId } from './actor-names.mjs';
+import { actorChoice, actorName, opaquePersonId, paintActorChoice } from './actor-names.mjs';
 import { glyph } from './glyphs.mjs';
 import { dayStart, shownTime } from './times.mjs';
 
@@ -150,7 +150,8 @@ export class PeopleAdminPage {
     card.dataset.person = person.id;
     if (!person.enabled) card.dataset.off = '';
     const head = el(doc, 'div', 'team-card-heading');
-    const name = el(doc, 'h2', 'team-card-name', opaquePersonId(person.id) ? actorChoice(person, this.people) : actorName(person));
+    const name = el(doc, 'h2', 'team-card-name');
+    paintActorChoice(name, person.id, opaquePersonId(person.id) ? actorChoice(person, this.people.filter(peer => peer.enabled || peer.id === person.id)) : actorName(person));
     name.tabIndex = -1;
     head.append(el(doc, 'span', 'team-identity-dot'), name, el(doc, 'span', 'team-role',
       person.operator ? 'Owner' : person.enabled ? 'On' : 'Off'));

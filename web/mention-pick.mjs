@@ -1,4 +1,4 @@
-import { opaquePersonId } from './actor-names.mjs';
+import { opaquePersonId, paintActorChoice } from './actor-names.mjs';
 import { leadingNames } from './at-names.mjs';
 import { markSeatEnded } from './people.mjs';
 
@@ -80,7 +80,9 @@ export class MentionPick {
       row.setAttribute('aria-selected', String(index === this.active));
       row.dataset.token = token;
       const detail = opaquePersonId(person.id) ? '' : token === person.id ? person.name : person.id;
-      row.textContent = `@${token}${detail && detail !== token ? ' · ' + detail : ''}`;
+      const label = person.choiceLabel?.() ?? token;
+      row.dataset.label = label;
+      paintActorChoice(row, person.id, `@${label}${detail && detail !== token ? ' · ' + detail : ''}`);
       markSeatEnded(row, person.seat_ended);
       row.onclick = () => this.pick(row); return row;
     });
@@ -104,9 +106,9 @@ export class MentionPick {
     const query = this.current();
     if (!query || !this.query || query.start !== this.query.start) { this.close(); return; }
     const members = this.members();
-    const { actorId, token } = row.dataset;
+    const { actorId, token, label } = row.dataset;
     const person = mentionChoices(members, query.filter).find(person => person.id === actorId);
-    if (!person || mentionToken(person, members) !== token) {
+    if (!person || mentionToken(person, members) !== token || (person.choiceLabel?.() ?? token) !== label) {
       this.field.focus({preventScroll:true});
       this.query = query;
       this.paint(actorId);

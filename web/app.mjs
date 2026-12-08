@@ -2699,6 +2699,15 @@ async function refreshHistoricalActors(read, current) {
   }
   return true;
 }
+// All person choices use the same directory cohort, even when a picker
+// offers only the people in this topic or on one outcome team.
+function personChoice(person, people) {
+  if (!opaquePersonId(actorId(person))) return actorChoice(person, people);
+  const roster = directoryPeople.length ? directoryPeople : people;
+  const known = roster.find(member => actorId(member) === actorId(person));
+  return actorChoice(known ?? person, [...roster, person]);
+}
+
 // Where someone chooses a recipient, equal display names must remain distinguishable.
 function actorLabel(id) {
   const known = new Map();
@@ -2706,7 +2715,7 @@ function actorLabel(id) {
     const key = actorId(person);
     if (!known.has(key) || !known.get(key).name && person.name) known.set(key, person);
   }
-  return actorChoice(known.get(id) ?? { id }, [...known.values()]);
+  return personChoice(known.get(id) ?? { id }, [...known.values()]);
 }
 // Replies gather under the message they answer on every topic page, the
 // conversation's included (reply-stacks.mjs). A folded stack keeps in view a
@@ -3409,6 +3418,7 @@ function whisperPeople() {
     .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor)
     .map(person => ({
       id: person.actor_id, name: person.name ?? null,
+      ...(opaquePersonId(person.actor_id) ? { choiceLabel: () => actorLabel(person.actor_id) } : {}),
       preferName: person.kind === 'human' && !person.name_truncated && rosterIsCurrent(),
       ...(actorSeatEnded(person.actor_id) ? { seat_ended: true } : {}),
     }));
@@ -6574,7 +6584,7 @@ async function initialize() {
     readKept().catch(() => {});
   };
   paintWorkspace(workspace);
-  participantsPanel = new PeoplePanel({ host: $('participants'), label: 'Add someone to this topic', dismissible: true,
+  participantsPanel = new PeoplePanel({ choiceName: personChoice, host: $('participants'), label: 'Add someone to this topic', dismissible: true,
     trailing: teamLink,
     candidates: () => (outcomeMembers ?? []).filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })),
     topicAdd: { title: () => $('workspace-name').textContent, showAll: opener => run(() => showTopicAgents({ opener, outside: true })) },
@@ -6761,7 +6771,7 @@ async function initialize() {
     }); if (inline.editor === editor) inline.published(item); cardReplies?.published(editor, item); mentionNotices?.published(editor, item); },
     activity: () => { inline.paintStatus(); reader.paintStatus(); cardReplies?.paint(); },
     closed: presentation => { if (reader.presentation === presentation) { reader.finishClose?.(); revokeMedia(); views.retain(null, null); } cardReplies?.readerClosed(presentation); cardReplies?.paint(); noteRead(); } });
-  mentionNotices = new MentionNotices({ host: $('page-notices'), api, instanceId: bootstrap.instance_id,
+  mentionNotices = new MentionNotices({ personChoice, host: $('page-notices'), api, instanceId: bootstrap.instance_id,
     authority: () => registry.runtime.current, current: () => !retired && !registry.disposed && !authorityReviewPending() });
   cardReplies = new CardReplies({ template: $('inline-composer'), registry, topic: () => topic,
     replyHost: id => messageWindows?.replyHost(id),
@@ -6966,7 +6976,7 @@ async function initialize() {
     eligible: (id, entry) => !retired && !topicUnavailable && !authorityReviewPending() && !registry.disposed &&
       !freshness?.stopped && views.messages.has(id) && messageEntries.get(id) === entry && drawn($('messages'), id),
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
-  menu = new MessageMenu({ nameOf: displayPerson, host: $('messages'), cardLayer: messageWindows?.layer, acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
+  menu = new MessageMenu({ host: $('messages'), nameOf: displayPerson, cardLayer: messageWindows?.layer, acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
     editChoice: (item, card) => {
       const edit = messageEditChoice(item, card);
@@ -7410,7 +7420,7 @@ function paintParticipants(current, participants) {
   // The team's entries come first: they carry names, which participants do not.
   // A disabled person cannot be sent to, so they are not offered.
   fillNames($('addressable-names'), [...outcomeMembers ?? [], ...participants].filter(person => person.enabled !== false)
-    .map(person => ({ id: person.actor_id, name: person.name, kind: person.kind })));
+    .map(person => ({ id: person.actor_id, name: person.name, kind: person.kind })), personChoice);
   // Who may be addressed changed: the composers' recipient chips say so again.
   if (reader?.sessions) reader.paintRecipients();
   if (inline?.editor) inline.paintRecipients();
@@ -7509,10 +7519,12 @@ async function refreshDirectory(fresh = false) {
   // A pre-existing lookup may have started before the change we are applying.
   while (fresh && directoryRead) await directoryRead.catch(() => {});
   directoryRead ??= readDirectory(api, bootstrap.instance_id, { readClass: fresh ? 'foreground' : 'background' }).then(({ items }) => {
-    fillNames($('directory-names'), items);
     directoryPeople = items;
+    fillNames($('directory-names'), items, personChoice);
     if (opaquePersonId(bootstrap.actor)) $('instance-label').textContent = `${displayActor(bootstrap.actor)} · ${bootstrap.instance_id}`;
-    teamPanel?.paintChoices(); participantsPanel?.paintChoices();
+    if (teamPanel?.people.length) teamPanel.paint();
+    const hasParticipants = topic && views?.participants;
+    if (hasParticipants) paintParticipants(topic, views.participants);
     // The background directory may arrive after a card. Update labels in
     // place, without reloading content or rearranging what is being read.
     if (views) for (const entry of messageEntries.values()) {
@@ -7527,8 +7539,8 @@ async function refreshDirectory(fresh = false) {
       paintWaiting(waitingHost, attention.last, (id, title) => openDestination({ kind: 'topic', id }, title), displayPerson);
     }
     if (reader?.source && !registry?.current?.sourceUnavailable) reader.paintOrigin(reader.source);
-    if (reader?.sessions) { reader.paintRecipients(); reader.paintChoice(); }
-    if (inline?.editor) { inline.paintRecipients(); inline.paintChoice(); }
+    if (reader?.sessions) { if (!hasParticipants) reader.paintRecipients(); reader.paintChoice(); }
+    if (inline?.editor) { if (!hasParticipants) inline.paintRecipients(); inline.paintChoice(); }
   })
     .finally(() => { directoryRead = null; });
   return fresh ? directoryRead : directoryRead.catch(() => {});
@@ -8292,7 +8304,7 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
-  const page = new TeamPage({ host, workspace: route.id, member: route.member, cards, current, backHost: $('workspace-name'), color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
+  const page = new TeamPage({ personChoice, host, workspace: route.id, member: route.member, cards, current, backHost: $('workspace-name'), color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
     shell, reloadAfterUpdate: () => reloadAgents(routeKey(route), { creation: true, outside: page.outside }),
     read: (name, args) => pipelineView(name, args), reload: () => teamRefresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
@@ -8302,7 +8314,8 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
   teamRefresh.dispose = () => { stop(); cards.dispose(); };
   shell.guard(() => cards.holdsRetirement());
   colors.listen(() => { if (!retired) page.paintIdentityColors(); });
-  await Promise.all([colors.load('foreground').catch(() => {}), teamRefresh.refresh()]);
+  await Promise.all([colors.load('foreground').catch(() => {}), teamRefresh.refresh(), directoryRead?.catch(() => {})]);
+  if (current() && page.answer?.items.some(row => opaquePersonId(row.actor_id))) page.paint();
   if (!current()) return;
   if (resume?.outside && page.answer) page.showOutside(true);
   if (resume?.creation || route.newAgent) await page.openCreation();
@@ -8455,7 +8468,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     const action = showing.action = Symbol();
     return () => current() && showing.action === action;
   };
-  const page = showing.page = new TeamPage({ host: list, workspace, member, cards, current, undoCurrent, color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
+  const page = showing.page = new TeamPage({ personChoice, host: list, workspace, member, cards, current, undoCurrent, color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
     shell, reloadAfterUpdate: () => reloadAgents(topic.id, { outside: page.outside, creation: true }),
     read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
@@ -8954,7 +8967,7 @@ async function paintTeam(workspace,refresh,loaded=()=>{}) {
   const send=(id,present)=>setPresence('workspace.member_set',{workspace_id:workspace.id},'workspace_revision',workspace.version,{actor_id:id,present})
     .then(receipt=>{run(refresh);return receipt;});
   if(!teamPanel){
-    teamPanel=new PeoplePanel({host:$('team-people'),label:'Add someone to this outcome\'s team',named:participantName,fixed:()=>[teamPanel.owner],light:wakeLight,pill:participantPill,dismissible:true,
+    teamPanel=new PeoplePanel({choiceName:personChoice,host:$('team-people'),label:'Add someone to this outcome\'s team',named:participantName,fixed:()=>[teamPanel.owner],light:wakeLight,pill:participantPill,dismissible:true,
       read:()=>readMembers(api,bootstrap.instance_id,workspace.id),candidates:()=>directoryPeople,opened:()=>refreshDirectory()});
   }
   Object.assign(teamPanel,{owner:workspace.owner_id,add:id=>send(id,true),remove:id=>send(id,false)});

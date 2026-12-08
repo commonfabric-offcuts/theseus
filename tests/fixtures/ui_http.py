@@ -369,7 +369,7 @@ def main():
             actors.append({"id": "fixture-other-person", "kind": "human"})
         if '--opaque-people-637' in sys.argv:
             actors.extend({'id': 'p-' + digit * 32, 'kind': 'human', 'name': name}
-                          for digit, name in [('1', 'Cynthia'), ('2', 'Morgan')])
+                          for digit, name in [('0', 'Avery'), ('1', 'Cynthia'), ('2', 'Morgan')])
         binding = initialize(path, instance, actors,
                              authority_path=root / "control" / "authority.json")["binding"]
 

@@ -1,4 +1,4 @@
-import { actorChoice, opaquePersonId } from './actor-names.mjs';
+import { actorChoice, opaquePersonId, paintActorChoice } from './actor-names.mjs';
 import { checkedView, readFailure } from './freshness.mjs';
 import { finishPageNotice } from './page-notices.mjs';
 
@@ -10,8 +10,8 @@ const timers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id =>
 // Advice after durable publication, shared by every EditorRegistry composer.
 // This owner never sends a message or changes the editor/confirmation state.
 export class MentionNotices {
-  constructor({host,api,instanceId,authority,current=()=>true,timers:clock=timers}) {
-    Object.assign(this,{host,api,instanceId,authority,current,timers:clock}); this.entries=new Map();
+  constructor({host,api,instanceId,authority,current=()=>true,timers:clock=timers,personChoice=actorChoice}) {
+    Object.assign(this,{host,api,instanceId,authority,current,timers:clock,personChoice}); this.entries=new Map();
   }
   live(entry) { return !this.disposed && this.current() && same(entry.authority,this.authority()); }
   published(_editor,item) {
@@ -68,9 +68,11 @@ export class MentionNotices {
     const people = [...entry.people.values()];
     for(const person of people) {
       const row = element(doc, 'li');
-      const target = opaquePersonId(person.actor_id) ? actorChoice(person, people) : `@${person.actor_id}`;
+      const target = opaquePersonId(person.actor_id) ? this.personChoice(person, people) : `@${person.actor_id}`;
       const label = opaquePersonId(person.actor_id) || person.name === person.actor_id ? target : `${person.name} (${target})`;
-      row.append(element(doc,'span',label));list.append(row);
+      const name = element(doc, 'span');
+      paintActorChoice(name, person.actor_id, label);
+      row.append(name);list.append(row);
       if(entry.scope.kind==='outcome' && person.kind==='agent')row.append(element(doc,'p','Team membership does not subscribe an agent to this Conversation. Name them in To on future messages.'));
       if(person.refused)row.append(element(doc,'p',person.refused));
       else if(person.added)row.append(element(doc,'p',`Added to ${entry.scope.kind} · not resent`));

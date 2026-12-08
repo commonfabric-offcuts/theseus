@@ -1,4 +1,4 @@
-import { actorName } from './actor-names.mjs';
+import { actorChoice, actorName, opaquePersonId, paintActorChoice } from './actor-names.mjs';
 import { arrange, routeHref, topicTarget, WorkspacePages } from './topic-navigation.mjs';
 import { spokenTime } from './times.mjs';
 import { AGENT_PALETTE, defaultColor } from './author-colors.mjs';
@@ -252,10 +252,14 @@ function holdRowWords(category, row, ordinal) {
 }
 
 export class TeamPage {
+  identityName(row) {
+    return opaquePersonId(row.actor_id) ? this.personChoice(row, this.answer?.items ?? []) : actorName(row);
+  }
+
   constructor({ host, workspace, member, read, reload, add, send, cards, current = () => true, doc = host.ownerDocument,
     backHost = host, color = defaultColor, agentColors = null, topicAgents = null, undoCurrent = current, createAgent = null,
-    shell = null, reloadAfterUpdate = null }) {
-    Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors, topicAgents, createAgent, shell, reloadAfterUpdate });
+    shell = null, reloadAfterUpdate = null, personChoice = actorChoice }) {
+    Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors, topicAgents, createAgent, shell, reloadAfterUpdate, personChoice });
     this.back = topicAgents ? el(doc, 'button', 'team-back', '‹ Feed') : el(doc, 'a', 'team-back', '← Outcome');
     if (topicAgents) {
       this.back.type = 'button';
@@ -701,7 +705,7 @@ export class TeamPage {
       return card;
     }
     if (this.cards) return this.cards.render(this, row);
-    const name = actorName(row);
+    const name = this.identityName(row);
     const status = teamStatus(row);
     const card = el(doc, 'article', 'team-card');
     card.dataset.teamActor = row.actor_id;
@@ -713,7 +717,8 @@ export class TeamPage {
     dot.dataset.teamIdentityKind = row.kind === 'person' ? 'human' : 'agent';
     const color = this.color(row.actor_id, dot.dataset.teamIdentityKind);
     if (color) dot.classList.add(`agent-${color}`);
-    const title = el(doc, 'h2', 'team-card-name', name);
+    const title = el(doc, 'h2', 'team-card-name');
+    paintActorChoice(title, row.actor_id, name);
     const kind = el(doc, 'span', 'team-kind', labels[row.kind] ?? '');
     const more = this.button(row, 'more', '⋯', () => this.menu(row), 'team-more quiet');
     more.setAttribute('aria-label', `More for ${name}`);

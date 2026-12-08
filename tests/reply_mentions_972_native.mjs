@@ -216,7 +216,7 @@ try {
   }
   const widths = [1280, 390].filter(width => filter.test('637-person-names-' + width));
   if (widths.length) {
-    const cynthia = 'p-' + '1'.repeat(32), other = 'p-' + '2'.repeat(32);
+    const outside = 'p-' + '0'.repeat(32), cynthia = 'p-' + '1'.repeat(32), other = 'p-' + '2'.repeat(32);
     const opaque = /p-[0-9a-f]{32}/i;
     for (const [actor_id, name] of [
       ['fixture-other-person', 'Fixture Person'], ['fixture-outside-agent', 'Outside Guide'], ['fixture-planning-agent', 'Planning Guide'],
@@ -239,6 +239,7 @@ try {
       const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width === 390, isMobile: width === 390 });
       const page = await context.newPage();
       activePage = page;
+      page.setDefaultTimeout(6000);
       const result = { key, errors: [] };
       page.on('pageerror', error => result.errors.push(error.message));
       const visibleNames = async (stage, expected = /Cynthia/) => {
@@ -274,10 +275,13 @@ try {
         return answer.latest_addressed.some(item => item.message.id === id);
       };
       try {
+        await control({ method: 'actor_name', actor_id: outside, name: 'Avery' });
         await control({ method: 'actor_name', actor_id: other, name: 'Morgan' });
         await ready('/?topic=t1');
         await page.locator('#participants').getByText('Cynthia', { exact: true }).waitFor();
-        assert.equal(await page.locator(`#addressable-names [data-actor-id="${cynthia}"]`).getAttribute('value'), 'Cynthia');
+        const offeredCynthia = await page.locator('#addressable-names option').evaluateAll((options, id) =>
+          options.find(option => option.dataset.actorId === id || option.value === id)?.value, cynthia);
+        assert.equal(offeredCynthia, 'Cynthia');
         await visibleNames('topic');
         await page.locator('#topic-team-link').click();
         await page.locator('#team-page').getByText('Mention Guide', { exact: true }).first().waitFor();
@@ -312,6 +316,7 @@ try {
         assert.equal(await addressed(cynthia, mentioned), true);
         assert.equal(await addressed(other, mentioned), false);
 
+        await control({ method: 'actor_name', actor_id: outside, name: 'Cynthia' });
         await control({ method: 'actor_name', actor_id: other, name: 'Cynthia' });
         await ready('/?topic=t1');
         await field.fill('Please check the second draft.');
@@ -323,10 +328,19 @@ try {
         const labels = await Promise.all([first.innerText(), second.innerText()]);
         assert.notEqual(labels[0], labels[1]);
         assert.ok(labels.every(label => label.startsWith('Cynthia')));
-        const color = button => button.evaluate(node => getComputedStyle(node).getPropertyValue('--agent-tag').trim());
-        const marks = await Promise.all([color(first), color(second)]);
-        assert.ok(marks.every(Boolean));
-        assert.notEqual(marks[0], marks[1]);
+        await page.locator(`#directory-names [data-actor-id="${outside}"]`).waitFor({ state: 'attached' });
+        const expectedLabels = await page.locator('#directory-names option').evaluateAll((options, ids) =>
+          ids.map(id => options.find(option => option.dataset.actorId === id)?.value), [cynthia, other]);
+        assert.deepEqual(labels, expectedLabels, 'the topic keeps directory colors with one person outside it');
+        const dot = button => button.evaluate(node => {
+          const style = getComputedStyle(node, '::before');
+          return { width: style.width, height: style.height, color: style.backgroundColor };
+        });
+        const marks = await Promise.all([dot(first), dot(second)]);
+        assert.ok(marks.every(mark => mark.width === '10px' && mark.height === '10px'));
+        assert.notEqual(marks[0].color, marks[1].color);
+        const pill = page.locator(`#participants [data-topic-team="${other}"]`);
+        assert.deepEqual(await dot(pill), marks[1], 'the topic pill and To choice use the same color');
         await visibleNames('duplicate');
         await second.click();
         assert.equal(await second.getAttribute('aria-pressed'), 'true');

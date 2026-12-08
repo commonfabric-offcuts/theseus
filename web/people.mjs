@@ -44,13 +44,13 @@ export async function readMembers(api, instanceId, workspaceId) {
 
 // Native suggestions show their value in the field. Keep the selection's ID
 // on the option and put only public names in a person's suggested value.
-export function fillNames(list, people) {
+export function fillNames(list, people, choiceName = distinctName) {
   const seen = new Set(), options = [];
   for (const person of people) {
     if (seen.has(person.id)) continue;
     seen.add(person.id);
     const option = document.createElement('option');
-    option.value = opaquePersonId(person.id) ? distinctName(person, people) : person.id;
+    option.value = opaquePersonId(person.id) ? choiceName(person, people) : person.id;
     option.dataset.actorId = person.id;
     const name = actorName(person);
     if (opaquePersonId(person.id)) option.dataset.personName = name;
@@ -61,7 +61,26 @@ export function fillNames(list, people) {
   list.replaceChildren(...options);
 }
 
+const nameSelections = new WeakMap();
+
+// The text field keeps a public label. Bind it to the offered person while
+// it is being edited, before a live roster read can paint a new set of names.
+export function bindNameField(field) {
+  field.addEventListener('input', () => {
+    const words = field.value.trim().replace(/^@/, '');
+    const id = nameOption(field, words);
+    if (opaquePersonId(id)) nameSelections.set(field, { words, id });
+    else nameSelections.delete(field);
+  });
+}
+
 export function nameEntered(field, words) {
+  const id = nameOption(field, words);
+  const selection = nameSelections.get(field);
+  return selection && selection.words === words && selection.id !== id ? null : id;
+}
+
+function nameOption(field, words) {
   const options = Array.from(field.list?.options ?? []);
   const exactId = options.find(option => option.value === words && option.dataset.actorId === words);
   if (exactId) return words;
@@ -202,7 +221,7 @@ export function paintAddress(host, field, { people, named, toggle, remove, reach
       fresh.nameNode = element('span', { textContent: nameOf(name) }); fresh.out = out;
       fresh.append(fresh.nameNode, out); markReach(fresh, name, reach, answer, nameOf); return fresh;
     });
-    chip.nameNode.textContent = nameOf(name);
+    paintActorChoice(chip.nameNode, name, nameOf(name));
     markSeatEnded(chip.nameNode, seatEnded(name));
     chip.out.setAttribute('aria-label', `Remove ${nameOf(name)}`);
     if (answer && !answer.reachable) chip.title = answer.disabled
@@ -236,7 +255,7 @@ function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded)
       const out = element('button', { type: 'button', textContent: '×' });
       chip.append(chip.nameNode, out); Object.assign(chip, { out, away }); chip.dataset.name = name;
     }
-    chip.nameNode.textContent = nameOf(name);
+    paintActorChoice(chip.nameNode, name, nameOf(name));
     markSeatEnded(chip.nameNode, seatEnded(name));
     chip.out.setAttribute('aria-label', `Remove ${nameOf(name)}`);
     if (away) chip.title = `${nameOf(name)} is not in this topic, so a message to them is refused. + Someone says more.`;
@@ -267,8 +286,8 @@ export class PeoplePanel {
   // read, when given, answers who is here now, read again once when a change
   // is not confirmed, so the panel says what it found.
   constructor({ host, label, fixed = () => [] , add, remove, named = () => null, light = () => null,
-    pill = null, read = null, candidates = () => [], opened = () => {}, dismissible = false, trailing = null, topicAdd = null }) {
-    Object.assign(this, { host, label, fixed, add, remove, named, light, pill, read, candidates, opened, trailing, topicAdd });
+    pill = null, read = null, candidates = () => [], choiceName = distinctName, opened = () => {}, dismissible = false, trailing = null, topicAdd = null }) {
+    Object.assign(this, { host, label, fixed, add, remove, named, light, pill, read, candidates, choiceName, opened, trailing, topicAdd });
     if (topicAdd) this.topicChanges = new Map();
     this.busy = false; this.error = ''; this.people = []; this.manage = false; this.pills = new Map(); this.removers = new Map(); this.namers = new Map();
     this.chips = element('div', { className: 'chips' });
@@ -395,7 +414,7 @@ export class PeoplePanel {
         });
       }
       if (this.topicAdd) chip.className = ['choice-chip', 'topic-add-person', this.pill?.({ ...person, actor_id: person.id })].filter(Boolean).join(' ');
-      const label = distinctName(person, this.candidates());
+      const label = this.choiceName(person, this.candidates());
       paintActorChoice(chip, person.id, label);
       markSeatEnded(chip, person.seat_ended, person.name && actorName(person) !== person.id ? actorName(person) : '');
       chip.disabled = this.busy;
@@ -425,9 +444,11 @@ export class PeoplePanel {
     // an agent's color; the light says whether this agent's wakes are getting
     // through, when they are not.
     const shown = people.filter(person => this.topicChanges?.get(person.actor_id)?.present !== false)
-      .map(person => ({ id: person.actor_id, label: distinctName(person, people), named: this.named(person, distinctName(person, people)),
-      className: this.pill ? ['person-pill', this.pill(person)].filter(Boolean).join(' ') : 'chip',
-      ended: person.seat_ended, light: this.light(person), removable: manage && (!this.topicAdd || !this.row.hidden) && !fixed.has(person.actor_id) }));
+      .map(person => {
+        const id = person.actor_id, label = this.choiceName(person, people);
+        return { id, label, named: this.named(person, label), className: this.pill ? ['person-pill', this.pill(person)].filter(Boolean).join(' ') : 'chip',
+          ended: person.seat_ended, light: this.light(person), removable: manage && (!this.topicAdd || !this.row.hidden) && !fixed.has(id) };
+      });
     this.paintChips(shown);
     // "+ Add" stays the same node after the pills, so a repaint never takes its focus.
     if (manage || this.beforeChoice && !this.beforeChoice.hidden) {
@@ -454,7 +475,7 @@ export class PeoplePanel {
       const key = JSON.stringify([className, light, removable]);
       let pill = was.get(id);
       if (pill?.key !== key || pill.named !== named) pill = { key, named, chip: this.drawPill(id, named, className, light, removable) };
-      if (!named && pill.chip.nameNode.textContent !== label) pill.chip.nameNode.textContent = label;
+      if (!named || opaquePersonId(id)) paintActorChoice(pill.chip.nameNode, id, label);
       markSeatEnded(pill.chip, ended);
       pill.out = pill.chip.out;
       if (pill.out) { pill.out.setAttribute('aria-label', `Remove ${label}`); pill.out.disabled = this.busy; this.removers.set(id, pill.out); }
@@ -563,7 +584,7 @@ export class CoordinatorChoice {
     this.paintedBinding = binding;
     Object.assign(this, { workspace, members, available });
     const person = members.find(person => person.actor_id === workspace.coordinator_id);
-    const coordinator = workspace.coordinator_id ? person ? distinctName(person, members) : nameForId(workspace.coordinator_id) : 'Nobody';
+    const coordinator = workspace.coordinator_id ? person ? this.panel.choiceName(person, members) : nameForId(workspace.coordinator_id) : 'Nobody';
     // The words stay one phrase; data-name lets the panel set the name apart at the row's end (topic-dense.css).
     this.opener.textContent = `Coordinator: ${coordinator}`; this.opener.dataset.name = coordinator;
     this.opener.hidden = !available; this.opener.disabled = this.busy;
@@ -574,7 +595,7 @@ export class CoordinatorChoice {
       const id = person.actor_id;
       let button = old.get(id);
       if (!button) { button = element('button', { type: 'button', className: 'choice-chip' }); button.dataset.coordinator = id; button.onclick = () => this.choose(id || null); }
-      button.textContent = id ? distinctName(person, members) : 'Nobody'; button.disabled = this.busy;
+      paintActorChoice(button, id, id ? this.panel.choiceName(person, members) : 'Nobody'); button.disabled = this.busy;
       button.setAttribute('aria-pressed', String((workspace.coordinator_id ?? '') === id));
       return button;
     }));

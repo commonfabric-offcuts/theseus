@@ -1,4 +1,4 @@
-import { nameEntered, nameOnList } from './people.mjs';
+import { bindNameField, nameEntered, nameOnList } from './people.mjs';
 import { validActorId } from './creation.mjs';
 import { routeHref } from './topic-navigation.mjs';
 
@@ -19,6 +19,7 @@ export class ActorChoices {
   constructor({host,label,owner,get,set,readOnly,limit,notice}) {
     Object.assign(this,{host,owner,get,set,readOnly,limit,notice});
     this.chips=el('div');this.chips.className='chips';this.input=el('input');this.input.placeholder='Add a name';this.input.autocomplete='off';this.input.setAttribute('list','directory-names');
+    bindNameField(this.input);
     this.input.setAttribute('aria-label',label);this.add=button('Add',()=>this.addActor());
     this.input.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();if(!event.repeat)this.addActor();}};
     host.append(this.chips,this.input,this.add);this.paint();
