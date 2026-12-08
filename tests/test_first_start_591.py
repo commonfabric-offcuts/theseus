@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -9,8 +10,9 @@ import unittest
 from unittest.mock import patch
 
 from aim_next import admin, bootstrap
-from aim_next.first_start import RULES_TITLE
+from aim_next.first_start import RULES_TITLE, prepare
 from aim_next.profile import load_profile
+from tools import deploy, setup_instance
 
 
 class RunnerEntered(Exception):
@@ -108,3 +110,37 @@ class FirstStart(unittest.TestCase):
         receipt["routes"] = str(self.root / "different-routes.json")
         (self.instance / "bootstrap.json").write_text(json.dumps(receipt))
         self.assert_refuses("FIRST_START_RECEIPT")
+
+    def test_refuses_a_misbound_owner_before_opening_a_store(self):
+        self.bootstrap()
+        other = bootstrap.bootstrap(self.roster_path, self.root / "other", "https://workshop.example.ts.net", None, [])
+        shutil.copyfile(other["owner_profile"], self.instance / "owner.profile.json")
+        with patch("aim_next.profile.Profile.store", side_effect=AssertionError("opened a foreign store")):
+            self.assert_refuses("BINDING_MISMATCH")
+
+    def test_managed_start_waits_for_rules_and_remembers_the_verified_start(self):
+        receipt = self.bootstrap()
+        config_path = self.instance / "deploy.json"
+        config_path.write_text(json.dumps({
+            "live": str(bootstrap.CHECKOUT), "instance": str(self.instance),
+            "python": sys.executable, "port": 8765, "runner_id": receipt["runner_id"],
+            "server_profile": "owner.profile.json", "runner_profile": "owner.profile.json",
+            "routes": "routes.json",
+        }))
+        output = self.root / "staged"
+        config = deploy.load_config(config_path)
+        binding = setup_instance._binding_digest(*setup_instance._bound_profiles(config))
+        with self.assertRaisesRegex(deploy.Refused, "Run first-start"):
+            setup_instance.stage_boot(config_path, output)
+        self.assertFalse(output.exists())
+        with patch("tools.setup_instance._server", side_effect=AssertionError("started before rules")):
+            with self.assertRaisesRegex(deploy.Refused, "Run first-start"):
+                setup_instance.boot(config_path, "runner", binding)
+
+        prepare(self.instance, self.rules)
+        owner = load_profile(receipt["owner_profile"])
+        store = owner.store()
+        workspace = store.view(owner.actor_id, "workspace", {"workspace_id": "first-steps"})["workspace"]
+        bootstrap._core(store, owner.actor_id, {"workspace_id": "first-steps"}, "workspace.member_set",
+                        {"actor_id": "coder", "present": False}, workspace_revision=workspace["version"])
+        self.assertEqual(len(setup_instance.stage_boot(config_path, output)), 2)

@@ -26,7 +26,8 @@ import uuid
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from aim_next.contract import StoreError
+from aim_next.contract import Refusal, StoreError
+from aim_next.first_start import verify_bootstrap_rules
 from aim_next.owner_signal_transport import DEFAULT_RECIPIENT
 from aim_next.profile import ProfileError, load_profile
 from tools import deploy, owner_signal_sender, runner_runtime
@@ -242,6 +243,13 @@ def install(config_path, launch_agents, signal_private, signal_origin, seat_prof
 
 
 
+def _check_roster_start(config):
+    try:
+        verify_bootstrap_rules(config.instance)
+    except Refusal as error:
+        raise deploy.Refused(error.message) from error
+
+
 def stage_boot(config_path, output):
     require(os.getuid() != 0, "stage the boot jobs as the non-root instance operator")
     require(config_path.is_absolute() and output.is_absolute() and output.resolve() == output,
@@ -250,6 +258,7 @@ def stage_boot(config_path, output):
     server, runner = _bound_profiles(config)
     user = pwd.getpwuid(os.getuid()).pw_name
     with _login_lock(config):
+        _check_roster_start(config)
         output.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = output.lstat()
         require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
@@ -431,6 +440,8 @@ def boot(config_path, kind, expected_binding):
     server, runner = _bound_profiles(config)
     require(_binding_digest(server, runner) == expected_binding, "the login job binds a different instance or authority")
     with _login_lock(config) as folder:
+        if kind == "runner":
+            _check_roster_start(config)
         git = ["git", "-C", str(config.live)]
         status = deploy.run(git + ["status", "--porcelain", "--untracked-files=no"])
         head = deploy.run(git + ["rev-parse", "HEAD"])

@@ -854,7 +854,10 @@ on short windows and a small fixture.
 ## Dev Mac reboot setup
 
 Stage the server and runner jobs as the instance operator, using an existing
-deploy configuration and a private staging directory:
+deploy configuration and a private staging directory. For a bootstrap roster
+that reuses repository seats, run [first start](first-use.md#first-start-from-a-roster)
+to publish its rules, then stop the foreground supervisor before switching to
+managed startup:
 
 ```sh
 /usr/bin/python3 -I /absolute/live/tools/setup_instance.py \
@@ -865,8 +868,10 @@ deploy configuration and a private staging directory:
 The two property lists name the instance operator as the service user and
 retain the existing instance and authority pins. They start once per system
 boot using the same startup probes, run records and logs as the login jobs.
-The staging command writes the files. Installation is a separate operator
-action.
+Staging writes the files. Installation is a separate operator action. The
+managed runner checks first-start readiness for a fresh roster with repository
+seats. Its readiness record is bound to the instance and authority, so normal
+membership changes can take effect after first start.
 
 For an installation, use the approved staged files in
 `/Library/LaunchDaemons` with the ownership and mode required by the system

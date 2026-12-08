@@ -11,8 +11,9 @@ import sys
 
 from . import broker_routes
 from .bootstrap import CHECKOUT, _core
+from .initialization import _sync_directory
 from .contract import LIMITS, Refusal, _body, _identifier
-from .profile import load_profile
+from .profile import read_binding
 from .route_pins import RoutePinError
 
 RULES_TITLE = "Tony's current rules"
@@ -61,61 +62,141 @@ def _rules_words(path):
     return _body(body)
 
 
-def _seed_rules(store, owner, outcome, body):
-    scope = {"kind": "workspace", "id": outcome}
+def _published_rules(store, owner, scope, item):
+    current = _view(store, owner, "memory_current", {"item_id": item})
+    if (current["title"] != RULES_TITLE or current["owner_scope"] != scope
+            or current["draft"] or current["deleted"] or not current["body"].strip()):
+        raise Refusal("FIRST_START_RULES_CONFLICT",
+                      "Publish the outcome's rules page before starting the roster runner.")
+    return current
+
+
+def _find_rules(store, owner, scope):
     named = [row for row in _items(store, owner, "memory_items", {"owner_scope": scope})
              if row["title"] == RULES_TITLE]
     if len(named) > 1:
         raise Refusal("FIRST_START_RULES_CONFLICT", "The outcome has multiple pages named " + RULES_TITLE + ".")
-    if named:
-        item = named[0]["id"]
-    else:
-        item = "n-" + hashlib.sha256(("first-start-rules:" + outcome).encode()).hexdigest()[:32]
+    return named[0]["id"] if named else None
+
+
+def _seed_rules(store, owner, scope, body):
+    item = _find_rules(store, owner, scope)
+    if item is None:
+        item = "n-" + hashlib.sha256(("first-start-rules:" + scope["id"]).encode()).hexdigest()[:32]
         _core(store, owner, {"item_id": item, "owner_scope": scope}, "memory.create",
               {"title": RULES_TITLE, "body": body, "attachments": [], "references": []}, item_revision=0)
-    current = _view(store, owner, "memory_current", {"item_id": item})
-    if (current["title"] != RULES_TITLE or current["body"] != body or current["owner_scope"] != scope
-            or current["draft"] or current["deleted"]):
+    if _published_rules(store, owner, scope, item)["body"] != body:
         raise Refusal("FIRST_START_RULES_CONFLICT",
                       "The existing rules page was preserved. Supply the published rules or resolve the page first.")
+
+
+def _bound_bootstrap(instance):
+    receipt = _receipt(instance)
+    owner_path = instance / "owner.profile.json"
+    if (not isinstance(receipt, dict) or receipt.get("owner_profile") != str(owner_path)
+            or receipt.get("routes") != str(instance / "routes.json") or not isinstance(receipt.get("agents"), dict)):
+        raise Refusal("FIRST_START_RECEIPT", "The bootstrap receipt must name the owner and routes in this instance.")
+    profile = read_binding(owner_path)
+    if (profile.db_path != instance / "data.sqlite3" or profile.authority_path != instance / "authority.json"
+            or receipt.get("instance_id") != profile.instance_id):
+        raise Refusal("BINDING_MISMATCH", "The bootstrap owner profile belongs to a different instance.")
+    return receipt, profile
+
+
+def _standing_seats(receipt):
+    role_files = {path.stem for path in (CHECKOUT / "docs" / "seats").glob("*.md")}
+    return role_files.intersection(receipt["agents"])
+
+
+def _standing_scope(store, owner, outcome, standing):
+    if standing and outcome != "first-steps":
+        raise Refusal("FIRST_START_OUTCOME", "Repository seat names require a pipeline outcome named first-steps.")
+    workspace = _view(store, owner, "workspace", {"workspace_id": outcome})["workspace"]
+    if workspace["owner_id"] != owner:
+        raise Refusal("FORBIDDEN", "Use the bootstrap profile of the pipeline outcome's owner.")
+    if standing:
+        members = {row["actor_id"] for row in _items(store, owner, "workspace_members", {"workspace_id": outcome})
+                   if row["enabled"] and not row.get("seat_ended")}
+        missing = standing - members
+        if missing:
+            names = ", ".join(sorted(missing))
+            raise Refusal("FIRST_START_MEMBERS", "Add these repository seats to first-steps: " + names + ".")
+    return {"kind": "workspace", "id": outcome}
+
+
+def _checked_marker(instance, profile, outcome):
+    # Bind the one-time readiness evidence to the instance, operator, authority
+    # and outcome. Reboot can then honor later membership changes.
+    identity = [profile.instance_id, profile.actor_id, profile.binding, outcome]
+    key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:32]
+    return instance / ("first-start-" + key + ".ready")
+
+
+def _checked(marker):
+    try:
+        info = marker.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size:
+        raise Refusal("FIRST_START_RECEIPT", "The existing first-start record is invalid. Preserve it for inspection.")
+    return True
+
+
+def _record_checked(marker):
+    try:
+        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        if not _checked(marker):
+            raise Refusal("FIRST_START_RECEIPT", "The first-start record changed during startup.")
+    else:
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    _sync_directory(marker.parent)
+
+
+def verify_bootstrap_rules(instance):
+    """Fence managed first startup for rosters that reuse standing seats."""
+    if not any(os.path.lexists(instance / name) for name in ("bootstrap-plan.json", "bootstrap.json")):
+        return
+    receipt, profile = _bound_bootstrap(instance)
+    standing = _standing_seats(receipt)
+    if not standing:
+        return
+    outcome = _identifier(receipt.get("pipeline"), "pipeline outcome")
+    marker = _checked_marker(instance, profile, outcome)
+    if _checked(marker):
+        return
+    store = profile.store()
+    owner = profile.actor_id
+    scope = _standing_scope(store, owner, outcome, standing)
+    item = _find_rules(store, owner, scope)
+    if item is None:
+        raise Refusal("FIRST_START_RULES_REQUIRED", "Run first-start to publish the rules before managed startup.")
+    _published_rules(store, owner, scope, item)
+    _record_checked(marker)
 
 
 def prepare(instance, rules):
     """Return the runner argv only after the selected instance's rules read back."""
     instance = Path(instance)
-    owner_path = instance / "owner.profile.json"
+    receipt, profile = _bound_bootstrap(instance)
     routes = instance / "routes.json"
-    receipt = _receipt(instance)
-    if (not isinstance(receipt, dict) or receipt.get("owner_profile") != str(owner_path)
-            or receipt.get("routes") != str(routes) or not isinstance(receipt.get("agents"), dict)):
-        raise Refusal("FIRST_START_RECEIPT", "The bootstrap receipt must name the owner and routes in this instance.")
-    outcome = _identifier(receipt.get("pipeline"), "pipeline outcome")
     runner_id = _identifier(receipt.get("runner_id"), "runner ID")
-    profile = load_profile(owner_path)
-    if profile.db_path != instance / "data.sqlite3" or receipt.get("instance_id") != profile.instance_id:
-        raise Refusal("BINDING_MISMATCH", "The bootstrap owner profile belongs to a different instance.")
-    owner = profile.actor_id
     store = profile.store()
-    workspace = _view(store, owner, "workspace", {"workspace_id": outcome})["workspace"]
-    if workspace["owner_id"] != owner:
-        raise Refusal("FORBIDDEN", "Use the bootstrap profile of the pipeline outcome's owner.")
-
-    role_files = {path.stem for path in (CHECKOUT / "docs" / "seats").glob("*.md")}
-    standing = role_files.intersection(receipt["agents"])
-    if standing:
-        if outcome != "first-steps":
-            raise Refusal("FIRST_START_OUTCOME", "Repository seat names require a pipeline outcome named first-steps.")
-        members = {row["actor_id"] for row in _items(store, owner, "workspace_members", {"workspace_id": outcome})
-                   if row["enabled"] and not row.get("seat_ended")}
-        missing = standing - members
-        if missing:
-            raise Refusal("FIRST_START_MEMBERS", "Add these repository seats to first-steps: " + ", ".join(sorted(missing)) + ".")
+    owner = profile.actor_id
+    outcome = _identifier(receipt.get("pipeline"), "pipeline outcome")
+    standing = _standing_seats(receipt)
+    scope = _standing_scope(store, owner, outcome, standing)
+    broker = str(CHECKOUT / "bin" / "aim-next-codex-broker")
     try:
-        broker_routes.load_route_table(routes, profile,
-                                       selected_executable=str(CHECKOUT / "bin" / "aim-next-codex-broker"))
+        broker_routes.load_route_table(routes, profile, selected_executable=broker)
     except (broker_routes.BrokerConfigError, broker_routes.BrokerBindingError, RoutePinError) as error:
         raise Refusal("FIRST_START_ROUTES", "The bootstrap route map could not be verified.") from error
 
-    _seed_rules(store, owner, outcome, _rules_words(rules))
+    _seed_rules(store, owner, scope, _rules_words(rules))
+    if standing:
+        _record_checked(_checked_marker(instance, profile, outcome))
     return [sys.executable, "-I", str(CHECKOUT / "bin" / "aim-next-runner"), "supervise",
-            "--profile", str(owner_path), "--runner-id", runner_id, "--routes", str(routes)]
+            "--profile", receipt["owner_profile"], "--runner-id", runner_id, "--routes", str(routes)]
