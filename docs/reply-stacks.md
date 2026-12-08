@@ -290,7 +290,8 @@ the reader's own messages already in the window. Other replies stay as
 full cards in the dossier. One-line rows open the exact card in its window.
 The message menu, correction editor, reply composer, and read marking use
 their usual owners. A folded window counts newly arrived replies without
-reading them.
+reading them. Reading in an open window uses its scrolling body: a long
+card can count as seen when it crosses that body's visible midpoint.
 
 Positions, sizes and folds are local to this device, reader and topic. A
 topic keeps up to six windows, restored after the opening and composer are

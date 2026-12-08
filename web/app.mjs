@@ -1015,11 +1015,12 @@ function noteRead() {
   }
   if (!laidOut || $('messages').dataset?.openingLink) return;
   const shown = new Set(), arrivals = new Set();
-  for (const entry of seenEntries.values()) {
+  const visible = messageWindows?.hasWindows ? [...seenEntries.values(), ...messageWindows.readingEntries()] : seenEntries.values();
+  for (const entry of visible) {
     const seq = Number(entry.dataset.seq), id = entry.dataset.id, item = views.messages.get(id);
     if (!entry.isConnected || messageEntries.get(id) !== entry) { forgetReadEntry(entry); continue; }
     if (item?.topic_id !== topic.id || item.seq !== seq || entry.dataset.stackContext === 'true') continue;
-    if ((halfShown.has(seq) || atMiddle.has(seq)) && onScreen(entry)) {
+    if ((entry.dataset.floatingEntry !== undefined || halfShown.has(seq) || atMiddle.has(seq)) && onScreen(entry)) {
       const card = cardIn(entry);
       const revision = card !== entry && card.hidden ? foldedWordsRevision(entry)
         : drawnRevision(card.querySelector(':scope > .message-preview'));
@@ -1058,6 +1059,15 @@ function noteRead() {
 // since a layout that moved since (a fill above the messages) is observed a
 // frame late.
 function onScreen(node) {
+  const body = node.closest?.('.message-window-body');
+  if (body) {
+    const bounds = body.getBoundingClientRect(), box = node.getBoundingClientRect();
+    const top = Math.max(0, bounds.top + body.clientTop);
+    const bottom = Math.min(innerHeight, bounds.top + body.clientTop + body.clientHeight);
+    const middle = (top + bottom) / 2, shown = Math.min(box.bottom, bottom) - Math.max(box.top, top);
+    const across = Math.min(box.right, bounds.right, innerWidth) > Math.max(box.left, bounds.left, 0);
+    return across && shown > 0 && (shown >= box.height / 2 || box.top <= middle && box.bottom >= middle);
+  }
   const box = node.getBoundingClientRect(), shown = Math.min(box.bottom, innerHeight) - Math.max(box.top, 0);
   return shown > 0 && (shown >= box.height / 2 || box.top <= innerHeight / 2 && box.bottom >= innerHeight / 2);
 }
@@ -1070,7 +1080,7 @@ const cardsSeen = (shown, test) => entries => {
       if (test(entry)) visibility?.add(shown); else visibility?.delete(shown);
       continue;
     }
-    if (!target.isConnected || messageEntries.get(id) !== target) continue;
+    if (!target.isConnected || target.dataset.floatingEntry !== undefined || messageEntries.get(id) !== target) continue;
     if (test(entry)) shown.add(seq); else shown.delete(seq);
     if (halfShown.has(seq) || atMiddle.has(seq)) seenEntries.set(seq, target);
     else if (seenEntries.get(seq) === target) seenEntries.delete(seq);
@@ -1078,7 +1088,7 @@ const cardsSeen = (shown, test) => entries => {
   noteRead();
 };
 function observeReadEntry(entry) {
-  if (readingStopped || Object.hasOwn(entry.dataset, 'exchangePlaceholder')) return;
+  if (readingStopped || entry.dataset.floatingEntry !== undefined || Object.hasOwn(entry.dataset, 'exchangePlaceholder')) return;
   cardObserver?.observe(entry); middleObserver?.observe(entry);
 }
 function forgetReadEntry(entry) {
@@ -6858,11 +6868,14 @@ async function initialize() {
         return choice;
       },
       reply: (id, card) => { if (current()) run(() => replyInCard(id, card)); },
-      placeReply: id => cardReplies.place(id), returned: id => {
+      placeReply: id => cardReplies.place(id), moving: forgetReadEntry, returned: id => {
         const entry = messageEntries.get(id), item = views.messages.get(id);
-        if (entry && item) messageWindows.paintButton(cardIn(entry).querySelector(':scope > .message-author'), item);
+        if (entry?.isConnected && item) {
+          observeReadEntry(entry);
+          messageWindows.paintButton(cardIn(entry).querySelector(':scope > .message-author'), item);
+        }
         stackFeed?.state.peeked.add(id);
-      }, shown: id => cardIn(messageEntries.get(id)),
+      }, shown: id => cardIn(messageEntries.get(id)), read: noteRead,
       earlier: dossier => windowViews.dossierPaging.replies.get(dossier),
       load: ({ id, dossier, cursor, named, current: stillOpen }) => {
         if (!current() || !stillOpen()) return;
