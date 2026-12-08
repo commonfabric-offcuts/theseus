@@ -188,6 +188,17 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
     problems.push("The passkey helper isn't working, so no one can sign in or make a passkey from another device.");
   }
   if (typeof answer.release_gap === 'string' && answer.release_gap) problems.push(answer.release_gap);
+  if (red.has('refresh_requests')) {
+    for (const row of answer.refresh_requests?.items ?? []) {
+      const action = row.kind === 'cover_refresh' ? "hasn't refreshed the cover" : "hasn't updated the message";
+      problems.push(`${row.agent} ${action} in ${row.topic_title} since ${at(row.requested_ms, now)}.`);
+    }
+  }
+  if (red.has('owner_posts')) {
+    for (const row of answer.owner_posts?.items ?? []) {
+      problems.push(`${row.agent} hasn't answered ${row.owner_name}'s post in ${row.topic_title} since ${at(row.sent_ms, now)}.`);
+    }
+  }
   if (typeof answer.queue_build_warning === 'string' && answer.queue_build_warning) problems.push(answer.queue_build_warning);
   if (Array.isArray(answer.queue_review_warnings)) {
     problems.push(...answer.queue_review_warnings.filter(line => typeof line === 'string' && line));
@@ -293,12 +304,12 @@ export function healthLines(answer, { now, feed } = {}) {
   }
   const ownerPosts = answer.owner_posts;
   if (ownerPosts?.items.length) {
-    lines.push(waitingLine('owner-posts', 'Owner posts', ownerPosts, row => ({
+    lines.push(waitingLine('owner-posts', 'Posts to agents', ownerPosts, row => ({
       topic_id: row.topic_id,
       message_id: row.message_id,
-      label: row.topic_title,
+      label: row.post_preview ? `“${row.post_preview}” in ${row.topic_title}` : row.topic_title,
       detail: `Waiting on ${row.agent} since ${at(row.sent_ms, now)}`,
-    }), 'More owner posts are waiting.'));
+    }), 'More posts to agents are waiting.'));
   }
   const server = answer.server;
   if (server) {

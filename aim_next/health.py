@@ -952,12 +952,15 @@ class Health:
         return f'No release in {elapsed_ms // MINUTE_MS} min; {waiting} approved {unit} waiting'
 
     def _health_owner_posts(self, db, actor, workspace_id, before_ms):
+        from .message_edit import current_words
+        from .reply_intent import _authored_parts
+
         # Scope to the pipeline owner's writing and the indexed replies to each
         # post. Reading or acknowledging a delivery does not answer the post.
         rows = db.execute(
-            "SELECT m.id AS message_id,m.topic_id,m.sent_ms,a.name,"
+            "SELECT m.id AS message_id,m.topic_id,m.sent_ms,a.name,owner.name AS owner_name,"
             "substr(CAST(t.title AS BLOB),1,256) AS topic_title "
-            "FROM messages m JOIN topics t ON t.id=m.topic_id "
+            "FROM messages m JOIN topics t ON t.id=m.topic_id JOIN actors owner ON owner.id=m.author_id "
             "JOIN json_each(m.addressees) addressed JOIN actors a ON a.id=addressed.value "
             "WHERE m.author_id=(SELECT owner_id FROM workspaces WHERE id=?) AND m.sent_ms<=? "
             "AND m.private_to IS NULL AND m.writer_id IS NULL "
@@ -977,8 +980,12 @@ class Health:
             if len(items) == 5:
                 return {"items": items, "more": True}
             title, _ = _prefix(row["topic_title"], 256)
+            body, _, _ = current_words(db, row["message_id"], plain=True)
+            first = " ".join(next(_authored_parts(body), "").split())
+            preview = first if len(first) <= 40 else first[:39].rstrip() + "…"
             items.append({"topic_id": row["topic_id"], "message_id": row["message_id"],
-                          "topic_title": title, "sent_ms": row["sent_ms"], "agent": row["name"]})
+                          "topic_title": title, "sent_ms": row["sent_ms"], "agent": row["name"],
+                          "post_preview": preview, "owner_name": row["owner_name"]})
         return {"items": items, "more": False} if items else None
 
     def _view_health(self, db, actor, args):
@@ -1219,11 +1226,12 @@ def report_lines(answer, at):
             lines.append("  More refresh requests are waiting.")
     posts = answer.get("owner_posts")
     if posts:
-        lines.append("Owner posts waiting on agents:")
+        lines.append("Posts to agents awaiting an answer:")
         for row in posts["items"]:
-            lines.append(f"  {row['agent']} · {row['topic_title']}" + when(row["sent_ms"], "posted"))
+            preview = f"“{row['post_preview']}” in " if row["post_preview"] else ""
+            lines.append(f"  {row['agent']} · {preview}{row['topic_title']}" + when(row["sent_ms"], "posted"))
         if posts["more"]:
-            lines.append("  More owner posts are waiting.")
+            lines.append("  More posts to agents are waiting.")
     for person in signal_people:
         signal_summary = [
             f"{number:,} {words}" for number, words in (
