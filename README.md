@@ -18,6 +18,8 @@ bin/aim-next-server --profile /absolute/path/to/private-profile.json --port 0
 
 Port `0` requests a free loopback port and prints the selected URL. A missing reader shell, invalid binding or occupied explicit port refuses startup. The launcher creates no database, searches no default data directory, accepts no author override and installs no service. A profile names an existing database and registered actor; its format is enforced by `aim_next/profile.py`.
 
+On a fresh Mac, start with the [install checklist](docs/macos-install.md).
+
 Checks use the supported Python 3.9 runtime and Node's built-in test runner. Select the modules and native sequences that prove the changed contract; the commands below enumerate all new-repository checks, not a required gate for every edit:
 
 ```sh

@@ -85,6 +85,33 @@ async function fixture(t) {
   return { api, transport, calls, editor, session, storage, context, state, authority, advance, command, pin, runtime };
 }
 
+test('587 a navigation keep waits for the cover journal handoff and captures the moved draft', async t => {
+  const { editor, session, storage } = await fixture(t);
+  const receipt = deferred(), started = deferred(), commit = deferred();
+  editor.edit({ body: 'old writing' });
+  editor.edit({ body: '' });
+  const earlier = session.enqueue(async () => {
+    await receipt.promise;
+    editor.draft.revision = 4;
+    await session.persist();
+  });
+  const move = session.keepCoverReplacement(async () => {
+    assert.equal(editor.draft.revision, 4, 'earlier receipts settle before staging a move');
+    started.resolve();
+    await commit.promise;
+    editor.edit({ body: 'moved cover Ask' });
+  });
+  receipt.resolve();
+  await earlier;
+  await started.promise;
+  const leaving = session.persist();
+  commit.resolve();
+  await Promise.all([move, leaving]);
+  const row = await storage.own(editor.key);
+  assert.equal(row.snapshot.draft.revision, 4);
+  assert.equal(row.snapshot.draft.body, 'moved cover Ask', 'a local keep cannot overwrite the moved draft with the old blank');
+});
+
 for (const outcome of ['ready', 'cancelled', 'denied', 'unsent during keeping', 'signed out', 'timeout during keeping', 'timeout before source']) test(`450 admitted Reader body waits for local keeping and the composer waits for its editor state (${outcome})`, async t => {
   const f = await fixture(t), editorRead = deferred(), kept = deferred(), keepStarted = deferred(), drawn = deferred();
   const sourceRead = deferred(), sourceArrived = deferred(), previews = [];

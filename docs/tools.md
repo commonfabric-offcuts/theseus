@@ -1,6 +1,12 @@
 # Tools
 
-The tools under `tools/` check a commit, prove a check catches what it claims to, and deploy a checked commit. They use CPython 3.9 (`/usr/bin/python3`) and the standard library only, and each one's checks are in `tests/test_tools_*.py`. None of them names a machine path: the instance, profiles and browser come from arguments or a config file.
+The tools under `tools/` check a commit, prove a check catches what it claims to, and deploy a checked commit. The Python tools use CPython 3.9 (`/usr/bin/python3`) and the standard library. Their checks are in `tests/test_tools_*.py`. Instance, profile, and browser paths come from arguments or configuration.
+
+## New Mac toolchain
+
+Start with the [Mac install checklist](macos-install.md) and run
+`tools/check_mac_install.sh`. The checker uses macOS Bash so it can report a
+missing Xcode Python alongside the other tool results.
 
 ## Mutant helper: `tools/mutant.py`
 

@@ -173,17 +173,22 @@ number and topic are included when the seat can still read its bound work.
 A deployment launches the runner before it writes the verified release record.
 A managed runner waits for the record of the Live checkout it started from.
 After 30 seconds it can resume interrupted work with no release number. A
-completed turn qualifies for the idle path after four quiet minutes if that
-builder still has work in Build or a recorded lane.
+completed turn qualifies for the idle path after four quiet minutes if the
+builder still has a bound item in Build. One idle continuation is allowed
+per chain. When it completes, a new turn from another wake source can
+qualify again. Recovering an idle start from native history uses the same limit.
 
 The piece clock supplies the binding. For an unbound Build entry in first-steps,
-the queue's Build recipient can also resume an entry they started. The piece's Review
-stage and the builder's open waits on Audit or Designer in the outcome defer
-an idle builder wake.
+the queue's Build recipient can also resume an entry they started. The builder's
+open waits on Audit or Designer in the outcome defer an idle builder wake.
 The builder can set a hold by explicitly setting the piece topic to Waiting
-with `aim-next state TOPIC waiting`. A note can record the reason. Setting the
-topic to Active clears that hold. An outgoing Ask to the outcome owner does
+with `aim-next state TOPIC waiting`. A note can record a reason such as a timed
+slot. Setting the topic to Active clears that hold. An outgoing Ask to the outcome owner does
 not by itself defer an idle builder wake.
+
+In first-steps, approved source pieces wait to combine. Build Master owns the
+release piece in Combine and Checks. If a failed check or carry needs a source
+repair, Build Master tells the builder and returns the source to Build.
 
 The private hosted runner event log writes `restart_resume` with the lane,
 source attempt, release number when verified, outcome and reason. It records a wake after

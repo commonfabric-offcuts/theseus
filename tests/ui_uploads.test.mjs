@@ -7,6 +7,8 @@ import { Editor, restoreEditor } from '../web/editor.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
 import { RecoveryJournal } from '../web/journal.mjs';
 import { Api } from '../web/api.mjs';
+import { Uploads } from '../web/uploads.mjs';
+import { readableUploads } from '../web/upload-state.mjs';
 
 const copy = structuredClone;
 const context = { instanceId: 'image-model', actor: 'fixture-person', kind: 'reply', sourceRef: { kind: 'message', id: 'source' }, topicId: 'topic' };
@@ -143,6 +145,34 @@ test('capture failure keeps text savable, dispatches nothing and Remove does not
   assert.equal((await f.journal.own(f.editor.key)).snapshot.draft.body, f.editor.draft.body);
   assert.equal([...f.rows.values()].filter(r => r.kind === 'upload-bytes-v1').length, 0);
   await f.u.remove(id); assert.equal(f.u.pending(), false);
+});
+test('587 removing a cover file during capture leaves a readable draft', async () => {
+  const editor = new Editor({ ...context, sourceRef: { kind: 'cover', id: 'source' } }, draft());
+  const { backend, rows } = memoryBackend();
+  const journal = new RecoveryJournal(backend, 'fixture-writer');
+  const session = { editor, journal, authority: pin, snapshot: () => editor.snapshot(),
+    persist: () => journal.saveLatest(editor.key, () => editor.snapshot()) };
+  const runtime = { current: pin };
+  const limits = { media_name_utf8_bytes: 200, media_file_bytes: 1024, attachment_count: 4, attachment_bytes: 4096 };
+  const uploads = new Uploads(session, { runtime, bootstrap: { limits } }, { current: () => true, changed: () => {} });
+  const entered = deferred(), release = deferred(), capture = backend.capture;
+  backend.capture = async (...args) => {
+    entered.resolve();
+    await release.promise;
+    return capture(...args);
+  };
+  const adding = uploads.add(new File(['text'], 'file.txt', { type: 'text/plain' }), { start: false, fromFilePicker: true });
+  await entered.promise;
+  const [file] = uploads.current();
+  assert.equal(file.bytes_state, 'durable', 'capture reserves the pointer before committing');
+  const removing = uploads.remove(file.selection_id);
+  release.resolve();
+  await Promise.all([adding, removing]);
+  const { snapshot } = await journal.own(editor.key);
+  assert.equal(snapshot.draft.body, draft().body);
+  assert.equal(readableUploads(snapshot), true);
+  assert.equal(uploads.current().length, 0);
+  assert.equal([...rows.values()].some(row => row.kind === 'upload-bytes-v1'), false);
 });
 test('normal publication attaches exact bytes and removal invalidates a held older save', async t => {
   const f = await fixture(t); f.editor.edit({ body: 'Send without removed image' });
