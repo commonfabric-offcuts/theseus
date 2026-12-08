@@ -70,10 +70,12 @@ try {
     const link = body.querySelector('.cover-wait-link');
     const linkStyle = link && getComputedStyle(link);
     const author = window.querySelector('.cover-window-author');
+    const authorStyle = author && getComputedStyle(author);
     return { width: bounds.width, right: bounds.right, widest,
       scrollWidth: body.scrollWidth, clientWidth: body.clientWidth,
       linkEllipsizes: linkStyle?.textOverflow === 'ellipsis' && linkStyle.whiteSpace === 'nowrap',
-      fullAuthorShown: Boolean(author && author.scrollWidth <= author.clientWidth + 1) };
+      authorEllipsizes: authorStyle?.textOverflow === 'ellipsis' && authorStyle.whiteSpace === 'nowrap' &&
+        author.clientWidth < author.scrollWidth };
   });
 
   for (const [kind, id, button] of [
@@ -82,9 +84,11 @@ try {
     const source = kind === 'message' ? page.locator(`#messages .message-card[data-id="${id}"]`)
       : page.locator(`[data-cover-window-source="${id}"]`);
     await source.hover();
+    const feedInk = kind === 'message' ? await source.evaluate(card => getComputedStyle(card).color) : null;
     await source.getByRole('button', { name: button }).click();
     const panel = page.locator(`.message-window[data-window-${kind}="${id}"]`);
     await panel.waitFor();
+    const windowInk = feedInk && await panel.locator('.message-card').evaluate(card => getComputedStyle(card).color);
     const header = await panel.locator('.message-window-header').boundingBox();
     await page.mouse.move(header.x + 54, header.y + 8);
     await page.mouse.down();
@@ -101,10 +105,10 @@ try {
         await page.mouse.up();
       }
       const geometry = await inspect(panel);
-      const coverContentFits = kind !== 'cover' || geometry.linkEllipsizes && geometry.fullAuthorShown;
+      const coverContentFits = kind !== 'cover' || geometry.linkEllipsizes && geometry.authorEllipsizes;
       const passed = Math.abs(geometry.width - target) <= 1 && geometry.scrollWidth <= geometry.clientWidth &&
-        (geometry.widest?.right ?? 0) <= geometry.right + 1 && coverContentFits;
-      rows.push({ kind, theme, target, ...geometry, passed });
+        (geometry.widest?.right ?? 0) <= geometry.right + 1 && coverContentFits && feedInk === windowInk;
+      rows.push({ kind, theme, target, ...geometry, feedInk, windowInk, passed });
       console.log(`${passed ? 'PASS' : 'FAIL'} ${kind} ${target}px: ${JSON.stringify(geometry)}`);
       await panel.screenshot({ path: join(output, `${kind}-${Math.round(target)}-${theme}.png`) });
     }

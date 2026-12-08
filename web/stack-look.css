@@ -1583,7 +1583,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 }
 .message-window-body[hidden],.message-window-footer[hidden],.message-window-update[hidden]{display:none}
 .message-window-body>[data-floating-entry]{flex:none;margin:0;min-inline-size:0}
-.message-window-body .message-card{margin:0;max-width:none}
+.message-window-body .message-card{margin:0;max-width:none;color:var(--ink)}
 .message-window-body .message-card.own-message{border:1px solid #565b5c}
 [data-floating-entry] :is(.stack-head,.message-folded,.message-earlier),
 .message-window-body>.message-fold>.fold-line{display:none}
@@ -1633,9 +1633,9 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window[data-window-cover] .message-window-footer[hidden]{display:none}
 .cover-window-newest{display:flex;flex-wrap:wrap;gap:.18rem;flex:1 1 max-content;min-inline-size:0;align-items:baseline;
   font-size:.8rem;color:#c2cdce}
-.cover-window-writer{display:flex;gap:.18rem;align-items:baseline;min-inline-size:0;max-inline-size:100%}
-.cover-window-author{min-inline-size:0;overflow-wrap:anywhere}
-.cover-window-excerpt{min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cover-window-writer{display:flex;gap:.18rem;align-items:baseline;min-inline-size:0;max-inline-size:100%;white-space:nowrap}
+.cover-window-author,.cover-window-excerpt{min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cover-window-author{max-inline-size:16ch}
 .cover-window-time{flex:none;max-inline-size:100%;overflow-wrap:anywhere}
 /* The preview uses any spare space without affecting when the footer wraps. */
 .cover-window-excerpt{flex:1 1 0;contain:inline-size}
