@@ -328,20 +328,35 @@ export class Uploads {
     this.importRetained();
     for (const e of this.current().filter(e => e.origin === 'retained-ref' && !e.ready_descriptor && !e.local_error)) await this.checkRetained(e, { passive: true, readOptions });
   }
+  async readRetained(ref, readOptions) {
+    const result = await this.api.view('media', { media_id: ref.id }, readOptions);
+    if (result?.instance_id !== this.editor.context.instanceId || result.media_id !== ref.id ||
+        result.state !== 'ready' || result.media_revision !== 2 || typeof result.name !== 'string' ||
+        typeof result.content_type !== 'string' || !Number.isInteger(result.size_bytes) || result.size_bytes < 1 ||
+        !/^[a-f0-9]{64}$/.test(result.sha256 ?? '') || typeof result.inline !== 'boolean' ||
+        !Object.entries(ref).every(([key, value]) => key === 'id' || result[key] === value)) return null;
+    return result;
+  }
+  acceptRetained(e, result) {
+    if (!result || !this.pinned(e)) { e.local_error = 'Retained attachment is unavailable — check or remove it'; return; }
+    e.local_error = null;
+    e.ready_descriptor = copy(result);
+    e.association = { cycle_id: this.editor.clientCycleId, media_id: result.media_id };
+  }
+  useVerifiedRetained(verified) {
+    this.importRetained();
+    for (const e of this.current().filter(entry => entry.origin === 'retained-ref')) {
+      const result = verified.get(e.retained_ref.id);
+      if (result) this.acceptRetained(e, result);
+    }
+  }
   async checkRetained(e, { passive = false, readOptions } = {}) {
     const version = e.version;
     let result;
-    try { result = await this.api.view('media', { media_id: e.retained_ref.id }, readOptions); }
+    try { result = await this.readRetained(e.retained_ref, readOptions); }
     catch (error) { if (!passive) throw error; }
-    const valid = result?.instance_id === this.editor.context.instanceId && result.media_id === e.retained_ref.id &&
-      result.state === 'ready' && result.media_revision === 2 && typeof result.name === 'string' && typeof result.content_type === 'string' &&
-      Number.isInteger(result.size_bytes) && result.size_bytes > 0 && /^[a-f0-9]{64}$/.test(result.sha256 ?? '') && typeof result.inline === 'boolean' &&
-      Object.entries(e.retained_ref).every(([k, v]) => k === 'id' || result[k] === v);
     const accept = () => {
-      if (!this.selected(e) || e.version !== version) return;
-      if (!valid || !this.pinned(e)) { e.local_error = 'Retained attachment is unavailable — check or remove it'; return; }
-      e.local_error = null; e.ready_descriptor = copy(result);
-      if (this.selected(e)) e.association = { cycle_id: this.editor.clientCycleId, media_id: result.media_id };
+      if (this.selected(e) && e.version === version) this.acceptRetained(e, result);
     };
     // A read of an already-saved ref is derived state, not a new recovery copy.
     if (passive) { accept(); this.notify(); }

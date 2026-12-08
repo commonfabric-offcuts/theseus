@@ -4,6 +4,7 @@ import { Uploads } from './uploads.mjs';
 import { currentImages, imageBarrier } from './upload-state.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { MentionPick } from './mention-pick.mjs';
+import { retainTouchSendFocus } from './compose-bar.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { imageChoices, namedPastedImage } from './writing-helpers.mjs';
 import { clipboardHoldsImage, clipboardImage } from './image-pick.mjs';
@@ -43,7 +44,7 @@ function drawExtras(doc, fieldBox, field) {
   tiles.append(choose, paste);
   const hint = make('p', 'plus-path-hint');
   hint.append('Paste a path: ', make('kbd', '', '⌘⇧G'), ' in the file dialog');
-  showFilePickerHint(hint);
+  hint.hidden = true;
   panel.append(close, tiles, hint);
   const picker = doc.createElement('input');
   picker.type = 'file';
@@ -51,7 +52,7 @@ function drawExtras(doc, fieldBox, field) {
   picker.hidden = true;
   const chips = make('div', 'attachments image-strip cover-ask-chips');
   fieldBox.append(plus, picker);
-  return { plus, panel, close, choose, paste, picker, chips };
+  return { plus, panel, close, choose, paste, picker, chips, hint };
 }
 
 export function drawCoverAsk(doc, row) {
@@ -135,6 +136,7 @@ export class CoverAsks {
       opener: controls.recovery, field: controls.field,
       current: () => controls.row.isConnected && this.available(entry.topicId),
       currentWords: () => entry.writing?.body ?? '',
+      currentFiles: () => currentImages(entry.editor ?? {}).map(file => file.file?.name ?? 'Attachment'),
       copies: cursor => this.copies(entry, cursor),
       canRecover: () => this.canRecover(entry),
       recover: (candidate, current) => this.adopt(entry, candidate, current),
@@ -169,7 +171,10 @@ export class CoverAsks {
 
   mountExtras(entry, controls) {
     controls.attachmentsMounted = true;
-    const { row, field, plus, panel, close, choose, paste, picker } = controls;
+    const { row, field, plus, panel, close, choose, paste, picker, hint } = controls;
+    showFilePickerHint(hint);
+    retainTouchSendFocus(plus, field);
+    retainTouchSendFocus(controls.ask, field);
     const admits = () => row.isConnected && this.canWrite(entry) && Boolean(this.target(entry, controls));
     const closePanel = () => { panel.hidden = true; plus.setAttribute('aria-expanded', 'false'); };
     const input = new WritingInput({ field, admits });
@@ -266,8 +271,12 @@ export class CoverAsks {
         if (action.method === 'remove') {
           await running?.catch(() => {});
           await uploads.discard(choice.id);
-          if (!this.hasWriting(entry) && entry.writing && !entry.writing.body)
+          if (uploads === entry.uploads && !this.hasWriting(entry) && entry.writing && !entry.writing.body &&
+              !entry.editor.uploadState.entries.some(file => file.bytes_ref)) {
+            entry.editor = new Editor(entry.context);
+            entry.uploads = entry.session = entry.snapshot = null;
             await this.write(entry, entry.writing, '');
+          }
           if (controls.row.isConnected && controls.field.ownerDocument.activeElement === controls.field.ownerDocument.body)
             controls.field.focus({ preventScroll: true });
         }
@@ -454,13 +463,18 @@ export class CoverAsks {
       const cleared = new Editor(entry.context);
       const refs = row?.snapshot.uploadState?.entries.map(file => file.bytes_ref).filter(Boolean) ?? [];
       const attachments = entry.editor.draft.attachments;
-      const moved = await this.transfer({ ...entry.writing, attachments, id: entry.id, topicId: entry.topicId, opener, direct });
+      const attachmentProofs = entry.uploads?.current().map(file => ({
+        ...file.ready_descriptor, id: file.ready_descriptor.media_id,
+      })) ?? [];
+      const moved = await this.transfer({ ...entry.writing, attachments, attachmentProofs,
+        id: entry.id, topicId: entry.topicId, opener, direct });
       if (!moved) return;
-      const removed = refs.length ? await this.journal.releaseExact(row, this.journal.row(cleared.snapshot()), refs, moved.current)
+      const clearRow = refs.length ? this.journal.row(cleared.snapshot()) : null;
+      const removed = clearRow ? await this.journal.releaseExact(row, clearRow, refs, moved.current)
         : await this.journal.removeExact(entry.key, row?.stamp, moved.current);
       if (!removed) throw Error('The Ask draft is still on the cover. Review both drafts before sending.');
       entry.editor = cleared; entry.session = entry.uploads = entry.snapshot = null;
-      entry.writing = null; entry.stamp = null;
+      entry.writing = null; entry.stamp = clearRow?.stamp ?? null;
       this.paint(entry);
       await moved.finish();
     } catch (error) {

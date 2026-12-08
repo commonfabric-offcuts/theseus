@@ -44,7 +44,7 @@ import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
-import { imageBarrier, readableUploads, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
+import { currentImages, readableUploads, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
 import { typingField } from './writing-input.mjs';
 import { Freshness, initialViews, actorBaseline, readFailure, checkedView, bindingOf } from './freshness.mjs';
 import { OutcomeChanges, outcomeReads } from './outcome-refresh.mjs';
@@ -304,22 +304,27 @@ function savedWritingVersion(candidate, { destination = '', recovered = false } 
   return section;
 }
 
-async function showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, copies, canRecover, recover }) {
+async function showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, currentFiles, copies, canRecover, recover }) {
   if (!coverCurrent()) return;
   const serial = beginReview('Saved writing and recovery', opener);
   const current = () => serial === reviewSerial && review.open && coverCurrent();
   const host = $('review-content');
-  host.append(version('Your current writing', currentWords(), 'Ask from the cover'));
+  const showFiles = (section, files) => {
+    if (files.length) section.append(node('p', files.join(' · '), 'muted'));
+    return section;
+  };
+  host.append(showFiles(version('Your current writing', currentWords(), 'Ask from the cover'), currentFiles()));
   const retry = $('review-retry');
   retry.hidden = false;
-  retry.onclick = () => run(() => showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, copies, canRecover, recover }));
+  retry.onclick = () => run(() => showCoverAskRecovery({ opener, field, current: coverCurrent, currentWords, currentFiles, copies, canRecover, recover }));
   async function draw(cursor, previous) {
     try {
       const page = await copies(cursor);
       if (!current()) return;
       previous?.remove();
       for (const candidate of page.items) {
-        const section = savedWritingVersion(candidate, { destination: 'Ask from the cover' });
+        const section = showFiles(savedWritingVersion(candidate, { destination: 'Ask from the cover' }),
+          currentImages(candidate.snapshot ?? {}).map(file => file.file?.name ?? 'Attachment'));
         if (candidate.availability === 'available') {
           const adopt = button('Recover this version', async () => {
             if (!current() || !canRecover()) return;
@@ -3789,7 +3794,7 @@ function publicCoverRoot(root, id, topicId) {
   return source;
 }
 
-async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments, opener, direct }) {
+async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments, attachmentProofs, opener, direct }) {
   const available = () => coverWritingAvailable(topicId);
   const reachable = () => coverAskRecipient(keeper, topicId);
   if (!available()) return;
@@ -3855,15 +3860,26 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
     await openComposer();
     throw Error('There is a reply already in the composer. Your Ask is kept on the cover.');
   }
-  if (!sameAsk) editor.receive(writing);
-  const version = editor.localVersion;
-  const current = () => held() && editor.localVersion === version;
+  const before = editor.localVersion, cycle = editor.clientCycleId, uploadVersion = editor.uploadState?.revision;
+  const session = registry.sessionFor(editor), authority = session.authority;
+  const currentDestination = () => held() && editor.localVersion === before && editor.clientCycleId === cycle &&
+    editor.uploadState?.revision === uploadVersion && samePin(authority, session.authority) &&
+    samePin(authority, registry.runtime.current);
+  let verified;
   if (attachments.length) {
-    await registry.sessionFor(editor).uploads.validateRetained({ readClass: 'foreground' });
-    if (!current()) return;
-    const blocked = imageBarrier(editor);
-    if (blocked) { await openComposer(); throw Error(blocked); }
+    const descriptors = await Promise.all(attachmentProofs.map(ref => session.uploads.readRetained(ref, { readClass: 'foreground' })));
+    if (!currentDestination()) return;
+    if (descriptors.some(ref => !ref) || descriptors.length !== attachments.length)
+      throw Error('An attachment could not be verified. Your Ask is kept on the cover.');
+    verified = new Map(descriptors.map(ref => [ref.media_id, ref]));
+    if (attachments.some(ref => !verified.has(ref.id)))
+      throw Error('The attachment selection changed. Your Ask is kept on the cover.');
   }
+  if (!sameAsk) editor.receive(writing);
+  if (verified) session.uploads.useVerifiedRetained(verified);
+  const version = editor.localVersion;
+  const current = () => held() && editor.localVersion === version && editor.clientCycleId === cycle &&
+    samePin(authority, session.authority) && samePin(authority, registry.runtime.current);
   composer.drawEditor();
   composer.paintRecipients(); composer.paintChoice();
   await registry.persistLocal(editor);
