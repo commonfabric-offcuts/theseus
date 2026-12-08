@@ -336,6 +336,7 @@ export class MessageMenu {
     // Also runs when a selected stack opens: its header alone has no message
     // viewport to measure until the original card becomes visible.
     const card = cardIn(this.lit);
+    if (card.dataset.cardEdit !== undefined) { this.bar.hidden = true; return; }
     if (item.preview && !card.hidden) this.expand(card, item);
     const { full, fold } = this.buttons;
     full.hidden = card.hidden || !this.clipped(card, item);

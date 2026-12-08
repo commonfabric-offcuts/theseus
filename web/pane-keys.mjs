@@ -10,7 +10,7 @@
 // ⌘→ are the line's start and end, and ⌘↑ ⌘↓ the writing's.
 
 // Where the keys belong to what is being written, or to an open pop-up.
-export const WRITING = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], dialog, .composer, [role="dialog"], [role="menu"]';
+export const WRITING = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], dialog, .composer, .message-edit-in-card, [role="dialog"], [role="menu"]';
 export function writing(target) {
   return Boolean(target?.closest?.(WRITING));
 }

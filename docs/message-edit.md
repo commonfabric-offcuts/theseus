@@ -463,12 +463,13 @@ header. All edit endings keep this Reader open and return focus to its More.
 Edit is in the ⋯ menu of a message the person wrote themselves, on a feed card,
 a row of a reply stack (dossier) and in the Reader. Only people see it, and not
 when the topic can no longer be read or its outcome is reached (the outcome's
-light says reached). From a card or a row the Reader opens on the message and
-turns to its edit mode; from the Reader's ⋯ it turns in place. The message's
-words become a field, with Save (⌘Return) and Cancel under it. A reply being
-written beside it is left as it is, and ⌘↑, ⌘↓ and the step buttons do
-nothing while it edits. When the edit ends the focus goes back to where Edit
-was chosen: a Reader opened for the edit closes onto the card.
+light says reached). In the feed, Edit opens a folded or just-sent row to its
+card and replaces the card's words with a field in place. The Reader's ⋯ opens
+the same field in the Reader. Save (⌘Return) and Cancel sit under the field.
+A reply being written beside it is kept. When the edit ends, focus returns to
+the card or the Reader's ⋯. ⌘↑, ⌘↓ and the Reader's step buttons do nothing
+while its edit is open. If starting Edit is delayed and a newer action
+takes focus, the card releases the edit session and keeps its draft.
 
 Opening Edit takes the message's edit session in Core
 (`web/message-edit-writing.mjs`): the page names this device by a holder, an
@@ -498,7 +499,7 @@ unconfirmed and become the draft.
   it is sent, after any draft save already out returns. A draft save not
   yet sent is cancelled; one already out is waited for, and its answer is not
   shown. The holder's Save ends the session in Core.
-- **Every other ending** (Cancel, words equal to the base, Use saved) sends
+- **Every other ending** (Cancel in the Reader, words equal to the base, Use saved) sends
   one `message.edit_close` and clears the device row. A close with no answer
   keeps only the holder and that close's operation on the device; the next
   Edit of the message sends it again first.
@@ -507,7 +508,7 @@ unconfirmed and become the draft.
   not confirmed, or a Save not yet answered, stay on the device. If that
   close gets no answer, they stay beside it: the next Edit sends the close,
   then opens on those words, and a kept Save goes again as it was made.
-- **Escape**, closing the Reader or leaving the page sends nothing: the words
+- **Escape**, Cancel in the feed card, closing the Reader or leaving the page sends nothing: the words
   stay on the device with their base, the session stays open in Core, and its
   hold lapses `edit_hold_ms` after the last renewal. The next Edit rejoins the
   session with the same holder. If the message was edited since, its Save
