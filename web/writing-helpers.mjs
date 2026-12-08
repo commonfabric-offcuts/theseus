@@ -65,7 +65,7 @@ export function imageChoices(uploads, active = true) {
   return uploads.current().map(e => {
     const a = e.attempts[e.choice], running = uploads.running.has(e.selection_id), state = uploads.status(e.selection_id);
     const actions = [];
-    if (!running) {
+    if (!running && !e.remove_requested) {
       if (e.bytes_state === 'memory-only') actions.push({ label: 'Retry device save', method: 'retry' });
       else if (e.origin === 'retained-ref' || a && !['captured', 'prepared'].includes(a.phase)) actions.push({ label: 'Check confirmation', method: 'check' });
       if (a && (a.retry_allowed || ['captured', 'prepared', 'begun'].includes(a.phase))) actions.push({ label: ['begun', 'captured', 'prepared'].includes(a.phase) ? 'Continue upload' : 'Retry upload', method: 'retry' });
