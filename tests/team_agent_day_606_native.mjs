@@ -45,22 +45,40 @@ try {
       await waiting.getByText('Ready for the next check?', { exact: true }).first().waitFor();
       await work.getByText('Preparing the next comparison.', { exact: true }).first().waitFor();
       await day.getByText('Two weeks', { exact: true }).waitFor();
+      await day.locator('.agent-output-grid .file-tile').first().waitFor();
+      await day.getByRole('button', { name: '1 Build item', exact: true }).waitFor();
       await day.locator('.agent-day-waits').getByRole('link', { name: 'Check the fixture' }).waitFor();
       assert.equal(await day.locator('h2.agent-day-pill').textContent(), 'smarter-agent');
       assert.match(await day.locator('.agent-day-turn').textContent(), /In a turn now/);
       assert.equal(await page.locator('#messages').isVisible(), false);
       assert.ok(await waiting.evaluate(node => node.contains(document.activeElement)), 'the attention entry focuses its first dossier');
       const layout = await day.evaluate(node => {
-        const columns = node.querySelector('.agent-day-columns'), main = node.querySelector('.agent-day-main');
+        const columns = node.querySelector('.agent-day-columns');
+        const pill = node.querySelector('.agent-day-pill'), headerPill = document.querySelector('[data-topic-team="agent-a"]').closest('.person-pill');
+        const outputs = node.querySelector('.agent-card-outputs'), tiles = outputs.querySelector('.agent-output-grid');
+        const queue = node.querySelector('.agent-day-now');
+        const range = document.createRange();
+        range.selectNodeContents(pill);
         return { overflow: document.documentElement.scrollWidth > innerWidth + 1,
           columns: getComputedStyle(columns).gridTemplateColumns.split(' ').length,
-          stacked: columns.getBoundingClientRect().x === main.getBoundingClientRect().x,
+          pillColor: getComputedStyle(pill).backgroundColor,
+          headerColor: getComputedStyle(headerPill).backgroundColor,
+          pillHeight: pill.offsetHeight,
+          pillPadding: pill.offsetWidth - range.getBoundingClientRect().width,
+          tileHeight: tiles.getBoundingClientRect().height,
+          outputsHeight: outputs.getBoundingClientRect().height,
+          queueFont: parseFloat(getComputedStyle(queue).fontSize),
           unused: innerWidth - node.closest('#main').getBoundingClientRect().right,
           rightRail: getComputedStyle(document.querySelector('#things')).display,
           strength: document.documentElement.dataset.agentColors ?? '' };
       });
       assert.equal(layout.overflow, false, id);
       assert.equal(layout.columns, width === 390 ? 1 : 2, id);
+      assert.equal(layout.pillColor, layout.headerColor, id);
+      assert.equal(layout.pillHeight, 32, id);
+      assert.ok(layout.pillPadding < 30, `the pill fits its name (${layout.pillPadding}px extra)`);
+      assert.ok(layout.tileHeight < 112 && layout.outputsHeight < 175, `outputs fit the known single tile (${layout.outputsHeight}px)`);
+      assert.ok(layout.queueFont < 16, `the Now text uses body sizing (${layout.queueFont}px)`);
       if (width === 1280) {
         assert.ok(layout.unused < 8, `the agent day uses the right-hand space (${layout.unused}px left)`);
         assert.equal(layout.rightRail, 'none');
@@ -72,9 +90,17 @@ try {
       const gear = day.getByRole('button', { name: 'Agent setup', exact: true });
       await press(gear);
       const side = day.locator('.agent-day-setup');
-      await side.getByRole('button', { name: 'Color…', exact: true }).waitFor();
+      const color = side.getByRole('button', { name: 'Color…', exact: true });
+      await color.waitFor();
+      const setup = await side.locator('.agent-card-setup').boundingBox(), colorBox = await color.boundingBox();
+      assert.ok(setup.height > 0 && setup.y + setup.height >= colorBox.y + colorBox.height, 'Setup shows its actions at once');
       assert.equal(await day.locator('.agent-day-activity').isVisible(), false);
       await page.screenshot({ path: join(output, `${id}-setup.png`), fullPage: true });
+      await press(color);
+      const picker = page.locator('.color-picker');
+      await picker.waitFor();
+      await page.keyboard.press('Escape');
+      await picker.waitFor({ state: 'hidden' });
       await press(side.getByRole('button', { name: 'Done', exact: true }));
       await day.locator('.agent-day-activity').waitFor();
       assert.equal(await gear.evaluate(node => node === document.activeElement), true);

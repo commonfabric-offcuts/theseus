@@ -174,12 +174,13 @@ export class TeamAgentDay {
       turnWords(row, Date.now());
     this.nowWords.append(element(this.doc, 'p', '', task));
     const queue = ['deliveries', 'asks', 'pieces'].filter(kind => row.holds?.[kind]?.count);
-    const labels = { deliveries: 'messages', asks: 'asks', pieces: 'Build items' };
+    const labels = { deliveries: 'message', asks: 'ask', pieces: 'Build item' };
     if (queue.length) {
       const text = element(this.doc, 'p', '', 'Its queue: ');
       queue.forEach((kind, index) => {
         if (index) text.append(' · ');
-        text.append(this.control(`${row.holds[kind].count} ${labels[kind]}`,
+        const count = row.holds[kind].count;
+        text.append(this.control(`${count} ${labels[kind]}${count === 1 ? '' : 's'}`,
           event => this.side.openQueue(row, kind, event.currentTarget), 'agent-day-link'));
       });
       this.nowWords.append(text);
