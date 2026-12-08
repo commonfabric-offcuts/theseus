@@ -539,6 +539,11 @@
 .stack-answer-waiting{display:flex;min-width:0;align-items:center;gap:.42rem}
 .stack-pending-recipients{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650}
 .stack-answer-waiting .item-waiting{flex:none}
+.stack-pending-elsewhere{
+  display:flex;align-items:center;width:fit-content;max-width:100%;min-height:2.75rem;
+  color:var(--stack-cover-accent);overflow-wrap:anywhere;text-underline-offset:.15em
+}
+.stack-pending-elsewhere:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .stack-answer-reply{
   width:100%;min-height:2.75rem;padding:0;border:0;background:transparent;
   color:inherit;font-size:inherit;text-align:start

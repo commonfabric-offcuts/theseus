@@ -967,7 +967,18 @@ function answerQuestionRow(doc) {
   return row;
 }
 
-function paintPendingQuestion(section, pending, { nameOf, doc }) {
+function latestReplyElsewhere(stack, pending) {
+  return [stack.head, ...stack.replies].reduce((latest, item) => {
+    if (!(item.seq > (latest?.seq ?? pending.seq)) || !item.reply_to || item.reply_to === pending.id ||
+        item.author_kind !== 'agent' || !pending.addressees.includes(item.author_id) ||
+        item.withheld || item.removal || item.withdrawal) return latest;
+    const toAsker = item.addressees?.length ? item.addressees.includes(pending.author_id)
+      : item.reply_to_author === pending.author_id;
+    return toAsker ? item : latest;
+  }, null);
+}
+
+function paintPendingQuestion(section, stack, pending, { state, nameOf, doc }) {
   if (!pending) return null;
   const words = messagePreview(pending);
   if (!words) return null;
@@ -986,6 +997,21 @@ function paintPendingQuestion(section, pending, { nameOf, doc }) {
   const [question, waiting] = pair.children;
   detailText(question.children[1], words);
   detailText(waiting.children[0], pending.addressees.map(nameOf).join(', '));
+  const elsewhere = latestReplyElsewhere(stack, pending);
+  const link = pair.querySelector('.stack-pending-elsewhere');
+  if (!elsewhere) link?.remove();
+  else {
+    const anchor = link ?? element(doc, 'a', 'stack-pending-elsewhere');
+    detailText(anchor, `${nameOf(elsewhere.author_id)} replied elsewhere in this dossier.`);
+    anchor.href = '/?' + new URLSearchParams({ topic: elsewhere.topic_id, message: elsewhere.id });
+    anchor.onclick = event => {
+      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !state.on?.landReply) return;
+      event.preventDefault();
+      event.stopPropagation();
+      return state.on.landReply(elsewhere.id, { highlight: true });
+    };
+    if (!link) pair.append(anchor);
+  }
   return pair;
 }
 
@@ -1854,7 +1880,7 @@ function paintStack(section, stack, byId, context) {
   const pending = record === false && state.headerUnread && !state.only
     ? latestPendingQuestion(stack, state.viewer, answer, context.messages) : null;
   const pendingSource = pending && isReplySource(pending);
-  const pendingPair = pendingSource ? null : paintPendingQuestion(section, pending, context);
+  const pendingPair = pendingSource ? null : paintPendingQuestion(section, stack, pending, context);
   const answerPair = pendingPair || pendingSource || answer && isReplySource(answer) ? null : paintAnswerPair(section, answer, context);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? byId.get(answer.id) : null;
   const openDecisions = new Set((cover?.waiting ?? [])

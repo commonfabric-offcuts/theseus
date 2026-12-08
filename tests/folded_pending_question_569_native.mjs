@@ -107,12 +107,53 @@ try {
       const throughSend = [...views];
       await dossier.screenshot({ path: join(output, name + '-pending.png') });
 
+      if (!before) {
+        const link = pending.getByRole('link', { name: /replied elsewhere in this dossier\./ });
+        const untouched = await post('-unaddressed', 'I heard the workshop opens at nine.', {
+          sender: 'fixture-outside-agent', join: true, post_args: {
+            reply_to: root, addressees: [actor], intent: 'tell', reply_without_quote: 'An agent the Ask did not name.',
+          },
+        });
+        await dossier.locator(`[data-id="${untouched.message_id}"]`).waitFor({ state: 'attached' });
+        assert.equal(await link.count(), 0, 'a reply from another agent does not appear below this Ask');
+
+        const separate = await post('-elsewhere', 'The doors open at nine as well.', { sender: agent, post_args: {
+          reply_to: root, addressees: [actor], intent: 'tell', reply_without_quote: 'Answer the older opening question.',
+        } });
+        await dossier.locator(`[data-id="${separate.message_id}"]`).waitFor({ state: 'attached' });
+        assert.equal(await link.count(), 1, 'the waiting Ask has one link to the addressed agent’s reply');
+        assert.equal(await pending.locator('.item-waiting > span').count(), 3, 'the Ask still waits');
+        const destination = new URL(await link.getAttribute('href'), origin);
+        assert.equal(destination.searchParams.get('topic'), topic);
+        assert.equal(destination.searchParams.get('message'), separate.message_id);
+        assert.ok(await link.evaluate(element => {
+          const bounds = element.getBoundingClientRect();
+          return bounds.width > 0 && bounds.right <= document.documentElement.clientWidth
+            && bounds.height >= 44;
+        }), 'the link fits at both widths and has a 44px target');
+        await dossier.screenshot({ path: join(output, name + '-reply-elsewhere.png') });
+
+        if (width === 390) await link.tap();
+        else if (theme === 'dark') await link.press('Enter');
+        else await link.click();
+        await page.waitForFunction(id => document.activeElement?.closest('[data-id]')?.dataset.id === id,
+          separate.message_id);
+        assert.ok(await dossier.getByText('The doors open at nine as well.', { exact: true })
+          .filter({ visible: true }).count(), 'the link opens the exact reply');
+        await page.reload();
+        await page.locator('body[data-ready=true]').waitFor();
+        await link.waitFor();
+        assert.equal(await dossier.getAttribute('data-fold'), 'folded', 'the link does not change the saved fold');
+        assert.equal(await pending.locator('.item-waiting > span').count(), 3, 'opening the reply does not answer the Ask');
+      }
+
       await post('-answer', 'The workshop is in Room Four.', { sender: agent, post_args: {
         reply_to: sent.result.message_id, addressees: [actor], intent: 'tell',
         reply_without_quote: 'Answer the most recent workshop question.',
       } });
       await pair.getByText('The workshop is in Room Four.', { exact: true }).waitFor();
       assert.equal(await pending.count(), 0);
+      assert.equal(await dossier.locator('.stack-pending-elsewhere').count(), 0);
       assert.match(await pair.textContent(), /You asked:.*Which room is the workshop in\?/);
       if (!before && width === 1280 && theme === 'dark') {
         const other = 'fixture-outside-agent';
