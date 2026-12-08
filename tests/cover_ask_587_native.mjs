@@ -33,6 +33,12 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
 
   await press(plus);
   await panel.waitFor();
+  const close = panel.getByRole('button', { name: 'Close', exact: true });
+  const choose = panel.getByRole('button', { name: 'Add file', exact: true });
+  const square = plus.locator(':scope > span');
+  assert.equal(await square.evaluate(node => getComputedStyle(node).transform), 'none', 'only the open glyph rotates');
+  assert.notEqual(await square.locator('span').evaluate(node => getComputedStyle(node).transform), 'none');
+  assert.equal((await close.boundingBox()).y, (await choose.boundingBox()).y, 'Close shares the tile row');
   const hint = panel.locator('.plus-path-hint');
   assert.equal(await hint.isVisible(), !phone && process.platform === 'darwin');
   await shot('panel');
@@ -46,7 +52,6 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
   const drafting = 'Could @' + agent + ' review the survey?';
   await field.fill(drafting);
   await press(plus);
-  const choose = panel.getByRole('button', { name: 'Add file', exact: true });
   const picker = page.waitForEvent('filechooser');
   await press(choose);
   await (await picker).setFiles(file);
@@ -60,6 +65,8 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
   await readyChip('pasted.png').waitFor();
   await field.fill('Check the files.');
   assert.equal((await field.boundingBox()).height, emptyHeight, 'attachments leave the field at rest height');
+  const suffix = chips.first().locator('.file-chip-suffix');
+  assert.ok(await suffix.evaluate(node => parseFloat(getComputedStyle(node).marginInlineStart) > 0));
   await shot('two-chips');
   const lines = Array.from({ length: 8 }, (_, i) => 'Station line ' + (i + 1));
   await field.fill(lines.slice(0, 6).join('\n'));

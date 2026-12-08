@@ -37,7 +37,7 @@ import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdat
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
-import { Api, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN, sessionRefused } from './api.mjs';
+import { Api, Deadline, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN, sessionRefused } from './api.mjs';
 import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
@@ -3882,7 +3882,8 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
       throw Error('The attachment selection changed. Your Ask is kept on the cover.');
   }
   if (session.sends.size) {
-    await Promise.allSettled(session.sends.values());
+    const deadline = new Deadline(1000, 'Wait for the earlier reply to finish sending, then try this Ask again.');
+    await deadline.bound(Promise.allSettled(session.sends.values()));
     if (!currentDestination()) return;
   }
   // A visible ordinary reply stays locked while the device journal moves

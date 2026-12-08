@@ -29,9 +29,10 @@ function drawExtras(doc, fieldBox, field) {
   };
   field.id = 'cover-ask-field-' + ++nextAsk;
   const plus = make('button', 'plus-button cover-ask-plus');
-  const glyph = make('span', '', '+');
-  glyph.setAttribute('aria-hidden', 'true');
-  plus.append(glyph);
+  const square = make('span', '');
+  square.setAttribute('aria-hidden', 'true');
+  square.append(make('span', '', '+'));
+  plus.append(square);
   plus.hidden = true;
   plus.setAttribute('aria-label', 'Add to this Ask');
   plus.setAttribute('aria-haspopup', 'dialog');
@@ -52,7 +53,7 @@ function drawExtras(doc, fieldBox, field) {
   const hint = make('p', 'plus-path-hint');
   hint.append('Paste a path: ', make('kbd', '', '⌘⇧G'), ' in the file dialog');
   hint.hidden = true;
-  panel.append(close, tiles, hint);
+  panel.append(tiles, close, hint);
   const picker = doc.createElement('input');
   picker.type = 'file';
   picker.multiple = true;
