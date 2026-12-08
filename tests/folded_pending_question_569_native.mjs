@@ -127,7 +127,7 @@ try {
           reply_to: root, reply_without_quote: 'Add a note without asking a further question.',
         } })
         : null;
-      let savedQuestion = question;
+      let savedQuestion = question, direct;
       if (!before) {
         const link = pending.getByRole('link', { name: /^Replied\b/ });
         if (laterNote) {
@@ -212,6 +212,22 @@ try {
           await page.reload();
           await page.locator('body[data-ready=true]').waitFor();
         }
+        let releaseChanges;
+        if (laterNote) {
+          // Core holds the question against new replies once Edit opens. A
+          // reply can already be committed while this browser is still
+          // showing the pending question.
+          const changesCanArrive = new Promise(resolve => { releaseChanges = resolve; });
+          await page.route('**/api/view', async route => {
+            const view = route.request().postDataJSON();
+            if (view?.name === 'changes') await changesCanArrive;
+            await route.continue();
+          });
+          direct = await post('-answer', 'The workshop is in Room Four.', { sender: agent, post_args: {
+            reply_to: id, addressees: [actor], intent: 'tell',
+            reply_without_quote: 'Answer the workshop question.',
+          } });
+        }
         if (width === 390) await edit.tap();
         else if (theme === 'dark') await opener.press('e');
         else {
@@ -231,6 +247,20 @@ try {
         await dossier.screenshot({ path: join(output, name + '-editing-question.png') });
         savedQuestion = 'Which room is the Saturday workshop in?';
         await field.fill(original.slice(0, -question.length) + savedQuestion);
+        if (laterNote) {
+          await field.press('End');
+          await field.press('Shift+ArrowLeft');
+          const selected = input => [input.selectionStart, input.selectionEnd];
+          const beforeAnswer = await field.evaluate(selected);
+          assert.equal(beforeAnswer[1] - beforeAnswer[0], 1, 'the edit has a selection before the answer arrives');
+          releaseChanges();
+          await pending.waitFor({ state: 'detached' });
+          assert.equal(await entry.evaluate(card => card.parentElement.matches('.reply-stack')), true,
+            'the answer keeps the opened question in its place');
+          assert.equal(await field.evaluate(input => input === document.activeElement), true);
+          assert.deepEqual(await field.evaluate(selected), beforeAnswer, 'the answer keeps the editor selection');
+          assert.ok((await field.inputValue()).endsWith(savedQuestion));
+        }
         const saving = page.waitForResponse(response => response.request().method() === 'POST' &&
           response.request().postDataJSON()?.kind === 'message.edit');
         const save = entry.getByRole('button', { name: 'Save the edit' });
@@ -242,12 +272,12 @@ try {
         assert.equal(correction.result.revision, 2);
         await field.waitFor({ state: 'detached' });
         await entry.getByText(savedQuestion, { exact: true }).waitFor();
-        assert.equal(await pending.locator('.item-waiting > span').count(), 3, 'the correction leaves the Ask waiting');
+        if (!direct) assert.equal(await pending.locator('.item-waiting > span').count(), 3, 'the correction leaves the Ask waiting');
         await page.reload();
         await page.locator('body[data-ready=true]').waitFor();
       }
 
-      const direct = await post('-answer', 'The workshop is in Room Four.', { sender: agent, post_args: {
+      direct ??= await post('-answer', 'The workshop is in Room Four.', { sender: agent, post_args: {
         reply_to: sent.result.message_id, addressees: [actor], intent: 'tell',
         reply_without_quote: 'Answer the most recent workshop question.',
       } });
@@ -320,7 +350,7 @@ try {
         await rootEntry.getByText(question, { exact: true }).filter({ visible: true }).first().waitFor();
       }
       assert.deepEqual(pageErrors, []);
-      report.push({ name, inline, reducedMotion, throughSend });
+      report.push({ name, inline, reducedMotion, throughSend, answeredDuringEdit: Boolean(laterNote) });
     } finally {
       await context.close();
     }

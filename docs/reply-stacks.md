@@ -593,6 +593,8 @@ their acts.
   or use Return to open the question as its message card in the dossier. Edit
   or E opens the card's existing correction editor. Edit shows on hover and
   focus and remains visible on touch. The waiting line stays under the card.
+  When the answer arrives, the waiting line goes away and the open card
+  keeps its place and editor focus until the reader changes the dossier view.
   An elsewhere link still opens that reply by itself.
 - **A reply elsewhere in the dossier (item 616).** Under the folded waiting
   Ask, a link shows the time and first words of the newest later readable

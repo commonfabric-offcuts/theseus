@@ -553,6 +553,7 @@
   background:color-mix(in srgb,var(--answer-rule) 13%,transparent)
 }
 .stack-answer-question,.stack-answer-reply{display:flex;min-width:0;align-items:baseline;gap:.42rem}
+.stack-answer-question[hidden]{display:none}
 .stack-answer-question{color:var(--stack-meta-ink)}
 .stack-answer-question strong{flex:none;white-space:nowrap}
 .stack-answer-question span,.stack-answer-words{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

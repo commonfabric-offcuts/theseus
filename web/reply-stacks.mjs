@@ -75,7 +75,7 @@ const replyMarkers = new WeakMap();
 export function forgetStackMessages(list, retained) {
   const state = states.get(list); if (!state) return;
   readingFrames.delete(list);
-  for (const name of ['kept', 'unreadKept', 'reading', 'newOpen', 'peeked', 'replySources', 'earlier', 'whole', 'waiting', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows', 'recordOpen', 'recordRows', 'coverChangesOpen']) {
+  for (const name of ['kept', 'unreadKept', 'reading', 'newOpen', 'peeked', 'pendingPeeks', 'replySources', 'earlier', 'whole', 'waiting', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows', 'recordOpen', 'recordRows', 'coverChangesOpen']) {
     const set = state[name]; if (set) for (const id of set) if (!retained.has(id)) set.delete(id);
   }
   // Sections still own their DOM until arrange moves surviving children and
@@ -256,7 +256,7 @@ export function stackState(list) {
       if (left || top) scrolled.set(box, { left, top });
       else scrolled.delete(box);
     }, { capture: true, passive: true });
-    const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), newOpen: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), replySources: new Set(), here: new Map(), renaming: null,
+    const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), newOpen: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), pendingPeeks: new Set(), replySources: new Set(), here: new Map(), renaming: null,
     stacks: [], sections: new Map(), folded: new Set(), coordination: new Set(), showCoordination: false, coordinationHere: new Set(), below: new Set(), viewer: null, again: () => {}, waiting: new Set(), trashed: new Set(), trashedRoots: new Set(), coverChangesOpen: new Set(),
       checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), openRuns: new Map(),
       sentRows: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set() };
@@ -327,6 +327,7 @@ export function levelOf(state, id) {
 // closes again, and what it showed whole folds back to rows (item 476).
 export function setLevel(state, stack, level, { save = false } = {}) {
   state.levels.set(stack.id, level);
+  for (const item of [stack.head, ...stack.replies]) state.pendingPeeks?.delete(item.id);
   if (state.sentRows?.delete(stack.id) && level === 'open') {
     if (save) state.on?.level?.(stack, level);
     return;
@@ -990,8 +991,10 @@ export function revealPendingQuestion(entry) {
   const row = section?.querySelector(':scope > .stack-pending-question');
   if (!row || row.dataset.pendingQuestion !== entry.dataset.id) return false;
   const state = stackState(section.parentElement);
-  if (!state.peeked.has(entry.dataset.id)) {
-    state.peeked.add(entry.dataset.id);
+  const id = entry.dataset.id;
+  if (!state.pendingPeeks.has(id)) {
+    state.pendingPeeks.add(id);
+    state.peeked.add(id);
     state.again();
   }
   return true;
@@ -1019,7 +1022,7 @@ function paintPendingQuestion(section, pending, elsewhere, entry, { state, nameO
     return row;
   });
   const [question, edit, waiting] = pair.children;
-  const expanded = state.peeked.has(pending.id);
+  const expanded = state.pendingPeeks.has(pending.id);
   question.hidden = expanded;
   edit.hidden = expanded || !state.on?.pendingEdit?.(pending);
   question.setAttribute('aria-expanded', String(expanded));
@@ -1950,9 +1953,13 @@ function paintStack(section, stack, byId, context) {
   const pendingSource = pending && isReplySource(pending);
   const pendingEntry = pending && byId.get(pending.id);
   const pendingPair = pendingSource ? null : paintPendingQuestion(section, pending, question?.elsewhere, pendingEntry, context);
-  const pendingPeek = pendingPair && state.peeked.has(pending.id) ? pendingEntry : null;
-  if (pendingPeek === head) whole = true;
+  // Keep a question opened at the waiting row in that slot for the visit.
+  // A direct answer can drop the waiting row while its editor still has focus.
+  const heldQuestion = id => record === false && state.pendingPeeks.has(id);
+  const pendingPeek = pendingPair && heldQuestion(pending.id) ? pendingEntry : null;
+  if (heldQuestion(stack.id)) whole = true;
   const answerPair = pendingPair || pendingSource || answer && isReplySource(answer) ? null : paintAnswerPair(section, answer, context);
+  if (answerPair) answerPair.firstElementChild.hidden = heldQuestion(answer.reply_to);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? byId.get(answer.id) : null;
   const openDecisions = new Set((cover?.waiting ?? [])
     .filter(wait => !wait.met && (wait.go_ahead || wait.options?.length)).map(wait => wait.ask_id));
@@ -2169,11 +2176,15 @@ function paintStack(section, stack, byId, context) {
   const echoParents = new Set();
   const headEcho = paintReplyEcho(section, head, null, context, headVisible && !state.recordRows.has(stack.id), echoParents);
   if (answerPeek) paintReplyEcho(section, answerPeek, null, context, false, echoParents);
-  if (pendingPeek && pendingPeek !== head) paintReplyEcho(section, pendingPeek, null, context, false, echoParents);
   let previous = headVisible ? head : null;
-  const withEchoes = [];
+  const withEchoes = [], openedQuestions = [];
   for (const entry of desired) {
-    if (entry === pendingPeek) continue;
+    if (heldQuestion(entry.dataset.id)) {
+      paintReplyEcho(section, entry, null, context, false, echoParents);
+      openedQuestions.push(entry);
+      if (entry === pendingPeek) openedQuestions.push(pendingPair);
+      continue;
+    }
     if (pendingPair && entry.dataset.id === pending.id) entry.hidden = true;
     if (entry.dataset.id) {
       const echo = paintReplyEcho(section, entry, previous, context,
@@ -2246,8 +2257,8 @@ function paintStack(section, stack, byId, context) {
     ...(pendingPeek === head ? [pendingPair] : []),
     ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []),
     ...(rename ? [rename] : [...(separate ? [] : [p.toggle]), p.tools]), p.replies,
-    ...(pendingPeek && pendingPeek !== head ? [pendingPeek] : []),
-    ...(pendingPair && pendingPeek !== head ? [pendingPair] : []), ...(stack.placed !== null ? [p.placed] : [])], moved);
+    ...openedQuestions, ...(pendingPair && !pendingPeek ? [pendingPair] : []),
+    ...(stack.placed !== null ? [p.placed] : [])], moved);
   if (focusedSentAsk && !active.isConnected && doc.activeElement === doc.body) {
     const card = cardIn(byId.get(sent));
     if (card?.getClientRects().length) card.focus({ preventScroll: true });
@@ -2315,6 +2326,7 @@ function hasCardWriting(entry) {
 
 function forgetClosedReplySources(state) {
   for (const id of state.replySources) if (!state.peeked.has(id)) state.replySources.delete(id);
+  for (const id of state.pendingPeeks) if (!state.peeked.has(id)) state.pendingPeeks.delete(id);
 }
 
 // Repaint existing affected folders without gathering, sorting or reconciling
