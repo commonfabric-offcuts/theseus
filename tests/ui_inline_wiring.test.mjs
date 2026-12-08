@@ -6517,7 +6517,7 @@ test('899 Coordinator row names current member above Invite and offers only team
   assert.equal(p.row().textContent, 'Coordinator: Ally');
   assert.deepEqual(p.choices().map(node => [node.dataset.coordinator, node.textContent]), [['', 'Nobody'], ['fixture-person', 'Fixture'], ['ally', 'Ally'], ['other899', 'Other member']]);
   const extra = p.panel().choices.children.filter(choice => !choice.hidden);
-  const creation = p.f.runObservation('newTeamAgent.opener');
+  const creation = p.f.runObservation('teamInvite.opener');
   assert.ok(extra.indexOf(p.row()) >= 0);
   assert.ok(extra.indexOf(p.row()) < extra.indexOf(creation), 'Coordinator comes before agent creation');
   assert.equal(extra.at(-1), creation, 'New agent is the last visible choice');
@@ -6528,7 +6528,7 @@ test('899 ordinary member may choose coordinator without management controls or 
   const p = await coordinatorPage899({ owner: 'someone-else' }); p.open();
   assert.equal(p.panel().input.hidden, true);
   assert.equal(walk(p.f.get('team-people')).some(node => node.textContent === '×'), false);
-  assert.equal(p.f.runObservation('newTeamAgent.opener.hidden'), true);
+  assert.equal(p.f.runObservation('teamInvite.opener.hidden'), true);
   assert.equal(p.f.get('outcome-purpose').hidden, true);
   await p.choose('other899'); assert.equal(p.row().textContent, 'Coordinator: Other member');
 });

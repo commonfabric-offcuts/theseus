@@ -8527,7 +8527,7 @@ function outcomePages(workspace,recorded) {
 }
 // An outcome's team, which its owner and its coordinator may change. The owner
 // cannot be removed, so the owner's chip is fixed.
-let teamPanel=null,purposeLine=null,newTeamAgent=null,headlessSeats=null,headlessGuardPage=null,coordinatorChoice=null,teamReadSerial=0;
+let teamPanel=null,purposeLine=null,teamInvite=null,headlessSeats=null,headlessGuardPage=null,coordinatorChoice=null,teamReadSerial=0;
 async function paintTeam(workspace,refresh,loaded=()=>{}) {
   const serial=++teamReadSerial;
   const send=(id,present)=>setPresence('workspace.member_set',{workspace_id:workspace.id},'workspace_revision',workspace.version,{actor_id:id,present})
@@ -8555,13 +8555,13 @@ async function paintTeam(workspace,refresh,loaded=()=>{}) {
   coordinatorChoice.refresh=refresh;
   coordinatorChoice.paint(workspace,members,!failed&&members.some(person=>person.actor_id===bootstrap.actor));
   teamPanel.paint(members,organises(workspace,bootstrap.actor));teamPanel.error='';
-  if(newTeamAgent?.outcome!==workspace.id){
+  if(teamInvite?.outcome!==workspace.id){
     headlessSeats?.dispose();
-    if(newTeamAgent)teamPanel.extraChoices=teamPanel.extraChoices.filter(choice=>choice!==newTeamAgent.opener);
+    if(teamInvite)teamPanel.extraChoices=teamPanel.extraChoices.filter(choice=>choice!==teamInvite.opener);
     const opener=node('button','+ New agent','choice-chip');
     opener.type='button';
     opener.onclick=()=>run(()=>openDestination({kind:'team',id:workspace.id,newAgent:'1'},'New agent',opener));
-    newTeamAgent={outcome:workspace.id,opener};
+    teamInvite={outcome:workspace.id,opener,paint(mayAdd){opener.hidden=!mayAdd;}};
     $('team-invite').replaceChildren();
     $('team-invite').hidden=true;
     (teamPanel.extraChoices??=[]).push(opener);
@@ -8573,7 +8573,7 @@ async function paintTeam(workspace,refresh,loaded=()=>{}) {
   headlessSeats.current=()=>!retired&&shell.page===teamPage;
   headlessSeats.added=()=>run(refresh);
   if(headlessGuardPage!==teamPage){headlessGuardPage=teamPage;shell.guard(()=>shell.page===teamPage&&Boolean(headlessSeats?.unprotectedWriting));}
-  newTeamAgent.opener.hidden=!organises(workspace,bootstrap.actor);
+  teamInvite.paint(organises(workspace,bootstrap.actor));
   teamPanel.paintChoices();
   $('team-heading').href = routeHref({ kind: 'team', id: workspace.id });
   $('outcome-team').hidden=false;
