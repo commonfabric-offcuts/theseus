@@ -77,9 +77,11 @@ function bounded(line) {
 function previewLine(item) {
   const original = item?.body ?? '', basis = item?.reply_basis;
   const agentReply = item?.author_kind === 'agent' && Boolean(item?.reply_to);
-  const body = agentReply && (basis || replyBasisPresentation(original, { agentReply }))
+  const projected = item?.preview === true ? item.reply_words_preview : null;
+  const replyBody = agentReply && (basis || replyBasisPresentation(original, { agentReply }))
     ? replyWords(original, basis, agentReply) : original;
-  const partial = item?.preview === true;
+  const body = projected ? replyBody + projected.tail : replyBody;
+  const partial = projected?.partial ?? (item?.preview === true);
   return wordsOf(parseBlocks(body, { partial }), partial ? body.trimEnd().length : -1) ?? {};
 }
 

@@ -301,6 +301,16 @@ test('a folded message\'s line shows its first line\'s web addresses as links, a
     assert.deepEqual(folded({ body: 'Logs: https://ci.example/run/7-and-the-rest', preview: false }).links, ['https://ci.example/run/7-and-the-rest']);
     const reply = { author_kind: 'agent', reply_to: 'm-parent', reply_basis: { reason: 'Answers the whole post.', reason_format: 2 } };
     const basis = '> Answers the whole post.\n\n';
+    const longQuote = 'q'.repeat(1074);
+    assert.deepEqual(folded({ ...reply, reply_basis: { excerpt: longQuote }, body: '> ' + longQuote.slice(0, 1022),
+      preview: true, reply_words_preview: { tail: 'I verified the schedule. https://ci.example/run/7', partial: false } }),
+    { text: ' to aim-ux: I verified the schedule. https://ci.example/run/7', links: ['https://ci.example/run/7'] });
+    assert.deepEqual(folded({ ...reply, reply_basis: { excerpt: longQuote }, body: '> ' + longQuote.slice(0, 1022),
+      preview: true, reply_words_preview: { tail: 'I verified the schedule. https://ci.example/run/cut', partial: true } }).links, []);
+    const almostFullQuote = longQuote.slice(0, 1018);
+    assert.equal(folded({ ...reply, reply_basis: { excerpt: almostFullQuote }, body: '> ' + almostFullQuote + '\n\n**',
+      preview: true, reply_words_preview: { tail: 'I verified the schedule.**', partial: false } }).text,
+    ' to aim-ux: I verified the schedule.');
     assert.deepEqual(folded({ ...reply, body: basis + '**Run**: https://ci.example/run/a__b\nMore below.' }),
       { text: ' to aim-ux: Run: https://ci.example/run/a__b', links: ['https://ci.example/run/a__b'] });
     assert.deepEqual(folded({ ...reply, body: basis + 'https://ci.example/run/cut', preview: true }),

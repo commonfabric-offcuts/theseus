@@ -7359,7 +7359,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
 
   await check('reading item 620 folded agent replies show their own words in an open dossier', async () => {
     for (const device of ['phone', 'laptop']) {
-      const topic = `folded-preview-620-${device}`, rootBody = 'Which readings changed after the check?';
+      const topic = `folded-preview-620-${device}`;
+      const rootBody = 'Which readings changed after the check?\n\n' + 'Archive note. '.repeat(76);
       const ids = await seed(topic, [
         ['root', { sender: other, join: true, addressees: [facts.actor], body: rootBody, read: true,
           divergence_reason: 'Independent folded preview fixture.' }],
