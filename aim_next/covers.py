@@ -21,9 +21,10 @@ import re
 
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, ask_waits
-from .contract import Refusal, _bounded_page, _page_size
+from .contract import READABLE, Refusal, _bounded_page, _page_size
 from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, owners_word, shown, stored_value, written
 from .delivery import _now_ms
+from .message_edit import withheld
 from .prediction_miss import remember_cover
 from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, dossier_unread_by_author, first_public_agent_reply
 from .whispers import STAYS, VISIBLE
@@ -212,7 +213,7 @@ class Covers:
             return
         scope = "c.workspace_id=:workspace" if topics is None else "c.topic_id IN (SELECT value FROM json_each(:topics))"
         params = {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY}
-        rows = db.execute("SELECT c.message_id,c.topic_id,m.seq FROM cover_waiting c "
+        rows = db.execute("SELECT c.message_id,c.topic_id,m.seq,m.private_to FROM cover_waiting c "
                           + ("INDEXED BY outcome_cover_waiting " if topics is None else "INDEXED BY topic_cover_waiting ")
                           + "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=t.workspace_id "
                           "JOIN messages m ON m.id=c.message_id WHERE " + scope + " AND t.archived=0 AND EXISTS ("
@@ -235,16 +236,17 @@ class Covers:
             counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
         return counts
 
-    def _cover_waits_by_author(self, db, actor, topic_id):
-        counts = {}
-        owner = self._cover_owner(db, topic_id)
-        rows = sorted(self._pending_cover_waits(db, actor, topics=[topic_id]), key=lambda row: row["seq"])
+    def _cover_wait_authors(self, db, actor, rows):
+        owners = {}
         for row in rows:
-            root = row["message_id"]
+            root, topic_id = row["message_id"], row["topic_id"]
+            if topic_id not in owners:
+                owners[topic_id] = self._cover_owner(db, topic_id)
+            owner = owners[topic_id]
             cover = db.execute("SELECT value,actor_id,EXISTS (SELECT 1 FROM metadata WHERE key=? AND value=?) AS met "
                                "FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' "
                                "ORDER BY revision DESC LIMIT 1", (_MET_OWNER_KEY + root, owner, root)).fetchone()
-            authors = set()
+            authors = {}
             for wait in stored_value(cover["value"])["waiting"]:
                 if (wait.get("actor_id") or owner) != actor:
                     continue
@@ -252,14 +254,54 @@ class Covers:
                     continue
                 source = wait.get("ask_id") or wait.get("message_id")
                 if not source:
-                    authors.add(cover["actor_id"])
+                    authors.setdefault(cover["actor_id"], root)
                     continue
                 ask = db.execute("SELECT m.author_id FROM messages m WHERE m.id=:id AND " + VISIBLE,
                                  {"id": source, "actor": actor}).fetchone()
                 if ask is not None:
-                    authors.add(ask["author_id"])
+                    authors.setdefault(ask["author_id"], source)
+            yield row, authors
+
+    def _agent_outgoing_cover_waits(self, db, actor, workspace, agent):
+        rows = db.execute(
+            "SELECT m.id,m.topic_id,a.actor_id,a.value,w.owner_id,EXISTS "
+            "(SELECT 1 FROM metadata WHERE key=:met_key||m.id AND value=w.owner_id) AS met "
+            "FROM cover_waiting c INDEXED BY outcome_cover_waiting "
+            "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=c.workspace_id "
+            "JOIN messages m ON m.id=c.message_id JOIN message_acts a ON a.message_id=m.id "
+            "AND a.kind='cover' AND a.owner='' AND a.revision=(SELECT max(b.revision) FROM message_acts b "
+            "WHERE b.message_id=m.id AND b.kind='cover' AND b.owner='') "
+            "WHERE c.workspace_id=:workspace AND t.archived=0 AND m.private_to IS NULL AND " + VISIBLE +
+            " AND " + READABLE + " ORDER BY a.at_ms DESC,m.seq DESC",
+            {"actor": actor, "workspace": workspace, "met_key": _MET_OWNER_KEY})
+        roots, found = StackRoots(db, actor), []
+        for row in rows:
+            if withheld(row["id"]) or roots.root(row["id"]) != row["id"]:
+                continue
+            for wait in stored_value(row["value"])["waiting"]:
+                recipient = wait.get("actor_id") or row["owner_id"]
+                if recipient in (actor, agent) or not cover_wait_open(db, wait):
+                    continue
+                source = wait.get("ask_id") or wait.get("message_id")
+                if source:
+                    if withheld(source) or not db.execute(
+                            "SELECT 1 FROM messages m WHERE m.id=:id AND m.author_id=:agent AND m.private_to IS NULL "
+                            "AND " + VISIBLE, {"id": source, "actor": actor, "agent": agent}).fetchone():
+                        continue
+                elif row["actor_id"] != agent or row["met"] and not wait.get("actor_id"):
+                    continue
+                found.append({"root_id": row["id"], "topic_id": row["topic_id"],
+                              "actor_id": recipient, "text": wait["text"]})
+                if len(found) == 6:
+                    return found
+        return found
+
+    def _cover_waits_by_author(self, db, actor, topic_id):
+        counts = {}
+        rows = sorted(self._pending_cover_waits(db, actor, topics=[topic_id]), key=lambda row: row["seq"])
+        for row, authors in self._cover_wait_authors(db, actor, rows):
             for author in authors:
-                counts.setdefault(author, {"count": 0, "first": root})["count"] += 1
+                counts.setdefault(author, {"count": 0, "first": row["message_id"]})["count"] += 1
         return counts
 
     def _topic_agent_attention(self, db, actor, topic_id):

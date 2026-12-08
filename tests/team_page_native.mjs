@@ -133,9 +133,11 @@ try {
     assert.equal(await fromTopic.getAttribute('aria-expanded'), 'false');
     await page.locator('#messages').waitFor();
     await follow(memberPill);
-    await card.waitFor();
-    assert.equal(await card.evaluate(node => node === document.activeElement), true);
-    await follow(fromTopic);
+    const day = page.locator('[data-agent-view=agent-a]');
+    await day.waitFor();
+    const dayBack = day.getByRole('button', { name: '‹ Feed', exact: true });
+    assert.equal(await dayBack.evaluate(node => node === document.activeElement), true);
+    await follow(dayBack);
     assert.equal(await memberPill.evaluate(node => node === document.activeElement), true);
     if (topicOnly) {
       const visiting = await fixture.control({ method: 'topic-visitor-post' });

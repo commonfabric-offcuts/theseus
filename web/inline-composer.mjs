@@ -143,7 +143,7 @@ export class InlineComposer {
     // A pencil opening restores focus to its trigger, usually New message.
     // A Notebook page restores its own focus and leaves `popped` false.
     this.sheet?.addEventListener('close', () => {
-      if (this.sheet.open) return; // A newer opening owns a delayed close event.
+      if (this.disposed || this.sheet.open) return; // A newer opening owns a delayed close event.
       const sent = this.sentClosing; this.sentClosing = null;
       const sending = sent && sent.opening === this.opening;
       const popped = this.popped; this.popped = false; this.opening = Symbol(); this.mode = this.kind = this.defaultKind(); this.noteTarget = '';
@@ -158,6 +158,7 @@ export class InlineComposer {
         const opener = returnFocus?.isConnected && returnFocus.getClientRects().length ? returnFocus : document.querySelector('#new-message');
         opener?.focus({ preventScroll: true });
       }
+      this.callbacks.composerClosed?.();
     });
     // Only a press that starts and ends on the sheet's backdrop puts it back.
     let outside = false;
@@ -768,6 +769,42 @@ export class InlineComposer {
     } catch (error) { this.notice(error, p, editor); }
     finally { this.paintStatus(); }
   }
+  agentDraft(id) {
+    const p = this.presentation, editor = this.editor;
+    if (this.cardReply || this.sheet?.open || !this.admits(p, editor) || this.state().readOnly ||
+        this.callbacks.reach?.(id)?.reachable !== true || this.callbacks.seatEnded?.(id)) return null;
+    const draft = editor.draft, to = draft.addressees ?? [];
+    if (draft.whisper || draft.quotes?.length || draft.attachments?.length ||
+        currentImages(editor).length || imageBarrier(editor) ||
+        editor.submissions?.some(item => !item.detached && ['preparing', 'prepared'].includes(item.status))) return null;
+    if (!draft.body && !to.length || to.length === 1 && to[0] === id && draft.intent === 'tell') return editor;
+    return null;
+  }
+
+  writeToAgent(id, body, prior) {
+    const editor = this.agentDraft(id);
+    if (!editor || editor.draft.body !== prior) return false;
+    editor.edit({ body, addressees: body ? [id] : [], intent: body ? 'tell' : null, whisper: null });
+    this.callbacks.edit(editor, this.presentation);
+    this.drawEditor();
+    this.paintRecipients();
+    this.paintChoice();
+    return true;
+  }
+
+  async sendToAgent(id, body) {
+    const editor = this.agentDraft(id);
+    if (!editor || editor.draft.body !== body || !body.trim())
+      throw Error('Open New message to check the kept writing and its send status.');
+    if (body.trimStart().startsWith('@'))
+      throw Error('Start with the message text. This form already addresses the agent.');
+    this.mode = this.kind = 'message';
+    const result = await this.send();
+    if (result?.status !== 'confirmed')
+      throw Error('Open New message to check the kept writing and its send status.');
+    return result;
+  }
+
   async send() {
     const p = this.presentation, editor = this.editor, opening = this.opening;
     if (this.mode === 'search' || editor?.peopleSignedOut || !this.admits(p, editor) || this.state().sendDisabled) return;
@@ -797,7 +834,8 @@ export class InlineComposer {
         this.callbacks.pendingFocus?.(completion.item);
       }
       const result = await sent;
-      return await this.finishSend(completion, result);
+      await this.finishSend(completion, result);
+      return result;
     } catch (error) { this.notice(error, p, editor); }
   }
   async sendToConversation(p, editor) {

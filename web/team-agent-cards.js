@@ -74,7 +74,7 @@ function topicRow(doc, item, viewer, openPost = false) {
   return cardFocusRow(row, 'topic:' + item.topic_id, item, link);
 }
 
-function makeSetup(page, row, doc) {
+export function makeAgentSetup(page, row, doc) {
   const panel = element(doc, 'section', 'agent-card-setup');
   const roles = element(doc, 'div', 'team-roles');
   if (row.actor_id === page.answer.coordinator_id) roles.append(element(doc, 'span', 'team-role coordinator', 'Coordinator'));
@@ -190,14 +190,16 @@ export class TeamCardViews {
       card.dataset.teamIdentityKind = 'agent';
       if (color) card.classList.add(`agent-${color}`);
       const title = element(doc, 'h2', 'person-pill');
-      title.append(page.button(row, 'agent', name, () => page.menu(row), 'pill-name'));
+      title.append(page.button(row, 'agent', name,
+        event => page.topicAgents.openAgent ? page.topicAgents.openAgent(row, { opener: event.currentTarget }) : page.menu(row), 'pill-name'));
       const waiting = page.topicAgents.waiting?.(row.actor_id);
       header.append(title);
       if (waiting?.count) header.append(page.button(row, 'for-you', `${waiting.count} for you`,
-        () => page.topicAgents.openWaiting(waiting.first), 'agent-card-for-you'));
+        event => page.topicAgents.openAgent ? page.topicAgents.openAgent(row, { waiting: waiting.first, opener: event.currentTarget })
+          : page.topicAgents.openWaiting(waiting.first), 'agent-card-for-you'));
     } else header.append(avatar, identity, status);
     card.append(header);
-    const panel = makeSetup(page, row, doc);
+    const panel = makeAgentSetup(page, row, doc);
     if (page.topicAgents && row.actor_id !== this.reader) {
       panel.append(page.button(row, 'color', 'Color…', event => page.topicAgents.color(row.actor_id, event.currentTarget)));
     }
@@ -280,6 +282,15 @@ export class TeamCardViews {
         `On: ${teams.preview.join(', ')}${extra > 0 ? ` +${extra}` : ''}`));
     }
     return card;
+  }
+
+  mountDaySide(page, host, row) {
+    const { actor_id: actor } = row;
+    host.append(this.outputs.section(page, row, row.name || actor, { limit: 6 }));
+    this.calendar.mount(host, row, { bars: true });
+    this.visible.add(actor);
+    void this.outputs.load([actor]);
+    void this.calendar.refresh();
   }
 
   async renderDayOutputs(container, { outputs, releases }) {
