@@ -86,6 +86,7 @@ async function check({ origin, actor, agent }, width, look) {
     assert.equal(await edited.evaluate(node => document.activeElement === node), true);
     if (width === 390) {
       assert.equal(await marker.locator('.stack-edit-marker-sent').isVisible(), false);
+      assert.ok((await marker.boundingBox()).height >= 44);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     }
     await page.screenshot({ path: join(out, key + '-moved.png') });
@@ -93,6 +94,11 @@ async function check({ origin, actor, agent }, width, look) {
     await marker.focus();
     await page.keyboard.press('Enter');
     await page.waitForFunction(id => document.activeElement?.dataset.id === id, revision);
+    assert.equal(await page.locator('#new-message-sheet').evaluate(sheet => sheet.open), false);
+    if (width === 390) {
+      await marker.tap();
+      await page.waitForFunction(id => document.activeElement?.dataset.id === id, revision);
+    }
     const changes = edited.getByRole('button', { name: 'Changes', exact: true });
     await press(changes);
     await edited.getByText(/Revision 3/).waitFor();
