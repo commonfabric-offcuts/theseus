@@ -395,15 +395,18 @@
   align-items: flex-end;
   flex-wrap: nowrap;
   gap: clamp(.28rem, 1vw, .8rem);
+}
+.topic-agents-controls,
+[data-team-page] .topic-agents-scope:not([hidden]) {
   margin-block-end: .8rem;
   border-block-end: 1px solid var(--line);
 }
 .topic-agents-scope:not([hidden]) {
   display: flex;
-}
-.topic-agents-controls .topic-agents-scope {
   justify-content: center;
   align-items: stretch;
+}
+.topic-agents-controls .topic-agents-scope {
   flex: 1;
   min-inline-size: 0;
 }
