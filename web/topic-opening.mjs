@@ -1,6 +1,10 @@
 import { checkedView, scopedChangesPage, supportsAdmission } from './freshness.mjs';
 import { topicLinkNeedsLookup } from './topic-link-route.mjs';
 
+const OPENING_DOSSIERS = 8;
+// Core includes a root, up to two recent replies, and one moved reply per dossier.
+const OPENING_CARDS = OPENING_DOSSIERS * 4;
+
 export function openingTopic(route, confirmedTopicId = null) {
   return route?.kind === 'topic' && !topicLinkNeedsLookup(route, confirmedTopicId) &&
     Object.keys(route).every(key => ['kind', 'id', 'at'].includes(key)) ? route.id : null;
@@ -31,7 +35,8 @@ export function confirmTopicOpening(answer, bootstrap, topicId) {
     if (answer.topic_id !== topicId || header.topic?.id !== topicId || header.topic.kind !== 'topic' ||
         typeof header.topic.workspace_id !== 'string' || header.summary?.topic_id !== topicId ||
         !Array.isArray(header.participants) || feed.topic_id !== topicId ||
-        !Array.isArray(feed.dossiers) || feed.dossiers.length > 8 || !Array.isArray(feed.items) || feed.items.length > 24 ||
+        !Array.isArray(feed.dossiers) || feed.dossiers.length > OPENING_DOSSIERS ||
+        !Array.isArray(feed.items) || feed.items.length > OPENING_CARDS ||
         feed.items.some(item => item?.topic_id !== topicId) ||
         header.topic.version !== checkpoint.covered_versions.topic ||
         header.topic.version !== feed.relevant_versions?.topic || checkpoint.checkpoint.after_seq !== actor.checkpoint.after_seq) return null;
