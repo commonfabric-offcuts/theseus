@@ -194,18 +194,20 @@ export function gather(items, { has = null, viewer = null, filled = new Set(), a
       ? [...members.filter(item => item.id !== shownHead.id && (!filled.has(item.id) || moved.has(item.id)))
         .sort((a, b) => compareReplies(a, b, root)), ...past]
       : replies;
-    const joins = new Map(shownReplies.filter(item => up(item.id)?.joined).map(item => [item.id, up(item.id).joined]));
-    const position = positionOf({ head: shownHead, replies: shownReplies, dossier: root }), byRoot = position && position.root_id !== shownHead.id && 'place_revision' in position;
-    const first = byRoot ? position.placed : actsOf(shownHead).placed, place = typeof first === 'number' ? first : heldPlace(position);
+    const joins = new Map(replies.filter(item => up(item.id)?.joined).map(item => [item.id, up(item.id).joined]));
+    const position = positionOf({ head, replies, dossier: root }), byRoot = position && position.root_id !== head.id && 'place_revision' in position;
+    const first = byRoot ? position.placed : actsOf(head).placed, place = typeof first === 'number' ? first : heldPlace(position);
     // A card of its own that More loaded (apart) takes no place: it shows where the button was.
-    const alone = apart.has(shownHead.id), placed = !alone && typeof place === 'number' ? place : null;
+    const alone = apart.has(head.id), placed = !alone && typeof place === 'number' ? place : null;
     const newest = list => list.reduce((most, item) => Math.max(most, item.seq), 0);
-    const own = item => item.id !== shownHead.id && !joins.has(item.id) && viewer !== null && item.author_id === viewer;
+    const own = item => item.id !== head.id && !joins.has(item.id) && viewer !== null && item.author_id === viewer;
+    const lifted = newest(members.filter(item => !own(item)));
+    if (shownHead !== head) joins.delete(shownHead.id);
     // Filled rows do not own grouping or order. A loaded parent in the same
     // dossier can still give a selected reply one edge of reading context.
     const filledParent = id => filled.has(id) && !apart.has(id) && dossier.get(id) === root && (!has || has(id));
     const parents = new Map(members.map(item => [item.id, (up(item.id) ?? parentOf(item, filledParent))?.id ?? null]));
-    return { id: shownHead.id, head: shownHead, replies: shownReplies, joins, newest: newest(members), lifted: newest(members.filter(item => !own(item))), placed: typeof position?.order_key === 'number' && position.order_key !== placed ? null : placed, dossier: root, orderKey: alone ? null : position?.order_key, orderTie: position?.order_tie,
+    return { id: shownHead.id, head: shownHead, replies: shownReplies, joins, newest: newest(members), lifted, placed: typeof position?.order_key === 'number' && position.order_key !== placed ? null : placed, dossier: root, orderKey: alone ? null : position?.order_key, orderTie: position?.order_tie,
       parents, filled: new Set(past.map(item => item.id)), branches: shownHead.id === root || alone ? null : new Set(tops.filter(item => item !== shownHead).map(item => item.id)) };
   });
 }
