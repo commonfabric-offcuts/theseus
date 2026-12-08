@@ -421,9 +421,16 @@ dialog.agent-calendar-dialog {
   line-height: 1.5;
 }
 .topic-agents-page .agent-card-location {
-  display: inline-block;
+  display: inline-grid;
+  align-items: center;
   max-inline-size: min(20ch, 100%);
-  vertical-align: bottom;
+  overflow: visible;
+  vertical-align: baseline;
+}
+.agent-card-location-title {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .topic-agents-page .agent-card-queue {
@@ -443,7 +450,6 @@ dialog.agent-calendar-dialog {
 }
 @media (any-pointer: coarse) {
   .agent-card-queue-actions a { min-height: 44px; min-width: 44px; }
-  .topic-agents-page .agent-card-location { align-content: center; }
 }
 .topic-agents-page .agent-card-topic-list,
 .topic-agents-page .agent-output-body { min-block-size: 0; }

@@ -97,6 +97,16 @@ try {
     const location = card.locator('.agent-card-location');
     assert.equal(await location.getAttribute('title'), 'Prepare the next build');
     assert.ok(await location.evaluate(node => node.clientWidth >= 10 * parseFloat(getComputedStyle(node).fontSize) / 2));
+    if (width === 390) {
+      const offset = await location.evaluate(node => {
+        const range = node.ownerDocument.createRange();
+        range.selectNodeContents(node.previousSibling);
+        const lead = range.getBoundingClientRect().top;
+        range.selectNodeContents(node.firstElementChild ?? node);
+        return Math.abs(lead - range.getBoundingClientRect().top);
+      });
+      assert.ok(offset <= 1, `the working location shares the text baseline (${offset}px)`);
+    }
     const queue = card.locator('.agent-card-queue');
     assert.match(await queue.textContent(), /^Its queue: .* · Build item 230$/);
     assert.equal(await queue.getByRole('link', { name: '230', exact: true }).getAttribute('href'), '?pipeline=w1&item=230');

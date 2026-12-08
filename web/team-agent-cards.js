@@ -318,6 +318,9 @@ export class TeamCardViews {
       where.replaceChildren();
       if (view.locationLink) {
         view.locationLink.dataset.agentCardFocus = 'location';
+        if (this.host.classList.contains('topic-agents-page')) {
+          view.locationLink.replaceChildren(element(doc, 'span', 'agent-card-location-title', location.title));
+        }
         where.append(busy ? 'Working in ' : 'Last worked in ', view.locationLink);
         if (location.more > 0) where.append(element(doc, 'span', 'agent-card-location-count', ` +${location.more}`));
       } else if (Number.isFinite(lastWrote)) {
