@@ -1618,13 +1618,15 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window[data-window-cover] .message-window-title{flex-basis:16rem}
 .message-window[data-window-cover] .message-window-actions{margin-inline-start:auto}
 .message-window-body>.dossier-cover{padding:.6rem;max-height:none;overflow:visible}
-.message-window[data-window-cover] .message-window-footer{display:flex;align-items:center;gap:.4rem;min-width:0}
+.message-window[data-window-cover] .message-window-footer{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;min-width:0}
 .message-window[data-window-cover] .message-window-footer[hidden]{display:none}
-.cover-window-newest{display:flex;gap:.18rem;flex:1;min-width:0;align-items:baseline;
-  font-size:.8rem;color:#c2cdce;white-space:nowrap;overflow:hidden}
-.cover-window-newest time{flex:none}
-.cover-window-author,.cover-window-excerpt{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.cover-window-author{flex:none;max-inline-size:16ch}
-.cover-window-excerpt{flex:1}
-.cover-window-open{flex:none;white-space:nowrap}
+.cover-window-newest{display:flex;flex-wrap:wrap;gap:.18rem;flex:1 1 max-content;min-inline-size:0;align-items:baseline;
+  font-size:.8rem;color:#c2cdce}
+.cover-window-writer{display:flex;gap:.18rem;align-items:baseline;min-inline-size:0;max-inline-size:100%;white-space:nowrap}
+.cover-window-author,.cover-window-excerpt{min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cover-window-author{max-inline-size:16ch}
+.cover-window-time{flex:none;max-inline-size:100%;overflow-wrap:anywhere}
+/* The preview uses any spare space without affecting when the footer wraps. */
+.cover-window-excerpt{flex:1 1 0;contain:inline-size}
+.cover-window-open{flex:none;margin-inline-start:auto;white-space:nowrap}
 .message-window-actions .cover-refresh-glyph{width:auto;min-width:0;min-height:28px;padding:0 .4rem;font-size:.8rem;white-space:nowrap}

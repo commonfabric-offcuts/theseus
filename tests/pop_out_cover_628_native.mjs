@@ -17,6 +17,8 @@ const commit = async args => {
 let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
+  const authorName = 'Alexandra Torres';
+  await control({ method: 'actor_name', actor_id: agent, name: authorName });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   for (const width of [390, 1280]) for (const colorScheme of ['light', 'dark']) {
     const variant = `${width}-${colorScheme}`;
@@ -45,6 +47,7 @@ try {
       hasTouch: width === 390, reducedMotion: 'reduce' });
     try {
       const page = await context.newPage(), pageErrors = [], reads = [];
+      await page.clock.setFixedTime(new Date(Date.now() + 3 * 86_400_000));
       page.setDefaultTimeout(10_000);
       page.on('pageerror', error => pageErrors.push(error.message));
       page.on('request', req => { if (req.url().endsWith('/api/view')) reads.push(req.postDataJSON()); });
@@ -82,22 +85,12 @@ try {
       assert.equal(await inside.evaluate(node => node === window.originalCover), true);
       assert.match(await popup.locator('.cover-window-newest').textContent(), /Newest: .+Which room/);
       assert.equal(Math.round((await popup.boundingBox()).width), 400);
-      const layout = await popup.evaluate(panel => {
-        const author = getComputedStyle(panel.querySelector('.cover-window-author'));
-        const time = getComputedStyle(panel.querySelector('.cover-window-newest time'));
+      const sizes = await popup.evaluate(panel => {
         const controls = panel.querySelectorAll('.message-window-more, .message-window-actions>.cover-refresh button, .message-window-back, .cover-window-open');
-        return {
-          authorShrink: author.flexShrink,
-          timeShrink: time.flexShrink,
-          sizes: [...controls].map(node => [getComputedStyle(node).fontSize, node.getBoundingClientRect().height]),
-          excerpt: panel.querySelector('.cover-window-excerpt').clientWidth,
-        };
+        return [...controls].map(node => [getComputedStyle(node).fontSize, node.getBoundingClientRect().height]);
       });
-      assert.equal(layout.authorShrink, '0');
-      assert.equal(layout.timeShrink, '0');
-      assert.ok(layout.excerpt > 0);
-      assert.equal(layout.sizes.length, 4);
-      assert.deepEqual(layout.sizes, Array.from({ length: 4 }, () => layout.sizes[0]));
+      assert.equal(sizes.length, 4);
+      assert.deepEqual(sizes, Array.from({ length: 4 }, () => sizes[0]));
       assert.equal(await toggle.locator('.message-window-preview').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
       assert.equal(reads.slice(startReads).filter(read => read?.args?.dossier_id === root || read?.name === 'dossier_cover').length, 0);
 
@@ -172,11 +165,41 @@ try {
       await page.mouse.down();
       await page.mouse.move(box.x - 31, box.y + 98, { steps: 6 });
       await page.mouse.up();
-      const handle = await popup.locator('.message-window-resize').boundingBox();
-      await page.mouse.move(handle.x + 10, handle.y + 10);
-      await page.mouse.down();
-      await page.mouse.move(handle.x + 64, handle.y + 60, { steps: 6 });
-      await page.mouse.up();
+      const resizeTo = async (targetWidth, extraHeight = 0) => {
+        const handle = await popup.locator('.message-window-resize').boundingBox();
+        const dx = targetWidth - (await popup.boundingBox()).width;
+        await page.mouse.move(handle.x + 10, handle.y + 10);
+        await page.mouse.down();
+        await page.mouse.move(handle.x + 10 + dx, handle.y + 10 + extraHeight, { steps: 6 });
+        await page.mouse.up();
+      };
+      const newest = popup.locator('.cover-window-newest');
+      assert.equal(await newest.locator('.cover-window-author').textContent(), authorName);
+      assert.match(await newest.locator('time').textContent(), /[AP]M [A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2}$/);
+      const clipped = [];
+      for (const targetWidth of [400, 320, 240]) {
+        if (targetWidth !== 400) await resizeTo(targetWidth);
+        assert.equal(Math.round((await popup.boundingBox()).width), targetWidth);
+        const hidden = await newest.evaluate(row => {
+          const footer = row.closest('footer');
+          const clippedByRow = node => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return [...range.getClientRects()].some(rect => [node, row, footer].some(clip => {
+              const bounds = clip.getBoundingClientRect();
+              return rect.left < bounds.left - 0.5 || rect.right > bounds.right + 0.5;
+            }));
+          };
+          return [...row.querySelectorAll('.cover-window-author, time')].filter(clippedByRow).map(node => node.textContent);
+        });
+        if (hidden.length) clipped.push({ width: targetWidth, hidden });
+        if (targetWidth === 240) await page.screenshot({ path: join(output, variant + '-minimum.png') });
+      }
+      assert.deepEqual(clipped, [], 'the author and older timestamp are both visible through the supported widths');
+      const openDossier = await popup.getByRole('button', { name: 'Open dossier ›' }).boundingBox();
+      const newestBox = await newest.boundingBox();
+      assert.ok(openDossier.y >= newestBox.y + newestBox.height, 'Open dossier moves below Newest at the minimum width');
+      await resizeTo(454, 50);
       const saved = await popup.boundingBox();
       assert.ok(saved.width > 400);
       await toggle.click();
