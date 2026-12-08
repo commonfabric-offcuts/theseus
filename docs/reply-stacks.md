@@ -566,6 +566,7 @@ their acts.
   from the loaded dossier messages. The page makes no extra reads.
 - **Sending a reply in a closed Record (item 611).** The source card stays
   open for the visit while the local reply is sent or its draft is restored.
+  Its full card takes the place of any Record summary for that message.
   The confirmed Tell takes its place below the source in the closed dossier.
   A confirmed Ask uses the usual pending question row. The reader's saved
   folds and the Record disclosure keep their existing values.

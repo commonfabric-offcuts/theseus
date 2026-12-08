@@ -61,6 +61,8 @@ try {
       const chevron = section.locator(':scope > .stack-toggle');
       const source = section.locator(`.message-card[data-id="${ids[target]}"]`);
       const sourceWords = source.locator(':scope > .message-preview');
+      const sourceText = [answered ? 'When is the session?' : 'Original schedule.',
+        'The earlier schedule.', 'The latest schedule.'][target];
       const field = page.locator(`#reply-${ids[target]}-writing-body`);
       const send = page.locator(`#reply-${ids[target]}-send`);
       const pending = section.locator('[data-pending-send]');
@@ -69,6 +71,10 @@ try {
         assert.equal(await record.getAttribute('aria-expanded'), 'false', phase + ' leaves the Record closed');
         assert.equal(await chevron.getAttribute('data-state'), 'folded', phase + ' leaves the dossier folded');
         assert.equal(await sourceWords.isVisible(), true, phase + ' keeps the full source card visible');
+        if (phase !== 'Active writing') {
+          const previews = section.locator('.stack-record-preview:visible, .stack-answer-reply:visible');
+          assert.equal(await previews.filter({ hasText: sourceText }).count(), 0, phase + ' shows one copy of the source');
+        }
         if (next) assert.ok(await next.evaluate((reply, sourceId) => {
           const earlier = reply.closest('.reply-stack').querySelector(`.message-card[data-id="${sourceId}"]`);
           return earlier && Boolean(earlier.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -111,6 +117,8 @@ try {
         await field.waitFor();
         assert.equal(await field.inputValue(), words);
         await checkClosed('Draft recovery');
+        assert.equal(await section.locator('.message-card[data-id]:visible').getByText(words, { exact: true }).count(), 0);
+        await page.screenshot({ path: join(output, name + '-restored.png') });
         await page.unroute('**/api/command');
         const retry = page.waitForResponse(event => event.request().postDataJSON()?.kind === 'message.send');
         retry.catch(() => {});

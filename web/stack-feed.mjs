@@ -22,7 +22,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // stacks are drawn again whenever an answer changes what they show. Explicit
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
-import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading } from './reply-stacks.mjs';
+import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, closePeek } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition } from './stack-order.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
@@ -872,7 +872,7 @@ export class StackFeed {
     return this.cardAct(item.id, () => {
       const on = !this.actsOf(item.id, item).starred;
       this.toggleStar(item, on, this.stackFor(item.id));
-      if (on && this.actsOf(item.id, item).folded) { this.state.peeked.delete(item.id); this.act('message.fold', item, { folded: false }); }
+      if (on && this.actsOf(item.id, item).folded) { closePeek(this.state, item.id); this.act('message.fold', item, { folded: false }); }
       this.arrange(); this.say(on ? 'Starred, for you only' : 'Star taken off');
     });
   }
@@ -1336,12 +1336,13 @@ export class StackFeed {
       !this.state.recordOpen.has(stack.id) && hasDossierRecord(this.state, stack) ? stack : null;
   }
   keepClosedReplySource(id) {
-    if (!this.closedRecordFor(id) || this.state.peeked.has(id)) return false;
+    if (!this.closedRecordFor(id) || this.state.replySources.has(id)) return false;
+    this.state.replySources.add(id);
     this.state.peeked.add(id);
     return true;
   }
   keepClosedReplyReceipt(source, message) {
-    if (!source || message?.reply_to !== source || !this.state.peeked.has(source)) return false;
+    if (!source || message?.reply_to !== source || !this.state.replySources.has(source)) return false;
     const stack = this.closedRecordFor(source);
     if (!stack) return false;
     const sent = this.state.sentRows.get(stack.id);
@@ -1419,7 +1420,7 @@ export class StackFeed {
     const reason = this.foldReason(item, on);
     if (reason) return this.refuseFold(reason, item, readerView);
     if (Boolean(acts.folded) === on) return false;
-    this.state.peeked.delete(item.id);
+    closePeek(this.state, item.id);
     const closeReply = on && this.captureEmptyReply?.(item.id);
     const sent = this.act('message.fold', item, { folded: on }, [], { committed: closeReply ? () => {
       if (this.actsOf(item.id, item).folded && closeReply()) this.arrange();
@@ -1433,7 +1434,7 @@ export class StackFeed {
   }
   hasOpenCardReply(id) { return cardIn(this.entryFor(id))?.getAttribute('data-card-reply') != null; }
   applySavedFold(item, focus) {
-    this.state.peeked.delete(item.id);
+    closePeek(this.state, item.id);
     foldInMotion(this.list.ownerDocument, () => this.entryFor(item.id), () => this.arrange(), true);
     if (focus) this.focusOn(item.id);
     if (item.yours?.note === true) this.say(NOTE_FOLD);
@@ -1536,7 +1537,7 @@ export class StackFeed {
       .filter(each => { const acts = this.actsOf(each.id, each); return !acts.folded && !acts.starred; });
     const replies = new Map();
     for (const each of shown) {
-      this.state.peeked.delete(each.id);
+      closePeek(this.state, each.id);
       const close = this.captureEmptyReply?.(each.id);
       if (close) replies.set(each.id, close);
     }
@@ -1830,7 +1831,7 @@ export class StackFeed {
     // The person's own move here ends what a link drew where it sits at once,
     // before Core answers, and also when Core finds the place unchanged (the
     // same through keeps its revision, so drawnBelow's place would hold).
-    for (const each of this.messages().values()) if (each.stack_position?.root_id === root) { this.state.peeked.delete(each.id); this.state.here.delete(each.id); }
+    for (const each of this.messages().values()) if (each.stack_position?.root_id === root) { closePeek(this.state, each.id); this.state.here.delete(each.id); }
     // The archive shelf's flight: a copy of the dossier as it sits now, before it moves.
     const flight = below && !kept && !phoneSwipe ? this.archiveShelf()?.departing(this.state.sections?.get(stack.id)) ?? null : null;
     const swipeFlight = phoneSwipe?.release();

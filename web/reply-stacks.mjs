@@ -75,7 +75,7 @@ const replyMarkers = new WeakMap();
 export function forgetStackMessages(list, retained) {
   const state = states.get(list); if (!state) return;
   readingFrames.delete(list);
-  for (const name of ['kept', 'unreadKept', 'reading', 'newOpen', 'peeked', 'earlier', 'whole', 'waiting', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows', 'recordOpen', 'recordRows', 'coverChangesOpen']) {
+  for (const name of ['kept', 'unreadKept', 'reading', 'newOpen', 'peeked', 'replySources', 'earlier', 'whole', 'waiting', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows', 'recordOpen', 'recordRows', 'coverChangesOpen']) {
     const set = state[name]; if (set) for (const id of set) if (!retained.has(id)) set.delete(id);
   }
   // Sections still own their DOM until arrange moves surviving children and
@@ -256,7 +256,7 @@ export function stackState(list) {
       if (left || top) scrolled.set(box, { left, top });
       else scrolled.delete(box);
     }, { capture: true, passive: true });
-    const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), newOpen: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), here: new Map(), renaming: null,
+    const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), newOpen: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), replySources: new Set(), here: new Map(), renaming: null,
     stacks: [], sections: new Map(), folded: new Set(), coordination: new Set(), showCoordination: false, coordinationHere: new Set(), below: new Set(), viewer: null, again: () => {}, waiting: new Set(), trashed: new Set(), trashedRoots: new Set(), coverChangesOpen: new Set(),
       checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), openRuns: new Map(),
       sentRows: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set() };
@@ -318,6 +318,11 @@ export function levelOf(state, id) {
   return level === 'head' && !state.coordination.has(id) ? 'folded' : level;
 }
 
+export function closePeek(state, id) {
+  state.peeked.delete(id);
+  state.replySources?.delete(id);
+}
+
 // An explicit choice starts a fresh partial view. Replies that were unread or
 // starred when drawn stay put while read or unstarred, until the person
 // changes the stack state.
@@ -334,8 +339,8 @@ export function setLevel(state, stack, level, { save = false } = {}) {
   state.openRuns.delete(stack.id);
   state.newOpen?.delete(stack.id);
   state.recordOpen?.delete(stack.id);
-  state.peeked.delete(stack.id);
-  for (const item of stack.replies) { state.kept.delete(item.id); state.unreadKept.delete(item.id); state.reading?.delete(item.id); state.peeked.delete(item.id); }
+  closePeek(state, stack.id);
+  for (const item of stack.replies) { state.kept.delete(item.id); state.unreadKept.delete(item.id); state.reading?.delete(item.id); closePeek(state, item.id); }
   if (level !== 'open') {
     state.filling?.recollapsed.add(stack.dossier);
     for (const item of [stack.head, ...stack.replies]) state.revealedFilled?.delete(item.id);
@@ -1016,7 +1021,7 @@ function paintAnswerPair(section, answer, { state, messages, nameOf, doc }) {
   reply.setAttribute('aria-label', `${label.textContent} · ${author.textContent}: ${answerWords}`);
   reply.setAttribute('aria-expanded', String(state.peeked.has(answer.id)));
   reply.onclick = () => {
-    if (state.peeked.has(answer.id)) state.peeked.delete(answer.id);
+    if (state.peeked.has(answer.id)) closePeek(state, answer.id);
     else state.peeked.add(answer.id);
     state.again();
   };
@@ -1825,8 +1830,9 @@ function paintStack(section, stack, byId, context) {
   const key = coverKey(cover, coverContext);
   const hasRecord = hasDossierRecord(state, stack, cover);
   const record = hasRecord && level !== 'open' ? state.recordOpen.has(stack.id) : null;
+  const isReplySource = item => state.replySources.has(item.id);
   const whole = single || open || stack.dossier !== stack.id || stack.head.yours?.note === true ||
-    state.writing.has(stack.id) || record === false && state.peeked.has(stack.id);
+    state.writing.has(stack.id) || record === false && isReplySource(stack.head);
   if (!record) {
     p.coverHistory = null;
     state.recordOpen.delete(stack.id);
@@ -1853,13 +1859,13 @@ function paintStack(section, stack, byId, context) {
   const pending = record === false && state.headerUnread && !state.only
     ? latestPendingQuestion(stack, state.viewer, answer, context.messages) : null;
   const pendingPair = paintPendingQuestion(section, pending, context);
-  const answerPair = pendingPair ? null : paintAnswerPair(section, answer, context);
+  const answerPair = pendingPair || answer && isReplySource(answer) ? null : paintAnswerPair(section, answer, context);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? byId.get(answer.id) : null;
   const openDecisions = new Set((cover?.waiting ?? [])
     .filter(wait => !wait.met && (wait.go_ahead || wait.options?.length)).map(wait => wait.ask_id));
   let newestRecord = record === false && !state.only
     ? [stack.head, ...stack.replies].reduce((latest, item) => {
-      if (openDecisions.has(item.id) || pendingPair && item.id === pending.id ||
+      if (isReplySource(item) || openDecisions.has(item.id) || pendingPair && item.id === pending.id ||
           answerPair && (item.id === answer.id || item.id === answer.reply_to)) return latest;
       return latest && compareReplies(latest, item, stack.dossier) >= 0 ? latest : item;
     }, null) : null;
@@ -1894,7 +1900,7 @@ function paintStack(section, stack, byId, context) {
       if (record) {
         state.recordOpen.delete(stack.id);
         for (const item of [stack.head, ...stack.replies]) {
-          state.peeked.delete(item.id);
+          closePeek(state, item.id);
           state.reading.delete(item.id);
         }
       } else {
@@ -1947,7 +1953,7 @@ function paintStack(section, stack, byId, context) {
           state.newOpen.delete(stack.id);
           for (const item of stack.replies) {
             state.unreadKept.delete(item.id);
-            if (state.contextRows.has(item.id)) state.peeked.delete(item.id);
+            if (state.contextRows.has(item.id)) closePeek(state, item.id);
           }
         } else state.newOpen.add(stack.id);
         state.again();
