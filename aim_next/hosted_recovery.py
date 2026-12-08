@@ -290,14 +290,18 @@ class HostedRecovery:
             value = self._recovery_record(db, actor)
             if value['intent'] and value['intent']['phase'] in ('committed', 'cancelled'):
                 value.update(intent=None, streak=[])
+            observed = {'status': 'observed'}
+            runtime = self._seat_turn_runtime(db, actor)
+            if runtime:
+                observed['runtime'] = runtime
             probe = value['probe']
             # A steer does not restart the interval of an already observed turn.
             if probe and probe.get('thread_id') == destination['thread_id'] and probe.get('turn_id'):
-                return {'status':'observed'}, False
+                return observed, False
             value['probe'] = dict(context or {}, thread_id=destination['thread_id'], turn_id=None,
                                   claim_token=claim_token, capable=capable and context is not None and isinstance(fingerprint, str) and len(fingerprint) == 64, runner_token=token)
             self._save_recovery(db, actor, value)
-            return {'status':'observed'}, True
+            return observed, True
         return self._effect(guard, action)
 
     def _recovery_handed(self, db, attempt, turn):

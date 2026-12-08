@@ -68,6 +68,7 @@ try {
           tileHeight: tiles.getBoundingClientRect().height,
           outputsHeight: outputs.getBoundingClientRect().height,
           queueFont: parseFloat(getComputedStyle(queue).fontSize),
+          outgoingFont: parseFloat(getComputedStyle(node.querySelector('.agent-day-waits li a')).fontSize),
           unused: innerWidth - node.closest('#main').getBoundingClientRect().right,
           rightRail: getComputedStyle(document.querySelector('#things')).display,
           strength: document.documentElement.dataset.agentColors ?? '' };
@@ -79,6 +80,7 @@ try {
       assert.ok(layout.pillPadding < 30, `the pill fits its name (${layout.pillPadding}px extra)`);
       assert.ok(layout.tileHeight < 112 && layout.outputsHeight < 175, `outputs fit the known single tile (${layout.outputsHeight}px)`);
       assert.ok(layout.queueFont < 16, `the Now text uses body sizing (${layout.queueFont}px)`);
+      assert.equal(layout.outgoingFont, layout.queueFont, 'Waiting on others and Now use the same size');
       if (width === 1280) {
         assert.ok(layout.unused < 8, `the agent day uses the right-hand space (${layout.unused}px left)`);
         assert.equal(layout.rightRail, 'none');
@@ -90,17 +92,18 @@ try {
       const gear = day.getByRole('button', { name: 'Agent setup', exact: true });
       await press(gear);
       const side = day.locator('.agent-day-setup');
-      const color = side.getByRole('button', { name: 'Color…', exact: true });
+      const color = side.getByRole('button', { name: 'blue', exact: true });
       await color.waitFor();
-      const setup = await side.locator('.agent-card-setup').boundingBox(), colorBox = await color.boundingBox();
+      const setup = await side.locator('.team-inline-setup').boundingBox(), colorBox = await color.boundingBox();
       assert.ok(setup.height > 0 && setup.y + setup.height >= colorBox.y + colorBox.height, 'Setup shows its actions at once');
       assert.equal(await day.locator('.agent-day-activity').isVisible(), false);
       await page.screenshot({ path: join(output, `${id}-setup.png`), fullPage: true });
-      await press(color);
-      const picker = page.locator('.color-picker');
-      await picker.waitFor();
-      await page.keyboard.press('Escape');
-      await picker.waitFor({ state: 'hidden' });
+      if (await color.getAttribute('aria-pressed') !== 'true') {
+        const saved = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+          response.request().postDataJSON()?.kind === 'color.set');
+        await press(color);
+        assert.equal((await (await saved).json()).status, 'committed');
+      }
       await press(side.getByRole('button', { name: 'Done', exact: true }));
       await day.locator('.agent-day-activity').waitFor();
       assert.equal(await gear.evaluate(node => node === document.activeElement), true);

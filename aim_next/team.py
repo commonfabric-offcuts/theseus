@@ -9,12 +9,14 @@ from heapq import nsmallest
 from secrets import token_urlsafe
 from threading import Lock
 
+from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .blocking import WAITS_FROM_AN_ASK
 from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .delivery import _now_ms
 from .dossier_feed import public_open_roots
-from .hosted_seats import ACTIVE_LIMIT
+from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
 from .message_edit import mark, plain, revision, withheld, words
+from .outcome_end import ENDED
 from .removal import ACTIVE, VISIBLE
 from .route_pins import RoutePinError
 from .stacks import current_acts
@@ -721,6 +723,54 @@ class Team(TeamOutputs):
 
         return _bounded_page({"instance_id": self.instance_id, "workspace_id": workspace["id"],
                               "actor_id": member, "category": category}, rows, limit, item, "position")
+
+    def _view_workspace_team_agent_setup(self, db, actor, args):
+        from .broker_routes import HOSTED_EFFORTS
+        workspace = self._workspace(db, actor, args.get("workspace_id"))
+        agent = _identifier(args.get("actor_id"), "actor_id")
+        member = self._team_card_members(db, actor, workspace["id"], [agent])[0]
+        roles = self._team_roles(db, actor, agent)
+        seat = db.execute(
+            "SELECT s.id,s.workspace_id,s.version,s.state,s.end_state,s.model,s.reasoning_effort,"
+            "EXISTS (SELECT 1 FROM workspace_members origin_member WHERE origin_member.workspace_id=s.workspace_id "
+            "AND origin_member.actor_id=s.agent_id) AS origin_member "
+            "FROM hosted_seats s WHERE s.agent_id=? AND EXISTS (SELECT 1 FROM workspace_members m "
+            "WHERE m.workspace_id=s.workspace_id AND m.actor_id=?)", (agent, actor)).fetchone()
+        runtime = None
+        if seat:
+            origin = self._workspace(db, actor, seat["workspace_id"])
+            may_end = (actor == origin["owner_id"] and self._actor_kind(db, actor) == "human"
+                       and seat["end_state"] is None)
+            runtime = {
+                "seat_request_id": seat["id"], "workspace_id": origin["id"], "seat_revision": seat["version"],
+                "model": seat["model"], "reasoning_effort": seat["reasoning_effort"],
+                "state": seat["end_state"] or seat["state"],
+                "can_end": may_end, "may_edit": bool(
+                    may_end and seat["state"] == "ready" and member["enabled"] and seat["origin_member"]),
+                "models": list(SEAT_MODELS), "efforts": list(HOSTED_EFFORTS),
+            }
+
+        limit = _page_size(args)
+        rows = db.execute(
+            "SELECT w.id,w.owner_id,w.coordinator_id,w.version,substr(CAST(w.title AS BLOB),1,1025) AS name_prefix, "
+            "EXISTS (SELECT 1 FROM workspace_members other WHERE other.workspace_id=w.id AND other.actor_id=?) AS present "
+            "FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id "
+            "WHERE m.actor_id=? AND m.workspace_id>? AND NOT " + ENDED + " ORDER BY m.workspace_id LIMIT ?",
+            (agent, actor, args.get("cursor", ""), limit + 1)).fetchall()
+
+        def outcome(row):
+            present = bool(row["present"])
+            return {"workspace_id": row["id"], "title": _prefix(row["name_prefix"])[0], "present": present,
+                    "workspace_revision": row["version"],
+                    "may_edit": (organises(row, actor) and row["owner_id"] != agent
+                                 and member["enabled"] and member["seat_state"] not in ("ending", "ended"))}
+
+        can_edit_roles = roles["can_edit_roles"] and member["enabled"] and member["seat_state"] not in ("ending", "ended")
+        return _bounded_page({
+            "instance_id": self.instance_id, "workspace_id": workspace["id"], "actor_id": agent,
+            "roles": roles["roles"], "catalog": list(AGENT_ROLES), "resolved_roles": list(RESOLVED_ROLES),
+            "can_edit_roles": bool(can_edit_roles), "runtime": runtime,
+        }, rows, limit, outcome, "workspace_id")
 
     def _view_workspace_team(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))

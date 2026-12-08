@@ -263,6 +263,41 @@ class HostedSeats:
         name = db.execute('SELECT name FROM actors WHERE id=?', (row['agent_id'],)).fetchone()[0]
         return self._seat_invitation(workspace, row, name), affected
 
+    def _command_workspace_hosted_seat_runtime_set(self, db, actor, envelope):
+        from .broker_routes import HOSTED_EFFORTS
+        target, args = envelope["target"], envelope["args"]
+        if (set(target) != {"workspace_id", "seat_request_id"} or not args
+                or set(args) - set(SETTINGS_FIELDS)):
+            raise Refusal("INVALID_ARGUMENT", "Name a hosted seat and the runtime settings to change")
+        if "model" in args and args["model"] not in SEAT_MODELS:
+            raise Refusal("INVALID_ARGUMENT", "Choose a supported hosted model")
+        if "reasoning_effort" in args and args["reasoning_effort"] not in HOSTED_EFFORTS:
+            raise Refusal("INVALID_ARGUMENT", "Choose a supported reasoning effort")
+        workspace = self._workspace(db, actor, target["workspace_id"], organise=True)
+        self._seat_owner(db, actor, workspace)
+        request = _identifier(target["seat_request_id"], "seat_request_id")
+        row = db.execute("SELECT s.* FROM hosted_seats s JOIN actors a ON a.id=s.agent_id "
+                         "WHERE s.id=? AND s.workspace_id=? AND a.enabled=1 "
+                         "AND EXISTS (SELECT 1 FROM workspace_members m "
+                         "WHERE m.workspace_id=s.workspace_id AND m.actor_id=s.agent_id)",
+                         (request, workspace["id"])).fetchone()
+        if row is None or row["state"] != "ready" or row["end_state"] is not None:
+            raise Refusal("SEAT_UNAVAILABLE", "Only a ready seat on this outcome can change runtime settings")
+        _revision(envelope["expected"], "seat_revision", row["version"])
+        changed = any(row[key] != value for key, value in args.items())
+        if changed:
+            db.execute("UPDATE hosted_seats SET model=?,reasoning_effort=?,version=version+1 WHERE id=?",
+                       (args.get("model", row["model"]), args.get("reasoning_effort", row["reasoning_effort"]), request))
+            row = db.execute("SELECT * FROM hosted_seats WHERE id=?", (request,)).fetchone()
+            self._seat_event(db, row)
+        result = self._seat_invitation(workspace, row, self._actor(db, row["agent_id"])["name"])
+        return result, ([{"kind": "hosted_seat", "id": request, "version": row["version"]}] if changed else [])
+
+    def _seat_turn_runtime(self, db, actor):
+        row = db.execute("SELECT model,reasoning_effort FROM hosted_seats WHERE agent_id=? AND state='ready' "
+                         "AND end_state IS NULL", (actor,)).fetchone()
+        return {key: row[key] for key in SETTINGS_FIELDS if row[key] is not None} if row else {}
+
     def _command_workspace_hosted_seat_retry(self, db, actor, envelope):
         target, args = envelope['target'], envelope['args']
         if set(target) != {'workspace_id', 'seat_request_id'} or set(args) - {'template_id'}:

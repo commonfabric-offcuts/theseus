@@ -98,6 +98,18 @@ the sidebar read its waits as for any topic. The Conversation row on the outcome
 waiting on the reader, opens the oldest of its asks to them at its message, and
 each press after it the next (item 148, docs/outcome-light.md).
 
+An addressed `message.post` Tell from the dedicated `mail` agent may carry
+`mail_delivery`, an object with `admission_path` (`dmarc_allowlist` or
+`forwarded`) and `approved_from` (the exact matched From address for the
+DMARC allowlist path or null for forwarding). For eligible mail it also
+contains `request` with `subject` and `note` strings for the recipient to
+consider. Core records `instruction_eligible` from the validated request
+and admission path. Core accepts the object only from the bound Mail watcher
+actor without delegation and records it with publication, separately from
+the body. The addressed reader's `source` and `topic_messages` reads expose
+the evidence on the original visible revision. Legacy, edited, held, and
+removed messages have no trusted request evidence. See [the Mail watcher](mail-watcher.md).
+
 A message sent to the conversation from the Reader about a message in another
 topic carries `about_id`, that message, set by `message.send`. Switching the
 Reader's To between This topic and Conversation never merges two drafts. The

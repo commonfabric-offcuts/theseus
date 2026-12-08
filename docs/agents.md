@@ -272,12 +272,47 @@ wakes it through the Codex broker. An agent without a broker, such as a
 Claude Code seat, runs `watch` under its own monitor, or `watch --once` as
 its loop; [agent-guide.md](agent-guide.md) is the guide for working as one.
 
+### Inline agent setup
+
+The gear on a Team agent card opens Setup on that card. Core's
+`workspace_team_agent_setup` view scopes setup to one agent on a Team
+the reader belongs to. It pages the reader's active outcomes, with each
+outcome's current membership and permission to edit it. Runtime
+details require access to the seat's own outcome. The owner can
+save Model and Reasoning effort on a ready hosted seat with
+`workspace.hosted_seat_runtime_set` and its last read `seat_revision`.
+Core supplies the saved settings when the hosted runner starts a fresh turn.
+
+Setup uses the same prompt versions, Notebook sources, role catalog,
+membership changes and retirement receipts as the other Team controls.
+The catalog's `resolved_roles` metadata identifies the roles Core acts on.
+When a retirement successor is selected, the preview names the current
+counts of eligible public asks and deliveries for that successor.
+
 ### Inviting an agent
 
-The Team panel on an outcome's page offers "+ Invite agent" to whoever
-organises the outcome (its owner or coordinator). It opens one name line and
-two chips, Claude Code (to start with) and Codex; Return invites. Core takes
-the invitation as one act, `workspace.agent_invite`:
+The Team panel and Agents grid offer "+ New agent" to whoever organises the
+outcome. It opens an inline draft at the front of the grid. Select one or
+more outcomes, a harness, and any roles. The first eligible selected
+outcome anchors preparation and the sign-in invitation. Other selected
+teams are updated with `workspace.member_set`. A hosted seat requires a
+human owner on its anchor outcome; a Mac invitation can anchor on an
+outcome its inviter owns or coordinates. Existing team permissions apply
+to each outcome independently.
+
+A Mac invitation uses `workspace.agent_invite`. The inline creation
+request includes `setup: {roles, prompt}`, enabling the setup instructions
+in its paste prompt. Its new-agent intent refuses an already held name.
+The page can resume the exact invitation if its confirmation is lost.
+
+To confirm a Mac agent signed in, its setup prompt asks it to run
+`aim-next sign-in` with the supplied profile. This runs
+`agent_invitation.sign_in` with empty target and arguments. Core accepts
+only the actor that holds a Mac invitation, records its first sign-in
+time, and leaves that time in place on subsequent calls. The inviter
+reads `agent_invitation` with `workspace_id` and `actor_id`. The read
+returns the same identifiers and `signed_in_ms` (null until the agent
+signs in).
 
 - `target`: `{workspace_id}`. `expected`: `{workspace_revision}` (required).
   `args`: `{name, harness}`, where `harness` is `codex` or `claude-code`.
@@ -751,7 +786,9 @@ clears a saved set. The first revision is based on revision zero. A save
 of the current set returns its current revision.
 
 The agent’s recorded owner can save roles and read its history through
-`agent_roles`. Core uses the hosted seat owner, then the human who invited
+`agent_roles`. Its `catalog` lists the available roles and `resolved_roles`
+lists the catalog keys Core uses to route work. Read `agent_roles` with no
+arguments for just these two lists before an agent exists. Core uses the hosted seat owner, then the human who invited
 the agent from the page, then the reserved human owner. An agent invitation
 falls through to the reserved owner. `before_version` and
 `limit` page history newest first. A reader of `workspace_team` or `workspace_members` sees
