@@ -32,16 +32,30 @@ export function replyNeedsWide(field, draft, win = window) {
 // Independent DOM adapters, one per message. All durable writing, uploads,
 // uncertain sends and recovery still belong to the page's EditorRegistry.
 export class CardReplies {
-  constructor({ template, registry, topic, callbacks, offer, discover, say, changed = () => {}, mount, holdSend }) {
+  constructor({ template, registry, topic, callbacks, offer, discover, say, changed = () => {}, mount, holdSend, replyHost = () => null }) {
     Object.assign(this, { template: template.cloneNode(true), registry, topic, callbacks, offer, discover, say, changed });
     if (mount) this.mount = mount;
     if (holdSend) this.holdSend = holdSend;
+    this.replyHost = replyHost;
     this.rows = new Map(); this.closed = new Set(); this.loads = new Map(); this.queue = new Map(); this.loading = 0;
     this.readerHandoffs = new WeakMap();
   }
   mount(paint) { return paint(); }
   holdSend(paint) { return paint(); }
   surface(p) { return this.rows.get(p?.source?.source_ref?.id)?.ui; }
+  place(id, row = this.rows.get(id)) {
+    if (!row) return;
+    const { card, ui } = row, host = this.replyHost(id) ?? card;
+    if (ui.root.parentElement === host) return;
+    const focused = ui.root.contains(ui.root.ownerDocument.activeElement) ? ui.root.ownerDocument.activeElement : null;
+    const selection = typeof focused?.selectionStart === 'number'
+      ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
+    host.insertBefore(ui.root, host === card ? card.querySelector(':scope > .note-corner') : null);
+    if (focused) {
+      focused.focus({ preventScroll: true });
+      if (selection) focused.setSelectionRange(...selection);
+    }
+  }
   retire(id) {
     this.loads.delete(id); this.queue.delete(id);
     const row = this.rows.get(id); if (!row) return;
@@ -54,7 +68,7 @@ export class CardReplies {
     for (const item of items) {
       if (!this.rows.has(item.id) && (!item.yours?.reply || this.closed.has(item.id))) continue;
       const row = this.rows.get(item.id), card = cardOf(item.id);
-      if (row && card && row.card !== card) { row.card = card; card.insertBefore(row.ui.root, card.querySelector(':scope > .note-corner')); }
+      if (row && card && row.card !== card) { row.card = card; this.place(item.id, row); }
       if (item.yours?.reply && card && !this.rows.has(item.id) && !this.closed.has(item.id)) this.queue.set(item.id, card);
     }
     for (const [id, row] of this.rows) if (!row.card.isConnected) this.retire(id);
@@ -121,7 +135,7 @@ export class CardReplies {
           row.paintHeight = paintHeight; taller.addEventListener('click', paintHeight); paintHeight();
           ui.field.placeholder = 'Write a reply…'; ui.$('writing-to').hidden = true;
           this.mount(() => {
-            card.insertBefore(root, card.querySelector(':scope > .note-corner'));
+            this.place(id, row);
             ui.show(p); root.hidden = coverOnly;
             if (!coverOnly) ui.bar.expand();
           });

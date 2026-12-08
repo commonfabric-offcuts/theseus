@@ -141,8 +141,9 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
     if (!current()) return close(root.contains(doc.activeElement));
     root.classList.remove('menu-sheet');
     Object.assign(root.style, { top: '', left: '', position: '' });
-    at = resolveAnchor().getBoundingClientRect();
-    placeMessageOverlay(root, at, { sheet: true, win });
+    const present = resolveAnchor();
+    at = present.getBoundingClientRect();
+    placeMessageOverlay(root, at, { anchor: present, sheet: true, win });
   }
 
   function learn(tag) {

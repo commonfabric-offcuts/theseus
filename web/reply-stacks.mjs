@@ -1401,8 +1401,10 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   if (hide) detailText(hide, hasRecord ? 'Close dossier' : 'Show latest and unread replies');
   paintRemoval(row, original ? stack.head : null, doc);
   const removal = row.querySelector('.message-retracted');
+  const pop = row.querySelector(':scope > .message-pop-out');
   detailChildren(row, [...(replyStar ? [replyStar] : []), name, pen, who, ...(carried ? [carried] : []), ...(minted ? [minted] : []),
-    ...(newHead ? [newHead] : []), star, meta, ...(tagLine ? [tagLine] : []), ...(hide ? [hide] : []), ...(removal ? [removal] : [])]);
+    ...(newHead ? [newHead] : []), star, meta, ...(tagLine ? [tagLine] : []), ...(hide ? [hide] : []), ...(removal ? [removal] : []), ...(pop ? [pop] : [])]);
+  state.on?.popMessage?.(row, stack.head);
   row.dataset.renaming = String(state.renaming === stack.id);
   return head;
 }
@@ -2024,7 +2026,8 @@ function paintStack(section, stack, byId, context) {
   };
   head.hidden = false;
   if (!single) opened(head);
-  const separate = single || Boolean(state.only);
+  const poppedHead = Boolean(head.dataset.windowReference);
+  const separate = single || Boolean(state.only) || poppedHead;
   if (separate) unhead(head);
   const cover = state.apart.has(stack.id) ? null : stackCover(stack, { alone: true, provenance: true });
   const rootId = dossierOf(stack);
@@ -2034,7 +2037,7 @@ function paintStack(section, stack, byId, context) {
   const hasRecord = hasDossierRecord(state, stack, cover);
   const record = hasRecord && level !== 'open' ? state.recordOpen.has(stack.id) : null;
   const isReplySource = item => state.replySources.has(item.id) && state.peeked.has(item.id);
-  let whole = single || open || stack.dossier !== stack.id || stack.head.yours?.note === true ||
+  let whole = single || open || poppedHead || stack.dossier !== stack.id || stack.head.yours?.note === true ||
     state.writing.has(stack.id) || record === false && isReplySource(stack.head);
   if (!record) {
     p.coverHistory = null;
@@ -2061,15 +2064,16 @@ function paintStack(section, stack, byId, context) {
   const question = record === false && state.headerUnread && !state.only
     ? pendingQuestionForReader(stack, state.viewer, answer, context.messages) : null;
   const pending = question?.pending;
-  const pendingSource = pending && isReplySource(pending);
   const pendingEntry = pending && byId.get(pending.id);
+  const pendingSource = pending && (isReplySource(pending) || pendingEntry?.dataset.windowReference);
   const pendingPair = pendingSource ? null : paintPendingQuestion(section, pending, question?.elsewhere, pendingEntry, context);
   // Keep a question opened at the waiting row in that slot for the visit.
   // A direct answer can drop the waiting row while its editor still has focus.
   const heldQuestion = id => record === false && state.pendingPeeks.has(id);
   const pendingPeek = pendingPair && heldQuestion(pending.id) ? pendingEntry : null;
   if (heldQuestion(stack.id)) whole = true;
-  const answerPair = pendingPair || pendingSource || answer && isReplySource(answer) ? null : paintAnswerPair(section, answer, context);
+  const answerPair = pendingPair || pendingSource || answer && (isReplySource(answer) || byId.get(answer.id)?.dataset.windowReference)
+    ? null : paintAnswerPair(section, answer, context);
   if (answerPair) answerPair.firstElementChild.hidden = heldQuestion(answer.reply_to);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? exchangeEntryOf(byId, answer, true, context) : null;
   const openDecisions = new Set((cover?.waiting ?? [])
@@ -2175,7 +2179,8 @@ function paintStack(section, stack, byId, context) {
   }
   const rowOptions = { level, kept, writing: item => state.writing.has(item.id), unread, newReply,
     reading: readingReply(state, sent, kept), revealed: item => !sent && state.revealedFilled.has(item.id),
-    peeked: item => state.peeked.has(item.id), earlier: earlierOpen, held, headWhole: open, newOpen: state.only ? null : newOpen, record };
+    peeked: item => state.peeked.has(item.id) || Boolean(byId.get(item.id)?.dataset.windowReference),
+    earlier: earlierOpen, held, headWhole: open, newOpen: state.only ? null : newOpen, record };
   const withJoin = row => stack.joins.has(row.item.id)
     ? [{ kind: 'join', item: row.item, join: stack.joins.get(row.item.id) }, row] : [row];
   const exchangeRows = grouped?.rows.flatMap(row => {
@@ -2253,7 +2258,7 @@ function paintStack(section, stack, byId, context) {
       const item = row.item;
       const extraClosed = item.dossier_layout_extra && !drawnOpen && !state.only &&
         item.id !== sent && !state.peeked.has(item.id) && !state.writing.has(item.id) && !item.yours?.note && !item.yours?.reply;
-      const hidden = Boolean(row.exchangeHidden || extraClosed);
+      const hidden = !byId.get(item.id)?.dataset.windowReference && Boolean(row.exchangeHidden || extraClosed);
       const entry = exchangeEntryOf(byId, item, !hidden, context);
       entry.hidden = hidden;
       if (row.exchange) entry.dataset.dossierExchange = row.exchange;

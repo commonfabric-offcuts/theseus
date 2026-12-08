@@ -107,7 +107,7 @@ function cardEnvironment(t, { views, heads = null, entries = new Map(), registry
   const writing = { body: 'Exact private reply\nkept', caret: { start: 2, end: 4 } };
   registry ??= { current: null, disposed: false, cancelSave() {} };
   const counts = { author: 0, origin: 0, menu: 0, hidden: 0 };
-  const env = { views, dossierHeads: heads, messageEntries: entries, registry, document: doc, bootstrap: identity,
+  const env = { views, dossierHeads: heads, messageWindows: null, messageEntries: entries, registry, document: doc, bootstrap: identity,
     questionStates: null, topicUnavailable: false, authorityReviewPending: () => false,
     feedMessages: () => heads?.messages(views.messages) ?? views.messages,
     cardIn, clearVisitNew() {}, paintFoldWords, paintAwaiting() {}, paintReactions() {},

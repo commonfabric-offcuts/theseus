@@ -124,7 +124,8 @@ export const panes = {
 
 // Whether an element is among the messages: in their list, but not in the New message sheet, which rests there just
 // above More (item 465) and whose controls are no message's, so the arrows go on from them as off the panes' keys.
-export const inMessages = (at, doc) => Boolean(doc.getElementById('messages')?.contains(at)) && !at.closest('#new-message-sheet');
+export const inMessages = (at, doc) => Boolean(doc.getElementById('messages')?.contains(at) ||
+  doc.getElementById('message-windows')?.contains(at)) && !at.closest('#new-message-sheet');
 // Whether ← and → from `at` are the messages' own: everywhere among them but on a dossier's title bar glyphs (item 473),
 // which stand in a row with the dossier's chevron, as a message's bar's buttons do with each other. There ← and → go
 // along that row to the nearest control that way (arrow-reach.mjs): from ⋯ to Move below More, Reply and the chevron;

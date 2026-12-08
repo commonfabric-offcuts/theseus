@@ -16,7 +16,7 @@ function fixture() {
     uuid: () => 'id-' + ++serial, frame: fn => { frames.push(fn); return frames.length; }, timers: { setTimeout: () => 1, clearTimeout() {} }, Observer: null });
   const beginTiming = kind => { const trace = recorder.begin(kind); traces.push(trace); return trace; };
   const field = { matches: () => true }, doc = { activeElement: field };
-  const ctx = { beginTiming, timingCall, document: doc, opening: 0, cardReplyRequest: 0, retired: false, messageEntries: new Map(),
+  const ctx = { beginTiming, timingCall, document: doc, opening: 0, cardReplyRequest: 0, retired: false, messageWindows: null, messageEntries: new Map(),
     reader: { dialog: { open: true, contains: node => node === field }, reply() {}, quoteFrom() {} }, marks: { capture: () => ({}) },
     registry: { current: { source: { source_ref: { id: 'message' } } }, disposed: false, isCurrent: () => true },
     openSource: async (_ref, _card, _act, _mode, _reply, options) => { ctx.openTiming = options.timing; },

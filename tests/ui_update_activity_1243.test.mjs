@@ -28,7 +28,7 @@ function fixture(t,refresh=null){
  const item={id:'message',topic_id:'topic',author_id:'agent',author_kind:'agent',revision:1,sent_ms:1795580000000,acts:{message_refresh:refresh,message_refresh_revision:refresh?1:0}};
  const records=new Map([[item.id,item]]),entries=new Map([[item.id,card]]);
  const context={viewer:'viewer',nameOf:id=>id,topicId:'topic'};
- const ports={rememberActorHistory,historicalActors:new Map(),document:doc,cardScroll:null,revisionOf,messageChanges:null,toggleMessageChanges(){},paintAuthor,delegationLabel,messageWriter,displayActor:id=>id,marks:null,wasEdited,carriesOf,paintWithdrawal,paintRemoval,bootstrap,here:null,stackFeed:null,messageUpdateActivity,messageUpdateHost,updateContext:()=>context,visitNew:null,paintVisitNew(){},messageEntries:entries,views:{messages:records},cardIn,reader:null};
+ const ports={messageWindows:null,rememberActorHistory,historicalActors:new Map(),document:doc,cardScroll:null,revisionOf,messageChanges:null,toggleMessageChanges(){},paintAuthor,delegationLabel,messageWriter,displayActor:id=>id,marks:null,wasEdited,carriesOf,paintWithdrawal,paintRemoval,bootstrap,here:null,stackFeed:null,messageUpdateActivity,messageUpdateHost,updateContext:()=>context,visitNew:null,paintVisitNew(){},messageEntries:entries,views:{messages:records},cardIn,reader:null};
  const methods=new Function(...Object.keys(ports),authorCode+updatesCode+';return {paintCardAuthor,paintMessageUpdates};')(...Object.values(ports));
  return {...r,doc,card,author,folded,item,records,context,kept,sent,reply,bootstrap,entries,paint:()=>methods.paintCardAuthor(author,item),updates:()=>methods.paintMessageUpdates()};
 }

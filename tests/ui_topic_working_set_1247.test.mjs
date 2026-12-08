@@ -218,7 +218,7 @@ test('1247 actual app retirement releases DOM, observers, stack/body owners but 
 
 test('1247 focus, edit, Reader, held press and exact placing receipt consume protection; old confirmed history does not', () => {
   const entry = { dataset: { seq: '1' }, contains: active => active === 'field' };
-  const env = { windowTargets: new Set(['target']), document: { activeElement: 'field' }, messageEntries: new Map([['m1', entry]]), halfShown: new Set(), atMiddle: new Set(), pressHold: { down: false },
+  const env = { messageWindows: null, windowTargets: new Set(['target']), document: { activeElement: 'field' }, messageEntries: new Map([['m1', entry]]), halfShown: new Set(), atMiddle: new Set(), pressHold: { down: false },
     reader: { source: { source_ref: { kind: 'message', id: 'reader' } } }, registry: { current: null, sessions: new Map([['reply', { editor: { submissions: [
       { id: 'placing', status: 'confirmed', receipt: { result: { message_id: 'placed' } } }, { id: 'old', status: 'confirmed', receipt: { result: { message_id: 'old-sent' } } }, { id: 'unknown', status: 'unknown' }] } }]]) },
     messageEdit: { id: 'edit' }, menu: null, views: { messages: new Map([['m1', item(1)]]) }, listActAnchor: null, anchorHold: null,
@@ -249,7 +249,7 @@ test('1247 pending reply placement survives window pressure; actual adoption han
     assert.equal(local.parentElement, destination, 'local reply uses its retained dossier destination');
     const image = doc.createElement('img'); local.append(image);
     const entries = new Map([['m1', r.list.querySelector('[data-id=m1]')], ['m2', parent]]);
-    const env = { windowTargets: new Set(), document: doc, messageEntries: entries, halfShown: new Set(), atMiddle: new Set(), pressHold: { down: false },
+    const env = { messageWindows: null, windowTargets: new Set(), document: doc, messageEntries: entries, halfShown: new Set(), atMiddle: new Set(), pressHold: { down: false },
       reader: null, registry: { cards: new Map(), current: null, sessions: new Map([['writing', { editor }]]) }, messageEdit: null, menu: null,
       views: null, listActAnchor: null, anchorHold: null, pendingSendCard: id => r.list.querySelectorAll('[data-pending-send]').find(card => card.dataset.pendingSend === id) };
     Object.assign(env, { windowEvictions: new Set(), newAbove: new Set(), coldArrivals: null, halfShown: new Set(), atMiddle: new Set(), openedIds: new Set(),
