@@ -2,7 +2,8 @@
 // The dossier's thresholds and natural trackpad direction (stack-feed.mjs).
 import { listen } from './in-place-navigation.mjs';
 
-const ACROSS = 80, VERTICAL = 40, GAP = 250, SIDEWAYS_SLACK = 2;
+export const GAP = 250;
+const ACROSS = 80, VERTICAL = 40, SIDEWAYS_SLACK = 2;
 const RELEASE_IDLE = 600, FLICK_TAIL = 4;
 const CONTROL = 'a,button,input,textarea,select,[role=button],.reader-end';
 function sideways(target, surface) {
