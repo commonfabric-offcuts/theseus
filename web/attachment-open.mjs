@@ -68,7 +68,7 @@ export function wireFileOpen(control, options) {
   const available = downloads ? current : () => current() && !control.closest('[hidden], details:not([open]), dialog:not([open])');
   let observedDownloads;
   const open = () => {
-    if (!available()) return;
+    if (!current()) return;
     if (attachment.content_type === 'application/pdf' && source) {
       try { api.openPdfPreview(instanceId, attachment, source, doc); notice(''); }
       catch (error) { notice(error); }
