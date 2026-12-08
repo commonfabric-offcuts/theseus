@@ -1,6 +1,7 @@
 import { dossierArchiveLabel } from './stack-menu-items.mjs';
 import { messageWriter, paintByline } from './message-attribution.mjs';
 import { detailText, detailChildren } from './card-detail-dom.mjs';
+import { compareReplies, compareReplyPositions, editPlacement, replyPosition } from './stack-order.mjs';
 // Replies gathered into stacks (docs/reply-stacks.md). A message and every
 // loaded reply to it, and to those replies, read as one stack, with any stack
 // someone joined to it: the message it starts with on top as its head, one
@@ -1026,6 +1027,7 @@ function paintEditEchoes(section, stack, { state, nameOf, colorOf, doc }) {
   for (const item of [stack.head, ...stack.replies]) {
     if (item.withheld || item.removal || item.withdrawal ||
         (!state.showCoordination && state.coordination.has(stack.id) && !state.coordinationHere.has(item.id))) continue;
+    if (item.id === stack.dossier || editPlacement(item, stack.dossier)) continue;
     for (const echo of [item.edit_echo, ...(item.previous_edit_echoes ?? [])]) {
       if (!echo) continue;
       rows.push({ item, echo, latest: echo === item.edit_echo });
@@ -1048,6 +1050,64 @@ function paintEditEchoes(section, stack, { state, nameOf, colorOf, doc }) {
     activateEditEcho(row, item, echo, latest, state.on.readEditEcho);
     return row;
   });
+}
+
+function editMarker(section, item, placement, { doc, nameOf, state }) {
+  const marker = line(section, `edit-marker:${item.id}`, () => {
+    const button = element(doc, 'button', 'stack-earlier stack-edit-marker');
+    button.type = 'button';
+    const arrow = element(doc, 'span', 'stack-edit-marker-arrow', '↻');
+    arrow.setAttribute('aria-hidden', 'true');
+    const name = element(doc, 'strong');
+    const sent = element(doc, 'time', 'stack-edit-marker-sent');
+    const edited = element(doc, 'time');
+    const direction = element(doc, 'span', 'stack-edit-marker-direction', 'moved ↓');
+    direction.setAttribute('aria-hidden', 'true');
+    button.append(arrow, name, sent, edited, direction);
+    button.dataset.editMarker = item.id;
+    return button;
+  });
+  const [, name, sent, changed] = marker.children;
+  const author = nameOf(messageWriter(item));
+  const original = shownTime(item.sent_ms);
+  const revised = shownTime(placement.at_ms);
+  detailText(name, author);
+  detailText(sent, ` · ${original}`);
+  detailText(changed, ` · revised ${revised}`);
+  const whose = item.author_id === state.viewer ? 'your' : `${author}’s`;
+  marker.setAttribute('aria-label', `Go to ${whose} ${original} message, revised ${revised}`);
+  marker.onclick = () => state.on?.landReply?.(item.id, { highlight: true });
+  return marker;
+}
+
+function editMarkerRows(rows, stack, earlier) {
+  const markers = [stack.head, ...stack.replies].flatMap(item => {
+    const placement = editPlacement(item, stack.dossier);
+    return placement ? [{ kind: 'edit-marker', item, placement }] : [];
+  });
+  if (!markers.length) return rows;
+  markers.sort((a, b) => compareReplyPositions(a.placement.previous, b.placement.previous));
+  const first = stack.replies[0];
+  let next = 0;
+  const takeBefore = position => {
+    const before = [];
+    while (next < markers.length && compareReplyPositions(markers[next].placement.previous, position) < 0)
+      before.push(markers[next++]);
+    return before;
+  };
+  const planned = [];
+  for (const [index, row] of rows.entries()) {
+    if (row.kind === 'fold' || row.kind === 'earlier') {
+      const inRun = [];
+      const last = row.items.at(-1) ?? (index === 0 && earlier ? first : null);
+      if (last) inRun.push(...takeBefore(replyPosition(last, stack.dossier)));
+      planned.push(inRun.length ? { ...row, markers: inRun } : row);
+    } else {
+      if (row.item) planned.push(...takeBefore(replyPosition(row.item, stack.dossier)));
+      planned.push(row);
+    }
+  }
+  return [...planned, ...markers.slice(next)];
 }
 
 const replies = n => (n === 1 ? 'reply' : 'replies');
@@ -1681,7 +1741,12 @@ function paintOpenRun(section, stack, row, view, first, earlier, byId, desired, 
     desired.push(more);
   }
   if (!expanded) desired.push(button);
+  const markers = expanded ? [...row.markers ?? []] : [];
   for (const item of items) {
+    while (markers.length && compareReplyPositions(markers[0].placement.previous, replyPosition(item, stack.dossier)) < 0) {
+      const marker = markers.shift();
+      desired.push(editMarker(section, marker.item, marker.placement, { doc, nameOf, state }));
+    }
     const entry = byId.get(item.id);
     entry.hidden = !expanded;
     if (expanded) {
@@ -1691,6 +1756,7 @@ function paintOpenRun(section, stack, row, view, first, earlier, byId, desired, 
     }
     desired.push(entry);
   }
+  for (const marker of markers) desired.push(editMarker(section, marker.item, marker.placement, { doc, nameOf, state }));
   if (expanded) desired.push(button);
 }
 
@@ -1783,7 +1849,7 @@ function paintStack(section, stack, byId, context) {
     ? [stack.head, ...stack.replies].reduce((latest, item) => {
       if (openDecisions.has(item.id) || pendingPair && item.id === pending.id ||
           answerPair && (item.id === answer.id || item.id === answer.reply_to)) return latest;
-      return latest && latest.seq >= item.seq ? latest : item;
+      return latest && compareReplies(latest, item, stack.dossier) >= 0 ? latest : item;
     }, null) : null;
   if (sent && newestRecord && (newestRecord.id === sent || kept(newestRecord))) newestRecord = null;
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: open && !separate, state, unread, nameOf, doc, separate,
@@ -1881,7 +1947,7 @@ function paintStack(section, stack, byId, context) {
   const rowOptions = { level, kept, writing: item => state.writing.has(item.id), unread, newReply,
     reading: readingReply(state, sent, kept), revealed: item => !sent && state.revealedFilled.has(item.id),
     peeked: item => state.peeked.has(item.id), earlier: earlierOpen, held, headWhole: open, newOpen: state.only ? null : newOpen, record };
-  const rows = single ? [] : runView ? splitOpenRuns(openDossierRows(runView, stack, byId, rowOptions, context), runView) : rowsOf(stack, rowOptions);
+  let rows = single ? [] : runView ? splitOpenRuns(openDossierRows(runView, stack, byId, rowOptions, context), runView) : rowsOf(stack, rowOptions);
   if (runView) {
     runView.shown.clear();
     if (rows[0]?.kind !== 'fold') {
@@ -1889,6 +1955,7 @@ function paintStack(section, stack, byId, context) {
       else runView.prefixOpen = false;
     }
   }
+  if (!state.only && (level === 'open' || record === true)) rows = editMarkerRows(rows, stack, earlierReplies);
   const history = p.coverHistory, previousHistoryControl = p.lines.get('earlier-cover-revisions');
   const hasHistoryControl = history && (history.failed || history.cursor !== null || history.loading && previousHistoryControl);
   const historyFocus = previousHistoryControl && previousHistoryControl === doc.activeElement && !hasHistoryControl;
@@ -1933,6 +2000,10 @@ function paintStack(section, stack, byId, context) {
   // A reply drawn starred stays as an unread one does: its star taken off, here or elsewhere, never folds it away under the reader (item 413).
   for (const row of rows) if (row.kind === 'reply' && row.item.acts?.starred === true) state.kept.add(row.item.id);
   for (const [index, row] of rows.entries()) {
+    if (row.kind === 'edit-marker') {
+      desired.push(editMarker(section, row.item, row.placement, context));
+      continue;
+    }
     if (row.kind === 'reply') {
       const entry = byId.get(row.item.id); entry.hidden = false;
       if (entry !== answerPeek) desired.push(entry);
@@ -2247,7 +2318,17 @@ export function arrangeStacks(list, messages, options = {}) {
   const dossiers = new Set(dossiersOf(descendants).values());
   const paged = loaded.filter(item => !sourceRoots.has(item.id) || !dossiers.has(item.id));
   fill(state, paged);
-  const gathered = withDossierHeads(ordered(gather(paged, { viewer, filled: state.filled, apart: state.apart })), messages, { apart: state.apart, sourceRoots });
+  // While the inline field holds a card, keep the dossier's edit positions
+  // from the last paint. New words can still arrive under the field.
+  const heldEdits = new Map();
+  for (const stack of state.stacks) {
+    const members = [stack.head, ...stack.replies];
+    if (members.some(item => cardIn(byId.get(item.id))?.dataset?.cardEdit != null))
+      for (const item of members) heldEdits.set(item.id, item.edit_placement);
+  }
+  const placed = heldEdits.size ? paged.map(item =>
+    heldEdits.has(item.id) ? { ...item, edit_placement: heldEdits.get(item.id) } : item) : paged;
+  const gathered = withDossierHeads(ordered(gather(placed, { viewer, filled: state.filled, apart: state.apart })), messages, { apart: state.apart, sourceRoots });
   const stacks = visibleStacks(gathered, viewer);
   if (options.reading?.size) {
     const previous = drawnIndexes.get(state);

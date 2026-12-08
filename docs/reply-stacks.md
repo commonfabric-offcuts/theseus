@@ -396,6 +396,10 @@ their acts.
   this one run. A join changes no message, only the display, so Split back
   out puts both stacks back exactly as they were. A stack's key is unchanged:
   its newest message that lifts it (below), whichever stack it came from.
+  A substantive edit can move a reply within this run and leave one marker
+  at its previous position. The marker lands on the reply's same message ID.
+  The dossier's first message stays first. Send sequences still own
+  read-through and the outer dossier order. See [Editing a message](message-edit.md).
 - **The stacks (731).** Core's personal `order_key` places each dossier,
   including a partial page whose first message is not loaded. The migration
   preserves each existing reader's effective order, including saved and legacy

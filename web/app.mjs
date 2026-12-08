@@ -2591,7 +2591,7 @@ function feedOf() {
     nameOf: id => (id === bootstrap.actor ? 'You' : displayActor(id)),
     actorName: displayActor,
     newest: (stack, mark) => run(() => openDossierNew(stack, mark, topic?.kind === 'topic' ? dossierForYou : newOnPage)),
-    landReply: id => run(() => landOnMessage(id, { exact: true })),
+    landReply: (id, { highlight = false } = {}) => run(() => landOnMessage(id, { exact: true, highlight })),
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
     tagSwitches: bootstrap.actor_kind === 'human' && topic?.id
@@ -2812,7 +2812,7 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
 }
 
 async function landOnMessage(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
-  waiting = false, drawnStarredDossier = null, cardOnly = false, source = null } = {}) {
+  waiting = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false } = {}) {
   const landingTopic = topic.id, landingViews = views;
   const accessEpoch = listAccessEpoch, generation = registry.generation, windowRequest = ++windowReadSerial, windowReadStart = views.windowKnowledge;
   const mine = () => !retired && !registry.disposed && !topicUnavailable &&
@@ -2837,7 +2837,10 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   const card = landOn(id, { full: true });
   if (!card) return Boolean(await openExact());
   if (waiting) lightWaitingCard(card);
-  else card.focus({ preventScroll: true });
+  else {
+    card.focus({ preventScroll: true });
+    if (highlight) lightWaitingCard(card);
+  }
   return true;
 }
 // The header New act is an in-feed open, never an editor navigation. Delivery
@@ -3068,7 +3071,9 @@ function paintCardAuthor(author, item) {
   const retained = messageEntries.get(item.id), entry = retained ?? author, previousUpdate = entry.querySelector('.message-update');
   const struck = cardScroll?.revisions.get(item.id) === revisionOf(item) && cardScroll.wholes.has(item.id)
     ? cardScroll.strikes.get(item.id) : item.struck;
-  const changes = { struck, shown: () => messageChanges?.shown(item.id, revisionOf(item)) ?? true,
+  const changes = { struck, item, read: async ref =>
+    checkedView(await api.view('source', { source_ref: ref }, { readClass: 'foreground' }), bootstrap.instance_id),
+    shown: () => messageChanges?.shown(item.id, revisionOf(item)) ?? true,
     toggle: () => toggleMessageChanges(item.id, revisionOf(item)) };
   paintAuthor(author, displayActor(messageWriter(item)), Number.isSafeInteger(item.sent_ms) ? item.sent_ms : null, marks?.state(item.id)?.marked === true, wasEdited(item), carriesOf(item), changes, delegationLabel(item, displayActor));
   const principal = author.querySelector('.delegated-for');
@@ -4521,7 +4526,7 @@ function leaveEdit(session, { closing = false } = {}) {
       if (session.opener) delete session.opener.dataset.cardEdit;
     };
     if (session.host?.isConnected && !retired) {
-      keepListAnchor(remove);
+      keepListAnchor(() => { remove(); if (!closing) stackMessages(); });
       menu?.paintBar();
     } else remove();
     if (restoreFocus && !closing && !retired && session.opener?.isConnected) session.opener.focus({ preventScroll: true });

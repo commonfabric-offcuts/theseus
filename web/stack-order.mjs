@@ -127,6 +127,17 @@ function dossiers(items, { byId, up }) {
   return found;
 }
 
+// A moved reply keeps its send sequence for identity, links and read-through.
+// Only its place inside its current dossier uses the revision's position.
+export function editPlacement(item, root) {
+  const edit = item.edit_placement;
+  return edit && edit.root_id === root && !item.withheld && !item.removal && !item.withdrawal ? edit : null;
+}
+
+export const replyPosition = (item, root) => editPlacement(item, root)?.position ?? [item.seq, 0];
+export const compareReplyPositions = (a, b) => a[0] - b[0] || a[1] - b[1];
+export const compareReplies = (a, b, root) => compareReplyPositions(replyPosition(a, root), replyPosition(b, root));
+
 // Gathers the loaded messages (items: topic_messages items, has(id): whether
 // a message is on the page; viewer: who reads) into stacks, one for each
 // dossier (dossiersOf). Each stack: { id: its head's id, head, replies: every
@@ -166,12 +177,23 @@ export function gather(items, { has = null, viewer = null, filled = new Set(), a
     const root = dossier.get(members[0].id), fresh = members.filter(item => !filled.has(item.id)), tops = fresh.filter(item => !up(item.id));
     const theirs = tops.filter(item => viewer === null || item.author_id !== viewer);
     const head = fresh.find(item => item.id === root) ?? oldest(theirs.length ? theirs : tops.length ? tops : fresh.length ? fresh : members);
+    // A reply acting as the head while the first message is off the page
+    // cannot bind a moved card to its old place.
+    const shownHead = editPlacement(head, root)
+      ? fresh.reduce((first, item) => compareReplies(item, first, root) < 0 ? item : first, head)
+      : head;
     // Every message under the head as one run, oldest first: its replies, each
     // stack joined to it and the replies to those, however deep. A join
     // changes no message, so splitting it out puts both stacks back as they were.
     // The older messages Earlier messages filled it with follow, newest first.
     const late = members.filter(item => item.id !== head.id && filled.has(item.id)).sort((a, b) => b.seq - a.seq);
     const replies = [...members.filter(item => item.id !== head.id && !filled.has(item.id)).sort((a, b) => a.seq - b.seq), ...late];
+    const moved = new Set(members.filter(item => editPlacement(item, root)).map(item => item.id));
+    const past = moved.size ? late.filter(item => !moved.has(item.id)) : late;
+    const shownReplies = moved.size
+      ? [...members.filter(item => item.id !== shownHead.id && (!filled.has(item.id) || moved.has(item.id)))
+        .sort((a, b) => compareReplies(a, b, root)), ...past]
+      : replies;
     const joins = new Map(replies.filter(item => up(item.id)?.joined).map(item => [item.id, up(item.id).joined]));
     const position = positionOf({ head, replies, dossier: root }), byRoot = position && position.root_id !== head.id && 'place_revision' in position;
     const first = byRoot ? position.placed : actsOf(head).placed, place = typeof first === 'number' ? first : heldPlace(position);
@@ -179,12 +201,17 @@ export function gather(items, { has = null, viewer = null, filled = new Set(), a
     const alone = apart.has(head.id), placed = !alone && typeof place === 'number' ? place : null;
     const newest = list => list.reduce((most, item) => Math.max(most, item.seq), 0);
     const own = item => item.id !== head.id && !joins.has(item.id) && viewer !== null && item.author_id === viewer;
+    let shownJoins = joins;
+    if (shownHead !== head && joins.has(shownHead.id)) {
+      shownJoins = new Map(joins);
+      shownJoins.delete(shownHead.id);
+    }
     // Filled rows do not own grouping or order. A loaded parent in the same
     // dossier can still give a selected reply one edge of reading context.
     const filledParent = id => filled.has(id) && !apart.has(id) && dossier.get(id) === root && (!has || has(id));
     const parents = new Map(members.map(item => [item.id, (up(item.id) ?? parentOf(item, filledParent))?.id ?? null]));
-    return { id: head.id, head, replies, joins, newest: newest(members), lifted: newest(members.filter(item => !own(item))), placed: typeof position?.order_key === 'number' && position.order_key !== placed ? null : placed, dossier: root, orderKey: alone ? null : position?.order_key, orderTie: position?.order_tie,
-      parents, filled: new Set(late.map(item => item.id)), branches: head.id === root || alone ? null : new Set(tops.filter(item => item !== head).map(item => item.id)) };
+    return { id: shownHead.id, head: shownHead, replies: shownReplies, joins: shownJoins, newest: newest(members), lifted: newest(members.filter(item => !own(item))), placed: typeof position?.order_key === 'number' && position.order_key !== placed ? null : placed, dossier: root, orderKey: alone ? null : position?.order_key, orderTie: position?.order_tie,
+      parents, filled: new Set(past.map(item => item.id)), branches: shownHead.id === root || alone ? null : new Set(tops.filter(item => item !== shownHead).map(item => item.id)) };
   });
 }
 
@@ -278,7 +305,7 @@ export function importantOpenMessages(stack, { viewer = null, unread = () => fal
   for (const item of all) {
     if (unread(item)) withParent(item);
     if (actsOf(item).starred || item.reactions?.thumbs?.length || item.reactions?.answers?.length) keep.add(item.id);
-    if (item.seq > newest.seq) newest = item;
+    if (compareReplies(item, newest, stack.dossier) > 0) newest = item;
     if (viewer !== null && item.author_id === viewer && (!own || item.seq > own.seq)) own = item;
   }
   if (own) withParent(own);
@@ -333,7 +360,11 @@ export function rowFolded(item, { peeked = () => false } = {}) {
   const acts = actsOf(item);
   return acts.folded === true && acts.starred !== true && item.yours?.note !== true && !peeked(item);
 }
-export const newestReply = stack => stack.replies.reduce((most, item) => Math.max(most, item.seq), 0);
+export function newestReply(stack) {
+  const newest = stack.replies.reduce((most, item) =>
+    !most || compareReplies(item, most, stack.dossier) > 0 ? item : most, null);
+  return newest?.seq ?? 0;
+}
 
 const replies = n => (n === 1 ? 'reply' : 'replies');
 const messages = n => (n === 1 ? 'message' : 'messages');
@@ -782,7 +813,12 @@ export function withDossierHeads(stacks, sources, { apart = new Set(), sourceRoo
   return stacks.map(stack => {
     const root = sources.get(stack.dossier);
     if (!root || !root.dossierSource && !sourceRoots.has(root.id) || stack.id === stack.dossier || apart.has(stack.id)) return stack;
-    return { ...stack, id: root.id, head: root, replies: [stack.head, ...stack.replies],
+    const replies = [stack.head, ...stack.replies];
+    if (replies.some(item => editPlacement(item, root.id))) {
+      const ordinary = replies.filter(item => !stack.filled.has(item.id)).sort((a, b) => compareReplies(a, b, root.id));
+      replies.splice(0, replies.length, ...ordinary, ...replies.filter(item => stack.filled.has(item.id)));
+    }
+    return { ...stack, id: root.id, head: root, replies,
       branches: new Set([stack.head.id, ...(stack.branches ?? [])]), sourceHead: true };
   });
 }
