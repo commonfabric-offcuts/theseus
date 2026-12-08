@@ -22,7 +22,7 @@ const badRoute = () => { throw Error('This destination link is incomplete or amb
 // that it opens at the reader's oldest unread or latest message ('at':
 // 'unread' or 'latest'); a topic or an outcome, a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person'],team:['member']};
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person'],team:['member','newAgent']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
 export function routeKey(route) {
   const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
@@ -31,6 +31,7 @@ export function routeKey(route) {
   // Landing-only links name a message, and never imply opening its Reader.
   if ('land' in route && !('message' in route)) badRoute();
   if (!menuRouteValid(route)) badRoute();
+  if (route.newAgent !== undefined && (route.newAgent !== '1' || route.member)) badRoute();
   if (route.person && (route.page || route.act)) badRoute();
   if (route.kind === 'cards' && route.write !== undefined && route.write !== 'new') badRoute();
   if (route.kind === 'cards' && route.view !== undefined && !['text','cards'].includes(route.view)) badRoute();
@@ -45,7 +46,7 @@ export function routeHref(route) {
   const page = route.page ? {page:route.page,...(route.revision?{revision:route.revision}:{})} : {};
   if (route.kind === 'work-through') return '?work-through';
   if (route.kind === 'people') return '?people';
-  if (route.kind === 'team') return '?' + new URLSearchParams({ team: route.id, ...(route.member ? { member: route.member } : {}) });
+  if (route.kind === 'team') return '?' + new URLSearchParams({ team: route.id, ...(route.member ? { member: route.member } : {}), ...(route.newAgent ? { new: 'agent' } : {}) });
   if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
   const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === true ? 'only' : route.land}:{}),...(route.at?{at:route.at}:{}),...page} : route.kind === 'conversation' ? {conversation:route.id} :
     route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
@@ -69,6 +70,7 @@ export function parseRoute(url) {
   else if (keys.length===1 && p.get('health')==='') route={kind:'health'};
   else if (keys.length===1 && p.get('people')==='') route={kind:'people'};
   else if (keys.length===1 && p.has('team')) route={kind:'team',id:p.get('team')};
+  else if (keys.length===2 && p.has('team') && p.get('new')==='agent') route={kind:'team',id:p.get('team'),newAgent:'1'};
   else if (keys.length===2 && p.has('team') && p.has('member')) route={kind:'team',id:p.get('team'),member:p.get('member')};
   else if (keys.length===1 && p.get('work-through')==='') route={kind:'work-through'};
   else if (keys.length===1 && p.has('topic')) route={kind:'topic',id:p.get('topic')};
@@ -285,7 +287,7 @@ export class TopicNavigation {
   }
   cancelPending() { this.serial++; }
   open(topicId, title = topicId) { return this.openTarget({kind:'topic',id:topicId},title); }
-  async openTarget(destination, title = destination.kind) {
+  async openTarget(destination, title = destination.kind, noteOpening = null) {
     const started = globalThis.performance?.now() ?? 0;
     const destinationKey=routeKey(destination);
     const request = ++this.serial;
@@ -293,7 +295,7 @@ export class TopicNavigation {
     if(this.beforeLeave){await this.beforeLeave(destinationKey,title);if(request!==this.serial)return false;}
     // still: the guard's last look, handed to the move, which asks it again where it is made (a move in place may
     // wait first, in-place-navigation.mjs). Without writing owners there is nothing for it to look at.
-    const navigate = (still = () => true) => this.navigateTarget ? this.navigateTarget(structuredClone(destination), still, title, started) :
+    const navigate = (still = () => true) => this.navigateTarget ? this.navigateTarget(structuredClone(destination), still, title, started, noteOpening) :
       destination.kind==='topic' ? this.navigate(destination.id, still) : badRoute();
     // An outcome only creates its registry once the pencil needs writing.
     const writing = () => typeof this.registry === 'function' ? this.registry() : this.registry;

@@ -126,6 +126,7 @@ class TeamOutputCase(unittest.TestCase):
         self.page("old", "Older page", at=NOW - RECENT_MS - 1)
         card, = self.preview()["items"]
         self.assertEqual([row["title"] for row in card["outputs"]], ["Revised"])
+        self.assertEqual(card["outputs"][0]["opening"], "Notebook text")
         rows = self.history()["outputs"]
         self.assertEqual([row["title"] for row in rows], ["Revised", "Older page", "Undated"])
         self.assertIsNone(rows[-1]["recorded_ms"])

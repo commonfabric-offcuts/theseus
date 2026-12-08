@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -30,6 +31,9 @@ def _parser():
     fresh.add_argument("--origin", required=True)
     fresh.add_argument("--codex-executable")
     fresh.add_argument("--template", action="append", default=[])
+    start = verbs.add_parser("first-start")
+    start.add_argument("--instance-dir", required=True)
+    start.add_argument("--rules", required=True)
     upgrade = verbs.add_parser("migrate", add_help=False)
     upgrade.add_argument("--db", required=True)
     upgrade.add_argument("--instance", required=True)
@@ -104,6 +108,11 @@ def _run(options):
         from .bootstrap import bootstrap
 
         return bootstrap(options.roster, options.destination, options.origin, options.codex_executable, options.template)
+    if options.verb == "first-start":
+        from .first_start import prepare
+
+        argv = prepare(options.instance_dir, options.rules)
+        os.execv(argv[0], argv)
     if options.verb == "dev-copy":
         return create_dev_copy(options.bundle, options.bundle_digest, options.destination)
     if options.verb == "migrate":
@@ -152,10 +161,12 @@ def main(argv=None, *, stdout=None, stderr=None):
                 getattr(options, "db", "/"), getattr(options, "binding", "/"), getattr(options, "profile", "/"),
                 getattr(options, "record", "/"), getattr(options, "seed", "/"),
                 getattr(options, "bundle", "/"), getattr(options, "roster", "/"),
-                getattr(options, "destination", "/"))):
+                getattr(options, "destination", "/"), getattr(options, "instance_dir", "/"),
+                getattr(options, "rules", "/"))):
             raise ValueError("absolute paths")
     except ValueError:
         stderr.write("usage: aim-next-admin bootstrap --roster /abs/team.json --destination /abs/new-instance --origin HTTPS_ORIGIN [--codex-executable /abs/codex --template NAME=/abs/home]\n"
+                     "       aim-next-admin first-start --instance-dir /abs/new-instance --rules /abs/rules.md\n"
                      "       aim-next-admin migrate --db /abs/db --instance ID --binding /abs/profile.json [--to VERSION]\n"
                      "       aim-next-admin add-actor --profile /abs/profile.json --id ID --kind human|agent --name NAME\n"
                      "       aim-next-admin passkey-setup-link --profile /abs/profile.json --person ID --origin HTTPS_ORIGIN\n"

@@ -43,6 +43,7 @@ from .responsibility import Responsibility, RESPONSIBILITY_SCHEMA
 from .sources import Sources, SOURCE_SCHEMA
 from .wake_health import WakeHealth, WAKE_HEALTH_SCHEMA
 from .health import Health, HEALTH_SCHEMA, LIGHT_KEY
+from .health_watchers import WATCHER_UP
 from . import delivery as _delivery
 from .releases import Releases, JUDGMENT_SCHEMA, RELEASE_SCHEMA, write_disk_freed, write_judgment, write_release
 from .release_cards import ReleaseCards
@@ -90,7 +91,7 @@ from .piece_clock import PieceClock
 from .search import Search
 from .search_index import SEARCH_FRESH
 from .agent_prompts import AgentPrompts, PROMPT_SCHEMA
-from .agent_roles import AgentRoles, ROLE_SCHEMA
+from .agent_roles import AgentRoles, OPERATE_UP, ROLE_SCHEMA
 from .retirements import Retirements, RETIREMENT_UP
 from . import delegation
 from .delegation import DELEGATION_OPERATOR_UP, DELEGATION_UP, DelegatedActs
@@ -99,7 +100,7 @@ from .passkey_setup import PasskeySetup
 from .passkey_sign_in import PasskeySessions, require_person_session, session_refusal
 from .passkey_end import PasskeyEnd
 from .people_admin import PeopleAdmin
-SCHEMA_VERSION = "91"
+SCHEMA_VERSION = "93"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -196,7 +197,8 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
             for statement in (SEARCH_FRESH + TAG_SCHEMA + media_removal.REMOVAL_SCHEMA + TOOL_USAGE_UP +
                               OPERATION_TIME_UP + RESOURCE_TAG_SCHEMA + OPERATION_ACTOR_TIME_UP +
                               PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP +
-                              DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP):
+                              DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
+                              WATCHER_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -934,7 +936,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             facts = self._kind_facts(db, row)
             # Its conversation, so a press on it can open that (null for one made before version 28 and not yet started).
             conversation = self._conversation_of(db, row["id"])
-            return {"id": row["id"], "owner_id": row["owner_id"], "title": title, "conversation_id": conversation["id"] if conversation else None,
+            return {"id": row["id"], "owner_id": row["owner_id"], "coordinator_id": row["coordinator_id"], "title": title, "conversation_id": conversation["id"] if conversation else None,
                     "title_truncated": truncated, "version": row["version"],
                     "unread": unread, "addressed": addressed, "build": build, "kind": facts["kind"],
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,

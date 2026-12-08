@@ -8,18 +8,28 @@ from .owner_signal import RECIPIENT as RESERVED_OWNER
 from .route_pins import RoutePinError
 
 
-# Positions are persisted by schema 83. Preserve the meaning of existing bits.
-AGENT_ROLES = ('design', 'triage', 'filing', 'build', 'preview', 'audit', 'coordinate')
-ROLE_BITS = {role: 1 << position for position, role in enumerate(AGENT_ROLES)}
+# Schema 83 fixed the original bits. Either bit in a merged role grants it.
+# Coordinate (64) has no current meaning and can never grant Operate.
+OPERATE_BIT = 128
+ROLE_BITS = {
+    'intake': 2 | 4,
+    'build': 8,
+    'preview': 1 | 16,
+    'audit': 32,
+    'operate': OPERATE_BIT,
+}
+AGENT_ROLES = tuple(ROLE_BITS)
+RESOLVED_ROLES = ('build', 'audit', 'preview')
+ROLE_MASK_SQL = "(role_mask | (operate * %d))" % OPERATE_BIT
 
 ROLE_SCHEMA = [
     "CREATE TABLE agent_role_versions ("
     "actor_id TEXT NOT NULL REFERENCES actors(id), "
     "version INTEGER NOT NULL CHECK(typeof(version)='integer' AND version>=1), "
-    "role_mask INTEGER NOT NULL CHECK(typeof(role_mask)='integer' AND role_mask BETWEEN 0 AND %d), "
+    "role_mask INTEGER NOT NULL CHECK(typeof(role_mask)='integer' AND role_mask BETWEEN 0 AND 127), "
     "editor_id TEXT NOT NULL REFERENCES actors(id), "
     "recorded_ms INTEGER NOT NULL CHECK(typeof(recorded_ms)='integer' AND recorded_ms>=0), "
-    "PRIMARY KEY(actor_id,version))" % ((1 << len(AGENT_ROLES)) - 1),
+    "PRIMARY KEY(actor_id,version))",
     "CREATE TRIGGER agent_roles_only_agents BEFORE INSERT ON agent_role_versions "
     "WHEN NOT EXISTS (SELECT 1 FROM actors WHERE id=NEW.actor_id AND kind='agent') "
     "BEGIN SELECT RAISE(ABORT,'role versions require an agent'); END",
@@ -34,6 +44,11 @@ ROLE_SCHEMA = [
 
 ROLE_DOWN = ("DROP TABLE agent_role_versions",)
 ROLE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM agent_role_versions)"
+OPERATE_UP = [
+    "ALTER TABLE agent_role_versions ADD COLUMN operate INTEGER NOT NULL DEFAULT 0 CHECK(operate IN (0,1))",
+]
+OPERATE_DOWN = ("ALTER TABLE agent_role_versions DROP COLUMN operate",)
+OPERATE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM agent_role_versions WHERE operate=1)"
 
 
 def recorded_agent_owner(db, agent):
@@ -52,7 +67,7 @@ def roles_in_mask(mask):
 
 
 def _latest(db, agent):
-    return db.execute('SELECT version,role_mask,editor_id,recorded_ms FROM agent_role_versions '
+    return db.execute(f'SELECT version,{ROLE_MASK_SQL} AS role_mask,editor_id,recorded_ms FROM agent_role_versions '
                       'WHERE actor_id=? ORDER BY version DESC LIMIT 1', (agent,)).fetchone()
 
 
@@ -68,7 +83,7 @@ def role_holders(db, workspace, role, limit=LIMITS['workspace_members']):
         "LEFT JOIN hosted_seats s ON s.agent_id=a.id "
         "WHERE m.workspace_id=? AND a.kind='agent' AND a.enabled=1 "
         "AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL)) AND "
-        "(SELECT v.role_mask FROM agent_role_versions v WHERE v.actor_id=a.id ORDER BY v.version DESC LIMIT 1) & ? "
+        f"(SELECT {ROLE_MASK_SQL} FROM agent_role_versions WHERE actor_id=a.id ORDER BY version DESC LIMIT 1) & ? "
         "ORDER BY m.actor_id LIMIT ?", (workspace, ROLE_BITS[role], limit))]
 
 
@@ -85,8 +100,6 @@ class AgentRoles:
         workspace = self._workspace(db, actor, args.get("workspace_id"))["id"]
         holders, positions, stations = [], {}, {}
         for role in AGENT_ROLES:
-            if role == "coordinate":
-                continue
             stations[role] = []
             for member in role_holders(db, workspace, role):
                 if member not in positions:
@@ -125,30 +138,35 @@ class AgentRoles:
         version, old_mask = (current['version'], current['role_mask']) if current else (0, 0)
         _revision(envelope['expected'], 'role_revision', version)
         mask = sum(ROLE_BITS[role] for role in roles)
-        if mask == old_mask:
-            return {'actor_id': agent, 'role_revision': version, 'roles': roles_in_mask(mask), 'unchanged': True}, []
+        new_roles = roles_in_mask(mask)
+        if new_roles == roles_in_mask(old_mask):
+            return {'actor_id': agent, 'role_revision': version, 'roles': new_roles, 'unchanged': True}, []
         version += 1
-        db.execute('INSERT INTO agent_role_versions(actor_id,version,role_mask,editor_id,recorded_ms) VALUES(?,?,?,?,?)',
-                   (agent, version, mask, actor, _now_ms()))
+        db.execute('INSERT INTO agent_role_versions(actor_id,version,role_mask,editor_id,recorded_ms,operate) '
+                   'VALUES(?,?,?,?,?,?)', (agent, version, mask & ~OPERATE_BIT, actor, _now_ms(), bool(mask & OPERATE_BIT)))
         self._change(db, 'actor', actor, 'agent_roles', agent, version)
-        return {'actor_id': agent, 'role_revision': version, 'roles': roles_in_mask(mask)}, [
+        return {'actor_id': agent, 'role_revision': version, 'roles': new_roles}, [
             {'kind': 'agent_roles', 'id': agent, 'version': version}]
 
     def _view_agent_roles(self, db, actor, args):
+        catalog = {'catalog': list(AGENT_ROLES), 'resolved_roles': list(RESOLVED_ROLES)}
+        if not args:
+            return {'instance_id': self.instance_id, **catalog}
         agent = self._role_access(db, actor, args.get('actor_id'))
         limit = _page_size(args)
         before = args.get('before_version')
         if 'before_version' in args and (type(before) is not int or not 1 <= before <= 9223372036854775807):
             raise Refusal('INVALID_ARGUMENT', 'Use a positive role version to page history')
         current = _latest(db, agent)
+        columns = f'version,{ROLE_MASK_SQL} AS role_mask,editor_id,recorded_ms'
         if before is None:
-            rows = db.execute('SELECT version,role_mask,editor_id,recorded_ms FROM agent_role_versions '
+            rows = db.execute(f'SELECT {columns} FROM agent_role_versions '
                               'WHERE actor_id=? ORDER BY version DESC LIMIT ?', (agent, limit + 1)).fetchall()
         else:
-            rows = db.execute('SELECT version,role_mask,editor_id,recorded_ms FROM agent_role_versions '
+            rows = db.execute(f'SELECT {columns} FROM agent_role_versions '
                               'WHERE actor_id=? AND version<? ORDER BY version DESC LIMIT ?', (agent, before, limit + 1)).fetchall()
         items = [_record(row) for row in rows[:limit]]
-        return {'instance_id': self.instance_id, 'actor_id': agent, 'catalog': list(AGENT_ROLES),
+        return {'instance_id': self.instance_id, 'actor_id': agent, **catalog,
                 'roles': roles_in_mask(current['role_mask']) if current else [],
                 'role_revision': current['version'] if current else 0,
-                'history': items, 'next_before_version': items[-1]['version'] if len(rows) > limit else None}
+                'resolved_roles': list(RESOLVED_ROLES), 'history': items, 'next_before_version': items[-1]['version'] if len(rows) > limit else None}

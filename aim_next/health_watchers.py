@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+"""Indexed outstanding Health watches, derived from recorded posts and refresh acts."""
+
+POST_DELAY_MS = 5 * 60_000
+REFRESH_DELAY_MS = 10 * 60_000
+NOTICE_BATCH = 8
+POST_KIND = "owner_post"
+REFRESH_KINDS = ("cover_refresh", "message_refresh")
+
+# Messages written before their send time was recorded have no watch deadline.
+_ELIGIBLE_POST = ("m.sent_ms IS NOT NULL AND m.private_to IS NULL AND m.writer_id IS NULL AND "
+                  "(m.operation_id IS NULL OR m.operation_id NOT LIKE 'cli-%')")
+_ANSWERED = ("EXISTS (SELECT 1 FROM messages q WHERE q.reply_to=m.id AND q.author_id=a.id "
+             "AND q.private_to IS NULL AND NOT EXISTS "
+             "(SELECT 1 FROM message_removals removed WHERE removed.message_id=q.id))")
+_LIVE_REFRESH = ("r.act_id=(SELECT id FROM message_acts WHERE message_id=r.message_id "
+                 "AND kind=r.kind AND owner='' ORDER BY revision DESC LIMIT 1)")
+_NOT_REMOVED = "NOT EXISTS (SELECT 1 FROM message_removals removed WHERE removed.message_id=m.id)"
+# Existing waits appear in Health. Notices start with thresholds that elapse on
+# the new code, so deployment does not post into old threads in bulk.
+_BACKFILL_AT = "CAST(strftime('%s','now') AS INTEGER)*1000"
+
+WATCHER_UP = [
+    "CREATE TABLE health_watches (source_id TEXT NOT NULL, agent_id TEXT NOT NULL REFERENCES actors(id), "
+    "message_id TEXT NOT NULL REFERENCES messages(id), kind TEXT NOT NULL "
+    "CHECK(kind IN ('owner_post','cover_refresh','message_refresh')), "
+    "owner_id TEXT REFERENCES actors(id), deadline_ms INTEGER NOT NULL, "
+    "closed INTEGER NOT NULL DEFAULT 0 CHECK(closed IN (0,1)), "
+    "noticed INTEGER NOT NULL DEFAULT 0 CHECK(noticed IN (0,1)), PRIMARY KEY(source_id,agent_id), "
+    "CHECK((kind='owner_post')=(owner_id IS NOT NULL)))",
+    "CREATE INDEX health_watch_open ON health_watches(kind,owner_id,deadline_ms,source_id,agent_id) WHERE closed=0",
+    "CREATE INDEX health_watch_due ON health_watches(kind,owner_id,deadline_ms,source_id,agent_id) "
+    "WHERE closed=0 AND noticed=0",
+    "CREATE INDEX health_watch_message ON health_watches(message_id,agent_id) WHERE kind='owner_post'",
+    "CREATE INDEX health_watch_removed ON health_watches(message_id) WHERE closed=0",
+    "INSERT INTO health_watches(source_id,agent_id,message_id,kind,owner_id,deadline_ms,closed,noticed) "
+    "SELECT m.id,a.id,m.id,'owner_post',m.author_id,m.sent_ms+{delay},{answered},m.sent_ms+{delay} <= {now} "
+    "FROM messages m JOIN actors owner ON owner.id=m.author_id AND owner.kind='human' "
+    "JOIN json_each(m.addressees) named JOIN actors a ON a.id=named.value AND a.kind='agent' "
+    "WHERE {valid} AND {present}".format(delay=POST_DELAY_MS, answered=_ANSWERED, now=_BACKFILL_AT,
+                                        valid=_ELIGIBLE_POST, present=_NOT_REMOVED),
+    "INSERT INTO health_watches(source_id,agent_id,message_id,kind,deadline_ms,noticed) "
+    "SELECT r.id,r.recipient_id,r.message_id,r.kind,r.created_ms+{delay},r.created_ms+{delay} <= {now} "
+    "FROM refresh_requests r JOIN messages m ON m.id=r.message_id "
+    "WHERE m.private_to IS NULL AND {live} AND {present}".format(delay=REFRESH_DELAY_MS, now=_BACKFILL_AT,
+                                        live=_LIVE_REFRESH, present=_NOT_REMOVED),
+    "CREATE TRIGGER health_watch_written AFTER INSERT ON messages WHEN NEW.private_to IS NULL BEGIN "
+    "UPDATE health_watches SET closed=1 WHERE kind='owner_post' AND message_id=NEW.reply_to "
+    "AND agent_id=NEW.author_id AND closed=0; "
+    "INSERT INTO health_watches(source_id,agent_id,message_id,kind,owner_id,deadline_ms) "
+    "SELECT m.id,a.id,m.id,'owner_post',m.author_id,m.sent_ms+{delay} "
+    "FROM messages m JOIN actors owner ON owner.id=m.author_id AND owner.kind='human' "
+    "JOIN json_each(m.addressees) named JOIN actors a ON a.id=named.value AND a.kind='agent' "
+    "WHERE m.id=NEW.id AND {valid}; END".format(delay=POST_DELAY_MS, valid=_ELIGIBLE_POST),
+    "CREATE TRIGGER health_watch_refreshed AFTER INSERT ON refresh_requests BEGIN "
+    "INSERT INTO health_watches(source_id,agent_id,message_id,kind,deadline_ms) "
+    "SELECT NEW.id,NEW.recipient_id,NEW.message_id,NEW.kind,NEW.created_ms+%d "
+    "FROM messages WHERE id=NEW.message_id AND private_to IS NULL; END" % REFRESH_DELAY_MS,
+    "CREATE TRIGGER health_watch_refresh_done AFTER INSERT ON message_acts "
+    "WHEN NEW.kind IN ('cover_refresh','message_refresh') AND json_extract(NEW.value,'$.state')='completed' "
+    "BEGIN UPDATE health_watches SET closed=1 WHERE source_id=json_extract(NEW.value,'$.request_id') "
+    "AND closed=0; END",
+    "CREATE TRIGGER health_watch_source_removed AFTER INSERT ON message_removals BEGIN "
+    "UPDATE health_watches SET closed=1 WHERE message_id=NEW.message_id AND closed=0; "
+    "UPDATE health_watches SET closed=0 WHERE kind='owner_post' "
+    "AND (message_id,agent_id)=(SELECT reply_to,author_id FROM messages WHERE id=NEW.message_id AND private_to IS NULL) "
+    "AND EXISTS (SELECT 1 FROM messages m JOIN actors a ON a.id=health_watches.agent_id "
+    "WHERE m.id=health_watches.message_id AND {present} AND NOT {answered}); "
+    "END".format(present=_NOT_REMOVED, answered=_ANSWERED),
+]
+WATCHER_DOWN = tuple("DROP TRIGGER " + trigger for trigger in (
+    "health_watch_written", "health_watch_refreshed", "health_watch_refresh_done", "health_watch_source_removed",
+)) + ("DROP TABLE health_watches",)
+
+
+def scope(db, workspace_id):
+    owner = None
+    if workspace_id:
+        row = db.execute("SELECT owner_id FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
+        owner = row[0] if row else None
+    return [(kind, None) for kind in REFRESH_KINDS] + ([(POST_KIND, owner)] if owner else [])
+
+
+def red_groups(db, kind_owners, now):
+    red = set()
+    for kind, owner in kind_owners:
+        if db.execute("SELECT 1 FROM health_watches WHERE closed=0 AND kind=? AND owner_id IS ? "
+                      "AND deadline_ms<=? LIMIT 1", (kind, owner, now)).fetchone():
+            red.add("owner_posts" if kind == POST_KIND else "refresh_requests")
+    return red
+
+
+def next_due(db, kind_owners):
+    moments = []
+    for kind, owner in kind_owners:
+        row = db.execute("SELECT deadline_ms FROM health_watches INDEXED BY health_watch_due WHERE closed=0 AND noticed=0 "
+                         "AND kind=? AND owner_id IS ? ORDER BY deadline_ms LIMIT 1", (kind, owner)).fetchone()
+        if row:
+            moments.append(row[0])
+    return min(moments) if moments else None
+
+
+def due(db, kind_owners, now):
+    rows = []
+    for kind, owner in kind_owners:
+        rows.extend(db.execute(
+            "SELECT h.source_id,h.message_id,h.kind,h.deadline_ms,m.topic_id "
+            "FROM health_watches h INDEXED BY health_watch_due "
+            "JOIN messages m ON m.id=h.message_id "
+            "WHERE h.closed=0 AND h.noticed=0 AND h.kind=? AND h.owner_id IS ? AND h.deadline_ms<=? "
+            "ORDER BY h.deadline_ms,h.source_id,h.agent_id LIMIT ?",
+            (kind, owner, now, NOTICE_BATCH)))
+    sources = {row["source_id"]: row for row in rows}
+    return sorted(sources.values(), key=lambda row: (row["deadline_ms"], row["source_id"]))[:NOTICE_BATCH]

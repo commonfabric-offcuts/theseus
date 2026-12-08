@@ -9,13 +9,17 @@ from heapq import nsmallest
 from secrets import token_urlsafe
 from threading import Lock
 
+from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .blocking import WAITS_FROM_AN_ASK
 from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .delivery import _now_ms
-from .hosted_seats import ACTIVE_LIMIT
-from .message_edit import mark, revision, withheld, words
+from .dossier_feed import public_open_roots
+from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
+from .message_edit import mark, plain, revision, withheld, words
+from .outcome_end import ENDED
 from .removal import ACTIVE, VISIBLE
 from .route_pins import RoutePinError
+from .stacks import current_acts
 from .standing_conversation import excerpt
 from .team_outputs import TeamOutputs
 from .topic_preview import opening
@@ -433,6 +437,109 @@ class Team(TeamOutputs):
             "before_timed": before[0], "before_ms": before[1], "before_order": before[2], "excluded": _json(excluded),
         }).fetchall()
 
+    def _team_agent_topics(self, db, actor, workspace, member):
+        return {row["id"]: row for row in db.execute(
+            "SELECT t.id,t.kind,substr(CAST(t.title AS BLOB),1,1025) AS title, "
+            "(SELECT m.seq FROM messages m INDEXED BY public_actor_writing "
+            "WHERE m.topic_id=t.id AND m.author_id=:member AND m.private_to IS NULL AND " + VISIBLE +
+            " ORDER BY m.seq DESC LIMIT 1) AS last_seq "
+            "FROM topics t INDEXED BY workspace_topics JOIN workspaces w ON w.id=t.workspace_id "
+            "WHERE t.workspace_id=:workspace AND t.archived=0 AND " + READABLE +
+            " AND last_seq IS NOT NULL ORDER BY last_seq DESC",
+            {"actor": actor, "workspace": workspace, "member": member})}
+
+    def _team_agent_cover_page(self, db, actor, topics, rows, cursor):
+        count = len(rows)
+        candidates = [row for row in rows if cursor is None or row["position"] > cursor][:7]
+        roots = [row["root_id"] for row in candidates[:6]]
+        acts = current_acts(db, actor, roots)
+        sources = {row["id"]: row for row in db.execute(
+            "SELECT m.id," + revision("m") + " AS revision," + words("m", chars=1024, plain=True) + " AS body "
+            "FROM messages m WHERE m.id IN (SELECT value FROM json_each(:roots)) AND " + VISIBLE,
+            {"actor": actor, "roots": _json(roots)})}
+        budget = LIMITS["summary_utf8_bytes"] // 3
+        items = []
+        for row in candidates[:6]:
+            root, topic_id = row["root_id"], row["topic_id"]
+            value = acts.get(root, {})
+            title = (value.get("name") or {}).get("text")
+            if not title:
+                source = sources[root]
+                opening_text, _ = card_first_line(source["body"])
+                title = mark(root, source["revision"], opening_text)
+            item = {"root_id": root, "topic_id": topic_id, "topic_title": topics[topic_id],
+                    "title": title,
+                    "acts": {key: value[key] for key in ("cover", "cover_revision", "cover_nature",
+                                                         "answered_choices", "answered_choices_at_ms") if key in value}}
+            if row.get("reply_to"):
+                item["reply_to"] = row["reply_to"]
+            size = len(_json(plain(item)).encode("utf-8"))
+            if size + 1 > budget and items:
+                break
+            if size + 1 > budget:
+                item["acts"] = {}
+                item["open_full_cover"] = True
+                size = len(_json(plain(item)).encode("utf-8"))
+            items.append(item)
+            budget -= size + 1
+        return {"items": items, "count": count, "next_cursor": list(candidates[len(items) - 1]["position"])
+                if items and len(items) < len(candidates) else None}
+
+    def _view_workspace_team_agent_dossiers(self, db, actor, args):
+        workspace = _identifier(args.get("workspace_id"), "workspace_id")
+        member = _identifier(args.get("actor_id"), "actor_id")
+        here = self._topic(db, actor, args.get("topic_id"))
+        if here["workspace_id"] != workspace:
+            raise Refusal("FORBIDDEN", "Open the agent view from a topic on its Team")
+        self._team_card_members(db, actor, workspace, [member])
+        section, cursor = args.get("section"), args.get("cursor")
+        if section not in (None, "waiting", "working") or (cursor is not None and section is None):
+            raise Refusal("INVALID_ARGUMENT", "Pass the cursor from the selected agent view section")
+        if cursor is not None:
+            cursor = tuple(cursor)
+
+        activity = self._team_agent_topics(db, actor, workspace, member)
+        titles = {topic_id: _prefix(row["title"])[0] for topic_id, row in activity.items()}
+        working, covered_topics = [], set()
+        for topic_id, row in activity.items():
+            for root in public_open_roots(db, actor, row, member):
+                if not withheld(root["id"]):
+                    working.append(dict(root_id=root["id"], topic_id=topic_id,
+                                        position=(int(topic_id != here["id"]), -root["seq"])))
+                    covered_topics.add(topic_id)
+
+        waiting = []
+        waits = self._pending_cover_waits(db, actor, workspace_id=workspace)
+        for row, authors in self._cover_wait_authors(db, actor, (row for row in waits if row["private_to"] is None)):
+            if member not in authors or withheld(row["message_id"]) or withheld(authors[member]):
+                continue
+            topic_id = row["topic_id"]
+            if topic_id not in titles:
+                # An agent can write a cover without sending a message in its topic.
+                topic = self._topic(db, actor, topic_id)
+                titles[topic_id] = _prefix(topic["title"].encode("utf-8")[:1025])[0]
+            covered_topics.add(topic_id)
+            waiting.append(dict(root_id=row["message_id"], topic_id=topic_id, reply_to=authors[member],
+                                position=(int(topic_id != here["id"]), row["seq"])))
+
+        waiting.sort(key=lambda row: row["position"])
+        waiting_roots = {row["root_id"] for row in waiting}
+        working = [row for row in working if row["root_id"] not in waiting_roots]
+        working.sort(key=lambda row: row["position"])
+        answer = {"instance_id": self.instance_id, "workspace_id": workspace, "topic_id": here["id"],
+                  "actor_id": member}
+        if section is None:
+            latest = next(iter(activity), None)
+            answer.update(recent_topic={"topic_id": latest, "title": titles[latest]} if latest else None,
+                          waiting_on_others=self._agent_outgoing_cover_waits(db, actor, workspace, member),
+                          other_topics=[
+                     {"topic_id": topic_id, "title": titles[topic_id]}
+                     for topic_id in activity if topic_id not in covered_topics][:6])
+        for kind, rows in (("waiting", waiting), ("working", working)):
+            if section is None or section == kind:
+                answer[kind] = self._team_agent_cover_page(db, actor, titles, rows, cursor)
+        return answer
+
     def _view_workspace_team_cards(self, db, actor, args):
         actor_ids, allow_missing = self._team_batch_ids(args)
         members = self._team_card_members(db, actor, args.get("workspace_id"), actor_ids, allow_missing=allow_missing)
@@ -567,6 +674,16 @@ class Team(TeamOutputs):
                  for category in HOLD_CATEGORIES}
         holds["deliveries"].update(oldest_ms=oldest, oldest_age_ms=max(0, now - oldest) if oldest is not None else None)
         holds["asks"]["oldest_ms"] = earliest
+        if card_openings:
+            builds = list(db.execute(
+                "SELECT workspace_id,item_number FROM (" + PIECE_HOLDS + ") WHERE item_number IS NOT NULL "
+                "ORDER BY position DESC LIMIT 3", scope))
+            holds["pieces"]["preview"] = [row["item_number"] for row in builds]
+            holds["pieces"]["targets"] = [dict(row) for row in builds]
+            holds["teams"]["preview"] = [
+                _prefix(row["title_prefix"])[0] or row["workspace_id"] for row in db.execute(
+                    "SELECT workspace_id,title_prefix FROM (" + TEAM_HOLDS + ") ORDER BY title_prefix LIMIT 3", scope)
+            ]
         if card_openings and asks == 1:
             row = db.execute("SELECT " + words("m", chars=1024, plain=True) + " AS body,"
                              + revision("m") + " AS revision FROM messages m WHERE m.id=? AND " + ACTIVE,
@@ -606,6 +723,54 @@ class Team(TeamOutputs):
 
         return _bounded_page({"instance_id": self.instance_id, "workspace_id": workspace["id"],
                               "actor_id": member, "category": category}, rows, limit, item, "position")
+
+    def _view_workspace_team_agent_setup(self, db, actor, args):
+        from .broker_routes import HOSTED_EFFORTS
+        workspace = self._workspace(db, actor, args.get("workspace_id"))
+        agent = _identifier(args.get("actor_id"), "actor_id")
+        member = self._team_card_members(db, actor, workspace["id"], [agent])[0]
+        roles = self._team_roles(db, actor, agent)
+        seat = db.execute(
+            "SELECT s.id,s.workspace_id,s.version,s.state,s.end_state,s.model,s.reasoning_effort,"
+            "EXISTS (SELECT 1 FROM workspace_members origin_member WHERE origin_member.workspace_id=s.workspace_id "
+            "AND origin_member.actor_id=s.agent_id) AS origin_member "
+            "FROM hosted_seats s WHERE s.agent_id=? AND EXISTS (SELECT 1 FROM workspace_members m "
+            "WHERE m.workspace_id=s.workspace_id AND m.actor_id=?)", (agent, actor)).fetchone()
+        runtime = None
+        if seat:
+            origin = self._workspace(db, actor, seat["workspace_id"])
+            may_end = (actor == origin["owner_id"] and self._actor_kind(db, actor) == "human"
+                       and seat["end_state"] is None)
+            runtime = {
+                "seat_request_id": seat["id"], "workspace_id": origin["id"], "seat_revision": seat["version"],
+                "model": seat["model"], "reasoning_effort": seat["reasoning_effort"],
+                "state": seat["end_state"] or seat["state"],
+                "can_end": may_end, "may_edit": bool(
+                    may_end and seat["state"] == "ready" and member["enabled"] and seat["origin_member"]),
+                "models": list(SEAT_MODELS), "efforts": list(HOSTED_EFFORTS),
+            }
+
+        limit = _page_size(args)
+        rows = db.execute(
+            "SELECT w.id,w.owner_id,w.coordinator_id,w.version,substr(CAST(w.title AS BLOB),1,1025) AS name_prefix, "
+            "EXISTS (SELECT 1 FROM workspace_members other WHERE other.workspace_id=w.id AND other.actor_id=?) AS present "
+            "FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id "
+            "WHERE m.actor_id=? AND m.workspace_id>? AND NOT " + ENDED + " ORDER BY m.workspace_id LIMIT ?",
+            (agent, actor, args.get("cursor", ""), limit + 1)).fetchall()
+
+        def outcome(row):
+            present = bool(row["present"])
+            return {"workspace_id": row["id"], "title": _prefix(row["name_prefix"])[0], "present": present,
+                    "workspace_revision": row["version"],
+                    "may_edit": (organises(row, actor) and row["owner_id"] != agent
+                                 and member["enabled"] and member["seat_state"] not in ("ending", "ended"))}
+
+        can_edit_roles = roles["can_edit_roles"] and member["enabled"] and member["seat_state"] not in ("ending", "ended")
+        return _bounded_page({
+            "instance_id": self.instance_id, "workspace_id": workspace["id"], "actor_id": agent,
+            "roles": roles["roles"], "catalog": list(AGENT_ROLES), "resolved_roles": list(RESOLVED_ROLES),
+            "can_edit_roles": bool(can_edit_roles), "runtime": runtime,
+        }, rows, limit, outcome, "workspace_id")
 
     def _view_workspace_team(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))

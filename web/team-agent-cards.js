@@ -1,3 +1,4 @@
+import { TeamInlineSetup } from './team-inline-setup.js';
 import { arrangeCardFocusRows, cardFocusRow, matchingCardControl } from './team-card-focus.js';
 import { TeamCardCalendar } from './team-agent-calendar.js';
 import { ROLE_LABELS, roleChips } from './role-chips.mjs';
@@ -74,7 +75,7 @@ function topicRow(doc, item, viewer, openPost = false) {
   return cardFocusRow(row, 'topic:' + item.topic_id, item, link);
 }
 
-function makeSetup(page, row, doc) {
+export function makeAgentSetup(page, row, doc) {
   const panel = element(doc, 'section', 'agent-card-setup');
   const roles = element(doc, 'div', 'team-roles');
   if (row.actor_id === page.answer.coordinator_id) roles.append(element(doc, 'span', 'team-role coordinator', 'Coordinator'));
@@ -102,21 +103,28 @@ function makeSetup(page, row, doc) {
   return panel;
 }
 
+export function openInlineAgentSetup(host, page, row, options) {
+  const setup = new TeamInlineSetup({ host, page, row, colors: page.agentColors, ...options });
+  void setup.load();
+  return setup;
+}
+
 function cardSignature(row, page) {
   const { holds, ...member } = row;
-  const counts = Object.values(holds ?? {}).map(entry => [entry.count, entry.opening]);
-  return JSON.stringify([member, counts, page.answer.owner_id, page.answer.coordinator_id]);
+  const counts = Object.values(holds ?? {}).map(entry => [entry.count, entry.opening, entry.preview, entry.targets]);
+  return JSON.stringify([member, counts, page.answer.owner_id, page.answer.coordinator_id,
+    page.topicAgents?.waiting?.(row.actor_id)]);
 }
 
 export class TeamCardViews {
-  constructor({ host, workspace, reader, read, openPdf }) {
+  constructor({ host, workspace, reader, read, openPdf, readImage }) {
     this.host = host;
     this.workspace = workspace;
     this.reader = reader;
     this.read = read;
     this.doc = host.ownerDocument;
     this.win = this.doc.defaultView;
-    this.outputs = new TeamCardOutputs({host, workspace, read, openPdf});
+    this.outputs = new TeamCardOutputs({host, workspace, read, openPdf, readImage});
     this.nodes = new Map();
     this.mounts = new Map();
     this.observed = new Set();
@@ -124,6 +132,7 @@ export class TeamCardViews {
     this.cache = new Map();
     this.topicCounts = new Map();
     this.openSetups = new Set();
+    this.retiring = new Map();
     this.calendar = new TeamCardCalendar({
       host, workspace, read, visible: this.visible,
       renderTopic: item => topicRow(this.doc, item, this.reader, true),
@@ -150,7 +159,12 @@ export class TeamCardViews {
   render(page, row) {
     const signature = cardSignature(row, page);
     const mounted = this.mounts.get(row.actor_id);
-    if (mounted?.signature === signature) {
+    const setupOpen = mounted?.setup && !mounted.setup.closed && !mounted.card.hasAttribute('data-retiring-agent');
+    const sameRights = setupOpen && page.canEdit(row) === page.canEdit(mounted.setup.row) &&
+      mounted.setup.row.enabled === row.enabled;
+    const retaining = mounted && this.retiring.get(row.actor_id) === mounted.card;
+    if (mounted?.signature === signature || sameRights || retaining) {
+      if (setupOpen) mounted.setup.updateRow(row);
       page.buttons.set(row.actor_id, mounted.buttons);
       return mounted.card;
     }
@@ -159,7 +173,8 @@ export class TeamCardViews {
     const { doc } = this;
     const name = row.name || row.actor_id;
     const card = element(doc, 'article', 'team-card team-agent-card');
-    this.mounts.set(row.actor_id, { card, buttons, signature });
+    const entry = { card, buttons, signature, setup: null };
+    this.mounts.set(row.actor_id, entry);
     card.dataset.teamActor = row.actor_id;
     const activity = cardActivity(row);
     if (activity.busy) card.dataset.busy = '';
@@ -184,23 +199,71 @@ export class TeamCardViews {
       duration.dataset.cardSince = activity.since;
       status.append(duration);
     }
-    header.append(avatar, identity, status);
+    if (page.topicAgents) {
+      card.dataset.teamIdentity = row.actor_id;
+      card.dataset.teamIdentityKind = 'agent';
+      if (color) card.classList.add(`agent-${color}`);
+      const title = element(doc, 'h2', 'person-pill');
+      title.append(page.button(row, 'agent', name,
+        event => page.topicAgents.openAgent ? page.topicAgents.openAgent(row, { opener: event.currentTarget }) : page.menu(row), 'pill-name'));
+      const waiting = page.topicAgents.waiting?.(row.actor_id);
+      header.append(title);
+      if (waiting?.count) header.append(page.button(row, 'for-you', `${waiting.count} for you`,
+        event => page.topicAgents.openAgent ? page.topicAgents.openAgent(row, { waiting: waiting.first, opener: event.currentTarget })
+          : page.topicAgents.openWaiting(waiting.first), 'agent-card-for-you'));
+    } else header.append(avatar, identity, status);
     card.append(header);
-    const panel = makeSetup(page, row, doc);
-    if (panel.childElementCount) {
+    if (row.kind !== 'person' && page.send) {
       const gear = page.button(row, 'more', '⚙', () => {
-        panel.hidden = !panel.hidden;
-        if (panel.hidden) this.openSetups.delete(row.actor_id);
-        else this.openSetups.add(row.actor_id);
-        gear.setAttribute('aria-expanded', String(!panel.hidden));
+        if (entry.setup && !entry.setup.closed) return;
+        const host = element(doc, 'section', 'team-inline-setup');
+        host.id = `agent-card-setup-${row.actor_id}`;
+        const finish = () => {
+          this.retiring.delete(row.actor_id);
+          card.removeAttribute('data-inline-agent-setup');
+          card.removeAttribute('data-retiring-agent');
+          gear.setAttribute('aria-expanded', 'false');
+          host.remove();
+          entry.signature = null;
+          page.paint();
+          (page.buttons.get(row.actor_id)?.get('more') ?? page.back).focus({ preventScroll: true });
+        };
+        card.dataset.inlineAgentSetup = '';
+        gear.setAttribute('aria-expanded', 'true');
+        card.append(host);
+        entry.setup = openInlineAgentSetup(host, page, row, {
+          allowColor: row.actor_id !== this.reader, close: finish,
+          retainRetirement: retained => {
+            card.toggleAttribute('data-retiring-agent', retained);
+            if (retained) this.retiring.set(row.actor_id, card);
+            else this.retiring.delete(row.actor_id);
+          },
+        });
       }, 'agent-card-gear');
       gear.setAttribute('aria-label', `Setup for ${name}`);
-      panel.id = `agent-card-setup-${row.actor_id}`;
-      gear.setAttribute('aria-controls', panel.id);
-      panel.hidden = !this.openSetups.has(row.actor_id);
-      gear.setAttribute('aria-expanded', String(!panel.hidden));
+      gear.setAttribute('aria-expanded', 'false');
+      gear.setAttribute('aria-controls', `agent-card-setup-${row.actor_id}`);
       header.append(gear);
-      card.append(panel);
+    } else {
+      const panel = makeAgentSetup(page, row, doc);
+      if (page.topicAgents && row.actor_id !== this.reader) {
+        panel.append(page.button(row, 'color', 'Color…', event => page.topicAgents.color(row.actor_id, event.currentTarget)));
+      }
+      if (panel.childElementCount) {
+        const gear = page.button(row, 'more', '⚙', () => {
+          panel.hidden = !panel.hidden;
+          if (panel.hidden) this.openSetups.delete(row.actor_id);
+          else this.openSetups.add(row.actor_id);
+          gear.setAttribute('aria-expanded', String(!panel.hidden));
+        }, 'agent-card-gear');
+        gear.setAttribute('aria-label', `Setup for ${name}`);
+        panel.id = `agent-card-setup-${row.actor_id}`;
+        gear.setAttribute('aria-controls', panel.id);
+        panel.hidden = !this.openSetups.has(row.actor_id);
+        gear.setAttribute('aria-expanded', String(!panel.hidden));
+        header.append(gear);
+        card.append(panel);
+      }
     }
     let view = null;
     if (row.kind !== 'person') {
@@ -214,27 +277,67 @@ export class TeamCardViews {
       const topics = element(doc, 'ul', 'agent-card-topic-list');
       section.append(heading, all, topics);
       card.append(where, section);
-      view = { card, row, where, topics, all };
+      view = { card, row, where, topics, all, gallery: Boolean(page.topicAgents) };
       this.nodes.set(row.actor_id, view);
       this.paintTopics(view, this.cache.get(row.actor_id)?.value);
       card.append(this.outputs.section(page, row, name));
     }
-    const waiting = element(doc, 'section', 'agent-card-waiting');
-    waiting.append(element(doc, 'h3', 'agent-card-label', 'Waiting'));
-    const actions = element(doc, 'div', 'team-hold-links');
+    const waiting = page.topicAgents ? element(doc, 'p', 'agent-card-queue')
+      : element(doc, 'section', 'agent-card-waiting');
+    const actions = page.topicAgents ? element(doc, 'span', 'agent-card-queue-actions')
+      : element(doc, 'div', 'team-hold-links');
+    if (page.topicAgents) waiting.append('Its queue: ');
+    else waiting.append(element(doc, 'h3', 'agent-card-label', 'Waiting'));
     for (const [category, word] of Object.entries(holdWords)) {
+      if (page.topicAgents && category === 'teams') continue;
       const entry = row.holds?.[category];
       const count = entry?.count;
       if (!count) continue;
+      if (page.topicAgents && actions.childElementCount) actions.append(' · ');
+      if (page.topicAgents && category === 'pieces' && entry.targets?.length) {
+        actions.append(count === 1 ? 'Build item ' : 'Build items ');
+        entry.targets.forEach(({ workspace_id, item_number }, index) => {
+          if (index) actions.append(', ');
+          const link = element(doc, 'a', 'agent-card-build-link', String(item_number));
+          link.href = routeHref({ kind: 'item', id: workspace_id, item: String(item_number) });
+          actions.append(link);
+        });
+        if (count > entry.targets.length) {
+          const extra = count - entry.targets.length;
+          actions.append(page.button(row, category, `+${extra}`, () => page.openList(row, category, category)));
+        }
+        continue;
+      }
       const opening = category === 'asks' && count === 1 && entry.opening ? ` · “${entry.opening}”` : '';
-      actions.append(page.button(row, category, `${count} ${word}${count === 1 ? '' : 's'}${opening}`,
+      const numbers = entry.preview?.join(', ');
+      const label = page.topicAgents && category === 'deliveries' ? `${count} ${word}${count === 1 ? '' : 's'} to handle`
+        : page.topicAgents && category === 'pieces' && numbers
+          ? `Build ${count === 1 ? 'item' : 'items'} ${numbers}${count > entry.preview.length ? ` +${count - entry.preview.length}` : ''}`
+        : `${count} ${word}${count === 1 ? '' : 's'}${opening}`;
+      actions.append(page.button(row, category, label,
         () => page.openList(row, category, category)));
     }
     if (!actions.childElementCount) actions.append(element(doc, 'span', 'agent-card-empty', 'Nothing waiting'));
     waiting.append(actions);
-    card.append(waiting);
-    if (view) this.calendar.mount(card, row);
+    if (page.topicAgents && view) view.where.after(waiting);
+    else card.append(waiting);
+    if (view) this.calendar.mount(card, row, { bars: Boolean(page.topicAgents) });
+    const teams = row.holds?.teams;
+    if (page.topicAgents && teams?.preview?.length) {
+      const extra = teams.count - teams.preview.length;
+      card.append(element(doc, 'p', 'agent-card-empty agent-card-teams',
+        `On: ${teams.preview.join(', ')}${extra > 0 ? ` +${extra}` : ''}`));
+    }
     return card;
+  }
+
+  mountDaySide(page, host, row) {
+    const { actor_id: actor } = row;
+    host.append(this.outputs.section(page, row, row.name || actor, { limit: 6 }));
+    this.calendar.mount(host, row, { bars: true });
+    this.visible.add(actor);
+    void this.outputs.load([actor]);
+    void this.calendar.refresh();
   }
 
   async renderDayOutputs(container, { outputs, releases }) {
@@ -257,7 +360,7 @@ export class TeamCardViews {
 
   paintTopics(view, value) {
     const { doc } = this;
-    const { row, topics, where, all } = view;
+    const { row, topics, where, all, gallery } = view;
     const revision = JSON.stringify(value ?? null);
     if (view.revision === revision) return;
     view.revision = revision;
@@ -273,10 +376,20 @@ export class TeamCardViews {
       where.replaceChildren();
       if (view.locationLink) {
         view.locationLink.dataset.agentCardFocus = 'location';
+        if (gallery) {
+          view.locationLink.replaceChildren(element(doc, 'span', 'agent-card-location-title', location.title));
+        }
         where.append(busy ? 'Working in ' : 'Last worked in ', view.locationLink);
         if (location.more > 0) where.append(element(doc, 'span', 'agent-card-location-count', ` +${location.more}`));
       } else if (Number.isFinite(lastWrote)) {
-        where.textContent = `Last wrote ${date.format(lastWrote)}`;
+        where.textContent = gallery ? '' : `Last wrote ${date.format(lastWrote)}`;
+      }
+      if (gallery) {
+        if (Number.isFinite(lastWrote)) {
+          const ago = Math.floor((Date.now() - lastWrote) / MINUTE);
+          where.append(where.textContent ? ' · ' : '', ago < 1 ? 'Wrote just now' : `Wrote ${cardDuration(lastWrote, Date.now())} ago`);
+        }
+        where.append(where.textContent ? ' · ' : '', row.kind === 'mac' ? "On Tony's Mac" : 'Hosted');
       }
       if (hadFocus) (view.locationLink ?? all).focus({ preventScroll: true });
     }
@@ -455,6 +568,18 @@ export class TeamCardViews {
     };
     more.onclick = () => void load();
     await load();
+  }
+
+  prepareToLeave() {
+    return [...this.mounts.values()].every(({ setup }) => !setup || setup.prepareToLeave());
+  }
+
+  holdsRetirement() {
+    return [...this.mounts.values()].some(({ setup }) => setup?.holdsRetirement());
+  }
+
+  reportRetirementReadFailure() {
+    return [...this.mounts.values()].some(({ setup }) => setup?.reportRetirementReadFailure());
   }
 
   dispose() {

@@ -125,7 +125,7 @@ export class MessageMenu {
     }, true);
     // A press on the card's reaction line acts without opening the card.
     // A phone tap on the message body goes straight to its reply (907).
-    // Ask choices, like body links, act on their first tap.
+    // Ask choices, body links, and agent names act on their first tap.
     // Other non-control parts of a card still light it before opening it.
     host.addEventListener('click', event => {
       if (event.defaultPrevented || event.target.closest?.('#reader')) return;
@@ -152,6 +152,7 @@ export class MessageMenu {
       if (this.touch && entry !== this.lit && cardIn(entry).dataset.folded === 'true' && this.barless(entry)) this.light(entry);
       if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star')
           && !event.target.closest?.('button.ask-choice-chip, button.ask-choice-close, button.ask-choice-reopen')
+          && !event.target.closest?.('[data-open-agent]')
           && cardIn(entry).dataset.folded !== 'true') {
         this.light(entry);
         // The reply arrow answers its own first tap with its words (card-reading.mjs).

@@ -69,6 +69,9 @@ Core delivers any saved standing prompt to a seat without a repository
 role file on its first work delivery. A roster may also name a `claude-code` agent. It receives a profile and
 setup records for its own watcher. Its harness settings stay in the roster.
 The optional agent fields are color, model, effort, roles, prompt and skills.
+Older version 1 rosters can still provide `triage` and `filing` for Intake
+or `design` for Design, whose role key is `preview`. Bootstrap skips the
+retired `coordinate` role.
 Specify `template` only for a hosted Codex agent.
 
 The destination must be new and absolute. The command writes new private
@@ -80,6 +83,23 @@ artifacts in place. For a hosted provisioning refusal, `provision-refusal.json`
 names earlier provisioned threads and any identified thread from the refused
 step. Inspect that result before choosing a new destination.
 Use the operator's separate server and runner start procedure below.
+
+### First start from a roster
+
+Start the fresh runner through the owner profile saved by bootstrap:
+
+```sh
+bin/aim-next-admin first-start --instance-dir /absolute/new-instance \
+  --rules /absolute/tonys-current-rules.md
+```
+
+When the roster reuses agents with repository seat files, its pipeline must be
+`first-steps`, and those agents must be on that outcome. First start creates
+“Tony's current rules” in the pipeline outcome's Notebook as its owner. A retry
+with the same rules uses the existing page. A conflicting page is preserved
+and startup stops with its reason. The command starts the foreground runner
+supervisor only after it verifies the page. It uses the instance's bootstrap
+route map.
 
 For manual initialization, the existing API is
 `aim_next.store.initialize(db_path, instance_id, initial_actors,
@@ -117,9 +137,11 @@ only the named agent; it is not evidence that every AIM agent is reachable.
 
 ## Start and retain process ownership
 
-On the Dev Mac, [install the login launchers](tools.md#dev-mac-login-setup)
-once the instance and deploy configuration exist. Use the foreground
-entries below for a manual start or an isolated trial.
+On the Dev Mac, [prepare reboot startup](tools.md#dev-mac-reboot-setup)
+once the instance and deploy configuration exist. The
+[login launchers](tools.md#dev-mac-login-setup) remain available for instances
+that start when their operator logs in. Use the foreground entries below for
+a manual start or an isolated trial.
 
 The supported process entries remain foreground programs:
 

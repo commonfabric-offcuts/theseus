@@ -60,7 +60,7 @@ try {
       assert.equal(await line.locator('.stack-tag-comma').textContent(), ', ');
       assert.equal(await line.locator('.stack-tags-more').textContent(), '+1');
       assert.equal(await line.locator('.stack-tags-more').getAttribute('aria-label'), '1 more tag');
-      await activate(page.locator('#people-heading'));
+      await activate(page.locator('#topic-title'));
       await page.locator('#topic-title-edit').waitFor({ state: 'hidden' });
       assert.ok(await line.evaluate(tags => {
         const last = tags.lastElementChild.getBoundingClientRect(), clip = tags.getBoundingClientRect();
@@ -109,7 +109,7 @@ try {
         await chevron.waitFor();
         if (await dossier.getAttribute('data-fold') !== 'open') await activate(chevron);
         await page.locator(`#messages .reply-stack[data-stack="${id}"][data-fold=open]`).waitFor();
-        await activate(page.locator('#people-heading'));
+        await activate(page.locator('#topic-title'));
         await chevron.focus();
         await page.getByRole('toolbar', { name: 'This message', exact: true }).waitFor({ state: 'hidden' });
         assert.equal(await chevron.getAttribute('aria-expanded'), 'true');

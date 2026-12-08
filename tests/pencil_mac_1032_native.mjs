@@ -126,7 +126,7 @@ try {
       assert.equal(result.modalAfter.body,result.modalBefore.body,'kept exact writing');
     });
     await check('closed-sheet-then-switch-then-composing-chords-sequence',async({field,result})=>{
-      await page.locator('#people-heading').click();
+      await page.locator('#topic-title').click();
       assert.equal(await page.evaluate(()=>Boolean(document.activeElement?.closest('input,textarea,select,[contenteditable]'))),false,'sequence begins outside writing, not in title Rename');
       await page.evaluate(()=>{window.sequence1032=[];window.addEventListener('keydown',e=>{const row={key:e.key,code:e.code,keyCode:e.keyCode,composing:e.isComposing,trusted:e.isTrusted};Object.defineProperty(row,'prevented',{enumerable:true,get:()=>e.defaultPrevented});sequence1032.push(row);},true);});
       const session=await context.newCDPSession(page);result.sequence=[];const original=(await snapshot(page)).body;

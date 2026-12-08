@@ -220,7 +220,7 @@ export async function visibleReturn784Checks({ check, page, until, control, shot
       await record('reply-' + name);
     };
     const newMessage = async () => {
-      await press('#people-heading');
+      await press('#topic-title');
       assert.equal(await p.evaluate(`Boolean(document.activeElement?.closest('input,textarea,select,[contenteditable],dialog,[role=menu]'))`), false, 'neutral native press leaves writing and menus');
       assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('#messages .lit[data-id]')].map(e=>e.dataset.id)`), [], 'no message outline before plain Return');
       const before = await state(p); await record('no-outline-before'); await p.key('Enter'); await sheet(before);
@@ -229,7 +229,7 @@ export async function visibleReturn784Checks({ check, page, until, control, shot
       await until(() => p.evaluate(`document.body.dataset.ready==='true' && Boolean(document.querySelector(${q(card784(ids.b))}))`), 'own fixture page ready');
       const baseline = await state(p);
       if (scenario === 'N1') {
-        await press('#people-heading');
+        await press('#topic-title');
         for (const name of ['a', 'head']) {
           await keysTo(p, ids[name]);
           await paint(name === 'head' ? stack784(ids.head) : card784(ids[name]), name === 'head' ? 'dossier' : 'message', 'selected-' + name);
@@ -275,17 +275,17 @@ export async function visibleReturn784Checks({ check, page, until, control, shot
           await record('right-panel-before'); await p.key('Enter'); await sheet(baseline);
           assert.equal(await p.evaluate(`document.documentElement.hasAttribute('data-things-open')`), false, 'New message leaves covering right panel');
         } else {
-          await press('#people-heading');
+          await press('#topic-title');
           await aim(p, '#things [data-key=notebook] > summary', 'move');
           await record('right-rail-before'); await p.key('Enter'); await sheet(baseline); await closeSheet();
           // A native arrow onto a card suppresses retained rail/header rings.
-          await press('#people-heading'); await tabTo(p, card784(ids.b));
+          await press('#topic-title'); await tabTo(p, card784(ids.b));
           await paint(card784(ids.b), 'message', 'suppressed-rail');
           await p.key('Enter'); await reply('b');
         }
       } else if (scenario === 'N4') {
         await newMessage(); await closeSheet();
-        await press('#people-heading'); await keysTo(p, ids.head);
+        await press('#topic-title'); await keysTo(p, ids.head);
         // Geometry preparation only: retain actual native selection, scroll it
         // out of viewport without another pointer movement or forced focus.
         await p.evaluate(`scrollTo({top:0,behavior:'instant'})`);
@@ -294,12 +294,12 @@ export async function visibleReturn784Checks({ check, page, until, control, shot
         assert.equal(stale.visible, false, 'old outline wholly clipped/offscreen before Return');
         await record('offscreen-before'); await p.key('Enter'); await sheet(baseline);
       } else if (scenario === 'N5') {
-        await press('#people-heading'); await tabTo(p, '#new-message');
+        await press('#topic-title'); await tabTo(p, '#new-message');
         await paint('#new-message', 'control', 'ringed-header');
         const clicks = await p.evaluate(`window.item784.clicks.filter(e=>e.id==='new-message').length`);
         await p.key('Enter'); await sheet(baseline);
         assert.equal(await p.evaluate(`window.item784.clicks.filter(e=>e.id==='new-message').length`), clicks + 1, 'ringed header button activates natively exactly once');
-        await closeSheet(); await press('#people-heading'); await tabTo(p, card784(ids.b));
+        await closeSheet(); await press('#topic-title'); await tabTo(p, card784(ids.b));
         await tabTo(p, '.message-bar button[data-act="more"]');
         await paint('.message-bar button[data-act="more"]', 'control', 'ringed-message-control');
         const more = await p.evaluate(`window.item784.clicks.filter(e=>e.act==='more').length`);
@@ -307,7 +307,7 @@ export async function visibleReturn784Checks({ check, page, until, control, shot
         await until(() => p.evaluate(`Boolean(document.querySelector('[role="menu"]'))`), 'ringed message control opens its native menu');
         assert.equal(await p.evaluate(`window.item784.clicks.filter(e=>e.act==='more').length`), more + 1, 'ringed message control activates once');
         assert.equal(await p.evaluate(`document.querySelector('#reader').open`), false, 'control ring prevents reply takeover');
-        await record('menu-owned'); await p.key('Escape'); await press('#people-heading');
+        await record('menu-owned'); await p.key('Escape'); await press('#topic-title');
         await openOutcome();
         const link = `#outline a[data-topic-id="${otherTopic}"]`;
         await tabTo(p, '#outline [role="treeitem"]');
@@ -339,7 +339,7 @@ export async function visibleReturn784Checks({ check, page, until, control, shot
         await p.key('Enter');
         assert.equal(await p.evaluate(`document.querySelector('#reader').open`), false, 'dialog Return opens no reply');
         await press('#inline-who-done'); await closeSheet();
-        await press('#people-heading'); await tabTo(p, card784(ids.b)); await p.key('Enter'); await reply('b');
+        await press('#topic-title'); await tabTo(p, card784(ids.b)); await p.key('Enter'); await reply('b');
         await p.send('Input.insertText', { text: 'Alpha' }); await p.key('Enter');
         assert.equal(await p.evaluate(`document.querySelector(${q(replyField)}).value`), 'Alpha\n', 'current Reply writing Return inserts newline');
         await closeReader();
@@ -353,7 +353,7 @@ export async function visibleReturn784Checks({ check, page, until, control, shot
         await until(() => p.evaluate(`!document.querySelector('.stack-rename-input')`), 'title field Return saves');
         await press(pen); await p.send('Input.insertText', { text: '784 discarded on Escape' }); await p.key('Escape');
         await until(() => p.evaluate(`!document.querySelector('.stack-rename-input') && document.querySelector(${q(stack784(ids.head) + ' .stack-name')}).textContent==='784 renamed'`), 'title Escape cancels the typed name and finishes the field');
-        await press('#people-heading'); await tabTo(p, card784(ids.a));
+        await press('#topic-title'); await tabTo(p, card784(ids.a));
         await tabTo(p, '.message-bar button[data-act="more"]'); await p.key('Enter');
         await until(() => p.evaluate(`Boolean(document.activeElement?.closest('[role="menu"]'))`), 'message menu owns native focus');
         await p.key('ArrowDown'); await record('menu-before');
@@ -363,13 +363,13 @@ export async function visibleReturn784Checks({ check, page, until, control, shot
         await p.key('Enter');
         await until(() => p.evaluate(`!document.querySelector('[role="menu"]')`), 'menu Return activates its own item');
         assert.equal(await p.evaluate(`document.querySelector('#reader').open || document.querySelector('#new-message-sheet').open`), false, 'menu Return opens no reply or sheet');
-        await press('#people-heading'); await tabTo(p, card784(ids.a));
+        await press('#topic-title'); await tabTo(p, card784(ids.a));
         for (const modifiers of [1, 2, 8]) { await p.key('Enter', modifiers); assert.equal(await p.evaluate(`document.querySelector('#reader').open || document.querySelector('#new-message-sheet').open`), false, 'modified Return does not take plain route'); }
         await p.key('Enter', 4); await sheet(baseline);
         if (engine === 'webkit') observations.push({ name: 'item 784 native IME', case: spec.name, state: 'UNRUN: WebKit driver has no native composition API; focused real returnIntent isComposing control is separate' });
       } else if (scenario === 'N7') {
         for (const name of ['a', 'head']) {
-          await press('#people-heading');
+          await press('#topic-title');
           if (name === 'head') await compact();
           const target = card784(ids[name]) + (name === 'head' ? ' > .stack-head .stack-who' : ' > .message-preview');
           await aim(p, target, 'tap');
@@ -380,7 +380,7 @@ export async function visibleReturn784Checks({ check, page, until, control, shot
             // reply immediately. Retain that behavior and its writing keys.
             await reply(name); await p.send('Input.insertText', { text: 'Touch 784' }); await p.key('Enter');
             assert.equal(await p.evaluate(`document.querySelector(${q(replyField)}).value`), 'Touch 784\n', 'Return in the touch-opened reply stays a newline');
-            await closeReader(); await press('#people-heading'); await keysTo(p, ids[name]);
+            await closeReader(); await press('#topic-title'); await keysTo(p, ids[name]);
             await paint(card784(ids[name]), 'message', 'touch-then-keyboard-' + name);
           }
           await p.key('Enter'); await reply(name === 'head' ? 'reply' : name); await closeReader();

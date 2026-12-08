@@ -8,8 +8,8 @@ const node = (doc, tag, cls, text) => {
 // The directory already names agents across the instance. Outside cards only
 // use those names, and never read the agents' scopes, holds or prompt state.
 export class TeamAdditions {
-  constructor({ host, workspace, read, reload, add, current, color, focusMember }) {
-    Object.assign(this, { workspace, read, reload, add, current, color, focusMember, doc: host.ownerDocument });
+  constructor({ host, workspace, read, reload, add, current, color, focusMember, exclude = () => false }) {
+    Object.assign(this, { workspace, read, reload, add, current, color, focusMember, exclude, doc: host.ownerDocument });
     this.attempts = new Map();
     this.pending = new Set();
     this.confirmed = new Map();
@@ -99,7 +99,7 @@ export class TeamAdditions {
     const members = new Set(this.snapshot.items.map(row => row.actor_id));
     const active = this.doc.activeElement;
     const focused = this.grid.contains(active) ? active.dataset.addActor : null;
-    const remaining = [...this.directory.rows.values()].filter(row => !members.has(row.id) && !this.confirmed.has(row.id));
+    const remaining = [...this.directory.rows.values()].filter(row => !members.has(row.id) && !this.confirmed.has(row.id) && !this.exclude(row.id));
     const cards = remaining.map(row => this.card(row));
     this.grid.replaceChildren(...cards.map(card => card.element));
     if (focused) {
@@ -122,7 +122,7 @@ export class TeamAdditions {
     dot.dataset.teamAgent = row.id;
     heading.append(dot, node(doc, 'h3', 'team-card-name', name));
     const line = node(doc, 'div', 'team-membership');
-    line.append(node(doc, 'span', '', `Not on ${this.snapshot.title || 'this outcome'}’s team`));
+    line.append(node(doc, 'span', '', `Not on ${this.snapshot?.title || 'this outcome'}’s team`));
     const button = node(doc, 'button', 'team-link', 'Add to team');
     button.type = 'button';
     button.dataset.addActor = row.id;

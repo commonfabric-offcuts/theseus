@@ -10,10 +10,10 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
   // Warp #7715: half a CSS pixel admits engine rounding, not a moved line or
   // an undersized touch control. Each case's fit assertion names this bound.
   const fitTolerancePx = 0.5;
-  const fit = p => p.evaluate(`(()=>{const nodes=[...document.querySelectorAll('#topic-people h2,#participants button,#participants input,#participants .notice')].filter(e=>e.getClientRects().length);
+  const fit = p => p.evaluate(`(()=>{const nodes=[...document.querySelectorAll('#topic-team-link,#participants button,#participants input,#participants .notice')].filter(e=>e.getClientRects().length);
     return {sideways:document.documentElement.scrollWidth>innerWidth+${fitTolerancePx},out:nodes.filter(e=>{const b=e.getBoundingClientRect();return b.left<-${fitTolerancePx}||b.right>innerWidth+${fitTolerancePx}}).map(e=>e.textContent||e.tagName),
-      small:matchMedia('(pointer:coarse)').matches?nodes.filter(e=>e.matches('.add-chip,.people-add button')&&e.getBoundingClientRect().height<44-${fitTolerancePx}).map(e=>e.textContent):[]}})()`);
-  const place = p => p.evaluate(`['#topic-title','#topic-description','#people-heading','#participants .person-pill'].map(s=>{const e=document.querySelector(s),r=document.createRange();r.selectNodeContents(e);const b=s==='#topic-description'?r.getBoundingClientRect():e.getBoundingClientRect();return [b.x,b.y,b.width,b.height]})`);
+      small:matchMedia('(pointer:coarse)').matches?nodes.filter(e=>e.matches('#topic-team-link,.add-chip,.people-add button')&&e.getBoundingClientRect().height<44-${fitTolerancePx}).map(e=>e.textContent):[]}})()`);
+  const place = p => p.evaluate(`['#topic-title','#topic-description','#topic-team-link','#participants .person-pill'].map(s=>{const e=document.querySelector(s),r=document.createRange();r.selectNodeContents(e);const b=s==='#topic-description'?r.getBoundingClientRect():e.getBoundingClientRect();return [b.x,b.y,b.width,b.height]})`);
   for (const width of [320, 375, 390, 1280]) for (const theme of ['light', 'dark']) {
     const tag = `${width}-${theme}`;
     const setup = async p => {
@@ -41,7 +41,7 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       const typed = await p.evaluate(`document.querySelector('${field}').value`);
       // Native pointer gestures even at phone widths: click.target for a drag
       // is the common ancestor, not necessarily the node under pointerup.
-      for (const [from, to, direction] of [['#people-heading', field, 'in'], [field, '#people-heading', 'out'], ['#people-heading', '#participants .people-chips', 'choices']]) {
+      for (const [from, to, direction] of [['#topic-team-link', field, 'in'], [field, '#topic-team-link', 'out'], ['#topic-team-link', '#participants .people-chips', 'choices']]) {
         await p.evaluate(`(()=>{window.item643Gesture={};for(const type of ['pointerup','click'])document.addEventListener(type,event=>{window.item643Gesture[type]={tag:event.target.tagName,id:event.target.id,landed:document.elementFromPoint(event.clientX,event.clientY)?.tagName}},{once:true,capture:true})})()`);
         const a = await p.box(from), b = await p.box(to);
         const start = { x: a.x + a.width - 4, y: a.y + a.height / 2 }, end = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
@@ -53,7 +53,7 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
         const gesture = await p.evaluate('window.item643Gesture');
         if (direction === 'in') {
           assert.equal(gesture.pointerup.tag, 'INPUT', 'the press actually releases in the name field');
-          assert.equal(gesture.click.id, 'topic-people', 'the browser retargets the click to the Team ancestor');
+          assert.equal(gesture.click.id, 'participants', 'the browser retargets the click to the participants ancestor');
         }
         await shot(p, `item-643-${tag}-${state}-drag-${direction}`);
         assert.equal(await shown(p), true, `${state}: a drag ${direction} keeps the picker open despite its common-ancestor click`);
@@ -64,8 +64,8 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
     await check(`${prefix} item 643 Team spelling ${tag}`, async () => {
       const p = await openPage('spelling');
       await shot(p, `item-643-${tag}-closed`);
-      const caption = await p.evaluate(`(()=>{const e=document.querySelector('#people-heading');return [e.textContent,getComputedStyle(e).textTransform]})()`);
-      assert.equal(caption[0], 'Team'); assert.notEqual(caption[1], 'uppercase', 'Team is drawn as Team, not TEAM');
+      const caption = await p.evaluate(`(()=>{const e=document.querySelector('#topic-team-link');return [e.textContent,getComputedStyle(e).textTransform]})()`);
+      assert.equal(caption[0], 'Agents'); assert.notEqual(caption[1], 'uppercase', 'Agents is drawn in title case');
       assert.deepEqual(await fit(p), { sideways: false, out: [], small: [] }, `${tag}: fitTolerancePx=${fitTolerancePx} CSS px for page edges and 44px touch targets`);
       await p.close();
     });
@@ -78,7 +78,7 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       assert.equal(await word(p), 'Done', 'Add reads Done while the choices and field show');
       assert.equal(await p.evaluate(`document.querySelector('${opener}').getAttribute('aria-expanded')`), 'true');
       const geometryTolerancePx = 0.5, openedPlace = await place(p);
-      for (const [index, selector] of ['#topic-title', '#topic-description', '#people-heading', '#participants .person-pill'].entries()) {
+      for (const [index, selector] of ['#topic-title', '#topic-description', '#topic-team-link', '#participants .person-pill'].entries()) {
         for (const [dimension, axis] of ['x', 'y', 'width', 'height'].entries()) {
           const delta = Math.abs(openedPlace[index][dimension] - placed[index][dimension]);
           assert.ok(delta <= geometryTolerancePx, `${tag}: opening keeps ${selector} ${axis} within geometryTolerancePx=${geometryTolerancePx} CSS px; moved ${delta}`);
@@ -131,7 +131,7 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       await until(() => p.evaluate(`Boolean(document.querySelector('#participants .people-chips button[data-id="${candidate}"]'))`), 'the filter still offers an agent');
       await keepOnDrag(p, 'available');
       assert.deepEqual(await membership(), before, 'dragging submits no name');
-      await press(p, '#people-heading');
+      await press(p, '#topic-title');
       await until(async () => !await shown(p), 'a subsequent outside press still closes');
       await open(p); await press(p, opener);
       await until(async () => !await shown(p), 'Done still closes after dragging');

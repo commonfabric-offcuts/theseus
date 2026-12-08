@@ -28,12 +28,13 @@ import stat
 import unicodedata
 
 from .contract import LIMITS, Refusal, organises, _body, _identifier, _revision
+from .agent_roles import AGENT_ROLES
+from .delivery import _now_ms
 from .retirement_undo import FINALIZED_AGENT
 
 
 # The programs an invited agent runs in, as the page names them.
 HARNESSES = {"codex": "Codex", "claude-code": "Claude Code"}
-SETUP_ROLES = frozenset(('design', 'triage', 'filing', 'build', 'preview', 'audit', 'coordinate'))
 NAME_MAX = 60
 ID_MAX = 40
 CODE_ROOT = Path(__file__).resolve().parents[1]
@@ -160,7 +161,7 @@ class Invites:
             if not isinstance(detail, dict) or set(detail) != {'roles', 'prompt'} or not isinstance(detail['roles'], list):
                 raise Refusal('INVALID_ARGUMENT', 'Give the setup roles and prompt')
             roles, writing = detail['roles'], _body(detail['prompt'])
-            if (len(roles) > len(SETUP_ROLES) or any(not isinstance(role, str) or role not in SETUP_ROLES for role in roles)
+            if (len(roles) > len(AGENT_ROLES) or any(not isinstance(role, str) or role not in AGENT_ROLES for role in roles)
                     or len(set(roles)) != len(roles) or len(writing.encode('utf-8')) > 16 * 1024 or '\0' in writing):
                 raise Refusal('INVALID_ARGUMENT', 'Choose the named setup roles and use a prompt up to 16 KiB')
             setup = {'setup': {'roles': roles, 'prompt': writing}}
@@ -203,6 +204,35 @@ class Invites:
         return {"workspace_id": workspace["id"], "title": workspace["title"], "version": version, "harness": args["harness"],
                 "agent": {"id": agent, "name": name, "kind": "agent"}, **setup}, [
             {"kind": "workspace", "id": workspace["id"], "version": version}]
+
+    def _command_agent_invitation_sign_in(self, db, actor, envelope):
+        if envelope['target'] or envelope['args']:
+            raise Refusal('INVALID_ARGUMENT', 'Sign in as the invited agent')
+        invitation = db.execute(
+            'SELECT i.workspace_id FROM agent_invitations i '
+            'JOIN workspace_members m ON m.workspace_id=i.workspace_id AND m.actor_id=i.agent_id '
+            'WHERE i.agent_id=? AND NOT EXISTS (SELECT 1 FROM hosted_seats s WHERE s.agent_id=i.agent_id)', (actor,)).fetchone()
+        if invitation is None:
+            raise Refusal('FORBIDDEN', 'Sign in with the Mac invitation for this agent')
+        key = 'agent-invitation-sign-in:' + actor
+        prior = db.execute('SELECT value FROM metadata WHERE key=?', (key,)).fetchone()
+        signed_in_ms = int(prior['value']) if prior else _now_ms()
+        if prior is None:
+            db.execute('INSERT INTO metadata(key,value) VALUES (?,?)', (key, str(signed_in_ms)))
+            self._change(db, 'workspace', invitation['workspace_id'], 'agent_invitation', actor, 1)
+        return {'actor_id': actor, 'signed_in_ms': signed_in_ms}, []
+
+    def _view_agent_invitation(self, db, actor, args):
+        workspace_id = self._workspace(db, actor, args.get('workspace_id'))['id']
+        agent = _identifier(args.get('actor_id'), 'actor_id')
+        row = db.execute(
+            'SELECT m.value FROM agent_invitations i LEFT JOIN metadata m ON m.key=?||i.agent_id '
+            'WHERE i.agent_id=? AND i.workspace_id=? AND i.inviter_id=?',
+            ('agent-invitation-sign-in:', agent, workspace_id, actor)).fetchone()
+        if row is None:
+            raise Refusal('FORBIDDEN', 'No readable invitation for this agent')
+        return {'instance_id': self.instance_id, 'workspace_id': workspace_id, 'actor_id': agent,
+                'signed_in_ms': int(row['value']) if row['value'] is not None else None}
 
     def invitation_place(self, actor, envelope):
         """The ID of the agent this request would answer with, read before Core is asked to take it: the agent a
@@ -301,6 +331,8 @@ def prompt(result, path, database):
             "claude-code": "Allow Bash to run that command."}[harness]
     setup = result.get('setup') or {}
     instructions = []
+    if setup:
+        instructions.append("First confirm your sign-in by running the command above with `sign-in` at the end.")
     if setup.get('roles'):
         instructions.append('Your roles on this outcome are ' + ', '.join(setup['roles']) + '.')
     if setup.get('prompt'):

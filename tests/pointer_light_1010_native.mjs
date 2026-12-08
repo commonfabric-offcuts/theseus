@@ -58,7 +58,7 @@ export async function pointerLight1010Checks({check,page,until,control,facts,sho
    assert.equal(await p.evaluate(`document.querySelector(${q(card(ids.a))}).classList.contains('lit')`),true,'message outline remains');
    await p.key('Enter');await until(()=>p.evaluate(`document.activeElement?.id===${q('reply-'+ids.a+'-writing-body')}`),'784 current unquoted Reply');
    assert.equal(await p.evaluate(`document.querySelector('#reader').open`),false);await p.key('Enter');
-   assert.equal(await p.evaluate('document.activeElement.value'),'\n','writing Return stays newline');await p.key('Backspace');await closeReply();await press('#people-heading');for(let step=0;step<40&&!await p.evaluate("document.activeElement?.matches('.message-card,.stack-toggle')");step++)await p.key('ArrowDown');
+   assert.equal(await p.evaluate('document.activeElement.value'),'\n','writing Return stays newline');await p.key('Backspace');await closeReply();await press('#topic-title');for(let step=0;step<40&&!await p.evaluate("document.activeElement?.matches('.message-card,.stack-toggle')");step++)await p.key('ArrowDown');
    assert.equal(await p.evaluate("document.activeElement?.matches('.message-card,.stack-toggle')"),true,'native arrows keep their message/dossier outline with pointer light off');assert.equal(await lit(),0);
    await choose(false);await aim(card(ids.a)+' > .message-preview','move',true);await until(lit,'on lights actual passage');
    assert.equal(await p.evaluate("[...CSS.highlights.get('lit-passage')][0].toString()"),'Alpha sentence. ');await record('on-hover');

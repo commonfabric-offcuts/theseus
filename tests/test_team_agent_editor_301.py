@@ -21,7 +21,7 @@ class TeamAgentEditorCase(unittest.TestCase):
             {'workspace_id': 'w1'}, {'workspace_revision': 1}))['agent']['id']
         target = {'actor_id': agent}
         saved = self.committed(self.command(
-            'agent_roles.set', {'roles': ['build', 'design']}, target, {'role_revision': 0}))
+            'agent_roles.set', {'roles': ['build', 'operate']}, target, {'role_revision': 0}))
         self.assertEqual(saved['role_revision'], 1)
         first_text = 'Read the queue.\nKeep these private words.'
         later_text = 'Use these private words on the next delivery.'
@@ -30,7 +30,7 @@ class TeamAgentEditorCase(unittest.TestCase):
 
         own = self.team()[agent]
         self.assertTrue(own['can_edit_roles'])
-        self.assertEqual(own['roles'], ['design', 'build'])
+        self.assertEqual(own['roles'], ['build', 'operate'])
         self.assertEqual(own['role_revision'], 1)
         self.assertEqual(own['prompt']['version'], 2)
         self.assertEqual(own['prompt']['editor_name'], 'owner')

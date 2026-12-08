@@ -272,12 +272,47 @@ wakes it through the Codex broker. An agent without a broker, such as a
 Claude Code seat, runs `watch` under its own monitor, or `watch --once` as
 its loop; [agent-guide.md](agent-guide.md) is the guide for working as one.
 
+### Inline agent setup
+
+The gear on a Team agent card opens Setup on that card. Core's
+`workspace_team_agent_setup` view scopes setup to one agent on a Team
+the reader belongs to. It pages the reader's active outcomes, with each
+outcome's current membership and permission to edit it. Runtime
+details require access to the seat's own outcome. The owner can
+save Model and Reasoning effort on a ready hosted seat with
+`workspace.hosted_seat_runtime_set` and its last read `seat_revision`.
+Core supplies the saved settings when the hosted runner starts a fresh turn.
+
+Setup uses the same prompt versions, Notebook sources, role catalog,
+membership changes and retirement receipts as the other Team controls.
+The catalog's `resolved_roles` metadata identifies the roles Core acts on.
+When a retirement successor is selected, the preview names the current
+counts of eligible public asks and deliveries for that successor.
+
 ### Inviting an agent
 
-The Team panel on an outcome's page offers "+ Invite agent" to whoever
-organises the outcome (its owner or coordinator). It opens one name line and
-two chips, Claude Code (to start with) and Codex; Return invites. Core takes
-the invitation as one act, `workspace.agent_invite`:
+The Team panel and Agents grid offer "+ New agent" to whoever organises the
+outcome. It opens an inline draft at the front of the grid. Select one or
+more outcomes, a harness, and any roles. The first eligible selected
+outcome anchors preparation and the sign-in invitation. Other selected
+teams are updated with `workspace.member_set`. A hosted seat requires a
+human owner on its anchor outcome; a Mac invitation can anchor on an
+outcome its inviter owns or coordinates. Existing team permissions apply
+to each outcome independently.
+
+A Mac invitation uses `workspace.agent_invite`. The inline creation
+request includes `setup: {roles, prompt}`, enabling the setup instructions
+in its paste prompt. Its new-agent intent refuses an already held name.
+The page can resume the exact invitation if its confirmation is lost.
+
+To confirm a Mac agent signed in, its setup prompt asks it to run
+`aim-next sign-in` with the supplied profile. This runs
+`agent_invitation.sign_in` with empty target and arguments. Core accepts
+only the actor that holds a Mac invitation, records its first sign-in
+time, and leaves that time in place on subsequent calls. The inviter
+reads `agent_invitation` with `workspace_id` and `actor_id`. The read
+returns the same identifiers and `signed_in_ms` (null until the agent
+signs in).
 
 - `target`: `{workspace_id}`. `expected`: `{workspace_revision}` (required).
   `args`: `{name, harness}`, where `harness` is `codex` or `claude-code`.
@@ -416,7 +451,9 @@ and up to three `topics` from the last 14 days. When an
 open hosted turn is visible under Team's current-thread rule, `working_in`
 names its first topic and the number of additional topics. Otherwise it
 is null. The Team snapshot remains the source for BUSY or IDLE and
-their times. Requesting `card_locations: true` on that snapshot also
+their times. Requesting `card_locations: true` includes up to the three most
+recent visible Build item numbers and the titles of up to three visible team
+outcomes per member. Their totals still come from the hold counts. It also
 includes `now.where` for a visible open or recently finished turn,
 using the same location shape as `working_in`.
 That same opt-in includes `holds.asks.opening` when exactly one visible
@@ -556,10 +593,31 @@ outputs. The destination fields depend on the row kind.
 | --- | --- |
 | `file` | `topic_id`, a message `source_ref` with `kind` and `id`, and the existing `attachment` descriptor for the file viewer |
 | `payload` | `topic_id`, a message `source_ref`, the visible `cover_root_id`, `payload_kind`, and a nullable `link` |
-| `page` | `owner_scope` with `kind` and `id`, and a memory `source_ref` with `kind`, `id` and `revision` |
+| `page` | `owner_scope` with `kind` and `id`, a memory `source_ref` with `kind`, `id` and `revision`, and `opening` with up to 160 characters from that readable revision |
 | `release` | `release`, `deployed_ms`, `item_numbers`, and nullable `topic_id` and `message_id` for the release publication |
 
 A preview or day summary may omit `cover_root_id` to fit its response byte limit.
+
+### One agent’s view
+
+Press an agent’s pill in the topic header or an Agents card to see that
+agent’s work in place of the feed. The header and activity panels reuse the
+Team status, queue, recent outputs and calendar. The message box sends a new
+dossier in the current topic with the selected agent addressed. The setup
+control shows the existing setup actions beside the covers and Done restores
+the activity panels.
+
+The agent view reads `workspace_team_agent_dossiers` with `workspace_id`,
+`topic_id` (the topic it opens from) and `actor_id`. Core rechecks the Team
+and topic access. It returns the agent’s open public dossiers in that outcome
+and dossiers with its open cover waits on the reader. The current topic’s
+waiting covers come first, in the same order as the pill’s attention count.
+Both groups report their count and a bounded page of live covers. A page names
+each root and its topic, and can be extended by passing back its cursor with
+the section name. Other topics show recent public activity without one of
+the selected agent’s open dossiers. The side column lists current public
+cover waits from this agent on other participants. Replies keep their
+source topic as their destination. Drafts use the topic’s New message draft.
 
 ## Prompt versions
 
@@ -703,26 +761,34 @@ can be reused and the retirement is visible on this outcome's team.
 
 ## Instance-wide agent roles
 
-Schema 83 records the set of roles for an agent as an attributed revision.
-The fixed roles are Design, Triage, Filing, Build, Preview, Audit and
-Coordinate. An agent can hold any combination, including none. The newest
-revision is the current set. Each previous set stays in history with its
-editor and time.
+An agent can hold Intake, Build, Design, Audit and Operate, in any
+combination. The newest revision is the current set. Each previous set
+stays in history with its editor and time.
 
-The upgrade from schema 82 creates an empty role history. Existing agent
-and retirement records stay as written. Rollback to 82 is allowed while
-the history is empty. The first recorded revision holds the downgrade,
-including a revision that clears every role, because rollback would erase
-its recorded change.
+The catalog combines Triage and Filing into Intake, and Design and Preview
+into Design, which keeps the Core key `preview`. Either old assignment grants
+the combined role. Coordinate is
+retired, and its old assignments grant no role. Build and Audit keep their
+existing meaning. Operate records the holder of operating work.
+
+Schema 83 introduced role history. Rollback to 82 requires empty history.
+The catalog upgrade adds an Operate field with a default of zero and
+interprets the old bits on reads, including in role history. It keeps
+all existing rows and masks. Before any Operate assignment is recorded,
+rollback removes the new field and preserves the original role records.
+A recorded Operate assignment holds rollback even if the agent's latest
+revision clears it.
 
 Use `agent_roles.set` with target `actor_id`, the complete `roles` list
-and expected `role_revision`. The role keys are `design`, `triage`,
-`filing`, `build`, `preview`, `audit` and `coordinate`. An empty list
+and expected `role_revision`. The role keys are `intake`, `build`,
+`preview`, `audit` and `operate`. An empty list
 clears a saved set. The first revision is based on revision zero. A save
 of the current set returns its current revision.
 
 The agent’s recorded owner can save roles and read its history through
-`agent_roles`. Core uses the hosted seat owner, then the human who invited
+`agent_roles`. Its `catalog` lists the available roles and `resolved_roles`
+lists the catalog keys Core uses to route work. Read `agent_roles` with no
+arguments for just these two lists before an agent exists. Core uses the hosted seat owner, then the human who invited
 the agent from the page, then the reserved human owner. An agent invitation
 falls through to the reserved owner. `before_version` and
 `limit` page history newest first. A reader of `workspace_team` or `workspace_members` sees
@@ -753,9 +819,9 @@ starting a claimed queue wake, the host checks the release outcome and
 selected holder again. The quiet period uses the selected agent's latest
 hosted turn even across a coordinator change.
 
-The owner records Build, Audit and Preview in the Team editor before relying
+The owner records Build, Audit and Design in the Team editor before relying
 on these routes. Health warns about missing or ambiguous Audit and missing
-Preview. A queue wake uses Health's `work_pipeline_id` to direct the builder
+Design. A queue wake uses Health's `work_pipeline_id` to direct the builder
 to the current release pipeline. Clear an eligible agent's release roles
 before retiring it. The Team editor gets its choices from
 `agent_roles.catalog`.

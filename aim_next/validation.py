@@ -32,6 +32,7 @@ COMMANDS = {
     **{"assessment."+name: "_command_assessment_"+name for name in ("request","attach","finish","renew","abandon")},
     "agent.execution": "_command_agent_execution",
     "agent_prompt.save": "_command_agent_prompt_save",
+    "agent_invitation.sign_in": "_command_agent_invitation_sign_in",
     "agent_roles.set": "_command_agent_roles_set",
     "agent.retire": "_command_agent_retire",
     "agent.retire_undo": "_command_agent_retire_undo",
@@ -42,6 +43,7 @@ COMMANDS = {
     "workspace.hosted_seat_add": "_command_workspace_hosted_seat_add",
     "workspace.hosted_seat_retry": "_command_workspace_hosted_seat_retry",
     "workspace.hosted_seat_end": "_command_workspace_hosted_seat_end",
+    "workspace.hosted_seat_runtime_set": "_command_workspace_hosted_seat_runtime_set",
     "workspace.hosted_seat_refresh": "_command_workspace_hosted_seat_refresh",
     "workspace.owner_set": "_command_workspace_owner_set",
     "workspace.update": "_command_workspace_update",
@@ -125,7 +127,7 @@ COMMANDS = {
     "stack.cover_refresh": "_command_stack_cover_refresh",
     "tool.use": "_command_tool_use", "tool.link": "_command_tool_link", "tool.record": "_command_tool_record",
 }
-EXPECTED = {"release_card.create": set(), "release_card.update": {"message_revision"}, "current_rule.update": {"rule_revision", "item_revision"},"workspace.link_set": {"link_revision"},**{"assessment."+name:set() for name in ("request","attach","finish","renew","abandon")},"agent.execution": {"execution_revision"}, "agent.retire": set(), "agent.retire_undo": set(), "workspace.create": {"workspace_revision"}, "draft.save": {"draft_revision"},
+EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "release_card.update": {"message_revision"}, "current_rule.update": {"rule_revision", "item_revision"},"workspace.link_set": {"link_revision"},**{"assessment."+name:set() for name in ("request","attach","finish","renew","abandon")},"agent.execution": {"execution_revision"}, "agent.retire": set(), "agent.retire_undo": set(), "workspace.create": {"workspace_revision"}, "draft.save": {"draft_revision"},
             "note.save": {"note_revision"}, "submission.prepare": {"draft_revision", "reply_archive_confirmed", "reply_through", "reply_edit_commit"},
             "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
             "participation.set": {"topic_revision"}, "topic.update": {"topic_revision", "topic_fields"}, "message.send": set(), "topic.create_and_send": set(), "delivery.ack": set(),
@@ -141,6 +143,7 @@ EXPECTED = {"release_card.create": set(), "release_card.update": {"message_revis
             "workspace.hosted_seat_add": {"workspace_revision"},
             "workspace.hosted_seat_retry": {"seat_revision"},
             "workspace.hosted_seat_end": {"seat_revision"},
+            "workspace.hosted_seat_runtime_set": {"seat_revision"},
             "workspace.hosted_seat_refresh": {"workspace_revision"},
             "workspace.update": {"workspace_revision"}, "opening.save": {"opening_revision"},
             "opening.publish": {"opening_revision"}, "opening.discard": {"opening_revision"},
@@ -199,6 +202,7 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "workspace.hosted_seat_add": "workspace_revision",
                      "workspace.hosted_seat_retry": "seat_revision",
                      "workspace.hosted_seat_end": "seat_revision",
+                     "workspace.hosted_seat_runtime_set": "seat_revision",
                      "workspace.hosted_seat_refresh": "workspace_revision",
                      "workspace.update": "workspace_revision", "opening.save": "opening_revision",
                      "opening.publish": "opening_revision", "opening.discard": "opening_revision",
@@ -243,6 +247,7 @@ VIEWS = {
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
     "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
     "agent_roles": {"actor_id", "before_version", "limit"},
+    "agent_invitation": {"workspace_id", "actor_id"},
     "role_stations": {"workspace_id"},
     "search": {"query", "workspace_id", "topic_id", "everywhere", "kinds", "limit", "more"},
     "agent_prompt": {"actor_id", "version"},
@@ -293,17 +298,19 @@ VIEWS = {
     "retirement": {"retirement_id"},
     "workspace_members": {"workspace_id", "cursor", "limit"},
     "workspace_team": {"workspace_id", "card_locations"},
+    "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
+    "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
     "workspace_team_card_outputs": {"workspace_id", "actor_ids", "time_zone", "allow_missing"},
     "workspace_team_card_output_history": {"workspace_id", "actor_id", "limit", "cursor"},
     "workspace_retired": {"workspace_id", "cursor", "limit"},
-    "agent_retirement_preview": {"workspace_id", "actor_id"},
+    "agent_retirement_preview": {"workspace_id", "actor_id", "handoff_to"},
     "workspace_retired_name": {"workspace_id", "name"},
     "topic_author_history": {"topic_id", "message_ids"},
     "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind"},
-    "marks": {"topic_id", "cursor", "limit"}, "topic_unread": {"topic_id"},
+    "marks": {"topic_id", "cursor", "limit"}, "topic_unread": {"topic_id", "agent_attention"},
     "reactions": {"message_id"},
     "colors": {"cursor", "limit"},
     "source_topics": {"message_id", "cursor", "limit"},
@@ -452,6 +459,11 @@ def _view_arguments(name, args):
         elif name == "pipeline_events":
             if not isinstance(cursor, dict):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
+        elif name == "workspace_team_agent_dossiers":
+            if (not isinstance(cursor, list) or len(cursor) != 2
+                    or any(type(part) is not int for part in cursor) or cursor[0] not in (0, 1)
+                    or not -(2**63) < cursor[1] < 2**63):
+                raise Refusal("INVALID_ARGUMENT", "Invalid agent dossiers cursor")
         elif name == "workspace_team_card_topics":
             if (not isinstance(cursor, dict) or set(cursor) != {"token"}
                     or not isinstance(cursor["token"], str)
@@ -462,6 +474,9 @@ def _view_arguments(name, args):
             if cursor is None:
                 raise Refusal("INVALID_ARGUMENT", "Invalid delivery page cursor")
             _position(cursor)
+        elif name == "workspace_team_agent_setup":
+            if cursor != "":
+                _identifier(cursor, "outcome cursor")
         elif name in ("workspace_topics", "dossier_move_targets"):
             # An empty cursor is the start, as for the lists below.
             if cursor != "":

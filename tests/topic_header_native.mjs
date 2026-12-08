@@ -1015,7 +1015,8 @@ export async function headerChecks({ check, page, until, control, view, facts, s
       for (const [side, share] of Object.entries(sides)) assert.ok(share >= 0.5, `${at.name}: the ring shows along its ${side} side (${share.toFixed(2)} of it): ${JSON.stringify(sides)}`);
     }
     assert.deepEqual(seen, expected, `Tab stops on every button in the pills, in order (from ${from}, stopped on ${stop})`);
-    assert.ok(seen.some(name => name.startsWith('Change ')) && seen.some(name => name.startsWith('Remove ')), 'an agent\'s colour button and a remove button among them');
+    assert.ok(seen.some(name => name?.startsWith('Change ') || name?.startsWith('Open ')) &&
+      seen.some(name => name?.startsWith('Remove ')), 'an agent name and a remove button among them');
     assert.deepEqual(p.errors, []);
   });
 
@@ -1031,11 +1032,11 @@ export async function headerChecks({ check, page, until, control, view, facts, s
       return {name:name.textContent,button:name.tagName==='BUTTON',title:name.title,fill:c.backgroundColor,border:[c.borderTopWidth,c.borderRightWidth,c.borderBottomWidth,c.borderLeftWidth],shadow:c.boxShadow,
         remove:out?{label:out.getAttribute('aria-label'),inside:ob.left>=pb.left-0.5&&ob.right<=pb.right+0.5&&ob.top>=pb.top-0.5&&ob.bottom<=pb.bottom+0.5,size:[ob.width,ob.height]}:null,
         buttonInButton:Boolean(e.querySelector('button button'))}})})()`);
-    // Where the Team is: in the header, headed Team, under the title row; on a laptop flush with the title row's
+    // Where the Team is: in the header below the title; on a laptop flush with the title row's
     // right and right of the subtitle, on a phone under the subtitle; nothing of it overlaps the title row or the
     // subtitle, and no People section follows the messages.
     const placed = p => p.evaluate(`(()=>{const team=document.querySelector('#topic-people'),t=team.getBoundingClientRect(),row=document.querySelector('.topic-header .title-row').getBoundingClientRect(),
-      sub=document.querySelector('#topic-description').getBoundingClientRect(),add=document.querySelector('#participants .add-chip')?.getBoundingClientRect(),pills=[...team.querySelectorAll('.person-pill, .add-chip')].map(e=>e.getBoundingClientRect());
+      sub=document.querySelector('#topic-description').getBoundingClientRect(),add=document.querySelector('#participants .add-chip')?.getBoundingClientRect(),pills=[...team.querySelectorAll('.person-pill, .add-chip, #topic-team-link')].map(e=>e.getBoundingClientRect());
       const apart=(a,b)=>a.right<=b.left+0.5||b.right<=a.left+0.5||a.bottom<=b.top+0.5||b.bottom<=a.top+0.5;
       return {header:Boolean(team.closest('.topic-header')),heading:document.querySelector('#people-heading').textContent,underTitle:t.top>=row.bottom-0.5,
         right:Math.round(row.right-Math.max(...pills.map(b=>b.right))),besideSubtitle:sub.right<=t.left+0.5&&t.top<sub.bottom,underSubtitle:t.top>=sub.bottom-0.5,
@@ -1044,7 +1045,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
     await until(async () => (await people(p)).length >= 2, 'the people painted');
     const laptop = await placed(p);
     assert.deepEqual([laptop.header, laptop.heading, laptop.underTitle, laptop.besideSubtitle, laptop.clear, laptop.afterMessages, laptop.add, laptop.sideways],
-      [true, 'Team', true, true, true, false, true, false], 'the Team is in the header under the title, right of the subtitle, with "+ Add", and nothing follows the messages: ' + JSON.stringify(laptop));
+      [true, 'Topic participants', true, true, true, false, true, false], 'the Team is in the header under the title, right of the subtitle, with "+ Add", and nothing follows the messages: ' + JSON.stringify(laptop));
     assert.ok(Math.abs(laptop.right) <= 2, 'its pills end flush with the title row\'s right: ' + JSON.stringify(laptop));
     assert.equal(await p.evaluate(`document.querySelector('#more-messages').hidden`), false, 'a topic with more than a page shows More messages');
     // More messages loads the next page; the Team stays where it was, at the top.
@@ -1057,7 +1058,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
     const light = await people(p);
     const own = light.find(x => x.name === facts.actor), theirs = light.find(x => x.name === agent);
     assert.deepEqual([own.button, own.fill], [false, 'rgb(0, 0, 0)'], 'the reader\'s own pill is black and opens nothing');
-    assert.deepEqual([theirs.button, theirs.title], [true, `Change ${agent}'s color`], 'an agent\'s pill opens its colour picker');
+    assert.equal(theirs.button, true, 'the agent name remains a button');
     for (const pill of light) {
       assert.notEqual(pill.fill, 'rgba(0, 0, 0, 0)', `${pill.name}'s pill is filled`);
       assert.deepEqual([pill.border, pill.shadow, pill.buttonInButton], [['0px', '0px', '0px', '0px'], 'none', false], `${pill.name}'s pill has no ring`);
@@ -1081,7 +1082,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
       for (const width of [320, 375, 390]) {
         await small.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
         const at = await placed(small);
-        assert.deepEqual([at.header, at.heading, at.underSubtitle, at.clear, at.add, at.sideways], [true, 'Team', true, true, true, false], `${width}: the Team under the subtitle, clear of the title row, with "+ Add", nothing sideways: ` + JSON.stringify(at));
+        assert.deepEqual([at.header, at.heading, at.underSubtitle, at.clear, at.add, at.sideways], [true, 'Topic participants', true, true, true, false], `${width}: the Team under the subtitle, clear of the title row, with "+ Add", nothing sideways: ` + JSON.stringify(at));
         for (const pill of await people(small)) assert.equal(pill.remove?.inside, true, `${width}: ${pill.name}'s remove button is inside the pill`);
         assert.equal(await noSideways(small), true, `${width}: no sideways scroll`);
         await shot(small, `header-people-phone-${width}-${theme}`);
@@ -1124,47 +1125,54 @@ export async function headerChecks({ check, page, until, control, view, facts, s
     await until(() => p.evaluate(`Boolean(document.querySelector('#participants .add-chip')) && document.querySelectorAll('#topic-people .person-pill').length >= 1`), 'the Team painted with "+ Add"');
     const at = () => p.evaluate(`(a=>a.closest('#topic-people')?'team:'+(a.matches('.add-chip')?'add':a.getAttribute('aria-label')||a.title||a.textContent):a.closest('#messages [data-id]')?'message':a.id)(document.activeElement)`);
     const team = await p.evaluate(`[...document.querySelectorAll('#topic-people button')].filter(b=>b.getClientRects().length).map(b=>'team:'+(b.matches('.add-chip')?'add':b.getAttribute('aria-label')||b.title||b.textContent))`);
-    // The keys start on New message, the last of the title row's buttons.
-    await p.evaluate(`document.querySelector('#new-message').focus({preventScroll:true})`);
+    const previous = await p.evaluate(`(() => {
+      const buttons = [...document.querySelectorAll('.topic-header button, .topic-header a[href]')]
+        .filter(button => !button.disabled && button.getClientRects().length);
+      const firstPill = buttons.findIndex(button => button.closest('#topic-people'));
+      const preceding = buttons[firstPill - 1];
+      preceding.focus({preventScroll:true});
+      return preceding.id;
+    })()`);
     const walked = [];
     for (let n = 0; n < team.length; n++) { await p.key('ArrowRight'); walked.push(await at()); }
-    assert.deepEqual(walked, team, '→ walks the Team\'s buttons in order, from New message to "+ Add"');
+    assert.deepEqual(walked, team, '→ walks the Team\'s buttons in order, from New message to Agents');
+    assert.deepEqual(team.slice(-2), ['team:add', 'team:Agents'], 'Agents follows "+ Add"');
     const back = [];
     for (let n = 0; n < team.length; n++) { await p.key('ArrowLeft'); back.push(await at()); }
-    assert.deepEqual(back, [...team.slice(0, -1).reverse(), 'new-message'], '← walks back to New message');
+    assert.deepEqual(back, [...team.slice(0, -1).reverse(), previous], '← walks back to the title controls');
     await p.key('ArrowRight');
     await p.key('ArrowDown');
     assert.equal(await at(), 'message', '↓ from a pill leaves the row for the first message');
     assert.deepEqual(p.errors, []);
   });
 
-  // Item 465, the Team with "+ Add" open: the people to add come in under its pills, and the label stays with them,
-  // beside the first pill at the row's top, not floating between the two rows; the row of people to add takes no width
+  // The people to add come in under the pills. The Agents control stays with the pills,
+  // and the row of people to add takes no width
   // of its own, so on a laptop the subtitle keeps the lines it had with "+ Add" closed, where the pills leave it room.
-  // Closed is the negative: the label beside the first pill already. At 1280 and 1440 by the pointer and at 390 by a
-  // finger, in light and dark.
-  await check('header the Team with "+ Add" open keeps its label beside its first pill, and the subtitle on its line', async () => {
+  // At 1280 and 1440 by the pointer and at 390 by a finger, in light and dark.
+  await check('header the Team with "+ Add" open keeps Agents with the pills and the subtitle on its line', async () => {
     await setState('header-add-open', { state: 'active', note: NOTE });
-    // The label's and the first pill's boxes, whether the people to add show under the pills, and the subtitle's
+    // The Agents control and first pill, whether the people to add show under the pills, and the subtitle's
     // lines, counted from where its words' boxes start.
-    const measure = p => p.evaluate(`(()=>{const label=document.querySelector('#people-heading').getBoundingClientRect(),pill=document.querySelector('#topic-people .person-pill').getBoundingClientRect(),
+    const measure = p => p.evaluate(`(()=>{const agents=document.querySelector('#topic-team-link').getBoundingClientRect(),pill=document.querySelector('#topic-people .person-pill').getBoundingClientRect(),
       add=document.querySelector('#participants .people-add'),a=add.getBoundingClientRect(),sub=document.querySelector('#topic-description'),walk=document.createTreeWalker(sub,NodeFilter.SHOW_TEXT),tops=[];
       for(let t=walk.nextNode();t;t=walk.nextNode()){const r=document.createRange();r.selectNodeContents(t);for(const b of r.getClientRects())if(b.width>0)tops.push(b.top)}
       const lines=tops.sort((x,y)=>x-y).filter((top,i)=>!i||top-tops[i-1]>8).length;
-      return {addOpen:!add.hidden&&a.height>0,addUnder:add.hidden||a.top>=pill.bottom-0.5,label:[label.top,label.bottom].map(Math.round),pill:[pill.top,pill.bottom].map(Math.round),
-        offset:Math.round((label.top+label.height/2)-(pill.top+pill.height/2)),lines,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
+      return {addOpen:!add.hidden&&a.height>0,addUnder:add.hidden||a.top>=Math.max(pill.bottom,agents.bottom)-0.5,
+        agentsWithPills:document.querySelector('#participants .add-chip').nextElementSibling?.id==='topic-team-link',
+        lines,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
     for (const [device, width] of [['laptop', 1280], ['laptop', 1440], ['phone', 390]]) for (const theme of ['light', 'dark']) {
       const size = q => q.send('Emulation.setDeviceMetricsOverride', { width, height: device === 'phone' ? 844 : 900, deviceScaleFactor: 1, mobile: device === 'phone' });
       const p = await page(`header-add-open-${device}-${width}-${theme}`, null, true, { beforeNavigate: device === 'phone' ? both(phone, size, scheme(theme)) : both(size, scheme(theme)) });
       await until(() => p.evaluate(`Boolean(document.querySelector('#participants .add-chip')?.getClientRects().length) && Boolean(document.querySelector('#topic-people .person-pill'))`), `${width}: the Team painted with "+ Add"`);
       await p.evaluate('scrollTo(0, 0)');
       const closed = await measure(p);
-      assert.deepEqual([closed.addOpen, Math.abs(closed.offset) <= 2, closed.sideways], [false, true, false], `${width} ${theme}: closed, the label sits beside the first pill: ${JSON.stringify(closed)}`);
+      assert.deepEqual([closed.addOpen, closed.sideways], [false, false], `${width} ${theme}: closed without sideways scrolling: ${JSON.stringify(closed)}`);
       if (device === 'phone') await tapOn(p, '#participants .add-chip'); else await p.point('#participants .add-chip');
       await until(() => p.evaluate(`!document.querySelector('#participants .people-add').hidden`), `${width} ${theme}: the people to add show`);
       const open = await measure(p);
       assert.deepEqual([open.addOpen, open.addUnder, open.sideways], [true, true, false], `${width} ${theme}: the people to add show under the pills, nothing sideways: ${JSON.stringify(open)}`);
-      assert.ok(Math.abs(open.offset) <= 2 && open.label[0] < open.pill[1], `${width} ${theme}: with "+ Add" open, the label stays beside the first pill, at the row's top: ${JSON.stringify({ closed, open })}`);
+      assert.ok(open.agentsWithPills, `${width} ${theme}: with "+ Add" open, Agents stays with the pills: ${JSON.stringify({ closed, open })}`);
       // Its lines, not its box: the subtitle shares its row with the Team, and its box grows with the row.
       if (device === 'laptop') assert.equal(open.lines, closed.lines, `${width} ${theme}: with "+ Add" open, the subtitle keeps its lines: ${JSON.stringify({ closed, open })}`);
       await shot(p, `header-add-open-${device}-${width}-${theme}`);
@@ -1218,7 +1226,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
   // and the next on its row, never touching, on a laptop and at 320, 375 and 390, in light and dark. Beside the
   // subtitle the gap is each pill's margin, the Team's row having none of its own; the pills and "+ Add" are children
   // of the panel's .chips, which draws no box (display:contents). The negative: the gap leaves the Team where it was,
-  // its pills on one line on a laptop, "+ Add" last and flush with the title row's right, the label beside the first pill.
+  // its pills on one line on a laptop and Agents flush with the title row's right.
   // The laptop draws a standard 15px scrollbar, as Chrome on Windows and Linux does on a page that scrolls (a Mac's
   // overlay scrollbar takes no width, and hid a Team that wrapped "+ Add" there): the scrollbar is always shown, so it
   // takes its width from the header whatever the topic holds, and the Team still keeps one line with room to spare.
@@ -1228,12 +1236,12 @@ export async function headerChecks({ check, page, until, control, view, facts, s
     await control({ method: 'agent_message', operation_id: 'header-pill-gap-join', topic_id: 'header-pill-gap', source: 'topic', join: true, body: 'Here with the person.' });
     await setState('header-pill-gap-state', { state: 'active', note: NOTE }, 'header-pill-gap');
     // Each pill and "+ Add" in the order shown: the gap from the one before it on its row (its left less that one's
-    // right), the rows they take, whether "+ Add" is last and flush right, and the label's offset from the first pill.
+    // right), the rows they take, and whether Agents follows "+ Add" and sits flush right.
     const measure = p => p.evaluate(`(()=>{const parts=[...document.querySelectorAll('#topic-people .person-pill, #participants .add-chip')].filter(e=>e.getClientRects().length),boxes=parts.map(e=>e.getBoundingClientRect());
       const gaps=[],directions=[];for(let i=1;i<boxes.length;i++){const a=boxes[i-1],b=boxes[i],sameRow=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>${geometryTolerance};directions.push(sameRow?'across':'down');gaps.push(sameRow?b.left-a.right:b.top-a.bottom)}
-      const row=document.querySelector('.topic-header .title-row').getBoundingClientRect(),label=document.querySelector('#people-heading').getBoundingClientRect(),add=document.querySelector('#participants .add-chip');
-      return {parts:parts.length,gaps,directions,rows:1+directions.filter(d=>d==='down').length,rem:parseFloat(getComputedStyle(document.documentElement).fontSize),addLast:parts.at(-1)===add,right:row.right-boxes.at(-1).right,
-        offset:(label.top+label.height/2)-(boxes[0].top+boxes[0].height/2),sideways:document.documentElement.scrollWidth>innerWidth+${geometryTolerance},
+      const row=document.querySelector('.topic-header .title-row').getBoundingClientRect(),agents=document.querySelector('#topic-team-link'),add=document.querySelector('#participants .add-chip');
+      return {parts:parts.length,gaps,directions,rows:1+directions.filter(d=>d==='down').length,rem:parseFloat(getComputedStyle(document.documentElement).fontSize),agentsLast:add.nextElementSibling===agents,right:row.right-agents.getBoundingClientRect().right,
+        sideways:document.documentElement.scrollWidth>innerWidth+${geometryTolerance},
         bar:innerWidth-document.documentElement.clientWidth,
         spare:Math.round((document.querySelector('#topic-description').getBoundingClientRect().width-6*parseFloat(getComputedStyle(document.documentElement).fontSize))*10)/10}})()`);
     // A standard scrollbar, 15px wide, on every scrolling box of the page from its first layout, the page's always shown.
@@ -1251,10 +1259,10 @@ export async function headerChecks({ check, page, until, control, view, facts, s
       assert.ok(at.parts >= 3 && at.gaps.length === at.parts - 1, `the two pills and Add each have their separation measured: ${said}`);
       assert.ok(at.gaps.every(gap => gap >= gapTarget - geometryTolerance), `each pill and "+ Add" stands apart by .4rem within ${geometryTolerance}px: ${said}`);
       assert.ok(at.gaps.every(gap => gap <= gapTarget + geometryTolerance), `a modest gap within ${geometryTolerance}px, not a wide one: ${said}`);
-      assert.deepEqual([at.addLast, Math.abs(at.offset) <= geometryTolerance, at.sideways], [true, true, false], `"+ Add" comes last, the label sits beside the first pill, nothing sideways: ${said}`);
+      assert.deepEqual([at.agentsLast, at.sideways], [true, false], `Agents follows "+ Add" with no sideways scrolling: ${said}`);
       if (device === 'laptop') {
         assert.ok(Math.abs(at.bar - standardScrollbar) <= geometryTolerance, `on a laptop the page's standard scrollbar takes 15px within ${geometryTolerance}px: ${said}`);
-        assert.deepEqual([at.rows, at.gaps.length, Math.abs(at.right) <= geometryTolerance], [1, at.parts - 1, true], `on a laptop the pills keep one line and "+ Add" stays flush with the title row's right: ${said}`);
+        assert.deepEqual([at.rows, at.gaps.length, Math.abs(at.right) <= geometryTolerance], [1, at.parts - 1, true], `on a laptop the pills keep one line and Agents stays flush with the title row's right: ${said}`);
         assert.ok(at.spare >= minimumSpare - geometryTolerance, `with room to spare: the subtitle beside the Team keeps at least 4px (a quarter rem) more than its 6rem within ${geometryTolerance}px: ${said}`);
       }
       await shot(p, `header-pill-gap-${device}-${width}-${theme}`);

@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from aim_next.hosted_seats import ACTIVE_LIMIT
+from aim_next.hosted_prompts import _write as write_applied_prompt
 from aim_next.profile import write_profile
 from aim_next.serve import server_for_profile
 from test_build_topics import BuildTopicsCase
@@ -52,6 +53,8 @@ class TeamPreview(TeamCase):
         self.create_topic()
         self.sql("UPDATE actors SET name='Tony' WHERE id='owner'")
         self.sql("UPDATE actors SET name='Builder' WHERE id='agent-a'")
+        if "--long-agent" in sys.argv:
+            self.sql("UPDATE actors SET name='smarter-agent' WHERE id='agent-a'")
         self.sql("UPDATE actors SET name='Reviewer' WHERE id='agent-b'")
         self.sql("UPDATE workspaces SET title='Release work' WHERE id='w1'")
         self.sql("INSERT INTO actors(id,kind,name,enabled) VALUES ('visitor','agent','Visiting agent',1),"
@@ -72,7 +75,10 @@ class TeamPreview(TeamCase):
 
         self.committed(self.on())
         self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"})
-        self.topic("build-topic", "Prepare the next build")
+        location_title = "Prepare the next build"
+        if "--long-location" in sys.argv:
+            location_title += " with the complete comparison and review evidence carried forward"
+        self.topic("build-topic", location_title)
         self.sql("INSERT INTO pipeline_items(workspace_id,number,title,description,section,position,version)"
                  " VALUES ('w1',229,'Earlier work','','later',1,1)")
         number = self.add("Prepare the next build", section="now")
@@ -86,6 +92,10 @@ class TeamPreview(TeamCase):
         self.post("Check the release copy", ms=now - 180000, addressees=["agent-b"], intent="ask")
 
         self.post("The Windows check is ready", ms=now - 120000, actor="relay")
+        self.committed(self.command("memory.create",
+            {"title": "Build notes", "body": "The carry includes the native check.", "attachments": [], "references": []},
+            {"item_id": "team-fixture-notes", "owner_scope": {"kind": "workspace", "id": "w1"}},
+            {"item_revision": 0}, actor="agent-a"))
         idle_thread = THREAD[:-1] + "3"
         self.set_pin("watcher", thread=idle_thread)
         self.hand_in_topic("watcher", idle_thread, "t1", now - 1800000, ended=now - 1500000)
@@ -113,7 +123,16 @@ def main():
     case = TeamPreview("runTest")
     case.setUp()
     try:
-        case.prepare_team()
+        if "--role-catalog" in sys.argv:
+            case.create_topic()
+            workspace = {"workspace_id": "w1"}
+            version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+            case.committed(case.command("workspace.agent_invite", {"name": "Role fixture", "harness": "codex"},
+                                        workspace, {"workspace_revision": version}))
+            case.sql("INSERT INTO agent_role_versions(actor_id,version,role_mask,editor_id,recorded_ms) "
+                     "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
+        else:
+            case.prepare_team()
         profile = case.path.parent / "team-owner.json"
         write_profile(profile, case.path, case.store.instance_id, "owner", binding=case.binding)
         server = server_for_profile(profile, 0, ROOT / "web")
@@ -124,6 +143,91 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "agent-day":
+                    now = int(time.time() * 1000)
+                    root, = case.sql("SELECT id FROM messages WHERE topic_id='t1' ORDER BY seq LIMIT 1")[0]
+                    wait = {"root_id": root, "cover_revision": 0, "questions": [{
+                        "actor_id": "owner", "text": "Ready for the next check?", "options": ["Ready", "Wait"],
+                        "default": "Wait", "reason": None,
+                    }]}
+                    ask = case.post("Ready for the next check?", ms=now, actor="agent-a", reply_to=root,
+                                    addressees=["owner"], intent="ask", ask_wait=wait,
+                                    reply_without_quote="This question concerns the dossier's next step.")
+                    working = case.post("Prepare the next comparison", ms=now + 1, actor="agent-a")
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": working})
+                    updated = case.committed(case.command("stack.cover", {"stands": "Preparing the next comparison."},
+                        {"message_id": working}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                    case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                                {"topic_id": "t1"}))
+                    case.post("Check the fixture", ms=now + 2, actor="agent-a", reply_to=working,
+                              addressees=["visitor-person"], intent="ask",
+                              reply_without_quote="This question concerns the fixture.",
+                              ask_wait={"root_id": working, "cover_revision": updated["cover_revision"], "questions": [{
+                                  "actor_id": "visitor-person", "text": "Check the fixture", "options": [],
+                                  "default": None, "reason": "The recipient needs to inspect the fixture.",
+                              }]})
+                    case.sql("INSERT INTO topics(id,workspace_id,title,creator_id,version) "
+                             "VALUES ('t-agent-other','w1','Other coordination','owner',1)")
+                    distant = case.post("Work in the other topic", ms=now + 3, topic="t-agent-other")
+                    distant_ask = case.post("Can you check the other topic?", ms=now + 4, topic="t-agent-other", actor="agent-a",
+                        reply_to=distant, addressees=["owner"], intent="ask",
+                        reply_without_quote="This question concerns the other dossier.",
+                        ask_wait={"root_id": distant, "cover_revision": 0, "questions": [{
+                            "actor_id": "owner", "text": "Can you check the other topic?", "options": [], "default": None,
+                            "reason": "Read the record there and send the result.",
+                        }]})
+                    answer = {"ask": ask, "root": root, "working": working, "distant": distant, "distant_ask": distant_ask}
+                elif request["method"] == "agent-day-messages":
+                    answer = [dict(body=row[0], to=json.loads(row[1]), reply_to=row[2], topic=row[3]) for row in case.sql(
+                        "SELECT body,addressees,reply_to,topic_id FROM messages WHERE author_id='owner' ORDER BY seq")]
+                elif request["method"] == "inline-setup":
+                    version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+                    seat = case.committed(case.command("workspace.hosted_seat_add",
+                        {"name": "smarter-agent-setup", "role": "Read the work."}, {"workspace_id": "w1"},
+                        {"workspace_revision": version}))["seat"]
+                    case.sql("UPDATE hosted_seats SET state='ready',stage='ready',thread_id='fixture-setup-thread' WHERE id=?",
+                             (seat["id"],))
+                    case.set_pin(seat["agent_id"], thread=THREAD[:-1] + "9")
+                    case.committed(case.command("workspace.create", {"id": "setup-extra", "title": "Other setup outcome"}))
+                    answer = {"actor": seat["agent_id"], "seat": seat["id"]}
+                elif request["method"] == "inline-setup-apply-prompt":
+                    actor = request["actor"]
+                    version = request["version"]
+
+                    def apply_prompt(db, now):
+                        thread = case.store._hosted_thread(db, actor)
+                        assert thread is not None
+                        write_applied_prompt(db, actor, thread, {"applied_version": version})
+                        return {"version": version}, True
+
+                    with case.store.runner_guard("fixture-inline-setup") as guard:
+                        answer = case.store._effect(guard, apply_prompt)
+                elif request["method"] == "inline-setup-state":
+                    actor = request["actor"]
+                    seat = case.store.view("owner", "hosted_seat", {"workspace_id": "w1", "seat_request_id": request["seat"]})
+                    prompt = case.store.view("owner", "agent_prompt", {"actor_id": actor})
+                    roles = case.store.view("owner", "agent_roles", {"actor_id": actor})["roles"]
+                    member = bool(case.sql("SELECT 1 FROM workspace_members WHERE workspace_id='setup-extra' AND actor_id=?", (actor,)))
+                    enabled = bool(case.sql("SELECT enabled FROM actors WHERE id=?", (actor,))[0][0])
+                    answer = {"seat": seat["seat"], "prompt": prompt["prompt"], "roles": roles, "member": member, "enabled": enabled}
+                elif request["method"] == "topic-author-post":
+                    identity = case.post("The next build is ready to check.", ms=int(time.time() * 1000),
+                                         actor="agent-a", addressees=["owner"], intent="tell")
+                    seq, = case.sql("SELECT seq FROM messages WHERE id=?", (identity,))[0]
+                    answer = {"message": identity, "seq": seq}
+                elif request["method"] == "topic-visitor-post":
+                    root, = case.sql("SELECT id FROM messages WHERE topic_id='t1' ORDER BY seq LIMIT 1")[0]
+                    identity = case.post("A note from the visiting agent.", ms=int(time.time() * 1000),
+                                         actor="visitor", reply_to=root, addressees=["owner"], intent="tell",
+                                         reply_without_quote="The visiting agent is adding a note to the topic.")
+                    answer = {"message": identity, "root": root}
+                elif request["method"] == "topic-author-read":
+                    seq = request["seq"]
+                    answer = case.committed(case.command("topic.read_through", {"seq": seq, "from_seq": seq},
+                                                         {"topic_id": "t1"}))
+                elif request["method"] == "topic-author-mark":
+                    answer = case.committed(case.command("message.mark", {"marked": request["marked"]},
+                        {"message_id": request["message"]}, {"mark_revision": request["revision"]}))
                 elif request["method"] == "unrelated-commit":
                     answer = case.committed(case.command("color.set", {"color": request["color"]}, {"actor_id": "relay"},
                                                         {"color_revision": request["revision"]}))
@@ -142,6 +246,11 @@ def main():
                     answer = case.committed(case.command("workspace.member_set", {"actor_id": "owner", "present": False},
                                                         {"workspace_id": "w1"}, {"workspace_revision": transferred["version"]},
                                                         actor="agent-a"))
+                elif request["method"] == "creation-coordinator":
+                    workspace = {"workspace_id": "health-work"}
+                    version = case.store.view("agent-a", "workspace", workspace)["workspace"]["version"]
+                    answer = case.committed(case.command("workspace.coordinator_set",
+                        {"actor_id": request["actor"]}, workspace, {"workspace_revision": version}, actor="agent-a"))
                 elif request["method"] == "revoke-team":
                     workspace = request.get("workspace", "hidden-outcome")
                     version = case.store.view("agent-a", "workspace", {"workspace_id": workspace})["workspace"]["version"]
