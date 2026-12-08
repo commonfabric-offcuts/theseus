@@ -137,7 +137,7 @@ try {
       assert.equal(await field.getAttribute('placeholder'), `Ask ${agent} about this…`);
       assert.equal(await field.getAttribute('aria-label'), `Ask ${agent} about this…`);
       await cover.screenshot({ path: `${out}/${label}-empty.png` });
-      const words = 'Could we confirm the transfer?\nCheck north access.\nCheck evening access.';
+      const words = 'Confirm the transfer.\nCheck north access.\nCheck evening access.';
       const countBeforeTyping = requests.filter(row => ['source', 'editor_state'].includes(row[1])).length;
       const [line, ...rest] = words.split('\n');
       await field.fill(line);

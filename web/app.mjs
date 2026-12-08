@@ -3840,9 +3840,10 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
   const p = await cardReplies.open(id, card, { focus: false, coverOnly: true });
   const composer = cardReplies.surface(p), editor = composer?.editor;
   const transferLock = Symbol();
-  const held = () => available() && editor && registry.isCurrent(p, editor) && !p.sourceUnavailable &&
+  const presented = () => available() && editor && registry.isCurrent(p, editor) &&
+    p.source?.topic_id === topicId && p.source?.source_ref?.id === id;
+  const held = () => presented() && !p.sourceUnavailable &&
     !p.availabilityUnconfirmed && !editor.unavailable && !editor.conflict && !editor.authorityRecovery &&
-    p.source?.topic_id === topicId && p.source?.source_ref?.id === id &&
     (editor.adopting === transferLock || !composer.state().readOnly);
   if (!held()) throw Error('The reply composer is unavailable. Your Ask is kept on the cover.');
   const whisper = p.source.whisper === true;
@@ -3892,12 +3893,11 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
     }
   };
   let installedVersion;
-  const currentOwner = () => !owner.disposed && owner.sessions.get(editor.key) === session &&
+  const ownsEditor = () => !owner.disposed && owner.sessions.get(editor.key) === session &&
     editor.adopting === transferLock && editor.clientCycleId === cycle &&
-    editor.imageReservation === reservation && samePin(authority, session.authority) &&
-    samePin(authority, owner.runtime.current);
+    editor.imageReservation === reservation;
   return { release, keep: async (row, clear) => {
-    const current = () => currentOwner() && currentDestination();
+    const current = () => ownsEditor() && currentDestination();
     const saved = await session.keepCoverReplacement(async () => {
       if (!current() || session.unsettledSave() || session.sends.size) return false;
       const keys = ['draft', 'localVersion', 'offered', 'replyEdit', 'uploadState', 'passiveImages'];
@@ -3912,7 +3912,7 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
         snapshot = session.snapshot();
       } finally { Object.assign(editor, prior); }
       const kept = await owner.journal.transferCover(row, clear, snapshot, current);
-      if (kept && currentOwner() && editor.localVersion === before) {
+      if (kept && ownsEditor() && editor.localVersion === before) {
         Object.assign(editor, installed);
         installedVersion = editor.localVersion;
       }
@@ -3920,17 +3920,20 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
     });
     if (installedVersion !== undefined) {
       owner.changed(editor);
-      if (held()) { composer.drawEditor(); composer.paintRecipients(); composer.paintChoice(); }
+      if (presented()) { composer.drawEditor(); composer.paintRecipients(); composer.paintChoice(); }
     }
     return saved;
   }, finish: async () => {
-    const current = () => currentOwner() && held() && editor.localVersion === installedVersion;
+    const current = () => ownsEditor() && presented() && editor.localVersion === installedVersion;
     if (!current()) return;
     let saved, saveError;
-    try { saved = await owner.flush(editor); } catch (error) { saveError = error; }
+    if (held()) {
+      try { saved = await owner.flush(editor); } catch (error) { saveError = error; }
+    }
     if (!current()) return;
     release();
-    if (!direct || saveError || saved && saved.status !== 'committed' ||
+    if (!direct || !held() || !samePin(authority, owner.runtime.current) || !samePin(authority, session.authority) ||
+        saveError || saved && saved.status !== 'committed' ||
         editor.ackVersion < installedVersion || editor.journalError) {
       await openComposer();
       if (saveError) throw saveError;

@@ -88,13 +88,20 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
         else callback.call(this, event);
       });
     } });
+    const error = Object.getOwnPropertyDescriptor(tx, 'onerror');
+    Object.defineProperty(tx, 'onerror', { ...error, set(callback) {
+      error.set.call(this, event => { if (this !== removing) callback.call(this, event); });
+    } });
     const remove = IDBObjectStore.prototype.delete;
     IDBObjectStore.prototype.delete = function (id) {
       const request = remove.call(this, id);
-      if (!removing) {
-        removing = this.transaction;
-        removing.abort();
-      }
+      removing ??= this.transaction;
+      return request;
+    };
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (row) {
+      const request = put.call(this, row);
+      if (this.transaction === removing) removing.abort();
       return request;
     };
   });
