@@ -1,6 +1,6 @@
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, actionReporter, timingCall } from './action-timing.mjs';
-import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
+import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, paintSentAttachmentTiles, removedAttachmentText, sentFileTile, watchFileDownloads } from './attachment-open.mjs';
 import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
@@ -1390,11 +1390,19 @@ function drawCoverPayloadFiles(words, messageId, topicId) {
   const host = node('span', undefined, 'attachments cover-payload-files');
   const page = shell.page, source = { kind: 'message', id: messageId };
   const current = () => host.isConnected && shell.page === page && !retired && !api.signedOut &&
-    !topicUnavailable && !authorityReviewPending();
+    !topicUnavailable && !authorityReviewPending() && !host.closest('[hidden], details:not([open]), dialog:not([open])');
   const line = node('span'); line.setAttribute('role', 'status'); line.tabIndex = -1;
   const paint = attachments => {
+    const original = JSON.stringify(attachments);
+    const showing = () => {
+      if (!current()) return false;
+      const latest = views && feedMessages().get(messageId);
+      return !latest || latest.topic_id === topicId && !latest.withheld && !latest.removal &&
+        JSON.stringify(latest.attachments ?? []) === original;
+    };
+    const downloads = watchFileDownloads(host, showing);
     paintSentAttachmentTiles(host, attachments, { source, topicId, api, instanceId: bootstrap.instance_id,
-      current, notice: failure => showLine(line, failure || '') });
+      current: showing, notice: failure => showLine(line, failure || ''), downloads });
     host.append(line);
   };
   if (known?.topic_id === topicId) {

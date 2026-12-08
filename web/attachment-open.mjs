@@ -119,6 +119,32 @@ export function paintSentAttachmentTiles(strip, attachments, options) {
   }
 }
 
+// A cover can retire with its row or with any of the surfaces that show it.
+// Observe those changes only while the source has an open file download.
+export function watchFileDownloads(host, current) {
+  const releases = new Set();
+  const doc = host.ownerDocument, win = doc.defaultView;
+  const retire = () => { for (const release of releases) release(); };
+  let observer;
+  return {
+    add(release) {
+      if (!releases.size) {
+        observer ??= new win.MutationObserver(() => { if (!current()) retire(); });
+        observer.observe(doc.documentElement, { subtree: true, childList: true,
+          attributes: true, attributeFilter: ['hidden', 'open'] });
+        win.addEventListener('pagehide', retire);
+      }
+      releases.add(release);
+    },
+    delete(release) {
+      releases.delete(release);
+      if (releases.size) return;
+      observer.disconnect();
+      win.removeEventListener('pagehide', retire);
+    },
+  };
+}
+
 // A file page shows verified metadata and leaves saving the bytes to Download.
 // The only URL carrying file bytes has an opaque content type.
 export async function openAttachment(control, { name, size, read, current, notice, downloads }) {

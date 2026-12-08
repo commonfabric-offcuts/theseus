@@ -81,6 +81,23 @@ try {
     savedDrafts.push({ status: receipt?.status, selected: command.args?.attachments?.length, code: receipt?.error?.code });
   });
   const press = target => phone ? target.tap() : target.click();
+  const openZip = async tile => {
+    const opened = context.waitForEvent('page');
+    await press(tile);
+    const tab = await opened;
+    await tab.getByRole('heading', { name: zipName, exact: true }).waitFor();
+    const link = tab.getByRole('link', { name: 'Download', exact: true });
+    const [saved] = await Promise.all([tab.waitForEvent('download'), link.click()]);
+    assert.equal(saved.suggestedFilename(), zipName);
+    assert.deepEqual(await readFile(await saved.path()), zip);
+    return tab;
+  };
+  const verifyRetired = async tab => {
+    await tab.getByText('File no longer available', { exact: true }).waitFor();
+    assert.equal(await tab.locator('a[href]').count(), 0);
+    assert.equal(tab.isClosed(), false);
+    await tab.close();
+  };
   const ready = async () => {
     await page.locator('body[data-ready=true]').waitFor();
   };
@@ -263,6 +280,16 @@ try {
   await pdfTab.close();
   checks.push('Reader opens an authorized PDF and a separate file page with explicit Download and file menu');
 
+  await page.goto(origin + '/?topic=t1');
+  await ready();
+  const payload = page.locator('#messages .cover-payload-files');
+  const deliveredFile = await openZip(payload.getByRole('button', { name: `Open ${zipName} in a new tab`, exact: true }));
+  const cleared = await coverAct('stack.cover', '586-retire-delivered-cover', { payload: null });
+  assert.equal(cleared.status, 'committed');
+  await payload.waitFor({ state: 'detached' });
+  await verifyRetired(deliveredFile);
+  checks.push('Delivered file downloads the original ZIP and releases its link when the cover retires');
+
   await page.goto(origin + '/?workspace=w1');
   await ready();
   await pencil();
@@ -274,8 +301,10 @@ try {
   await reply.waitFor();
   await exercise({ scope: dossier, plus: dossier.getByRole('button', { name: 'Add to this message', exact: true }), field: reply, label: 'Dossier' });
   await press(dossier.getByRole('button', { name: 'Send reply', exact: true }));
-  await dossier.getByRole('button', { name: `Open ${zipName} in a new tab`, exact: true }).waitFor();
-  checks.push('Dossier reply sends its files and displays their tiles inside the sheet');
+  const sheetFile = await openZip(dossier.getByRole('button', { name: `Open ${zipName} in a new tab`, exact: true }));
+  await press(sheet.locator('#new-message-close'));
+  await verifyRetired(sheetFile);
+  checks.push('SheetDossier reply downloads the original ZIP and releases its link when the sheet closes');
   assert.deepEqual(pageErrors, []);
 } catch (error) {
   if (page) checks.push(await page.locator('#inline-composer').evaluate(node => ({
