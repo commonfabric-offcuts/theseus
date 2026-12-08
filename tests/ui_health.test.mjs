@@ -468,7 +468,7 @@ test('Health puts role chips on the matching agent and refreshes them in place',
   assert.deepEqual(chips('other'), []);
   roles = ['preview'];
   await page.load();
-  assert.deepEqual(chips('builder'), [['Preview', 'agent-role-chip agent-cyan']]);
+  assert.deepEqual(chips('builder'), [['Design', 'agent-role-chip agent-cyan']]);
 });
 
 test('Health says recent contention plainly and clears it when the counts expire', { timeout: 1000 }, async () => {
