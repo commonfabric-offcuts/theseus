@@ -743,11 +743,13 @@ export class Shell {
   // before, so it does not hold its reads. A load stopped after it was asked
   // for leaves the page up, and the page reads again as soon as it is seen to
   // stay (heed).
-  leave(href = null) {
+  leave(href = null, { replace = false } = {}) {
     if (this.peopleFenced) return;
     this.dropOpening();
     if (!this.guards.some(holds => holds())) { this.reads.depart(); this.leaving = true; }
-    if (href === null) this.win.location.reload(); else this.win.location.assign(href);
+    if (href === null) this.win.location.reload();
+    else if (replace) this.win.location.replace(href);
+    else this.win.location.assign(href);
   }
   // What says the page stays after asking for a load: a key or a press of the
   // person's on it (the person stopped the load, or chose to stay when asked),

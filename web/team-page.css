@@ -121,6 +121,12 @@
   .team-card-arrival { animation-timing-function: step-end; }
 }
 .team-summary, .team-note { color: var(--muted); font-size: .94rem; margin-bottom: 1rem; }
+.team-load-failure:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .65rem; }
+.team-load-failure > .team-note { margin: 0; }
+@media (max-width: 760px), (pointer: coarse) {
+  .team-load-failure > .choice-chip { min-block-size: 44px; }
+}
+
 .team-filters:not([hidden]) { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .85rem; }
 .team-filter {
   min-height: 2.75rem;
