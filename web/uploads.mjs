@@ -272,6 +272,16 @@ export class Uploads {
     await this.transition(() => { e.attempts.push(newAttempt('explicit-download', 'application/octet-stream')); e.choice = e.attempts.length - 1; });
     return this.run(e);
   }
+  detachSelection(e) {
+    e.selected = false; e.version++;
+    delete e.remove_requested;
+    const media = e.association?.media_id ?? e.retained_ref?.id;
+    if (media && this.editor.draft.attachments.some(r => r.id === media))
+      this.editor.edit({ attachments: this.editor.draft.attachments.filter(r => r.id !== media) });
+    e.association = null;
+    if (!e.bytes_ref) { e.bytes_state = 'released'; this.memory.delete(e.selection_id); }
+  }
+
   async remove(id) {
     const e = this.find(id);
     if (e.owner.kind !== 'cycle' || e.owner.id !== this.editor.clientCycleId) throw Error('An image frozen in an earlier reply cannot be removed.');
@@ -279,13 +289,7 @@ export class Uploads {
       if (e.bytes_state === 'capturing') throw Error('Wait for the file to be saved before removing it.');
       if (e.bytes_ref) return this.removeLocalSelection(e);
     }
-    await this.transition(() => {
-      e.selected = false; e.version++;
-      const media = e.association?.media_id ?? e.retained_ref?.id;
-      if (media && this.editor.draft.attachments.some(r => r.id === media)) this.editor.edit({ attachments: this.editor.draft.attachments.filter(r => r.id !== media) });
-      e.association = null;
-      if (!e.bytes_ref) { e.bytes_state = 'released'; this.memory.delete(id); }
-    });
+    await this.transition(() => this.detachSelection(e));
     this.aborters.get(id)?.abort();
     this.schedule();
   }
@@ -298,7 +302,19 @@ export class Uploads {
     this.notify();
     try {
       this.aborters.get(id)?.abort();
-      await this.transition(() => { entry.remove_requested = true; entry.version++; });
+      await this.transition(() => {
+        if (!this.ownsSelection(entry)) throw Error('The file changed before it was removed. Try again.');
+        // Capture reserves a byte pointer before committing it. If Remove
+        // cancelled that capture, there are no durable bytes to retire.
+        if (!entry.bytes_ref && entry.bytes_state === 'memory-only') {
+          this.detachSelection(entry);
+          return;
+        }
+        if (entry.bytes_ref !== ref || entry.bytes_state !== 'durable')
+          throw Error('The file changed before it was removed. Try again.');
+        entry.remove_requested = true; entry.version++;
+      });
+      if (!entry.remove_requested) return;
       await this.running.get(id)?.catch(() => {});
       const editor = this.editor, version = editor.localVersion, selectionVersion = entry.version;
       const current = () => this.ownsSelection(entry) && entry.bytes_ref === ref && entry.version === selectionVersion &&
