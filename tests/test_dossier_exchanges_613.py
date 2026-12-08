@@ -8,7 +8,8 @@ import time
 from unittest.mock import patch
 
 from aim_next.cli import main
-from aim_next.migrations import MigrationError, migrate
+from aim_next.dossier_exchanges import EXCHANGE_UP
+from aim_next.migrations import STEPS, MigrationError, migrate
 from aim_next.profile import write_profile
 from aim_next.store import Store
 from reader_fixture import ReaderCase
@@ -51,7 +52,8 @@ class ExchangeCase(ReaderCase):
 
     def test_migration_rehearsal_preserves_rows_and_sequence_and_fences_rollback(self):
         root = self.opening["id"]
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, "90")["schema_version"], "90")
+        before_exchange, after_exchange, *_ = next(step for step in STEPS if step[2] is EXCHANGE_UP)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, before_exchange)["schema_version"], before_exchange)
         acts = 21667
         with sqlite3.connect(self.path) as db:
             db.executemany(
@@ -67,8 +69,8 @@ class ExchangeCase(ReaderCase):
         original = snapshot(self.path)
         existing = sorted(original["tables"])
         start = time.perf_counter()
-        result, written, replaced = observed_migrate(self.path, "test-instance", self.binding, "91", existing)
-        self.assertEqual(result["schema_version"], "91")
+        result, written, replaced = observed_migrate(self.path, "test-instance", self.binding, after_exchange, existing)
+        self.assertEqual(result["schema_version"], after_exchange)
         print("exchange migration rehearsal: %d rows in %.3fs" % (len(before), time.perf_counter() - start))
         upgraded = snapshot(self.path, original)
         self.assertEqual(set(upgraded["tables"]) - set(existing), {"message_exchanges"})
@@ -78,17 +80,17 @@ class ExchangeCase(ReaderCase):
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
         plan = self.sql("EXPLAIN QUERY PLAN SELECT id FROM message_exchanges WHERE continues=?", (root,))
         self.assertTrue(any("exchange_continues" in row[3] for row in plan), plan)
-        result, written, replaced = observed_migrate(self.path, "test-instance", self.binding, "90", existing)
-        self.assertEqual(result["schema_version"], "90")
+        result, written, replaced = observed_migrate(self.path, "test-instance", self.binding, before_exchange, existing)
+        self.assertEqual(result["schema_version"], before_exchange)
         self.assertEqual(changed_tables(original, snapshot(self.path, original), written=written,
                                         replaced=replaced, restored=True), [])
         self.assertEqual(self.sql("SELECT * FROM message_acts ORDER BY id"), before)
         self.assertEqual(self.sql("SELECT seq FROM sqlite_sequence WHERE name='message_acts'"), seq)
         self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='exchange_continues'"), [])
-        migrate(self.path, "test-instance", self.binding)
+        migrate(self.path, "test-instance", self.binding, STEPS[-1][1])
         message = self.committed(self.reply(root, exchange="Google"))["message_id"]
         with self.assertRaises(MigrationError) as error:
-            migrate(self.path, "test-instance", self.binding, "90")
+            migrate(self.path, "test-instance", self.binding, before_exchange)
         self.assertEqual(error.exception.code, "RECORDS_WOULD_BE_LOST")
         self.assertEqual(self.sql("SELECT count(*) FROM message_exchanges WHERE message_id=?",
                                   (message,)), [(1,)])
