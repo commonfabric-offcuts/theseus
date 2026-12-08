@@ -297,6 +297,26 @@ class Inputs(Seat):
         self.assertIn('changed since the folder was made', out.stdout)
         self.assertIn(str(replacement), out.stdout)
 
+    def test_retargeting_a_ship_override_directory_refuses_even_with_identical_bytes(self):
+        first = self.root / 'first-install'
+        second = self.root / 'second-install'
+        first.mkdir()
+        second.mkdir()
+        for install in (first, second):
+            shutil.copy(self.settings['ship'], install / 'ship.py')
+        selected = self.root / 'current-install'
+        selected.symlink_to(first, target_is_directory=True)
+        self.settings['ship'] = str(selected / 'ship.py')
+        self.write_config()
+        folder = self.folder()
+        (folder / 'MERGE-BODY.txt').write_text('body\n')
+        self.assertIn('INPUTS OK', self.run_kit('check_inputs.py', folder).stdout)
+        selected.unlink()
+        selected.symlink_to(second, target_is_directory=True)
+        out = self.run_kit('check_inputs.py', folder)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn(str(second / 'ship.py'), out.stdout)
+
     def test_a_second_folder_for_the_same_item_refuses(self):
         self.folder()
         self.assertIn('exists', self.run_kit('new_folder.sh', '1300').stdout)

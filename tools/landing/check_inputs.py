@@ -37,7 +37,8 @@ def kit_files(ship):
         files[name] = hashlib.sha256(path.read_bytes()).hexdigest()
     if not readable(ship):
         stop('external helper %s is missing or unreadable' % ship)
-    files[str(ship.absolute())] = hashlib.sha256(ship.read_bytes()).hexdigest()
+    selected = ship.resolve()
+    files[str(selected)] = hashlib.sha256(selected.read_bytes()).hexdigest()
     return files
 
 

@@ -4,7 +4,8 @@ The landing kit uses [the checkout’s ship.py](../tools/ship/ship.py) to read
 hosted turns and use the release worker’s stop-signal settings. Leave `ship`
 out of the [landing config](../tools/landing/config.example.json) to use that
 copy. An existing explicit `ship` path still selects its configured file.
-Landing input receipts record the selected file’s path and hash with the kit.
+The ordinary worker uses its input receipt to verify the selected file’s path
+and hash before preflight. The judged worker uses its admission and rehearsal checks.
 
 For standalone train commands, set `THESEUS_FLIGHT` to the installed
 `flight.py` alongside its `train_coordination.py` and `sibling_guard.py`.
