@@ -67,8 +67,13 @@ try {
       if (widest && box.right <= widest.right) continue;
       widest = { selector: element.localName + (element.classList[0] ? '.' + element.classList[0] : ''), right: box.right };
     }
+    const link = body.querySelector('.cover-wait-link');
+    const linkStyle = link && getComputedStyle(link);
+    const author = window.querySelector('.cover-window-author');
     return { width: bounds.width, right: bounds.right, widest,
-      scrollWidth: body.scrollWidth, clientWidth: body.clientWidth };
+      scrollWidth: body.scrollWidth, clientWidth: body.clientWidth,
+      linkEllipsizes: linkStyle?.textOverflow === 'ellipsis' && linkStyle.whiteSpace === 'nowrap',
+      fullAuthorShown: Boolean(author && author.scrollWidth <= author.clientWidth + 1) };
   });
 
   for (const [kind, id, button] of [
@@ -96,8 +101,9 @@ try {
         await page.mouse.up();
       }
       const geometry = await inspect(panel);
+      const coverContentFits = kind !== 'cover' || geometry.linkEllipsizes && geometry.fullAuthorShown;
       const passed = Math.abs(geometry.width - target) <= 1 && geometry.scrollWidth <= geometry.clientWidth &&
-        (geometry.widest?.right ?? 0) <= geometry.right + 1;
+        (geometry.widest?.right ?? 0) <= geometry.right + 1 && coverContentFits;
       rows.push({ kind, theme, target, ...geometry, passed });
       console.log(`${passed ? 'PASS' : 'FAIL'} ${kind} ${target}px: ${JSON.stringify(geometry)}`);
       await panel.screenshot({ path: join(output, `${kind}-${Math.round(target)}-${theme}.png`) });
