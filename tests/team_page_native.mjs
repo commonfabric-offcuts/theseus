@@ -10,7 +10,7 @@ const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const output = process.argv[2];
 const topicOnly = process.argv.includes('--topic-agents-only');
 await mkdir(output, { recursive: true });
-const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py', ...(topicOnly ? ['--long-agent'] : [])]);
+const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py', '--long-location', ...(topicOnly ? ['--long-agent'] : [])]);
 const fixture = fixtureControl(child);
 let browser, releasePage, endedSeatRefused = false, aboveReturns = 0;
 const cases = [];
@@ -95,7 +95,14 @@ try {
     assert.equal(await border(newAgent), await border(feed));
     assert.equal(await newAgent.innerText(), width === 390 ? '+ New' : '+ New agent');
     const location = card.locator('.agent-card-location');
-    assert.equal(await location.getAttribute('title'), 'Prepare the next build');
+    const locationName = 'Prepare the next build with the complete comparison and review evidence carried forward';
+    assert.equal(await location.getAttribute('title'), locationName);
+    const locationTitle = location.locator('.agent-card-location-title');
+    assert.equal(await locationTitle.count(), 1, 'the gallery caps the topic text inside the link');
+    assert.equal(await locationTitle.textContent(), locationName);
+    assert.ok(await locationTitle.evaluate(node =>
+      getComputedStyle(node).textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth));
+    assert.match(await card.locator('.agent-card-where').textContent(), / · Wrote (just now|.+ ago) · Hosted$/);
     assert.ok(await location.evaluate(node => node.clientWidth >= 10 * parseFloat(getComputedStyle(node).fontSize) / 2));
     if (width === 390) {
       const offset = await location.evaluate(node => {
@@ -133,9 +140,11 @@ try {
     assert.equal(await fromTopic.getAttribute('aria-expanded'), 'false');
     await page.locator('#messages').waitFor();
     await follow(memberPill);
-    await card.waitFor();
-    assert.equal(await card.evaluate(node => node === document.activeElement), true);
-    await follow(fromTopic);
+    const day = page.locator('[data-agent-view=agent-a]');
+    await day.waitFor();
+    const dayBack = day.getByRole('button', { name: '‹ Feed', exact: true });
+    assert.equal(await dayBack.evaluate(node => node === document.activeElement), true);
+    await follow(dayBack);
     assert.equal(await memberPill.evaluate(node => node === document.activeElement), true);
     if (topicOnly) {
       const visiting = await fixture.control({ method: 'topic-visitor-post' });

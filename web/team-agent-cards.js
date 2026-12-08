@@ -74,7 +74,7 @@ function topicRow(doc, item, viewer, openPost = false) {
   return cardFocusRow(row, 'topic:' + item.topic_id, item, link);
 }
 
-function makeSetup(page, row, doc) {
+export function makeAgentSetup(page, row, doc) {
   const panel = element(doc, 'section', 'agent-card-setup');
   const roles = element(doc, 'div', 'team-roles');
   if (row.actor_id === page.answer.coordinator_id) roles.append(element(doc, 'span', 'team-role coordinator', 'Coordinator'));
@@ -190,14 +190,16 @@ export class TeamCardViews {
       card.dataset.teamIdentityKind = 'agent';
       if (color) card.classList.add(`agent-${color}`);
       const title = element(doc, 'h2', 'person-pill');
-      title.append(page.button(row, 'agent', name, () => page.menu(row), 'pill-name'));
+      title.append(page.button(row, 'agent', name,
+        event => page.topicAgents.openAgent ? page.topicAgents.openAgent(row, { opener: event.currentTarget }) : page.menu(row), 'pill-name'));
       const waiting = page.topicAgents.waiting?.(row.actor_id);
       header.append(title);
       if (waiting?.count) header.append(page.button(row, 'for-you', `${waiting.count} for you`,
-        () => page.topicAgents.openWaiting(waiting.first), 'agent-card-for-you'));
+        event => page.topicAgents.openAgent ? page.topicAgents.openAgent(row, { waiting: waiting.first, opener: event.currentTarget })
+          : page.topicAgents.openWaiting(waiting.first), 'agent-card-for-you'));
     } else header.append(avatar, identity, status);
     card.append(header);
-    const panel = makeSetup(page, row, doc);
+    const panel = makeAgentSetup(page, row, doc);
     if (page.topicAgents && row.actor_id !== this.reader) {
       panel.append(page.button(row, 'color', 'Color…', event => page.topicAgents.color(row.actor_id, event.currentTarget)));
     }
@@ -228,7 +230,7 @@ export class TeamCardViews {
       const topics = element(doc, 'ul', 'agent-card-topic-list');
       section.append(heading, all, topics);
       card.append(where, section);
-      view = { card, row, where, topics, all };
+      view = { card, row, where, topics, all, gallery: Boolean(page.topicAgents) };
       this.nodes.set(row.actor_id, view);
       this.paintTopics(view, this.cache.get(row.actor_id)?.value);
       card.append(this.outputs.section(page, row, name));
@@ -282,6 +284,15 @@ export class TeamCardViews {
     return card;
   }
 
+  mountDaySide(page, host, row) {
+    const { actor_id: actor } = row;
+    host.append(this.outputs.section(page, row, row.name || actor, { limit: 6 }));
+    this.calendar.mount(host, row, { bars: true });
+    this.visible.add(actor);
+    void this.outputs.load([actor]);
+    void this.calendar.refresh();
+  }
+
   async renderDayOutputs(container, { outputs, releases }) {
     if (!outputs.length && !releases.length) {
       container.append(element(this.doc, 'p', 'agent-card-empty', 'None recorded that day'));
@@ -302,7 +313,7 @@ export class TeamCardViews {
 
   paintTopics(view, value) {
     const { doc } = this;
-    const { row, topics, where, all } = view;
+    const { row, topics, where, all, gallery } = view;
     const revision = JSON.stringify(value ?? null);
     if (view.revision === revision) return;
     view.revision = revision;
@@ -318,15 +329,15 @@ export class TeamCardViews {
       where.replaceChildren();
       if (view.locationLink) {
         view.locationLink.dataset.agentCardFocus = 'location';
-        if (this.host.classList.contains('topic-agents-page')) {
+        if (gallery) {
           view.locationLink.replaceChildren(element(doc, 'span', 'agent-card-location-title', location.title));
         }
         where.append(busy ? 'Working in ' : 'Last worked in ', view.locationLink);
         if (location.more > 0) where.append(element(doc, 'span', 'agent-card-location-count', ` +${location.more}`));
       } else if (Number.isFinite(lastWrote)) {
-        where.textContent = this.host.classList.contains('topic-agents-page') ? '' : `Last wrote ${date.format(lastWrote)}`;
+        where.textContent = gallery ? '' : `Last wrote ${date.format(lastWrote)}`;
       }
-      if (this.host.classList.contains('topic-agents-page')) {
+      if (gallery) {
         if (Number.isFinite(lastWrote)) {
           const ago = Math.floor((Date.now() - lastWrote) / MINUTE);
           where.append(where.textContent ? ' · ' : '', ago < 1 ? 'Wrote just now' : `Wrote ${cardDuration(lastWrote, Date.now())} ago`);

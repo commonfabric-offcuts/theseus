@@ -114,7 +114,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine } from './pipeline.mjs';
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
-import { followTeamCommits, HealthTeamLink, loadTeamCardViews, TeamPage } from './team-page.mjs';
+import { followTeamCommits, HealthTeamLink, loadTeamAgentDay, loadTeamCardViews, TeamPage } from './team-page.mjs';
 import { glyph } from './glyphs.mjs';
 import { PeopleAdminPage } from './people-admin-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
@@ -158,7 +158,7 @@ import { headerClick } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
-import { configureCoverActions, copyOfCover } from './dossier-cover.mjs';
+import { configureCoverActions, copyOfCover, coverOf, coverSheet } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, formatWords, redrawMessageWords } from './message-format.mjs';
 import { TextDisplayPreferences } from './text-display-rules.mjs';
@@ -933,7 +933,10 @@ function changed(editor) {
     reader.paintStatus();
     paintVersionButton($('review-versions'), reader.editor);
   }
-  if (inline?.editor === editor) inline.paintStatus();
+  if (inline?.editor === editor) {
+    inline.paintStatus();
+    topicAgents?.day?.paintDraft();
+  }
   else inline?.dossier?.paintReply();
   cardReplies?.paint(editor);
   invalidateComparison(editor);
@@ -1637,7 +1640,7 @@ function rememberEditBodyClick(id, card, event, opened) {
 }
 // act: what the person's act of reading captured (Marks.capture), for a card
 // or Read it; every other open passes none and clears nothing.
-async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null } = {}) {
+async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null, replyTopicId = topic.id } = {}) {
   if (holdCardReplyRestores) { status('Reply recovery is not ready.'); return null; }
   if (reader.pendingSource) reader.finishClose();
   if (ref.kind === 'message') clearVisitNew(ref.id);
@@ -1654,7 +1657,7 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
       previewSource: (source, token) => topicUnavailable || authorityReviewPending()
         ? null : reader.showAdmittedSource(source, { opener, topics: [currentTopic], token }),
     } : {};
-    const presentation = await marks.open(registry, ref, { topicId: topic.id, opener, mode, replyCard, fromCardReply, timing, ...preview }, act);
+    const presentation = await marks.open(registry, ref, { topicId: replyTopicId, opener, mode, replyCard, fromCardReply, timing, ...preview }, act);
     // A cancelled open can resolve null. Even a returned presentation must
     // still be the current, available source actually shown by the Reader.
     const source = presentation?.source;
@@ -3721,10 +3724,11 @@ async function answerFromReader(item, choice) {
 // Reply, or Return, on a lit message: the Reader opens on it with the cursor
 // in the reply, and nothing quoted until the reader selects a passage. Return
 // on a passage lit on its card, or words selected there (chosen), quotes them.
-async function replyMessage(id, card, chosen = null) {
+async function replyMessage(id, card, chosen = null, replyTopicId = null) {
   const timing = beginTiming('reply_open');
-  await openSource({ kind: 'message', id }, card, marks.capture(id), 'reply', null, { timing });
-  if (!reader.dialog.open || registry.current?.source?.source_ref?.id !== id) { timingCall(timing, 'retire'); return; }
+  await openSource({ kind: 'message', id }, card, marks.capture(id), 'reply', null, { timing, ...(replyTopicId && { replyTopicId }) });
+  if (!reader.dialog.open || registry.current?.source?.source_ref?.id !== id ||
+      (replyTopicId && registry.current.editors.reply.context.topicId !== replyTopicId)) { timingCall(timing, 'retire'); return; }
   if (chosen) reader.quoteFrom({ kind: 'message', id }, chosen); else reader.reply({ kind: 'message', id });
   if (reader.dialog.contains(document.activeElement) && document.activeElement?.matches('textarea, [contenteditable=true]')) timingCall(timing, 'endpoint', 'reply_focused');
   timingCall(timing, 'finish', timingCall(timing, 'hasEndpoint', 'reply_focused') ? 'complete' : 'incomplete', null);
@@ -6455,6 +6459,7 @@ async function initialize() {
     renderPending: () => paintReview(),
     retry: () => run(() => holdCardReplyRestores ? recoverTopicWriting() : retryInline()),
     people: whisperPeople,
+    composerClosed: () => topicAgents?.day?.paintDraft(),
     recipientsPainted: names => { if (here?.conversation || answering.size) answeredBy(inline, $('inline-composer').querySelector('.audience'), names, Boolean(here?.conversation)); },
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
@@ -7979,12 +7984,14 @@ function closeTopicAgents(restore = true) {
   if (!showing) return;
   topicAgents = null;
   showing.refresh?.dispose();
+  showing.day?.dispose();
   showing.cards?.dispose();
   showing.page?.closeSheet();
   showing.host.replaceChildren();
   showing.host.classList.remove('topic-agents-page');
   showing.host.hidden = true;
   delete document.body.dataset.topicAgents;
+  delete document.body.dataset.agentDay;
   const toggle = $('topic-team-link');
   toggle.setAttribute('aria-expanded', 'false');
   if (!restore) return;
@@ -8002,7 +8009,11 @@ function showMessageAuthorInAgents(item, opener) {
 async function showTopicAgents({ member = null, opener = null, setup = false, sourceName = null } = {}) {
   if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
   if (topicAgents) {
-    if (member) topicAgents.page?.focusAgent(member, setup, sourceName);
+    if (member) {
+      const row = topicAgents.page?.answer?.items.find(item => item.actor_id === member && item.kind !== 'person');
+      if (row) await topicAgents.openAgent(row, { setup });
+      else topicAgents.page?.focusAgent(member, setup, sourceName);
+    }
     return;
   }
   const host = $('team-page'), toggle = $('topic-team-link'), workspace = topic.workspace_id;
@@ -8016,19 +8027,23 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
   toggle.setAttribute('aria-expanded', 'true');
   document.body.dataset.topicAgents = '';
   window.scrollTo({ top: 0, behavior: 'instant' });
-  let CardViews;
-  try { ({ TeamCardViews: CardViews } = await loadTeamCardViews()); }
+  let CardViews, makeSetup;
+  try { ({ TeamCardViews: CardViews, makeAgentSetup: makeSetup } = await loadTeamCardViews()); }
   catch {
     if (current()) open.textContent = 'Agents could not open. Return to the feed and try again.';
     return;
   }
   if (!current()) return;
-  host.replaceChildren();
-  const cards = showing.cards = new CardViews({ host, workspace, reader: bootstrap.actor,
+  const list = node('div', undefined, 'topic-agents-list');
+  host.replaceChildren(list);
+  const cardOptions = {
+    workspace, reader: bootstrap.actor,
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
-    read: async (name, args) => checkedView(await api.view(name, args, { readClass: 'background' }), bootstrap.instance_id) });
-  const page = showing.page = new TeamPage({ host, workspace, member, cards, current, color: colorShown,
+    read: async (name, args) => checkedView(await api.view(name, args, { readClass: 'background' }), bootstrap.instance_id),
+  };
+  const cards = showing.cards = new CardViews({ host: list, ...cardOptions });
+  const page = showing.page = new TeamPage({ host: list, workspace, member, cards, current, color: colorShown,
     read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),
@@ -8040,9 +8055,98 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
         closeTopicAgents(false);
         run(() => landOnMessage(id, { dossier: true, highlight: true }));
       },
+      openAgent: (row, options) => run(() => showing.openAgent(row, options)),
     },
   });
-  showing.refresh = followTeamCommits({ load: () => page.load(), live, onError: failed });
+  // The shared Team dialog remains available when the gallery is hidden.
+  host.append(page.sheet);
+  showing.openAgent = async (row, { setup: editing = false, waiting = null, opener: fromList = null } = {}) => {
+    const request = showing.dayRequest = Symbol();
+    const { TeamAgentDay } = await loadTeamAgentDay();
+    if (!current() || showing.dayRequest !== request) return;
+    showing.day?.dispose();
+    page.closeSheet();
+    list.hidden = true;
+    document.body.dataset.agentDay = '';
+    const dayCards = new CardViews({ host, ...cardOptions });
+    const id = row.actor_id;
+    const still = () => current() && showing.day === day && showing.dayRequest === request;
+    const goBack = () => {
+      if (!fromList) return closeTopicAgents();
+      day.dispose();
+      showing.day = null;
+      list.hidden = false;
+      delete document.body.dataset.agentDay;
+      const focus = fromList.isConnected ? fromList : page.back;
+      focus.focus({ preventScroll: true });
+    };
+    const day = showing.day = new TeamAgentDay({
+      host, actor: id, current: still, nameOf: displayActor, colorOf: colorShown,
+      back: goBack, backLabel: fromList ? '‹ Agents' : '‹ Feed',
+      read: async (section, cursor) => {
+        const answer = checkedView(await api.view('workspace_team_agent_dossiers', {
+          workspace_id: workspace, topic_id: topic.id, actor_id: id, ...(section && { section, cursor }),
+        }, { readClass: 'foreground', whileBusy: still }), bootstrap.instance_id);
+        if (answer.workspace_id !== workspace || answer.topic_id !== topic.id || answer.actor_id !== id)
+          throw Error('The agent’s dossiers could not be confirmed.');
+        return answer;
+      },
+      navigate: (targetTopic, root, anchor) => run(() => {
+        if (targetTopic !== topic.id) return openDestination({ ...topicTarget(targetTopic, root), land: 'dossier' }, anchor.textContent, anchor);
+        closeTopicAgents(false);
+        return landOnMessage(root, { dossier: true, highlight: true });
+      }),
+      draft: () => still() ? inline.agentDraft(id)?.draft.body ?? null : null,
+      write: (body, prior) => still() && inline.writeToAgent(id, body, prior),
+      openComposer: () => { if (still()) inline.pop(); },
+      send: body => {
+        if (!still()) throw Error('Return to this agent before sending.');
+        return inline.sendToAgent(id, body);
+      },
+      reply: (targetTopic, message, anchor) => run(() => replyMessage(message, anchor, null, targetTopic)),
+      cover: {
+        title: item => item.title || coverOf(item)?.stands?.split('\n')[0] || 'Untitled dossier',
+        replyTarget: item => item.reply_to ?? item.root_id,
+        draw: (item, previous) => {
+          const cover = coverOf(item);
+          return cover ? coverSheet(document, cover, {
+            viewer: bootstrap.actor, nameOf: displayActor, topicId: item.topic_id, rootId: item.root_id,
+            readOnly: item.topic_id !== topic.id, current: still,
+          }, previous) : null;
+        },
+      },
+      side: {
+        mount: (column, item) => dayCards.mountDaySide(page, column, item),
+        dispose: () => dayCards.dispose(),
+        canSetup: item => item.kind === 'mac' || item.kind === 'hosted',
+        setup: item => {
+          const panel = makeSetup(page, item, document);
+          if (id !== bootstrap.actor) panel.append(page.button(item, 'color', 'Color…',
+            event => run(() => pickColor(id, event.currentTarget))));
+          return panel;
+        },
+        openQueue: (item, kind, control) => {
+          page.buttons.get(id)?.set(kind, control);
+          page.openList(item, kind, kind);
+        },
+      },
+    });
+    if (editing && !day.gear.hidden) {
+      day.paintIdentity(row);
+      if (!day.gear.hidden) day.setup(true);
+    }
+    await day.load(row);
+    if (still() && waiting) {
+      const card = day.landWaiting(waiting);
+      if (card) lightWaitingCard(card);
+    }
+  };
+  showing.refresh = followTeamCommits({ load: async () => {
+    const loaded = await page.load();
+    if (current() && showing.day) await showing.day.load(page.answer?.items.find(row =>
+      row.actor_id === showing.day.actor && !row.retired && row.seat_state !== 'ended'));
+    return loaded;
+  }, live, onError: failed });
   page.back.focus({ preventScroll: true });
   await showing.refresh.refresh();
 }

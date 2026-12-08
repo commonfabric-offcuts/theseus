@@ -17,6 +17,10 @@ const teamCardModule = './team-agent-cards.js';
 export function loadTeamCardViews() {
   return import(teamCardModule);
 }
+const teamAgentDayModule = './team-agent-day.js';
+export function loadTeamAgentDay() {
+  return import(teamAgentDayModule);
+}
 
 const filters = [
   { id: 'everyone', label: 'Everyone', empty: 'No team members to show.' },
@@ -359,7 +363,11 @@ export class TeamPage {
         this.showOutside(Boolean(this.outside && this.additions.snapshot));
       }
       if (this.member) {
-        if (this.topicAgents) this.focusAgent(this.member, this.topicAgents.setup, this.topicAgents.sourceName);
+        if (this.topicAgents) {
+          const row = answer.items.find(item => item.actor_id === this.member && topicAgent(item));
+          if (row && this.topicAgents.openAgent) this.topicAgents.openAgent(row, { setup: this.topicAgents.setup });
+          else this.focusAgent(this.member, this.topicAgents.setup, this.topicAgents.sourceName);
+        }
         const card = [...this.grid.children].find(child => child.dataset.teamActor === this.member);
         this.member = null;
         if (card && !this.topicAgents) {
