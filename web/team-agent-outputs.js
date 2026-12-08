@@ -217,27 +217,32 @@ export class TeamCardOutputs {
       if (current.isConnected) current.focus();
     });
     dialog.showModal();
-    let cursor;
+    let cursor, pagingStatus = '';
+    const showPagingStatus = words => {
+      pagingStatus = words;
+      status.textContent = words;
+    };
     const load = async () => {
       if (cursor === null || more.getAttribute('aria-disabled') === 'true') return;
       more.setAttribute('aria-disabled', 'true');
-      status.textContent = 'Reading outputs…';
+      showPagingStatus('Reading outputs…');
       try {
         const answer = await this.read('workspace_team_card_output_history', {
           workspace_id: this.workspace, actor_id: actor, limit: 24, ...(cursor != null && {cursor}),
         });
         if (!dialog.open) return;
         const page = renderAgentOutputTiles(doc, answer.outputs, {
-          openPdf: this.openPdf, onError: words => { status.textContent = words; },
+          openPdf: this.openPdf, onError: words => { status.textContent = words || pagingStatus; },
         });
         grid.append(...page.children);
         cursor = answer.next_cursor ?? null;
-        status.textContent = grid.childElementCount ? '' : 'No outputs recorded';
         more.textContent = 'More';
         more.hidden = more.hidden && cursor === null;
+        showPagingStatus(!grid.childElementCount ? 'No outputs recorded'
+          : cursor === null && !more.hidden ? 'No more outputs' : '');
       } catch {
         if (!dialog.open) return;
-        status.textContent = 'Outputs could not be read.';
+        showPagingStatus('Outputs could not be read.');
         more.textContent = 'Retry';
         more.hidden = false;
       } finally { more.setAttribute('aria-disabled', String(cursor === null)); }
