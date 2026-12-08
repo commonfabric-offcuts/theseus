@@ -243,9 +243,9 @@ def install(config_path, launch_agents, signal_private, signal_origin, seat_prof
 
 
 
-def _check_roster_start(config):
+def _check_roster_start(config, runner):
     try:
-        verify_bootstrap_rules(config.instance)
+        verify_bootstrap_rules(config.instance, runner)
     except Refusal as error:
         raise deploy.Refused(error.message) from error
 
@@ -258,7 +258,7 @@ def stage_boot(config_path, output):
     server, runner = _bound_profiles(config)
     user = pwd.getpwuid(os.getuid()).pw_name
     with _login_lock(config):
-        _check_roster_start(config)
+        _check_roster_start(config, runner)
         output.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = output.lstat()
         require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
@@ -441,7 +441,7 @@ def boot(config_path, kind, expected_binding):
     require(_binding_digest(server, runner) == expected_binding, "the login job binds a different instance or authority")
     with _login_lock(config) as folder:
         if kind == "runner":
-            _check_roster_start(config)
+            _check_roster_start(config, runner)
         git = ["git", "-C", str(config.live)]
         status = deploy.run(git + ["status", "--porcelain", "--untracked-files=no"])
         head = deploy.run(git + ["rev-parse", "HEAD"])

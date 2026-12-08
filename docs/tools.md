@@ -871,7 +871,8 @@ boot using the same startup probes, run records and logs as the login jobs.
 Staging writes the files. Installation is a separate operator action. The
 managed runner checks first-start readiness for a fresh roster with repository
 seats. Its readiness record is bound to the instance and authority, so normal
-membership changes can take effect after first start.
+membership changes can take effect after first start. Keep the rules page
+published for managed runner startup.
 
 For an installation, use the approved staged files in
 `/Library/LaunchDaemons` with the ownership and mode required by the system

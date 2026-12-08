@@ -156,26 +156,29 @@ def _record_checked(marker):
     _sync_directory(marker.parent)
 
 
-def verify_bootstrap_rules(instance):
-    """Fence managed first startup for rosters that reuse standing seats."""
+def verify_bootstrap_rules(instance, selected):
+    """Keep roster rules readable when starting the managed runner."""
     if not any(os.path.lexists(instance / name) for name in ("bootstrap-plan.json", "bootstrap.json")):
         return
     receipt, profile = _bound_bootstrap(instance)
+    if (profile.instance_id != selected.instance_id or profile.db_path != selected.db_path
+            or profile.binding != selected.binding):
+        raise Refusal("BINDING_MISMATCH", "The bootstrap owner profile and managed runner bind different authorities.")
     standing = _standing_seats(receipt)
     if not standing:
         return
     outcome = _identifier(receipt.get("pipeline"), "pipeline outcome")
     marker = _checked_marker(instance, profile, outcome)
-    if _checked(marker):
-        return
+    checked = _checked(marker)
     store = profile.store()
     owner = profile.actor_id
-    scope = _standing_scope(store, owner, outcome, standing)
+    scope = {"kind": "workspace", "id": outcome} if checked else _standing_scope(store, owner, outcome, standing)
     item = _find_rules(store, owner, scope)
     if item is None:
-        raise Refusal("FIRST_START_RULES_REQUIRED", "Run first-start to publish the rules before managed startup.")
+        raise Refusal("FIRST_START_RULES_REQUIRED", "Publish the outcome's rules before managed startup.")
     _published_rules(store, owner, scope, item)
-    _record_checked(marker)
+    if not checked:
+        _record_checked(marker)
 
 
 def prepare(instance, rules):

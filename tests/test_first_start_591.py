@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import io
 import json
 import shutil
@@ -10,7 +11,8 @@ import unittest
 from unittest.mock import patch
 
 from aim_next import admin, bootstrap
-from aim_next.first_start import RULES_TITLE, prepare
+from aim_next.contract import Refusal
+from aim_next.first_start import RULES_TITLE, prepare, verify_bootstrap_rules
 from aim_next.profile import load_profile
 from tools import deploy, setup_instance
 
@@ -130,11 +132,11 @@ class FirstStart(unittest.TestCase):
         output = self.root / "staged"
         config = deploy.load_config(config_path)
         binding = setup_instance._binding_digest(*setup_instance._bound_profiles(config))
-        with self.assertRaisesRegex(deploy.Refused, "Run first-start"):
+        with self.assertRaisesRegex(deploy.Refused, "Publish the outcome"):
             setup_instance.stage_boot(config_path, output)
         self.assertFalse(output.exists())
         with patch("tools.setup_instance._server", side_effect=AssertionError("started before rules")):
-            with self.assertRaisesRegex(deploy.Refused, "Run first-start"):
+            with self.assertRaisesRegex(deploy.Refused, "Publish the outcome"):
                 setup_instance.boot(config_path, "runner", binding)
 
         prepare(self.instance, self.rules)
@@ -144,3 +146,21 @@ class FirstStart(unittest.TestCase):
         bootstrap._core(store, owner.actor_id, {"workspace_id": "first-steps"}, "workspace.member_set",
                         {"actor_id": "coder", "present": False}, workspace_revision=workspace["version"])
         self.assertEqual(len(setup_instance.stage_boot(config_path, output)), 2)
+
+        scope = {"kind": "workspace", "id": "first-steps"}
+        page = store.view(owner.actor_id, "memory_items", {"owner_scope": scope})["items"][0]
+        bootstrap._core(store, owner.actor_id, {"item_id": page["id"]}, "memory.revise",
+                        {"title": "Older rules", "body": self.rules.read_text(), "attachments": [], "references": []},
+                        item_revision=page["revision"])
+        with patch("tools.setup_instance._server", side_effect=AssertionError("started without current rules")):
+            with self.assertRaisesRegex(deploy.Refused, "Publish the outcome"):
+                setup_instance.boot(config_path, "runner", binding)
+
+    def test_managed_readiness_refuses_a_different_authority_without_reading_rules(self):
+        receipt = self.bootstrap()
+        prepare(self.instance, self.rules)
+        profile = load_profile(receipt["owner_profile"])
+        with patch("aim_next.profile.Profile.store", side_effect=AssertionError("opened the old store")):
+            with self.assertRaises(Refusal) as failure:
+                verify_bootstrap_rules(self.instance, replace(profile, authority_epoch="different-epoch"))
+        self.assertEqual(failure.exception.code, "BINDING_MISMATCH")
