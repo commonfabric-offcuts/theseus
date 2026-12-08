@@ -186,6 +186,10 @@ with `aim-next state TOPIC waiting`. A note can record a reason such as a timed
 slot. Setting the topic to Active clears that hold. An outgoing Ask to the outcome owner does
 not by itself defer an idle builder wake.
 
+In first-steps, approved source pieces wait to combine. Build Master owns the
+release piece in Combine and Checks. If a failed check or carry needs a source
+repair, Build Master tells the builder and returns the source to Build.
+
 The private hosted runner event log writes `restart_resume` with the lane,
 source attempt, release number when verified, outcome and reason. It records a wake after
 Core confirms the hand or reconciles a native start. It also records why a
