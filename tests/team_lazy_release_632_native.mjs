@@ -43,7 +43,7 @@ async function check(engine, width, theme, action, failure) {
     const add = page.getByRole('button', { name: /^\+ New agent$/i });
     const form = page.locator('.agent-creation-card');
     const agents = page.locator('#topic-team-link');
-    const all = page.getByRole('button', { name: /^All agents · / });
+    const all = page.getByRole('radio', { name: /^All agents · / });
     await page.goto(url);
     await ready();
     const historyBefore = await page.evaluate(() => {
@@ -142,7 +142,7 @@ async function check(engine, width, theme, action, failure) {
           await card.waitFor();
         }
         if (directTeam) {
-          assert.equal(await all.getAttribute('aria-pressed'), 'true');
+          assert.equal(await all.getAttribute('aria-checked'), 'true');
           const outcome = form.locator('[data-outcome=w1]');
           await outcome.waitFor();
           assert.equal(await outcome.getAttribute('aria-pressed'), 'false');
