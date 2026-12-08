@@ -1563,7 +1563,8 @@ def main():
                         command("draft.save", prefix + "-save", {
                             "source_ref": {"kind": "new_topic", "id": prefix + "-opening", "workspace_id": workspace},
                             "topic_id": topic_id, "generation": prefix + "-generation", "body": request["body"],
-                            "addressees": [actor], "intent": "ask", "opening": {"workspace_id": workspace, "title": "Asked elsewhere", "participants": [actor]}},
+                            "addressees": [actor], "intent": "tell" if request.get("tell") else "ask",
+                            "opening": {"workspace_id": workspace, "title": "Asked elsewhere", "participants": [actor]}},
                             {"draft_id": prefix + "-draft"}, {"draft_revision": 0}, sender=agent)
                         command("submission.prepare", prefix + "-prepare", {"draft_id": prefix + "-draft", "submission_id": prefix + "-submission",
                                                                            "send_operation_id": prefix + "-send"},

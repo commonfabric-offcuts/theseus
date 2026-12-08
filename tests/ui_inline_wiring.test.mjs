@@ -2478,6 +2478,14 @@ const add = async (host, id) => {
   input.onkeydown({ key: 'Enter', isComposing: false, repeat: false, preventDefault() {}, stopPropagation() {} });
   await drain();
 };
+const addToTopic = async (host, id) => {
+  const opener = walk(host).find(node => node.className === 'choice-chip add-chip');
+  if (opener['aria-expanded'] !== 'true') opener.onclick();
+  const chip = walk(host).find(node => node.dataset?.id === id);
+  assert.ok(chip, `the team offers ${id}`);
+  await chip.onclick();
+  await drain();
+};
 // Return in the composer's small field names someone else.
 const nameIn = (f, id, name) => { f.get(id).value = name; f.get(id).handlers.keydown({ key: 'Enter', isComposing: false, repeat: false, preventDefault() {}, stopPropagation() {} }); };
 const removeButton = (host, id) => walk(host).find(node => node['aria-label'] === `Remove ${id}`);
@@ -2486,7 +2494,7 @@ const sentOf = (f, kind, field) => JSON.parse(JSON.stringify(f.calls.filter(call
 const focusIn = (f, list) => { for (const [, name, fn] of f.events) if (name === 'focusin') fn({ target: { getAttribute: key => key === 'list' ? list : null } }); };
 const drain = async () => { for (let n = 0; n < 6; n++) await new Promise(setImmediate); };
 
-test('a topic\'s manager adds and removes participants from the directory, and the composer offers the team and participants', async () => {
+test('a topic\'s manager adds team members and removes participants, and the composer offers the team and participants', async () => {
   const f = fixture();
   pickerApi(f);
   await f.initialize();
@@ -2494,12 +2502,14 @@ test('a topic\'s manager adds and removes participants from the directory, and t
   assert.deepEqual(f.get('directory-names').children.map(option => [option.value, option.label]), [['tony', 'Tony · human']]);
   assert.deepEqual(f.get('addressable-names').children.map(option => [option.value, option.label ?? null]),
     [['fixture-person', 'Fixture · human'], ['ally', 'Ally · agent'], ['fable', 'agent']], 'team entries, which carry names, come first');
-  await add(f.get('participants'), 'tony');
+  await addToTopic(f.get('participants'), 'ally');
+  assert.equal(walk(f.get('participants')).some(node => node.dataset?.id === 'tony'), false);
+  assert.equal(walk(f.get('participants')).some(node => node.tagName === 'INPUT'), false);
   await removeButton(f.get('participants'), 'fable').onclick();
   assert.deepEqual(sentOf(f, 'participation.set', 'topic_revision'),
-    [[3, { actor_id: 'tony', present: true }], [3, { actor_id: 'fable', present: false }], [4, { actor_id: 'fable', present: false }]],
+    [[3, { actor_id: 'ally', present: true }], [3, { actor_id: 'fable', present: false }], [4, { actor_id: 'fable', present: false }]],
     'a remove sends present:false; sent at a revision the add had moved on, it is sent once more at the current one');
-  assert.deepEqual(f.pickers.participants.map(row => row.actor_id), ['fixture-person', 'tony']);
+  assert.deepEqual(f.pickers.participants.map(row => row.actor_id), ['fixture-person', 'ally']);
   assert.ok(f.events.some(([kind]) => kind === 'request'), 'a change asks for fresh views');
   assert.equal(walk(f.get('participants')).find(node => node.className === 'notice').hidden, true);
 });
@@ -2509,12 +2519,13 @@ test('a conflict that persists is said plainly, and a disabled person is not off
   pickerApi(f);
   f.pickers.members[1].enabled = false;
   f.pickers.participants[1].enabled = false;
+  f.pickers.members.push({ actor_id: 'tony', kind: 'human', name: 'Tony', enabled: true });
   await f.initialize();
   await drain();
-  assert.deepEqual(f.get('addressable-names').children.map(option => option.value), ['fixture-person']);
+  assert.deepEqual(f.get('addressable-names').children.map(option => option.value), ['fixture-person', 'tony']);
   const command = f.api.command;
   f.api.command = async envelope => { f.pickers.topic.version += 1; return command(envelope); };
-  await add(f.get('participants'), 'tony');
+  await addToTopic(f.get('participants'), 'tony');
   assert.equal(walk(f.get('participants')).find(node => node.className === 'notice').textContent, 'Someone else changed this at the same moment. Try again.');
   assert.equal(sentOf(f, 'participation.set', 'topic_revision').length, 2, 'one more send, never a loop');
 });
@@ -2523,14 +2534,17 @@ test('a topic\'s creator who does not own the outcome manages its participants; 
   const creator = fixture();
   pickerApi(creator, { topic: { owner_id: 'tony', creator_id: 'fixture-person' } });
   await creator.initialize();
-  assert.ok(walk(creator.get('participants')).find(node => node.textContent === '+ Add'), 'its manager is offered "+ Add"');
+  const opener = walk(creator.get('participants')).find(node => node.className === 'choice-chip add-chip');
+  assert.ok(opener, 'its manager is offered "+ Add"');
+  assert.equal(removeButton(creator.get('participants'), 'fable'), undefined);
+  opener.onclick();
   assert.ok(removeButton(creator.get('participants'), 'fable'));
 
   const f = fixture();
   pickerApi(f, { topic: { owner_id: 'tony', creator_id: 'tony' } });
   await f.initialize();
   const nodes = walk(f.get('participants'));
-  assert.deepEqual([nodes.find(node => node.className === 'people-add').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.textContent === '+ Add')], [true, false, false]);
+  assert.deepEqual([nodes.find(node => node.className === 'people-add topic-add-row').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.textContent === '+ Add')], [true, false, false]);
   // A pill's words, as the DOM's textContent gives them: the name is a span inside it, an agent's a button.
   assert.deepEqual(nodes.filter(isPill).map(node => node.children.map(child => child.textContent ?? child).join('')), ['fixture-person', 'fable']);
 });

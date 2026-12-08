@@ -851,6 +851,33 @@ The review ask for each card slice attaches its comparison.json alongside
 the usual release-speed gate evidence. Use --quick to exercise the harness
 on short windows and a small fixture.
 
+### Measure speed margins on a new machine
+
+Before the first landing speed gate on a new machine, run both production-size
+speed harnesses against the same verified commit on that machine:
+
+```sh
+/usr/bin/python3 -I tools/machine_speed.py --repo CHECKOUT \
+  --commit VERIFIED_FULL_SHA --out NEW_EVIDENCE_DIR
+```
+
+The command runs four pairs of each harness in sequence. Allow about an hour on
+an otherwise idle machine, including fixture creation. `--rounds 1` runs one production-size pair of each
+for a rehearsal. `--fixture-revision` pins the eight-agent seed to a different
+full commit when comparing machines with a shared fixture recipe. The default
+seed comes from `--commit`. The usual Chrome for Testing, playwright-core and
+Node selection applies, with overrides `--chrome`, `--playwright` and `--node`.
+
+`machine-speed.json` names the measured commit, fixture, browser and harnesses.
+For every release measure it gives the count, range and median, plus the margin
+to its current target at the median and high reading. The agent-card section
+reports the same figures for successful Core store timings of the card data
+views against the 20 ms line. It reports the Team roster separately and counts
+successful, failed and unfinished requests for each view. Negative margins
+show readings above the line. Each round keeps the original browser
+traces and summaries beside the report. Use the report and exact receipts as
+first-landing evidence. Both harnesses measure disposable fixtures.
+
 ## Dev Mac reboot setup
 
 Stage the server and runner jobs as the instance operator, using an existing
