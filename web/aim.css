@@ -1532,6 +1532,7 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
 .message-card:has(> .message-edit-in-card) > :is(.message-preview,.message-preview-cue){display:none}
 .message-edit-in-card,.message-edit-in-card .message-edit-field{min-width:0;max-width:100%}
 .message-edit-in-card .message-edit-field{field-sizing:content;width:100%;box-sizing:border-box}
+.message-edit-in-card .message-edit-conflict{background:transparent}
 .message-edit-in-card button:not(.primary){background:transparent;color:inherit}
 .message-edit-in-card button:not(.primary):hover{background:color-mix(in srgb,currentColor 12%,transparent)}
 .own-message .message-edit-in-card button.primary{color:#0b2019}
