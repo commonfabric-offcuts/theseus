@@ -49,8 +49,9 @@ class ExchangeCase(ReaderCase):
         recent_signs = self.tell(signs_detail, body="The signs are finished.")
         feed = self.store.view("owner", "topic_dossiers", {"topic_id": "t1"})
         by_id = {row["id"]: row for row in feed["items"]}
-        self.assertIn(supplies, by_id)
-        self.assertIn(signs, by_id)
+        self.assertTrue(by_id[supplies]["dossier_layout_extra"])
+        self.assertTrue(by_id[signs]["dossier_layout_extra"])
+        self.assertNotIn("dossier_layout_extra", by_id[recent_signs])
         self.assertIsNone(next(row["message_cursor"] for row in feed["dossiers"] if row["root_id"] == root))
         summary = by_id[recent_supplies]["dossier_exchange"]
         self.assertEqual((summary["id"], summary["label"], summary["count"], summary["state"]),

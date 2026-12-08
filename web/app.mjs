@@ -2337,7 +2337,7 @@ function paintViews(kind, reactionId = null) {
   for (const item of messages ? [...messages.values()].sort((a, b) => b.seq - a.seq) : []) {
     let card = messageEntries.get(item.id);
     if (!card) {
-      const defer = item.dossier_exchange?.labelled && item.author_id !== bootstrap.actor &&
+      const defer = (item.dossier_layout_extra || item.dossier_exchange?.labelled && item.author_id !== bootstrap.actor) &&
         !item.yours?.note && !item.yours?.reply && !item.removal;
       const entry = defer ? exchangePlaceholder(item) : messageCards.create(item);
       // Insert before the composer, retaining the message's ordinary sequence.

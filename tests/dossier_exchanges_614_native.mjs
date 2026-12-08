@@ -204,10 +204,10 @@ try {
       await page.waitForFunction(id => document.activeElement?.closest('.reply-stack')?.dataset.dossier === id, destination);
       if (mode === 'long') {
         const draft = 'Keep this reply on the supplies card.';
-        await control({ method: 'private_writing', message_id: supplies, kind: 'reply', body: draft,
+        await control({ method: 'private_writing', message_id: supplies, topic_id: topic, kind: 'reply', body: draft,
           operation_id: name + '-saved-reply' }).then(committed);
         await page.goto(`${origin}/?topic=${topic}&message=${root}&land=dossier`);
-        const reply = dossier.locator(`.message-card[data-id="${supplies}"] .card-reply-composer textarea`);
+        const reply = dossier.locator(`.message-card[data-id="${supplies}"] .card-reply-composer textarea:not([hidden])`);
         await reply.waitFor();
         assert.equal(await reply.inputValue(), draft);
         assert.equal(await reply.evaluate(field => document.activeElement === field), false);

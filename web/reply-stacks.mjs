@@ -2195,8 +2195,12 @@ function paintStack(section, stack, byId, context) {
       continue;
     }
     if (row.kind === 'reply') {
-      const entry = exchangeEntryOf(byId, row.item, !row.exchangeHidden, context);
-      entry.hidden = Boolean(row.exchangeHidden);
+      const item = row.item;
+      const extraClosed = item.dossier_layout_extra && !drawnOpen && !state.only &&
+        item.id !== sent && !state.peeked.has(item.id) && !state.writing.has(item.id) && !item.yours?.note && !item.yours?.reply;
+      const hidden = Boolean(row.exchangeHidden || extraClosed);
+      const entry = exchangeEntryOf(byId, item, !hidden, context);
+      entry.hidden = hidden;
       if (row.exchange) entry.dataset.dossierExchange = row.exchange;
       else delete entry.dataset.dossierExchange;
       if (entry !== answerPeek) desired.push(entry);

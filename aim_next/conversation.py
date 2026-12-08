@@ -1173,10 +1173,13 @@ class Conversation:
             dossier_exchanges.add_layout_fields(db, items, exchanges)
         elif exchanges is not None:
             dossier_exchanges.add_fields(db, items, exchanges)
-        elif dossier_layouts is not None:
-            if dossier_layouts:
-                dossier_exchanges.add_feed_fields(self, db, actor, topic, items, dossier_layouts)
-        elif (topic["kind"] == "topic" and dossier is None and
+        elif dossier_layouts:
+            extras = {mid for ids, _ in dossier_layouts.values() for mid in ids}
+            for item in items:
+                if item["id"] in extras:
+                    item["dossier_layout_extra"] = True
+            dossier_exchanges.add_feed_fields(self, db, actor, topic, items, dossier_layouts)
+        elif (dossier_preview_ids is None and topic["kind"] == "topic" and dossier is None and
               (not backwards or args.get("message_ids") is not None) and self._actor_kind(db, actor) == "human"):
             dossier_exchanges.add_feed_fields(self, db, actor, topic, items)
         from .edit_placement import edit_placement_fields
