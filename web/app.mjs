@@ -3879,47 +3879,62 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
     if (attachments.some(ref => !verified.has(ref.id)))
       throw Error('The attachment selection changed. Your Ask is kept on the cover.');
   }
-  // The ordinary reply may already be visible. Keep its edit and send
-  // controls locked until the cover's exact saved copy has been retired.
+  // A visible ordinary reply stays locked while the device journal moves
+  // ownership. The cover clear and the new reply are one durable write.
+  const owner = registry;
   editor.adopting = transferLock;
-  registry.changed(editor);
+  owner.changed(editor);
   const release = () => {
     if (editor.adopting === transferLock) {
       editor.adopting = false;
-      registry.changed(editor);
+      owner.changed(editor);
     }
   };
-  let transferred = false;
+  const keys = ['draft', 'localVersion', 'offered', 'replyEdit', 'uploadState', 'passiveImages'];
+  const prior = Object.fromEntries(keys.map(key => [key, editor[key]]));
+  let installed, snapshot;
   try {
+    editor.draft = structuredClone(editor.draft);
+    editor.uploadState = structuredClone(editor.uploadState);
     if (!sameAsk) editor.receive(writing);
     if (verified) session.uploads.useVerifiedRetained(verified);
-    const version = editor.localVersion, attachedVersion = editor.uploadState?.revision;
-    const current = () => held() && editor.adopting === transferLock && editor.localVersion === version &&
-      editor.clientCycleId === cycle && editor.uploadState?.revision === attachedVersion &&
-      editor.imageReservation === reservation && samePin(authority, session.authority) &&
-      samePin(authority, registry.runtime.current);
-    composer.drawEditor();
-    composer.paintRecipients(); composer.paintChoice();
-    await registry.persistLocal(editor);
-    // The ordinary draft stays discoverable if the page leaves after the
-    // cover's local copy goes away.
+    installed = Object.fromEntries(keys.map(key => [key, editor[key]]));
+    snapshot = session.snapshot();
+  } catch (error) {
+    release();
+    throw error;
+  } finally { Object.assign(editor, prior); }
+
+  const currentOwner = () => !owner.disposed && owner.sessions.get(editor.key) === session &&
+    editor.adopting === transferLock && editor.clientCycleId === cycle &&
+    editor.imageReservation === reservation && samePin(authority, session.authority) &&
+    samePin(authority, owner.runtime.current);
+  return { release, keep: async (row, clear) => {
+    const current = () => currentOwner() && currentDestination();
+    const saved = await owner.journal.transferCover(row, clear, snapshot, current);
+    if (saved && currentOwner() && editor.localVersion === before) {
+      Object.assign(editor, installed);
+      owner.changed(editor);
+      if (held()) { composer.drawEditor(); composer.paintRecipients(); composer.paintChoice(); }
+    }
+    return saved;
+  }, finish: async () => {
+    const current = () => currentOwner() && held() && editor.localVersion === installed.localVersion;
     if (!current()) return;
-    const saved = await registry.flush(editor);
+    const saved = await owner.flush(editor);
     if (!current()) return;
-    if ((saved && saved.status !== 'committed') || editor.ackVersion < version || editor.journalError)
-      throw Error('The reply could not be kept in the composer. Your Ask is kept on the cover.');
-    transferred = true;
-    return { current, release, finish: async () => {
-      if (!current()) return;
-      release();
-      if (!direct) { await openComposer(); return; }
-      if (reachable()) await composer.send();
-      if (holdsWriting(editor.draft) && held()) {
-        registry.schedule(editor);
-        await openComposer();
-      }
-    } };
-  } finally { if (!transferred) release(); }
+    release();
+    if (!direct || saved && saved.status !== 'committed' ||
+        editor.ackVersion < installed.localVersion || editor.journalError) {
+      await openComposer();
+      return;
+    }
+    if (reachable()) await composer.send();
+    if (holdsWriting(editor.draft) && held()) {
+      owner.schedule(editor);
+      await openComposer();
+    }
+  } };
 }
 
 const rowChoiceSends = new Set();

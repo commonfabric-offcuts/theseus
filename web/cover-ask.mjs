@@ -179,6 +179,10 @@ export class CoverAsks {
     showFilePickerHint(hint);
     retainTouchSendFocus(plus, field);
     retainTouchSendFocus(controls.ask, field);
+    // Keep the quiet plus in place between a mouse press and its click.
+    plus.addEventListener('mousedown', event => {
+      if (event.button === 0 && field.ownerDocument.activeElement === field) event.preventDefault();
+    });
     const admits = () => row.isConnected && this.canWrite(entry) && Boolean(this.target(entry, controls));
     const closePanel = () => { panel.hidden = true; plus.setAttribute('aria-expanded', 'false'); };
     const input = new WritingInput({ field, admits });
@@ -267,8 +271,9 @@ export class CoverAsks {
       const file = uploads.find(choice.id).file;
       return { ...choice, file: file ? { name: file.name, size: file.size } : choice.file };
     }) : [];
-    paintImageRows(controls.chips, choices, active, async (action, choice) => {
+    paintImageRows(controls.chips, choices, active, async (action, choice, control) => {
       if (uploads !== entry.uploads || !controls.row.isConnected || !this.canWrite(entry)) return;
+      entry.notice = '';
       try {
         await uploads[action.method](choice.id);
         if (action.method === 'remove') {
@@ -278,7 +283,10 @@ export class CoverAsks {
             controls.field.focus({ preventScroll: true });
         }
       } catch (error) { entry.notice = error.message; }
-      finally { this.paint(entry); }
+      finally {
+        if (control.isConnected) control.disabled = !this.canWrite(entry) || !this.target(entry, controls);
+        this.paint(entry);
+      }
     });
   }
 
@@ -459,7 +467,7 @@ export class CoverAsks {
       if (entry.saveFailed || !this.available(entry.topicId)) return;
       const row = await this.journal.own(entry.key);
       const cleared = new Editor(entry.context);
-      const refs = row?.snapshot.uploadState?.entries.map(file => file.bytes_ref).filter(Boolean) ?? [];
+      if (!row) throw Error('Your Ask could not be read from the device journal. Try saving it again.');
       const attachments = entry.editor.draft.attachments;
       const attachmentProofs = entry.uploads?.current().map(file => ({
         ...file.ready_descriptor, id: file.ready_descriptor.media_id,
@@ -467,12 +475,10 @@ export class CoverAsks {
       moved = await this.transfer({ ...entry.writing, attachments, attachmentProofs,
         id: entry.id, topicId: entry.topicId, opener, direct });
       if (!moved) return;
-      const clearRow = refs.length ? this.journal.row(cleared.snapshot()) : null;
-      const removed = clearRow ? await this.journal.releaseExact(row, clearRow, refs, moved.current)
-        : await this.journal.removeExact(entry.key, row?.stamp, moved.current);
-      if (!removed) throw Error('The Ask draft is still on the cover. Review both drafts before sending.');
+      if (!await moved.keep(row, cleared.snapshot()))
+        throw Error('Your Ask is still on the cover. Try moving it again.');
       entry.editor = cleared; entry.session = entry.uploads = entry.snapshot = null;
-      entry.writing = null; entry.stamp = clearRow?.stamp ?? null;
+      entry.writing = null; entry.stamp = (await this.journal.own(entry.key))?.stamp;
       this.paint(entry);
       await moved.finish();
     } catch (error) {

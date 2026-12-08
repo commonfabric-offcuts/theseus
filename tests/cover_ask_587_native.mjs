@@ -134,7 +134,7 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
     await Promise.race([saving, pause(2400).then(() => assert.fail('the reply transfer did not save'))]);
     assert.equal(await normal.evaluate(node => node.readOnly), true, 'the destination is read-only until the cover retires');
     assert.equal(await page.locator('#reply-' + first.id + '-send').isDisabled(), true);
-    assert.equal(await chips.count(), 1, 'the cover keeps the file while the destination saves');
+    assert.equal(await chips.count(), 0, 'the device transfer leaves one owner before the server save');
   } finally {
     allowSave();
     await page.unrouteAll({ behavior: 'wait' });

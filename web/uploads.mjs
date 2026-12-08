@@ -9,7 +9,7 @@ export class Uploads {
   constructor(session, registry, localDraft = null) {
     this.session = session; this.editor = session.editor; this.registry = registry; this.localDraft = localDraft;
     this.api = session.api; this.journal = session.journal;
-    this.memory = new Map(); this.running = new Map(); this.aborters = new Map();
+    this.memory = new Map(); this.running = new Map(); this.aborters = new Map(); this.removing = new Set();
   }
   valid() { return !this.registry.disposed && (this.localDraft ? this.localDraft.current() : this.registry.sessions.get(this.editor.key) === this.session); }
   initialize() {
@@ -20,7 +20,8 @@ export class Uploads {
   pending() { return Boolean(imageBarrier(this.editor)); }
   notify() { if (this.localDraft) this.localDraft.changed(); else this.registry.changed(this.editor); }
   schedule() { if (!this.localDraft) this.registry.schedule(this.editor); }
-  selected(e) { return this.valid() && e.selected && e.owner.kind === 'cycle' && e.owner.id === this.editor.clientCycleId; }
+  ownsSelection(e) { return this.valid() && e.selected && e.owner.kind === 'cycle' && e.owner.id === this.editor.clientCycleId; }
+  selected(e) { return this.ownsSelection(e) && !this.removing.has(e.selection_id); }
   pinned(e) { return samePin(e.binding.authority, this.session.authority) && samePin(e.binding.authority, this.registry.runtime.current) && !this.editor.authorityRecovery; }
   status(id) {
     const e = this.find(id), a = e.attempts[e.choice];
@@ -291,33 +292,37 @@ export class Uploads {
   // keep the selection and its Remove control together with its bytes.
   async removeLocalSelection(entry) {
     const { selection_id: id, bytes_ref: ref } = entry;
-    this.aborters.get(id)?.abort();
-    await this.running.get(id)?.catch(() => {});
-    const editor = this.editor, version = editor.localVersion, selectionVersion = entry.version;
-    const current = () => this.selected(entry) && entry.bytes_ref === ref && entry.version === selectionVersion &&
-      editor.localVersion === version && !this.running.has(id);
-    const media = entry.association?.media_id;
-    const detach = file => Object.assign(file, {
-      selected: false, association: null, bytes_ref: null, bytes_state: 'released',
-      discarded: true, version: file.version + 1,
-    });
-    const release = await this.journal.releaseBytes(editor.key, () => {
-      const snapshot = this.session.snapshot();
-      detach(snapshot.uploadState.entries.find(file => file.selection_id === id));
-      snapshot.uploadState.revision++;
-      if (snapshot.draft.attachments.some(attachment => attachment.id === media)) {
-        snapshot.draft.attachments = snapshot.draft.attachments.filter(attachment => attachment.id !== media);
-        snapshot.localVersion++;
-      }
-      return snapshot;
-    }, [ref], current, () => {
-      detach(entry);
-      editor.uploadState.revision++;
-      if (editor.draft.attachments.some(attachment => attachment.id === media))
-        editor.edit({ attachments: editor.draft.attachments.filter(attachment => attachment.id !== media) });
-      this.notify();
-    });
-    if (!release) throw Error('The file changed before it was removed. Try again.');
+    this.removing.add(id);
+    try {
+      this.aborters.get(id)?.abort();
+      await this.running.get(id)?.catch(() => {});
+      const editor = this.editor, version = editor.localVersion, selectionVersion = entry.version;
+      const current = () => this.ownsSelection(entry) && entry.bytes_ref === ref && entry.version === selectionVersion &&
+        editor.localVersion === version && !this.running.has(id);
+      const media = entry.association?.media_id;
+      const detach = file => Object.assign(file, {
+        selected: false, association: null, bytes_ref: null, bytes_state: 'released',
+        discarded: true, version: file.version + 1,
+      });
+      const release = await this.journal.releaseBytes(editor.key, () => {
+        const snapshot = this.session.snapshot();
+        detach(snapshot.uploadState.entries.find(file => file.selection_id === id));
+        snapshot.uploadState.revision++;
+        if (snapshot.draft.attachments.some(attachment => attachment.id === media)) {
+          snapshot.draft.attachments = snapshot.draft.attachments.filter(attachment => attachment.id !== media);
+          snapshot.localVersion++;
+        }
+        return snapshot;
+      }, [ref], current, () => {
+        detach(entry);
+        editor.uploadState.revision++;
+        editor.imageStorageError = null;
+        if (editor.draft.attachments.some(attachment => attachment.id === media))
+          editor.edit({ attachments: editor.draft.attachments.filter(attachment => attachment.id !== media) });
+        this.notify();
+      });
+      if (!release) throw Error('The file changed before it was removed. Try again.');
+    } finally { this.removing.delete(id); }
   }
 
   // A confirmed Notebook creation consumes the exact ready selections with
