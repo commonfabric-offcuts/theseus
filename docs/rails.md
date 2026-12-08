@@ -523,6 +523,14 @@ the outline draws. The outline's own topic lists and an outcome's
 Conversation are not any one place's, so they read through whichever run is
 up when their turn comes.
 
+On a full load (item 630), the first visible outline can reuse the last
+confirmed outcome, topic and star rows from this tab. The tab keeps them
+after a confirmed paint and on departure. The page checks the server's
+instance, reader and authority and the People session marker before restoring
+them. A session change discards the saved outline. The normal list readers
+still run and update the existing rows in place. Fresh Core reads determine
+access and supply current counts, ordering and continuations.
+
 Each rail sequences its reads (`oneAtATime`). Foreground API reads also share
 a four-request ceiling across the page and retained rails, below the backend's
 one reader plus eight waiting places. The right rail keeps its background lane;

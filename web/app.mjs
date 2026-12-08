@@ -6203,6 +6203,7 @@ async function initialize() {
     checkPeopleIdentity = identity.check;
     shell.watchPeopleSession(trigger => run(() => identity.check(trigger)));
   }
+  shell.outline?.confirmSnapshot?.(bootstrap);
   if (!actionTimings) {
     try {
       actionTimings = new ActionTimings({ instanceId: bootstrap.instance_id,

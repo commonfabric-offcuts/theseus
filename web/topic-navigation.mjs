@@ -585,7 +585,15 @@ export class TopicRail {
           this.owed = true;
           nodes = [...nodes]; nodes.splice(Math.min([...list.host.children].indexOf(focused), nodes.length), 0, focused);
         }
-        arrange(list.host, nodes, focused);
+        // The outline's star rows belong to their topic. Keep their elements
+        // in place when the refreshed topic page confirms the same parent.
+        const children = nodes.flatMap(node => {
+          const group = [node];
+          for (let child = node.nextElementSibling; child && child.dataset.parentTopicId === node.dataset.topicId;
+            child = child.nextElementSibling) group.push(child);
+          return group;
+        });
+        arrange(list.host, children, focused);
       });
       for (const [id, link] of this.links) if (!owner.has(id) && link !== focused) { link.remove(); this.links.delete(id); }
     }
