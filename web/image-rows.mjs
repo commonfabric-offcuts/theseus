@@ -80,7 +80,7 @@ export function holdsItsPress(button) {
   });
 }
 
-export function paintImageRows(host, choices, enabled, press, preview = null) {
+export function paintImageRows(host, choices, enabled, press, previewImage = null) {
   const ids = new Set(choices.map(choice => choice.id));
   for (const row of [...host.children]) if (!ids.has(row.dataset.selection)) row.remove();
   for (const choice of choices) {
@@ -97,7 +97,8 @@ export function paintImageRows(host, choices, enabled, press, preview = null) {
         openImage(row, !row.hasAttribute('data-open'));
       };
       opener.append(document.createElement('span')); row.append(opener); host.append(row);
-      if (preview && !choice.file) paintThumb(row, choice.id, () => preview(choice.id), image => row.firstElementChild.after(image));
+      const preview = choice.file ? null : previewImage;
+      if (preview) paintThumb(row, choice.id, () => preview(choice.id), image => row.firstElementChild.after(image));
     }
     // Repainted when its state or its choices change.
     const methods = JSON.stringify(choice.actions.map(action => action.method));

@@ -25,9 +25,20 @@ export function bindAttachmentMenu(control, actions) {
     const current = () => revision === menuRevision && model.get(control) === selected && selected.current();
     if (!current()) return;
     const anchor = selected.anchor?.() ?? control;
-    const additional = await selected.additional?.(anchor, current);
+    const cancel = event => {
+      if (revision !== menuRevision) return;
+      if (event.type === 'keydown' ? event.key === 'Escape' : !control.contains(event.target)) ++menuRevision;
+    };
+    doc.addEventListener('keydown', cancel, true);
+    doc.addEventListener('pointerdown', cancel, true);
+    let additional;
+    try { additional = await selected.additional?.(anchor, current); }
+    finally {
+      doc.removeEventListener('keydown', cancel, true);
+      doc.removeEventListener('pointerdown', cancel, true);
+    }
     if (!current()) return;
-    const items = [...attachmentMenuItems({ ...selected, doc, current }), ...additional ?? []];
+    const items = [...attachmentMenuItems({ ...selected, doc, current }), ...(additional ?? [])];
     openMessageMenu({ anchor, at, label: selected.label, items, sheet: true,
       requirePress: true, doc, win: doc.defaultView });
   }, { clearSecondarySelection: true });
