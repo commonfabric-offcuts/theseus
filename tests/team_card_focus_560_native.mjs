@@ -9,7 +9,7 @@ await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME, headless: true });
 const results = [];
 
-async function setup(page, { retryEmpty = false } = {}) {
+async function setup(page, { retryEmpty = false, pdfHistory = false } = {}) {
   await page.route('http://team-card-focus.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/') {
@@ -23,7 +23,7 @@ async function setup(page, { retryEmpty = false } = {}) {
   });
   await page.clock.setFixedTime(new Date('2026-12-13T18:00:00Z'));
   await page.goto('http://team-card-focus.test/');
-  await page.evaluate(async retryEmpty => {
+  await page.evaluate(async ({ retryEmpty, pdfHistory }) => {
     const { TeamCardViews } = await import('/team-agent-cards.js');
     const { TeamPage } = await import('/team-page.mjs');
     const host = document.querySelector('#team');
@@ -32,7 +32,8 @@ async function setup(page, { retryEmpty = false } = {}) {
     const second = { topic_id: 'two', title: 'Second topic', post: { id: 'm-two' } };
     const file = { kind: 'file', title: 'First file', topic_id: 'one', source_ref: { kind: 'message', id: 'm-one' },
       attachment: { id: 'file-one', content_type: 'text/plain' } };
-    const otherFile = { ...file, title: 'Second file', attachment: { ...file.attachment, id: 'file-two' } };
+    const otherFile = { ...file, title: 'Second file', attachment: { ...file.attachment, id: 'file-two',
+      ...(pdfHistory && { content_type: 'application/pdf' }) } };
     const topics = { actor_id: actor, topics: [first, second] };
     const outputs = { actor_id: actor, outputs: [file, otherFile] };
     const requests = {};
@@ -51,7 +52,12 @@ async function setup(page, { retryEmpty = false } = {}) {
       }
       return { items: [] };
     };
-    const cards = new TeamCardViews({ host, workspace: 'fixture', reader: 'reader', read });
+    let allowPdf = false;
+    const openPdf = pdfHistory ? () => {
+      if (!allowPdf) throw Error('The PDF preview could not open.');
+      window.open('about:blank', '_blank');
+    } : undefined;
+    const cards = new TeamCardViews({ host, workspace: 'fixture', reader: 'reader', read, openPdf });
     cards.observer.disconnect();
     cards.calendar.today = '2026-12-13';
     cards.calendar.recordsBegin = '2026-11-22';
@@ -67,6 +73,7 @@ async function setup(page, { retryEmpty = false } = {}) {
     state.paint();
     window.fixture = {
       requests,
+      allowPdf() { allowPdf = true; },
       refreshHeader() {
         state.answer.items = [{ ...member, now: { state: 'working' } }];
         state.paint();
@@ -75,7 +82,7 @@ async function setup(page, { retryEmpty = false } = {}) {
       paintOutputs(items) { cards.outputs.paint(cards.outputs.views.get(actor), { ...outputs, outputs: items }); },
       first, second, file, otherFile,
     };
-  }, retryEmpty);
+  }, { retryEmpty, pdfHistory });
 }
 
 async function check(name, run, options) {
@@ -304,6 +311,30 @@ try {
     assert.equal(await page.evaluate(() => fixture.requests.workspace_team_card_output_history), 2);
     assert.equal(await status.textContent(), 'No outputs recorded');
   }, { retryEmpty: true });
+
+  await check('exhausted-outputs-pdf', async page => {
+    await page.locator('.agent-card-outputs').getByRole('button', { name: 'All ›', exact: true }).press('Enter');
+    const dialog = page.getByRole('dialog');
+    const more = dialog.getByRole('button', { name: 'More', exact: true });
+    const status = dialog.getByRole('status');
+    await more.press('Enter');
+    await page.waitForFunction(() => typeof window.finishPage === 'function');
+    await page.evaluate(() => finishPage());
+    const pdf = dialog.getByRole('link', { name: 'Second file' });
+    await pdf.waitFor();
+    assert.equal(await status.textContent(), 'No more outputs');
+    assert.equal(await more.getAttribute('aria-disabled'), 'true');
+
+    await pdf.click();
+    assert.equal(await status.textContent(), 'The PDF preview could not open.');
+    await page.evaluate(() => fixture.allowPdf());
+    const opened = page.waitForEvent('popup');
+    await pdf.click();
+    await (await opened).close();
+    assert.equal(await status.textContent(), 'No more outputs');
+    await more.press('Enter');
+    assert.equal(await page.evaluate(() => fixture.requests.workspace_team_card_output_history), 2);
+  }, { pdfHistory: true });
 } finally {
   await browser.close();
   await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2) + '\n');
