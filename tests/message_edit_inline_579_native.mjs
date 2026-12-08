@@ -18,6 +18,20 @@ async function committed(request) {
   return answer.result;
 }
 
+async function holdCommand(page, kind) {
+  const resume = Promise.withResolvers();
+  let intercepted = false;
+  await page.route('**/api/command', async route => {
+    if (intercepted || route.request().postDataJSON()?.kind !== kind) return route.continue();
+    intercepted = true;
+    await resume.promise;
+    await route.continue();
+  });
+  const sent = page.waitForRequest(request => new URL(request.url()).pathname === '/api/command' &&
+    request.postDataJSON()?.kind === kind);
+  return { sent, release: resume.resolve };
+}
+
 async function check({ origin, actor, agent }, width, look) {
   const key = width + '-' + look, topic = 'message-edit-' + key;
   const context = await browser.newContext({
@@ -46,7 +60,7 @@ async function check({ origin, actor, agent }, width, look) {
       method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: root,
       operation_id: topic + '-cover', args: { nature: 'Tracking', stands: 'The session is on Friday.' },
     });
-    await committed({
+    const { message_id: other } = await committed({
       method: 'agent_message', sender: agent, operation_id: topic + '-earlier', topic_id: topic,
       reply_to: root, reply_without_quote: 'Earlier planning context for this fixture.',
       body: 'Bring whatever is ready to share.', read: true,
@@ -161,8 +175,52 @@ async function check({ origin, actor, agent }, width, look) {
     await readerField.waitFor();
     assert.equal(await readerField.inputValue(), 'Printed labels are ready elsewhere.');
     assert.equal((await source()).revision, 3);
+    await press(reader.getByRole('button', { name: 'Cancel' }));
+    await readerField.waitFor({ state: 'hidden' });
+    await press(reader.getByRole('button', { name: 'Close reader' }));
+    await reader.waitFor({ state: 'hidden' });
+
+    const otherWords = page.locator('.message-card[data-id="' + other + '"] > .message-preview');
+    const replyField = page.locator('#reply-' + other + '-writing-body');
+    const replyHasFocus = () => replyField.evaluate(node => node === document.activeElement);
+    const openHeld = await holdCommand(page, 'message.edit_open');
+    const releasedSession = page.waitForResponse(response => {
+      const command = response.request().postDataJSON();
+      return command?.kind === 'message.edit_close' && command.target?.message_id === id;
+    });
+    try {
+      await preview.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+      await openHeld.sent;
+      await press(otherWords);
+      await replyField.fill('This reply owns focus now.');
+      assert.equal(await replyHasFocus(), true);
+    } finally { openHeld.release(); }
+    await Promise.race([releasedSession, field.waitFor({ state: 'visible' })]);
+    assert.equal(await replyHasFocus(), true, 'starting an old edit must not take focus from a newer reply');
+    assert.equal(await field.count(), 0, 'the older edit never mounts');
+    assert.equal((await (await releasedSession).json()).status, 'committed', 'the abandoned edit releases its session');
+
+    await openEdit(preview);
+    await field.fill('A change saved while another reply is open.');
+    const saveHeld = await holdCommand(page, 'message.edit');
+    try {
+      await press(save);
+      await saveHeld.sent;
+      await press(replyField);
+      await replyField.evaluate(field => field.setSelectionRange(field.value.length, field.value.length));
+      await page.keyboard.insertText(' Continued in this reply.');
+      assert.equal(await replyHasFocus(), true);
+    } finally { saveHeld.release(); }
+    await field.waitFor({ state: 'detached' });
+    assert.equal(await replyHasFocus(), true, 'a settled Save must not take focus from a newer reply');
+    assert.equal(await replyField.inputValue(), 'This reply owns focus now. Continued in this reply.');
+    assert.equal((await source()).revision, 4);
     assert.deepEqual(errors, []);
-    observations.push({ key, folded: true, sentFolded, exactSave: true, conflict: true, focus: true, noSourceOnEdit: true, readerCancel: true });
+    observations.push({
+      key, folded: true, sentFolded, exactSave: true, conflict: true, focus: true, noSourceOnEdit: true,
+      readerCancel: true, heldOpenYieldsFocus: true, heldSaveYieldsFocus: true,
+    });
   } catch (error) {
     await page.screenshot({ path: join(out, key + '-failure.png') });
     throw error;

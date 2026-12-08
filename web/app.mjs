@@ -4392,7 +4392,7 @@ function makeMessageEditWriting(id, source, store) {
 }
 async function editMessageInCard(id) {
   if (messageEdit) return;
-  const shownTopicId = topic?.id, shownViews = views, access = listAccessEpoch;
+  const shownTopicId = topic?.id, shownViews = views, access = listAccessEpoch, gesture = readingGesture;
   // The send can refresh the topic header and replace the visible row while
   // Core opens the edit. Keep the request on the same topic and message.
   const current = () => !retired && topic?.id === shownTopicId && views === shownViews && access === listAccessEpoch &&
@@ -4401,6 +4401,7 @@ async function editMessageInCard(id) {
   if (!current()) return;
   const session = messageEdit = { id };
   const stillEditing = () => messageEdit === session && current();
+  const ownsOpening = () => stillEditing() && readingGesture === gesture;
   try {
     let source = feedMessages().get(id);
     if (source.preview) {
@@ -4408,14 +4409,14 @@ async function editMessageInCard(id) {
         { readClass: 'foreground' }), bootstrap.instance_id);
       if (source.withheld || source.removal) return;
     }
-    if (!stillEditing()) return;
+    if (!ownsOpening()) return;
     const store = await messageEditStore({ instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, message_id: id });
-    if (!stillEditing()) { store.close(); return; }
+    if (!ownsOpening()) { store.close(); return; }
     const writing = session.writing = makeMessageEditWriting(id, source, store);
     await writing.load();
-    if (!stillEditing()) return;
+    if (!ownsOpening()) return;
     await writing.start();
-    if (!stillEditing()) { await writing.abandon(); return; }
+    if (!ownsOpening()) { await writing.abandon(); return; }
 
     let card;
     const host = node('div', null, 'message-edit message-edit-in-card');
@@ -4430,11 +4431,16 @@ async function editMessageInCard(id) {
     menu?.paintBar();
     session.host = host;
     session.opener = card;
+    session.focusGesture = gesture;
     const view = new MessageEdit({ host, writing, doc: document,
       cancel: () => leaveEdit(session), done: state => run(() => finishEdit(session, state)) });
     view.field.removeAttribute('id');
-    host.addEventListener('click', event => event.stopPropagation());
+    host.addEventListener('click', event => {
+      session.focusGesture = readingGesture;
+      event.stopPropagation();
+    });
     host.addEventListener('keydown', event => {
+      session.focusGesture = readingGesture;
       if (event.isComposing) return;
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation();
@@ -4448,7 +4454,7 @@ async function editMessageInCard(id) {
     view.field.setSelectionRange(view.field.value.length, view.field.value.length);
     await writing.resume();
   } catch (error) {
-    if (stillEditing()) status(error);
+    if (ownsOpening()) status(error);
     if (session.writing?.started) await session.writing.abandon();
     leaveEdit(session);
   } finally {
@@ -4492,6 +4498,11 @@ function leaveEdit(session, { closing = false } = {}) {
   if (messageEdit !== session) return;
   messageEdit = null;
   if (!session.presentation) {
+    // A completed save may disable its button and put focus on the page body.
+    // Return focus only when the edit still owns it or no newer gesture took it.
+    const focused = document.activeElement;
+    const restoreFocus = session.host?.contains(focused) ||
+      (focused === document.body && session.focusGesture === readingGesture);
     if (session.host) {
       session.writing.cancelDraft();
       // Finish keeping the last input before releasing the device's store.
@@ -4505,7 +4516,7 @@ function leaveEdit(session, { closing = false } = {}) {
       keepListAnchor(remove);
       menu?.paintBar();
     } else remove();
-    if (!closing && !retired && session.opener?.isConnected) session.opener.focus({ preventScroll: true });
+    if (restoreFocus && !closing && !retired && session.opener?.isConnected) session.opener.focus({ preventScroll: true });
     return;
   }
   session.writing.close();
