@@ -11,33 +11,60 @@
 // as long as a stack's name may be, ends at a word with "…".
 // Pipeline titles keep their own rule (pipeline-words.mjs, firstLine).
 import { parseBlocks } from './message-format.mjs';
-import { replyBasisPresentation } from './reply-basis.mjs';
+import { replyBasisPresentation, replyWords } from './reply-basis.mjs';
+import { webLinks } from './links.mjs';
 
 const LIMIT = 200;
 const EMPHASIS = /\*\*|__|~~|`/g;
 
-// The first line of text with words, its emphasis marks dropped and its spaces folded to one.
-const lineOf = text => String(text ?? '').split('\n')
-  .map(line => line.replace(EMPHASIS, '').replace(/\s+/g, ' ').trim()).find(Boolean) ?? '';
-
-// A block's first line of words: a list by its first item, a table by its head.
-function blockLine(block) {
-  if (block.kind === 'list') return lineOf(block.items.map(item => item.words.text).find(text => lineOf(text)));
-  if (block.kind === 'table') return lineOf(block.head.cells.map(cell => cell.text).filter(Boolean).join(' | '));
-  return block.words ? lineOf(block.words.text) : '';
+function dropEmphasis(line) {
+  if (!line.includes('://')) return line.replace(EMPHASIS, '');
+  let plain = '', start = 0;
+  for (const link of webLinks(line)) {
+    plain += line.slice(start, link.start).replace(EMPHASIS, '') + line.slice(link.start, link.end);
+    start = link.end;
+  }
+  return plain + line.slice(start).replace(EMPHASIS, '');
 }
 
-// The first line of the author's own words in blocks, else that of the first quote (quoted: true).
-function wordsOf(blocks) {
+// The first line of text with words, its emphasis marks dropped and its spaces folded to one.
+const plainLine = line => dropEmphasis(line).replace(/\s+/g, ' ').trim();
+
+function lineOf(words, cut) {
+  for (const line of words.text.matchAll(/[^\n]+/g)) {
+    const text = plainLine(line[0]);
+    if (text) return { text, partial: words.at(line.index + line[0].trimEnd().length) === cut };
+  }
+  return null;
+}
+
+// A block's first line of words: a list by its first item, a table by its head.
+function blockLine(block, cut) {
+  if (block.kind === 'list') {
+    for (const item of block.items) {
+      const line = lineOf(item.words, cut);
+      if (line) return line;
+    }
+    return null;
+  }
+  if (block.kind === 'table') {
+    const text = plainLine(block.head.cells.map(cell => cell.text).filter(Boolean).join(' | '));
+    return text ? { text, partial: false } : null;
+  }
+  return block.words ? lineOf(block.words, cut) : null;
+}
+
+// The first line of the author's own words in blocks, else that of the first quote.
+function wordsOf(blocks, cut) {
   let quote = null;
   for (const block of blocks) {
     if (block.kind === 'quote') { quote ??= block; continue; }
-    const text = blockLine(block);
-    if (text) return { text, quoted: false };
+    const line = blockLine(block, cut);
+    if (line) return line;
   }
-  if (!quote) return { text: '', quoted: false };
-  const inner = quote.blocks ? wordsOf(quote.blocks).text : lineOf(quote.words.text);
-  return { text: inner, quoted: Boolean(inner) };
+  if (!quote) return null;
+  const inner = quote.blocks ? wordsOf(quote.blocks, cut) : lineOf(quote.words, cut);
+  return inner && { ...inner, quoted: true };
 }
 
 // A long line ends at a word near LIMIT, with "…", and is never longer than LIMIT.
@@ -47,11 +74,34 @@ function bounded(line) {
   return `${(space > LIMIT * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
-// item: a message as the feed holds it ({body, attachments, preview}).
-export function messagePreview(item) {
-  const body = item?.body ?? '', basis = replyBasisPresentation(body, { replyBasis: item?.reply_basis, agentReply: item?.author_kind === 'agent' && Boolean(item?.reply_to) });
-  const { text, quoted } = wordsOf(parseBlocks(body.slice(basis?.headingEnd ?? 0), { partial: item?.preview === true }));
+function previewLine(item) {
+  const original = item?.body ?? '', basis = item?.reply_basis;
+  const agentReply = item?.author_kind === 'agent' && Boolean(item?.reply_to);
+  const projected = item?.preview === true ? item.reply_words_preview : null;
+  const replyBody = agentReply && (basis || replyBasisPresentation(original, { agentReply }))
+    ? replyWords(original, basis, agentReply) : original;
+  const body = projected ? replyBody + projected.tail : replyBody;
+  const partial = projected?.partial ?? (item?.preview === true);
+  return wordsOf(parseBlocks(body, { partial }), partial ? body.trimEnd().length : -1) ?? {};
+}
+
+function previewText(item, { text, quoted }) {
   if (text) return bounded(quoted ? `“${text}”` : text);
   const attached = (item?.attachments ?? []).map(attachment => attachment?.name || 'a file');
   return attached.length ? bounded(`Attached: ${attached.join(', ')}`) : '';
+}
+
+// A folded row parses links before adding the closing quote. The synthesized
+// mark cannot complete an address that runs to the end of the stored excerpt.
+export function messagePreviewParts(item) {
+  const line = previewLine(item), text = previewText(item, line);
+  if (!line.text) return { text, suffix: '', partial: text.endsWith('…') };
+  const full = line.quoted ? `“${line.text}”` : line.text;
+  const suffix = line.quoted && text === full ? '”' : '';
+  const cutsWord = text === full ? line.partial : full[text.length - 1] !== ' ';
+  return { text: suffix ? text.slice(0, -1) : text, suffix, partial: cutsWord };
+}
+
+export function messagePreview(item) {
+  return previewText(item, previewLine(item));
 }

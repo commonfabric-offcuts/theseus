@@ -152,7 +152,41 @@ class ReplyPassageCase(StoreCase):
         self.assertEqual(source["reply_basis"], result["reply_basis"])
         items = self.store.view("owner", "topic_messages", {"topic_id": "t1"})["items"]
         self.assertEqual(items[-1]["reply_basis"], result["reply_basis"])
+        self.assertNotIn("reply_words_preview", items[-1])
         self.assertEqual(self.command("message.post", args, {"topic_id": "t1"}, actor="agent-a", op="exact"), first)
+
+    def test_topic_preview_keeps_authored_words_after_a_basis_that_fills_the_card_excerpt(self):
+        basis = "x" * 1074
+        parent = self.parent(basis)
+        first_line = "I verified the schedule.\n"
+        long_reply = first_line + "a" * (1023 - len(first_line)) + "🪴More words."
+        formatted = "**I verified the schedule.**"
+        for quote, reply_body, selection, expected_tail, partial in [
+            (basis, long_reply, {"reply_passage": self.passage(0, len(basis))}, long_reply.split("🪴", 1)[0], True),
+            (basis, first_line, {"reply_without_quote": basis}, first_line, False),
+            (basis[:1018], formatted, {"reply_passage": self.passage(0, 1018)}, formatted[2:], False),
+        ]:
+            with self.subTest(selection=list(selection), basis_length=len(quote)):
+                reply = self.committed(self.command("message.post", {
+                    "body": reply_body, "reply_to": parent, **selection,
+                }, {"topic_id": "t1"}, actor="agent-a"))["message_id"]
+                item, = self.store.view("owner", "topic_messages", {"topic_id": "t1", "message_ids": [reply]})["items"]
+                full = "> " + quote + "\n\n" + reply_body
+                self.assertEqual((item["body"], item["preview"]), (full[:1024], True))
+                self.assertEqual(item.get("reply_words_preview"), {"tail": expected_tail, "partial": partial})
+                source = self.store.view("owner", "source", {"kind": "message", "id": reply})
+                self.assertEqual(source["body"], full)
+                if "reply_passage" in selection:
+                    self.assertEqual(source["quotes"], [dict(selection["reply_passage"], excerpt=quote)])
+
+        args = {"topic_id": "t1", "message_ids": [reply]}
+        item, = self.store.view("agent-a", "topic_messages", args)["items"]
+        self.assertEqual(item["body"], full[:1024])
+        self.assertNotIn("reply_words_preview", item)
+        self.committed(self.command("message.edit_open", {"holder": "synthetic-holder"}, {"message_id": parent}))
+        item, = self.store.view("agent-a", "topic_messages", args)["items"]
+        self.assertTrue(item["reply_to_withheld"])
+        self.assertNotIn("reply_words_preview", item)
 
     def test_forged_excerpt_wrong_source_stale_and_bad_offsets_refuse(self):
         parent = self.parent()

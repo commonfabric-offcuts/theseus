@@ -67,3 +67,12 @@ test('1025 reason replies preview their own words without the historical generat
  assert.equal(messagePreview({body,reply_basis:null,author_kind:'agent',reply_to:'parent'}),'Actual answer.');
  assert.equal(messagePreview({body,author_kind:'human'}),'Reply without a quote:');
 });
+
+test('a generated reply basis alone is never a preview, and authored quote words still are', () => {
+  const reply = { author_kind: 'agent', reply_to: 'm-parent', reply_basis: { excerpt: 'The source message.' } };
+  const basis = '> The source message.\n\n';
+  assert.equal(messagePreview({ ...reply, body: '> The source', preview: true }), '');
+  assert.equal(messagePreview({ ...reply, body: basis, attachments: [{ name: 'plan.pdf' }] }), 'Attached: plan.pdf');
+  assert.equal(messagePreview({ ...reply, body: basis + '> The writer quotes another source.' }),
+    '“The writer quotes another source.”');
+});

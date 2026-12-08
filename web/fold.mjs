@@ -7,6 +7,7 @@ import { paintAuthor } from './marks.mjs';
 import { linkWords } from './links.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
+import { messagePreviewParts } from './message-preview.mjs';
 
 // A message that names no addressees is for everyone in the topic. Only a
 // person (kind 'human') has messages between others, as Core settles them only
@@ -18,14 +19,8 @@ export function betweenOthers(item, viewer, kind) {
   return kind === 'human' && to.length > 0 && !to.includes(viewer) && item.author_id !== viewer && item.reply_to_author !== viewer;
 }
 
-const lines = item => String(item.body ?? '').split('\n').map(line => line.trim()).filter(Boolean);
-// What the line says after the author: whom the message is to, and its first words.
-export function foldWords(item) {
-  return ` to ${item.addressees.join(', ')}: ${lines(item)[0] ?? ''}`;
-}
-// Whether those first words may end where an excerpt was cut: the message is
-// an excerpt and its first line is its last, so an address there may be cut short.
-const cutShort = item => item.preview === true && lines(item).length < 2;
+const foldWords = item => ` to ${item.addressees.join(', ')}: ${item.text}`;
+const cutShort = item => item.partial;
 
 const folds = new WeakMap();
 
@@ -35,7 +30,7 @@ export function foldCard(card, item, doc = document) {
   const fold = doc.createElement('div'), line = doc.createElement('button'), author = doc.createElement('span'), words = doc.createElement('span');
   fold.className = 'message-fold'; fold.dataset.id = item.id; fold.dataset.seq = item.seq;
   line.type = 'button'; line.className = 'fold-line';
-  author.className = 'fold-author'; words.className = 'fold-words'; linkWords(words, foldWords(item), { partial: cutShort(item) });
+  author.className = 'fold-author'; words.className = 'fold-words';
   line.append(author, words);
   card.id = `card-${item.id}`; line.setAttribute('aria-controls', card.id);
   line.onclick = () => show(fold, card.hidden);
@@ -61,15 +56,17 @@ export const cardIn = entry => folds.get(entry)?.card ?? entry;
 export const foldedWordsRevision = entry => folds.get(entry)?.wordsRevision;
 
 // A fold's line says the message's latest words once it is edited (docs/message-edit.md).
-export function paintFoldWords(entry, item) {
+export function paintFoldWords(entry, message) {
   const fold = folds.get(entry);
   if (fold) {
+    const item = { ...messagePreviewParts(message), addressees: message.addressees };
     linkWords(fold.words, foldWords(item), { partial: cutShort(item) });
-    fold.wordsRevision = revisionOf(item);
-    fold.words.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
-    paintRemoval(fold.line, item, fold.line.ownerDocument);
+    if (item.suffix) fold.words.append(fold.words.ownerDocument.createTextNode(item.suffix));
+    fold.wordsRevision = revisionOf(message);
+    fold.words.classList.toggle('retracted-words', message.removal?.kind === 'retracted');
+    paintRemoval(fold.line, message, fold.line.ownerDocument);
   }
-  paintOwnNoteFold(entry, item);
+  paintOwnNoteFold(entry, message);
 }
 
 // Reader metadata can arrive after the card. Keep the requested fold for
