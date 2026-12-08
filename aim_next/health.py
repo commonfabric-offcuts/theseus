@@ -95,7 +95,7 @@ def _review_role_warnings(db, workspace_id):
             (json.dumps(auditors),)))
         warnings.append(f'{title} has {len(auditors)} eligible Audit agents ({names}). Keep the role on one in Team.')
     if not preview:
-        warnings.append(f'{title} has no eligible Preview agent. Give one agent the Preview role in Team.')
+        warnings.append(f'{title} has no eligible Design agent. Give one agent the Design role in Team.')
     return warnings
 
 

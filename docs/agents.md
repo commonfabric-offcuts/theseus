@@ -703,12 +703,13 @@ can be reused and the retirement is visible on this outcome's team.
 
 ## Instance-wide agent roles
 
-An agent can hold Intake, Build, Preview, Audit and Operate, in any
+An agent can hold Intake, Build, Design, Audit and Operate, in any
 combination. The newest revision is the current set. Each previous set
 stays in history with its editor and time.
 
 The catalog combines Triage and Filing into Intake, and Design and Preview
-into Preview. Either old assignment grants the combined role. Coordinate is
+into Design, which keeps the Core key `preview`. Either old assignment grants
+the combined role. Coordinate is
 retired, and its old assignments grant no role. Build and Audit keep their
 existing meaning. Operate records the holder of operating work.
 
@@ -758,9 +759,9 @@ starting a claimed queue wake, the host checks the release outcome and
 selected holder again. The quiet period uses the selected agent's latest
 hosted turn even across a coordinator change.
 
-The owner records Build, Audit and Preview in the Team editor before relying
+The owner records Build, Audit and Design in the Team editor before relying
 on these routes. Health warns about missing or ambiguous Audit and missing
-Preview. A queue wake uses Health's `work_pipeline_id` to direct the builder
+Design. A queue wake uses Health's `work_pipeline_id` to direct the builder
 to the current release pipeline. Clear an eligible agent's release roles
 before retiring it. The Team editor gets its choices from
 `agent_roles.catalog`.
