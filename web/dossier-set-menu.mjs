@@ -390,6 +390,23 @@ export class DossierSetMenu {
       args: { act, ...options, targets }, session, key, dossierUndo, keptRoots, unstarKept });
   }
 
+  hideDossiers(args, feedback) {
+    const handles = this.handles();
+    if (!handles?.topic || !this.current(handles)) return;
+    const pending = this.pending.get(this.scope(handles));
+    if (pending) {
+      if (pending.quietHide && !pending.running && JSON.stringify(pending.args) === JSON.stringify(args)) {
+        pending.quietHide = feedback;
+        return this.send(handles, pending);
+      }
+      feedback.failed('A dossier change is still running.');
+      return;
+    }
+    const dossierUndo = this.reserveUndo(handles, { entryKind: 'kept-dossier' });
+    return this.send(handles, { kind: 'stack.hide', target: { topic_id: handles.topic.id }, args,
+      quietHide: feedback, dossierUndo });
+  }
+
   async archiveRow(root, callbacks) {
     const handles = this.handles();
     const current = () => Boolean(handles?.topic && this.current(handles) && callbacks.current());
@@ -426,7 +443,7 @@ export class DossierSetMenu {
     }
   }
 
-  reserveUndo(handles, { notebook, files, links, shortcut } = {}) {
+  reserveUndo(handles, { notebook, files, links, shortcut, entryKind } = {}) {
     const entry = {};
     const ready = () => {
       if (!this.current(handles)) return false;
@@ -441,8 +458,8 @@ export class DossierSetMenu {
       this.send(handles, { kind: undoKind, target: { ...target, operation_id: entry.operationId },
         args: {}, undoWords: report && entry.words, undoTitle: entry.title, quietUndo: entry.quiet, forwardNotice: entry.notice });
       return false;
-    }, { ready, kind: links ? 'workspace.link_batch_remove' : files ? 'file.archive' : notebook ? 'memory.batch' :
-      shortcut ? 'rail-dossier-shortcut' : 'stack.batch' });
+    }, { ready, kind: entryKind ?? (links ? 'workspace.link_batch_remove' : files ? 'file.archive' : notebook ? 'memory.batch' :
+      shortcut ? 'rail-dossier-shortcut' : 'stack.batch') });
     return entry;
   }
 
@@ -462,7 +479,9 @@ export class DossierSetMenu {
       }
       const who = count === 1 && undoTitle ? `“${undoTitle}”` : dossierCount(moved || count);
       const words = action === 'stack.trash' ? `Moved ${who} to Trash` :
-        action === 'unstar-kept' ? `Unstarred${moved ? ' and archived' : ''} ${who}` : `Archived ${who}`;
+        action === 'unstar-kept' ? (moved > 0 && moved < count
+          ? `Unstarred ${dossierCount(count)} · archived ${dossierCount(moved)}`
+          : `Unstarred${moved ? ' and archived' : ''} ${who}`) : `Archived ${who}`;
       this.message(words, undo && { label: 'Undo', act: undo }, undoTitle ?? '');
       entry.notice = this.notice;
       return;
@@ -482,7 +501,7 @@ export class DossierSetMenu {
   }
 
   async send(handles, operation) {
-    const { rowArchive, dossierUndo } = operation;
+    const { rowArchive, dossierUndo, quietHide } = operation;
     const discardUndo = () => {
       rowArchive?.undo?.discard();
       dossierUndo?.undo?.discard?.();
@@ -526,7 +545,8 @@ export class DossierSetMenu {
       if (this.current(handles)) this.retryNotice(handles, operation);
       return;
     }
-    if (receipt.status === 'committed' && ((rowArchive || fileArchive) && !archiveBatchConfirmed(receipt, request) ||
+    if (receipt.status === 'committed' && (quietHide && !quietHideConfirmed(receipt, request) ||
+        (rowArchive || fileArchive) && !archiveBatchConfirmed(receipt, request) ||
         rowArchive && !rowArchiveConfirmed(receipt.result, request.args.targets[0]) ||
         rowUndo && !rowUndoConfirmed(receipt, target, rowUndo.root) ||
         linkRemoval && !removedLinksConfirmed(receipt, request) ||
@@ -540,6 +560,10 @@ export class DossierSetMenu {
     if (receipt.status !== 'committed') {
       discardUndo();
       const problem = receipt.error, session = operation.session;
+      if (quietHide) {
+        quietHide.failed(problem?.details?.refusals?.[0]?.message ?? problem?.message ?? 'Nothing changed.');
+        return;
+      }
       if (rowArchive) {
         rowArchive.refused(problem?.details?.refusals?.[0]?.message ?? problem?.message ?? 'Nothing changed.');
         return;
@@ -557,6 +581,14 @@ export class DossierSetMenu {
         this.message(problem?.message ?? 'Nothing changed.');
       }
       return;
+    }
+    if (quietHide) {
+      if (receipt.result.hidden) {
+        Object.assign(dossierUndo, { operationId: request.operation_id, quiet: true });
+        handles.menuChanged();
+      } else discardUndo();
+      quietHide.committed(receipt.result);
+      return receipt.result;
     }
     if (fileArchive || rowArchive) for (const finish of operation.finishArchive) finish?.();
     if (operation.session?.shortcut?.key === 'aside' && receipt.result.changed)
@@ -611,7 +643,8 @@ export class DossierSetMenu {
         moved = changes.filter(({ message_id, acts }) => {
           const position = positions?.get(message_id);
           if (position?.below !== true || position.trashed || position.starred.length) return false;
-          if (action === 'unstar-kept') return operation.keptRoots.has(message_id) && !handles.dossierInFeed?.(message_id);
+          if (action === 'unstar-kept')
+            return position.aside_keep !== true && operation.keptRoots.has(message_id) && !handles.dossierInFeed?.(message_id);
           const revision = acts?.[0]?.after_revision;
           return Number.isSafeInteger(revision) && position.aside_revision === revision;
         }).length;
@@ -651,6 +684,10 @@ export class DossierSetMenu {
 
   retryNotice(handles, operation, requested = false) {
     const words = 'Waiting for Theseus to confirm the change.', retry = () => this.send(handles, operation);
+    if (operation.quietHide) {
+      operation.quietHide.failed('Waiting for Theseus to confirm the change. Press again to retry.');
+      return;
+    }
     const rowAct = operation.rowArchive ?? operation.rowUndo;
     if (rowAct && this.handles()?.openDossiers) {
       if (requested || rowAct.alive()) this.handles().openDossiers.showUndo(words, retry, { label: 'Retry', persistent: true });
@@ -659,6 +696,22 @@ export class DossierSetMenu {
     this.message(words, { label: 'Retry', act: retry });
     operation.retryNotice = this.notice;
   }
+}
+
+function quietHideConfirmed(receipt, request) {
+  const result = receipt.result;
+  if (receipt.recorded !== true || result?.topic_id !== request.target.topic_id || result.act !== 'stack.aside' ||
+      !Array.isArray(result.changes) || result.hidden !== result.changes.length || result.changed !== (result.hidden > 0)) return false;
+  const ids = new Set();
+  for (const change of result.changes) {
+    const { message_id: root, acts } = change;
+    const act = acts?.[0];
+    if (typeof root !== 'string' || ids.has(root) || request.args.root_ids && !request.args.root_ids.includes(root) ||
+        acts?.length !== 1 || act?.message_id !== root || act.kind !== 'stack.aside' ||
+        !Number.isSafeInteger(act.before_revision) || act.after_revision !== act.before_revision + 1) return false;
+    ids.add(root);
+  }
+  return true;
 }
 
 function archiveBatchConfirmed(receipt, request) {

@@ -530,6 +530,7 @@ export class ThingsRail {
         // Several images can share their message's link; the attachment
         // identity keeps each picture its own cursor place across refresh.
         const identity = el.dataset.openDossier ? 'dossier:' + el.dataset.openDossier :
+          el.dataset.openDossierUnread ? 'dossier-unread:' + el.dataset.openDossierUnread :
           el.dataset.railImage ? 'image:' + el.dataset.railImage :
           el.dataset.railFile ? 'file:' + el.dataset.railFile : el.getAttribute('href') ?? el.textContent.trim();
         rows.push({ el, level: 2, set: part.details, key: `section:${key}|${identity}`, parent: summary });
@@ -646,7 +647,10 @@ export class ThingsRail {
     if (handles.bootstrap.actor_kind !== 'human') this.kept.delete(handles.topic.id);
     this.handles = handles;
     this.openingNotebook = this.shows() ? handles.openingNotebook : null;
-    if (handles.openDossiers) handles.openDossiers.archiveRow = (root, callbacks) => this.dossierSetMenu.archiveRow(root, callbacks);
+    if (handles.openDossiers) {
+      handles.openDossiers.archiveRow = (root, callbacks) => this.dossierSetMenu.archiveRow(root, callbacks);
+      handles.openDossiers.hideDossiers = (args, feedback) => this.dossierSetMenu.hideDossiers(args, feedback);
+    }
     this.folds ??= new SectionFolds(this.storage, `aim-next.things.${handles.bootstrap.instance_id}.${handles.bootstrap.actor}`);
     this.clear();
     const dossiers = this.sections.get('dossiers');

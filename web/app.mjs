@@ -2456,6 +2456,27 @@ function paintWindowGaps() {
     const status = before.get('pressure') ?? node('span', 'More messages are waiting while this view is held.');
     status.dataset.windowGap = 'pressure'; status.setAttribute('role', 'status'); controls.push(status);
   }
+  const counts = dossierPaging?.counts;
+  const kept = (counts?.open_dossiers ?? counts?.open ?? 0) - (counts?.open ?? 0);
+  if (kept > 0) {
+    const button = before.get('kept-dossiers') ?? node('button', undefined, 'open-dossiers-end');
+    button.type = 'button';
+    button.dataset.windowGap = 'kept-dossiers';
+    const words = `${kept} open dossier${kept === 1 ? '' : 's'} not in the feed · in Open dossiers →`;
+    if (button.textContent !== words) button.textContent = words;
+    button.onclick = () => run(async () => {
+      const roster = openDossiers, gesture = readingGesture;
+      if (!roster || !canReadOpenDossiers()) return;
+      if (roster.media.matches) {
+        roster.open(roster.heading, button);
+        return;
+      }
+      chooseRailTag(null);
+      if (!panes.things?.shows()) panes.things?.open();
+      await roster.focusFirstKept(() => roster === openDossiers && gesture === readingGesture);
+    });
+    controls.push(button);
+  }
   if (controls.length !== windowGapHost.children.length || controls.some((control, n) => control !== windowGapHost.children[n])) windowGapHost.replaceChildren(...controls);
   windowGapHost.hidden = topicUnavailable || !controls.length;
 }
@@ -4983,6 +5004,7 @@ async function jumpOpenDossier(root, still = () => true) {
   if (!header.hasAttribute('tabindex')) header.tabIndex = -1;
   header.focus({ preventScroll: true });
   openDossiers?.setCurrent(root);
+  openDossiers?.ringRailDossier(root);
   return true;
 }
 
@@ -5053,7 +5075,7 @@ async function readOpenDossiers(args, current, tag) {
       answer.next_cursor !== null && !answer.items.length ||
       answer.items.some(row => typeof row.root_id !== 'string' || typeof row.title !== 'string' ||
         !Number.isSafeInteger(row.unread) || row.unread < 0 || typeof row.waits !== 'boolean' || typeof row.starred !== 'boolean' ||
-        (row.kept !== undefined && (row.kept !== true || !row.starred)) ||
+        (row.kept !== undefined && row.kept !== true) ||
         !(row.kind === null || typeof row.kind === 'string') || !(row.stage === null || typeof row.stage === 'string')) ||
       new Set(answer.items.map(row => row.root_id)).size !== answer.items.length)
     throw Error('The open dossier list could not be confirmed.');
@@ -5112,9 +5134,11 @@ async function landKeptDossier(projection, row, unread = false) {
   if (!result || !samePage()) return;
   if (still() && landingSerial === landing && document.activeElement === focus) {
     roster.close(false);
+    roster.announce(`${projection.title} is in the feed`);
     const jumped = await (unread ? jumpOpenDossierUnread(root, still) : jumpOpenDossier(root, still));
     const section = jumped && still() && dossierSection(root);
-    if (result.undo && section && from.width && from.height) stackFeed?.archiveShelf()?.back(from, section);
+    if (result.hidden && section) stackFeed?.fadeLandedQuietDossier(section, result.asideRevision);
+    else if (result.undo && section && from.width && from.height) stackFeed?.archiveShelf()?.back(from, section);
   }
 }
 
@@ -5125,11 +5149,11 @@ function openKeptDossierMenu(item, projection, row, at) {
   };
   const items = [
     { label: 'Back to the feed', glyph: 'back', act: () => run(() => landKeptDossier(projection, row)) },
-    { label: 'Unstar', glyph: 'star', act: async () => {
+    ...(projection.starred ? [{ label: 'Unstar', glyph: 'star', act: async () => {
       const undo = await keptDossierAct(id, row, 'unstar');
-      const action = stackFeed?.dossierInFeed(id) ? 'Unstarred' : 'Unstarred and archived';
+      const action = item.stack_position.aside_keep || stackFeed?.dossierInFeed(id) ? 'Unstarred' : 'Unstarred and archived';
       showUndo(`${action} “${title}”`, undo);
-    } },
+    } }] : []),
     { label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, { anchor: row }) },
     { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id, null)) },
     { label: 'Move to Trash', glyph: 'trash', keys: '⌘⌫', act: () => keptDossierAct(id, row, 'trash') },
@@ -5140,7 +5164,8 @@ function openKeptDossierMenu(item, projection, row, at) {
 async function menuOpenDossier(root, row, at, current, projection) {
   if (projection?.kept === true) {
     const item = await readKeptDossierRoot(root, current);
-    if (item?.stack_position.below && item.stack_position.starred?.length) return openKeptDossierMenu(item, projection, row, at);
+    const position = item?.stack_position;
+    if (position?.below && (position.aside_keep || position.starred?.length)) return openKeptDossierMenu(item, projection, row, at);
     if (item) openDossiers?.invalidate();
     return null;
   }
