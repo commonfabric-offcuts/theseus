@@ -1447,6 +1447,100 @@ class ReleaseGapCase(PipelineCase):
         self.assertEqual(self.store.view('owner', 'health', {})['work_pipeline_id'], 'w1')
         self.assertIsNone(self.store.view('outsider', 'health', {})['work_pipeline_id'])
 
+    def test_undated_addressed_posts_are_kept_without_a_watch_deadline(self):
+        from aim_next.health_watchers import WATCHER_DOWN, WATCHER_UP
+
+        self.committed(self.on(ships_in_releases=True))
+        self.sql("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id) "
+                 "VALUES ('undated','t1','owner','Imported post','[]','[]','[\"agent-a\"]','imported-op')")
+        self.assertEqual(self.sql("SELECT sent_ms FROM messages WHERE id='undated'"), [(None,)])
+        self.assertEqual(self.sql("SELECT source_id FROM health_watches WHERE source_id='undated'"), [])
+
+        dated = self.post('Dated post', actor='owner', addressees=['agent-a'], intent='tell')
+        self.assertEqual(self.sql("SELECT h.deadline_ms-m.sent_ms FROM health_watches h "
+                                  "JOIN messages m ON m.id=h.message_id WHERE h.source_id=?", (dated,)), [(300000,)])
+
+        with sqlite3.connect(self.path) as db:
+            for statement in (*WATCHER_DOWN, *WATCHER_UP):
+                db.execute(statement)
+        self.assertEqual(self.sql("SELECT sent_ms FROM messages WHERE id='undated'"), [(None,)])
+        self.assertEqual(self.sql("SELECT source_id FROM health_watches ORDER BY source_id"), [(dated,)])
+
+    def test_health_aged_owner_posts_clear_after_the_addressed_agent_replies(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.participation('agent-b', True)
+        recent = self.store.view('owner', 'health', {})['read_ms']
+        owner_post = self.post('Owner update about the release that needs review', actor='owner',
+                               addressees=['agent-a'], intent='tell')
+        private_post = self.post('Private update', actor='owner', addressees=['agent-a'], whisper=True)
+        agent_post = self.post('Another agent update', actor='agent-b', addressees=['agent-a'], intent='tell')
+        self.assertNotIn('owner_posts', self.store.view('agent-a', 'health', {}))
+        with mock.patch('aim_next.delivery._now_ms', return_value=recent + 301_000):
+            self.assertEqual(self.store.settle_health_due(recent + 301_000)['status'], 'settled')
+            posts = self.store.view('agent-a', 'health', {})['owner_posts']['items']
+            self.assertEqual([(row['message_id'], row['agent']) for row in posts], [(owner_post, 'agent-a')])
+            self.assertEqual(posts[0]['post_preview'], 'Owner update about the release that nee…')
+            self.assertNotIn(private_post, [row['message_id'] for row in posts])
+            self.assertNotIn(agent_post, [row['message_id'] for row in posts])
+            self.assertNotIn('owner_posts', self.store.view('outsider', 'health', {}))
+            self.assertIn('owner_posts', self.store.view('agent-a', 'health_light', {})['red'])
+            self.store.settle_health_due(recent + 301_000)
+            notices = self.sql("SELECT topic_id,body FROM messages WHERE author_id='theseus' AND body LIKE 'Health: agent-a has not answered%'")
+            self.assertEqual(len(notices), 1)
+            self.assertIn('&message=' + owner_post, notices[0][1])
+            for author in ('agent-b', 'agent-a'):
+                self.post('I checked it.', actor=author, reply_to=owner_post, reply_without_quote='The complete update.')
+                if author == 'agent-b':
+                    self.assertIn('owner_posts', self.store.view('agent-a', 'health', {}))
+            self.assertNotIn('owner_posts', self.store.view('agent-a', 'health', {}))
+            self.assertNotIn('owner_posts', self.store.view('agent-a', 'health_light', {})['red'])
+
+    def test_health_sends_one_notice_for_a_post_to_two_agents(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.participation('agent-b', True)
+        post = self.post('Please both check the queue.', actor='owner',
+                         addressees=['agent-a', 'agent-b'], intent='tell')
+        deadline, = self.sql("SELECT DISTINCT deadline_ms FROM health_watches WHERE source_id=?", (post,))[0]
+        with mock.patch('aim_next.delivery._now_ms', return_value=deadline):
+            self.assertEqual(self.store.settle_health_due(deadline)['status'], 'settled')
+            self.store.settle_health_due(deadline)
+            notices = self.sql("SELECT body FROM messages WHERE author_id='theseus' AND body LIKE ?", ('%&message=' + post + ')%',))
+            self.assertEqual(len(notices), 1)
+            self.assertIn('agent-a and agent-b have not answered', notices[0][0])
+
+    def test_health_excerpt_alone_records_exposure_and_gets_a_correction(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.participation('agent-b', True)
+        post = self.post('Review the release notes.', actor='owner',
+                         addressees=['agent-a'], intent='tell')
+        deadline, = self.sql('SELECT deadline_ms FROM health_watches WHERE source_id=?', (post,))[0]
+        with mock.patch('aim_next.delivery._now_ms', return_value=deadline):
+            preview = self.store.view('agent-b', 'health', {})['owner_posts']['items'][0]
+            self.assertEqual((preview['message_id'], preview['post_preview']), (post, 'Review the release notes.'))
+            self.assertEqual(self.sql('SELECT actor_id,revision FROM message_exposures WHERE message_id=?', (post,)),
+                             [('agent-b', 1)])
+            receipt = self.committed(self.command('message.edit', {'body': 'Review the signed release notes.'},
+                                                  {'message_id': post}, {'message_revision': 1}, actor='owner'))
+        self.assertEqual(receipt['corrections'], 1)
+        self.assertEqual(self.sql("SELECT recipient_id,revision FROM deliveries WHERE message_id=? AND revision=2",
+                                  (post,)), [('agent-b', 2)])
+
+    def test_a_person_reading_the_health_excerpt_prevents_unsend(self):
+        self.committed(self.on(ships_in_releases=True))
+        workspace_revision, = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0]
+        self.committed(self.command('workspace.member_set', {'actor_id': 'other-reader', 'present': True},
+                                    {'workspace_id': 'w1'}, {'workspace_revision': workspace_revision}))
+        self.participation('other-reader', True)
+        post = self.post('Review the release notes.', actor='owner',
+                         addressees=['agent-a'], intent='tell')
+        deadline, = self.sql('SELECT deadline_ms FROM health_watches WHERE source_id=?', (post,))[0]
+        with mock.patch('aim_next.delivery._now_ms', return_value=deadline):
+            preview = self.store.view('other-reader', 'health', {})['owner_posts']['items'][0]
+            self.assertEqual((preview['message_id'], preview['post_preview']), (post, 'Review the release notes.'))
+        self.assertEqual(self.sql('SELECT by FROM message_first_exposures WHERE message_id=?', (post,)),
+                         [('other-reader',)])
+        self.rejected(self.command('message.unsend', {}, {'message_id': post}, actor='owner'), 'MESSAGE_SEEN')
+
     def test_health_release_gap_uses_deployment_order_and_breaks_ties_by_number(self):
         self.committed(self.on(ships_in_releases=True))
         self.add('Next review', section='next')

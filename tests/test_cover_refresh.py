@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+from unittest.mock import patch
 
 from aim_next import Store
 from aim_next.contract import StoreError
@@ -115,6 +116,56 @@ class CoverRefreshCase(ReaderCase):
         for _ in range(3):
             self.read()
         self.assertEqual(self.records(), snapshot, "reading never completes, migrates or publishes")
+
+    def test_health_shows_aged_refresh_until_the_requested_write(self):
+        health = lambda actor: self.store.view(actor, "health", {})
+        self.assertNotIn("refresh_requests", health("agent-b"))
+        request = self.committed(self.refresh())["refresh"]
+        self.committed(self.refresh(actor="agent-a"))
+        self.assertNotIn("refresh_requests", health("agent-b"))
+        deadline = request["at_ms"] + 600_000
+        due = self.sql("SELECT value FROM metadata WHERE key='health_due'")
+        self.assertEqual(int(due[0][0]), deadline)
+        with patch("aim_next.delivery._now_ms", return_value=deadline - 1):
+            self.assertEqual(self.store.settle_health_due(deadline)["status"], "early")
+        with patch("aim_next.delivery._now_ms", return_value=request["at_ms"] + 600_000):
+            title = self.store.view("agent-b", "topic", {"topic_id": "t1"})["topic"]["title"]
+            report = health("agent-b")["refresh_requests"]
+            self.assertEqual(report, {
+                "items": [{"kind": "cover_refresh", "topic_id": "t1", "message_id": self.root,
+                           "topic_title": title, "requested_ms": request["at_ms"], "agent": "agent-b"}],
+                "more": False,
+            })
+            self.assertEqual(health("owner")["refresh_requests"], report)
+            self.assertNotIn("refresh_requests", health("outsider"))
+            self.assertIn("refresh_requests", self.store.view("agent-b", "health_light", {})["red"])
+            self.assertEqual(self.store.settle_health_due(deadline)["status"], "settled")
+            self.store.settle_health_due(deadline)
+            notices = self.sql("SELECT topic_id,body FROM messages WHERE author_id='theseus' AND body LIKE 'Health: agent-b has not refreshed%'")
+            self.assertEqual(len(notices), 1)
+            self.assertEqual(notices[0][0], "t1")
+            self.assertIn("&message=" + self.root, notices[0][1])
+            delivery = next(row for row in self.store.view("agent-b", "deliveries", {})["items"] if row.get("request"))
+            self.committed(self.command("delivery.ack", target={"delivery_id": delivery["id"]}, actor="agent-b"))
+            self.assertEqual(health("agent-b")["refresh_requests"], report)
+            self.write({"stands": "The road is open"})
+            self.assertNotIn("refresh_requests", health("agent-b"))
+            self.assertNotIn("refresh_requests", self.store.view("agent-b", "health_light", {})["red"])
+
+    def test_health_watcher_backfill_keeps_old_waits_without_reposting_them(self):
+        with patch("aim_next.cover_refresh._now_ms", return_value=1000), patch("aim_next.delivery._now_ms", return_value=1000):
+            request = self.committed(self.refresh())["refresh"]
+        before = self.sql("SELECT * FROM refresh_requests")
+        target = self.store.path, self.store.instance_id, self.store.binding
+        self.assertEqual(migrate(*target, "92")["schema_version"], "92")
+        self.assertEqual(self.sql("SELECT * FROM refresh_requests"), before)
+        self.assertEqual(migrate(*target)["schema_version"], "93")
+        self.assertEqual(self.sql("SELECT * FROM refresh_requests"), before)
+        self.assertEqual(self.sql("SELECT source_id,closed,noticed FROM health_watches"),
+                         [(request["request_id"], 0, 1)])
+        self.assertIn("refresh_requests", self.store.view("agent-b", "health_light", {})["red"])
+        self.store.settle_health_due(601_000)
+        self.assertEqual(self.sql("SELECT id FROM messages WHERE author_id='theseus'"), [])
 
     def test_real_changed_agent_cover_completes_atomically_and_preserves_payload(self):
         pending = self.committed(self.refresh())["refresh"]
