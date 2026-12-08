@@ -9,7 +9,7 @@ await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME, headless: true });
 const results = [];
 
-async function setup(page) {
+async function setup(page, { retryEmpty = false, pdfHistory = false } = {}) {
   await page.route('http://team-card-focus.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/') {
@@ -23,7 +23,7 @@ async function setup(page) {
   });
   await page.clock.setFixedTime(new Date('2026-12-13T18:00:00Z'));
   await page.goto('http://team-card-focus.test/');
-  await page.evaluate(async () => {
+  await page.evaluate(async ({ retryEmpty, pdfHistory }) => {
     const { TeamCardViews } = await import('/team-agent-cards.js');
     const { TeamPage } = await import('/team-page.mjs');
     const host = document.querySelector('#team');
@@ -32,12 +32,17 @@ async function setup(page) {
     const second = { topic_id: 'two', title: 'Second topic', post: { id: 'm-two' } };
     const file = { kind: 'file', title: 'First file', topic_id: 'one', source_ref: { kind: 'message', id: 'm-one' },
       attachment: { id: 'file-one', content_type: 'text/plain' } };
-    const otherFile = { ...file, title: 'Second file', attachment: { ...file.attachment, id: 'file-two' } };
+    const otherFile = { ...file, title: 'Second file', attachment: { ...file.attachment, id: 'file-two',
+      ...(pdfHistory && { content_type: 'application/pdf' }) } };
     const topics = { actor_id: actor, topics: [first, second] };
     const outputs = { actor_id: actor, outputs: [file, otherFile] };
     const requests = {};
     const read = async name => {
       requests[name] = (requests[name] || 0) + 1;
+      if (name === 'workspace_team_card_output_history' && retryEmpty) {
+        if (requests[name] === 1) throw Error('The first output read failed.');
+        return { outputs: [], next_cursor: null };
+      }
       if (name === 'workspace_team_card_topics' || name === 'workspace_team_card_output_history') {
         const isTopics = name === 'workspace_team_card_topics';
         const data = isTopics ? { items: [first] } : { outputs: [file] };
@@ -47,7 +52,12 @@ async function setup(page) {
       }
       return { items: [] };
     };
-    const cards = new TeamCardViews({ host, workspace: 'fixture', reader: 'reader', read });
+    let allowPdf = false;
+    const openPdf = pdfHistory ? () => {
+      if (!allowPdf) throw Error('The PDF preview could not open.');
+      window.open('about:blank', '_blank');
+    } : undefined;
+    const cards = new TeamCardViews({ host, workspace: 'fixture', reader: 'reader', read, openPdf });
     cards.observer.disconnect();
     cards.calendar.today = '2026-12-13';
     cards.calendar.recordsBegin = '2026-11-22';
@@ -63,6 +73,7 @@ async function setup(page) {
     state.paint();
     window.fixture = {
       requests,
+      allowPdf() { allowPdf = true; },
       refreshHeader() {
         state.answer.items = [{ ...member, now: { state: 'working' } }];
         state.paint();
@@ -71,14 +82,14 @@ async function setup(page) {
       paintOutputs(items) { cards.outputs.paint(cards.outputs.views.get(actor), { ...outputs, outputs: items }); },
       first, second, file, otherFile,
     };
-  });
+  }, { retryEmpty, pdfHistory });
 }
 
-async function check(name, run) {
+async function check(name, run, options) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(4000);
   try {
-    await setup(page);
+    await setup(page, options);
     await run(page);
     await page.screenshot({ path: join(output, name + '.png') });
     results.push({ name, passed: true });
@@ -241,28 +252,89 @@ try {
     assert.ok(await isFocused(next), 'Next keeps focus after reaching the current range');
   });
 
-  for (const { name, section, opener, label, view } of [
+  for (const { name, section, opener, label, view, pointer } of [
     { name: 'earlier-topics', section: '.agent-card-topics', opener: 'All topics for Builder', label: 'Earlier topics', view: 'workspace_team_card_topics' },
     { name: 'more-outputs', section: '.agent-card-outputs', opener: 'All ›', label: 'More', view: 'workspace_team_card_output_history' },
+    { name: 'more-outputs-pointer', section: '.agent-card-outputs', opener: 'All ›', label: 'More', view: 'workspace_team_card_output_history', pointer: true },
   ]) {
     await check(name, async page => {
       await page.locator(section).getByRole('button', { name: opener, exact: true }).press('Enter');
-      const more = page.getByRole('dialog').getByRole('button', { name: label });
+      const dialog = page.getByRole('dialog');
+      const more = dialog.getByRole('button', { name: label });
+      const status = dialog.getByRole('status');
+      const outputs = view === 'workspace_team_card_output_history';
+      const activate = async () => {
+        if (!pointer) return page.keyboard.press('Enter');
+        await more.scrollIntoViewIfNeeded();
+        const { x, y, width, height } = await more.boundingBox();
+        await page.mouse.click(x + width / 2, y + height / 2);
+      };
       await more.waitFor();
+      if (outputs) {
+        assert.equal(await status.textContent(), '');
+        assert.equal(await more.getAttribute('aria-disabled'), 'false');
+      }
       await more.focus();
-      await page.keyboard.press('Space');
+      if (pointer) await activate();
+      else await page.keyboard.press('Space');
       await page.waitForFunction(() => typeof window.finishPage === 'function');
       assert.ok(await isFocused(more), 'The paging button stays focused while reading');
       assert.equal(await more.getAttribute('aria-disabled'), 'true');
-      await page.keyboard.press('Enter');
+      await activate();
       assert.equal(await page.evaluate(view => fixture.requests[view], view), 2);
       await page.evaluate(() => finishPage());
-      await page.getByRole('dialog').getByRole('link', { name: name === 'earlier-topics' ? 'Second topic' : 'Second file' }).waitFor();
+      await dialog.getByRole('link', { name: outputs ? 'Second file' : 'Second topic' }).waitFor();
       assert.ok(await isFocused(more), 'The paging button stays focused on the final page');
-      await page.keyboard.press('Enter');
+      assert.equal(await more.getAttribute('aria-disabled'), 'true');
+      if (outputs) assert.equal(await status.textContent(), 'No more outputs');
+      await activate();
       assert.equal(await page.evaluate(view => fixture.requests[view], view), 2);
+      if (outputs) assert.equal(await status.textContent(), 'No more outputs');
     });
   }
+
+  await check('empty-outputs-retry', async page => {
+    await page.locator('.agent-card-outputs').getByRole('button', { name: 'All ›', exact: true }).press('Enter');
+    const dialog = page.getByRole('dialog');
+    const retry = dialog.getByRole('button', { name: 'Retry', exact: true });
+    const status = dialog.getByRole('status');
+    await retry.waitFor();
+    assert.equal(await status.textContent(), 'Outputs could not be read.');
+    await retry.focus();
+    await page.keyboard.press('Enter');
+    const more = dialog.getByRole('button', { name: 'More', exact: true });
+    await more.waitFor();
+    assert.ok(await isFocused(more), 'Retry keeps focus on the same control');
+    assert.equal(await more.getAttribute('aria-disabled'), 'true');
+    assert.equal(await status.textContent(), 'No outputs recorded');
+    await page.keyboard.press('Space');
+    assert.equal(await page.evaluate(() => fixture.requests.workspace_team_card_output_history), 2);
+    assert.equal(await status.textContent(), 'No outputs recorded');
+  }, { retryEmpty: true });
+
+  await check('exhausted-outputs-pdf', async page => {
+    await page.locator('.agent-card-outputs').getByRole('button', { name: 'All ›', exact: true }).press('Enter');
+    const dialog = page.getByRole('dialog');
+    const more = dialog.getByRole('button', { name: 'More', exact: true });
+    const status = dialog.getByRole('status');
+    await more.press('Enter');
+    await page.waitForFunction(() => typeof window.finishPage === 'function');
+    await page.evaluate(() => finishPage());
+    const pdf = dialog.getByRole('link', { name: 'Second file' });
+    await pdf.waitFor();
+    assert.equal(await status.textContent(), 'No more outputs');
+    assert.equal(await more.getAttribute('aria-disabled'), 'true');
+
+    await pdf.click();
+    assert.equal(await status.textContent(), 'The PDF preview could not open.');
+    await page.evaluate(() => fixture.allowPdf());
+    const opened = page.waitForEvent('popup');
+    await pdf.click();
+    await (await opened).close();
+    assert.equal(await status.textContent(), 'No more outputs');
+    await more.press('Enter');
+    assert.equal(await page.evaluate(() => fixture.requests.workspace_team_card_output_history), 2);
+  }, { pdfHistory: true });
 } finally {
   await browser.close();
   await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2) + '\n');
