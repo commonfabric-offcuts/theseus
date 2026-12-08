@@ -23,7 +23,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
 import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading } from './reply-stacks.mjs';
-import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf } from './stack-order.mjs';
+import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition } from './stack-order.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -337,9 +337,32 @@ export class StackFeed {
     this.arrangeMessages = this.messages();
     try {
       const paint = () => this.paintArrangement(reading);
-      return quietMotion ? quietDossierMotion(this.list, paint, quietMotion) : paint();
+      const motion = this.quietDossierChanges();
+      return quietMotion || motion ? quietDossierMotion(this.list, paint, quietMotion ?? motion) : paint();
     } finally { this.arrangeMessages = before; }
   }
+
+  quietDossierChanges() {
+    if (!this.keepArchivedStarred) return;
+    const previous = this.hiddenDossiers;
+    const positions = new Map();
+    for (const { stack_position: position } of this.arrangeMessages.values()) {
+      if (!position) continue;
+      const root = position.root_id;
+      positions.set(root, laterPosition(positions.get(root), position));
+    }
+    const hidden = this.hiddenDossiers = new Set();
+    const leaving = [], returning = [];
+    for (const [root, position] of positions) {
+      const kept = position.aside_keep === true && position.below;
+      if (kept) hidden.add(root);
+      if (!previous) continue;
+      if (kept && !previous.has(root)) leaving.push(root);
+      if (!position.below && previous.has(root)) returning.push(root);
+    }
+    if (leaving.length || returning.length) return { leaving, returning };
+  }
+
   // Only the synchronous pass shares this map. Nested passes take their own,
   // and deferred gestures use the ordinary current provider after it returns.
   paintArrangement(reading) {
@@ -969,7 +992,7 @@ export class StackFeed {
   }
 
   async bringBackKeptDossier(item) {
-    const { through, order_key, aside_revision } = item.stack_position;
+    const { through, order_key, aside_revision, aside_keep } = item.stack_position;
     if (through === null) return { already: true };
     const before = { ...item, acts: { ...item.acts, aside_revision } };
     try {
@@ -978,7 +1001,7 @@ export class StackFeed {
         if (this.gone || !result.changed) return;
         const saved = { ...before, acts: { ...before.acts, aside_revision: result.aside_revision } };
         undo = this.remember(() => {
-          this.confirmedAct('stack.aside', saved, { through, key: order_key })
+          this.confirmedAct('stack.aside', saved, { through, key: order_key, ...(aside_keep && { keep: true }) })
             .then(() => this.say('Put back')).catch(error => { if (!(error instanceof ActFailure)) this.status(error); });
           return false;
         }, { kind: 'kept-dossier' });
@@ -986,7 +1009,7 @@ export class StackFeed {
       if (this.gone) return null;
       this.shelf?.broughtBack(item.id);
       this.arrange();
-      return undo ? { undo } : { already: true };
+      return undo ? { undo, hidden: aside_keep === true } : { already: true, hidden: aside_keep === true };
     } catch (error) {
       if (!(error instanceof ActFailure)) throw error;
       return null;

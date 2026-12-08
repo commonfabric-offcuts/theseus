@@ -352,7 +352,8 @@ export function setLevel(state, stack, level, { save = false } = {}) {
 // put aside or not, and hidden agent coordination stays hidden (aim.css,
 // stack-look.css).
 const archivedStarred = (state, stack) => state.starred?.has(dossierOf(stack)) === true;
-const keptInOpenDossiers = (state, stack) => state.keepArchivedStarred && state.below.has(stack.id) && archivedStarred(state, stack);
+const keptInOpenDossiers = (state, stack) => state.keepArchivedStarred && state.below.has(stack.id) &&
+  (positionOf(stack)?.aside_keep === true || archivedStarred(state, stack));
 const coordinationRevealed = (state, stack) => [stack.head, ...stack.replies].some(item => state.coordinationHere.has(item.id) || item.yours?.note === true);
 export function shownView(state) {
   // shelved: the archive shelf is drawn beside the page, holding what More would show, so More does not open the feed.

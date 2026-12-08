@@ -4953,9 +4953,10 @@ async function landKeptDossier(projection, row, unread = false) {
   if (!result || !samePage()) return;
   if (still() && landingSerial === landing && document.activeElement === focus) {
     roster.close(false);
+    roster.announce(`${projection.title} is in the feed`);
     const jumped = await (unread ? jumpOpenDossierUnread(root, still) : jumpOpenDossier(root, still));
     const section = jumped && still() && dossierSection(root);
-    if (result.undo && section && from.width && from.height) stackFeed?.archiveShelf()?.back(from, section);
+    if (result.undo && !result.hidden && section && from.width && from.height) stackFeed?.archiveShelf()?.back(from, section);
   }
 }
 
@@ -4966,11 +4967,11 @@ function openKeptDossierMenu(item, projection, row, at) {
   };
   const items = [
     { label: 'Back to the feed', glyph: 'back', act: () => run(() => landKeptDossier(projection, row)) },
-    { label: 'Unstar', glyph: 'star', act: async () => {
+    ...(projection.starred ? [{ label: 'Unstar', glyph: 'star', act: async () => {
       const undo = await keptDossierAct(id, row, 'unstar');
-      const action = stackFeed?.dossierInFeed(id) ? 'Unstarred' : 'Unstarred and archived';
+      const action = item.stack_position.aside_keep || stackFeed?.dossierInFeed(id) ? 'Unstarred' : 'Unstarred and archived';
       showUndo(`${action} “${title}”`, undo);
-    } },
+    } }] : []),
     { label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, { anchor: row }) },
     { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id, null)) },
     { label: 'Move to Trash', glyph: 'trash', keys: '⌘⌫', act: () => keptDossierAct(id, row, 'trash') },
@@ -4981,7 +4982,8 @@ function openKeptDossierMenu(item, projection, row, at) {
 async function menuOpenDossier(root, row, at, current, projection) {
   if (projection?.kept === true) {
     const item = await readKeptDossierRoot(root, current);
-    if (item?.stack_position.below && item.stack_position.starred?.length) return openKeptDossierMenu(item, projection, row, at);
+    const position = item?.stack_position;
+    if (position?.below && (position.aside_keep || position.starred?.length)) return openKeptDossierMenu(item, projection, row, at);
     if (item) openDossiers?.invalidate();
     return null;
   }

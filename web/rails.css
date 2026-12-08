@@ -288,6 +288,19 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
   box-shadow:0 .35rem 1rem color-mix(in srgb,var(--ink) 16%,transparent);z-index:19}
 .open-dossiers-popup h2{margin:.1rem .45rem .45rem;font-size:.86rem;font-weight:650}
 .open-dossiers-popup h2:focus{outline:none}
+.open-dossiers-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.open-dossiers-hide{--quiet-size:26px;display:inline-flex;align-items:center;justify-content:center;flex:none;
+  min-width:var(--quiet-size);height:var(--quiet-size);min-height:0;padding:0;border:0;border-radius:999px;
+  background:transparent;color:var(--muted);font:inherit;font-size:.78rem;font-weight:500}
+.open-dossiers-hide .glyph{flex:none;margin-inline:calc((var(--quiet-size) - 16px)/2)}
+.open-dossiers-hide:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.open-dossiers-hide-answer{max-width:0;opacity:0;overflow:hidden;white-space:nowrap;
+  transition:max-width 260ms cubic-bezier(.3,.7,.2,1),opacity 260ms cubic-bezier(.3,.7,.2,1)}
+.open-dossiers-hide[data-answered] .open-dossiers-hide-answer{max-width:9rem;opacity:1}
+.open-dossiers-hide-answer::after{content:"";display:inline-block;width:.55rem}
+@media(hover:hover){.open-dossiers-hide:hover{background:var(--row-hover)}}
+@media(pointer:coarse){.open-dossiers-hide{--quiet-size:44px}}
+@media(prefers-reduced-motion:reduce){.open-dossiers-hide-answer{transition:none}}
 .open-dossiers-popup::backdrop{background:color-mix(in srgb,var(--ink) 32%,transparent)}
 .open-dossiers-list{max-height:min(40rem,62dvh);overflow:auto;overscroll-behavior:contain;padding:.16rem}
 html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
@@ -310,6 +323,7 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 .open-dossier-row[aria-current=true]{background:var(--row-current)}
 .open-dossier-row:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .open-dossier-title,.open-dossier-detail{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.open-dossier-row[data-kept] .open-dossier-title{color:var(--muted)}
 .open-dossier-row[data-title-star] .open-dossier-title::before{content:"★︎ " / "";color:var(--stack-star,var(--warn))}
 .open-dossier-detail{color:var(--muted);font-size:.72rem;margin-top:.1rem}
 .open-dossier-mark{justify-self:center}
