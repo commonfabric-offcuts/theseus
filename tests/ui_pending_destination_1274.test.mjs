@@ -48,8 +48,8 @@ function fixture(t,{kind='message',sourceTopic='t',sourceWhisper=false,sendWhisp
  const messages=new Map([['parent',parent],['override',explicitParent]]),topic={id:'t'};
  const c=vm.createContext({timingCall,document:d.doc,window:d.doc.defaultView,registry,bootstrap:{actor_kind:'human'},topic,views:{messages:new Map()},messageEntries:new Map(),listAccessEpoch:0,retired:false,topicUnavailable:false,authorityReviewPending:()=>false,roomy:null,anchorDepth:0,
   $:id=>({messages:d.host,'new-message-sheet':d.end})[id],feedMessages:()=>messages,displayActor:id=>id,displayRules:()=>[],drawn:()=>false,run:job=>job(),status:e=>errors.push(e),restoredSendViews:new WeakSet(),inline:null,cardReplies:null,cardIn:n=>n,
-  stackFeed:{stackFor:id=>['parent','override'].includes(id)?{id:'stack'}:null},stackState:()=>({sections:new Map([['stack',{isConnected:true,querySelector:()=>d.replies}]])}),...pending});
- for(const name of ['pendingSendCard','restorePendingSendPlace','pendingSendTarget','focusPendingSend','handoffReaderSend','paintSubmittedWriting'])vm.runInContext(actual(name),c,{filename:'actual-app:'+name});
+  stackFeed:{stackFor:id=>['parent','override'].includes(id)?{id:'stack'}:null,keepClosedReplySource:()=>false},stackState:()=>({sections:new Map([['stack',{isConnected:true,querySelector:()=>d.replies}]])}),...pending});
+ for(const name of ['pendingSendCard','restorePendingSendPlace','pendingSendTarget','focusPendingSend','keepPendingReplySource','handoffReaderSend','paintSubmittedWriting'])vm.runInContext(actual(name),c,{filename:'actual-app:'+name});
  registry.activity=()=>c.paintSubmittedWriting();registry.changed=()=>c.paintSubmittedWriting();
  // Upload bytes are not this contract's transport; no attachment is requested here.
  const send=()=>registry.send(editor,{presentation:p,stay:true});
