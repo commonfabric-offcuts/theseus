@@ -327,8 +327,10 @@ pull requests and for pushes to `release/**`.
    [App installation](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app) ·
    [Actions authentication](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/making-authenticated-api-requests-with-a-github-app-in-a-github-actions-workflow)
 4. When the allowlist change is on the default branch and the approved release
-   branch has been created, record its first completed push Checks run. On a
-   reviewed trial pull request targeting the branch, verify that Verdict publishes
+   branch has been created, record its first completed push Checks run. The
+   first push has no earlier Checks runs on that branch, so inherited failures
+   can make its first Verdict fail. Wait for the completed run and its evidence
+   before opening a trial pull request. Verify that Verdict publishes
    `Verdict for release/first-02` on the exact pull request head. Confirm that
    its source is the Theseus Verdict App (`theseus-verdict`) and that its
    details identify the expected Checks run and base ref. For a push, the
