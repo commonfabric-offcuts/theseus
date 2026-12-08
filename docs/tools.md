@@ -498,6 +498,38 @@ writer. Launching the writer, and when a slot opens, are the coordinator's
 own: it calls `open` from its slot opening, puts `cut`'s brief in the build's
 brief, and keeps the `--every-feature` switch.
 
+## Install the release guard and deploy settings
+
+Run the installer from the clean, reviewed release checkout you want to pin,
+after the selected instance has completed roster bootstrap.
+
+```sh
+/usr/bin/python3 -I -B tools/install_release_guard.py \
+  --commit "$VERIFIED_COMMIT" --live /absolute/live/checkout \
+  --instance /absolute/instance --port 8765 \
+  --repository owner/repo --release-branch release/instance \
+  --output /absolute/private/config/fresh-release-guard
+```
+
+Use a new directory under an existing directory protected from other writers.
+The installer exports the named Git commit, reads the owner profile, runner
+identity and routes from that instance's bootstrap, and checks their binding.
+It installs `deploy-trains.json` and
+`deploy-tool-<commit>-installed.json` together with a private snapshot of the
+guard checkout. The manifest records the commit, tree and SHA-256 digests in
+the format used by the landing kit. Run the same command again to verify the
+installed settings, route inputs and full guard snapshot against Git. A different configuration or modified guard
+needs a new destination to preserve the existing installation.
+
+Use `--settings /absolute/private/options.json` for optional site settings such
+as `tailnet_origin` and `people_port`, the `outcome` and `reporter_profile`
+pair, or a same-instance `pipeline_profile`. Use the same field names as the
+deploy configuration below. The default server and runner profiles and
+pipeline reader come from the bootstrap owner. The command reads the instance
+binding and writes the installation directory. Selecting the installation is
+a separate step. Point the landing settings' `coordinator` at the directory
+and `guard` at the reported manifest filename.
+
 ## Deploy: `tools/deploy.py`
 
 Ordinary changes land through the landing machine. Schema changes take the judged path. See [Landing on Dev](landing-on-dev.md).
