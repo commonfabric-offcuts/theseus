@@ -69,8 +69,8 @@ class EditPlacementCase(ConversationCase):
 
     def test_dossier_preview_adds_an_old_reply_that_moved_without_skipping_history(self):
         root = self.send_at("Planning", 1000)
+        skipped = self.send_at("Use the stairs.", 1700, root)
         changed = self.send_at("The room is Maple.", 2000, root)
-        skipped = self.send_at("Use the stairs.", 3000, root)
         retained = self.send_at("The first door is unlocked.", 4000, root)
         self.send_at("Coffee will be ready.", 5000, root)
         self.edit_at(changed, "The room is Birch.", 6000)
@@ -81,6 +81,9 @@ class EditPlacementCase(ConversationCase):
         self.assertNotIn(skipped, cards)
         dossier = next(item for item in page["dossiers"] if item["root_id"] == root)
         self.assertEqual(dossier["message_cursor"], cards[retained]["seq"])
+        earlier = self.store.view("owner", "topic_messages", {
+            "topic_id": "t1", "dossier_id": root, "cursor": dossier["message_cursor"]})
+        self.assertIn(skipped, [item["id"] for item in earlier["items"]])
 
     def test_changes_pages_grouped_revisions_with_existing_source_permissions(self):
         root = self.send_at("Planning", 1000)
@@ -93,9 +96,27 @@ class EditPlacementCase(ConversationCase):
             return self.store.view(actor, "source", {"source_ref": {"kind": "message", "id": card, **args}})
 
         first = source(edit_history_before=38)["edit_history"]
-        self.assertEqual([row[0] for row in first["items"]], list(range(36, 4, -1)))
+        self.assertEqual([row[0] for row in first["items"]], list(range(37, 5, -1)))
         earlier = source(edit_history_before=first["before"])["edit_history"]
-        self.assertEqual([row[0] for row in earlier["items"]], [4, 3, 2])
+        self.assertEqual([row[0] for row in earlier["items"]], [5, 4, 3, 2])
         self.assertIsNone(earlier["before"])
         self.assertEqual(source(edit_echo_revision=2)["edit_echo"]["revision"], 2)
         self.assertNotIn("edit_echo", source("agent-a", edit_echo_revision=2))
+
+    def test_history_diffs_are_exact_even_around_mechanical_edits(self):
+        root = self.send_at("Planning", 1000)
+        card = self.send_at("The room is Maple.", 2000, root)
+        self.send_at("Please use the stairs.", 3000, root)
+        self.edit_at(card, "the room is Maple.", 4000)
+        self.edit_at(card, "The room is Birch.", 5000, revision=2)
+        self.edit_at(card, "the room is Birch.", 6000, revision=3)
+
+        def source(actor="owner", **args):
+            return self.store.view(actor, "source", {"source_ref": {"kind": "message", "id": card, **args}})
+
+        self.assertEqual([row[0] for row in source(edit_history_before=5)["edit_history"]["items"]], [4, 3, 2])
+        for number in [2, 3, 4]:
+            diff = source(edit_history_revision=number)["edit_history_diff"]
+            self.assertEqual((diff["from_revision"], diff["to_revision"]), (number - 1, number))
+        self.assertNotIn("edit_history_diff", source("agent-a", edit_history_revision=3))
+        self.assertEqual(source("agent-a", edit_history_revision=4)["edit_history_diff"]["cuts"], [])

@@ -94,17 +94,30 @@ async function check({ origin, actor, agent }, width, look) {
     await marker.focus();
     await page.keyboard.press('Enter');
     await page.waitForFunction(id => document.activeElement?.dataset.id === id, revision);
+    assert.deepEqual(await edited.evaluate(node => [
+      node.classList.contains('waiting-landing'), getComputedStyle(node).outlineWidth,
+      getComputedStyle(node).animationName, getComputedStyle(node).animationDelay,
+    ]), [true, '2px', 'waiting-landing-fade', '1.5s']);
     assert.equal(await page.locator('#new-message-sheet').evaluate(sheet => sheet.open), false);
     if (width === 390) {
       await marker.tap();
       await page.waitForFunction(id => document.activeElement?.dataset.id === id, revision);
     }
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await press(marker);
+    await page.waitForFunction(id => document.activeElement?.dataset.id === id, revision);
+    assert.deepEqual(await edited.evaluate(node => [
+      node.classList.contains('waiting-landing'), getComputedStyle(node).outlineWidth,
+      getComputedStyle(node).animationName,
+    ]), [true, '2px', 'none']);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await press(dossier.getByRole('button', { name: /Go to your message from/ }));
     await page.waitForFunction(id => document.activeElement?.dataset.id === id, revision);
     const changes = edited.getByRole('button', { name: 'Changes', exact: true });
     await press(changes);
     await edited.getByText(/Revision 3/).waitFor();
-    await press(edited.getByRole('button', { name: /Show changes to message/ }));
+    await edited.getByText(/Revision 2/).waitFor();
+    await press(edited.getByRole('button', { name: /Show changes to message.*revision 3/ }));
     await edited.locator('.message-edit-history ins').getByText('Birch', { exact: false }).waitFor();
     await press(changes);
 
@@ -138,7 +151,8 @@ async function check({ origin, actor, agent }, width, look) {
     assert.equal(await page.locator(`[data-edit-marker="${root}"]`).count(), 0);
     assert.deepEqual(errors, []);
     observations.push({ key, typoStays: true, openEditStays: true, firstMove: true,
-      keyboardLanding: true, earlierReplyLands: true, diff: true, lastEditStays: true, secondMove: true,
+      keyboardLanding: true, outlinedLanding: true, reducedMotionOutline: true, earlierReplyLands: true,
+      diff: true, lastEditStays: true, secondMove: true,
       foldedLatest: true, olderReplyAdmitted: true, firstMessageStays: true });
   } catch (error) {
     await page.screenshot({ path: join(out, key + '-failure.png') });

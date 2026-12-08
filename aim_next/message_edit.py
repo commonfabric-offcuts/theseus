@@ -638,12 +638,11 @@ def edit_echo_summaries(db, message_id, current):
 
 
 def edit_history_page(db, message_id, before):
-    """Substantive revision identities only. The exact source read decides which words a reader can see."""
-    rows = db.execute("SELECT revision,edited_ms,edit_echo FROM message_revisions WHERE message_id=? "
-                      "AND revision<? AND edit_echo IS NOT NULL ORDER BY revision DESC LIMIT ?",
+    """Saved revision identities. The exact source read decides which words a reader can see."""
+    rows = db.execute("SELECT revision,edited_ms FROM message_revisions WHERE message_id=? "
+                      "AND revision<? ORDER BY revision DESC LIMIT ?",
                       (message_id, before, EDIT_ECHO_LOOKBACK + 1)).fetchall()
-    items = [[row["revision"], row["edited_ms"], json.loads(row["edit_echo"])["group_revision"]]
-             for row in rows[:EDIT_ECHO_LOOKBACK]]
+    items = [[row["revision"], row["edited_ms"]] for row in rows[:EDIT_ECHO_LOOKBACK]]
     return {"items": items, "before": items[-1][0] if len(rows) > EDIT_ECHO_LOOKBACK else None}
 
 
@@ -651,6 +650,28 @@ def _person_exposed_revision(db, actor, message_id):
     row = db.execute("SELECT e.revision FROM message_exposures e JOIN actors a ON a.id=e.actor_id AND a.kind='human' "
                      "WHERE e.actor_id=? AND e.message_id=?", (actor, message_id)).fetchone()
     return row[0] if row else None
+
+
+def _source_diff(db, message_id, current, before_revision, after_revision, author, exposed, *, summarize=False):
+    before = words_at(db, message_id, before_revision, plain=True)[0]
+    after = words_at(db, message_id, after_revision, plain=True)[0]
+    changes = struck_words(before, after)
+    summary = _echo_summary(changes, after) if summarize else None
+    if not author and exposed != before_revision:
+        changes["cuts"] = []
+    if after_revision != current:
+        utf16 = after.encode("utf-16-le")
+        changes["added"] = [dict(change, words=_added_words(utf16, change, STRUCK_CHARS)) for change in changes["added"]]
+    return dict(changes, from_revision=before_revision, to_revision=after_revision), summary
+
+
+def edit_history_diff(db, actor, message_id, author_id, current, number):
+    author = actor == author_id
+    exposed = None if author else _person_exposed_revision(db, actor, message_id)
+    if number < current and not (author or exposed == number):
+        return None
+    diff, _ = _source_diff(db, message_id, current, number - 1, number, author, exposed)
+    return diff
 
 
 def edit_echo_for_source(db, actor, message, current, number=None):
@@ -663,17 +684,11 @@ def edit_echo_for_source(db, actor, message, current, number=None):
         return None
     to_revision = current if number is None else number
     from_revision = echo["group_revision"] - 1
-    before = words_at(db, message["id"], from_revision, plain=True)[0]
-    after = words_at(db, message["id"], to_revision, plain=True)[0]
-    changes = struck_words(before, after)
-    if echo["revision"] != to_revision:
-        echo["summary"] = _echo_summary(changes, after)
-    if not author and exposed != from_revision:
-        changes["cuts"] = []
-    if to_revision != current:
-        utf16 = after.encode("utf-16-le")
-        changes["added"] = [dict(change, words=_added_words(utf16, change, STRUCK_CHARS)) for change in changes["added"]]
-    return dict(echo, diff=dict(changes, from_revision=from_revision, to_revision=to_revision))
+    diff, summary = _source_diff(db, message["id"], current, from_revision, to_revision, author, exposed,
+                                 summarize=echo["revision"] != to_revision)
+    if summary is not None:
+        echo["summary"] = summary
+    return dict(echo, diff=diff)
 
 
 def struck(db, actor, message_id, revision_now, words_now, shown=None):

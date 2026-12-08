@@ -1076,7 +1076,7 @@ function editMarker(section, item, placement, { doc, nameOf, state }) {
   detailText(changed, ` · revised ${revised}`);
   const whose = item.author_id === state.viewer ? 'your' : `${author}’s`;
   marker.setAttribute('aria-label', `Go to ${whose} ${original} message, revised ${revised}`);
-  marker.onclick = () => state.on?.landReply?.(item.id);
+  marker.onclick = () => state.on?.landReply?.(item.id, { highlight: true });
   return marker;
 }
 

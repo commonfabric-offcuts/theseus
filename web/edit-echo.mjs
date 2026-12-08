@@ -32,12 +32,13 @@ function close(state) {
   state.panel.hidden = true;
 }
 
-function paintDiff(panel, source, echo, item, latest) {
-  const diff = source?.edit_echo?.diff, doc = panel.ownerDocument;
+function paintDiff(panel, source, echo, item, latest, exactRevision) {
+  const diff = exactRevision ? source?.edit_history_diff : source?.edit_echo?.diff, doc = panel.ownerDocument;
   if (source?.source_ref?.kind !== 'message' || source.source_ref.id !== item.id ||
       source.topic_id !== item.topic_id || source.withheld || source.removal ||
-      source.edit_echo?.group_revision !== echo.group_revision || source.edit_echo.revision !== echo.revision ||
-      (latest && source.revision !== item.revision) || !diff ||
+      ((latest || exactRevision) && source.revision !== item.revision) || !diff ||
+      (exactRevision ? diff.to_revision !== echo.revision || diff.from_revision !== echo.revision - 1 :
+        source.edit_echo?.group_revision !== echo.group_revision || source.edit_echo.revision !== echo.revision) ||
       !Array.isArray(diff.cuts) || !Array.isArray(diff.added)) {
     panel.textContent = unavailable; return;
   }
@@ -60,7 +61,7 @@ function paintDiff(panel, source, echo, item, latest) {
   if (!panel.firstChild) panel.textContent = unavailable;
 }
 
-export function activateEditEcho(row, item, echo, latest, read) {
+export function activateEditEcho(row, item, echo, latest, read, { exactRevision = false } = {}) {
   const state = parts.get(row), { panel, toggle } = state;
   const key = JSON.stringify([item.topic_id, item.revision, echo.revision, latest]);
   if (key !== state.key) { state.key = key; close(state); }
@@ -71,10 +72,12 @@ export function activateEditEcho(row, item, echo, latest, read) {
     toggle.setAttribute('aria-expanded', 'true');
     panel.textContent = 'Loading changes…'; panel.hidden = false;
     const current = () => row.isConnected && !panel.hidden && state.request === request;
-    const ref = { kind: 'message', id: item.id, ...(!latest ? { edit_echo_revision: echo.revision } : {}) };
+    const ref = { kind: 'message', id: item.id };
+    if (exactRevision) ref.edit_history_revision = echo.revision;
+    else if (!latest) ref.edit_echo_revision = echo.revision;
     try {
       const source = await read(ref);
-      if (current()) paintDiff(panel, source, echo, item, latest);
+      if (current()) paintDiff(panel, source, echo, item, latest, exactRevision);
     } catch {
       if (current()) panel.textContent = unavailable;
     }
@@ -102,12 +105,12 @@ async function appendHistoryPage(state, item, read, before) {
     more.title = unavailable;
     return;
   }
-  for (const [revision, edited_ms, group_revision] of page.items) {
+  for (const [revision, edited_ms] of page.items) {
     const label = element(doc, 'span', 'message-edit-history-revision', `Revision ${revision} · `);
     label.append(timeNode(edited_ms, doc));
     const row = makeEditEcho(doc, `${panel.id}-${revision}`, label);
     parts.get(row).toggle.textContent = 'Show diff';
-    activateEditEcho(row, item, { revision, edited_ms, group_revision }, revision === source.edit_echo?.revision, read);
+    activateEditEcho(row, item, { revision }, false, read, { exactRevision: true });
     panel.insertBefore(row, more);
   }
   if (page.before == null) {

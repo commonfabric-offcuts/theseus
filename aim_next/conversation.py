@@ -19,7 +19,7 @@ from .removal import value as removal_value
 from .questions import record_exact_reply_start
 from .topic_reading import reading_fields, unread_groups, writing_fields
 from .stacks import MEMBERS, StackRoots, current_acts, act_fields, awaiting_fields, record_wait_start, source_dossier, topic_stars
-from .message_edit import (current_words, edit_echo_for_source, edit_echo_summaries, edit_history_page, edited, is_held, mark, plain, quoted_revision, reading, record_agent_exposure_start, revision,
+from .message_edit import (current_words, edit_echo_for_source, edit_echo_summaries, edit_history_diff, edit_history_page, edited, is_held, mark, plain, quoted_revision, reading, record_agent_exposure_start, revision,
                            struck, words, withheld)
 
 
@@ -805,12 +805,20 @@ class Conversation:
         from .ask_choice_views import reply_choice
         ref = args.get("source_ref", args)
         source = self._source(db, actor, ref, include_edit_echo=True)
-        if ref.get("kind") == "message" and "edit_history_before" in ref:
-            before = ref["edit_history_before"]
-            if type(before) is not int or not 2 <= before <= source["revision"] + 1:
-                raise Refusal("INVALID_ARGUMENT", "Choose a revision in the message's edit history")
-            if not (source.get("withheld") or source.get("removal") or source.get("withdrawal")):
+        if ref.get("kind") == "message" and not (source.get("withheld") or source.get("removal") or source.get("withdrawal")):
+            current = source["revision"]
+            if "edit_history_before" in ref:
+                before = ref["edit_history_before"]
+                if type(before) is not int or not 2 <= before <= current + 1:
+                    raise Refusal("INVALID_ARGUMENT", "Choose a revision in the message's edit history")
                 source["edit_history"] = edit_history_page(db, source["source_ref"]["id"], before)
+            if "edit_history_revision" in ref:
+                number = ref["edit_history_revision"]
+                if type(number) is not int or not 2 <= number <= current:
+                    raise Refusal("INVALID_ARGUMENT", "Choose an existing edited revision")
+                diff = edit_history_diff(db, actor, source["source_ref"]["id"], source["author"], current, number)
+                if diff is not None:
+                    source["edit_history_diff"] = diff
         if source.get("reply_to") and not (source.get("withheld") or source.get("removal") or source.get("whisper")):
             choice = reply_choice(db, actor, source["source_ref"]["id"], source["reply_to"], source["author"])
             if choice is not None:
@@ -940,7 +948,9 @@ class Conversation:
         for root, replies in members.items():
             if root not in handed:
                 break
-            shown = [row["seq"] for row in replies if row["id"] in handed]
+            # Derive the cursor from the contiguous send preview. A moved
+            # reply added for display may also be the one lookahead row.
+            shown = [row["seq"] for row in replies[:REPLIES] if row["id"] in handed]
             earlier = None
             if len(shown) < len(replies):
                 earlier = min(shown) if shown else replies[0]["seq"] + 1

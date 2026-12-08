@@ -2591,7 +2591,7 @@ function feedOf() {
     nameOf: id => (id === bootstrap.actor ? 'You' : displayActor(id)),
     actorName: displayActor,
     newest: (stack, mark) => run(() => openDossierNew(stack, mark, topic?.kind === 'topic' ? dossierForYou : newOnPage)),
-    landReply: id => run(() => landOnMessage(id, { exact: true })),
+    landReply: (id, { highlight = false } = {}) => run(() => landOnMessage(id, { exact: true, highlight })),
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
     tagSwitches: bootstrap.actor_kind === 'human' && topic?.id
@@ -2812,7 +2812,7 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
 }
 
 async function landOnMessage(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
-  waiting = false, drawnStarredDossier = null, cardOnly = false, source = null } = {}) {
+  waiting = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false } = {}) {
   const landingTopic = topic.id, landingViews = views;
   const accessEpoch = listAccessEpoch, generation = registry.generation, windowRequest = ++windowReadSerial, windowReadStart = views.windowKnowledge;
   const mine = () => !retired && !registry.disposed && !topicUnavailable &&
@@ -2837,7 +2837,10 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   const card = landOn(id, { full: true });
   if (!card) return Boolean(await openExact());
   if (waiting) lightWaitingCard(card);
-  else card.focus({ preventScroll: true });
+  else {
+    card.focus({ preventScroll: true });
+    if (highlight) lightWaitingCard(card);
+  }
   return true;
 }
 // The header New act is an in-feed open, never an editor navigation. Delivery
