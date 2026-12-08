@@ -95,6 +95,8 @@ def _held(store, db, actor, work):
     reviewers = {person for role in ("audit", "preview") for person in role_holders(db, workspace, role)}
     if workspace == queue_wake.WORKSPACE:
         reviewers.update(("auditor", "designer"))
+    if work["stage_id"] == "review":
+        return True
     waits = db.execute(
         "SELECT t.id,t.kind,t.workspace_id,t.state_by,t.archived,q.actor_id,q.said,q.ask_message_id "
         "FROM topic_waiting q INDEXED BY reader_waiting JOIN topics t ON t.id=q.topic_id "
