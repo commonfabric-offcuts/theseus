@@ -872,8 +872,9 @@ Node selection applies, with overrides `--chrome`, `--playwright` and `--node`.
 For every release measure it gives the count, range and median, plus the margin
 to its current target at the median and high reading. The agent-card section
 reports the same figures for successful Core store timings of the card data
-views against the 20 ms line. It reports the Team roster separately. Negative
-margins show readings above the line. Each round keeps the original browser
+views against the 20 ms line. It reports the Team roster separately and counts
+successful, failed and unfinished requests for each view. Negative margins
+show readings above the line. Each round keeps the original browser
 traces and summaries beside the report. Use the report and exact receipts as
 first-landing evidence. The command measures disposable fixtures and leaves
 the instance, check definitions and deploy configuration alone.

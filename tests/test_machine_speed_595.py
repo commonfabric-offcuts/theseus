@@ -27,6 +27,8 @@ def card_side(value):
         {"name": "workspace_team_cards", "status": 200, "store_ms": value},
         {"name": "workspace_team_card_outputs", "status": 200, "store_ms": 17},
         {"name": "workspace_team_cards", "status": 503},
+        {"name": "workspace_team_cards"},
+        {"name": "workspace_team_card_calendar", "status": 500},
     ]}
 
 
@@ -83,6 +85,8 @@ class MachineSpeedTest(unittest.TestCase):
         self.assertNotIn("target", store["roster"])
         self.assertEqual(store["views"]["workspace_team_cards"], dict(
             unit="ms", count=4, min=19, median=21, max=23, spread=4, target=20, median_margin=-1, high_margin=-3))
+        self.assertEqual(store["read_accounting"]["workspace_team_cards"], dict(success=4, http_errors=4, unfinished=4))
+        self.assertEqual(store["read_accounting"]["workspace_team_card_calendar"], dict(success=0, http_errors=4, unfinished=0))
 
     def test_changed_fixture_does_not_publish_a_pooled_report(self):
         with self.assertRaisesRegex(ValueError, "changed between rounds"):

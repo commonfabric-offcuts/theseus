@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import platform
@@ -51,16 +51,21 @@ def collect_release(report, readings):
             samples.extend(batch)
 
 
-def collect_cards(report, readings):
+def collect_cards(report, readings, accounting):
     for side in ("base", "candidate"):
         timed = set()
         for read in report[side]["reads"]:
             view = read["name"]
-            if read.get("status") != 200 or (view != "workspace_team" and not view.startswith("workspace_team_card")):
+            if view != "workspace_team" and not view.startswith("workspace_team_card"):
+                continue
+            status = read.get("status")
+            if status != 200:
+                accounting[view]["unfinished" if status is None else "http_errors"] += 1
                 continue
             value = read.get("store_ms")
             if not speed_checks.complete_runs([value], 1):
                 raise ValueError(f"The agent-card comparison missed a Core store time for {view}.")
+            accounting[view]["success"] += 1
             readings[view].append(value)
             timed.add(view)
         if not {"workspace_team", "workspace_team_cards"} <= timed:
@@ -98,6 +103,7 @@ def measure(args):
     started = release_check.now()
     release_readings = {source: [] for source in speed_checks.SOURCES}
     store_readings = defaultdict(list)
+    store_accounting = defaultdict(Counter)
     expected_identity = None
     for number in range(1, args.rounds + 1):
         directory = evidence / f"round-{number:02d}"
@@ -113,7 +119,7 @@ def measure(args):
             raise ValueError("The archived source, fixture or tools changed between rounds.")
         expected_identity = identity
         collect_release(release, release_readings)
-        collect_cards(json.loads((cards_path / "concurrent.json").read_text()), store_readings)
+        collect_cards(json.loads((cards_path / "concurrent.json").read_text()), store_readings, store_accounting)
 
     report = {
         "commit": commit,
@@ -131,6 +137,10 @@ def measure(args):
         "agent_card_store": {
             "roster": statistics(store_readings.pop("workspace_team"), "ms"),
             "views": {view: statistics(samples, "ms", CARD_TARGET_MS) for view, samples in sorted(store_readings.items())},
+            "read_accounting": {
+                view: {result: counts[result] for result in ("success", "http_errors", "unfinished")}
+                for view, counts in sorted(store_accounting.items())
+            },
         },
     }
     result = evidence / "machine-speed.json"
