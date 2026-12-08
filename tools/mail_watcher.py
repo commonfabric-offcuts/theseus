@@ -404,7 +404,7 @@ def request_candidate(message, part, text):
             if not complete:
                 return None
             alternate_note, alternate_quoted = note_before_quote(alternate_text)
-            if alternate_quoted and (not quoted or alternate_note.split() != note.split()):
+            if (alternate_quoted and not quoted) or alternate_note.split() != note.split():
                 return None
     if len(subject) > REQUEST_SUBJECT_LIMIT or len(note) > REQUEST_NOTE_LIMIT:
         return None

@@ -177,6 +177,29 @@ class MailWatcherTest(unittest.TestCase):
         for uid in (23, 24, 25, 26, 27, 28):
             self.assertNotIn('request', self.delivery_metadata[f'mail-fixture-7-{uid}'])
 
+    def test_request_requires_plain_and_html_notes_to_agree(self):
+        self.catch_up()
+        mail = EmailMessage()
+        mail['From'] = 'test@example.test'
+        mail['Authentication-Results'] = GMAIL_DMARC
+        mail['Subject'] = 'Review request'
+        note = 'Please review the weekly summary.'
+        mail.set_content(note)
+        mail.add_alternative('<p>Please review the monthly summary.</p>', subtype='html')
+        self.inbox.mail[21] = mail.as_bytes()
+        mail.clear_content()
+        mail.set_content(note)
+        mail.add_alternative('<p>Please review the<br>weekly summary.</p>', subtype='html')
+        self.inbox.mail[22] = mail.as_bytes()
+        self.catch_up()
+        self.assertIn(note, self.delivered['mail-fixture-7-21'])
+        self.assertEqual(self.delivery_metadata['mail-fixture-7-21'], {
+            'admission_path': 'dmarc_allowlist', 'approved_from': 'test@example.test',
+        })
+        self.assertEqual(self.delivery_metadata['mail-fixture-7-22']['request'], {
+            'subject': 'Review request', 'note': note,
+        })
+
     def test_held_address_is_one_line_and_at_most_eighty_characters(self):
         self.catch_up()
         long_address = 'a' * 64 + '@a-longer-domain.example.test'
