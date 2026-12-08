@@ -561,9 +561,9 @@ export class StackFeed {
     this.updateReading([id]);
     const item = this.messages().get(id);
     const record = card.querySelector(':scope > .stack-record-row');
-    const preview = card.closest('.reply-stack')?.querySelector(`.stack-record-preview[data-message-id="${CSS.escape(id)}"]`);
+    const preview = card.closest('.reply-stack')?.querySelector('.stack-record-preview');
     if (item && record) paintRecordEmoji(record, item, this.nameOf);
-    if (item && preview && !preview.hidden) paintRecordEmoji(preview, item, this.nameOf);
+    if (item && preview?.dataset.messageId === id && !preview.hidden) paintRecordEmoji(preview, item, this.nameOf);
   }
   // The message a control in a card acts on: its card's. Only the card names
   // its message (data-id), so what finds a message's card finds that alone.
