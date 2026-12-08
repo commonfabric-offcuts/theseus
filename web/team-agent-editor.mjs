@@ -1,4 +1,4 @@
-import { ROLE_COLORS, ROLE_LABELS } from './role-chips.mjs';
+import { ROLE_COLORS, ROLE_DETAILS, ROLE_GUIDE, ROLE_LABELS } from './role-chips.mjs';
 
 const stamp = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const savedText = prompt => (prompt.prompt?.body ?? '').replace(/\r\n?/g, '\n');
@@ -100,13 +100,16 @@ export class TeamAgentEditor {
         this.controls();
       });
       choice.className = `team-editor-role-toggle agent-${ROLE_COLORS[role]}`;
+      if (Object.hasOwn(ROLE_DETAILS, role)) choice.title = ROLE_DETAILS[role];
       this.roleButtons.set(role, choice);
       choices.append(choice);
     }
-    const hint = el(this.doc, 'p', `Health and Work through Theseus place ${this.name} by these. Any number.`);
+    const hint = el(this.doc, 'p', 'An agent can hold any number of roles.');
     hint.className = 'muted';
+    const guide = el(this.doc, 'p', ROLE_GUIDE);
+    guide.className = 'muted';
     this.refreshRolesButton = button(this.doc, 'Read current roles', () => void this.refreshRoles());
-    section.append(el(this.doc, 'h3', 'Roles'), choices, hint, this.refreshRolesButton);
+    section.append(el(this.doc, 'h3', 'Roles'), choices, guide, hint, this.refreshRolesButton);
     return section;
   }
 

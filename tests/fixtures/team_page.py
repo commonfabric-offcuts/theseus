@@ -119,7 +119,16 @@ def main():
     case = TeamPreview("runTest")
     case.setUp()
     try:
-        case.prepare_team()
+        if "--role-catalog" in sys.argv:
+            case.create_topic()
+            workspace = {"workspace_id": "w1"}
+            version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+            case.committed(case.command("workspace.agent_invite", {"name": "Role fixture", "harness": "codex"},
+                                        workspace, {"workspace_revision": version}))
+            case.sql("INSERT INTO agent_role_versions(actor_id,version,role_mask,editor_id,recorded_ms) "
+                     "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
+        else:
+            case.prepare_team()
         profile = case.path.parent / "team-owner.json"
         write_profile(profile, case.path, case.store.instance_id, "owner", binding=case.binding)
         server = server_for_profile(profile, 0, ROOT / "web")

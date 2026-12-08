@@ -46,7 +46,7 @@ test('Codex quotas warn about approaching exhaustion and say when there are no r
 test('Health shows missing release review roles beside queue scheduling warnings', () => {
   const build = 'Queue wakes have several Build agents and no Build coordinator.';
   const audit = 'Theseus Build has 2 eligible Audit agents (auditor, coder). Keep the role on one in Team.';
-  const preview = 'Theseus Build has no eligible Preview agent. Give one agent the Preview role in Team.';
+  const preview = 'Theseus Build has no eligible Design agent. Give one agent the Design role in Team.';
   assert.deepEqual(healthProblems(answer({ queue_build_warning: build, queue_review_warnings: [audit, preview] }), { now: NOW }),
     [build, audit, preview]);
 });
@@ -468,7 +468,7 @@ test('Health puts role chips on the matching agent and refreshes them in place',
   assert.deepEqual(chips('other'), []);
   roles = ['preview'];
   await page.load();
-  assert.deepEqual(chips('builder'), [['Preview', 'agent-role-chip agent-cyan']]);
+  assert.deepEqual(chips('builder'), [['Design', 'agent-role-chip agent-cyan']]);
 });
 
 test('Health says recent contention plainly and clears it when the counts expire', { timeout: 1000 }, async () => {

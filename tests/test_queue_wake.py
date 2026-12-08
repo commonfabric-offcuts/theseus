@@ -138,7 +138,7 @@ class MissingBuildRoleCase(RecordedQueueFixture):
             return self.store.view("owner", "health", {})
         missing = [
             "Isolated queue has no eligible Audit agent. Give one agent the Audit role in Team.",
-            "Isolated queue has no eligible Preview agent. Give one agent the Preview role in Team.",
+            "Isolated queue has no eligible Design agent. Give one agent the Design role in Team.",
         ]
         answer = health()
         self.assertEqual(answer["queue_review_warnings"], missing)

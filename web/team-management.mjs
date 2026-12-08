@@ -1,8 +1,6 @@
-const roles = [
-  ['design', 'Design', 'violet'], ['triage', 'Triage', 'peach'], ['filing', 'Filing', 'olive'],
-  ['build', 'Build', 'blue'], ['preview', 'Preview', 'cyan'], ['audit', 'Audit', 'rose'],
-  ['coordinate', 'Coordinate', 'green'],
-];
+import { ROLE_COLORS, ROLE_DETAILS, ROLE_GUIDE, ROLE_LABELS } from './role-chips.mjs';
+
+const roles = Object.entries(ROLE_LABELS).map(([role, label]) => [role, label, ROLE_COLORS[role]]);
 const day = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric'});
 
 const node = (doc, tag, classname, words) => {
@@ -313,9 +311,11 @@ export class TeamManagement {
       const toggle = Object.assign(node(doc, 'button', `team-editor-role-toggle agent-${color}`, label),
         {type: 'button', value: id});
       toggle.setAttribute('aria-pressed', 'false');
+      if (Object.hasOwn(ROLE_DETAILS, id)) toggle.title = ROLE_DETAILS[id];
       toggle.onclick = () => toggle.setAttribute('aria-pressed', String(toggle.getAttribute('aria-pressed') !== 'true'));
       selected.append(toggle);
     }
+    selected.append(node(doc, 'p', 'team-add-role-guide muted', ROLE_GUIDE));
     const prompt = node(doc, 'textarea');
     prompt.rows = 5;
     const promptLabel = node(doc, 'label', '', 'Prompt');
