@@ -6160,7 +6160,7 @@ async function initialize() {
     try {
       const resolved = await resolveTopicLink(route, {
         read: (name, args) => api.view(name, args, { readClass: 'foreground' }),
-        instanceId: bootstrap.instance_id, current: () => !retired, openedPage: page => { initialNote = page; },
+        instanceId: bootstrap.instance_id, current: () => !retired,
       });
       if (retired) return;
       if (resolved && (resolved.kind !== route.kind || resolved.id !== route.id)) {
@@ -7022,8 +7022,12 @@ async function initialize() {
     undoLinkBatch: () => stackFeed?.undoBatch('workspace.link_batch_remove'),
     rememberDossierUndo: (undo, options) => stackFeed?.remember(undo, options) }, { deferNavigation: true });
   const stillArriving = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
-  const showArrivingNote = () => stillArriving()
-    ? run(() => openNotebook(pageAnchor.id, { opener: $('main'), initialSource: initialNote })) : null;
+  const showArrivingNote = () => {
+    if (!stillArriving()) return null;
+    return run(async () => (initialNote
+      ? openNotebook(pageAnchor.id, { opener: $('main'), initialSource: initialNote })
+      : openNotebook(pageAnchor.id, { opener: $('main') })));
+  };
   const showNoteFirst = pageAnchor && !pageAnchor.revision && !opening?.editor;
   // A bounded opening can omit editor state. Keep its standalone read and
   // reply-copy discovery off the path to the note.
