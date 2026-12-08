@@ -22,6 +22,7 @@ DEFAULT_LOCK_DIR = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local" / "share" /
 TEST_TEMP = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".theseus-test-tmp"
 TEMP_MAX_AGE = 24 * 60 * 60
 OWNER_FILE = ".theseus-test-temp-v1"
+ARCHIVE_HOLD = ".retiring"
 
 
 def lock_dir():
@@ -148,7 +149,7 @@ def old_tree(path, cutoff, device):
     return True
 
 
-def sweep_test_temp(instance=None):
+def sweep_test_temp(instance=None, *, stage_directory=None, keep_files=False):
     result = {"status": "swept", "removed": [], "retained": []}
     _, lease = temp_scope(instance)
     try:
@@ -157,7 +158,7 @@ def sweep_test_temp(instance=None):
             before = shutil.disk_usage(root).free
             cutoff = time.time() - TEMP_MAX_AGE
             for entry in sorted(root.iterdir()):
-                if entry.name == OWNER_FILE:
+                if entry.name in (OWNER_FILE, ARCHIVE_HOLD):
                     continue
                 try:
                     initial = entry.lstat()
@@ -165,13 +166,19 @@ def sweep_test_temp(instance=None):
                     regular = stat.S_ISREG(initial.st_mode) and initial.st_nlink == 1
                     old = initial.st_mtime < cutoff and (
                         regular or (directory and old_tree(entry, cutoff, root.stat().st_dev)))
-                    if not old or has_open_files(entry):
+                    if not old or (keep_files and not directory) or has_open_files(entry):
                         result["retained"].append(str(entry))
                         continue
                     current = entry.lstat()
                     if (current.st_dev, current.st_ino, current.st_mtime_ns) != (
                             initial.st_dev, initial.st_ino, initial.st_mtime_ns):
                         result["retained"].append(str(entry))
+                        continue
+                    if directory and stage_directory is not None:
+                        # Reserve the verified archive's source in the owned root.
+                        # The caller transfers it after this lease is released.
+                        if not stage_directory(entry):
+                            result["retained"].append(str(entry))
                         continue
                     if directory:
                         shutil.rmtree(entry)
