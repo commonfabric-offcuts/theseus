@@ -4,12 +4,13 @@ from .contract import READABLE
 from .dossier_tags import (NAME_LENGTH, TAG_FOLD_COUNT, TOPIC_DOSSIER_ASSIGNMENTS,
                            _normalize, _prefix_end)
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
+from .stacks import ARCHIVED_ASIDE
 from .whispers import VISIBLE
 
 
 PLACE_ACTS = {
     'Starred': ('star', "json_extract(a.value,'$.starred')=1"),
-    'Archived': ('aside', "json_extract(a.value,'$.through') IS NOT NULL"),
+    'Archived': ('aside', ARCHIVED_ASIDE),
     'Trash': ('trash', "json_extract(a.value,'$.trashed')=1"),
 }
 
@@ -193,11 +194,14 @@ def tagged_resources(db, params, limit, kinds):
 def place_candidates(db, actor, topic, workspace, place, limit, roots):
     """Bound the reader's act history before resolving current state or ancestry."""
     kind, applied = PLACE_ACTS[place]
+    # Hide and Back to the feed use aside acts too. Keep those rows out of
+    # the Archived candidate budget; the latest-revision check still sees them.
+    archive_filter = f"AND ({applied})" if place == 'Archived' else ""
     source = f"""
         SELECT a.message_id,a.revision,a.value
         FROM message_acts a INDEXED BY reader_stars
         JOIN topics t ON t.id=a.topic_id JOIN workspaces w ON w.id=t.workspace_id
-        WHERE a.owner=:actor AND a.kind=:kind AND {READABLE}
+        WHERE a.owner=:actor AND a.kind=:kind AND {READABLE} {archive_filter}
           AND (:topic IS NULL OR a.topic_id=:topic)
           AND (:workspace IS NULL OR t.workspace_id=:workspace)
         ORDER BY a.id DESC LIMIT :limit

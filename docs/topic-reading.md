@@ -539,9 +539,12 @@ there is one.
 
 The counts use the same reader-specific canonical roots, visibility and
 archive boundary as the feed. `counts.open` is the feed total and
-`counts.archived` is the Archived total. When an archived dossier still
-has one of the reader's stars, `counts.open_dossiers` gives the rail total
-including such kept dossiers. Otherwise the rail uses `counts.open`.
+`counts.archived` is the Archived total. `counts.open_dossiers` includes
+dossiers kept outside the feed. An archived dossier with a reader's star
+is kept, as is a dossier hidden by that reader's aside act with
+`keep: true`. When no dossiers are kept, the rail uses `counts.open`.
+The hidden dossier returns at the existing archive boundary when a newer
+eligible message by someone else arrives.
 Joined-away roots and trashed dossiers do not contribute.
 `topic_dossier_counts {topic_id}`
 refreshes these exact counts without reading previews. Core visits indexed
@@ -558,8 +561,10 @@ kind and stage when present. A kept row also carries `kept: true`.
 
 A kept row says “not in the feed” in its detail and accessible label.
 Archive gestures flash the row. Its menu gives Back to the feed, Unstar,
-Tags…, Copy link and Move to Trash. The last Unstar moves the dossier to
-Archived and adds one Undo for the stars removed by that choice.
+Tags…, Copy link and Move to Trash. The last Unstar on a kept archive
+moves the dossier to Archived and adds one Undo for the stars removed by
+that choice. A hidden dossier stays in Open dossiers when its last star
+is removed. An explicit Archive or Back to the feed clears its hide act.
 
 Pressing the row brings the dossier into the feed and lands at its header.
 The unread badge lands at the oldest unread message in that dossier. The

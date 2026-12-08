@@ -8,7 +8,7 @@ from .contract import Refusal, _page_size
 from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import words
-from .stacks import MEMBERS, StackRoots, _dossier_totals, dossier_starred, human_reader, topic_stars
+from .stacks import ARCHIVED_ASIDE, MEMBERS, StackRoots, _dossier_totals, dossier_starred, human_reader, topic_stars
 from .topic_reading import unread_groups
 from .whispers import VISIBLE
 
@@ -91,7 +91,8 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
         " JOIN actors author ON author.id=m.author_id"
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=a.message_id"
         " WHERE a.owner=:actor AND a.kind='aside' AND a.topic_id=:topic AND m.topic_id=:topic"
-        " AND json_extract(a.value,'$.through') IS NOT NULL AND " + VISIBLE + narrowed +
+        f" AND {ARCHIVED_ASIDE}"
+        " AND " + VISIBLE + narrowed +
         " AND a.revision=(SELECT max(b.revision) FROM message_acts b"
         " WHERE b.message_id=a.message_id AND b.kind='aside' AND b.owner=:actor)"
         " AND coalesce((SELECT json_extract(b.value,'$.trashed') FROM message_acts b"
