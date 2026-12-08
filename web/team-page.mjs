@@ -401,9 +401,12 @@ export class TeamPage {
     } catch (error) {
       if (!this.current()) return false;
       const code = error?.details?.error?.code ?? error?.code;
-      if (this.editor && !['FORBIDDEN', 'NOT_FOUND', 'INVALID_ACTOR'].includes(code)) {
-        this.editor.showTeamRead('The Team could not be read. Your edits are still here.');
-        return false;
+      if (!['FORBIDDEN', 'NOT_FOUND', 'INVALID_ACTOR'].includes(code)) {
+        if (this.cards?.reportRetirementReadFailure?.() || this.topicAgents?.reportRetirementReadFailure?.()) return false;
+        if (this.editor) {
+          this.editor.showTeamRead('The Team could not be read. Your edits are still here.');
+          return false;
+        }
       }
       this.closeSheet();
       this.answer = null;

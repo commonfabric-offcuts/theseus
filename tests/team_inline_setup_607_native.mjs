@@ -173,16 +173,24 @@ try {
           await setup.getByText('0 asks and 0 deliveries go to Relay.', { exact: true }).waitFor();
           if (id === '1280-light-quiet') {
             let original;
+            let failTeamRefresh = false;
+            const viewRoute = route => {
+              const request = route.request().postDataJSON();
+              if (failTeamRefresh && (request?.view ?? request?.name) === 'workspace_team') return route.abort();
+              return route.continue();
+            };
             const commandRoute = async route => {
               const request = route.request().postDataJSON();
               if (request?.kind !== 'agent.retire') return route.continue();
               if (original) { assert.equal(request.operation_id, original.operation_id); return route.continue(); }
               original = request;
+              failTeamRefresh = leaveWithUndo;
               const response = await route.fetch();
               assert.equal((await response.json()).status, 'committed');
               return route.abort();
             };
             await page.route('**/api/command', commandRoute);
+            if (leaveWithUndo) await page.route('**/api/view', viewRoute);
             await press(setup.getByRole('button', { name: 'Retire', exact: true }));
             const retry = setup.getByRole('button', { name: 'Retry previous change', exact: true });
             await retry.waitFor();
@@ -191,10 +199,12 @@ try {
               await retry.waitFor();
             }
             if (leaveWithUndo) {
+              await setup.getByText('The Team could not be refreshed. Confirm the retirement result here.', { exact: true }).waitFor();
               await press(setupBack);
               assert.equal(await setup.isVisible(), true, 'Back keeps the pending retirement visible');
               await setup.getByText('Retry retirement to confirm the result before leaving.', { exact: true }).waitFor();
               assert.equal(await retry.evaluate(node => node === document.activeElement), true);
+              await page.unroute('**/api/view', viewRoute);
             }
             assert.equal((await fixture.control({ method: 'inline-setup-state', actor, seat })).enabled, false);
             const [receipt] = await Promise.all([sent('agent.retire'), press(retry)]);
@@ -218,8 +228,14 @@ try {
             undoButton = page.locator('[data-agent-undo-pin]').getByRole('button', { name: 'Undo', exact: true });
           }
           const undo = sent('agent.retire_undo');
+          if (leaveWithUndo) await undoButton.focus();
           await press(undoButton);
           assert.equal((await undo).status, 'committed');
+          if (leaveWithUndo) {
+            const receipt = page.locator('[data-agent-undo-pin]').getByText('smarter-agent-setup restored.', { exact: true });
+            await receipt.waitFor();
+            assert.equal(await receipt.evaluate(node => node === document.activeElement), true);
+          }
           await setup.waitFor({ state: 'detached' });
           assert.equal((await fixture.control({ method: 'inline-setup-state', actor, seat })).enabled, true);
           if (surface === 'team') await press(page.getByRole('button', { name: /^Everyone/ }));
