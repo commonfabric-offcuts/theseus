@@ -63,7 +63,9 @@ class RosterBootstrap(unittest.TestCase):
         self.assertEqual(store.view("mira", "colors", {})["items"][0]["color"], "blue")
         prompt = store.view("mira", "agent_prompt", {"actor_id": agent.actor_id})["prompt"]
         self.assertIn("Build the next item.", prompt["body"])
-        self.assertIn("Read skills/theseus-team-assessment/SKILL.md before you use it.", prompt["body"])
+        skill = ROOT / "skills/theseus-team-assessment/SKILL.md"
+        self.assertTrue(skill.is_file())
+        self.assertIn("Read %s before you use it." % skill, prompt["body"])
         route_map = json.loads(Path(receipt["routes"]).read_text())
         self.assertEqual(route_map["routes"], {})
         setup = Path(receipt["owner_setup"])
@@ -110,6 +112,10 @@ class RosterBootstrap(unittest.TestCase):
         self.assertEqual(route.destination["codex_home"], str(home))
         self.assertEqual(route.model, "test-model")
         self.assertEqual(route.reasoning_effort, "medium")
+        start = next(request for request in self.wire(home) if request["method"] == "thread/start")
+        startup = start["params"]["developerInstructions"]
+        self.assertIn("Core delivers your standing prompt with your first work delivery.", startup)
+        self.assertNotIn("docs/seats/harbor-builder.md", startup)
         self.assertEqual(Path(route.cwd).parent.parent.parent, self.destination)
         auditor = broker_routes.load_hosted_config(map_file["routes"]["harbor-auditor"])
         self.assertEqual(auditor.profile.binding, owner.binding)
@@ -126,14 +132,46 @@ class RosterBootstrap(unittest.TestCase):
         self.assertEqual(json.loads(out)["error"]["code"], "INVALID_ROSTER")
         self.assertFalse(self.destination.exists())
 
+    def wire(self, home):
+        return [entry["in"] for line in (home / "fake-wire.jsonl").read_text().splitlines()
+                for entry in [json.loads(line)] if "in" in entry]
+
+    def two_templates(self, second_settings):
+        first, args = self.codex_template()
+        second = self.root / "second-home"
+        second.mkdir(mode=0o700)
+        (second / "fake-script.json").write_text(json.dumps(second_settings))
+        self.roster["agents"].append({
+            "name": "Harbor Auditor", "harness": "codex", "template": "auditor",
+            "outcomes": ["delivery"], "roles": ["audit"],
+        })
+        return first, second, args + ("--template", "auditor=" + str(second))
+
+    def test_signed_out_second_template_leaves_no_destination_or_threads(self):
+        first, second, args = self.two_templates({"signed_in": False})
+        code, out, err = self.bootstrap(*args)
+        self.assertEqual(code, 2, (out, err))
+        self.assertEqual(json.loads(out)["error"]["code"], "BOOTSTRAP_HOST_REFUSED")
+        self.assertFalse(self.destination.exists())
+        for home in (first, second):
+            methods = [request["method"] for request in self.wire(home)]
+            self.assertEqual(methods.count("account/read"), 1)
+            self.assertNotIn("thread/start", methods)
+
     def test_host_refusal_preserves_the_attempt_and_publishes_no_route_map(self):
-        home, args = self.codex_template()
-        (home / "fake-script.json").write_text('{"signed_in": false}')
+        _, _, args = self.two_templates({"echo_widened": True})
         code, out, err = self.bootstrap(*args)
         self.assertEqual(code, 2, (out, err))
         self.assertEqual(json.loads(out)["error"]["code"], "BOOTSTRAP_HOST_REFUSED")
         refusal = self.destination / "provision-refusal.json"
-        self.assertEqual(json.loads(refusal.read_text()), {"agent": "harbor-builder", "reason": "auth_missing"})
+        failure = json.loads(refusal.read_text())
+        self.assertEqual((failure["agent"], failure["reason"]), ("harbor-auditor", "thread_settings_not_applied"))
+        path = self.destination / "seats/harbor-builder/route.json"
+        first = broker_routes.load_hosted_config(path)
+        self.assertEqual(failure["provisioned"], [{"actor_id": "harbor-builder",
+                                                  "thread_id": first.destination["thread_id"], "config": str(path)}])
+        self.assertTrue(failure["orphan_thread_id"])
+        self.assertNotEqual(failure["orphan_thread_id"], first.destination["thread_id"])
         self.assertFalse((self.destination / "routes.json").exists())
         self.assertFalse((self.destination / "owner-setup.json").exists())
         self.assertFalse((self.destination / "bootstrap.json").exists())

@@ -56,14 +56,17 @@ records the invitation. The pipeline uses normal Core settings, with optional
 `title`, `unit_one`, `unit_many`, `sized`, and `ships_in_releases`. Agent IDs
 follow Core's invitation naming rule. Color sets the owner's normal color
 choice. Roles and current prompts are saved in Core, with a read instruction
-for each listed repository skill. The exact roster remains a private portable
+with an absolute path for each listed repository skill. The exact roster remains a private portable
 record in the new directory.
 
 Each Codex agent requires a named template mapped by a repeatable
 `--template NAME=/absolute/private-home` argument. Its model and effort can be
 omitted to use the selected host's defaults. The command runs the hosted
 provisioning path to start, persist and pin its thread using that signed-in
-home. A roster may also name a `claude-code` agent. It receives a profile and
+home. Bootstrap checks the account once per selected home before creating
+the destination, and the host checks it again when provisioning each seat.
+A seat without a repository role file receives its saved standing prompt on
+its first work delivery. A roster may also name a `claude-code` agent. It receives a profile and
 setup records for its own watcher. Its harness settings stay in the roster.
 The optional agent fields are color, model, effort, roles, prompt and skills.
 Specify `template` only for a hosted Codex agent.
@@ -73,7 +76,9 @@ profiles for the owner and all seats, a private `owner-setup.json` with the
 fresh enrollment link, and `routes.json` for the runner. It prints the receipt
 paths and the new identities. It starts no server or persistent runner.
 A refusal after creating the directory leaves the roster and partial
-artifacts in place. Inspect that result before choosing a new destination.
+artifacts in place. For a hosted provisioning refusal, `provision-refusal.json`
+names earlier provisioned threads and any identified thread from the refused
+step. Inspect that result before choosing a new destination.
 Use the operator's separate server and runner start procedure below.
 
 For manual initialization, the existing API is

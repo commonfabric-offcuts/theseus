@@ -69,7 +69,7 @@ def _skill(skill):
     _require(guide.is_file() and manifest.is_file(), "Unknown repository skill " + skill)
     record = json.loads(manifest.read_text(encoding="utf-8"))
     _require(record.get("kind") == "skill" and record.get("id") == skill, "Unknown repository skill " + skill)
-    return "Read %s before you use it." % guide.relative_to(CHECKOUT)
+    return "Read %s before you use it." % guide
 
 
 def _agent(agent, outcomes):
@@ -153,8 +153,8 @@ def _host(agents, executable, templates):
         name, separator, home = template.partition("=")
         _require(separator and _slug(name) and name not in homes, "Use distinct template names as NAME=/absolute/home.")
         homes[name] = home
-    selected = {agent["template"] for agent in agents.values() if agent["harness"] == "codex"}
-    _require(selected <= homes.keys() and (not selected or executable), "Supply an installed Codex executable and each selected template.")
+    selected = dict.fromkeys(agent["template"] for agent in agents.values() if agent["harness"] == "codex")
+    _require(selected.keys() <= homes.keys() and (not selected or executable), "Supply an installed Codex executable and each selected template.")
     if not selected:
         return None, {}
     try:
@@ -242,6 +242,20 @@ def bootstrap(roster_path, destination, origin, executable, templates):
     destination = Path(destination)
     _require(destination.is_absolute() and destination.resolve() == destination,
              "Choose a new canonical absolute destination.")
+    if os.path.lexists(destination):
+        raise Refusal("BOOTSTRAP_DESTINATION_OCCUPIED", "The destination already exists and was preserved.")
+    # Several templates and agents may share one home. Probe that account once
+    # before the destination or any threads exist, and check again at provision.
+    checked = set()
+    for template, home in homes.items():
+        if home in checked:
+            continue
+        try:
+            codex_host.preflight_provision_account(executable, home)
+        except codex_host.ProvisionError as error:
+            raise Refusal("BOOTSTRAP_HOST_REFUSED",
+                          "Codex template %s failed its account check (%s)." % (template, error.reason)) from None
+        checked.add(home)
     try:
         destination.mkdir(mode=0o700)
     except FileExistsError:
@@ -260,7 +274,7 @@ def bootstrap(roster_path, destination, origin, executable, templates):
     store = load_profile(owner_profile).store()
     _seed(store, roster, team)
 
-    routes, seats = {}, {}
+    routes, seats, provisioned = {}, {}, []
     seats_root = destination / "seats"
     seats_root.mkdir(mode=0o700)
     for identity, agent in team.items():
@@ -275,17 +289,21 @@ def bootstrap(roster_path, destination, origin, executable, templates):
         work.mkdir(mode=0o700)
         route = seat / "route.json"
         try:
-            codex_host.provision(runner_profile=owner_profile, runner_id=runner_id, actor_profile=profile,
-                                 codex_executable=executable, codex_home=homes[agent["template"]],
-                                 cli=str(CHECKOUT / "bin/aim-next"), cwd=str(work), model=agent.get("model"),
-                                 reasoning_effort=agent.get("effort"), config_path=route, owner_id=owner)
+            started = codex_host.provision(
+                runner_profile=owner_profile, runner_id=runner_id, actor_profile=profile,
+                codex_executable=executable, codex_home=homes[agent["template"]],
+                cli=str(CHECKOUT / "bin/aim-next"), cwd=str(work), model=agent.get("model"),
+                reasoning_effort=agent.get("effort"), config_path=route, owner_id=owner,
+            )
         except (codex_host.ProvisionError, broker_routes.BrokerConfigError) as error:
             failure = {"agent": identity, "reason": getattr(error, "reason", None) or getattr(error, "code", None)}
+            failure["provisioned"] = provisioned
             if getattr(error, "thread_id", None):
                 failure["orphan_thread_id"] = error.thread_id
             _write(destination / "provision-refusal.json", failure)
             raise Refusal("BOOTSTRAP_HOST_REFUSED",
                           "Hosted provisioning stopped for %s. Inspect provision-refusal.json in the preserved destination." % identity) from None
+        provisioned.append({key: started[key] for key in ("actor_id", "thread_id", "config")})
         routes[identity] = str(route)
     route_map = destination / "routes.json"
     _write(route_map, {"v": 1, "routes": routes})
