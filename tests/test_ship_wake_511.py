@@ -2,9 +2,14 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import datetime
+import io
+import json
+from pathlib import Path
 from unittest import mock
 
 from aim_next import hosted_notice, wake_adapter
+from aim_next.cli import main
+from aim_next.profile import write_profile
 import test_codex_host as native
 from test_queue_wake import BUILDER, QueueWakeFixture
 
@@ -78,7 +83,15 @@ class ShipWakeCase(QueueWakeFixture):
         return claim
 
     def test_freeze_frees_the_lane_and_wakes_for_the_next_item(self):
-        ready = self.add_next("Ready after handoff")
+        workspace_version = self.store.view("owner", "workspace", self.workspace)["workspace"]["version"]
+        self.committed(self.command("workspace.coordinator_set", {"actor_id": "designer"},
+                                    self.workspace, {"workspace_revision": workspace_version}))
+        self.assertFalse(self.store.view(BUILDER, "pipeline", self.workspace)["pipeline"]["you_steer"])
+
+        prerequisite = self.add_item("Unshipped prerequisite", section="later")
+        blocked = self.add_item("Owner's first item is blocked", needs=[prerequisite])
+        ready = self.add_next("First independent item")
+        following = self.add_next("Second independent item")
         source = self.topic("handoff-next", BUILDER)
         self.clear(BUILDER)
         busy = self.start(ready, BUILDER, "handoff-next", actor=BUILDER, source=source, take=True)
@@ -94,11 +107,36 @@ class ShipWakeCase(QueueWakeFixture):
         claim, = self.claims()
         wake_adapter._claim(claim)
         self.assertEqual(claim["builder_wake"]["kind"], "handoff")
-        self.assertIn("recorded the freeze handoff", hosted_notice.builder_notice(
-            claim["builder_wake"], claim["captured_seq"], lane=BUILDER)["input"][0]["text"])
+        notice = hosted_notice.builder_notice(claim["builder_wake"], claim["captured_seq"], lane=BUILDER)
+        workspace = self.workspace["workspace_id"]
+        start_command = f"aim-next piece {workspace} ITEM --topic TOPIC --stage build --take-next --clock FILE"
+        self.assertIn(f"recorded the freeze handoff. Lane {BUILDER} is free.", notice["input"][0]["text"])
+        self.assertIn(start_command, notice["input"][0]["text"])
+        observed = self.store.begin_hosted_observation(self.guard, self.token, BUILDER, self.destination,
+                                                       claim["claim_token"], False)
+        self.assertEqual(observed["status"], "observed")
         self.hand(claim, "freeze-handoff")
-        next_piece = self.committed(self.start(ready, BUILDER, "handoff-next",
-                                              actor=BUILDER, source=source, take=True))
+
+        path = Path(self.temp.name)
+        profile = path / "builder.json"
+        write_profile(profile, str(self.path.resolve()), "test-instance", BUILDER, binding=self.binding)
+        clock = path / "handoff-clock.json"
+        clock.write_text(json.dumps({"lane": BUILDER, "work_class": "core", "source": source, "forecasts": []}))
+        out, err = io.StringIO(), io.StringIO()
+        status = main(["--profile", str(profile), "piece", workspace, str(ready), "--topic", "handoff-next",
+                       "--stage", "build", "--size", "small", "--take-next", "--clock", str(clock)],
+                      stdin=io.BytesIO(), stdout=out, stderr=err)
+        self.assertEqual((status, err.getvalue()), (0, ""), out.getvalue())
+        taken = self.store.view(BUILDER, "pipeline_item", dict(self.workspace, number=ready))["item"]
+        next_piece = taken["piece"]
+        self.assertEqual(next_piece["items"], [ready])
+        clock_record = self.store.view(BUILDER, "pipeline_clock", {"piece_id": next_piece["id"]})["record"]
+        self.assertEqual(clock_record["lane"], BUILDER)
+        self.assertEqual(taken["events"][-1]["payload"]["lane_advance"], {"lane": BUILDER, "passed": [
+            {"number": blocked, "unfinished_needs": [prerequisite]},
+        ]})
+        next_rows = self.store.view(BUILDER, "pipeline", dict(self.workspace, section="next"))["items"]
+        self.assertEqual([row["number"] for row in next_rows], [blocked, following])
 
         self.review(self.original)
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "build", "left_outcome": "sent back"},
@@ -107,8 +145,7 @@ class ShipWakeCase(QueueWakeFixture):
         with mock.patch("aim_next.piece_clock._now_ms", return_value=self.now):
             self.committed(self.command("pipeline.clock_record", {
                 "kind": "lane", "lane": BUILDER, "work_class": "page", "source": source,
-            }, {"piece_id": next_piece["piece_id"]}, {"clock_revision": next_piece["clock"]["revision"]}))
-        following = self.add_next("Stay queued behind the returned item")
+            }, {"piece_id": next_piece["id"]}, {"clock_revision": clock_record["revision"]}))
         busy = self.start(following, BUILDER, "handoff-next", actor=BUILDER, source=source, take=True)
         self.assertEqual(busy["error"]["code"], "LANE_BUSY")
         self.assertIn(self.original, busy["error"]["message"])
