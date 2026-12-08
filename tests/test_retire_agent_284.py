@@ -109,13 +109,24 @@ class RetireCase(unittest.TestCase):
 
     def test_an_agent_inviter_has_no_retirement_authority_and_fixed_routes_are_protected(self):
         self.store.register_actor('tony', 'human', 'Reserved owner')
-        self.store.register_actor('build-master', 'agent', 'Fixed agent')
+        self.store.register_actor('build-master', 'agent', 'Agent without a release role')
+        self.store.register_actor('release-reader', 'agent', 'Recorded release reviewer')
         self.committed(self.command('workspace.create', {'id': 'fallback', 'title': 'Fallback ownership',
-                                    'team': ['agent-a'], 'coordinator': 'agent-a'}, actor='tony'))
+                                    'team': ['agent-a', 'release-reader', 'build-master'],
+                                    'coordinator': 'agent-a'}, actor='tony'))
+        self.committed(self.command('pipeline.configure', {'enabled': True, 'ships_in_releases': True},
+                                    {'workspace_id': 'fallback'}, {'pipeline_revision': 0}, actor='tony'))
+        target = {'actor_id': 'release-reader'}
+        self.committed(self.command('agent_roles.set', {'roles': ['audit']}, target,
+                                    {'role_revision': 0}, actor='tony'))
         guest = self.invite('agent-a', 'fallback', 'Guest')
         self.refusal(self.retire(guest, 'agent-a'), 'FORBIDDEN')
         self.committed(self.retire(guest, 'tony'))
-        self.refusal(self.retire('build-master', 'tony'), 'AGENT_HAS_FIXED_ROUTE')
+        self.committed(self.retire('build-master', 'tony'))
+        self.refusal(self.retire('release-reader', 'tony'), 'AGENT_HAS_FIXED_ROUTE')
+        self.committed(self.command('agent_roles.set', {'roles': []}, target,
+                                    {'role_revision': 1}, actor='tony'))
+        self.committed(self.retire('release-reader', 'tony'))
 
     def test_conversation_keeps_other_ask_and_original_message(self):
         self.workspace()

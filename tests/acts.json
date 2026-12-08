@@ -33499,8 +33499,8 @@
   },
   {
    "item": 295,
-   "act": "Queue fallback preserves the legacy builder's explicit review waits.",
-   "break": [["aim_next/queue_wake.py", "reviewers.update(('auditor', 'designer'))", "pass"]],
+   "act": "Explicit waits on recorded Audit and Preview holders prevent a queue wake.",
+   "break": [["aim_next/queue_wake.py", "reviewers = {owner, *(holder for role in ('audit', 'preview') for holder in role_holders(db, workspace, role))}", "reviewers = {owner}"]],
    "check": {"python": "test_queue_wake.py"}
   },
   {
