@@ -341,6 +341,7 @@
   color: var(--muted);
   font-size: .86rem;
   white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
 }
 .topic-agents-tab[hidden] { display: none; }
 .topic-agents-tab:hover { color: var(--ink); background: transparent; }

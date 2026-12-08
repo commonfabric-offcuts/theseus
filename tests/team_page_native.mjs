@@ -132,6 +132,8 @@ try {
       assert.equal(await other.evaluate(button => button.tabIndex), -1);
       assert.match(await chosen.locator('.topic-agents-count').innerText(), /^\d+$/);
       assert.equal(await chosen.evaluate(button => getComputedStyle(button).borderBottomWidth), '2px');
+      assert.equal(await chosen.evaluate(button => getComputedStyle(button).backgroundColor), 'rgba(0, 0, 0, 0)');
+      assert.equal(await chosen.evaluate(button => getComputedStyle(button).webkitTapHighlightColor), 'rgba(0, 0, 0, 0)');
       assert.equal(await other.evaluate(button => getComputedStyle(button).borderBottomColor), 'rgba(0, 0, 0, 0)');
     };
     assert.equal(await controls.evaluate(node => getComputedStyle(node).borderBottomWidth), '1px');
@@ -156,6 +158,7 @@ try {
       await page.keyboard.press('ArrowLeft');
       await verifiedScope(thisTeam, allAgents);
       assert.deepEqual(await thisTeam.boundingBox(), initial);
+      await thisTeam.blur();
     }
     for (const palette of ['quiet', 'vivid']) {
       await page.evaluate(color => { document.documentElement.dataset.agentColors = color; }, palette);
