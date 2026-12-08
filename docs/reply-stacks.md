@@ -568,8 +568,9 @@ their acts.
   Ask, a link names the newest later readable reply from one of its addressed
   agents back to the asker when that reply belongs to a different message in
   this dossier. An explicitly addressed reply must include the asker. A plain
-  reply must be to the asker's message. The link opens that exact reply.
-  It appears only while the Ask waits, using the messages already loaded.
+  reply must be to the asker's message. The link opens that exact reply,
+  even if it was written under a note sent after the Ask. It appears only
+  while the Ask waits, using the messages already loaded.
 - **Sending a reply in a closed Record (item 611).** The source card stays
   open for the visit while the local reply is sent or its draft is restored.
   Its full card takes the place of any Record summary for that message.
