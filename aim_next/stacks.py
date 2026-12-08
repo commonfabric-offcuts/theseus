@@ -150,13 +150,13 @@ TRASH_KINDS = ("star", "deal", "fold", "place", "name", "join", "aside", "cover"
                "message_refresh", "level", "trash")
 TRASH_ACT_INDEXES = ASIDE_INDEXES[1:] + COVER_INDEXES + [TRASH_INDEX]
 ACT_TRASH = [_act_table(TRASH_KINDS)] + ACT_INDEXES + ASIDE_INDEXES + COVER_INDEXES + [TRASH_INDEX]
-TRASH_SCHEMA = _rebuilt(ACT_TRASH[0]) + ASIDE_INDEXES[1:] + COVER_INDEXES + [TRASH_INDEX]
+TRASH_SCHEMA = _rebuilt(ACT_TRASH[0]) + TRASH_ACT_INDEXES
 TRASH_DOWN = _rebuilt(ACT_LEVEL[0]) + ASIDE_INDEXES[1:] + COVER_INDEXES
 TRASH_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_acts WHERE kind='trash')"
 
 EXCHANGE_INDEX = ("CREATE INDEX exchange_continues ON message_acts(json_extract(value,'$.continues')) "
                   "WHERE kind='exchange'")
-ACT_EXCHANGE = [_act_table(TRASH_KINDS + ("exchange",))] + ACT_INDEXES + ASIDE_INDEXES + COVER_INDEXES + [TRASH_INDEX, EXCHANGE_INDEX]
+ACT_EXCHANGE = [_act_table(TRASH_KINDS + ("exchange",))] + ACT_TRASH[1:] + [EXCHANGE_INDEX]
 EXCHANGE_UP = _rebuilt(ACT_EXCHANGE[0]) + TRASH_ACT_INDEXES + [EXCHANGE_INDEX]
 EXCHANGE_DOWN = _rebuilt(ACT_TRASH[0]) + TRASH_ACT_INDEXES
 EXCHANGE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_acts WHERE kind='exchange')"

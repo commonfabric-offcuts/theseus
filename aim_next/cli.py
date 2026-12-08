@@ -1458,12 +1458,13 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
 
     def do_read(self):
         options = self.options
-        if (options.dossier and options.after is not None) or (not options.dossier and options.before is not None):
+        dossier = options.dossier is not None
+        if (dossier and options.after is not None) or (not dossier and options.before is not None):
             self.refuse("INVALID_ARGUMENT", "Use --before for a dossier page or --after for a topic page")
         answer = self.view("topic", {"topic_id": options.topic})
         topic = answer["topic"]
         args = {"topic_id": options.topic, "limit": options.limit}
-        if options.dossier:
+        if dossier:
             args["dossier_id"] = options.dossier
             if options.before is not None:
                 args["cursor"] = options.before
@@ -1482,18 +1483,18 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 self.out.plain("  %s: %s" % (item["actor_id"], _one_line(item["responsibility"], 200)))
         waits = self.view("conversation", {"workspace_id": topic["workspace_id"]})["conversation"]["waits"] if topic.get("kind") == "conversation" else []
         for item in page["items"]:
-            self.message_lines(options.topic, item, waits)
+            self.message_lines(options.topic, item, waits, dossier=dossier)
         if page["next_cursor"] is not None:
             self.out.plain("")
-            if options.dossier:
+            if dossier:
                 self.out.plain("more before #%s: read %s --dossier %s --before %s" %
                                (page["next_cursor"], options.topic, options.dossier, page["next_cursor"]))
             else:
                 self.out.plain("more after #%s: read %s --after %s" % (page["next_cursor"], options.topic, page["next_cursor"]))
         elif not page["items"]:
-            self.out.plain("no older dossier messages" if options.dossier else "no messages after #%s" % (options.after or 0))
+            self.out.plain("no older dossier messages" if dossier else "no messages after #%s" % (options.after or 0))
 
-    def message_lines(self, topic_id, item, waits=()):
+    def message_lines(self, topic_id, item, waits=(), *, dossier=False):
         """One message as `read` prints it, with a conversation item's lines under it."""
         body = item["body"]
         if item["preview"]:
@@ -1506,9 +1507,9 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             heading += {"ask": " asks ", "tell": " tells "}.get(item.get("intent"), " to ") + ", ".join(item["addressees"])
         if item["reply_to"]:
             heading += " replying to " + item["reply_to"]
-        exchange = item.get("dossier_exchange", {}).get("label") or item.get("exchange")
+        summary = item.get("dossier_exchange")
+        exchange = summary["label"] if summary else None if dossier else item.get("exchange")
         if exchange:
-            summary = item.get("dossier_exchange")
             words = _one_line(exchange)
             if summary:
                 words += " · " + summary["state"].replace("_", " ")

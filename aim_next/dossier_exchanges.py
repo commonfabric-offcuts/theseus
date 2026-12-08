@@ -8,6 +8,7 @@ import json
 from .blocking import first_line
 from .contract import READABLE, Refusal, _identifier
 from .message_edit import current_words, reading, withheld
+from .removal import value as removal_value
 
 
 def label(value):
@@ -42,7 +43,8 @@ def check_continuation(store, db, actor, message, previous):
         raise Refusal("INVALID_CONTINUATION", problem) from None
     roots = StackRoots(db, actor)
     old_root = roots.root(previous)
-    if source["private_to"] or old_root == previous or old_root == roots.root(message):
+    if (source["private_to"] or removal_value(db, previous)
+            or old_root == previous or old_root == roots.root(message)):
         raise Refusal("INVALID_CONTINUATION", problem)
 
 
@@ -109,7 +111,7 @@ def _dossier(store, db, actor, root):
 
     # Cache one structural snapshot. The transaction's commit sequence covers
     # writes in either dossier, waits and access changes. Held words also vary
-    # as an edit expires. Cache neither words nor live read markers.
+    # as an edit expires. Cache neither message bodies nor live read markers.
     edit = reading.get()
     held = frozenset(edit.held) if edit is not None and edit.agent else frozenset()
     version = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]

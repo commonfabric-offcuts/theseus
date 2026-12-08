@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import json
 import io
+import json
 from pathlib import Path
 import sqlite3
 import time
@@ -151,6 +151,9 @@ class ExchangeCase(ReaderCase):
         self.participation("other-reader", True)
         closed = next(item["dossier_exchange"] for item in self.dossier(root, actor="other-reader")["items"] if item["id"] == source)
         self.assertEqual(closed, {"id": source, "label": "Shipment", "state": "settled"})
+        latest = self.tell(source, actor="owner", body="Please recheck the old shipment.")
+        reopened = next(item["dossier_exchange"] for item in self.dossier(root)["items"] if item["id"] == latest)
+        self.assertEqual(reopened, {"id": source, "label": "Shipment", "state": "open"})
 
     def test_cli_reply_and_dossier_read_render_the_exchange(self):
         root = self.opening["id"]
