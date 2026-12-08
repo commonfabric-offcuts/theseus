@@ -6195,7 +6195,10 @@ async function initialize() {
     personChange: () => identity?.generation() ?? 0,
     adopted: (fresh, answer) => {
       document.querySelector('meta[name="aim-next-session"]').content = fresh;
-      if (answer.outline_session !== bootstrap.outline_session) shell.outline?.clearSnapshot?.();
+      if (answer.outline_session !== bootstrap.outline_session) {
+        shell.outline?.clearSnapshot?.();
+        bootstrap.outline_session = answer.outline_session;
+      }
     } });
   if (bootstrap.person) {
     guardPeopleHistory(document, window);

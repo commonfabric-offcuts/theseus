@@ -8,6 +8,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const engine = process.env.AIM_ENGINE ?? 'chromium';
 const playwright = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const output = process.argv[2];
+const controlRun = process.argv[3] === '--control';
 assert.ok(output, 'Supply an evidence directory.');
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -20,7 +21,9 @@ const sample = page => page.evaluate(() => {
   const outcomes = [...root.querySelectorAll('.ol-name')].map(row => [row.dataset.workspaceId, row.title]);
   const topics = [...root.querySelectorAll('a[data-topic-id]')].map(row => row.dataset.topicId);
   const stars = [...root.querySelectorAll('a[data-dossier-id]')].map(row => row.dataset.dossierId);
-  return { visible: Boolean(root.getClientRects().length), outcomes, topics, stars };
+  const saved = JSON.parse(sessionStorage.getItem('aim-next.outline-snapshot.v1') ?? 'null');
+  return { visible: Boolean(root.getClientRects().length), outcomes, topics, stars,
+    saved: saved && { version: saved.version, outcomes: saved.outcomes.items.length, stars: saved.dossiers.flatMap(item => item.stars).length } };
 });
 
 try {
@@ -100,6 +103,12 @@ try {
         await page.locator('#outline .ol-name[data-workspace-id="w630"]').click({ noWaitAfter: true });
       } else {
         await control({ method: 'item_645_runtime', phase: 'restored' });
+        // Enter Pipeline from a settled tab. No list reads on Pipeline
+        // warm the outline before its next full navigation.
+        if (!controlRun) await page.waitForFunction(id => {
+          const saved = JSON.parse(sessionStorage.getItem('aim-next.outline-snapshot.v1') ?? 'null');
+          return saved?.dossiers.some(item => item.stars.some(star => star.dossier?.id === id));
+        }, starred);
         await page.goto(origin + '/?pipeline=w1');
         await page.locator('body[data-ready=true]').waitFor();
         if (phone) await page.locator('#rail-open').tap();

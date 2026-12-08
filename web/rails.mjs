@@ -40,7 +40,10 @@ shell.extend((doc, win) => {
     const rail = new OutlineRail({ host: outline, listen, open: (target, title) => shell.open(target, title), read: (name, args, readClass, current) => shell.view(name, args, readClass, current), storage: storage(win),
       tabStorage: tabStorage(win), sessionMarker: () => readPeopleSessionMarker(win), sessionFenced: () => shell.peopleFenced });
     shell.follow(rail);
-    listen(doc, 'visibilitychange', () => rail.shown());
+    listen(doc, 'visibilitychange', () => {
+      if (doc.visibilityState === 'hidden') rail.saveSnapshot();
+      rail.shown();
+    });
     listen(win, 'pagehide', () => rail.saveSnapshot());
     listen(win, 'storage', event => { if (isPeopleSessionChange(event)) rail.clearSnapshot(); });
     panes.outline = rail;

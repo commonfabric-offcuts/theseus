@@ -747,6 +747,7 @@ export class Shell {
   // stay (heed).
   leave(href = null, { replace = false } = {}) {
     if (this.peopleFenced) return;
+    this.outline?.saveSnapshot?.();
     this.dropOpening();
     if (!this.guards.some(holds => holds())) { this.reads.depart(); this.leaving = true; }
     if (href === null) this.win.location.reload();

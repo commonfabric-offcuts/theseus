@@ -449,6 +449,9 @@ export class OutlineRail {
     clearOutlineSnapshot(this.tabStorage);
     this.snapshotKey = null;
     this.savedProjection = null;
+    this.savedTopicPages = null;
+    this.dossiers.saved = null;
+    this.notebookStars.saved = null;
   }
   clearRows() {
     for (const outcome of this.outcomes.values()) {
