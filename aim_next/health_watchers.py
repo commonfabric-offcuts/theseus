@@ -8,7 +8,8 @@ NOTICE_BATCH = 8
 POST_KIND = "owner_post"
 REFRESH_KINDS = ("cover_refresh", "message_refresh")
 
-_ELIGIBLE_POST = ("m.private_to IS NULL AND m.writer_id IS NULL AND "
+# Messages written before their send time was recorded have no watch deadline.
+_ELIGIBLE_POST = ("m.sent_ms IS NOT NULL AND m.private_to IS NULL AND m.writer_id IS NULL AND "
                   "(m.operation_id IS NULL OR m.operation_id NOT LIKE 'cli-%')")
 _ANSWERED = ("EXISTS (SELECT 1 FROM messages q WHERE q.reply_to=m.id AND q.author_id=a.id "
              "AND q.private_to IS NULL AND NOT EXISTS "

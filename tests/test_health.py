@@ -1447,6 +1447,25 @@ class ReleaseGapCase(PipelineCase):
         self.assertEqual(self.store.view('owner', 'health', {})['work_pipeline_id'], 'w1')
         self.assertIsNone(self.store.view('outsider', 'health', {})['work_pipeline_id'])
 
+    def test_undated_addressed_posts_are_kept_without_a_watch_deadline(self):
+        from aim_next.health_watchers import WATCHER_DOWN, WATCHER_UP
+
+        self.committed(self.on(ships_in_releases=True))
+        self.sql("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,operation_id) "
+                 "VALUES ('undated','t1','owner','Imported post','[]','[]','[\"agent-a\"]','imported-op')")
+        self.assertEqual(self.sql("SELECT sent_ms FROM messages WHERE id='undated'"), [(None,)])
+        self.assertEqual(self.sql("SELECT source_id FROM health_watches WHERE source_id='undated'"), [])
+
+        dated = self.post('Dated post', actor='owner', addressees=['agent-a'], intent='tell')
+        self.assertEqual(self.sql("SELECT h.deadline_ms-m.sent_ms FROM health_watches h "
+                                  "JOIN messages m ON m.id=h.message_id WHERE h.source_id=?", (dated,)), [(300000,)])
+
+        with sqlite3.connect(self.path) as db:
+            for statement in (*WATCHER_DOWN, *WATCHER_UP):
+                db.execute(statement)
+        self.assertEqual(self.sql("SELECT sent_ms FROM messages WHERE id='undated'"), [(None,)])
+        self.assertEqual(self.sql("SELECT source_id FROM health_watches ORDER BY source_id"), [(dated,)])
+
     def test_health_aged_owner_posts_clear_after_the_addressed_agent_replies(self):
         self.committed(self.on(ships_in_releases=True))
         self.participation('agent-b', True)
