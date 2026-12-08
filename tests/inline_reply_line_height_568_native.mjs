@@ -7,7 +7,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const [output] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { cases: [] };
 let browser;
@@ -37,6 +37,8 @@ try {
       reply_passage: { source: { kind: 'message', id: root, revision: 1 }, start: 0, end: passage.length } });
     const first = await reply('quote');
     const next = await reply('repeated-quote');
+    const plain = await post('one-line', 'I have the notes.', { sender: 'fixture-other-person', join: true,
+      reply_to: root, addressees: [actor] });
     const level = await control({ method: 'stack_act', operation_id: topic + '-open', sender: actor,
       kind: 'stack.level', message_id: root, args: { level: 'open' } });
     assert.equal(level.status, 'committed', JSON.stringify(level));
@@ -71,7 +73,7 @@ try {
       });
       result.without = await geometry(controlCard);
       result.with = await geometry(markedCard);
-      assert.ok(result.with.buttonHeight >= 44, 'the button keeps its touch height');
+      if (phone) assert.ok(result.with.buttonHeight >= 44, 'the button keeps its touch height');
       await controlCard.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(output, key + '-quote.png') });
       if (phone) {
@@ -81,10 +83,30 @@ try {
       } else {
         await marker.focus();
         assert.equal(await marker.evaluate(button => button.matches(':focus-visible')), true);
+        result.focusRingHeight = await marker.evaluate(button => {
+          const style = getComputedStyle(button);
+          return button.getBoundingClientRect().height + 2 * (parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset));
+        });
+        await page.screenshot({ path: join(output, key + '-focus.png') });
         await page.keyboard.press(input);
       }
       await page.waitForFunction(id => document.activeElement?.dataset.id === id, root);
       result.focusedSource = true;
+      const shortCard = card(plain);
+      const preview = shortCard.locator(':scope > .message-preview');
+      await preview.locator('.reply-echo-marker').waitFor();
+      assert.equal(await preview.locator('.md-quote').count(), 0);
+      await preview.locator(':scope > .md-p').click();
+      await page.locator(`#reply-${plain}-writing-body`).waitFor();
+      assert.equal(await shortCard.getAttribute('data-card-reply'), '');
+      result.composer = await preview.evaluate(node => {
+        const marker = node.querySelector('.reply-echo-marker').getBoundingClientRect();
+        const pane = node.getBoundingClientRect();
+        return { clientHeight: node.clientHeight, scrollHeight: node.scrollHeight,
+          overflowY: getComputedStyle(node).overflowY, markerHeight: marker.height,
+          topRoom: marker.top - pane.top, bottomRoom: pane.bottom - marker.bottom };
+      });
+      await page.screenshot({ path: join(output, key + '-composer.png') });
       assert.deepEqual(result.errors, []);
     } catch (error) {
       result.failure = error.stack;
@@ -104,6 +126,10 @@ try {
 assert.equal(report.fixture.code, 0);
 assert.equal(report.fixtureErrors, '');
 for (const result of report.cases) {
+  assert.equal(result.composer.overflowY, 'auto');
+  assert.equal(result.composer.scrollHeight, result.composer.clientHeight, `${result.width}px one-line composer has no extra scroll`);
+  assert.ok(result.composer.topRoom >= 0 && result.composer.bottomRoom >= 0, `${result.width}px composer shows the full button`);
   assert.equal(result.with.lineHeight, result.without.lineHeight, `${result.width}px quote line height`);
   assert.equal(result.with.bodyOffset, result.without.bodyOffset, `${result.width}px quote-to-body spacing`);
+  if (result.focusRingHeight !== undefined) assert.ok(result.focusRingHeight <= result.without.lineHeight, 'desktop focus fits the line');
 }

@@ -364,11 +364,17 @@
   color:var(--stack-meta-ink);font:.72rem ui-monospace,monospace;white-space:nowrap;cursor:pointer;
   user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent
 }
-/* Keep the button's touch height while its inline box fits the text line. */
 .message-preview .reply-echo-marker{
-  --marker-height:2.75rem;
-  display:inline-flex;align-items:center;vertical-align:middle;
-  min-height:var(--marker-height);margin-block:calc((1em - var(--marker-height)) / 2)
+  display:inline-flex;align-items:center;vertical-align:middle;min-height:0
+}
+@media(pointer:coarse){
+  /* Keep the touch target's height outside the line box. */
+  .message-preview .reply-echo-marker{min-height:2.75rem;margin-block:calc((1em - 2.75rem) / 2)}
+  /* The composer caps the reading height. Leave room outside that cap for the
+     overhang so a short preview neither clips the target nor scrolls. */
+  [data-card-reply]:not(.show-full)>.message-preview:has(.reply-echo-marker){
+    box-sizing:content-box;padding-block:.6rem .75rem
+  }
 }
 .reply-echo-marker::before{content:attr(data-words)}
 @media(hover:hover){.reply-echo-marker:hover{text-decoration:underline}}
