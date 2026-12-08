@@ -1,7 +1,7 @@
 # Retained first-use operations
 
 This is the operator procedure for one separately configured Theseus instance.
-It does not install or start anything. A local activation receipt supplies the
+The operator installs and starts services as separate steps. A local activation receipt supplies the
 actual paths, revision, port, IDs and results. Existing AIM remains available;
 no migration, legacy data access or legacy wake-route change is part of setup.
 
@@ -15,7 +15,76 @@ operation IDs before their respective acts. Preserve incomplete artifacts;
 never adopt a directory because it looks empty or retry setup with invented
 identities after an uncertain result.
 
-The existing initialization API is
+Use the roster command when the initial team is known:
+
+```sh
+bin/aim-next-admin bootstrap --roster /absolute/team.json \
+  --destination /absolute/new-instance --origin https://board.example.ts.net \
+  --codex-executable /absolute/codex --template builder=/absolute/private-codex-home
+```
+
+The version 1 roster is JSON. It describes the team independently of this
+Mac's Codex executable, private signed-in homes, and board origin. Instance
+and outcome IDs use up to 64 ASCII letters, digits, dots, underscores or
+hyphens and start with a letter or digit.
+
+```json
+{
+  "v": 1,
+  "instance_id": "workshop",
+  "owner": {"id": "mira", "name": "Mira"},
+  "outcomes": [{"id": "release-work", "title": "Release work"}],
+  "pipeline": {"outcome": "release-work", "title": "Releases", "ships_in_releases": true},
+  "agents": [{
+    "name": "Harbor Builder",
+    "color": "blue",
+    "harness": "codex",
+    "template": "builder",
+    "model": "gpt-6.2-sol",
+    "effort": "medium",
+    "roles": ["build"],
+    "outcomes": ["release-work"],
+    "prompt": "Build the next item and record its verification.",
+    "skills": ["theseus-team-assessment"]
+  }]
+}
+```
+
+The owner owns every listed outcome. Each outcome may supply a purpose and a
+`reach` or `keep` kind, and each agent joins its listed outcomes. The first one
+records the invitation. The pipeline uses normal Core settings, with optional
+`title`, `unit_one`, `unit_many`, `sized`, and `ships_in_releases`. Agent IDs
+follow Core's invitation naming rule. Color sets the owner's normal color
+choice. Roles and current prompts are saved in Core, with a read instruction
+with an absolute path for each listed repository skill. The exact roster remains a private portable
+record in the new directory.
+
+Each Codex agent requires a named template mapped by a repeatable
+`--template NAME=/absolute/private-home` argument. Its model and effort can be
+omitted to use the selected host's defaults. The command runs the hosted
+provisioning path to start, persist and pin its thread using that signed-in
+home. Bootstrap checks the account once per selected home before creating
+the destination, and the host checks it again when provisioning each seat.
+Core delivers any saved standing prompt to a seat without a repository
+role file on its first work delivery. A roster may also name a `claude-code` agent. It receives a profile and
+setup records for its own watcher. Its harness settings stay in the roster.
+The optional agent fields are color, model, effort, roles, prompt and skills.
+Older version 1 rosters can still provide `triage` and `filing` for Intake
+or `design` for Design, whose role key is `preview`. Bootstrap skips the
+retired `coordinate` role.
+Specify `template` only for a hosted Codex agent.
+
+The destination must be new and absolute. The command writes new private
+profiles for the owner and all seats, a private `owner-setup.json` with the
+fresh enrollment link, and `routes.json` for the runner. It prints the receipt
+paths and the new identities. It starts no server or persistent runner.
+A refusal after creating the directory leaves the roster and partial
+artifacts in place. For a hosted provisioning refusal, `provision-refusal.json`
+names earlier provisioned threads and any identified thread from the refused
+step. Inspect that result before choosing a new destination.
+Use the operator's separate server and runner start procedure below.
+
+For manual initialization, the existing API is
 `aim_next.store.initialize(db_path, instance_id, initial_actors,
 authority_path=authority_path)`. It exclusively creates the authority and
 database and returns a result containing `binding`. `initial_actors` is a list of objects with
@@ -40,7 +109,7 @@ preparation and `topic.create_and_send`; inspect each committed result before
 depending on it. Read back the workspace, topic, participants and applicable
 Notebook guidance through the lead CLI. The [CLI contract](agent-cli.md) defines
 envelopes, binding capture, original-operation lookup and separate acknowledgment.
-The CLI has no initialization or binary-upload verb.
+Instance initialization is a local operator command. The agent CLI has no binary-upload verb.
 
 Prepare a new private route map/config/profile for the selected agent using the
 [Codex broker contract](codex-broker.md). Provision its immutable route pin under

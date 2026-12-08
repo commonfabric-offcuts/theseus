@@ -60,7 +60,7 @@ class RoleSettings(unittest.TestCase):
 
     def test_missing_file_keeps_the_exact_legacy_role(self):
         text = self.settings()['developerInstructions']
-        self.assertIn(str(self.seat_file), text)
+        self.assertNotIn(str(self.seat_file), text)
         self.assertTrue(text.endswith('\n\nStanding role:\n' + STALE))
 
     def test_released_work_instructions_do_not_replace_the_legacy_role(self):
@@ -74,7 +74,7 @@ class RoleSettings(unittest.TestCase):
         self.seat(decoy)
         text = self.settings()['developerInstructions']
         self.assertIn(STALE, text)
-        self.assertIn(str(self.seat_file), text)
+        self.assertNotIn(str(self.seat_file), text)
         self.assertNotIn(str(decoy), text)
 
     def test_selected_cli_without_bin_uses_its_own_repository(self):

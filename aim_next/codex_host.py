@@ -457,7 +457,12 @@ def seat_role_file(config):
 
 def seat_bootstrap(config):
     seat_file = seat_role_file(config)
-    instructions = ('Seat startup: first read ' + str(seat_file) + ' in the live repository rooted at the configured CLI. ')
+    if seat_file.is_file():
+        instructions = ('Seat startup: first read ' + str(seat_file) + ' in the live repository rooted at the configured CLI. ')
+    elif getattr(config, 'instructions', ''):
+        instructions = 'Seat startup: use the configured standing role below. '
+    else:
+        instructions = 'Seat startup: Use the standing prompt if Core includes one with your first work delivery. '
     work_copies = seat_file.parent / 'work-copies' / seat_file.name
     if work_copies.is_file() and not work_copies.is_symlink() and not work_copies.parent.is_symlink():
         instructions += 'Also read ' + str(work_copies) + ' for your own released work copies. '
@@ -1957,6 +1962,25 @@ class _Sync:
         return self.child.popen.wait()
 
 
+def _check_provision_account(sync, home):
+    result, error = sync.call("initialize", initialize_params())
+    if initialized_refusal(result, error, home) is not None:
+        raise ProvisionError("incompatible")
+    sync.child.notify("initialized", {})
+    result, error = sync.call("account/read", {"refreshToken": False})
+    if error is not None or not signed_in(result):
+        raise ProvisionError("auth_missing")
+
+
+def preflight_provision_account(executable, home):
+    """Check sign-in using validated operator paths, without starting a thread."""
+    sync = _Sync(Child(home, executable, subprocess.DEVNULL))
+    try:
+        _check_provision_account(sync, home)
+    finally:
+        sync.close()
+
+
 def provision(*, runner_profile, runner_id, actor_profile, codex_executable, codex_home, cli, cwd, model, config_path,
               permission_mode="workspace", reasoning_effort=None, instructions="", owner_id=None, mcp_servers=None):
     """Start a thread for one agent, pin it and write its hosted route config; an operator act, never runtime."""
@@ -2010,13 +2034,7 @@ def provision(*, runner_profile, runner_id, actor_profile, codex_executable, cod
         sync = _Sync(child)
         thread_id = None
         try:
-            result, error = sync.call("initialize", initialize_params())
-            if initialized_refusal(result, error, home) is not None:
-                raise ProvisionError("incompatible")
-            child.notify("initialized", {})
-            result, error = sync.call("account/read", {"refreshToken": False})
-            if error is not None or not signed_in(result):
-                raise ProvisionError("auth_missing")
+            _check_provision_account(sync, home)
             # Created only once the home can serve, so a refusal leaves nothing
             # behind; mkdir refuses anything that appeared there since the check.
             if not os.path.lexists(outbox):
