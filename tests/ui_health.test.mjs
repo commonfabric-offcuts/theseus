@@ -21,9 +21,10 @@ test('Health shows the Build-role warning when Core keeps the previous queue tar
 
 test('Health shows missing release review roles beside queue scheduling warnings', () => {
   const build = 'Queue wakes have several Build agents and no Build coordinator.';
-  const review = 'The release outcome has no eligible Preview agent.';
-  assert.deepEqual(healthProblems(answer({ queue_build_warning: build, queue_review_warning: review }), { now: NOW }),
-    [build, review]);
+  const audit = 'Theseus Build has 2 eligible Audit agents (auditor, coder). Keep the role on one in Team.';
+  const preview = 'Theseus Build has no eligible Preview agent. Give one agent the Preview role in Team.';
+  assert.deepEqual(healthProblems(answer({ queue_build_warning: build, queue_review_warnings: [audit, preview] }), { now: NOW }),
+    [build, audit, preview]);
 });
 
 test('Health shows decimal disk space, the power source, and low readings', () => {

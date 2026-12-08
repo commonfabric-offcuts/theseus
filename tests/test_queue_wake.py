@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
-from aim_next import hosted_notice, queue_wake, wake_adapter
+from aim_next import health as health_report, hosted_notice, queue_wake, wake_adapter
 import test_store as fixtures
 
 
@@ -136,13 +136,22 @@ class MissingBuildRoleCase(RecordedQueueFixture):
     def test_health_names_missing_or_ambiguous_review_roles(self):
         def health():
             return self.store.view("owner", "health", {})
-        self.assertIn("no eligible Audit agent", health()["queue_review_warning"])
-        self.assertIn("no eligible Preview agent", health()["queue_review_warning"])
+        missing = [
+            "Isolated queue has no eligible Audit agent. Give one agent the Audit role in Team.",
+            "Isolated queue has no eligible Preview agent. Give one agent the Preview role in Team.",
+        ]
+        answer = health()
+        self.assertEqual(answer["queue_review_warnings"], missing)
+        lines = health_report.report_lines(answer, str)
+        for warning in [answer["queue_build_warning"], *missing]:
+            self.assertIn("  - " + warning, lines)
         self.assign(self.reviewer, ["audit"])
         self.assign(self.previewer, ["preview"])
-        self.assertNotIn("queue_review_warning", health())
+        self.assertNotIn("queue_review_warnings", health())
         self.assign(self.builder, ["audit"])
-        self.assertIn("several eligible Audit agents", health()["queue_review_warning"])
+        self.assertEqual(health()["queue_review_warnings"], [
+            "Isolated queue has 2 eligible Audit agents (Audit fixture, Workshop builder). Keep the role on one in Team.",
+        ])
 
     def test_retained_pin_without_an_active_hosted_route_leaves_queue_unassigned(self):
         self.assign("quality-reader", ["build"])
