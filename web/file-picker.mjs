@@ -2,7 +2,7 @@ export function showFilePickerHint(hint) {
   if (!hint) return;
   const navigator = hint.ownerDocument.defaultView.navigator;
   const platform = navigator.userAgentData?.platform ?? navigator.platform;
-  hint.hidden = !/^Mac/.test(platform) || navigator.maxTouchPoints > 1;
+  hint.hidden = !/^mac/i.test(platform) || navigator.maxTouchPoints > 1;
 }
 
 export function listenForFileDrop(field, accepts, attach) {

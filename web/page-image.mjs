@@ -13,10 +13,9 @@ export function pageImage(doc, image, { attachments = [], read = null, menu = nu
   caption.textContent = attached ? name : `${name} · not on this page`;
   if (!attached) figure.dataset.state = 'missing';
   figure.append(caption);
-  if (attached?.inline && !attached.removal && read) {
-    paintThumb(figure, 'card:' + image.id, () => read(attached), img => caption.before(img), { alt: name });
-    menu?.(figure, attached);
-  }
+  if (attached?.removal) return figure;
+  if (attached?.inline && read) paintThumb(figure, 'card:' + image.id, () => read(attached), img => caption.before(img));
+  if (attached?.inline) menu?.(figure, attached);
   return figure;
 }
 

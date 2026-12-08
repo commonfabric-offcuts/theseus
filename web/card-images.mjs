@@ -48,7 +48,7 @@ export const cardImages = item => (item?.attachments ?? []).filter(file => !file
 // the message, once the square is drawn near the window. Painted again (an
 // edit, a hold lifted), a thumbnail kept stays the same element and is not
 // read again.
-export function paintCardImages(card, item, read, menu) {
+export function paintCardImages(card, item, read) {
   const images = cardImages(item), doc = card.ownerDocument;
   let strip = card.querySelector(':scope > .card-images');
   if (!images.length) { strip?.remove(); return; }
@@ -70,7 +70,6 @@ export function paintCardImages(card, item, read, menu) {
     if (strip.children[index] !== host) strip.insertBefore(host, strip.children[index] ?? null);
     host.setAttribute('aria-label', `Image: ${name}`); host.title = name;
     host.querySelector('.card-image-name').textContent = name;
-    menu?.(host, attachment);
   });
 }
 

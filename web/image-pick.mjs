@@ -171,7 +171,10 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
     if (linkModifiers && (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)) return;
     openThumbnail(image, event);
   };
-  image.onkeydown = event => { if (event.key === 'Enter' || (cardControl && event.key === ' ')) openThumbnail(image, event); };
+  image.onkeydown = event => {
+    if (event.key === 'Enter') openThumbnail(image, event);
+    else if (cardControl && event.key === ' ') openThumbnail(image, event);
+  };
   place(image);
   if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName, alt); return; }
   const shown = image;

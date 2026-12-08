@@ -2248,7 +2248,8 @@ function paintViews(kind, reactionId = null) {
       paintReleaseCard(card, item);
       // Its images as thumbnails after its words, each read through the message (card-images.mjs, item 474).
       if (adoption) adoptCardImages(card, item, cardImageBytes(item.id));
-      paintCardImages(card, item, cardImageBytes(item.id), cardImageMenu(item));
+      paintCardImages(card, item, cardImageBytes(item.id));
+      bindCardImageMenus(card, item);
       // A message between others is one quiet line that opens its card.
       const entry = betweenOthers(item, bootstrap.actor, bootstrap.actor_kind) ? foldCard(card, item, document) : card;
       paintFold(entry, marks?.state(item.id)?.marked === true);
@@ -2487,8 +2488,9 @@ function paintCardDocuments(card, item) {
 // A card's image, read through its message, so only a reader of the message gets it (item 474).
 const cardImageBytes = id => async attachment => (await api.media(
   bootstrap.instance_id, attachment, { kind: 'message', id }, { messagePicture: true })).blob;
-function cardImageMenu(item) {
-  return (host, attachment) => {
+function bindCardImageMenus(card, item) {
+  for (const host of card.querySelectorAll('.card-image')) {
+    const attachment = host.cardAttachment;
     const current = () => host.isConnected && !retired && !topicUnavailable && !registry?.disposed &&
       !authorityReviewPending() && feedMessages().get(item.id)?.attachments?.some(file => file.id === attachment.id && file.sha256 === attachment.sha256);
     let notice = host.querySelector('.card-document-notice');
@@ -2499,7 +2501,7 @@ function cardImageMenu(item) {
         host.after(notice);
         showLine(notice, words);
       } }), anchor: () => host.querySelector('img') });
-  };
+  }
 }
 // Prefer the reader’s saved choice. Only agents have default colors.
 const colorShown = (id, kind = 'agent') => id === bootstrap.actor ? null : colors?.color(id, kind) ?? defaultColor(id, kind);
@@ -4696,7 +4698,8 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
       else if (cue && !item.preview) cue.remove();
       else if (cue) { cue.textContent = CUE; cue.hidden = false; }
     }
-    paintCardImages(card, item, cardImageBytes(id), cardImageMenu(item));
+    paintCardImages(card, item, cardImageBytes(id));
+    bindCardImageMenus(card, item);
     paintCardDocuments(card, item);
     paintReleaseCard(card, item);
     paintFoldWords(entry, item);
