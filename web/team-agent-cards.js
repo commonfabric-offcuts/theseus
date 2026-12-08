@@ -1,3 +1,4 @@
+import { TeamInlineSetup } from './team-inline-setup.js';
 import { arrangeCardFocusRows, cardFocusRow, matchingCardControl } from './team-card-focus.js';
 import { TeamCardCalendar } from './team-agent-calendar.js';
 import { ROLE_LABELS, roleChips } from './role-chips.mjs';
@@ -102,6 +103,12 @@ function makeSetup(page, row, doc) {
   return panel;
 }
 
+export function openInlineAgentSetup(host, page, row, options) {
+  const setup = new TeamInlineSetup({ host, page, row, colors: page.agentColors, ...options });
+  void setup.load();
+  return setup;
+}
+
 function cardSignature(row, page) {
   const { holds, ...member } = row;
   const counts = Object.values(holds ?? {}).map(entry => [entry.count, entry.opening, entry.preview, entry.targets]);
@@ -125,6 +132,7 @@ export class TeamCardViews {
     this.cache = new Map();
     this.topicCounts = new Map();
     this.openSetups = new Set();
+    this.retiring = new Map();
     this.calendar = new TeamCardCalendar({
       host, workspace, read, visible: this.visible,
       renderTopic: item => topicRow(this.doc, item, this.reader, true),
@@ -151,7 +159,11 @@ export class TeamCardViews {
   render(page, row) {
     const signature = cardSignature(row, page);
     const mounted = this.mounts.get(row.actor_id);
-    if (mounted?.signature === signature) {
+    const setupOpen = mounted?.setup && !mounted.setup.closed && !mounted.card.hasAttribute('data-retiring-agent');
+    const sameRights = setupOpen && page.canEdit(row) === page.canEdit(mounted.setup.row) &&
+      mounted.setup.row.enabled === row.enabled;
+    if (mounted?.signature === signature || sameRights) {
+      if (setupOpen) mounted.setup.updateRow(row);
       page.buttons.set(row.actor_id, mounted.buttons);
       return mounted.card;
     }
@@ -160,7 +172,8 @@ export class TeamCardViews {
     const { doc } = this;
     const name = row.name || row.actor_id;
     const card = element(doc, 'article', 'team-card team-agent-card');
-    this.mounts.set(row.actor_id, { card, buttons, signature });
+    const entry = { card, buttons, signature, setup: null };
+    this.mounts.set(row.actor_id, entry);
     card.dataset.teamActor = row.actor_id;
     const activity = cardActivity(row);
     if (activity.busy) card.dataset.busy = '';
@@ -197,24 +210,56 @@ export class TeamCardViews {
         () => page.topicAgents.openWaiting(waiting.first), 'agent-card-for-you'));
     } else header.append(avatar, identity, status);
     card.append(header);
-    const panel = makeSetup(page, row, doc);
-    if (page.topicAgents && row.actor_id !== this.reader) {
-      panel.append(page.button(row, 'color', 'Color…', event => page.topicAgents.color(row.actor_id, event.currentTarget)));
-    }
-    if (panel.childElementCount) {
+    if (row.kind !== 'person' && page.send) {
       const gear = page.button(row, 'more', '⚙', () => {
-        panel.hidden = !panel.hidden;
-        if (panel.hidden) this.openSetups.delete(row.actor_id);
-        else this.openSetups.add(row.actor_id);
-        gear.setAttribute('aria-expanded', String(!panel.hidden));
+        if (entry.setup && !entry.setup.closed) return;
+        const host = element(doc, 'section', 'team-inline-setup');
+        host.id = `agent-card-setup-${row.actor_id}`;
+        const finish = () => {
+          this.retiring.delete(row.actor_id);
+          card.removeAttribute('data-inline-agent-setup');
+          card.removeAttribute('data-retiring-agent');
+          gear.setAttribute('aria-expanded', 'false');
+          host.remove();
+          entry.signature = null;
+          page.paint();
+          (page.buttons.get(row.actor_id)?.get('more') ?? page.back).focus({ preventScroll: true });
+        };
+        card.dataset.inlineAgentSetup = '';
+        gear.setAttribute('aria-expanded', 'true');
+        card.append(host);
+        entry.setup = openInlineAgentSetup(host, page, row, {
+          allowColor: row.actor_id !== this.reader, close: finish,
+          onRetired: () => {
+            card.dataset.retiringAgent = '';
+            this.retiring.set(row.actor_id, card);
+          },
+        });
       }, 'agent-card-gear');
       gear.setAttribute('aria-label', `Setup for ${name}`);
-      panel.id = `agent-card-setup-${row.actor_id}`;
-      gear.setAttribute('aria-controls', panel.id);
-      panel.hidden = !this.openSetups.has(row.actor_id);
-      gear.setAttribute('aria-expanded', String(!panel.hidden));
+      gear.setAttribute('aria-expanded', 'false');
+      gear.setAttribute('aria-controls', `agent-card-setup-${row.actor_id}`);
       header.append(gear);
-      card.append(panel);
+    } else {
+      const panel = makeSetup(page, row, doc);
+      if (page.topicAgents && row.actor_id !== this.reader) {
+        panel.append(page.button(row, 'color', 'Color…', event => page.topicAgents.color(row.actor_id, event.currentTarget)));
+      }
+      if (panel.childElementCount) {
+        const gear = page.button(row, 'more', '⚙', () => {
+          panel.hidden = !panel.hidden;
+          if (panel.hidden) this.openSetups.delete(row.actor_id);
+          else this.openSetups.add(row.actor_id);
+          gear.setAttribute('aria-expanded', String(!panel.hidden));
+        }, 'agent-card-gear');
+        gear.setAttribute('aria-label', `Setup for ${name}`);
+        panel.id = `agent-card-setup-${row.actor_id}`;
+        gear.setAttribute('aria-controls', panel.id);
+        panel.hidden = !this.openSetups.has(row.actor_id);
+        gear.setAttribute('aria-expanded', String(!panel.hidden));
+        header.append(gear);
+        card.append(panel);
+      }
     }
     let view = null;
     if (row.kind !== 'person') {

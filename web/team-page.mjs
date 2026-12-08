@@ -219,8 +219,8 @@ function holdRowWords(category, row, ordinal) {
 
 export class TeamPage {
   constructor({ host, workspace, member, read, reload, add, send, cards, current = () => true, doc = host.ownerDocument,
-    backHost = host, color = defaultColor, topicAgents = null }) {
-    Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, topicAgents });
+    backHost = host, color = defaultColor, agentColors = null, topicAgents = null }) {
+    Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors, topicAgents });
     this.back = topicAgents ? el(doc, 'button', 'team-back', '‹ Feed') : el(doc, 'a', 'team-back', '← Outcome');
     if (topicAgents) {
       this.back.type = 'button';
@@ -275,6 +275,7 @@ export class TeamPage {
     });
     this.buttons = new Map();
     this.editAttempts = new Map();
+    this.setupAttempts = new Map();
     const controls = el(doc, 'div', 'team-management-controls');
     if (topicAgents) {
       controls.classList.add('topic-agents-controls');
@@ -466,6 +467,10 @@ export class TeamPage {
     const focusedCard = focused && active.closest('.team-agent-card');
     this.buttons.clear();
     const cards = rows.map(row => this.card(row));
+    if (!retired && this.cards?.retiring?.size) {
+      const activeActors = new Set(rows.map(row => row.actor_id));
+      for (const [actor, card] of this.cards.retiring) if (!activeActors.has(actor)) cards.push(card);
+    }
     if (this.cards) arrange(this.grid, cards, focusedCard);
     else this.grid.replaceChildren(...cards);
     this.cards?.observe(this.grid);

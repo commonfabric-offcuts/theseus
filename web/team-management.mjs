@@ -203,7 +203,14 @@ export class TeamManagement {
     }, serial);
   }
 
-  showUndo(name, identity, remaining, actor, act = false) {
+  keepUndo(identity) {
+    const control = this.undoControls.get(identity);
+    if (!control) return;
+    this.toast.append(control.row);
+    this.toast.hidden = false;
+  }
+
+  showUndo(name, identity, remaining, actor, act = false, inline = null) {
     const existing = this.undoControls.get(identity);
     if (existing) {
       if (act && existing.button.isConnected) void existing.button.onclick();
@@ -214,18 +221,20 @@ export class TeamManagement {
     const undo = node(doc, 'button', 'quiet', 'Undo');
     undo.type = 'button';
     row.append(`${name} retired. `, undo);
-    this.toast.append(row);
-    this.toast.hidden = false;
+    const holder = inline?.host ?? this.toast;
+    holder.append(row);
+    holder.hidden = false;
     const finish = text => {
       clearTimeout(timer);
       this.undoControls.delete(identity);
       row.replaceChildren(text);
+      inline?.finished?.(text);
     };
     const request = {kind: 'agent.retire_undo', target: {retirement_id: identity}, args: {}, expected: {}, operation: crypto.randomUUID()};
     let sent = false;
     const expire = () => { if (!sent && undo.isConnected) finish(`${name} retired.`); };
     const timer = Number.isSafeInteger(remaining) ? setTimeout(expire, Math.max(0, remaining)) : null;
-    this.undoControls.set(identity, {actor, name, button: undo, finish, pending: () => sent});
+    this.undoControls.set(identity, {actor, name, row, button: undo, finish, pending: () => sent});
     if (remaining === 0) expire();
     undo.onclick = async () => {
       if (!this.current() || undo.disabled) return;

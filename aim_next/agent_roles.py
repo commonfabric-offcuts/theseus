@@ -19,6 +19,7 @@ ROLE_BITS = {
     'operate': OPERATE_BIT,
 }
 AGENT_ROLES = tuple(ROLE_BITS)
+RESOLVED_ROLES = ('build', 'audit', 'preview')
 ROLE_MASK_SQL = "(role_mask | (operate * %d))" % OPERATE_BIT
 
 ROLE_SCHEMA = [
@@ -165,4 +166,4 @@ class AgentRoles:
         return {'instance_id': self.instance_id, 'actor_id': agent, 'catalog': list(AGENT_ROLES),
                 'roles': roles_in_mask(current['role_mask']) if current else [],
                 'role_revision': current['version'] if current else 0,
-                'history': items, 'next_before_version': items[-1]['version'] if len(rows) > limit else None}
+                'resolved_roles': list(RESOLVED_ROLES), 'history': items, 'next_before_version': items[-1]['version'] if len(rows) > limit else None}

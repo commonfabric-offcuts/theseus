@@ -7962,7 +7962,7 @@ async function initializeTeamPage(route) {
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
-  const page = new TeamPage({ host, workspace: route.id, member: route.member, cards, current: () => !retired, backHost: $('workspace-name'), color: colorShown,
+  const page = new TeamPage({ host, workspace: route.id, member: route.member, cards, current: () => !retired, backHost: $('workspace-name'), color: colorShown, agentColors: colors,
     read: (name, args) => pipelineView(name, args), reload: () => teamRefresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
       { actor_id, present: true }, { workspace_revision }, operation) });
@@ -8028,7 +8028,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
     read: async (name, args) => checkedView(await api.view(name, args, { readClass: 'background' }), bootstrap.instance_id) });
-  const page = showing.page = new TeamPage({ host, workspace, member, cards, current, color: colorShown,
+  const page = showing.page = new TeamPage({ host, workspace, member, cards, current, color: colorShown, agentColors: colors,
     read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),

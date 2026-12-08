@@ -139,6 +139,23 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "inline-setup":
+                    version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+                    seat = case.committed(case.command("workspace.hosted_seat_add",
+                        {"name": "smarter-agent-setup", "role": "Read the work."}, {"workspace_id": "w1"},
+                        {"workspace_revision": version}))["seat"]
+                    case.sql("UPDATE hosted_seats SET state='ready',stage='ready',thread_id='fixture-setup-thread' WHERE id=?",
+                             (seat["id"],))
+                    case.committed(case.command("workspace.create", {"id": "setup-extra", "title": "Other setup outcome"}))
+                    answer = {"actor": seat["agent_id"], "seat": seat["id"]}
+                elif request["method"] == "inline-setup-state":
+                    actor = request["actor"]
+                    seat = case.store.view("owner", "hosted_seat", {"workspace_id": "w1", "seat_request_id": request["seat"]})
+                    prompt = case.store.view("owner", "agent_prompt", {"actor_id": actor})
+                    roles = case.store.view("owner", "agent_roles", {"actor_id": actor})["roles"]
+                    member = bool(case.sql("SELECT 1 FROM workspace_members WHERE workspace_id='setup-extra' AND actor_id=?", (actor,)))
+                    enabled = bool(case.sql("SELECT enabled FROM actors WHERE id=?", (actor,))[0][0])
+                    answer = {"seat": seat["seat"], "prompt": prompt["prompt"], "roles": roles, "member": member, "enabled": enabled}
                 elif request["method"] == "topic-author-post":
                     identity = case.post("The next build is ready to check.", ms=int(time.time() * 1000),
                                          actor="agent-a", addressees=["owner"], intent="tell")

@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const [output, only, surface = 'gallery'] = process.argv.slice(2);
+await mkdir(output, { recursive: true });
+const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+const report = [];
+try {
+  for (const width of [390, 1280]) for (const theme of ['light', 'dark']) for (const strength of ['quiet', 'vivid']) {
+    const id = `${width}-${theme}-${strength}`;
+    if (only && !id.includes(only)) continue;
+    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, hasTouch: width === 390 });
+    const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+    const fixture = fixtureControl(child);
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const press = locator => width === 390 ? locator.tap() : locator.click();
+    const sent = kind => page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON()?.kind === kind).then(response => response.json());
+    try {
+      if (strength === 'vivid') await context.addInitScript(() => localStorage.setItem('theseus-agent-colors', 'vivid'));
+      const { origin } = await fixture.control({ method: 'ready' });
+      const { actor, seat } = await fixture.control({ method: 'inline-setup' });
+      await page.goto(origin + '/?topic=t1');
+      await page.locator('body[data-ready=true]').waitFor();
+      await press(page.locator('#topic-team-link'));
+      const card = page.locator(`[data-team-actor="${actor}"]`);
+      const gear = root => root.getByRole('button', { name: /^Setup for / });
+      if (surface === 'side') {
+        await press(card.getByRole('button', { name: 'smarter-agent-setup', exact: true }));
+        await press(page.locator(`[data-agent-view="${actor}"]`).getByRole('button', { name: 'Agent setup', exact: true }));
+      } else await press(gear(card));
+      const setup = page.locator('.team-inline-setup').filter({ hasText: 'smarter-agent-setup' });
+      await setup.getByRole('textbox', { name: 'Prompt', exact: false }).waitFor();
+      await setup.getByText('Theseus · Codex', { exact: true }).waitFor();
+      assert.equal(await page.locator('dialog[open]').count(), 0);
+      const layout = await setup.evaluate(node => ({
+        overflow: document.documentElement.scrollWidth > innerWidth + 1,
+        name: node.querySelector('h2').textContent,
+        color: document.documentElement.dataset.agentColors ?? 'quiet',
+        swatch: node.querySelector('.agent-setup-swatch').getBoundingClientRect().height,
+      }));
+      assert.equal(layout.name, 'smarter-agent-setup');
+      assert.equal(layout.overflow, false, id);
+      assert.equal(layout.color, strength);
+      assert.ok(layout.swatch >= (width === 390 ? 44 : 16), id);
+      await page.screenshot({ path: join(output, `${id}-setup.png`), fullPage: true });
+
+      if (strength === 'quiet') {
+        const color = setup.getByRole('button', { name: 'blue', exact: true });
+        const picked = sent('color.set');
+        await press(color);
+        assert.equal((await picked).status, 'committed');
+        await page.waitForFunction(() => document.querySelector('.agent-setup-swatch[data-color=blue]')?.getAttribute('aria-pressed') === 'true');
+        const outcome = setup.getByRole('button', { name: 'Other setup outcome', exact: true });
+        const member = sent('workspace.member_set');
+        await press(outcome);
+        assert.equal((await member).status, 'committed');
+        await setup.getByText('Added to Other setup outcome. Saved.', { exact: true }).waitFor();
+        const model = setup.getByRole('combobox', { name: 'Model', exact: true });
+        const [runtime] = await Promise.all([sent('workspace.hosted_seat_runtime_set'), model.selectOption('gpt-6.1-terra')]);
+        assert.equal(runtime.status, 'committed', JSON.stringify(runtime));
+        await setup.getByText('Saved. Applies from the next fresh turn.', { exact: true }).waitFor();
+        const effort = setup.getByRole('combobox', { name: 'Reasoning effort', exact: true });
+        const [effortReceipt] = await Promise.all([sent('workspace.hosted_seat_runtime_set'), effort.selectOption('high')]);
+        assert.equal(effortReceipt.status, 'committed', JSON.stringify(effortReceipt));
+        const prompt = setup.getByRole('textbox', { name: 'Prompt', exact: false });
+        await prompt.fill('Read the exact frozen comparison.');
+        const saved = sent('agent_prompt.save');
+        await press(setup.getByRole('button', { name: 'Save as v2', exact: true }));
+        assert.equal((await saved).status, 'committed');
+        await setup.getByText('v2 saved', { exact: true }).waitFor();
+        await press(setup.getByText('Versions and sources · 2 versions', { exact: true }));
+        await press(setup.getByRole('link', { name: 'Compare v1 with the saved prompt', exact: true }));
+        await setup.locator('.team-prompt-compare').getByText('Read the work.', { exact: true }).waitFor();
+        await press(setup.getByText('Advanced', { exact: true }));
+        await press(setup.getByRole('button', { name: 'Intake', exact: true }));
+        const roles = sent('agent_roles.set');
+        await press(setup.getByRole('button', { name: 'Save roles', exact: true }));
+        assert.equal((await roles).status, 'committed');
+        const record = await fixture.control({ method: 'inline-setup-state', actor, seat });
+        assert.equal(record.member, true);
+        assert.equal(record.seat.model, 'gpt-6.1-terra');
+        assert.equal(record.seat.reasoning_effort, 'high');
+        assert.deepEqual(record.roles, ['intake']);
+        assert.equal(record.prompt.body, 'Read the exact frozen comparison.');
+        if (surface === 'gallery') {
+          await press(setup.getByRole('button', { name: 'Retire…', exact: true }));
+          const retired = sent('agent.retire');
+          await press(setup.getByRole('button', { name: 'Retire', exact: true }));
+          assert.equal((await retired).status, 'committed');
+          const undo = sent('agent.retire_undo');
+          await press(setup.getByRole('button', { name: 'Undo', exact: true }));
+          assert.equal((await undo).status, 'committed');
+          await setup.waitFor({ state: 'detached' });
+          assert.equal((await fixture.control({ method: 'inline-setup-state', actor, seat })).enabled, true);
+          await press(gear(card));
+          await press(setup.getByText('End seat…', { exact: true }));
+          const ended = sent('workspace.hosted_seat_end');
+          await press(setup.getByRole('button', { name: 'Confirm end seat', exact: true }));
+          assert.equal((await ended).status, 'committed');
+          assert.equal((await fixture.control({ method: 'inline-setup-state', actor, seat })).seat.state, 'ending');
+        }
+      }
+      if (surface === 'side' || strength !== 'quiet') {
+        await press(setup.getByRole('button', { name: 'Done', exact: true }));
+        await setup.waitFor({ state: 'detached' });
+      }
+      assert.deepEqual(errors, []);
+      report.push({ id, surface, layout });
+    } catch (error) {
+      await page.screenshot({ path: join(output, `${id}-failure.png`), fullPage: true }).catch(() => {});
+      throw error;
+    } finally {
+      await context.close();
+      child.stdin.end();
+      assert.deepEqual(await fixture.exit, { code: 0, signal: null }, fixture.errors());
+    }
+  }
+} finally { await browser.close(); }
+await writeFile(join(output, 'result.json'), JSON.stringify(report, null, 2) + '\n');

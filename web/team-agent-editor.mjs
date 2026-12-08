@@ -1,6 +1,7 @@
 import { ROLE_COLORS, ROLE_DETAILS, ROLE_GUIDE, ROLE_LABELS } from './role-chips.mjs';
 
 const stamp = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const savedText = prompt => (prompt.prompt?.body ?? '').replace(/\r\n?/g, '\n');
 const validatedRefusals = new Set(['INVALID_ARGUMENT', 'PROMPT_TOO_LARGE']);
 const seatFileRefusals = new Set([
@@ -26,14 +27,16 @@ const button = (doc, label, click) => {
 const message = (error, fallback) => error?.message || fallback;
 
 export class TeamAgentEditor {
-  constructor({ host, actor, name, workspace, hosted, attempts, read, send, current, cancel, updated }) {
-    Object.assign(this, { host, actor, name, workspace, hosted, attempts, read, send, current, updated });
+  constructor({ host, actor, name, workspace, hosted, attempts, read, send, current, cancel, updated, inline = false, setBusy = null }) {
+    Object.assign(this, { host, actor, name, workspace, hosted, attempts, read, send, current, updated, inline, setBusy });
     this.doc = host.ownerDocument;
     this.roleWrite = { key: 'roles', note: status(this.doc), busy: false };
     this.promptWrite = { key: 'prompt', note: status(this.doc), busy: false };
     this.teamReadNote = status(this.doc);
     this.loadNote = status(this.doc);
     this.loadNote.textContent = 'Opening roles and prompt…';
+    this.historyOpen = !inline;
+    this.inlineId = inline ? crypto.randomUUID() : null;
     host.append(this.teamReadNote, this.loadNote);
     this.footer = el(this.doc, 'footer');
     this.footer.className = 'team-editor-footer';
@@ -41,6 +44,10 @@ export class TeamAgentEditor {
     this.saveButton = button(this.doc, 'Save roles', () => void this.saveChanges());
     this.saveButton.disabled = true;
     this.footer.append(this.roleWrite.note, this.promptWrite.note, this.cancelButton, this.saveButton);
+    if (this.inline) {
+      this.savePromptButton = button(this.doc, 'Save prompt', () => void this.savePrompt({ body: this.text.value }));
+      this.saveRoleButton = button(this.doc, 'Save roles', () => void this.saveRoles());
+    }
   }
 
   async load() {
@@ -59,7 +66,15 @@ export class TeamAgentEditor {
       this.history = history.items;
       this.historyCursor = history.next_cursor;
       this.promptReady = true;
-      this.host.replaceChildren(this.teamReadNote, this.roleSection(roles.catalog), this.promptSection(), this.historySection());
+      const rolesSection = this.roleSection(roles.catalog, roles.resolved_roles);
+      const promptSection = this.promptSection();
+      const historySection = this.historySection();
+      if (this.inline) {
+        this.advanced = el(this.doc, 'details');
+        this.advanced.className = 'agent-setup-advanced';
+        this.advanced.append(el(this.doc, 'summary', 'Advanced'), rolesSection);
+        this.host.replaceChildren(this.teamReadNote, promptSection, historySection, this.advanced);
+      } else this.host.replaceChildren(this.teamReadNote, rolesSection, promptSection, historySection);
       for (const section of [this.roleWrite, this.promptWrite]) {
         if (this.attempts[section.key]) section.note.textContent = 'Confirmation is unknown. Retry this save.';
       }
@@ -72,7 +87,8 @@ export class TeamAgentEditor {
   async readPromptVersions() {
     const target = { actor_id: this.actor };
     const prompt = await this.read('agent_prompt', target);
-    const history = await this.read('agent_prompt_history', { ...target, cursor: prompt.current_version + 1, limit: 8 });
+    const history = this.historyOpen !== false ? await this.read('agent_prompt_history',
+      { ...target, cursor: prompt.current_version + 1, limit: 8 }) : { ...prompt, items: [], next_cursor: null };
     return { prompt, history };
   }
 
@@ -86,15 +102,23 @@ export class TeamAgentEditor {
     }
   }
 
-  roleSection(catalog) {
+  roleSection(catalog, resolved = []) {
     const section = el(this.doc, 'section');
     section.className = 'team-editor-section';
     const choices = el(this.doc, 'div');
     choices.className = 'team-editor-role-choices';
     choices.setAttribute('role', 'group');
     choices.setAttribute('aria-label', 'Roles');
+    const roleGroups = this.inline ? [el(this.doc, 'div'), el(this.doc, 'div')] : [choices];
+    if (this.inline) {
+      for (const [index, label] of ['Core uses these roles', 'Labels'].entries()) {
+        roleGroups[index].className = 'agent-setup-role-group';
+        roleGroups[index].append(el(this.doc, 'span', label));
+        choices.append(roleGroups[index]);
+      }
+    }
     for (const role of catalog) {
-      const choice = button(this.doc, ROLE_LABELS[role], () => {
+      const choice = button(this.doc, ROLE_LABELS[role] ?? role, () => {
         if (this.roles.has(role)) this.roles.delete(role);
         else this.roles.add(role);
         this.controls();
@@ -102,14 +126,16 @@ export class TeamAgentEditor {
       choice.className = `team-editor-role-toggle agent-${ROLE_COLORS[role]}`;
       if (Object.hasOwn(ROLE_DETAILS, role)) choice.title = ROLE_DETAILS[role];
       this.roleButtons.set(role, choice);
-      choices.append(choice);
+      roleGroups[this.inline && !resolved.includes(role) ? 1 : 0].append(choice);
     }
     const hint = el(this.doc, 'p', 'An agent can hold any number of roles.');
     hint.className = 'muted';
     const guide = el(this.doc, 'p', ROLE_GUIDE);
     guide.className = 'muted';
     this.refreshRolesButton = button(this.doc, 'Read current roles', () => void this.refreshRoles());
-    section.append(el(this.doc, 'h3', 'Roles'), choices, guide, hint, this.refreshRolesButton);
+    section.append(el(this.doc, 'h3', 'Roles'), choices);
+    if (this.inline) section.append(this.refreshRolesButton, this.saveRoleButton, this.roleWrite.note);
+    else section.append(guide, hint, this.refreshRolesButton);
     return section;
   }
 
@@ -118,10 +144,12 @@ export class TeamAgentEditor {
     section.className = 'team-editor-section';
     const label = el(this.doc, 'label');
     this.text = el(this.doc, 'textarea');
-    this.text.rows = 7;
+    this.text.rows = this.inline ? 6 : 7;
     this.text.value = this.attempts.prompt?.args.body ?? this.prompt.prompt?.body ?? '';
     this.text.addEventListener('input', () => this.controls());
-    label.append(el(this.doc, 'strong', 'Prompt'), this.text);
+    this.promptVersion = el(this.doc, 'span');
+    this.promptVersion.className = 'muted agent-setup-version';
+    label.append(el(this.doc, 'strong', 'Prompt'), ...(this.inline ? [this.promptVersion] : []), this.text);
     const action = el(this.doc, 'div');
     action.className = 'team-editor-actions';
     this.importSeatButton = button(this.doc, 'Bring in the seat file', () => void this.savePrompt({ seat_file: true }));
@@ -137,12 +165,24 @@ export class TeamAgentEditor {
     this.notebook.addEventListener('toggle', () => {
       if (this.notebook.open && !this.notebookLoaded) void this.loadNotebook();
     });
-    section.append(label, ...(this.hosted ? [hint] : []), action, this.notebook);
+    if (this.inline) {
+      const macHint = el(this.doc, 'p', 'A Mac agent reads it only when it’s pasted in.');
+      macHint.className = 'muted';
+      section.append(label, this.hosted ? hint : macHint, this.savePromptButton, this.refreshPromptButton, this.promptWrite.note);
+      if (!this.hosted) {
+        this.copyPrompt = button(this.doc, 'Copy prompt', async () => {
+          try { await this.doc.defaultView.navigator.clipboard.writeText(savedText(this.prompt)); }
+          catch (error) { if (this.current()) this.promptWrite.note.textContent = error.message; return; }
+          if (this.current()) this.promptWrite.note.textContent = 'Saved prompt copied.';
+        });
+        section.append(this.copyPrompt);
+      }
+    } else section.append(label, ...(this.hosted ? [hint] : []), action, this.notebook);
     return section;
   }
 
   historySection() {
-    const section = el(this.doc, 'section');
+    const section = el(this.doc, this.inline ? 'details' : 'section');
     section.className = 'team-editor-section';
     this.historyList = el(this.doc, 'ul');
     this.historyList.className = 'team-editor-history';
@@ -151,22 +191,44 @@ export class TeamAgentEditor {
     this.comparison = el(this.doc, 'div');
     this.comparison.setAttribute('aria-live', 'polite');
     this.comparison.className = 'team-prompt-compare';
-    this.comparison.id = 'team-prompt-comparison';
-    section.append(el(this.doc, 'h3', 'Prompt history'), this.historyList, this.historyMore, this.comparison);
+    this.comparison.id = this.inline ? `team-prompt-comparison-${this.inlineId}` : 'team-prompt-comparison';
+    if (this.inline) {
+      this.historySummary = el(this.doc, 'summary');
+      section.append(this.historySummary, this.historyList, this.historyMore, this.comparison,
+        this.importSeatButton, this.seatFileNote(), this.notebook);
+      section.addEventListener('toggle', () => {
+        if (section.open && !this.historyOpen) {
+          this.historyOpen = true;
+          this.historyCursor = this.prompt.current_version + 1;
+          void this.moreHistory();
+        }
+      });
+    } else section.append(el(this.doc, 'h3', 'Prompt history'), this.historyList, this.historyMore, this.comparison);
     this.paintHistory();
     return section;
   }
 
+  seatFileNote() {
+    this.importSeatNote = el(this.doc, 'p', 'Once per agent. Saves the seat file as a new version.');
+    this.importSeatNote.className = 'muted';
+    return this.importSeatNote;
+  }
+
   paintHistory() {
+    if (this.historySummary) {
+      const count = this.prompt.current_version;
+      this.historySummary.textContent = `Versions and sources · ${count} version${count === 1 ? '' : 's'}`;
+    }
     const rows = this.history.map(row => {
       const label = [
-        `v${row.version}`, row.editor_name || row.editor_id, stamp.format(row.recorded_ms),
+        `v${row.version}`, row.editor_name || row.editor_id,
+        this.inline ? time.format(row.recorded_ms) : stamp.format(row.recorded_ms),
         row.version === this.prompt.applied_version ? 'in use' : null,
       ].filter(Boolean).join(' · ');
       const item = el(this.doc, 'li', label);
       if (row.version !== this.prompt.current_version) {
         const compare = el(this.doc, 'a', 'Compare');
-        compare.href = '#team-prompt-comparison';
+        compare.href = '#' + this.comparison.id;
         compare.setAttribute('aria-label', `Compare v${row.version} with the saved prompt`);
         compare.addEventListener('click', event => {
           event.preventDefault();
@@ -242,7 +304,7 @@ export class TeamAgentEditor {
         const label = el(this.doc, 'label');
         const choice = el(this.doc, 'input');
         choice.type = 'radio';
-        choice.name = 'team-prompt-notebook';
+        choice.name = this.inline ? `team-prompt-notebook-${this.inlineId}` : 'team-prompt-notebook';
         choice.addEventListener('change', () => {
           this.notebookPage = { item_id: note.id, revision: note.revision };
           this.controls();
@@ -288,6 +350,7 @@ export class TeamAgentEditor {
 
   controls() {
     const busy = this.saving;
+    this.setBusy?.(busy);
     this.cancelButton.disabled = busy;
     for (const [role, choice] of this.roleButtons) {
       choice.setAttribute('aria-pressed', String(this.roles.has(role)));
@@ -299,6 +362,7 @@ export class TeamAgentEditor {
     const locked = busy || Boolean(this.attempts.prompt) || !this.promptReady;
     this.text.readOnly = locked;
     this.importSeatButton.hidden = this.prompt.seat_file_imported;
+    if (this.importSeatNote) this.importSeatNote.hidden = this.importSeatButton.hidden;
     this.importSeatButton.disabled = locked;
     this.refreshPromptButton.hidden = this.promptReady;
     this.refreshPromptButton.disabled = busy || this.refreshing;
@@ -314,6 +378,17 @@ export class TeamAgentEditor {
     const promptInvalid = pending.prompt && (!this.promptReady || (!retryPrompt && !this.text.value.trim()));
     this.saveButton.disabled = Boolean(busy || (pending.roles && this.roleConflict) || promptInvalid ||
       (!pending.roles && !pending.prompt));
+    if (this.inline) {
+      this.promptVersion.textContent = this.prompt.current_version ? `v${this.prompt.current_version} saved` : '';
+      this.text.rows = Math.max(6, Math.min(22, this.text.value.split('\n').length));
+      this.savePromptButton.hidden = !pending.prompt;
+      this.savePromptButton.disabled = busy || Boolean(promptInvalid);
+      this.savePromptButton.textContent = retryPrompt ? 'Retry saving prompt' : `Save as v${this.prompt.current_version + 1}`;
+      this.saveRoleButton.hidden = !pending.roles;
+      this.saveRoleButton.disabled = busy || Boolean(this.roleConflict);
+      this.saveRoleButton.textContent = retryRole ? 'Retry saving roles' : 'Save roles';
+      if (this.copyPrompt) this.copyPrompt.disabled = !this.prompt.current_version;
+    }
   }
 
   async saveChanges() {
@@ -412,7 +487,9 @@ export class TeamAgentEditor {
     const result = await this.write(this.promptWrite, 'agent_prompt.save', args, { prompt_revision: this.prompt.current_version });
     if (!result || !this.current()) return;
     this.promptReady = false;
-    this.promptWrite.note.textContent = `Saved v${result.version}.`;
+    this.promptWrite.note.textContent = this.inline
+      ? `Saved as v${result.version}.${this.hosted ? ' It applies from its next fresh turn.' : ''}`
+      : `Saved v${result.version}.`;
     this.controls();
     await this.refreshPrompt();
     if (this.current()) void this.updated();
