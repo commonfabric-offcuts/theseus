@@ -303,6 +303,25 @@ as they stand. Ordinary topic and dossier openings keep their existing reads.
 The requested exchange page uses one member walk for its window and exchange
 projection, reused across pages of the same bound snapshot.
 
+The topic feed carries the same `dossier_exchange` identity and state for
+labelled groups in eligible dossiers. These rows also carry the visible
+message count, time range and continuation link, plus a preview of the latest
+agent reply. The browser requests this shape on its existing dossier-scoped
+pages with `exchange_layout: true`. It uses no independent exchange read.
+A dossier groups replies when it opens with complete membership and at least
+two labelled exchanges. If there are members left to load, the visit keeps
+its ordinary order, even after Show earlier replies supplies the last page. Settled and moved-on exchanges start folded, ordered by their first
+message. Open exchanges follow in order of last activity. Replies without a
+labelled exchange keep their own chronological positions among the earlier
+rows. Opening an exchange shows the messages already loaded for it. Earlier
+pages continue through Show earlier replies. No exchange disclosure reads
+its own page.
+
+During the visit, a reply already drawn stays in its exchange even when a new
+answer changes the exchange's state or label. New replies join the same block
+in send order. An exchange that settles stays open until the dossier closes
+and reopens. Fold all and Open all change the visit alone.
+
 ## Personal tag switches
 
 In a topic and the outcome Conversation, the Tags panel shows the reader’s six most recently
