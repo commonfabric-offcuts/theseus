@@ -230,7 +230,7 @@ export class TeamCardViews {
       const topics = element(doc, 'ul', 'agent-card-topic-list');
       section.append(heading, all, topics);
       card.append(where, section);
-      view = { card, row, where, topics, all };
+      view = { card, row, where, topics, all, gallery: Boolean(page.topicAgents) };
       this.nodes.set(row.actor_id, view);
       this.paintTopics(view, this.cache.get(row.actor_id)?.value);
       card.append(this.outputs.section(page, row, name));
@@ -313,7 +313,7 @@ export class TeamCardViews {
 
   paintTopics(view, value) {
     const { doc } = this;
-    const { row, topics, where, all } = view;
+    const { row, topics, where, all, gallery } = view;
     const revision = JSON.stringify(value ?? null);
     if (view.revision === revision) return;
     view.revision = revision;
@@ -329,15 +329,15 @@ export class TeamCardViews {
       where.replaceChildren();
       if (view.locationLink) {
         view.locationLink.dataset.agentCardFocus = 'location';
-        if (this.host.classList.contains('topic-agents-page')) {
+        if (gallery) {
           view.locationLink.replaceChildren(element(doc, 'span', 'agent-card-location-title', location.title));
         }
         where.append(busy ? 'Working in ' : 'Last worked in ', view.locationLink);
         if (location.more > 0) where.append(element(doc, 'span', 'agent-card-location-count', ` +${location.more}`));
       } else if (Number.isFinite(lastWrote)) {
-        where.textContent = this.host.classList.contains('topic-agents-page') ? '' : `Last wrote ${date.format(lastWrote)}`;
+        where.textContent = gallery ? '' : `Last wrote ${date.format(lastWrote)}`;
       }
-      if (this.host.classList.contains('topic-agents-page')) {
+      if (gallery) {
         if (Number.isFinite(lastWrote)) {
           const ago = Math.floor((Date.now() - lastWrote) / MINUTE);
           where.append(where.textContent ? ' · ' : '', ago < 1 ? 'Wrote just now' : `Wrote ${cardDuration(lastWrote, Date.now())} ago`);

@@ -74,7 +74,10 @@ class TeamPreview(TeamCase):
 
         self.committed(self.on())
         self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"})
-        self.topic("build-topic", "Prepare the next build")
+        location_title = "Prepare the next build"
+        if "--long-location" in sys.argv:
+            location_title += " with the complete comparison and review evidence carried forward"
+        self.topic("build-topic", location_title)
         self.sql("INSERT INTO pipeline_items(workspace_id,number,title,description,section,position,version)"
                  " VALUES ('w1',229,'Earlier work','','later',1,1)")
         number = self.add("Prepare the next build", section="now")
