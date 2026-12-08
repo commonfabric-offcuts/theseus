@@ -80,13 +80,28 @@ class RosterBootstrap(unittest.TestCase):
 
     def test_legacy_roster_roles_project_to_the_current_catalog(self):
         self.roster["agents"][0]["roles"] = ["design", "preview", "triage", "filing", "coordinate", "build"]
+        self.roster["agents"].append({
+            "name": "Harbor Coordinator", "harness": "claude-code",
+            "roles": ["coordinate"], "outcomes": ["delivery"],
+        })
         code, out, err = self.bootstrap()
         self.assertEqual(code, 0, (out, err))
         receipt = json.loads(out)
         owner = load_profile(receipt["owner_profile"])
-        roles = owner.store().view("mira", "agent_roles", {"actor_id": "harbor-builder"})
-        self.assertEqual(roles["roles"], ["intake", "build", "preview"])
+        store = owner.store()
+        builder = store.view("mira", "agent_roles", {"actor_id": "harbor-builder"})
+        coordinator = store.view("mira", "agent_roles", {"actor_id": "harbor-coordinator"})
+        self.assertEqual(builder["roles"], ["intake", "build", "preview"])
+        self.assertEqual(coordinator["roles"], [])
+        self.assertEqual(coordinator["role_revision"], 0)
         self.assertEqual(json.loads((self.destination / "roster.json").read_text()), self.roster)
+
+    def test_unknown_role_refuses_before_creating_the_destination(self):
+        self.roster["agents"][0]["roles"] = ["design", "superuser"]
+        code, out, err = self.bootstrap()
+        self.assertEqual(code, 2, (out, err))
+        self.assertEqual(json.loads(out)["error"]["code"], "INVALID_ROSTER")
+        self.assertFalse(self.destination.exists())
 
     def test_invalid_agent_does_not_create_the_destination(self):
         self.roster["agents"][0]["outcomes"] = ["missing"]
