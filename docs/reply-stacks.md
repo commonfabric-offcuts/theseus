@@ -278,6 +278,31 @@ Reads:
   `root_id`, `name`, `name_revision` (the fence a mint is sent on), `namer`
   (an actor or null) and `why` (below).
 
+## Exchanges within a dossier
+
+An agent labels a public reply through `message.post` with `exchange` and
+optionally `continues`, a member of an earlier exchange. Core writes the
+shared label and its initial revision in `message_exchanges` in the same
+commit as the reply. Ordinary message rows with an authored label carry
+`exchange` when the reader can see the message's words.
+
+`topic_messages` with an existing `dossier_id` and `exchanges: true` carries `dossier_exchange`
+on each eligible reply in the page. It has `id`, `label`, `state`, and
+`continues_in` when a later, readable continuation applies. The dossier's
+first message has no exchange. The first spelling of a label in the dossier
+is displayed, using case-folded and whitespace-collapsed matching. An
+agent's label sets its own exchange. The earliest labelled agent reply to a
+person assigns that person's message. Other messages inherit from their
+reply target in this dossier or start an exchange using their first words.
+
+The newest person message or a waiting Ask or Decide keeps an exchange open.
+Otherwise its state is moved on when a later readable continuation names a
+member in this exchange, and settled when no such continuation exists. The
+link names the destination dossier's current root. Joins and moves are read
+as they stand. Ordinary topic and dossier openings keep their existing reads.
+The requested exchange page uses one member walk for its window and exchange
+projection, reused across pages of the same bound snapshot.
+
 ## Personal tag switches
 
 In a topic and the outcome Conversation, the Tags panel shows the reader’s six most recently
