@@ -124,7 +124,7 @@ try {
     const thisTeam = agentScopes.getByRole('radio', { name: /^This team · \d+$/ });
     const allAgents = agentScopes.getByRole('radio', { name: /^All agents · \d+$/ });
     const controls = page.locator('.topic-agents-controls');
-    const grid = page.locator('.topic-agents-page .team-grid');
+    const grid = page.locator('.topic-agents-page .team-grid:not(.team-candidates)');
     const verifiedScope = async (chosen, other) => {
       assert.equal(await chosen.getAttribute('aria-checked'), 'true');
       assert.equal(await other.getAttribute('aria-checked'), 'false');
