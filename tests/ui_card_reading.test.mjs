@@ -148,6 +148,22 @@ test('the dots on a waiting message are the Conversation\'s three, named in word
   assert.equal(card.querySelector('.reply-wait'), null, 'a message Core said nothing of waits for nothing');
 });
 
+test('no agent notified appears as readable text in the existing reply-status row', () => {
+  const doc = miniDocument(), card = doc.createElement('button');
+  paintAwaiting(card, { no_agent_notified: true }, doc);
+  paintAwaiting(card, { no_agent_notified: true }, doc);
+  const rows = card.querySelectorAll('.reply-wait');
+  assert.equal(rows.length, 1);
+  const status = rows[0].querySelector('.no-agent-notified');
+  assert.equal(status.textContent, 'No agent notified');
+  assert.equal(status.querySelector('svg'), null);
+  assert.equal(status.getAttribute('aria-hidden'), null);
+  assert.equal(status.getAttribute('aria-label'), null, 'assistive technology uses the same text');
+  paintAwaiting(card, { awaiting_reply: true, no_agent_notified: false }, doc);
+  assert.equal(card.querySelector('.no-agent-notified'), null);
+  assert.equal(card.querySelector('.item-waiting').children.length, 3);
+});
+
 // Item 475's words, "until the first reply from anyone else" (warp's ruling, codex #5267): a reply to the waiting
 // message from another dossier, a message naming the reader, and an agent's thumbs-up on it are each a reply from
 // someone else, as Core says (aim_next/stacks.py); a person's thumbs-up, a message to nobody or to someone else, a
