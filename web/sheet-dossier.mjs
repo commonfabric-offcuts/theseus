@@ -10,6 +10,7 @@ import { coverOf, coverSheet } from './dossier-cover.mjs';
 import { answerInConversation, paintCoverAnswerState } from './cover-answers.mjs';
 import { AskChoices, paintChoiceRows } from './ask-choice-controls.mjs';
 import { questionOf } from './question-state.mjs';
+import { paintMessageEmoji } from './emoji-reactions.mjs';
 import { answerOf, answerParts, mayAnswer, mayThumb, paintReactions, paintReaderReactions, Reactions, thumbed } from './reactions.mjs';
 import { samePin } from './upload-state.mjs';
 import { SheetDossierReply } from './sheet-dossier-reply.mjs';
@@ -55,7 +56,7 @@ export class SheetDossier {
       other: row => this.openOther(row) });
     this.reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, authority,
       current: answerable, learned: (item, kind) => {
-        if (kind === 'message.thumb') this.learnThumb(item);
+        if (kind !== 'message.answer') this.learnThumb(item);
         this.observeGoAhead(item);
         refresh();
       }, changed: id => this.paintThumbs(this.entries.get(id)), recorded: refresh });
@@ -445,8 +446,8 @@ export class SheetDossier {
           const control = event.target.closest?.('[data-react="thumb"], [data-react="thumb-again"]');
           if (control?.closest('.message-reactions')?.parentElement === card) this.thumb(entry, control.dataset.react);
         });
-        this.paintThumbs(entry);
       }
+      this.paintThumbs(entry);
       if (existing) {
         const active = this.document.activeElement;
         if (existing.card.contains(active)) {
@@ -507,15 +508,23 @@ export class SheetDossier {
   }
 
   paintThumbs(entry) {
-    if (!entry || !this.canThumb(entry.item)) return;
-    const { item, card } = entry;
-    paintReactions(card, item, this.bootstrap.actor, this.bootstrap.actor_kind, this.document,
-      this.reactions.pending.get(item.id) ?? null, { thumbsOnly: true, nameOf: id => opaquePersonId(id) ? this.actorName?.(id) ?? nameForId(id) : id });
+    if (!entry) return;
+    const { item, card } = entry, viewer = this.bootstrap.actor;
+    const nameOf = id => opaquePersonId(id) ? this.actorName?.(id) ?? nameForId(id) : id;
+    if (this.canThumb(item)) paintReactions(card, item, viewer, this.bootstrap.actor_kind, this.document,
+      this.reactions.pending.get(item.id) ?? null, { thumbsOnly: true, nameOf });
+    paintMessageEmoji(card, item, viewer, {
+      current: id => this.reactions.current() ? this.entries.get(id)?.item : null,
+      nameOf,
+      react: (source, emoji, on) => this.reactions.react(source, emoji, on),
+      suggest: () => this.reactions.suggestions(),
+      notice: error => { this.status.textContent = error.message; }
+    });
   }
 
   learnThumb(answer) {
     const entry = this.entries.get(answer.message_id);
-    if (!entry || !this.canThumb(entry.item) || (entry.item.reactions?.version ?? 0) > answer.reactions.version) return;
+    if (!entry || (entry.item.reactions?.version ?? 0) > answer.reactions.version) return;
     entry.item.reactions = answer.reactions;
     this.paintThumbs(entry);
   }

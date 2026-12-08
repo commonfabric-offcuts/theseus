@@ -21,6 +21,7 @@ same state and report when a change is saving.
 | Command | Target | Expected | Args |
 | --- | --- | --- | --- |
 | `message.thumb` | `{message_id}` | `{thumb_revision, message_revision?}` | `{thumbed: bool}` |
+| `message.react` | `{message_id}` | `{emoji_revision}` | `{emoji: string, reacted: bool}` |
 | `message.answer` | `{message_id}` | `{answer_revision}` | `{answer: "yes" \| "no"}` |
 
 A thumb's revision is its whole state, as a mark's is: odd is thumbed, even is
@@ -211,3 +212,33 @@ an earlier release never meets a key it refuses.
 The version after the Health page's 32 (numbered 33 here; the release train
 renumbers) adds `message_reactions` and `messages.go_ahead`. Stepping back is refused once a
 reaction or a go-ahead ask exists.
+
+
+## Emoji reactions
+
+People and agents can add or take back one reaction per emoji on a message they
+can read from someone else. Use `aim-next react MESSAGE '🚀'` and append
+`--off` to take it back. An exact retry can use `--operation ID`. A plain 👍
+uses `message.thumb` and keeps the effects described above. Skin tone variants
+are separate emoji. Go-ahead buttons continue to use `message.answer`.
+
+Core accepts one emoji from the [Unicode Emoji 17.0 data](https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt).
+It stores the fully qualified form, so variants with and without the optional
+emoji presentation selector share a reaction. Each actor's emoji revision is
+0 before the first reaction, odd when present and even after removal. The
+command returns `message_id`, `topic_id`, `seq`, the canonical `emoji`,
+`reacted`, `emoji_revision`, `reaction_version`, and `changed`.
+Other emoji leave the reader's delivery, marks and any Ask answer alone.
+
+The existing message reads and the `reactions` view can include an `emoji`
+array of `{emoji, actor_id, at_ms}` records and an `emoji_revisions` map of
+the reader's own revisions, including removed reactions. The version includes
+both the emoji and existing reactions. The same actor-scoped `reaction`
+change refreshes message cards. Retractions hide emoji, and a whisper's
+reaction and its change are visible only to its two participants.
+
+Opening the page picker reads `emoji_suggestions` with empty arguments. Its
+`emoji` list ranks up to eight current reactions on public messages in
+topics the reader can see. Whispers and retracted messages do not contribute.
+The picker fills open spaces with common choices and accepts a typed or
+pasted emoji.

@@ -1,3 +1,4 @@
+import { emojiGroups } from './emoji-reactions.mjs';
 import { dossierArchiveLabel } from './stack-menu-items.mjs';
 import { messageWriter, paintByline } from './message-attribution.mjs';
 import { detailText, detailChildren } from './card-detail-dom.mjs';
@@ -1519,7 +1520,23 @@ function paintFoldedWords(row, item, doc, nameOf, record, capAuthor = false) {
   }
   words.textContent = messagePreview(item);
   words.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
+  if (record) paintRecordEmoji(row, item, nameOf);
+  else row.querySelector(':scope > .record-emoji')?.remove();
   paintRemoval(row, item, doc);
+}
+
+export function paintRecordEmoji(row, item, nameOf) {
+  const reactions = [...emojiGroups(item, null, nameOf)];
+  let note = row.querySelector(':scope > .record-emoji');
+  if (reactions.length) {
+    if (!note) {
+      note = element(row.ownerDocument, 'span', 'record-emoji');
+      row.querySelector(':scope > .folded-words').after(note);
+    }
+    const label = reactions.map(([emoji, { names }]) => emoji + ' ' + names.join(', ')).join(' · ');
+    if (note.textContent !== label) note.textContent = label;
+    note.title = label;
+  } else note?.remove();
 }
 
 function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
@@ -2112,6 +2129,7 @@ function paintStack(section, stack, byId, context) {
     label.hidden = Boolean(newestRecord);
     preview.hidden = !newestRecord;
     if (newestRecord) {
+      preview.dataset.messageId = newestRecord.id;
       paintFoldedWords(preview, newestRecord, doc, nameOf, true);
       const color = colorOf(newestRecord);
       for (const name of AGENT_PALETTE) preview.classList.toggle(`agent-${name}`, color === name);

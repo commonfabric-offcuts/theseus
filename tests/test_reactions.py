@@ -50,6 +50,79 @@ class ReactionCase(fixtures.ReaderCase):
         return self.sql("SELECT author_id,body,addressees,intent FROM messages WHERE reply_to=? ORDER BY seq", (message,))
 
 
+class EmojiCase(ReactionCase):
+    def react(self, message, emoji="🚀", on=True, revision=0, actor="owner", op=None):
+        return self.command("message.react", {"emoji": emoji, "reacted": on}, target={"message_id": message},
+                            expected={"emoji_revision": revision}, actor=actor, op=op)
+
+    def test_normalization_and_retry_leave_ask_and_delivery_alone(self):
+        message = self.post("Please check", addressees=["owner"], intent="ask")
+        sent = self.react(message, "❤", op="emoji-on")
+        first = self.committed(sent)
+        self.assertEqual((first["emoji"], first["emoji_revision"], first["reaction_version"]), ("❤️", 1, 1))
+        self.assertEqual(self.react(message, "❤", op="emoji-on"), sent)
+        self.assertEqual(self.sql("SELECT state FROM deliveries WHERE message_id=? AND recipient_id='owner'", (message,)), [("pending",)])
+        self.assertEqual(self.store.view("owner", "attention", {})["waiting_on_me"], 1)
+        self.assertFalse(self.committed(self.react(message, "❤️", revision=1))["changed"])
+        self.assertEqual(self.reactions(message)["emoji_revisions"], {"❤️": 1})
+        self.assertEqual(self.reactions(message, "agent-a")["emoji_revisions"], {})
+        self.assertTrue(self.committed(self.thumb(message))["answered"])
+        self.assertEqual(self.reactions(message)["version"], 2)
+        self.committed(self.react(message, "❤", on=False, revision=1))
+        self.assertEqual(self.reactions(message)["emoji"], [])
+        self.assertEqual(self.reactions(message)["emoji_revisions"], {"❤️": 2})
+        self.rejected(self.react(message, "❤", revision=1), "REVISION_CONFLICT")
+        self.assertEqual(self.reactions(message)["version"], 3)
+
+    def test_whisper_reach_and_agent_reactions(self):
+        message = self.whispered()
+        self.rejected(self.react(message, actor="agent-b"), "FORBIDDEN")
+        self.committed(self.react(message))
+        self.assertEqual(self.told(message), ["agent-a", "owner"])
+        self.assertEqual(self.reactions(message, "agent-a")["emoji"][0]["emoji"], "🚀")
+        public = self.post()
+        self.committed(self.react(public, "👩🏽‍💻", actor="agent-b"))
+        self.assertEqual(self.reactions(public)["emoji"][0]["actor_id"], "agent-b")
+
+    def test_suggestions_count_live_public_emoji_only(self):
+        private = self.whispered()
+        self.committed(self.react(private, "🫠"))
+        public = self.post()
+        self.committed(self.react(public, "🎉"))
+        self.committed(self.react(public, "🎉", actor="agent-b"))
+        self.committed(self.react(public, "🔥", actor="agent-b"))
+        self.committed(self.react(public, "🧨"))
+        self.committed(self.react(public, "🧨", on=False, revision=1))
+        self.assertEqual(self.store.view("owner", "emoji_suggestions", {})["emoji"], ["🎉", "🔥"])
+        self.assertEqual(self.store.view("outsider", "emoji_suggestions", {})["emoji"], [])
+
+    def test_schema_step_preserves_existing_rows_and_keeps_removed_revisions(self):
+        from aim_next.migrations import MigrationError, migrate
+        message = self.ask()
+        self.committed(self.answer(message))
+        self.committed(self.thumb(message))
+        original = self.reactions(message)
+        migrate(self.path, "test-instance", self.binding, "93")
+        self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='message_emoji_reactions'"), [])
+        migrate(self.path, "test-instance", self.binding)
+        self.assertEqual(self.reactions(message), original)
+        self.committed(self.react(message))
+        self.committed(self.react(message, on=False, revision=1))
+        with self.assertRaises(MigrationError) as error:
+            migrate(self.path, "test-instance", self.binding, "93")
+        self.assertEqual(error.exception.code, "RECORDS_WOULD_BE_LOST")
+        self.assertEqual(self.reactions(message)["emoji_revisions"], {"🚀": 2})
+
+    def test_invalid_values_and_distinct_emoji(self):
+        message = self.post()
+        for emoji in ("", "ok", "🚀🚀", "❤️️", "👍"):
+            with self.subTest(emoji=emoji):
+                self.rejected(self.react(message, emoji), "INVALID_ARGUMENT")
+        self.committed(self.react(message, "🇨🇦"))
+        self.committed(self.react(message, "👍🏽"))
+        self.assertEqual(self.reactions(message)["emoji_revisions"], {"🇨🇦": 1, "👍🏽": 1})
+
+
 class ThumbCase(ReactionCase):
     def test_rethumb_for_an_edit_keeps_one_row_and_its_existing_answer(self):
         message = self.post("Can you check the first version?", addressees=["owner"], intent="ask")

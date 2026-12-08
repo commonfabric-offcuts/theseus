@@ -62,6 +62,7 @@ from .outcome_kind import KINDS_DOWN, KINDS_SCHEMA
 from .health import HEALTH_BACKFILL, HEALTH_DOWN, HEALTH_OCCUPIED, HEALTH_SCHEMA
 from .health_watchers import WATCHER_DOWN, WATCHER_UP
 from .reactions import REACTION_DOWN, REACTION_OCCUPIED, REACTION_SCHEMA
+from .emoji_reactions import EMOJI_DOWN, EMOJI_OCCUPIED, EMOJI_UP
 from .outline_order import (ORDER_DOWN, ORDER_OCCUPIED, ORDER_SCHEMA, TOPIC_POSITION_DOWN,
                             TOPIC_POSITION_OCCUPIED, TOPIC_POSITION_SCHEMA)
 from .stacks import (ACT_DOWN, ACT_OCCUPIED, ACT_SCHEMA, FOLD_DOWN, FOLD_OCCUPIED, FOLD_UP, ASIDE_UP, ASIDE_DOWN, ASIDE_OCCUPIED,
@@ -301,6 +302,8 @@ STEPS = (
     ("91", "92", OPERATE_UP, OPERATE_DOWN, OPERATE_OCCUPIED),
     # Item 601. The deadline index is derived; the original acts and notices remain on rollback.
     ("92", "93", WATCHER_UP, WATCHER_DOWN, None),
+    # Item 434. Even a taken-back emoji keeps its revision across restarts.
+    ("93", "94", EMOJI_UP, EMOJI_DOWN, EMOJI_OCCUPIED),
 )
 
 

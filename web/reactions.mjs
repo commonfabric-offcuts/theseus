@@ -75,14 +75,17 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
   const key = JSON.stringify([value.version, item.edited_ms, goAhead, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => [t.actor_id, nameOf(t.actor_id)]), value.answers.map(a => nameOf(a.actor_id)), pending]);
   let line = card.querySelector(':scope > .message-reactions');
   if (line?.dataset.key === key) return;
+  const strip = line?.querySelector(':scope > .message-emoji') ?? null;
   const first = allowed && !item.removal && !value.thumbs.length;
   const empty = !first && !value.thumbs.length && !goAhead && pending === null;
-  if (empty) { line?.remove(); return; }
+  if (empty && !strip) { line?.remove(); return; }
   if (!line) { line = node(doc, 'span', undefined, 'message-reactions'); card.insertBefore(line, card.querySelector(':scope > .note-corner')); }
   const active = doc.activeElement;
   const react = active?.dataset?.react;
   const focus = (react === 'thumb' || thumbsOnly && react === 'thumb-again') && line.contains(active);
-  line.dataset.key = key; line.replaceChildren();
+  line.dataset.key = key;
+  for (const child of [...line.children]) if (child !== strip) child.remove();
+  const append = (...parts) => { for (const part of parts) line.insertBefore(part, strip); };
   const current = currentThumbs(item), earlier = earlierThumbs(item);
   let count;
   if (current.length || first) {
@@ -92,6 +95,10 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
     if (current.length) {
       count.append(node(doc, 'span', String(current.length), 'reaction-number'), node(doc, 'span', names, 'reaction-who'));
       count.dataset.thumbNames = names;
+      if (current.length < 3) {
+        count.dataset.thumbFew = '';
+        count.querySelector('.reaction-who').textContent = current.map(t => t.actor_id === viewer ? 'You' : nameOf(t.actor_id)).join(', ');
+      }
     } else count.append(ungivenThumb(doc));
     const words = names ? `Thumbs-up: ${names}.` : 'Thumbs-up: none yet.';
     const add = first ? 'Press to mark it read and understood.' : 'Press to add yours.';
@@ -108,15 +115,15 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
       }
     }
     count.classList.toggle('mine', mine);
-    line.append(count);
+    append(count);
   }
   const earlierChip = earlier.length ? earlierThumbChip(doc, item, earlier, viewer, { nameOf }) : null;
-  if (earlierChip) line.append(earlierChip);
-  if (goAhead) line.append(...answerParts(doc, item, viewer, kind, { nameOf }));
+  if (earlierChip) append(earlierChip);
+  if (goAhead) append(...answerParts(doc, item, viewer, kind, { nameOf }));
   if (pending !== null) {
     const saving = node(doc, 'span', pending ? '👍 Saving…' : '👍 Removing…', 'reaction-pending');
     saving.setAttribute('aria-label', thumbPendingWords(pending));
-    saving.setAttribute('role', 'status'); line.append(saving);
+    saving.setAttribute('role', 'status'); append(saving);
   }
   if (focus) (count ?? (earlierChip?.dataset.react ? earlierChip : card)).focus({ preventScroll: true });
 }
@@ -260,6 +267,17 @@ export class Reactions {
     const expected = { thumb_revision: reactionsOf(item).thumb_revision };
     if (on && earlierThumbs(item).some(thumb => thumb.actor_id === this.viewer)) expected.message_revision = revisionOf(item);
     return this.send('message.thumb', item, { thumbed: on }, expected, said, timing);
+  }
+  react(item, emoji, reacted) {
+    if (emoji === '👍') return this.thumb(item, reacted);
+    const revisions = reactionsOf(item).emoji_revisions ?? {};
+    const key = emoji.replaceAll('\ufe0f', '');
+    const canonical = Object.keys(revisions).find(known => known.replaceAll('\ufe0f', '') === key);
+    return this.send('message.react', item, { emoji, reacted }, { emoji_revision: canonical ? revisions[canonical] : 0 });
+  }
+  async suggestions() {
+    const answer = await this.api.view('emoji_suggestions', {}, { readClass: 'foreground' });
+    return answer?.instance_id === this.instanceId && Array.isArray(answer.emoji) ? answer.emoji : [];
   }
   answer(item, answer, said = null) {
     if (!(answer in ANSWER_WORDS)) throw Error('A go-ahead is answered yes or no.');

@@ -22,7 +22,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // stacks are drawn again whenever an answer changes what they show. Explicit
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
-import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading } from './reply-stacks.mjs';
+import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition } from './stack-order.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
@@ -557,7 +557,13 @@ export class StackFeed {
   // Giving a thumb can only retire New marks. Refresh the affected dossier's
   // existing marks without gathering/arranging all loaded messages.
   paintReactionReading(card) {
-    this.updateReading([card.dataset.id]);
+    const id = card.dataset.id;
+    this.updateReading([id]);
+    const item = this.messages().get(id);
+    const record = card.querySelector(':scope > .stack-record-row');
+    const preview = card.closest('.reply-stack')?.querySelector(`.stack-record-preview[data-message-id="${CSS.escape(id)}"]`);
+    if (item && record) paintRecordEmoji(record, item, this.nameOf);
+    if (item && preview && !preview.hidden) paintRecordEmoji(preview, item, this.nameOf);
   }
   // The message a control in a card acts on: its card's. Only the card names
   // its message (data-id), so what finds a message's card finds that alone.
