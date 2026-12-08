@@ -179,7 +179,7 @@ const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
 let topicAgents = null;
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { closeTopicAgents(false); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
@@ -5531,7 +5531,7 @@ async function checkAvailability(read, current, topicDenied = true) {
   dossierHeads?.invalidate();
   views.resetStars();
   if (topicDenied) {
-    closeTopicAgents(false);
+    closeTopicAgents(false, true);
     topicUnavailable = true; ++listAccessEpoch;
     dossierHeads?.invalidate();
     openDossiers?.clear();
@@ -6397,7 +6397,11 @@ async function initialize() {
     read: async () => (await readTopic()).participants });
   teamLink.replaceChildren(glyph('agents', document, 16), node('span', 'Agents'));
   teamLink.onclick = () => topicAgents ? closeTopicAgents() : run(() => showTopicAgents({ opener: teamLink }));
-  $('new-message').addEventListener('click', () => closeTopicAgents(false), { capture: true });
+  $('new-message').addEventListener('click', event => {
+    if (closeTopicAgents(false)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true });
   // The joined wake/member reads inform the topic's participants and who
   // can receive a message. An unreadable member list retains its fallback.
   paintParticipants(topic, result.participants);
@@ -7979,9 +7983,14 @@ async function initializeTeamPage(route) {
   document.body.dataset.ready = 'true';
 }
 
-function closeTopicAgents(restore = true) {
+function closeTopicAgents(restore = true, force = false) {
+  if (force) for (const toast of document.querySelectorAll('[data-agent-undo-pin]')) toast.remove();
   const showing = topicAgents;
-  if (!showing) return;
+  if (!showing) return true;
+  if (!force) {
+    if (showing.day?.inlineSetup?.prepareToLeave() === false || showing.cards?.prepareToLeave() === false) return false;
+    showing.page?.management?.pinUndoBefore(showing.host);
+  }
   topicAgents = null;
   showing.refresh?.dispose();
   showing.day?.dispose();
@@ -7994,12 +8003,13 @@ function closeTopicAgents(restore = true) {
   delete document.body.dataset.agentDay;
   const toggle = $('topic-team-link');
   toggle.setAttribute('aria-expanded', 'false');
-  if (!restore) return;
+  if (!restore) return true;
   paintNewAbove();
   window.scrollTo({ top: showing.scroll, behavior: 'instant' });
   const focus = showing.opener?.isConnected ? showing.opener : toggle;
   focus.focus({ preventScroll: true });
   if (focus.matches('.message-card')) lightWaitingCard(focus);
+  return true;
 }
 
 function showMessageAuthorInAgents(item, opener) {
@@ -8017,8 +8027,10 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
     return;
   }
   const host = $('team-page'), toggle = $('topic-team-link'), workspace = topic.workspace_id;
+  const sourceTopic = topic.id;
   const showing = topicAgents = { host, opener, scroll: window.scrollY };
-  const current = () => topicAgents === showing && !retired && !topicUnavailable && !authorityReviewPending();
+  const undoCurrent = () => topic?.id === sourceTopic && !retired && !topicUnavailable && !authorityReviewPending();
+  const current = () => topicAgents === showing && undoCurrent();
   const open = node('p', 'Opening Agents…', 'team-note');
   open.setAttribute('role', 'status');
   host.replaceChildren(open);
@@ -8043,7 +8055,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
     read: async (name, args) => checkedView(await api.view(name, args, { readClass: 'background' }), bootstrap.instance_id),
   };
   const cards = showing.cards = new CardViews({ host: list, ...cardOptions });
-  const page = showing.page = new TeamPage({ host: list, workspace, member, cards, current, color: colorShown, agentColors: colors,
+  const page = showing.page = new TeamPage({ host: list, workspace, member, cards, current, undoCurrent, color: colorShown, agentColors: colors,
     read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),
@@ -8052,7 +8064,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
       color: (id, anchor) => run(() => pickColor(id, anchor)),
       waiting: id => views?.dossierPaging?.agentAttention?.waiting_by_author?.[id],
       openWaiting: id => {
-        closeTopicAgents(false);
+        if (!closeTopicAgents(false)) return;
         run(() => landOnMessage(id, { dossier: true, highlight: true }));
       },
       openAgent: (row, options) => run(() => showing.openAgent(row, options)),
@@ -8061,11 +8073,14 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
   // The shared Team dialog remains available when the gallery is hidden.
   host.append(page.sheet);
   showing.openAgent = async (row, { setup: editing = false, waiting = null, opener: fromList = null } = {}) => {
+    const mayLeave = () => showing.day?.inlineSetup?.prepareToLeave() !== false && cards.prepareToLeave();
+    if (!mayLeave()) return;
     const request = showing.dayRequest = Symbol();
     const { TeamAgentDay } = await loadTeamAgentDay();
-    if (!current() || showing.dayRequest !== request) return;
+    if (!current() || showing.dayRequest !== request || !mayLeave()) return;
     showing.day?.dispose();
     page.closeSheet();
+    page.management?.pinUndoBefore(list);
     list.hidden = true;
     document.body.dataset.agentDay = '';
     const dayCards = new CardViews({ host, ...cardOptions });
@@ -8073,6 +8088,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
     const still = () => current() && showing.day === day && showing.dayRequest === request;
     const goBack = () => {
       if (!fromList) return closeTopicAgents();
+      if (day.inlineSetup?.prepareToLeave() === false) return;
       day.dispose();
       showing.day = null;
       list.hidden = false;
@@ -8092,8 +8108,12 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
         return answer;
       },
       navigate: (targetTopic, root, anchor) => run(() => {
-        if (targetTopic !== topic.id) return openDestination({ ...topicTarget(targetTopic, root), land: 'dossier' }, anchor.textContent, anchor);
-        closeTopicAgents(false);
+        if (targetTopic !== topic.id) {
+          if (!mayLeave()) return;
+          page.management?.pinUndoBefore(list);
+          return openDestination({ ...topicTarget(targetTopic, root), land: 'dossier' }, anchor.textContent, anchor);
+        }
+        if (!closeTopicAgents(false)) return;
         return landOnMessage(root, { dossier: true, highlight: true });
       }),
       draft: () => still() ? inline.agentDraft(id)?.draft.body ?? null : null,
@@ -8120,7 +8140,8 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
         dispose: () => dayCards.dispose(),
         canSetup: item => item.kind === 'mac' || item.kind === 'hosted',
         setup: (item, setupHost, close) => openSetup(setupHost, page, item, {
-          close, allowColor: id !== bootstrap.actor, showName: false,
+          close: () => { page.management?.pinUndoBefore(list); close(); },
+          allowColor: id !== bootstrap.actor, showName: false,
           retainRetirement: retained => { day.retirementPending = retained; },
         }),
         openQueue: (item, kind, control) => {
