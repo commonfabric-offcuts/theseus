@@ -8,6 +8,7 @@ import { holdsWriting, written } from './editor.mjs';
 import { ComposeBar } from './compose-bar.mjs';
 import { clipboardHoldsImage, clipboardImage } from './image-pick.mjs';
 import { paintImageRows } from './image-rows.mjs';
+import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { imageChoices, namedPastedImage, pasteImageError, writingState } from './writing-helpers.mjs';
 
 const canReply = item => Boolean(item && !item.whisper && !item.withheld && !item.removal && !item.withdrawal);
@@ -70,24 +71,22 @@ export class SheetDossierReply {
       event.preventDefault();
       this.addImages(items.map(item => item.getAsFile()));
     });
-    this.field.addEventListener('dragover', event => {
-      if (this.current() && !this.plus.disabled &&
-          [...(event.dataTransfer?.items ?? [])].some(item => item.type.startsWith('image/'))) event.preventDefault();
+    listenForFileDrop(this.field, () => this.current() && !this.plus.disabled, async files => {
+      const choice = this.choice;
+      try {
+        const uploads = choice.registry.sessionFor(choice.editor).uploads;
+        await this.chooseFiles({ choice, uploads, token: uploads.reserve(choice.presentation) }, files);
+      } catch (error) { this.imageError(choice, error); this.paint(); }
     });
-    this.field.addEventListener('drop', event => {
-      const files = [...(event.dataTransfer?.files ?? [])].filter(file => file.type.startsWith('image/'));
-      if (!files.length) return;
-      event.preventDefault();
-      this.addImages(files);
-    });
-    this.addImage.onclick = () => this.openImagePicker(this.pasteReady);
+    showFilePickerHint(this.form.querySelector('.plus-path-hint'));
     this.chooseImage.onclick = () => this.openImagePicker();
+    this.addImage.onclick = () => this.openImagePicker(true);
     this.cancelImage.onclick = () => this.cancelPicker();
     this.file.addEventListener('cancel', () => this.cancelPicker());
     this.file.addEventListener('change', event => {
       const picker = this.picker;
       this.picker = null;
-      if (picker) this.chooseFile(picker, event.target.files?.[0]);
+      if (picker) this.chooseFiles(picker, [...(event.target.files ?? [])]);
     });
   }
 
@@ -198,10 +197,9 @@ export class SheetDossierReply {
     this.sendButton.disabled = !active || state.sendDisabled || signedOut;
     if (this.sendButton.firstChild) this.sendButton.firstChild.nodeValue = signedOut ? 'Sign in to send ' : 'Send reply ';
     this.plus.disabled = !active || state.addDisabled;
-    this.addImage.hidden = Boolean(editor?.imageReservation);
+    this.chooseImage.hidden = Boolean(editor?.imageReservation);
     this.addImage.disabled = this.chooseImage.disabled = this.plus.disabled;
-    this.addImage.textContent = this.pasteReady ? 'Paste image' : 'Add image';
-    this.chooseImage.hidden = this.addImage.hidden || !this.pasteReady;
+    this.addImage.hidden = this.chooseImage.hidden || !this.pasteReady;
     this.cancelImage.hidden = !this.picker;
     this.link.hidden = !related || !(this.followFailure && !choice || available && (error || pending || blocked));
     if (related) this.link.href = routeHref({ kind: 'topic', id: this.posted.topicId, message: related.id });
@@ -344,12 +342,15 @@ export class SheetDossierReply {
       if (paste) {
         const file = await clipboardImage();
         if (this.picker !== picker) return;
+        this.picker = null;
         if (file) {
-          this.picker = null;
-          await this.chooseFile(picker, namedPastedImage(file));
+          await this.chooseFiles(picker, [namedPastedImage(file)]);
           return;
         }
         this.pasteReady = false;
+        uploads.cancel(token);
+        this.paint();
+        return;
       }
       this.file.value = '';
       this.paint();
@@ -369,10 +370,10 @@ export class SheetDossierReply {
     this.paint();
   }
 
-  async chooseFile({ choice, uploads, token }, file) {
+  async chooseFiles({ choice, uploads, token }, files) {
     try {
       if (this.choice !== choice || choice.sourceState !== 'available') uploads.cancel(token);
-      else await uploads.choose(token, file);
+      else await uploads.chooseFiles(token, files);
     }
     catch (error) { this.imageError(choice, error); }
     finally { this.paint(); }

@@ -384,7 +384,7 @@ try {
     const scheme = value => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
     await scheme('light');
     await plusOpen();
-    const plain = await look('#toggle-note'), image = await look('#add-image');
+    const plain = await look('#toggle-note'), image = await look('#choose-image');
     observations.push({ label: 'no note', plain, image });
     assert.equal(plain.text, 'Add note');
     assert.ok(image.right <= plain.x && plain.x - image.right < 16 && plain.y === image.y, 'Add note sits just after Add image');
@@ -399,7 +399,7 @@ try {
     await plusOpen();
     const light = await look('#toggle-note');
     await scheme('dark');
-    const dark = await look('#toggle-note'), darkImage = await look('#add-image');
+    const dark = await look('#toggle-note'), darkImage = await look('#choose-image');
     await scheme('light');
     observations.push({ label: 'with a note', light, dark, darkImage });
     assert.equal(light.background, 'rgb(252, 239, 181)', 'a soft yellow in light');
@@ -548,7 +548,7 @@ try {
         from: '#source-body:focus-visible:not([data-tabbed]){outline:none}', to: '', expected: /no ring when the Reader puts focus on it/ },
       { name: 'tab-not-told-apart', file: 'web/reader.mjs', index: 9,
         from: 'this.tabbing = true;', to: 'this.tabbing = false;', expected: /Tabs onto the message sees the ring/ },
-      { name: 'add-note-unlike-add-image', file: 'web/index.html', index: 10,
+      { name: 'add-note-unlike-choose-image', file: 'web/index.html', index: 10,
         from: '<button id="toggle-note" type="button" class="tile">', to: '<button id="toggle-note" type="button">', expected: /Add note has Add image's/ },
       { name: 'done-closes-the-reader', file: 'web/reader.mjs', index: 10,
         from: "if (saved) { this.notice(''); this.switchMode('reply'); }", to: "if (saved) { this.notice(''); this.finishClose(); }", expected: /Done goes back to the reply/ },

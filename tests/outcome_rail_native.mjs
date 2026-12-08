@@ -1438,8 +1438,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await settled(p, 'the topic is up');
     const start = await placeOf(p);
     // A picture put in the writing box: its row's buttons guard their presses.
-    await p.evaluate("document.getElementById('inline-add-image').scrollIntoView({block:'center'})");
-    const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#inline-add-image');
+    await p.evaluate("document.getElementById('inline-choose-image').scrollIntoView({block:'center'})");
+    const n = p.events.length; await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#inline-choose-image');
     const chooser = await until(() => p.events.slice(n).find(e => e.method === 'Page.fileChooserOpened'), 'the picture chooser');
     await p.send('DOM.setFileInputFiles', { backendNodeId: chooser.params.backendNodeId, files: [fileURLToPath(new URL('fixtures/media/screen.png', import.meta.url))] });
     await shows(p, 'the replied card and the picture in the writing box');

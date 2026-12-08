@@ -64,3 +64,23 @@ test('a missing or oversized opening falls back and a scope refusal stays refuse
     else assert.equal(await pending, null);
   }
 });
+
+test('opening keeps bundled editor state through the Core card limit', async () => {
+  const answer = fixture();
+  const editor = { instance_id: bootstrap.instance_id, source_ref: { kind: 'topic', id },
+    destination: { topic_id: id } };
+  answer.editor = editor;
+  answer.feed.dossiers = Array.from({ length: 8 }, (_, n) => ({ root_id: 'root-' + n }));
+  answer.feed.items = answer.feed.dossiers.flatMap(({ root_id }) =>
+    [root_id, root_id + '-recent-1', root_id + '-recent-2'].map(card => ({ id: card, topic_id: id })));
+
+  const api = { view: async () => answer };
+  for (const { root_id } of answer.feed.dossiers) {
+    answer.feed.items.push({ id: root_id + '-moved', topic_id: id, reply_to: root_id });
+    const opened = await readTopicOpening(api, bootstrap, id);
+    assert.equal(opened?.editor, editor, `bundled editor for ${answer.feed.items.length} cards`);
+    assert.equal(opened.feed, answer.feed);
+  }
+  answer.feed.items.push({ id: 'past-the-bound', topic_id: id });
+  assert.equal(await readTopicOpening(api, bootstrap, id), null);
+});
