@@ -629,9 +629,9 @@ class HostedQuotaCase(HostCase):
         primary = {"usedPercent": 40, "windowDurationMins": 300, "resetsAt": resets - 6 * 86400}
         limit = {"limitId": "codex", "primary": primary,
                  "secondary": {"usedPercent": 60, "windowDurationMins": 10080, "resetsAt": resets}}
-        update = {"limitId": "codex", "primary": dict(primary, usedPercent=65)}
+        update = {"limitId": "codex", "primary": {"usedPercent": 100}, "secondary": None}
         (self.home / "fake-script.json").write_text(json.dumps({
-            "account_email": "quota-fixture@example.invalid", "quota_poll": limit,
+            "account_email": None, "quota_account_id": "fixture-opaque-account", "quota_poll": limit,
             "turns": [{"reply": "Done", "quota_event": update}],
         }))
         runner = self.runner()
@@ -642,10 +642,10 @@ class HostedQuotaCase(HostCase):
         runner.event("host_turn_end", status="completed")
         quota, = self.store.view("lead", "health", {})["codex_quotas"]
         self.assertEqual(quota["seats"], [AGENT])
-        self.assertEqual([row["used_percent"] for row in quota["windows"]], [65, 60])
+        self.assertEqual([row["used_percent"] for row in quota["windows"]], [100, 60])
         self.assertEqual(quota["windows"][1], before["windows"][1])
-        self.assertEqual(quota["status"], "observing")
-        self.assertNotIn("quota-fixture@example.invalid", json.dumps(quota))
+        self.assertEqual((quota["status"], quota["resumes_ms"]), ("reached", primary["resetsAt"] * 1000))
+        self.assertNotIn("fixture-opaque-account", json.dumps(quota))
         self.assertNotIn(str(self.home), json.dumps(quota))
         poll, = [entry["in"] for entry in self.wire()
                  if "in" in entry and entry["in"].get("method") == "account/rateLimits/read"]

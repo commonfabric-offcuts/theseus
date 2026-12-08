@@ -792,6 +792,7 @@ class Runner:
         if type(partial) is not bool or not isinstance(preserve, (list, tuple)) or any(name not in codex_quota.WINDOWS for name in preserve):
             raise RunnerError("INVALID_ARGUMENT", "Name the quota windows to preserve")
         windows = codex_quota.snapshot(payload)
+        snapshot_id = None if partial else codex_quota.snapshot_account(payload)
 
         def action(db, now):
             if self._ownership(self._runner_state(db), guard, runner_token, now) != "running":
@@ -799,8 +800,9 @@ class Runner:
             row = self._own_child(db, guard, runner_token, now, child_id)
             if row is None or row["user_agent"] is None or row["exited_ms"] is not None:
                 return {"status": "stale"}, False
-            changed = codex_quota.record(db, row["codex_home"], account, windows, now, partial=partial, preserve=preserve)
-            return {"status": "recorded" if changed else "unchanged"}, changed
+            changed, accepted = codex_quota.record(db, row["codex_home"], account, windows, now,
+                                                   partial=partial, preserve=preserve, snapshot_id=snapshot_id)
+            return {"status": "recorded" if changed else "unchanged", "windows": accepted}, changed
 
         return self._effect(guard, action, content_unchanged=True)
 

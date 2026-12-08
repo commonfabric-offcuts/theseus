@@ -204,16 +204,17 @@ class Fake:
             result = {"account": {"type": "chatgpt"}, "requiresOpenaiAuth": True}
         else:
             result = {"account": None, "requiresOpenaiAuth": True}
-        email = self.script.get("account_email")
-        if email and result["account"]:
-            result["account"]["email"] = email
+        if "account_email" in self.script and result["account"]:
+            result["account"]["email"] = self.script["account_email"]
         self.send({"id": request["id"], "result": result})
 
     def on_account_rateLimits_read(self, request, params):
         limits = self.script.get("quota_poll")
         if limits is None:
             return self.error(request, -32601, "unknown method")
-        self.send({"id": request["id"], "result": {"rateLimits": limits}})
+        self.send({"id": request["id"], "result": {
+            "rateLimits": limits, "accountId": self.script.get("quota_account_id"),
+        }})
 
     # Threads -------------------------------------------------------------------
 

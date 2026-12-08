@@ -8,6 +8,7 @@ import json
 MINUTE_MS = 60_000
 DAY_MS = 24 * 60 * MINUTE_MS
 POLL_SECONDS = 30 * 60
+RECHECK_SECONDS = 60
 STALE_MS = 90 * MINUTE_MS
 WINDOWS = ("primary", "secondary")
 PREFIX = "codex_quota.v1:"
@@ -17,15 +18,27 @@ def fingerprint(value):
     return hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def account_identity(result):
+def _identity_field(value):
+    return value if isinstance(value, str) and 0 < len(value) <= 320 and value.strip() else None
+
+
+def account_identity(result, child_id):
     account = result.get("account") if isinstance(result, dict) else None
-    if isinstance(account, dict) and account.get("type") == "chatgpt":
-        email = account.get("email")
-        if isinstance(email, str) and 0 < len(email) <= 320 and email.strip():
-            plan = account.get("planType")
-            plan = plan if isinstance(plan, str) and len(plan) <= 100 else None
-            return fingerprint(json.dumps([email.strip().casefold(), plan]))
-    return None
+    if not isinstance(account, dict) or account.get("type") != "chatgpt":
+        return None
+    email = _identity_field(account.get("email"))
+    if email is None:
+        # A valid ChatGPT login can keep its identity private. Collect readings
+        # for this child without assuming its successor uses the same account.
+        return fingerprint("child:" + child_id)
+    plan = _identity_field(account.get("planType"))
+    workspace = _identity_field(account.get("workspaceName"))
+    return fingerprint(json.dumps([email.strip().casefold(), plan, workspace]))
+
+
+def snapshot_account(payload):
+    value = _identity_field(payload.get("accountId")) if isinstance(payload, dict) else None
+    return fingerprint(value) if value is not None else None
 
 
 def snapshot(payload):
@@ -46,11 +59,14 @@ def snapshot(payload):
         if not isinstance(row, dict):
             continue
         used, minutes, resets = (row.get(key) for key in ("usedPercent", "windowDurationMins", "resetsAt"))
-        if (type(used) not in (float, int) or not 0 <= used <= 100
-                or type(minutes) is not int or not 0 < minutes <= 525_600
-                or type(resets) is not int or not 0 < resets <= 4_102_444_800):
+        if type(used) not in (float, int) or not 0 <= used <= 100:
             continue
-        windows[name] = {"used_percent": used, "minutes": minutes, "resets_ms": resets * 1000}
+        sample = {"used_percent": used}
+        if type(minutes) is int and 0 < minutes <= 525_600:
+            sample["minutes"] = minutes
+        if type(resets) is int and 0 < resets <= 4_102_444_800:
+            sample["resets_ms"] = resets * 1000
+        windows[name] = sample
     return windows or None
 
 
@@ -59,31 +75,44 @@ def _load(db, key):
     return json.loads(row[0]) if row else {}
 
 
-def record(db, home, account, windows, now, *, partial=False, preserve=()):
+def record(db, home, account, windows, now, *, partial=False, preserve=(), snapshot_id=None):
     key = PREFIX + fingerprint(home)
     old = _load(db, key)
     if account is None:
-        return bool(db.execute("DELETE FROM metadata WHERE key=?", (key,)).rowcount)
-    same_account = old.get("account") == account
+        return bool(db.execute("DELETE FROM metadata WHERE key=?", (key,)).rowcount), []
+    old_id = old.get("snapshot_id")
+    same_account = old.get("account") == account and (snapshot_id is None or old_id in (None, snapshot_id))
     previous = old.get("windows", {}) if same_account else {}
+    if not same_account:
+        preserve = ()
     if windows is None:
         if same_account:
-            return False
+            return False, []
         windows = {}
 
     current = {name: row for name, row in previous.items() if partial or name in preserve}
+    accepted = []
     for name, row in windows.items():
         if name in preserve:
             continue
         if row is None:
-            current.pop(name, None)
-            continue
-        if row["resets_ms"] <= now:
+            if not partial:
+                current.pop(name, None)
             continue
         prior = previous.get(name)
+        time_fields = ("minutes", "resets_ms")
+        if any(key not in row for key in time_fields):
+            if (not prior or prior["resets_ms"] <= now
+                    or any(key in row and row[key] != prior[key] for key in time_fields)):
+                current.pop(name, None)
+                continue
+            row = {**{key: prior[key] for key in time_fields}, **row}
+        if row["resets_ms"] <= now:
+            continue
         if prior and now < prior["observed_ms"]:
             current[name] = prior
             continue
+        accepted.append(name)
         same_window = (prior and prior["resets_ms"] == row["resets_ms"] and prior["minutes"] == row["minutes"]
                        and row["used_percent"] >= prior["used_percent"])
         # Notifications often repeat both windows after a turn. Keep the
@@ -95,11 +124,12 @@ def record(db, home, account, windows, now, *, partial=False, preserve=()):
                              since_ms=prior["since_ms"] if same_window else now,
                              since_percent=prior["since_percent"] if same_window else row["used_percent"])
 
-    if same_account and current == previous:
-        return False
-    value = {"account": account, "windows": current}
+    current_id = snapshot_id if snapshot_id is not None else old_id if same_account else None
+    if same_account and current == previous and current_id == old_id:
+        return False, accepted
+    value = {"account": account, "snapshot_id": current_id, "windows": current}
     db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)", (key, json.dumps(value)))
-    return True
+    return True, accepted
 
 
 def _estimate(row, observed):

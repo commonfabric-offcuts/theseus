@@ -1332,7 +1332,7 @@ class Host:
 
     def _set_quota_account(self, child, result):
         self._clear_quota_request(child)
-        child.quota_account = codex_quota.account_identity(result)
+        child.quota_account = codex_quota.account_identity(result, child.child_id)
         child.quota_check_account = False
         child.quota_due = self.monotonic() if child.quota_account is not None else None
         self.core("record_hosted_quota", child.child_id, child.quota_account)
@@ -1693,8 +1693,12 @@ class Host:
                 windows = codex_quota.snapshot(params)
                 if windows is not None:
                     receipt = self.core("record_hosted_quota", child.child_id, child.quota_account, params, True)
-                    if child.quota_request is not None and receipt["status"] in ("recorded", "unchanged"):
-                        child.quota_updates.update(windows)
+                    accepted = receipt.get("windows", ())
+                    if child.quota_request is not None:
+                        child.quota_updates.update(accepted)
+                    if any(sample is not None and name not in accepted for name, sample in windows.items()):
+                        sooner = self.monotonic() + codex_quota.RECHECK_SECONDS
+                        child.quota_due = min(child.quota_due, sooner)
             return
         if "threadId" in params and not isinstance(params["threadId"], str):
             raise ProtocolError("invalid_thread")

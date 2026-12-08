@@ -66,8 +66,12 @@ The hosted app-server supplies the default Codex quota's window percentages
 and reset times. The runner reads them on sign-in and every 30 minutes and
 accepts changes from the app-server in between. Core keeps a bounded pair of
 readings for each window of the same signed-in account. An update to one
-window leaves the others' reading times alone. A quota reset, a decrease
-in usage or a changed account starts a new comparison. With at least 30
+window leaves the others' reading times alone. A partial update can use
+the known reset and duration from the same window. When those are missing,
+the host reads the full snapshot again. A quota reset, a decrease in usage
+or a changed account starts a new comparison. If Codex withholds the account
+identity, the host collects readings for the current child without carrying
+that trend to its successor. With at least 30
 minutes of increasing usage between readings, Health estimates when the
 window will reach its limit at that rate. It shows the earliest estimate
 that falls before a reset and warns when it is within 24 hours. If an
