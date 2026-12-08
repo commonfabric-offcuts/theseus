@@ -1,6 +1,6 @@
 import { HARNESSES, COPY_REFUSED_PROMPT } from './agent-invite.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
-import { ROLE_COLORS, ROLE_LABELS } from './role-chips.mjs';
+import { ROLE_LABELS } from './role-chips.mjs';
 import { seatEfforts, seatModels } from './seat-journal.mjs';
 import { seatWords } from './headless-seat.mjs';
 
@@ -16,11 +16,19 @@ const el = (doc, tag, cls, words) => {
   if (words !== undefined) node.textContent = words;
   return node;
 };
-const button = (doc, words, action, cls = 'team-filter') => {
+const button = (doc, words, action, cls) => {
   const node = el(doc, 'button', cls, words);
   node.type = 'button';
   node.onclick = action;
   return node;
+};
+
+const selectionChip = (doc, label, action) => {
+  const chip = button(doc, '', action, 'agent-setup-chip');
+  const mark = el(doc, 'span', 'agent-creation-check', '✓ ');
+  mark.setAttribute('aria-hidden', 'true');
+  chip.append(mark, label);
+  return chip;
 };
 
 export function availableFamilies(used) {
@@ -179,7 +187,7 @@ export class AgentDraft {
     const head = make('div', 'agent-creation-head');
     head.append(this.name, make('span', 'agent-creation-tag', 'New agent'), this.cancel);
     this.fields.append(head, this.nameNote);
-    const colors = this.group('Colour');
+    const colors = this.group('Color');
     for (const family of this.families) {
       const choice = button(doc, '', () => { this.color = family; this.paint(); }, 'agent-creation-swatch agent-' + family);
       choice.dataset.family = family;
@@ -187,8 +195,9 @@ export class AgentDraft {
       colors.append(choice);
     }
     this.programs = this.group('Harness');
+    this.programs.classList.add('agent-creation-segments');
     for (const [id, label] of programs) {
-      const choice = button(doc, label, () => { this.program = id; this.paint(); void this.loadTemplates(); });
+      const choice = button(doc, label, () => { this.program = id; this.paint(); void this.loadTemplates(); }, 'agent-creation-segment');
       choice.dataset.program = id;
       this.programs.append(choice);
     }
@@ -211,7 +220,7 @@ export class AgentDraft {
     this.prompt.oninput = () => this.sizePrompt();
     writing.append(this.prompt);
     this.advanced = make('details', 'agent-creation-advanced');
-    this.summary = make('summary');
+    this.summary = make('summary', 'agent-setup-heading');
     this.advanced.append(this.summary);
     this.fields.append(this.advanced);
     this.roleSection = this.section('Roles', 'optional · same on every outcome', 'section', this.advanced);
@@ -329,7 +338,7 @@ export class AgentDraft {
 
   drawOutcomes() {
     this.outcomeChips.replaceChildren(...this.outcomes.map(row => {
-      const choice = button(this.doc, row.title || row.id, () => {
+      const choice = selectionChip(this.doc, row.title || row.id, () => {
         if (this.chosen.has(row.id)) this.chosen.delete(row.id);
         else this.chosen.add(row.id);
         this.paint();
@@ -353,12 +362,12 @@ export class AgentDraft {
       row.append(el(this.doc, 'p', 'agent-creation-note', label));
       const chips = el(this.doc, 'div', 'agent-creation-chips');
       for (const id of roles) {
-        const toggle = button(this.doc, roleName(id), () => {
+        const toggle = selectionChip(this.doc, roleName(id), () => {
           if (this.roles.has(id)) this.roles.delete(id);
           else this.roles.add(id);
           this.paint();
           void this.warn();
-        }, 'team-editor-role-toggle' + (ROLE_COLORS[id] ? ' agent-' + ROLE_COLORS[id] : ''));
+        });
         toggle.dataset.role = id;
         toggle.disabled = this.creation.principal !== 'human';
         chips.append(toggle);

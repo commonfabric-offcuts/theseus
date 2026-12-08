@@ -527,7 +527,6 @@
   --muted: inherit;
   --line: color-mix(in srgb, currentColor 24%, transparent);
   --soft: color-mix(in srgb, var(--agent-tag) 42%, var(--agent-card));
-  --accent: currentColor;
   background: var(--agent-card);
   border-color: var(--agent-tag);
   color: inherit;
@@ -591,12 +590,30 @@
   border: 1px solid var(--line);
 }
 .agent-creation-swatch[aria-pressed=true]::before { outline: 2px solid currentColor; outline-offset: 2px; }
-.agent-creation-chips .team-filter[aria-pressed=true] {
-  background: var(--agent-tag);
-  color: inherit;
-  border-color: var(--line);
+.agent-creation-card .agent-setup-chip:not([aria-pressed=true]) .agent-creation-check { display: none; }
+.agent-creation-segments {
+  justify-self: start;
+  flex-wrap: nowrap;
+  gap: 1px;
+  max-inline-size: 100%;
+  padding: 1px;
+  border: 1px solid var(--line);
+  border-radius: .4rem;
 }
-.agent-creation-chips .team-filter { overflow-wrap: anywhere; min-width: 0; }
+.agent-creation-segments > .agent-creation-segment {
+  min-block-size: 28px;
+  padding: .15rem .5rem;
+  border: 0;
+  border-radius: .3rem;
+  background: transparent;
+  color: var(--muted);
+  font-size: .8rem;
+}
+.agent-creation-segments > .agent-creation-segment[aria-pressed=true] {
+  background: var(--soft);
+  color: var(--ink);
+  font-weight: 600;
+}
 .agent-creation-heading {
   text-transform: uppercase;
   font-size: .71rem;
@@ -626,7 +643,7 @@
 }
 .agent-creation-paste { font: .83rem/1.45 ui-monospace, monospace; margin-block-end: .4rem; }
 .agent-creation-advanced { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.agent-creation-advanced > summary { padding: .4rem 0; cursor: pointer; }
+.agent-creation-advanced > summary { margin: 0; padding: .4rem 0; cursor: pointer; }
 .agent-creation-advanced[open] { padding-block-end: .5rem; }
 .agent-creation-advanced .agent-creation-section { margin-block-start: .45rem; }
 .agent-creation-role-row { display: grid; gap: .25rem; }
@@ -651,4 +668,6 @@
     min-inline-size: 44px;
     min-block-size: 44px;
   }
+  .agent-creation-card .agent-creation-swatch { inline-size: 44px; block-size: 44px; }
+  .agent-creation-segments > .agent-creation-segment { min-block-size: 44px; }
 }

@@ -546,7 +546,7 @@ dialog.agent-calendar-dialog {
   background: var(--agent-tag);
 }
 .agent-setup-swatch[aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: 2px; }
-.team-inline-setup .agent-setup-chip {
+:is(.team-inline-setup, .agent-creation-card) .agent-setup-chip {
   min-inline-size: 0;
   min-block-size: 28px;
   padding: .2rem .55rem;
@@ -556,8 +556,8 @@ dialog.agent-calendar-dialog {
   background: transparent;
   font-size: .8rem;
 }
-.team-inline-setup .agent-setup-chip[aria-pressed=true] { background: var(--soft); border-color: var(--accent); color: var(--accent); }
-.team-inline-setup .agent-setup-chip:disabled { opacity: .65; }
+:is(.team-inline-setup, .agent-creation-card) .agent-setup-chip[aria-pressed=true] { background: var(--soft); border-color: var(--accent); color: var(--accent); }
+:is(.team-inline-setup, .agent-creation-card) .agent-setup-chip:disabled { opacity: .65; }
 .agent-setup-runtime { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
 .agent-setup-runtime label { display: grid; gap: .25rem; min-inline-size: 0; font-size: .8rem; }
 .agent-setup-runtime select { inline-size: 100%; }
@@ -571,7 +571,7 @@ dialog.agent-calendar-dialog {
 .team-inline-setup[data-retired] { color: var(--muted); }
 @media (pointer: coarse) {
   .team-inline-setup :is(button, select, summary, a),
-  .team-inline-setup .agent-setup-chip { min-block-size: 44px; }
+  :is(.team-inline-setup, .agent-creation-card) .agent-setup-chip { min-block-size: 44px; }
   .team-inline-setup .agent-setup-swatch {
     display: grid;
     place-content: center;
