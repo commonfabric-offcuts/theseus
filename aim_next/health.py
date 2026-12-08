@@ -994,7 +994,7 @@ class Health:
         return f'No release in {elapsed_ms // MINUTE_MS} min; {waiting} approved {unit} waiting'
 
     def _health_watch_report(self, db, actor, kinds, owner, now):
-        from .message_edit import current_words
+        from .message_edit import current_words, mark
         from .reply_intent import _authored_parts
 
         refresh = owner is None
@@ -1023,11 +1023,11 @@ class Health:
             if refresh:
                 item.update(kind=row["kind"], requested_ms=row["deadline_ms"] - health_watchers.REFRESH_DELAY_MS)
             else:
-                body, _, _ = current_words(db, row["message_id"], plain=True)
+                body, revision, _ = current_words(db, row["message_id"], plain=True)
                 first = " ".join(next(_authored_parts(body), "").split())
                 preview = first if len(first) <= 40 else first[:39].rstrip() + "…"
                 item.update(sent_ms=row["deadline_ms"] - health_watchers.POST_DELAY_MS,
-                            post_preview=preview, owner_name=row["owner_name"])
+                            post_preview=mark(row["message_id"], revision, preview), owner_name=row["owner_name"])
             items.append(item)
         return {"items": items, "more": False} if items else None
 

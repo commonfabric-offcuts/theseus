@@ -1457,6 +1457,7 @@ class ReleaseGapCase(PipelineCase):
         agent_post = self.post('Another agent update', actor='agent-b', addressees=['agent-a'], intent='tell')
         self.assertNotIn('owner_posts', self.store.view('agent-a', 'health', {}))
         with mock.patch('aim_next.delivery._now_ms', return_value=recent + 301_000):
+            self.assertEqual(self.store.settle_health_due(recent + 301_000)['status'], 'settled')
             posts = self.store.view('agent-a', 'health', {})['owner_posts']['items']
             self.assertEqual([(row['message_id'], row['agent']) for row in posts], [(owner_post, 'agent-a')])
             self.assertEqual(posts[0]['post_preview'], 'Owner update about the release that nee…')
@@ -1464,7 +1465,6 @@ class ReleaseGapCase(PipelineCase):
             self.assertNotIn(agent_post, [row['message_id'] for row in posts])
             self.assertNotIn('owner_posts', self.store.view('outsider', 'health', {}))
             self.assertIn('owner_posts', self.store.view('agent-a', 'health_light', {})['red'])
-            self.assertEqual(self.store.settle_health_due(recent + 301_000)['status'], 'settled')
             self.store.settle_health_due(recent + 301_000)
             notices = self.sql("SELECT topic_id,body FROM messages WHERE author_id='theseus' AND body LIKE 'Health: agent-a has not answered%'")
             self.assertEqual(len(notices), 1)
@@ -1488,6 +1488,39 @@ class ReleaseGapCase(PipelineCase):
             notices = self.sql("SELECT body FROM messages WHERE author_id='theseus' AND body LIKE ?", ('%&message=' + post + ')%',))
             self.assertEqual(len(notices), 1)
             self.assertIn('agent-a and agent-b have not answered', notices[0][0])
+
+    def test_health_excerpt_alone_records_exposure_and_gets_a_correction(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.participation('agent-b', True)
+        post = self.post('Review the release notes.', actor='owner',
+                         addressees=['agent-a'], intent='tell')
+        deadline, = self.sql('SELECT deadline_ms FROM health_watches WHERE source_id=?', (post,))[0]
+        with mock.patch('aim_next.delivery._now_ms', return_value=deadline):
+            preview = self.store.view('agent-b', 'health', {})['owner_posts']['items'][0]
+            self.assertEqual((preview['message_id'], preview['post_preview']), (post, 'Review the release notes.'))
+            self.assertEqual(self.sql('SELECT actor_id,revision FROM message_exposures WHERE message_id=?', (post,)),
+                             [('agent-b', 1)])
+            receipt = self.committed(self.command('message.edit', {'body': 'Review the signed release notes.'},
+                                                  {'message_id': post}, {'message_revision': 1}, actor='owner'))
+        self.assertEqual(receipt['corrections'], 1)
+        self.assertEqual(self.sql("SELECT recipient_id,revision FROM deliveries WHERE message_id=? AND revision=2",
+                                  (post,)), [('agent-b', 2)])
+
+    def test_a_person_reading_the_health_excerpt_prevents_unsend(self):
+        self.committed(self.on(ships_in_releases=True))
+        workspace_revision, = self.sql("SELECT version FROM workspaces WHERE id='w1'")[0]
+        self.committed(self.command('workspace.member_set', {'actor_id': 'other-reader', 'present': True},
+                                    {'workspace_id': 'w1'}, {'workspace_revision': workspace_revision}))
+        self.participation('other-reader', True)
+        post = self.post('Review the release notes.', actor='owner',
+                         addressees=['agent-a'], intent='tell')
+        deadline, = self.sql('SELECT deadline_ms FROM health_watches WHERE source_id=?', (post,))[0]
+        with mock.patch('aim_next.delivery._now_ms', return_value=deadline):
+            preview = self.store.view('other-reader', 'health', {})['owner_posts']['items'][0]
+            self.assertEqual((preview['message_id'], preview['post_preview']), (post, 'Review the release notes.'))
+        self.assertEqual(self.sql('SELECT by FROM message_first_exposures WHERE message_id=?', (post,)),
+                         [('other-reader',)])
+        self.rejected(self.command('message.unsend', {}, {'message_id': post}, actor='owner'), 'MESSAGE_SEEN')
 
     def test_health_release_gap_uses_deployment_order_and_breaks_ties_by_number(self):
         self.committed(self.on(ships_in_releases=True))
