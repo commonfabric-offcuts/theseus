@@ -45,7 +45,7 @@ try {
       const activate = locator => phone ? locator.tap() : locator.click();
       const open = async (message = id) => {
         const dossier = page.locator(`#messages .reply-stack[data-stack="${message}"]`);
-        const head = dossier.locator('.stack-head');
+        const head = dossier.locator('.stack-head-card > .stack-head');
         const opener = dossier.locator('[data-tool=menu]');
         if (phone) {
           await head.scrollIntoViewIfNeeded();
@@ -160,7 +160,7 @@ try {
           await other.goto(origin + '/?topic=' + topic);
           await other.locator('body[data-ready=true]').waitFor();
           const sameDossier = other.locator(`#messages .reply-stack[data-stack="${id}"]`);
-          await sameDossier.locator('.stack-head').hover();
+          await sameDossier.locator('.stack-head-card > .stack-head').hover();
           await sameDossier.locator('[data-tool=menu]').click();
           await other.getByRole('menuitem', { name: 'Tags…', exact: true }).click();
           const otherChip = pressed => other.getByRole('button', { name: 'Weekend work', exact: true, pressed });
@@ -236,7 +236,7 @@ try {
             await second.goto(origin + '/?topic=' + topic);
             await second.locator('body[data-ready=true]').waitFor();
             const dossier = second.locator(`#messages .reply-stack[data-stack="${id}"]`);
-            await dossier.locator('.stack-head').hover();
+            await dossier.locator('.stack-head-card > .stack-head').hover();
             await dossier.locator('[data-tool=menu]').click();
             await second.getByRole('menuitem', { name: 'Tags…', exact: true }).click();
             const response = second.waitForResponse(response => command(response.request(), name));

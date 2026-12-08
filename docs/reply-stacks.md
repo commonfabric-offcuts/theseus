@@ -723,13 +723,13 @@ their acts.
   the reader's own note and saved reply, docs/topic-reading.md), "New" when
   the message itself is new, ★ if the reader starred any message of the
   dossier, not only its first (item 635: a later reply, or one the page has
-  not loaded, which the dossier's position names), how many replied and who, and how many replies are new. The tab is two
-  lines high: the short name, then the rest on one line that never wraps to
-  a third (`stack-look.css`). When that line is short of room, who replied
-  and what is new give way first, then the marks, whole glyphs dropped from
-  the end, then who began it, cut short with its whole name in its tooltip;
-  a minted name's "Named by", after the marks, keeps its width ahead of them,
-  and "New", ★ and the count always show. The short name is the
+  not loaded, which the dossier's position names), how many replied and who,
+  and how many replies are new. The full tab has two rows (`stack-look.css`).
+  The first holds the leading star when present, the short name and the
+  pencil. The name ellipsizes before it displaces the pencil. The second holds
+  the metadata on one line. The replier names and optional marks give way
+  before the author name, while the count and unread control keep their room.
+  A shortened author name has its full name in its tooltip. The short name is the
   one someone typed for the dossier, or minted for it (Minted names, above),
   or else the first message's line (One line of a message, below). A page that holds only some of a dossier's replies
   shows the name too, and a rename typed there names the whole dossier.
@@ -1133,10 +1133,11 @@ the semantic colour tokens of `web/aim.css` and only the names that
     `--agent-tag`); empty on a person's
 - Inside the stack:
   - the head's entry, with its card marked `.stack-head-card` and holding
-    `.stack-head`. The row's parts are `.stack-name`, `.stack-pen`,
-    `.stack-who`, `.card-carries`, `.stack-named` (a minted name's "Named by"), `.stack-new`, `.stack-star`, `.stack-meta`
-    (with `.stack-count`, `.stack-repliers` and `.stack-fresh`, each a part of
-    the tab's line of its own) and `.stack-hide`.
+    `.stack-head`. Its `.stack-tab-title` holds `.stack-name`, `.stack-pen`
+    and any leading star. On desktop a closed tab also holds Pop out there.
+    The details row reuses the head's metadata styling. It holds `.stack-who`,
+    `.card-carries`, `.stack-named`, `.stack-new`, the regular `.stack-star`
+    and `.stack-meta` (count, repliers and unread). `.stack-hide` names the fold act.
   - `.stack-rename`, holding `.stack-rename-input` and `.stack-rename-hint`.
   - `.stack-toggle`, the header's native expand/collapse button, a sibling of
     the message button, with `aria-expanded` and `aria-controls`.

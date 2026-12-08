@@ -222,7 +222,7 @@ export function messageUpdateActivity(doc, item, context, existing = null) {
 // Ordinary asks fold their source. Activity follows the message's visible row.
 export function messageUpdateHost(card, entry = card) {
   if (entry !== card && card.hidden) return entry;
-  if (card.classList.contains('stack-head-card') && card.closest('.reply-stack')?.dataset.headOpen === 'false') return card.querySelector(':scope > .stack-head');
+  if (card.classList.contains('stack-head-card') && card.closest('.reply-stack')?.dataset.headOpen === 'false') return card.querySelector(':scope > .stack-head > .stack-tab-details');
   if (card.dataset.folded === 'true') return card.querySelector(':scope > .message-folded');
   if (card.dataset.earlier === 'true') return card.querySelector(':scope > .message-earlier');
   return card.querySelector(':scope > .message-author');

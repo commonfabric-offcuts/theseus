@@ -81,7 +81,7 @@ try {
     assert.equal(await chevron.evaluate(n=>n===document.activeElement),true);result.chevronKeyboard=true;
     const pen=section.locator('.stack-pen');
     if(width===390){await pen.tap();result.pointerRoute='pencil tap';}
-    else{await section.locator('.stack-head').hover();await pen.click();result.pointerRoute='pencil click';}
+    else{await section.locator('.stack-head-card > .stack-head').hover();await pen.click();result.pointerRoute='pencil click';}
     const input=section.locator('.stack-rename-input');await input.waitFor();
     await input.fill('Cancelled pointer name');await input.press('Escape');await input.waitFor({state:'hidden'});
     const first=await control({method:'agent_view',actor:facts.actor,name:'topic_messages',args:{topic_id:tid,message_ids:[single]}});

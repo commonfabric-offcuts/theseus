@@ -40,10 +40,10 @@ try {
     const page = await context.newPage(); activePage = page; page.setDefaultTimeout(7000);
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.goto(origin + '/?topic=t1');
-    const actual = page.locator(`.message-card[data-id="${root}"] .stack-head`);
+    const actual = page.locator(`.message-card[data-id="${root}"] > .stack-head`);
     await actual.waitFor();
     const section = page.locator('.reply-stack').filter({ has: actual });
-    const star = actual.locator(':scope > .stack-star[role="button"]');
+    const star = actual.locator('.stack-star[role="button"]');
     assert.equal(await star.count(), 1, '646: real dossier header has one always-visible star toggle');
     assert.equal(await star.getAttribute('aria-pressed'), 'false', 'a starred reply does not fill the first-message toggle');
     await star.scrollIntoViewIfNeeded();
@@ -53,7 +53,7 @@ try {
       reader: await page.locator('#reader').isVisible(), rename: await section.getAttribute('data-renaming'),
       titleBox: await actual.locator('.stack-name').boundingBox() });
     const before = await header();
-    const look = await star.evaluate(el => { const s = getComputedStyle(el), b = el.getBoundingClientRect(), t = el.parentElement.querySelector('.stack-name').getBoundingClientRect();
+    const look = await star.evaluate(el => { const s = getComputedStyle(el), b = el.getBoundingClientRect(), t = el.closest('.stack-head-card > .stack-head').querySelector('.stack-name').getBoundingClientRect();
       return { visible: s.visibility, background: s.backgroundColor, width: b.width, height: b.height, top: b.top, titleBottom: t.bottom }; });
     assert.equal(look.visible, 'visible'); assert.equal(look.background, 'rgba(0, 0, 0, 0)');
     assert.ok(look.top >= look.titleBottom - 1, 'star stays on second line');

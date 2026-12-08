@@ -11,7 +11,7 @@ const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), cases: [] };
-const headerSelector = '#messages > .reply-stack .stack-head';
+const headerSelector = '#messages > .reply-stack .stack-head-card > .stack-head';
 const quiet = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
 let browser;
@@ -94,7 +94,7 @@ try {
         if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
         await page.locator(`#outline a[data-topic-id="${topic}"]`).click();
         await page.waitForURL(url => url.searchParams.get('topic') === topic);
-        await page.locator(`#messages > .reply-stack[data-stack="${roots.get(topic)}"] .stack-head`).waitFor();
+        await page.locator(`#messages > .reply-stack[data-stack="${roots.get(topic)}"] .stack-head-card > .stack-head`).waitFor();
         await heads.nth(2).waitFor();
         assert.equal(await page.evaluate(() => performance.timeOrigin), originBefore, 'the Outline click moved in place');
         row.movedInPlace = true;
