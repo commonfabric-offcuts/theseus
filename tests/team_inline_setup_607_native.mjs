@@ -205,13 +205,18 @@ try {
           await press(surface === 'side' ? sideGear : gear(card));
           const endSeat = setup.getByRole('button', { name: 'End seat…', exact: true });
           const cancelEnd = setup.getByRole('button', { name: 'Cancel', exact: true });
+          const confirmEnd = setup.getByRole('button', { name: 'Confirm end seat', exact: true });
           await press(endSeat);
           assert.equal(await cancelEnd.evaluate(node => node === document.activeElement), true);
+          if (width === 1280) {
+            await page.keyboard.press('Tab');
+            assert.equal(await confirmEnd.evaluate(node => node === document.activeElement), true);
+          }
           await press(cancelEnd);
           assert.equal(await endSeat.evaluate(node => node === document.activeElement), true);
           await press(endSeat);
           const ended = sent('workspace.hosted_seat_end');
-          await press(setup.getByRole('button', { name: 'Confirm end seat', exact: true }));
+          await press(confirmEnd);
           assert.equal((await ended).status, 'committed');
           assert.equal((await fixture.control({ method: 'inline-setup-state', actor, seat })).seat.state, 'ending');
         }
