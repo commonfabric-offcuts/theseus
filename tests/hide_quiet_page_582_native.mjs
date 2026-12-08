@@ -218,8 +218,44 @@ try {
         assert.ok(frames.some(({ timing, frames }) => timing.duration === 140 && frames.at(-1).opacity === 0), 'a departing dossier fades');
         assert.ok(frames.some(({ timing, frames }) => timing.duration === 260 && frames[0].opacity === 0), 'a returning dossier fades');
       }
+      const automaticTopic = topic + '-automatic';
+      const { neighbor, automatic } = await readingSeed(control)(automaticTopic, [
+        ['neighbor', dossier('Water level at the footbridge')],
+        ['automatic', dossier('Bridge repair schedule')],
+      ]);
+      const prior = await control({ method: 'agent_view', actor, name: 'source',
+        args: { source_ref: { kind: 'message', id: automatic } } });
+      const hiddenBeforeOpen = await control({ method: 'stack_act', sender: actor, kind: 'stack.aside',
+        message_id: automatic, args: { through: prior.seq, keep: true }, operation_id: automaticTopic + '-hide' });
+      assert.equal(hiddenBeforeOpen.status, 'committed', JSON.stringify(hiddenBeforeOpen));
+      await page.goto(origin + '/?topic=' + automaticTopic);
+      await page.locator('body[data-ready=true]').waitFor();
+      await page.reload();
+      await page.locator('body[data-ready=true]').waitFor();
+      await section(neighbor).waitFor();
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      assert.equal(await section(automatic).count(), 0);
+      const automaticReply = await control({ method: 'agent_message', sender: agent, topic_id: automaticTopic,
+        source: 'topic', body: 'The bridge repair starts tomorrow.', read: false, addressees: [actor],
+        reply_to: automatic, reply_without_quote: 'A new schedule.', operation_id: automaticTopic + '-reply' });
+      assert.equal(automaticReply.status, 'committed', JSON.stringify(automaticReply));
+      await section(automatic).waitFor();
+      if (reducedMotion === 'no-preference') {
+        assert.equal(await section(automatic).evaluate(node => {
+          const box = node.getBoundingClientRect();
+          return box.bottom > 0 && box.top < window.innerHeight;
+        }), true, 'the automatic return is visible in the feed');
+      }
+      const automaticFrames = await page.evaluate(root => quietFrames.filter(frame => frame.root === root), automatic);
+      assert.equal(automaticFrames.filter(({ timing, frames }) => timing.duration === 260 && frames[0].opacity === 0).length,
+        reducedMotion === 'reduce' ? 0 : 1, 'an unread reply fades in its previously hidden dossier once when visible');
+      await page.reload();
+      await page.locator('body[data-ready=true]').waitFor();
+      await section(automatic).waitFor();
+      assert.equal(await page.evaluate(root => quietFrames.filter(frame => frame.root === root).length, automatic), 0,
+        'a dossier that already returned stays steady on reload');
       assert.deepEqual(errors, []);
-      report.push({ width, look, reducedMotion, anchor: { before, after }, namedFrames, persistedFrames, namedReturnFrames, frames, initialReads,
+      report.push({ width, look, reducedMotion, anchor: { before, after }, namedFrames, persistedFrames, namedReturnFrames, automaticFrames, frames, initialReads,
         openDossierReads: reads.filter(name => name === 'topic_open_dossiers').length });
     } finally {
       await context.close();

@@ -358,7 +358,11 @@ export class StackFeed {
       if (kept) hidden.add(root);
       if (!previous) continue;
       if (kept && !previous.has(root)) leaving.push(root);
-      if (!position.below && previous.has(root)) returning.push(root);
+      // A newer visible reply can bring back a dossier the feed never loaded.
+      // Core keeps its previous hide on the position after the reply lifts it.
+      const returnedByReply = position.aside_keep === true && this.newestSeen !== null &&
+        position.at.messages > this.newestSeen;
+      if (!position.below && (previous.has(root) || returnedByReply)) returning.push(root);
     }
     if (leaving.length || returning.length) return { leaving, returning, didReturn: (section, root) => {
       this.quietReturnFades ??= new WeakMap();
