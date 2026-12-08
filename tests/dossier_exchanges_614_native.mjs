@@ -145,6 +145,7 @@ try {
       assert.equal(await card(question).count(), 1);
       const openAll = dossier.getByRole('button', { name: 'Open all', exact: true });
       assert.equal(await controls.first().locator('.stack-exchange-time').isVisible(), width !== 390);
+      assert.equal((await controls.first().boundingBox()).height, 44);
       await page.screenshot({ path: join(output, name + '-default.png') });
       await controls.first().press('Enter');
       assert.equal(await card(supplies).count(), 1);
@@ -181,11 +182,14 @@ try {
         throw error;
       }
       assert.equal(await card(question).getAttribute('data-same-visit'), 'yes');
+      assert.equal(await card(answer).locator('.message-reply-to').isVisible(), false,
+        'the directly preceding source already supplies the reply context');
       assert.equal(await controls.last().getAttribute('aria-expanded'), 'true');
       assert.equal(await controls.last().locator('.stack-exchange-label').textContent(), 'North door');
       await page.screenshot({ path: join(output, name + '-after-arrival.png') });
       const continued = dossier.getByRole('link', { name: /Continues in.*Neighborhood signs/ });
       assert.match(await continued.getAttribute('href'), new RegExp(`message=${destination}.*land=dossier`));
+      await dossier.locator('.stack-exchange[data-state=moved_on]').screenshot({ path: join(output, name + '-moved-on.png') });
       await continued.click();
       await page.waitForFunction(id => document.activeElement?.closest('.reply-stack')?.dataset.dossier === id, destination);
       assert.deepEqual(pageErrors, []);

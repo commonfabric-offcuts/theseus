@@ -2146,69 +2146,92 @@ function placeLine() {
     (views.dossierPaging || views.olderCursor !== null) ? () => run(loadToUnread) : null, views.line?.sent_ms ?? null, views.held);
   paintFoldedNames($('messages'), views.messages);
 }
-function makeMessageEntry(item) {
-  const adoption = registry && !stackFeed?.state.only && adoptPendingSend($('messages'), [...registry.sessions.values()].map(session => session.editor), item, {
-    topicId: topic.id, authority: registry.runtime.current,
-    current: () => !retired && !registry.disposed && !topicUnavailable && !authorityReviewPending(),
-  });
-  // The revision a click or keypress may clear is the one the card shows.
-  // A reply can live in the card: its controls must not be inside a
-  // native button. Return remains the message menu's; Space opens it.
-  const card = adoption?.card ?? node('div'); card.tabIndex = 0; card.setAttribute('role', 'button');
-  card.onclick = () => run(() => cardReplies?.shown(item.id) ? openMessageReader(item.id, card) : replyInCard(item.id, card));
-  card.addEventListener('keydown', event => {
-    if (event.target !== card || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.key === ' ') { event.preventDefault(); if (!event.repeat) card.click(); }
-  });
-  card.className = cardClass(item, bootstrap.actor, colorShown); card.dataset.id = item.id; card.dataset.seq = item.seq;
-  // An agent's name on its card opens its color picker instead of the message.
-  // Decide a source drag from its pointer travel, before the browser has
-  // created any selection. A return to the starting point is still a drag.
-  let sourcePress = null;
-  card.addEventListener('pointerdown', event => {
-    const words = event.target.closest?.('.message-preview');
-    sourcePress = event.button === 0 && words?.parentElement === card ?
-      { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false } : null;
-  });
-  const sourceTravel = event => {
-    if (sourcePress?.id === event.pointerId && Math.hypot(event.clientX - sourcePress.x, event.clientY - sourcePress.y) > 4) sourcePress.dragged = true;
-  };
-  card.addEventListener('pointermove', sourceTravel);
-  card.addEventListener('pointerup', sourceTravel);
-  card.addEventListener('pointercancel', () => { if (sourcePress) sourcePress.dragged = true; });
-  const open = card.onclick;
-  card.onclick = event => {
-    if (event?.target?.closest?.('#reader, .card-reply-composer')) return;
-    if (event?.detail > 0 && sourcePress?.dragged) return;
-    // A stack's head row shows or hides its full message, or renames it (reply-stacks.mjs).
-    if (headClick($('messages'), messageEntries.get(item.id), event)) return;
-    // A message the reader folded is one row: a press on it unfolds it (stack-feed.mjs).
-    if (foldedClick($('messages'), messageEntries.get(item.id), event)) return;
-    const name = event?.target?.closest?.(item.writer_id ? '.delegated-for' : '.author-name');
-    if (name && item.writer_id && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
-    // In a dossier a press on a message's header folds it; its words open it (item 471).
-    if (headerClick($('messages'), messageEntries.get(item.id), event)) return;
-    if (name && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
-    const opened = open(event);
-    rememberEditBodyClick(item.id, card, event, opened);
-    return opened;
-  };
-  // On its card first, so a whisper's words name the card for a screen reader.
-  const author = card.querySelector(':scope > .message-author') ?? node('span', undefined, 'message-author');
-  if (author.parentElement !== card) card.prepend(author);
-  paintCardAuthor(author, item);
-  paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item),
-    showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true, displayRules: displayRules() }));
-  paintReleaseCard(card, item);
-  // Its images as thumbnails after its words, each read through the message (card-images.mjs, item 474).
-  if (adoption) adoptCardImages(card, item, cardImageBytes(item.id));
-  paintCardImages(card, item, cardImageBytes(item.id));
-  bindCardImageMenus(card, item);
-  // A message between others is one quiet line that opens its card.
-  const entry = betweenOthers(item, bootstrap.actor, bootstrap.actor_kind) ? foldCard(card, item, document) : card;
-  paintFold(entry, marks?.state(item.id)?.marked === true);
-  return entry;
-}
+const messageCards = {
+  create(item) {
+    const current = messageEntries.get(item.id);
+    if (!current || Object.hasOwn(current.dataset, 'exchangePlaceholder')) {
+      const adoption = registry && !stackFeed?.state.only && adoptPendingSend($('messages'), [...registry.sessions.values()].map(session => session.editor), item, {
+        topicId: topic.id, authority: registry.runtime.current,
+        current: () => !retired && !registry.disposed && !topicUnavailable && !authorityReviewPending(),
+      });
+      // The revision a click or keypress may clear is the one the card shows.
+      // A reply can live in the card: its controls must not be inside a
+      // native button. Return remains the message menu's; Space opens it.
+      const card = adoption?.card ?? node('div'); card.tabIndex = 0; card.setAttribute('role', 'button');
+      card.onclick = () => run(() => cardReplies?.shown(item.id) ? openMessageReader(item.id, card) : replyInCard(item.id, card));
+      card.addEventListener('keydown', event => {
+        if (event.target !== card || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.key === ' ') { event.preventDefault(); if (!event.repeat) card.click(); }
+      });
+      card.className = cardClass(item, bootstrap.actor, colorShown); card.dataset.id = item.id; card.dataset.seq = item.seq;
+      // An agent's name on its card opens its color picker instead of the message.
+      // Decide a source drag from its pointer travel, before the browser has
+      // created any selection. A return to the starting point is still a drag.
+      let sourcePress = null;
+      card.addEventListener('pointerdown', event => {
+        const words = event.target.closest?.('.message-preview');
+        sourcePress = event.button === 0 && words?.parentElement === card ?
+          { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false } : null;
+      });
+      const sourceTravel = event => {
+        if (sourcePress?.id === event.pointerId && Math.hypot(event.clientX - sourcePress.x, event.clientY - sourcePress.y) > 4) sourcePress.dragged = true;
+      };
+      card.addEventListener('pointermove', sourceTravel);
+      card.addEventListener('pointerup', sourceTravel);
+      card.addEventListener('pointercancel', () => { if (sourcePress) sourcePress.dragged = true; });
+      const open = card.onclick;
+      card.onclick = event => {
+        if (event?.target?.closest?.('#reader, .card-reply-composer')) return;
+        if (event?.detail > 0 && sourcePress?.dragged) return;
+        // A stack's head row shows or hides its full message, or renames it (reply-stacks.mjs).
+        if (headClick($('messages'), messageEntries.get(item.id), event)) return;
+        // A message the reader folded is one row: a press on it unfolds it (stack-feed.mjs).
+        if (foldedClick($('messages'), messageEntries.get(item.id), event)) return;
+        const name = event?.target?.closest?.(item.writer_id ? '.delegated-for' : '.author-name');
+        if (name && item.writer_id && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
+        // In a dossier a press on a message's header folds it; its words open it (item 471).
+        if (headerClick($('messages'), messageEntries.get(item.id), event)) return;
+        if (name && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
+        const opened = open(event);
+        rememberEditBodyClick(item.id, card, event, opened);
+        return opened;
+      };
+      // On its card first, so a whisper's words name the card for a screen reader.
+      const author = card.querySelector(':scope > .message-author') ?? node('span', undefined, 'message-author');
+      if (author.parentElement !== card) card.prepend(author);
+      paintCardAuthor(author, item);
+      paintCardWords(card, item, cardWordOptions(item, { revision: revisionOf(item),
+        showChanges: messageChanges?.shown(item.id, revisionOf(item)) ?? true, displayRules: displayRules() }));
+      paintReleaseCard(card, item);
+      // Its images as thumbnails after its words, each read through the message (card-images.mjs, item 474).
+      if (adoption) adoptCardImages(card, item, cardImageBytes(item.id));
+      paintCardImages(card, item, cardImageBytes(item.id));
+      bindCardImageMenus(card, item);
+      // A message between others is one quiet line that opens its card.
+      const entry = betweenOthers(item, bootstrap.actor, bootstrap.actor_kind) ? foldCard(card, item, document) : card;
+      paintFold(entry, marks?.state(item.id)?.marked === true);
+      return entry;
+    }
+    return current;
+  },
+  setShown(entry, item, show, messages) {
+    const hasCard = !Object.hasOwn(entry.dataset, 'exchangePlaceholder');
+    if (show === hasCard) return entry;
+    const next = show ? this.create(item) : exchangePlaceholder(item);
+    if (!show) {
+      cardScroll?.forget(item.id, cardIn(entry));
+      dropCardDocuments(entry); dropCardImages(entry); forgetReadEntry(entry);
+    }
+    entry.replaceWith(next);
+    messageEntries.set(item.id, next);
+    if (show) {
+      paintMessageEntry(next, item, messages);
+      observeReadEntry(next);
+      paintCardReading(item.id, messages);
+    }
+    return next;
+  },
+};
 
 function exchangePlaceholder(item) {
   const entry = node('span');
@@ -2224,23 +2247,6 @@ function paintMessageEntry(entry, item, messages) {
   paintCardChoiceRows(card, item);
 }
 
-function exchangeEntry(entry, item, show, messages) {
-  const hasCard = !Object.hasOwn(entry.dataset, 'exchangePlaceholder');
-  if (show === hasCard) return entry;
-  const next = show ? makeMessageEntry(item) : exchangePlaceholder(item);
-  if (!show) {
-    cardScroll?.forget(item.id, cardIn(entry));
-    dropCardDocuments(entry); dropCardImages(entry); forgetReadEntry(entry);
-  }
-  entry.replaceWith(next);
-  messageEntries.set(item.id, next);
-  if (show) {
-    paintMessageEntry(next, item, messages);
-    observeReadEntry(next);
-    paintCardReading(item.id, messages);
-  }
-  return next;
-}
 
 function paintViews(kind, reactionId = null) {
   if (kind === 'reactions' && reactionId !== null) { paintThumbMessage(reactionId, false); return; }
@@ -2329,17 +2335,17 @@ function paintViews(kind, reactionId = null) {
   let following = $('messages').firstElementChild;
   const messages = renderedMessages;
   for (const item of messages ? [...messages.values()].sort((a, b) => b.seq - a.seq) : []) {
-    let entry = messageEntries.get(item.id);
-    if (!entry) {
+    let card = messageEntries.get(item.id);
+    if (!card) {
       const defer = item.dossier_exchange?.labelled && item.author_id !== bootstrap.actor && !item.yours?.note && !item.removal;
-      entry = defer ? exchangePlaceholder(item) : makeMessageEntry(item);
+      card = defer ? exchangePlaceholder(item) : messageCards.create(item);
       // Insert before the composer, retaining the message's ordinary sequence.
       while (following && following !== $('new-message-sheet') && !(Number(following.dataset.seq) < item.seq)) following = following.nextElementSibling;
-      $('messages').insertBefore(entry, following);
-      messageEntries.set(item.id, entry);
-      if (!defer) observeReadEntry(entry);
+      $('messages').insertBefore(card, following);
+      messageEntries.set(item.id, card);
+      if (!defer) observeReadEntry(card);
     }
-    if (!Object.hasOwn(entry.dataset, 'exchangePlaceholder')) paintMessageEntry(entry, item, messages);
+    if (!Object.hasOwn(card.dataset, 'exchangePlaceholder')) paintMessageEntry(card, item, messages);
     // A whispered answer arrived: the whisper it answers no longer waits for one.
     const asked = item.whisper && item.reply_to ? views.messages.get(item.reply_to) : null;
     if (asked?.no_answer && item.author_id === asked.private_to) {
@@ -2753,7 +2759,7 @@ function feedOf() {
     actorName: displayActor,
     newest: (stack, mark) => run(() => openDossierNew(stack, mark, topic?.kind === 'topic' ? dossierForYou : newOnPage)),
     landReply: (id, { highlight = false } = {}) => run(() => landOnMessage(id, { exact: true, highlight })),
-    exchangeEntry,
+    exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     exchangeHref: summary => routeHref(exchangeDestination(summary)),
     continueExchange: (event, summary) => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

@@ -385,6 +385,7 @@
 .message-fold:has(>.reply-echo-marker)>.message-card{grid-column:1/-1}
 .reply-echo+[data-id]{margin-top:.15rem}
 .message-card[data-reply-echo]>.message-reply-to,
+:is(.message-card[data-dossier-exchange], [data-dossier-exchange] .message-card)[data-reply-parent-visible]>.message-reply-to,
 .message-card:is([data-reply-echo],[data-reply-parent-visible])>.message-preview>.reply-basis-mark{display:none}
 @media(max-width:640px),(pointer:coarse){.reply-echo{min-height:44px}}
 /* Later faces paint above earlier ones in DOM order. The root stays static:
@@ -517,7 +518,7 @@
 .stack-exchanges-all{padding:.25rem .5rem;text-decoration:underline;text-underline-offset:.18em}
 .stack-exchange{border:1px solid var(--line);border-radius:var(--stack-r-sheet);margin-block-end:var(--stack-sheet-gap)}
 .stack-exchange-toggle{display:grid;grid-template-columns:1em minmax(0,1fr) max-content;align-content:center;
-  align-items:center;gap:0 .45rem;width:100%;min-height:44px;padding:.25rem .65rem;text-align:start}
+  align-items:center;gap:0 .45rem;width:100%;min-height:44px;padding:.25rem .65rem;text-align:start;line-height:1.15}
 .stack-exchange-state{color:var(--stack-cover-accent)}
 .stack-exchange[data-state=moved_on] .stack-exchange-state{color:var(--warn)}
 .stack-exchange-label,.stack-exchange-preview,.stack-exchange-continues{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

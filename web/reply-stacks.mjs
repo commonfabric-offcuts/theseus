@@ -1426,6 +1426,7 @@ export function paintHeadCarries(card, item, doc = card.ownerDocument) {
 
 // A message that no longer heads a stack is a card again.
 function unhead(entry) {
+  if (Object.hasOwn(entry.dataset, 'exchangePlaceholder')) return;
   const card = cardIn(entry);
   card.classList.remove('stack-head-card');
   headRows.get(card)?.remove();
@@ -2250,8 +2251,7 @@ function paintStack(section, stack, byId, context) {
     for (const item of row.items ?? []) {
       const visible = Boolean(state.only?.(item));
       const entry = visible ? exchangeEntryOf(byId, item, true, context) : byId.get(item.id);
-      entry.hidden = !visible; desired.push(entry);
-    }
+      entry.hidden = !state.only?.(item); desired.push(entry); }
   }
   const headVisible = state.only ? state.only(stack.head) : whole || record === true;
   const echoParents = new Set();
@@ -2640,7 +2640,7 @@ export function arrangeStacks(list, messages, options = {}) {
   // Only a stack's head carries its row: a message that headed one before a
   // join, or before its replies went, is a card again.
   const heads = new Set(stacks.filter(stack => stack.replies.length && !state.only).map(stack => stack.id));
-  for (const [id, entry] of byId) if (!heads.has(id) && !Object.hasOwn(entry.dataset, 'exchangePlaceholder')) unhead(entry);
+  for (const [id, entry] of byId) if (!heads.has(id)) unhead(entry);
   // Every message the reader folded is its one-line row, in a stack or on its own, a stack's first message too.
   for (const [id, entry] of byId) if (messages.get(id) && !Object.hasOwn(entry.dataset, 'exchangePlaceholder')) paintFolded(entry, messages.get(id), state.folded.has(id), { nameOf, doc, context: state.contextRows.has(id), record: state.recordRows.has(id) });
   // An open dossier's earlier messages, once their row is opened, read as rows (item 476).
