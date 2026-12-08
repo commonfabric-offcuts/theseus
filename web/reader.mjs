@@ -3,6 +3,7 @@ import { editChangeMark } from './message-changes.mjs';
 import { questionOf, questionPill } from './question-state.mjs';
 import { paintChoiceRows } from './ask-choice-controls.mjs';
 import { detailParts } from './card-details.mjs';
+import { paintAnswerLinks } from './message-card-content.mjs';
 import { messageUpdateActivity, refreshLine } from './cover-refresh.mjs';
 import { messageFoldSwipe } from './message-fold-swipe.mjs';
 import { keyAction, holdsWriting, written } from './editor.mjs';
@@ -1360,6 +1361,7 @@ export class Reader {
     const question = questionPill(document, source, { nameOf: id => this.callbacks.actorName?.(id) ?? id,
       resolve: this.callbacks.resolveQuestion, busy: this.callbacks.resolvingQuestion?.(source.source_ref.id) });
     if (question) this.$('reader-origin').append(' ', question);
+    paintAnswerLinks(this.$('reader-origin'), source);
     this.paintAskChoices?.(source);
     if (source.source_ref.kind === 'message') {
       const context = { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: source.topic_id };

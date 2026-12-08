@@ -1495,6 +1495,94 @@ class ReleaseGapCase(PipelineCase):
             self.assertNotIn('owner_posts', self.store.view('agent-a', 'health', {}))
             self.assertNotIn('owner_posts', self.store.view('agent-a', 'health_light', {})['red'])
 
+    def test_health_answer_link_clears_only_one_watch_and_reopens_on_retraction(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.participation('agent-b', True)
+        post = self.post('Please both check the receipts.', actor='owner',
+                         addressees=['agent-a', 'agent-b'], intent='tell')
+        answer_topic = "answer-topic"
+        self.build_topic(answer_topic)
+        answer = self.post('The receipts match.', topic=answer_topic, actor='owner')
+        self.participation('outsider', True)
+        deadline, = self.sql("SELECT DISTINCT deadline_ms FROM health_watches WHERE source_id=?", (post,))[0]
+
+        with mock.patch('aim_next.delivery._now_ms', return_value=deadline):
+            def waiting():
+                return [row['agent'] for row in self.store.view('owner', 'health', {})['owner_posts']['items']
+                        if row['message_id'] == post]
+
+            delivery, = self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='agent-a'", (post,))[0]
+            self.committed(self.command('delivery.ack', target={'delivery_id': delivery}, actor='agent-a'))
+            self.assertEqual(waiting(), ['agent-a', 'agent-b'])
+            target, args = {'message_id': post}, {'answer_id': answer}
+            first = self.command('message.answered_in', args, target, actor='agent-a', op='record-answer')
+            self.assertTrue(self.committed(first)['changed'])
+            self.assertEqual(self.command('message.answered_in', args, target, actor='agent-a', op='record-answer'), first)
+            self.assertFalse(self.committed(self.command('message.answered_in', args, target, actor='agent-a'))['changed'])
+            self.assertEqual(waiting(), ['agent-b'])
+            linked = [{'message_id': answer, 'topic_id': answer_topic}]
+            self.assertEqual(self.source({'kind': 'message', 'id': post})['answered_in'], linked)
+            rows = self.store.view('owner', 'topic_messages', {'topic_id': 't1', 'message_ids': [post]})['items']
+            self.assertEqual(rows[0]['answered_in'], linked)
+            self.assertNotIn('answered_in', self.source({'kind': 'message', 'id': post}, actor='outsider'))
+            self.committed(self.command('message.retract', target={'message_id': answer}, actor='owner'))
+            self.assertEqual(waiting(), ['agent-a', 'agent-b'])
+            self.assertNotIn('answered_in', self.source({'kind': 'message', 'id': post}))
+
+    def test_answered_in_cli_keeps_existing_watches_through_upgrade(self):
+        from aim_next.health_watchers import POST_ANSWER_UP
+        from aim_next.migrations import STEPS, migrate
+
+        self.committed(self.on(ships_in_releases=True))
+        prior = next(before for before, _, up, _, _ in STEPS if up is POST_ANSWER_UP)
+        post = self.post('Can you check the receipts?', actor='owner', addressees=['agent-a'], intent='tell')
+        migrate(self.path, "test-instance", self.binding, prior)
+        migrate(self.path, "test-instance", self.binding)
+        answer_topic = "release-receipts"
+        self.build_topic(answer_topic)
+        answer = self.post('All receipts match.', topic=answer_topic)
+        profile = Path(self.temp.name).resolve() / "answer-link-agent.json"
+        write_profile(profile, str(self.path.resolve()), "test-instance", "agent-a", binding=self.binding)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        args = ["--profile", str(profile), "answered-in", post, answer, "--operation", "mark-elsewhere"]
+        self.assertEqual(cli.main(args, stdout=stdout, stderr=stderr), 0, stderr.getvalue())
+        self.assertIn(f"Marked {post} answered in another dossier by {answer}", stdout.getvalue())
+        self.assertEqual(self.source({'kind': 'message', 'id': post})['answered_in'],
+                         [{'message_id': answer, 'topic_id': answer_topic}])
+
+    def test_health_refuses_older_same_dossier_or_unreadable_answers(self):
+        self.committed(self.on(ships_in_releases=True))
+        older = self.post('An earlier update.')
+        post = self.post('Please check the receipts.', actor='owner', addressees=['agent-a'], intent='tell')
+        neighbor = self.post('Another reply in the same dossier.', actor='agent-b', reply_to=post,
+                             reply_without_quote='Answer to the whole message.')
+        private = self.post('Private update.', actor='owner', addressees=['agent-a'], whisper=True)
+        self.committed(self.command('workspace.create', {'id': 'other-work', 'title': 'Other work',
+                                                        'team': ['agent-a']}, actor='other-reader'))
+        destination = {'kind': 'new_topic', 'id': 'other-opening', 'workspace_id': 'other-work'}
+        self.committed(self.command('draft.save', {
+            'source_ref': destination, 'topic_id': 'other-topic', 'body': 'The receipts match.',
+            'generation': 'other-generation',
+            'opening': {'workspace_id': 'other-work', 'title': 'Other receipts', 'participants': ['agent-a']},
+        }, {'draft_id': 'other-draft'}, {'draft_revision': 0}, actor='other-reader'))
+        self.committed(self.command('submission.prepare', {
+            'draft_id': 'other-draft', 'submission_id': 'other-submission', 'send_operation_id': 'other-open',
+        }, {'topic_id': 'other-topic'}, {'draft_revision': 1}, actor='other-reader'))
+        unreadable = self.committed(self.command('topic.create_and_send', {'submission_id': 'other-submission'},
+                                                {'topic_id': 'other-topic'}, actor='other-reader',
+                                                op='other-open'))['message_id']
+        for answer, code, explanation in ((older, 'INVALID_ARGUMENT', 'after'),
+                                          (neighbor, 'INVALID_ARGUMENT', 'different dossier'),
+                                          (private, 'FORBIDDEN', 'readable public'),
+                                          (unreadable, 'FORBIDDEN', 'post’s author')):
+            with self.subTest(answer=answer):
+                rejected = self.command('message.answered_in', {'answer_id': answer},
+                                        {'message_id': post}, actor='agent-a')
+                self.rejected(rejected, code)
+                self.assertIn(explanation, rejected['error']['message'])
+        self.assertEqual(self.sql("SELECT closed FROM health_watches WHERE source_id=?", (post,)), [(0,)])
+        self.assertNotIn('answered_in', self.source({'kind': 'message', 'id': post}))
+
     def test_health_sends_one_notice_for_a_post_to_two_agents(self):
         self.committed(self.on(ships_in_releases=True))
         self.participation('agent-b', True)
