@@ -49,7 +49,7 @@ export function coverAnswers(doc, wait, context) {
           id: wait.ask_id, revision: wait.revision,
           reactions: { version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: wait.answer_revision }
         }, answer);
-        await recorded?.(receipt);
+        await recorded?.(receipt, answer);
       } catch (error) { status.textContent = error.message; }
       finally { for (const choice of buttons) choice.disabled = false; current?.changed(); }
     };

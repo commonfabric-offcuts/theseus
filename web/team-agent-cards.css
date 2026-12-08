@@ -193,6 +193,47 @@ dialog.agent-calendar-dialog {
   text-align: end;
   line-height: 1.35;
 }
+.agent-card-waits {
+  display: grid;
+  justify-items: start;
+  min-inline-size: 0;
+  gap: .35rem;
+  padding: .55rem .7rem;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: .55rem;
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+}
+.agent-card-waits[hidden] { display: none; }
+.agent-card-waits-title {
+  margin: 0;
+  font-size: .82rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+.agent-card-wait-question {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.agent-card-wait-receipt { margin: 0; }
+.agent-card-wait-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.agent-card-waits .ask-choice-group,
+.agent-card-waits .cover-answers { max-inline-size: 100%; }
+@media (pointer: coarse), (max-width: 680px) {
+  .agent-card-waits button { min-block-size: 44px; }
+}
 .agent-card-duration {
   display: block;
   white-space: nowrap;

@@ -38,7 +38,7 @@ try {
       await page.locator('body[data-ready=true]').waitFor();
       await press(page.locator('#topic-team-link'));
       const agent = page.locator('[data-team-actor="agent-a"]');
-      await press(agent.getByRole('button', { name: '1 for you', exact: true }));
+      await press(agent.getByRole('button', { name: 'Waiting on you · 1', exact: true }));
       const day = page.locator('[data-agent-view="agent-a"]');
       const waiting = day.locator(`[data-dossier="${root}"]`);
       const work = day.locator(`[data-dossier="${working}"]`);
@@ -141,7 +141,7 @@ try {
         await message.fill(words);
         await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
         await day.waitFor({ state: 'detached' });
-        await press(agent.getByRole('button', { name: '1 for you', exact: true }));
+        await press(agent.getByRole('button', { name: 'Waiting on you · 1', exact: true }));
         await message.waitFor();
         assert.equal(await message.inputValue(), words);
         if (width === 390) await press(send);

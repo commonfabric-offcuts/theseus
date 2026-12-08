@@ -215,6 +215,26 @@ def main():
                 elif request["method"] == "agent-day-messages":
                     answer = [dict(body=row[0], to=json.loads(row[1]), reply_to=row[2], topic=row[3]) for row in case.sql(
                         "SELECT body,addressees,reply_to,topic_id FROM messages WHERE author_id='owner' ORDER BY seq")]
+                elif request["method"] == "agent-card-waits":
+                    now = int(time.time() * 1000)
+
+                    def ask(actor, text, offset, options, go_ahead=False):
+                        return case.post(text, ms=now + offset, actor=actor, addressees=["owner"], intent="ask",
+                                         go_ahead=go_ahead, ask_wait={"root_id": None, "cover_revision": 0,
+                                             "questions": [{"actor_id": "owner", "text": text, "options": options,
+                                                 "default": options[0] if options else None,
+                                                 "reason": None if options else "This asks for a go-ahead."}]})
+
+                    first = ask("agent-a", "When should this ship?", 0, ["Tonight", "Tomorrow"])
+                    other = ask("agent-b", "Which copy should we keep?", 1, ["First", "Second"])
+                    go = ask("agent-a", "Go ahead with the follow-up?", 2, [], go_ahead=True)
+                    preview = case.post("The revised mock", ms=now + 3, actor="agent-a",
+                                        divergence_reason="The preview is a separate dossier.")
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": preview})
+                    case.committed(case.command("stack.cover",
+                        {"payload": {"text": "Review the revised mock", "kind": "preview", "message_id": preview}},
+                        {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                    answer = {"first": first, "other": other, "go": go, "preview": preview}
                 elif request["method"] == "agent-day-composed":
                     answer = []
                     for (message_id,) in case.sql("SELECT id FROM messages WHERE author_id='owner' AND body=?", (request["body"],)):
