@@ -1,3 +1,5 @@
+import { bindNameField, nameEntered } from './people.mjs';
+import { nameForId } from './actor-names.mjs';
 // The composer's shape, shared by the Reader's reply and the topic's new
 // message (docs/reader.md): one quiet line while reading, the who chip and
 // the field while writing, and the who and + panels opened from them. On a
@@ -111,8 +113,11 @@ function trackKeyboard(win, doc) {
       // keyboard resize without following that pan. The Notebook's caret
       // watcher already handles movement during typing.
       if (pencilSheet || cardReply || notebookChild) {
-        if (widthChanged || vv.height !== last || event?.type === 'focusin') settle(false);
-        else if (!notebookChild && event?.type === 'input' && event.target === field) settle(true);
+        const heightChanged = vv.height !== last;
+        // Small toolbar movements in the Pencil can lift a hidden Send.
+        const keyboardResize = pencilSheet ? Math.abs(vv.height - last) > KEYBOARD_MIN : heightChanged;
+        if (widthChanged || keyboardResize || event?.type === 'focusin') settle(false);
+        else if ((pencilSheet && heightChanged) || (!notebookChild && event?.type === 'input' && event.target === field)) settle(true);
       } else if (changed || event?.type === 'focusin' || event?.type === 'input' && event.target === field) settle(false);
     }
     last = vv.height; lastTop = vv.offsetTop;
@@ -260,6 +265,7 @@ export class ComposeBar {
   // opener is not shown (aim.css), so it never opens there. names() says who
   // the writing names now.
   wireNaming({ opener, sheet, field, back }) {
+    bindNameField(field);
     const away = () => { this.takeName(); if (sheet.open) sheet.close(); };
     field.addEventListener('input', () => this.settle());
     field.addEventListener('keydown', event => {
@@ -297,7 +303,7 @@ export class ComposeBar {
   // writing (writes), and Send waits on it (holdSend). A name the writing
   // cannot take now (add says false) stays in the field.
   takeName() {
-    const name = this.typedName;
+    const name = nameEntered(this.naming?.field ?? {}, this.typedName);
     if (!name || !this.naming.add(name)) return;
     this.naming.field.value = '';
     this.settle();
@@ -306,7 +312,10 @@ export class ComposeBar {
   // What is typed in To, or ''.
   get typedName() { return this.naming?.field.value.trim().replace(/^@/, '') ?? ''; }
   // What is typed in To and not named yet, or ''.
-  get unnamedTyped() { const name = this.typedName; return name && !this.naming.names().includes(name) ? name : ''; }
+  get unnamedTyped() {
+    const words = this.typedName;
+    return words && !this.naming.names().includes(nameEntered(this.naming.field, words)) ? words : '';
+  }
 
   // The person puts the open panel away (Done, Escape): a name typed in its To is named.
   putAway({ focus = null } = {}) {
@@ -372,7 +381,7 @@ export class ComposeBar {
   holdSend() {
     const name = this.unnamedTyped;
     if (!name) return false;
-    this.waiting = waits(name);
+    this.waiting = waits(nameForId(name));
     showLine(this.notice, this.waiting);
     this.open('who');
     if (this.onPhone) this.naming.opener.click(); else this.naming.field.focus({ preventScroll: true });
@@ -385,7 +394,7 @@ export class ComposeBar {
   // notice said since is the surface's, and stays.
   settle() {
     const said = this.waiting, name = this.unnamedTyped;
-    if (!said || (name && said === waits(name))) return;
+    if (!said || (name && said === waits(nameForId(name)))) return;
     this.waiting = '';
     if (!this.notice.hidden && this.notice.textContent === said) showLine(this.notice, '');
   }

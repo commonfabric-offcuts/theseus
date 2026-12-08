@@ -21,14 +21,14 @@ export function subtitleNote(topic) {
 }
 
 // The state word as the live pill, for a topic that is not plainly Active.
-function stateMark(topic, reader, doc, openQuestion) {
+function stateMark(topic, reader, doc, openQuestion, nameOf) {
   const question = topic.kind === 'conversation' ? waitingQuestion(topic, reader) : null;
   const mark = doc.createElement(question ? 'a' : 'strong');
   mark.className = 'topic-state';
   mark.dataset.state = waitsOn(topic).length ? 'waiting' : STATES.includes(topic.state) ? topic.state : 'active';
   if (waitsOn(topic).includes(reader)) mark.classList.add('mine');
-  mark.textContent = stateLabel(topic, reader);
-  mark.title = waitsOn(topic).length || topic.state === 'waiting' ? stateTitle(topic, reader) : mark.textContent;
+  mark.textContent = stateLabel(topic, reader, nameOf);
+  mark.title = waitsOn(topic).length || topic.state === 'waiting' ? stateTitle(topic, reader, nameOf) : mark.textContent;
   if (question) {
     mark.href = '?' + new URLSearchParams({ topic: topic.id, message: question });
     if (openQuestion) mark.onclick = event => {
@@ -61,10 +61,10 @@ function doneButton(done, doc) {
 // say where it stands; a topic Ready for review then shows ✅ Done after its
 // state. A repaint keeps the focus on ✅ Done while it shows, and once it
 // goes, gives the focus to the subtitle, which now says Done.
-export function paintSubtitle(subtitle, topic, reader, doc = document, done = null, openQuestion = null) {
+export function paintSubtitle(subtitle, topic, reader, doc = document, done = null, openQuestion = null, nameOf) {
   const focused = subtitle.children ? [...subtitle.children].some(node => node === doc.activeElement && node.classList?.contains('mark-done')) : false;
   const parts = [];
-  if (!plainActive(topic)) parts.push(stateMark(topic, reader, doc, openQuestion));
+  if (!plainActive(topic)) parts.push(stateMark(topic, reader, doc, openQuestion, nameOf));
   const button = done && topic.state === 'review' ? doneButton(done, doc) : null;
   if (button) parts.push(' ', button);
   const note = subtitleNote(topic);
@@ -85,11 +85,11 @@ export function paintSubtitle(subtitle, topic, reader, doc = document, done = nu
 // The title, the subtitle and whether the gear shows. settings is false where
 // no Topic settings apply (a conversation refuses every change they make).
 // done marks the topic Done from ✅ Done (paintSubtitle).
-export function paintTopicHeader({ title, subtitle, gear, pencil }, topic, reader, { settings = true, doc = document, done = null, question = null } = {}) {
+export function paintTopicHeader({ title, subtitle, gear, pencil }, topic, reader, { settings = true, doc = document, done = null, question = null, nameOf } = {}) {
   title.textContent = topic.title;
   const renamable = settings && managesTopic(topic, reader);
   title.classList.toggle('renamable', renamable); title.tabIndex = renamable ? 0 : -1;
-  paintSubtitle(subtitle, topic, reader, doc, settings ? done : null, question);
+  paintSubtitle(subtitle, topic, reader, doc, settings ? done : null, question, nameOf);
   gear.hidden = !settings;
   if (pencil) pencil.hidden = !renamable || title.hidden;
 }

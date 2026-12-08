@@ -1,3 +1,4 @@
+import { nameForId } from './actor-names.mjs';
 import { checkedView } from './freshness.mjs';
 import { wordNodes } from './links.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
@@ -9,8 +10,8 @@ import { revisionOf } from './message-edit-writing.mjs';
 export class Attention {
   // after: the newest delivery naming the reader that was waiting when the page
   // opened, as the server's bootstrap said. Without it, the first answer stands in.
-  constructor({ api, instanceId, after = null, doc = globalThis.document, notifications = globalThis.Notification, open, focus = () => globalThis.focus?.(), current = () => true }) {
-    Object.assign(this, { api, instanceId, doc, notifications, open, focus, current });
+  constructor({ api, instanceId, after = null, doc = globalThis.document, notifications = globalThis.Notification, open, focus = () => globalThis.focus?.(), current = () => true, nameOf = nameForId }) {
+    Object.assign(this, { api, instanceId, doc, notifications, open, focus, current, nameOf });
     // after: the newest delivery number already known; only a later one is news.
     this.baseTitle = doc.title; this.after = Number.isSafeInteger(after) ? after : null; this.running = null; this.again = false; this.last = null; this.here = null;
     // lastHere: the outcome the last answer was read about, null when none.
@@ -50,7 +51,7 @@ export class Attention {
     for (const item of fresh.reverse()) this.notify(item);
   }
   notify(item) {
-    const title = `${item.message.author_id} in ${item.topic.title}${item.topic.title_truncated ? '…' : ''}`;
+    const title = `${this.nameOf(item.message.author_id)} in ${item.topic.title}${item.topic.title_truncated ? '…' : ''}`;
     const shown = new this.notifications(title, { body: item.message.body.slice(0, 200), tag: item.id });
     shown.onclick = () => { this.focus(); shown.close?.(); this.open?.(item); };
   }
@@ -82,6 +83,7 @@ export function paintSent(host, answer, actions) {
   // A press reaches the actions of the latest paint, as a list left alone
   // keeps the buttons an earlier one drew.
   const act = name => (...args) => sentLists.get(host).actions[name](...args);
+  const nameOf = actions.nameOf ?? nameForId;
   const [open, acknowledge, read, attachment] = ['open', 'acknowledge', 'read', 'attachment'].map(act);
   const items = Array.isArray(answer?.latest_addressed) ? answer.latest_addressed : [];
   const count = Number.isSafeInteger(answer?.addressed) ? answer.addressed : 0;
@@ -146,7 +148,7 @@ export function paintSent(host, answer, actions) {
   const list = element('ul', { className: 'sent-list' }, ...items.map(item => {
     const id = item.message.id;
     const place = item.topic.title + (item.topic.title_truncated ? '…' : '');
-    const words = element('span', { className: 'muted' }, ` ${item.message.author_id}: `,
+    const words = element('span', { className: 'muted' }, ` ${nameOf(item.message.author_id)}: `,
       ...wordNodes(item.message.body, { partial: item.message.preview }), item.message.preview ? '…' : '');
     if (item.topic_readable) {
       const link = part(element('a', { href: '?topic=' + encodeURIComponent(item.topic.id), textContent: place }), id, 'open');
@@ -171,7 +173,7 @@ export function paintSent(host, answer, actions) {
     said.setAttribute?.('role', 'status');
     if (entry?.source) {
       return element('li', { className: 'closed-topic' }, ...head,
-        element('p', { className: 'sent-whole' }, `${item.message.author_id}: `, ...wordNodes(entry.source.body)), ...entry.controls, mark, said);
+        element('p', { className: 'sent-whole' }, `${nameOf(item.message.author_id)}: `, ...wordNodes(entry.source.body)), ...entry.controls, mark, said);
     }
     const more = part(element('button', { type: 'button', textContent: entry?.pending ? 'Reading…' : 'Read it here' }), id, 'more');
     more.onclick = () => readWhole(item);

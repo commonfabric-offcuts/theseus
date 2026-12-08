@@ -1,6 +1,7 @@
+import { actorName } from './actor-names.mjs';
 // Historical labels always accompany an exact actor identity returned by Core.
 export function retiredName(person) {
-  return `${person.name || person.actor_id} (retired)`;
+  return `${actorName(person)} (retired)`;
 }
 
 export function rememberActorStatus(names, id, person) {
