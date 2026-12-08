@@ -800,9 +800,8 @@ export class InlineComposer {
       throw Error('Start with the message text. This form already addresses the agent.');
     this.mode = this.kind = 'message';
     const result = await this.send();
-    if (result?.status !== 'confirmed')
-      throw Error('Open New message to check the kept writing and its send status.');
-    return result;
+    if (result?.status === 'confirmed') return result;
+    throw Error('Open New message to check the kept writing and its send status.');
   }
 
   async send() {
