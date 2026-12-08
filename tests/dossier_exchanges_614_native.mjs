@@ -212,7 +212,7 @@ try {
         await control({ method: 'private_writing', message_id: supplies, topic_id: topic, kind: 'reply', body: draft,
           operation_id: name + '-saved-reply' }).then(committed);
         await page.goto(`${origin}/?topic=${topic}&message=${root}&land=dossier`);
-        const reply = dossier.locator(`.message-card[data-id="${supplies}"] .card-reply-composer textarea:not([hidden])`);
+        const reply = dossier.locator(`.message-card[data-id="${supplies}"] .card-reply-composer [id="reply-${supplies}-writing-body"]`);
         await reply.waitFor();
         assert.equal(await reply.inputValue(), draft);
         assert.equal(await reply.evaluate(field => document.activeElement === field), false);
