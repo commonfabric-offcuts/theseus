@@ -3724,11 +3724,11 @@ async function answerFromReader(item, choice) {
 // Reply, or Return, on a lit message: the Reader opens on it with the cursor
 // in the reply, and nothing quoted until the reader selects a passage. Return
 // on a passage lit on its card, or words selected there (chosen), quotes them.
-async function replyMessage(id, card, chosen = null, replyTopicId = topic.id) {
+async function replyMessage(id, card, chosen = null, replyTopicId = null) {
   const timing = beginTiming('reply_open');
-  await openSource({ kind: 'message', id }, card, marks.capture(id), 'reply', null, { timing, replyTopicId });
+  await openSource({ kind: 'message', id }, card, marks.capture(id), 'reply', null, { timing, ...(replyTopicId && { replyTopicId }) });
   if (!reader.dialog.open || registry.current?.source?.source_ref?.id !== id ||
-      registry.current.editors.reply.context.topicId !== replyTopicId) { timingCall(timing, 'retire'); return; }
+      (replyTopicId && registry.current.editors.reply.context.topicId !== replyTopicId)) { timingCall(timing, 'retire'); return; }
   if (chosen) reader.quoteFrom({ kind: 'message', id }, chosen); else reader.reply({ kind: 'message', id });
   if (reader.dialog.contains(document.activeElement) && document.activeElement?.matches('textarea, [contenteditable=true]')) timingCall(timing, 'endpoint', 'reply_focused');
   timingCall(timing, 'finish', timingCall(timing, 'hasEndpoint', 'reply_focused') ? 'complete' : 'incomplete', null);
