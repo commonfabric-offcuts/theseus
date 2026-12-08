@@ -9,6 +9,7 @@ import { dossierRailRow } from './dossier-selection.mjs';
 import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
 import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { noTagMatches } from './dossier-tag-panel.mjs';
+import { revealSelection } from './reveal.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
@@ -211,9 +212,10 @@ export class OpenDossiers {
     this.shown();
   }
 
-  open(heading) {
+  open(heading, opener = this.button) {
     if (!this.readCurrent()) return;
     this.popupEpoch++;
+    this.popupOpener = opener;
     if (this.media.matches) this.popup.showModal();
     else { this.popup.show(); this.position(); }
     this.button.setAttribute('aria-expanded', 'true');
@@ -249,6 +251,8 @@ export class OpenDossiers {
 
   close(focus) {
     if (!this.popup.open) return;
+    const opener = this.popupOpener;
+    this.popupOpener = null;
     this.popupEpoch++;
     finishRailWheel(this.popList.box, false);
     this.popList.cancelSwipe();
@@ -257,7 +261,10 @@ export class OpenDossiers {
     if (this.toast && this.popup.contains(this.toast)) this.doc.body.append(this.toast);
     this.popup.close();
     this.button.setAttribute('aria-expanded', 'false');
-    if (focus && !this.button.hidden) this.button.focus({ preventScroll: true });
+    if (focus) {
+      if (opener?.getClientRects().length) opener.focus({ preventScroll: true });
+      else if (!this.button.hidden) this.button.focus({ preventScroll: true });
+    }
   }
 
   get railPage() { return this.narrowed ?? this.unfiltered; }
@@ -352,6 +359,31 @@ export class OpenDossiers {
       if (page.error) return false;
     }
     return page === this.railPage && this.seen(page) && !page.error;
+  }
+
+  async focusFirstKept(still) {
+    const rail = this.rail, focus = this.doc.activeElement;
+    if (!rail?.visible()) return;
+    rail.part.details.open = true;
+    rail.part.paintDisclosure();
+    const page = this.railPage;
+    const current = () => still() && this.rail === rail && this.railPage === page &&
+      this.doc.activeElement === focus && this.seen(page);
+    while (current() && await this.currentRows() && current()) {
+      const row = [...rail.list.list.querySelectorAll(`${ROW}[data-kept]`)]
+        .find(button => button.getClientRects().length);
+      if (row) {
+        row.focus({ preventScroll: true, focusVisible: true });
+        revealSelection(row);
+        return;
+      }
+      const cursor = page.cursor;
+      if (cursor === null) break;
+      page.moreRequest = { offset: page.items.size, focus: null };
+      await this.load(page);
+      if (page.error || page.cursor === cursor) break;
+    }
+    if (current()) this.focusHeading();
   }
 
   async readRows(page) {

@@ -1979,6 +1979,10 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 @media(hover:hover){:root .topic-window-gaps [data-window-gap="dossiers"]:hover{background:var(--row-hover);border-color:var(--muted)}}
 :root .topic-window-gaps [data-window-gap="dossiers"]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .topic-dossier-count{color:var(--muted);font-size:.8rem}
+.topic-window-gaps:has(.open-dossiers-end){flex-wrap:wrap}
+.open-dossiers-end{display:block;flex:1 0 100%;width:100%;padding:.5rem .7rem;border:1px dashed var(--line);
+  border-radius:.35rem;background:transparent;color:var(--muted);font-size:.85rem;white-space:normal}
+@media(hover:hover){.open-dossiers-end:hover{background:var(--row-hover);color:var(--ink)}}
 
 :root .topic-dossier-gap{display:block;align-self:center;margin:.4rem auto .8rem;padding:.4rem .65rem;background:transparent;color:var(--ink);border:1px solid var(--line);border-radius:.35rem}
 @media(hover:hover){:root .topic-dossier-gap:hover{background:var(--row-hover);border-color:var(--muted)}}
