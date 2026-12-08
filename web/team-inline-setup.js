@@ -261,7 +261,7 @@ export class TeamInlineSetup {
         opener.hidden = false;
         opener.focus();
       });
-      confirm.append(this.el('p', `End the hosted seat for ${this.name}?`), end, cancel);
+      confirm.append(this.el('p', `End the hosted seat for ${this.name}?`), cancel, end);
       controls.append(opener, confirm);
       section.append(controls);
     }
