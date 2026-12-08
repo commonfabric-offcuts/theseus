@@ -41,3 +41,11 @@ test('a new label on an earlier message leaves its old exchange in place for thi
   const live = dossierExchangeRows([messages[0], reply(2, 'Signal'), messages[2]], first.view);
   deepEqual(live.rows.map(row => row.items.map(item => item.seq)), [[1, 2], [3]]);
 });
+
+test('an older page fills earlier slots without moving an open exchange', () => {
+  const initial = [reply(10, 'A'), reply(20, 'B', 'open')];
+  const first = dossierExchangeRows(initial, null);
+  const earlier = dossierExchangeRows([...initial, reply(1), reply(2, 'C')], first.view);
+  deepEqual(order(earlier.rows), ['m-1', 'C', 'A', 'B']);
+  equal(earlier.rows.at(-1).open, true);
+});

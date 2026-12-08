@@ -3,10 +3,12 @@ from __future__ import annotations
 """Shared labels on agent replies and the exchanges derived from a dossier."""
 
 from bisect import bisect_left
+from collections import OrderedDict
 import json
+from threading import Lock
 
 from .blocking import WAITS_FROM_AN_ASK, first_line
-from .contract import READABLE, Refusal, _identifier
+from .contract import LIMITS, READABLE, Refusal, _identifier
 from .health import LIGHT_KEY, committed_health_light
 from .message_edit import current_words, reading, withheld
 from .removal import value as removal_value
@@ -22,9 +24,11 @@ EXCHANGE_UP = [
 EXCHANGE_DOWN = ["DROP INDEX exchange_continues", "DROP TABLE message_exchanges"]
 EXCHANGE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM message_exchanges)"
 
-# The HTTP adapter opens a fresh Store for each request. Keep only the last
-# snapshot in this process so consecutive pages can reuse the member walk.
-_last_snapshot = None
+# Fresh HTTP Stores can reuse a recent dossier walk from the same snapshot.
+_snapshots = OrderedDict()
+_snapshot_lock = Lock()
+_SNAPSHOT_LIMIT = 16
+_large_snapshot = None
 
 
 def label(value):
@@ -169,10 +173,10 @@ def _possible_waits(db, groups, topic):
 def _dossier(store, db, actor, topic, root):
     from .stacks import MEMBERS
 
+    global _large_snapshot
     # Use the content stamp from this SQLite snapshot. Exposure-only commits
     # keep it unless the transaction posts a notice. An unstamped commit may
     # have changed content, and held words can vary as an edit expires.
-    global _last_snapshot
     edit = reading.get()
     held = frozenset(edit.held) if edit is not None and edit.agent else frozenset()
     metadata = dict(db.execute(
@@ -180,10 +184,14 @@ def _dossier(store, db, actor, topic, root):
     ))
     _, content = committed_health_light(metadata.get(LIGHT_KEY), int(metadata["commit_seq"]))
     version = content if content is not None else metadata["commit_id"]
-    key = (store.binding, actor, root, version, held)
-    cached = _last_snapshot
-    if cached is not None and key == cached[0]:
-        return cached[1]
+    key = (tuple(sorted(store.binding.items())), actor, root, version, held)
+    with _snapshot_lock:
+        cached = _snapshots.get(key)
+        if cached is not None:
+            _snapshots.move_to_end(key)
+            return cached
+        if _large_snapshot is not None and _large_snapshot[0] == key:
+            return _large_snapshot[1]
     rows = db.execute(
         MEMBERS + " SELECT m.id,m.seq,m.sent_ms,m.author_id,m.reply_to,m.intent,m.private_to,author.kind AS author_kind,"
         "removal.kind AS removed,act.label,act.label_key "
@@ -213,18 +221,27 @@ def _dossier(store, db, actor, topic, root):
             summary["continues_in"] = continuation
         summaries[identity] = summary
     snapshot = members, assignments, summaries, groups
-    if len(members) <= 10000:
-        _last_snapshot = key, snapshot
+    if len(members) < LIMITS["page_max"]:
+        with _snapshot_lock:
+            _snapshots[key] = snapshot
+            _snapshots.move_to_end(key)
+            if len(_snapshots) > _SNAPSHOT_LIMIT:
+                _snapshots.popitem(last=False)
+    elif len(members) <= 10000:
+        with _snapshot_lock:
+            _large_snapshot = key, snapshot
     return snapshot
 
 
-def page(store, db, actor, topic, root, before, limit):
+def page(store, db, actor, topic, root, before, limit, *, layout=False):
     members, *projection = _dossier(store, db, actor, topic, root)
+    if layout and before is None and len(members) < LIMITS["page_max"] and _can_group(projection[1]):
+        limit = len(members) + 2
     last = bisect_left(members, (before, "")) if before is not None else len(members)
     head = [root] if before is None else []
     take = limit - len(head)
     window = members[max(last - take, 0):last]
-    return head + [identity for _, identity in reversed(window)], projection
+    return head + [identity for _, identity in reversed(window)], projection, limit - 1
 
 
 def add_fields(db, items, projection):
@@ -245,36 +262,68 @@ def add_fields(db, items, projection):
         item["dossier_exchange"] = summary
 
 
-def add_feed_fields(store, db, actor, topic, items, context=None):
-    """Project only labelled exchanges in the dossiers this feed page carries."""
-    from .stacks import StackRoots
+def _can_group(summaries):
+    return sum(summary["label"] is not None for summary in summaries.values()) >= 2
 
+
+def _has_labels(db):
+    return db.execute("SELECT 1 FROM message_exchanges LIMIT 1").fetchone() is not None
+
+
+def _eligible(db, actor, root):
+    from .stacks import MEMBERS
+
+    return db.execute(MEMBERS + """
+        SELECT 1 FROM members
+        CROSS JOIN messages m ON m.id=members.id
+        CROSS JOIN message_exchanges e ON e.id=(SELECT latest.id FROM message_exchanges latest
+          WHERE latest.message_id=m.id ORDER BY latest.revision DESC LIMIT 1)
+        LEFT JOIN message_removals removal ON removal.message_id=m.id
+        WHERE m.id<>:root AND m.private_to IS NULL AND removal.message_id IS NULL
+        GROUP BY e.label_key LIMIT 1 OFFSET 1
+        """, {"actor": actor, "root": root}).fetchone() is not None
+
+
+def feed_layouts(store, db, actor, topic, roots, preview_ids):
+    """Use spare rows in this feed page for complete, eligible dossiers."""
+    if not roots or not _has_labels(db):
+        return {}
+    remaining = LIMITS["page_max"] - len(preview_ids)
+    known = set(preview_ids)
+    layouts = {}
+    for root in roots:
+        if remaining <= 0:
+            break
+        if not _eligible(db, actor, root):
+            continue
+        members, *projection = _dossier(store, db, actor, topic, root)
+        if not _can_group(projection[1]) or len(members) >= LIMITS["page_max"]:
+            continue
+        extras = [identity for _, identity in reversed(members) if identity not in known]
+        if len(extras) <= remaining:
+            remaining -= len(extras)
+            layouts[root] = (extras, projection)
+    return layouts
+
+
+def add_feed_fields(store, db, actor, topic, items, layouts=None):
     by_root = {}
     for item in items:
         position = item.get("stack_position")
         if position and item["id"] != position["root_id"] and not (item.get("removal") or item.get("withheld")):
             by_root.setdefault(position["root_id"], []).append(item)
-    if not by_root or db.execute("SELECT 1 FROM message_exchanges LIMIT 1").fetchone() is None:
+    if layouts is None and (not by_root or not _has_labels(db)):
         return
-    labels = db.execute(
-        "SELECT m.id FROM message_exchanges e JOIN messages m ON m.id=e.message_id "
-        "WHERE m.topic_id=? AND m.private_to IS NULL GROUP BY m.id", (topic["id"],),
-    ).fetchall()
-    if len(labels) < 2:
-        return
-    roots = context.get("roots") if context is not None else None
-    if roots is None:
-        roots = StackRoots(db, actor)
-    roots.prefetch(row["id"] for row in labels)
-    possible = {}
-    for row in labels:
-        root = roots.root(row["id"])
-        if root in by_root:
-            possible[root] = possible.get(root, 0) + 1
     for root, page in by_root.items():
-        if possible.get(root, 0) >= 2:
+        if layouts is not None:
+            if root not in layouts:
+                continue
+            _, projection = layouts[root]
+        elif _eligible(db, actor, root):
             _, *projection = _dossier(store, db, actor, topic, root)
-            add_layout_fields(db, page, projection)
+        else:
+            continue
+        add_layout_fields(db, page, projection)
 
 
 def add_layout_fields(db, items, projection):

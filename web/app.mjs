@@ -1877,8 +1877,6 @@ function holdTopArrivals(saved) {
   const state = stackState(saved.list), edge = saved.anchor.getBoundingClientRect().top;
   let changed = false;
   for (const entry of incoming) {
-    const root = views.messages.get(entry.dataset.id).stack_position?.root_id;
-    if (state.exchangeViews.get(root)) continue;
     const box = entry.getBoundingClientRect();
     if (!drawn(saved.list, entry.dataset.id) || box.top < 0 || box.top >= edge ||
         !(entry.compareDocumentPosition(saved.anchor) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
@@ -1991,7 +1989,9 @@ function paintNewAbove() {
       if (!message || message.topic_id !== currentTopic?.id || messageEntries.get(id) !== entry) return;
       releaseTopArrivals();
       anchorHold = null;
-      entry = reveal(entry);
+      entry = messageEntries.get(id) ?? entry;
+      const revealed = reveal(entry);
+      if (revealed) entry = revealed;
       entry.scrollIntoView({ block: 'start', behavior: 'instant' });
       const card = opened(entry);
       card.focus({ preventScroll: true });
@@ -2335,17 +2335,18 @@ function paintViews(kind, reactionId = null) {
   let following = $('messages').firstElementChild;
   const messages = renderedMessages;
   for (const item of messages ? [...messages.values()].sort((a, b) => b.seq - a.seq) : []) {
-    let card = messageEntries.get(item.id);
-    if (!card) {
-      const defer = item.dossier_exchange?.labelled && item.author_id !== bootstrap.actor && !item.yours?.note && !item.removal;
-      card = defer ? exchangePlaceholder(item) : messageCards.create(item);
+    let entry = messageEntries.get(item.id);
+    if (!entry) {
+      const defer = item.dossier_exchange?.labelled && item.author_id !== bootstrap.actor &&
+        !item.yours?.note && !item.yours?.reply && !item.removal;
+      entry = defer ? exchangePlaceholder(item) : messageCards.create(item);
       // Insert before the composer, retaining the message's ordinary sequence.
       while (following && following !== $('new-message-sheet') && !(Number(following.dataset.seq) < item.seq)) following = following.nextElementSibling;
-      $('messages').insertBefore(card, following);
-      messageEntries.set(item.id, card);
-      if (!defer) observeReadEntry(card);
+      $('messages').insertBefore(entry, following);
+      messageEntries.set(item.id, entry);
+      observeReadEntry(entry);
     }
-    if (!Object.hasOwn(card.dataset, 'exchangePlaceholder')) paintMessageEntry(card, item, messages);
+    if (!Object.hasOwn(entry.dataset, 'exchangePlaceholder')) paintMessageEntry(entry, item, messages);
     // A whispered answer arrived: the whisper it answers no longer waits for one.
     const asked = item.whisper && item.reply_to ? views.messages.get(item.reply_to) : null;
     if (asked?.no_answer && item.author_id === asked.private_to) {
@@ -2983,16 +2984,23 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
     }
     const page = checkedView(await foreground.read(options => api.view('topic_messages', args, options)), bootstrap.instance_id);
     if (!current()) return false;
-    if (dossier && (!Array.isArray(page.items) || !page.items.some(item => item.id === id) || page.items.length > args.limit ||
+    if (dossier && (!Array.isArray(page.items) || !page.items.some(item => item.id === id) || page.items.length > 100 ||
         page.items.some(item => item.stack_position?.root_id !== id))) throw Error('This dossier could not be confirmed.');
     windowTargets.add(id);
     try {
-      const applied = views.messagesPage(page, { anchored: true, cursor, windowReadStart, sparse: dossier, draw: !dossier });
+      const groups = new Set(dossier && page.next_cursor === null
+        ? page.items.filter(item => item.dossier_exchange?.labelled).map(item => item.dossier_exchange.id) : []);
+      const grouped = groups.size > 1;
+      const applied = views.messagesPage(page, { anchored: true, cursor, windowReadStart, sparse: dossier,
+        ...(dossier && views.dossierPaging ? { draw: false } : {}) });
       if (applied && dossier) {
         views.dossierPaging?.replies.set(id, page.next_cursor);
-        const groups = new Set(page.items.filter(item => item.dossier_exchange?.labelled).map(item => item.dossier_exchange.id));
-        if (groups.size > 1) stackState($('messages')).levels.set(id, 'open');
-        views.paintMessages();
+        if (grouped) {
+          const state = stackState($('messages'));
+          state.exchangeViews.delete(id);
+          state.levels.set(id, 'open');
+        }
+        if (views.dossierPaging) views.paintMessages();
       }
       return applied;
     }
@@ -5061,7 +5069,7 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
   });
   if (!applied) return false;
   for (const [root, earlier] of roots) {
-    if (views.messages.has(root) && !paging.replies.has(root)) paging.replies.set(root, earlier);
+    if (views.messages.has(root) && (earlier === null || !paging.replies.has(root))) paging.replies.set(root, earlier);
   }
   if (initial) {
     views.newest = paging.newest = newest;
@@ -5102,7 +5110,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
     if (openDossierPage(paging, access)) { paintWindowGaps(); paintDossierGaps(); }
   }
 }
-async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true) {
+async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true, openingTarget = null) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const frontier = registry.cleanup.foreground();
@@ -5119,6 +5127,11 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
         draw: false, windowReadStart });
       if (applied) {
         if (!wanted) paging.replies.set(root, page.next_cursor);
+        if (openingTarget && page.next_cursor === null && page.items.some(item =>
+            item.id === openingTarget && item.dossier_exchange?.labelled)) {
+          const state = stackState($('messages'));
+          if (!state.exchangeViews.has(root)) state.levels.set(root, 'open');
+        }
         paintViews('messages');
       }
       return applied;
@@ -5141,7 +5154,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   if (!root) return false;
   if (!(dossierSection(root) || reveal && views.messages.has(root)) || wanted && !views.messages.has(wanted)) {
     try {
-      if (!await loadDossierMembers(root, null, null, current)) return false;
+      if (!await loadDossierMembers(root, null, null, current, wanted)) return false;
       if (wanted && !views.messages.has(wanted)) await loadDossierMembers(root, null, wanted, current);
     } catch (error) {
       if (['FORBIDDEN', 'NOT_FOUND', 'INVALID_ARGUMENT', 'SOURCE_UNAVAILABLE'].includes(error?.details?.error?.code)) return false;
@@ -5156,6 +5169,10 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   const section = dossierSection(root);
   if (!section) return false;
   const list = $('messages'), top = offset ?? 16;
+  if (wanted && stackState(list).exchangeViews.get(root)?.members.get(wanted)) {
+    const entry = messageEntries.get(wanted);
+    if (entry) reveal(entry, { full: true });
+  }
   const anchor = offset === null ? section.querySelector('.stack-head') ?? section : section;
   if (roomy) { roomy(); roomy = null; }
   window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });

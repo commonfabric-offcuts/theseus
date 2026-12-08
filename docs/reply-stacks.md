@@ -308,8 +308,9 @@ labelled groups in eligible dossiers. These rows also carry the visible
 message count, time range and continuation link, plus a preview of the latest
 agent reply. The browser requests this shape on its existing dossier-scoped
 pages with `exchange_layout: true`. It uses no independent exchange read.
-An open dossier groups replies when the read identifies at least two labelled
-exchanges. Settled and moved-on exchanges start folded, ordered by their first
+A dossier groups replies when it opens with complete membership and at least
+two labelled exchanges. If there are members left to load, the visit keeps
+its ordinary order, even after Show earlier replies supplies the last page. Settled and moved-on exchanges start folded, ordered by their first
 message. Open exchanges follow in order of last activity. Replies without a
 labelled exchange keep their own chronological positions among the earlier
 rows. Opening an exchange shows the messages already loaded for it. Earlier

@@ -1936,8 +1936,10 @@ function paintStack(section, stack, byId, context) {
   const coordination = state.coordination.has(stack.id);
   const drawnOpen = !single && level === 'open';
   const groupExchanges = drawnOpen && state.headerUnread && !state.only && stack.dossier === stack.id;
+  const earlierReplies = state.on?.earlierReplies?.(stack.dossier);
   const exchangeView = state.exchangeViews.get(stack.id);
-  const grouped = groupExchanges && exchangeView !== null ? dossierExchangeRows(stack.replies, exchangeView) : null;
+  const grouped = groupExchanges && exchangeView !== null && !earlierReplies
+    ? dossierExchangeRows(stack.replies, exchangeView) : null;
   if (groupExchanges) state.exchangeViews.set(stack.id, grouped?.view ?? null);
   else state.exchangeViews.delete(stack.id);
   const keepMatters = drawnOpen && state.headerUnread && !state.only && !grouped;
@@ -2006,7 +2008,6 @@ function paintStack(section, stack, byId, context) {
       }
     }
   }
-  const earlierReplies = state.on?.earlierReplies?.(stack.dossier);
   const discloseNew = level === 'folded' && !state.only && record === null;
   const answer = record === false && state.headerUnread ? latestAnswerForReader(stack, cover, state.viewer, context.messages) : null;
   const question = record === false && state.headerUnread && !state.only
@@ -2124,7 +2125,7 @@ function paintStack(section, stack, byId, context) {
     ? [{ kind: 'join', item: row.item, join: stack.joins.get(row.item.id) }, row] : [row];
   const exchangeRows = grouped?.rows.flatMap(row => {
     if (row.kind === 'reply') return withJoin(row);
-    const displayed = row.items.some(item => state.writing.has(item.id) || item.yours?.note === true);
+    const displayed = row.items.some(item => state.writing.has(item.id) || item.yours?.note === true || item.yours?.reply === true);
     if (displayed) { grouped.view.open.add(row.id); row.open = true; }
     const members = row.items.map(item => ({ kind: 'reply', item, exchange: row.id, exchangeHidden: !row.open }));
     return [{ kind: 'exchange', row }, ...(row.open ? editMarkerRows(members.flatMap(withJoin), { ...stack, replies: row.items }, null) : members)];

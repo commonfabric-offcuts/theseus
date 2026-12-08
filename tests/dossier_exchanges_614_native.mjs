@@ -41,7 +41,8 @@ try {
     const door = await send('Check the north door.', { parent: supplies, exchange: 'North door' });
     const signs = await send('Signs are ready.', { parent: root, exchange: 'Signs' });
     const parents = [supplies, door, signs];
-    for (let i = 0; i < 25; i++) {
+    const wholeDossier = mode === 'long' ? 45 : 30;
+    for (let i = 0; i < wholeDossier - 5; i++) {
       const group = i % parents.length;
       parents[group] = await send(`Workshop detail ${i}.`, { parent: parents[group] });
     }
@@ -120,6 +121,15 @@ try {
         console.log(JSON.stringify(record));
         continue;
       }
+      if (mode !== 'observe') {
+        await page.goto(`${origin}/?topic=${topic}`);
+        await page.locator('body[data-ready=true]').waitFor();
+        const supplied = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
+        const before = reads.length;
+        await supplied.locator('.stack-toggle').click();
+        await supplied.locator('.stack-exchanges-heading').waitFor();
+        assert.equal(reads.slice(before).filter(read => read.name === 'topic_messages' && read.args.dossier_id === root).length, 0);
+      }
       const landed = page.waitForResponse(response => {
         const call = response.request().postData() && response.request().postDataJSON();
         return call?.name === 'topic_messages' && call.args?.dossier_id === root && call.args.limit === 30;
@@ -153,7 +163,7 @@ try {
       await page.screenshot({ path: join(output, name + '-one-open.png') });
       await openAll.click();
       const foldAll = dossier.getByRole('button', { name: 'Fold all', exact: true });
-      assert.equal(await dossier.locator('.message-card').count(), 30);
+      assert.equal(await dossier.locator('.message-card').count(), wholeDossier);
       assert.equal(await card(question).locator('.reply-echo-marker').count(), 0);
       await page.screenshot({ path: join(output, name + '-all-open.png') });
       await foldAll.click();

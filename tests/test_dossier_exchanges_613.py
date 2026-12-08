@@ -39,7 +39,7 @@ class ExchangeCase(ReaderCase):
         item = next(item for item in page["items"] if item["id"] == message)
         self.assertEqual(item["exchange"], "Google  sign-ins")
 
-    def test_feed_carries_exchange_fields_when_the_labelled_replies_are_older_than_the_preview(self):
+    def test_feed_carries_complete_exchange_members_when_labels_are_older_than_the_preview(self):
         root = self.opening["id"]
         supplies = self.tell(root, exchange="Supplies")
         signs = self.tell(root, exchange="Signs")
@@ -49,8 +49,9 @@ class ExchangeCase(ReaderCase):
         recent_signs = self.tell(signs_detail, body="The signs are finished.")
         feed = self.store.view("owner", "topic_dossiers", {"topic_id": "t1"})
         by_id = {row["id"]: row for row in feed["items"]}
-        self.assertNotIn(supplies, by_id)
-        self.assertNotIn(signs, by_id)
+        self.assertIn(supplies, by_id)
+        self.assertIn(signs, by_id)
+        self.assertIsNone(next(row["message_cursor"] for row in feed["dossiers"] if row["root_id"] == root))
         summary = by_id[recent_supplies]["dossier_exchange"]
         self.assertEqual((summary["id"], summary["label"], summary["count"], summary["state"]),
                          (supplies, "Supplies", 3, "settled"))
@@ -61,12 +62,30 @@ class ExchangeCase(ReaderCase):
         })
         self.assertEqual(next(row["dossier_exchange"]["id"] for row in anchored["items"]
                               if row["id"] == recent_signs), signs)
+        self.assertEqual({row["id"] for row in anchored["items"]}, set(by_id))
+        self.assertIsNone(anchored["next_cursor"])
         next_question = self.tell(recent_signs, actor="owner", body="Where do they go?")
         live = self.store.view("owner", "topic_messages", {
             "topic_id": "t1", "limit": 1, "direction": "after", "cursor": by_id[recent_signs]["seq"],
         })
         self.assertEqual(live["items"][0]["id"], next_question)
         self.assertEqual(live["items"][0]["dossier_exchange"]["state"], "open")
+
+    def test_layout_lands_on_oldest_member_within_the_existing_page_bounds(self):
+        root = self.opening["id"]
+        oldest = self.tell(root, exchange="Oldest")
+        newest = self.tell(root, exchange="Newest")
+        for _ in range(42):
+            newest = self.tell(newest, body="Keep the existing replies.")
+        scoped = {"topic_id": "t1", "dossier_id": root, "limit": 12}
+        ordinary = self.store.view("owner", "topic_messages", scoped)
+        self.assertIsNotNone(ordinary["next_cursor"])
+        self.assertNotIn(oldest, {item["id"] for item in ordinary["items"]})
+        layout = self.store.view("owner", "topic_messages", dict(scoped, exchange_layout=True))
+        self.assertIsNone(layout["next_cursor"])
+        self.assertEqual(len(layout["items"]), 45)
+        self.assertEqual(next(row["dossier_exchange"]["label"] for row in layout["items"]
+                              if row["id"] == oldest), "Oldest")
 
     def test_only_agent_public_replies_can_label_one_line(self):
         root = self.opening["id"]
