@@ -123,8 +123,8 @@ try {
       await page.locator('body[data-ready=true]').waitFor();
       const outside = page.locator('.team-additions');
       assert.equal(await outside.isVisible(), false);
-      const team = page.getByRole('button', { name: /^This team · / });
-      const all = page.getByRole('button', { name: /^All agents · / });
+      const team = page.getByRole('radio', { name: /^This team · / });
+      const all = page.getByRole('radio', { name: /^All agents · / });
       await follow(all);
       const outsideVisitor = outside.locator('[data-outside-actor=visitor]');
       const add = outsideVisitor.getByRole('button', { name: 'Add Visiting agent to this team' });
@@ -189,7 +189,7 @@ try {
     assert.equal(await locationTitle.textContent(), locationName);
     assert.ok(await locationTitle.evaluate(node =>
       getComputedStyle(node).textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth));
-    assert.match(await card.locator('.agent-card-where').textContent(), / · Wrote (just now|.+ ago) · Hosted$/);
+    assert.match(await card.locator('.agent-card-activity').textContent(), /^Wrote (just now|.+ ago) · Hosted$/);
     assert.ok(await location.evaluate(node => node.clientWidth >= 10 * parseFloat(getComputedStyle(node).fontSize) / 2));
     if (width === 390) {
       const offset = await location.evaluate(node => {
@@ -202,7 +202,8 @@ try {
       assert.ok(offset <= 1, `the working location shares the text baseline (${offset}px)`);
     }
     const queue = card.locator('.agent-card-queue');
-    assert.match(await queue.textContent(), /^Its queue: .* · Build item 230$/);
+    assert.equal(await queue.getByRole('heading').textContent(), 'Its queue');
+    assert.equal(await queue.getByRole('listitem').last().textContent(), 'Build item 230');
     assert.equal(await queue.getByRole('link', { name: '230', exact: true }).getAttribute('href'), '?pipeline=w1&item=230');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     if (width === 390) assert.ok((await card.locator('.person-pill button').boundingBox()).height >= 44);
@@ -501,8 +502,8 @@ try {
     assert.equal(await outside.evaluate(panel => Boolean(
       document.querySelector('.team-grid').compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
     assert.equal(await outside.isVisible(), false);
-    const teamScopeAll = page.getByRole('button', { name: /^All agents · / });
-    const teamScopeLocal = page.getByRole('button', { name: /^This team · / });
+    const teamScopeAll = page.getByRole('radio', { name: /^All agents · / });
+    const teamScopeLocal = page.getByRole('radio', { name: /^This team · / });
     if (checkPaging) await page.route('**/api/view', async route => {
       const envelope = route.request().postDataJSON();
       if (envelope?.name === 'actors' && envelope.args.kind === 'agent') {
@@ -524,7 +525,7 @@ try {
       assert.equal(await additional.evaluate(button => button === document.activeElement), true);
     }
     await visiting.getByText("On Tony's Mac", { exact: true }).waitFor();
-    assert.equal(await teamScopeAll.getAttribute('aria-pressed'), 'true');
+    assert.equal(await teamScopeAll.getAttribute('aria-checked'), 'true');
     assert.equal(await outside.getByText(/Offline agent|Visiting person|Ended seat/).count(), 0);
     await page.screenshot({ path: join(output, `add-team-${width}-${colorScheme}.png`), fullPage: true });
     const add = visiting.getByRole('button', { name: 'Add Visiting agent to this team', exact: true });

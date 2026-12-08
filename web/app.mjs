@@ -33,7 +33,7 @@ import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
 import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
-import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
+import { configureCoverRefresh, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
@@ -937,7 +937,8 @@ function changed(editor) {
   }
   if (inline?.editor === editor) {
     inline.paintStatus();
-    topicAgents?.day?.paintDraft();
+    const mounted = inline.agentDay;
+    if (mounted?.editor !== editor || !inline.agentDayDraftFits(editor, mounted.id)) topicAgents?.day?.paintComposer();
   }
   else inline?.dossier?.paintReply();
   cardReplies?.paint(editor);
@@ -1118,6 +1119,7 @@ async function present(presentation, timing = null) {
   if (presentation.surface === 'card') { cardReplies?.surface(presentation)?.show(presentation); cardReplies?.paint(); return; }
   if (presentation.surface === 'inline') {
     inline.show(presentation);
+    topicAgents?.day?.paintComposer();
     if (presentation.editors.reply.openingRecovery) {
       const discoveryStarted = timingCall(timing, 'span', 'recovery_discovery');
       inlineDiscovery = recoverInlineVersions(presentation);
@@ -1220,6 +1222,9 @@ function stacksRedrawn() {
   messageWindows?.sync();
   if (topic?.kind === 'topic' && !readingStopped) {
     const rows = new Set($('messages').querySelectorAll('[data-dossier-ask]'));
+    if (messageWindows?.hasCovers) {
+      for (const row of messageWindows.layer.querySelectorAll('.dossier-cover [data-dossier-ask]')) rows.add(row);
+    }
     for (const row of coverReadEntries.keys()) if (!rows.has(row)) {
       forgetReadEntry(row);
       coverReadEntries.delete(row);
@@ -2811,6 +2816,7 @@ function feedOf() {
     landReply: (id, { highlight = false } = {}) => run(() => landOnMessage(id, { exact: true, highlight })),
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     popMessage: (header, item) => messageWindows?.paintButton(header, item),
+    coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
     exchangeHref: summary => routeHref(exchangeDestination(summary)),
     continueExchange: (event, summary) => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -4481,6 +4487,7 @@ async function withMenuSource(item, presentation, anchor, act) {
   return act(p);
 }
 async function startNewDossier(presentation, moveReply) {
+  if (inline?.agentDay && !closeTopicAgents(false)) return;
   try {
     const source = presentation.source, people = whisperPeople();
     const moved = await registry.startDossier(presentation, {
@@ -4566,8 +4573,10 @@ function messageContextMenu(event) {
   const section = event.target.closest('.reply-stack');
   const cover = event.target.closest('.dossier-cover');
   const header = section?.parentElement === $('messages') && (cover || event.target === section || event.target.closest('.stack-head, .stack-frame-head, .stack-toggle'));
-  const found = header ? section.querySelector(':scope > [data-id]') :
-    menu?.entryOf(event.target) ?? entryOf($('messages'), event.target);
+  const floatingCover = cover?.closest('[data-window-cover]')?.dataset.windowCover;
+  const found = floatingCover ? messageEntries.get(floatingCover)
+    : header ? section.querySelector(':scope > [data-id]')
+    : menu?.entryOf(event.target) ?? entryOf($('messages'), event.target);
   const entry = found?.dataset.windowReference ? messageEntries.get(found.dataset.id) : found;
   const item = entry && views?.messages.get(entry.dataset.id);
   if (!item) return;
@@ -6660,7 +6669,7 @@ async function initialize() {
     renderPending: () => paintReview(),
     retry: () => run(() => holdCardReplyRestores ? recoverTopicWriting() : retryInline()),
     people: whisperPeople,
-    composerClosed: () => topicAgents?.day?.paintDraft(),
+    composerClosed: () => topicAgents?.day?.paintComposer(),
     recipientsPainted: names => { if (here?.conversation || answering.size) answeredBy(inline, $('inline-composer').querySelector('.audience'), names, Boolean(here?.conversation)); },
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
@@ -6910,6 +6919,8 @@ async function initialize() {
           { background: true, pin: id });
       },
       notice: status,
+      openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
+      coverUpdate: cover => refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowHeader: true }),
     });
     layer.addEventListener('contextmenu', messageContextMenu);
     window.addEventListener('pagehide', () => messageWindows?.dispose(), { once: true });
@@ -6931,13 +6942,26 @@ async function initialize() {
     copied.then(done => { if (!done) status(COPY_REFUSED); });
   };
   const coverQuoteHost = $('reader-cover');
-  installCoverQuote({ host: $('messages'), readerHost: coverQuoteHost, template: $('quote-selection'),
-    available: (source, surface) => coverActionAvailable(topic?.id) && Boolean(topic) &&
-      (surface === coverQuoteHost ? reader.dialog.open && registry.current?.source?.topic_id === topic.id &&
+  const agentDayQuoteHost = $('team-page');
+  installCoverQuote({ host: $('messages'), floatingHost: topic.kind === 'topic' ? $('message-windows') : null,
+    readerHost: coverQuoteHost, agentDayHost: agentDayQuoteHost, template: $('quote-selection'),
+    available: (source, surface) => {
+      if (!coverActionAvailable(topic?.id) || !topic) return false;
+      if (surface === agentDayQuoteHost) {
+        const day = topicAgents?.day;
+        if (!day?.current() || !inline.agentDay || inline.state().readOnly) return false;
+        const cover = source && (day.waiting.rows.get(source.id) ?? day.working.rows.get(source.id));
+        return !source || cover?.topic_id === topic.id;
+      }
+      return surface === coverQuoteHost ? reader.dialog.open && registry.current?.source?.topic_id === topic.id &&
         !registry.current.sourceUnavailable && (!source || source.id === reader.coverDossier)
-        : !registry.current && (!source || messageEntries.has(source.id))),
+        : !registry.current && (!source || messageEntries.has(source.id));
+    },
     copy: words => copyText(words).then(done => { if (!done) status(COPY_REFUSED); }),
-    quote: (quote, { fromReader, fromReturn, chartWords }) => run(async () => {
+    quote: (quote, { fromReader, fromAgentDay, fromReturn, chartWords }) => run(async () => {
+      if (fromAgentDay) return inline.appendQuote(quote, inline.presentation, chartWords, {
+        coverLink: messageLink(topic.id, quote.source.id),
+      });
       const id = quote.source.id, shownTopic = topic, access = listAccessEpoch, request = opening;
       const current = () => topic === shownTopic && coverActionAvailable(shownTopic.id) &&
         listAccessEpoch === access && opening === request;
@@ -8524,12 +8548,12 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         if (!closeTopicAgents(false)) return;
         return landOnMessage(root, { dossier: true, highlight: true });
       }),
-      draft: () => still() ? inline.agentDraft(id)?.draft.body ?? null : null,
-      write: (body, prior) => still() && inline.writeToAgent(id, body, prior),
-      openComposer: () => { if (still()) inline.pop(); },
-      send: body => {
-        if (!still()) throw Error('Return to this agent before sending.');
-        return inline.sendToAgent(id, body);
+      composer: {
+        mount: (slot, name) => inline.showAgentDay(slot, {
+          id, name, current: () => still() && Boolean(day.row?.enabled), leave: () => closeTopicAgents(false),
+        }),
+        unmount: slot => inline.hideAgentDay(slot),
+        open: () => { if (still() && closeTopicAgents(false)) inline.pop(); },
       },
       reply: (targetTopic, message, anchor) => run(() => replyMessage(message, anchor, null, targetTopic)),
       cover: {

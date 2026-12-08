@@ -395,15 +395,18 @@
   align-items: flex-end;
   flex-wrap: nowrap;
   gap: clamp(.28rem, 1vw, .8rem);
+}
+.topic-agents-controls,
+[data-team-page] .topic-agents-scope:not([hidden]) {
   margin-block-end: .8rem;
   border-block-end: 1px solid var(--line);
 }
 .topic-agents-scope:not([hidden]) {
   display: flex;
-}
-.topic-agents-controls .topic-agents-scope {
   justify-content: center;
   align-items: stretch;
+}
+.topic-agents-controls .topic-agents-scope {
   flex: 1;
   min-inline-size: 0;
 }
@@ -468,6 +471,10 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
   gap: 12px;
+}
+.topic-agents-page, .team-agent-day {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 .team-visiting-author { margin-block-end: 12px; }
 .team-visiting-author > .person-pill {
@@ -568,25 +575,11 @@
 .agent-day-button:not(:disabled):hover, .agent-day-link:hover { background: var(--soft); }
 
 .agent-day-compose {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: .3rem .65rem;
+  min-inline-size: 0;
   margin-block: .85rem 1.2rem;
 }
-.agent-day-message {
-  resize: vertical;
-  inline-size: 100%;
-  min-block-size: 3.1rem;
-  box-sizing: border-box;
-  border: 1px solid var(--day-rule);
-  border-radius: .55rem;
-  background: var(--day-fill);
-  color: var(--ink);
-  font: inherit;
-  padding: .5rem .65rem;
-}
-.agent-day-compose kbd { margin-inline-start: .25rem; font-size: .72rem; }
+dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
+[data-agent-day-composer] .sheet-close { display: none; }
 .agent-day-feedback { color: var(--muted); font-size: .85rem; }
 .agent-day-feedback:empty { display: none; }
 .agent-day-columns {
