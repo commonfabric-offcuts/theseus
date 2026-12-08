@@ -993,8 +993,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         kind = args.get("kind")
         if kind is not None and kind not in ("human", "agent"):
             raise Refusal("INVALID_ARGUMENT", "An actor is a human or an agent")
+        runtime = kind == "agent" and args.get("with_runtime") is True
+        hosted = ", EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=a.id) AS has_seat" if runtime else ""
         rows = db.execute("SELECT id,kind,substr(CAST(name AS BLOB),1,1025) AS name_prefix, "
-                          + ACTOR_SEAT_ENDED + " AS seat_ended FROM actors AS a "
+                          + ACTOR_SEAT_ENDED + " AS seat_ended" + hosted + " FROM actors AS a "
                           "WHERE enabled=1 AND id>?" + (" AND kind=?" if kind else "") + " ORDER BY id LIMIT ?",
                           (args.get("cursor", ""),) + ((kind,) if kind else ()) + (limit + 1,)).fetchall()
 
@@ -1003,6 +1005,13 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             result = {"id": row["id"], "kind": row["kind"], "name": name, "name_truncated": truncated}
             if row["seat_ended"]:
                 result["seat_ended"] = True
+            if runtime:
+                from .route_pins import RoutePinError
+                try:
+                    hosted = row["has_seat"] or self._hosted_thread(db, row["id"]) is not None
+                except RoutePinError:
+                    hosted = False
+                result["runtime"] = "hosted" if hosted else "mac"
             return result
         return _bounded_page({"instance_id": self.instance_id}, rows, limit, item, "id")
 

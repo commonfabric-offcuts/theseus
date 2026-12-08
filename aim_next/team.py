@@ -11,7 +11,7 @@ from threading import Lock
 
 from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .blocking import WAITS_FROM_AN_ASK
-from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
+from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .delivery import _now_ms
 from .dossier_feed import public_open_roots
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
@@ -802,7 +802,7 @@ class Team(TeamOutputs):
             "WHERE s.end_state IS NOT 'ended' AND s.state IN ('pending','preparing','ready') "
             "AND (w.owner_id=? OR EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=?))",
             (actor, actor)).fetchone()[0]
-        return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "title": title,
+        answer = {"instance_id": self.instance_id, "workspace_id": workspace["id"], "title": title,
                 'workspace_revision': workspace['version'], 'can_add_agent': organises(workspace, actor),
                 'can_add_hosted': workspace['owner_id'] == actor and self._actor_kind(db, actor) == 'human',
                 "retired_revision": self._retired_roster_revision(db, workspace["id"]),
@@ -810,3 +810,7 @@ class Team(TeamOutputs):
                 "workspace_revision": workspace["version"],
                 "may_add_members": organises(workspace, actor) and self._closed(db, workspace["id"]) is None,
                 "hosted_seats": {"in_use": in_use, "limit": ACTIVE_LIMIT}, "items": items}
+        if args.get("directory_count") is True:
+            answer["directory_agents"] = db.execute(
+                "SELECT count(*) FROM actors a WHERE kind='agent' AND enabled=1 AND NOT " + ACTOR_SEAT_ENDED).fetchone()[0]
+        return answer
