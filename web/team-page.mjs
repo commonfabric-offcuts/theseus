@@ -335,8 +335,8 @@ export class TeamPage {
         outside: creation.record?.form.outside ?? outside, color: this.color, creation, read: this.read,
         current: () => this.current() && this.draft === draft, refresh: this.reload,
         dismiss: () => this.closeCreation(),
-        finished: (agent, words, color) => {
-          this.arrival = { agent, words, color, outside: Boolean(this.outside) };
+        finished: (agent, words, color, onTeam) => {
+          this.arrival = { agent, words, color, onTeam };
           this.closeCreation();
           void this.reload();
         },
@@ -550,13 +550,17 @@ export class TeamPage {
       const drawn = new Set(rows.map(row => row.actor_id));
       for (const [actor, card] of retained) if (!drawn.has(actor)) cards.push(card);
     }
-    if (this.outside && this.arrival && arrived < 0 && !roster.some(row => row.actor_id === this.arrival.agent.id)) {
+    if (this.arrival && (this.outside || !this.arrival.onTeam) &&
+        !roster.some(row => row.actor_id === this.arrival.agent.id)) {
       const arrival = this.arrival;
       if (!arrival.outsideCard) {
-        arrival.outsideCard = this.additions.card(arrival.agent).element;
-        arrival.outsideCard.dataset.teamActor = arrival.agent.id;
+        const { element, button } = this.additions.card(arrival.agent);
+        element.dataset.teamActor = arrival.agent.id;
+        arrival.outsideCard = { element, button };
       }
-      cards.unshift(arrival.outsideCard);
+      const { element, button } = arrival.outsideCard;
+      button.disabled = this.answer?.may_add_members !== true;
+      cards.unshift(element);
     }
     if (this.draft) cards.unshift(this.draft.card);
     if (this.cards) arrange(this.grid, cards, focusedCard);

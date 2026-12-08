@@ -122,7 +122,7 @@ export class TeamAdditions {
     dot.dataset.teamAgent = row.id;
     heading.append(dot, node(doc, 'h3', 'team-card-name', name));
     const line = node(doc, 'div', 'team-membership');
-    line.append(node(doc, 'span', '', `Not on ${this.snapshot.title || 'this outcome'}’s team`));
+    line.append(node(doc, 'span', '', `Not on ${this.snapshot?.title || 'this outcome'}’s team`));
     const button = node(doc, 'button', 'team-link', 'Add to team');
     button.type = 'button';
     button.dataset.addActor = row.id;

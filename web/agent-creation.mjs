@@ -102,14 +102,25 @@ export class AgentCreation {
           continue;
         }
         // An invitation file refused on replay may still have a recorded agent.
-        if (!(code === 'SIGN_IN_TAKEN' && kept)) this.save({ ...this.record, pending: null });
-        throw Object.assign(Error(message || 'Core refused this request.'), { code });
+        const settled = !(code === 'SIGN_IN_TAKEN' && kept);
+        if (settled) this.save({ ...this.record, pending: null });
+        throw Object.assign(Error(message || 'Core refused this request.'), { code, settled });
       }
       throw Error(receipt.error?.message || 'Theseus could not confirm this request. Retry the saved request.');
     }
   }
 
+  skipRefusedOutcome() {
+    if (!this.record) return null;
+    const { form, pending, refusedOutcome } = this.record;
+    if (pending || !refusedOutcome) return null;
+    this.save({ ...this.record, refusedOutcome: null,
+      form: { ...form, outcomes: form.outcomes.filter(row => row.id !== refusedOutcome.id) } });
+    return refusedOutcome;
+  }
+
   async create() {
+    if (this.record.refusedOutcome) this.save({ ...this.record, refusedOutcome: null });
     const form = this.record.form;
     const { primary, outcomes, program, name, roles, prompt, color, template, model, effort } = form;
     const hosted = isHosted(program);
@@ -119,7 +130,7 @@ export class AgentCreation {
       name, role: role || 'Introduce yourself and take work in this outcome.', create_only: true,
       ...(template && { template_id: template }), ...(model && { model }), ...(effort && { reasoning_effort: effort }),
     } : { name, harness: program, setup: { roles, prompt } };
-    const { result, signIn } = await this.step('agent', hosted ? 'workspace.hosted_seat_add' : 'workspace.agent_invite',
+    const { result } = await this.step('agent', hosted ? 'workspace.hosted_seat_add' : 'workspace.agent_invite',
       target, args, { workspace_revision: primary.version }, result => result?.workspace_id === primary.id &&
         typeof result.agent?.id === 'string' && typeof result.agent.name === 'string' &&
         (hosted ? result.seat?.id === result.seat_request_id && result.seat?.agent_id === result.agent.id &&
@@ -151,10 +162,14 @@ export class AgentCreation {
           value => value?.workspace_id === outcome.id && value.actor_id === agent.id && value.present === true,
           { workspaceRetry: true });
       } catch (error) {
-        throw Error(`${outcome.title}: ${error.message}`, { cause: error });
+        const message = `${outcome.title}: ${error.message}`;
+        if (error.settled) {
+          this.save({ ...this.record, refusedOutcome: { id: outcome.id, title: outcome.title, message } });
+        }
+        throw Error(message, { cause: error });
       }
     }
-    return { agent, seat: result.seat, prompt: signIn?.prompt ?? null };
+    return { agent, seat: result.seat };
   }
 }
 
@@ -247,10 +262,17 @@ export class AgentDraft {
     this.signIn = make('div', 'agent-creation-sign-in');
     this.signIn.hidden = true;
     this.signIn.append(this.paste, button(doc, 'Copy', () => void this.copy(), 'quiet'), this.copyWords);
+    this.skipOutcome = button(doc, '', () => {
+      if (this.busy || !this.current()) return;
+      const skipped = this.creation.skipRefusedOutcome();
+      if (!skipped) return;
+      this.chosen.delete(skipped.id);
+      void this.submitDraft();
+    }, 'quiet');
     this.done = button(doc, 'Show card', () => this.finish(), 'quiet');
     this.done.hidden = true;
     const foot = make('footer', 'agent-creation-footer');
-    foot.append(this.submit, this.state, this.signIn, this.done);
+    foot.append(this.submit, this.state, this.skipOutcome, this.signIn, this.done);
     this.form.append(this.fields, foot);
     this.form.onsubmit = event => { event.preventDefault(); void this.submitDraft(); };
     this.card.append(this.form);
@@ -486,6 +508,17 @@ export class AgentDraft {
     this.summary.textContent = `Advanced · Roles: ${[...this.roles].map(roleName).join(', ') || 'none'} · Gmail: not set`;
     this.fields.disabled = Boolean(this.busy || kept);
     this.cancel.disabled = this.fields.disabled;
+    const refused = kept?.refusedOutcome;
+    this.skipOutcome.hidden = !refused || Boolean(kept.pending);
+    this.skipOutcome.disabled = Boolean(this.busy);
+    if (refused && !this.busy) {
+      this.skipOutcome.textContent = `Continue without ${refused.title}`;
+      this.state.dataset.phase = 'error';
+      this.state.textContent = refused.message;
+    }
+    const savedPrompt = kept?.receipts.agent?.signIn?.prompt;
+    this.signIn.hidden = !savedPrompt;
+    if (savedPrompt && this.paste.value !== savedPrompt) this.paste.value = savedPrompt;
     this.submit.hidden = Boolean(this.created) && !this.retrySeat;
     this.submit.textContent = this.choicesFailed ? 'Retry reading choices' : this.retrySeat ? 'Retry setup' :
       kept ? 'Continue creation' : hosted ? 'Create and start' : 'Create';
@@ -528,10 +561,7 @@ export class AgentDraft {
         this.created = await this.creation.create();
       }
       if (!this.current()) return;
-      if (this.created.prompt) {
-        this.paste.value = this.created.prompt;
-        this.signIn.hidden = false;
-      }
+      this.paint();
       this.state.textContent = this.created.seat ? 'Preparing the seat…' : 'Waiting for it to sign in…';
       await this.refresh();
     } catch (error) {
@@ -625,7 +655,8 @@ export class AgentDraft {
 
   finish() {
     if (!this.created || this.busy || this.creation.record?.pending) return;
+    const onTeam = this.creation.record.form.outcomes.some(row => row.id === this.workspace);
     this.creation.save(null);
-    this.finished(this.created.agent, this.state.textContent, this.color);
+    this.finished(this.created.agent, this.state.textContent, this.color, onTeam);
   }
 }
