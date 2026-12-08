@@ -9,6 +9,12 @@ export function coverRevisionFieldLabel(key) {
   return key.startsWith('section.') ? key.charAt(8).toUpperCase() + key.slice(9) : fieldLabels[key];
 }
 
+export function coverRevisionLabels(item) {
+  const changed = item.changed_fields.map(coverRevisionFieldLabel).filter(Boolean);
+  const restated = (item.restated_fields ?? []).map(coverRevisionFieldLabel).filter(Boolean);
+  return [...changed, ...restated.map(label => `${label} restated`)];
+}
+
 function tables(nodes) {
   return nodes.filter(node => node.matches?.('.md-table-wrap, .md-table'));
 }

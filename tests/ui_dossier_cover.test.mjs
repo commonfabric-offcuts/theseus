@@ -15,6 +15,7 @@ import { StackFeed } from '../web/stack-feed.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 import { clock, repaintTimes } from '../web/times.mjs';
+import { coverRevisionLabels } from '../web/cover-revision-detail.mjs';
 const NAMES = { owner: 'Ana', 'agent-a': 'Scout', 'agent-b': 'Pilot' };
 const nameOf = id => NAMES[id] ?? id;
 const context = (viewer = 'owner') => ({ viewer, nameOf, topicId: 't-1' });
@@ -327,4 +328,13 @@ test('authored fold times keep their dates and update in the same reading row', 
   } finally {
     clock.now = originalNow;
   }
+});
+
+test('Cover changes names sections whose words were restated', () => {
+  assert.deepEqual(coverRevisionLabels({ changed_fields: ['section.when'] }), ['When']);
+  assert.deepEqual(coverRevisionLabels({ changed_fields: [], restated_fields: ['section.what'] }), ['What restated']);
+  assert.deepEqual(coverRevisionLabels({
+    changed_fields: ['section.how'],
+    restated_fields: ['section.what', 'section.who'],
+  }), ['How', 'What restated', 'Who restated']);
 });

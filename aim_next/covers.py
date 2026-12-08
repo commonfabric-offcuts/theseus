@@ -364,6 +364,11 @@ class Covers:
         entry = {"changed_fields": changed_cover_fields(before, value)}
         if note is not None:
             entry["note"] = note
+        if section_patch:
+            restated = ["section." + key for key in COVER_SECTIONS
+                        if section_patch.get(key) and section_patch[key] == before.get("sections", {}).get(key)]
+            if restated:
+                entry["restated_fields"] = restated
         if before.get("stands") != value.get("stands"):
             remember_cover(self, db, message["id"], before.get("stands"), value.get("stands"), revision)
         at_ms = None

@@ -43,6 +43,9 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(times, {"what": 1000, "when": 1000, "who": 1000, "how": partial["at_ms"]})
 
         sections["how"] = sections["how"].replace("Inspect", "Water")
+        signals = self.signals()
+        read_args = {"topic_id": "t1", "limit": 10}
+        prior = self.store.view("owner", "topic_messages", read_args)["items"]
         write = ("stack.cover", {"sections": sections}, {"message_id": self.root}, {"cover_revision": 2})
         with patch("aim_next.covers._now_ms", return_value=3000):
             first = self.committed(self.command(*write, actor="agent-a", op="repeat-cover"))
@@ -50,7 +53,12 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
             retry = self.committed(self.command(*write, actor="agent-a", op="repeat-cover"))
         self.assertEqual(retry, first)
         self.assertEqual(first["cover_revision"], 3)
-        self.assertEqual(self.history()["items"][0]["changed_fields"], [])
+        revision = self.history()["items"][0]
+        self.assertEqual(revision["changed_fields"], [])
+        self.assertEqual(revision["restated_fields"], ["section.what", "section.how", "section.when", "section.who"])
+        self.assertEqual(self.signals(), signals)
+        current = self.store.view("owner", "topic_messages", read_args)["items"]
+        self.assertEqual([(m["id"], m["unread"]) for m in current], [(m["id"], m["unread"]) for m in prior])
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
         self.assertEqual({row["at_ms"] for row in self.read()["cover"]["sections"]}, {3000})
 
@@ -75,6 +83,14 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         ])
         self.committed(self.write({"stands": "Revised lead"}, 3))
         self.assertEqual(self.read()["cover"]["sections"], sections)
+
+    def test_open_dossier_list_skips_legacy_time_recovery(self):
+        self.committed(self.write({"sections": {"what": "North beds"}}))
+        self.sql("UPDATE message_acts SET value=json_remove(value,'$.section_written_ms') "
+                 "WHERE kind='cover' AND message_id=?", (self.root,))
+        with patch("aim_next.cover_values.section_written_times", side_effect=AssertionError("history read")):
+            view = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})
+        self.assertIn(self.root, {item["root_id"] for item in view["items"]})
 
     def test_ordered_section_patch_keeps_the_existing_cover_and_owner_acceptance(self):
         self.committed(self.write({"stands": "Existing cover", "waiting": [{"text": "Plant?", "default": "Saturday"}],

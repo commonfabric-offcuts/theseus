@@ -269,15 +269,15 @@ def _shown(kind, row):
     return {"joined": {"into": value["into"], "by": row["actor_id"], "at_ms": row["at_ms"]} if value["into"] else None}
 
 
-def current_acts(db, actor, message_ids, *, source_items=True, context=None):
+def current_acts(db, actor, message_ids, *, source_items=True, section_times=True, context=None):
     """{message_id: acts} for each message with any act as it stands for actor: their own and the topic's."""
     context = {} if context is None else context
-    cache = context.setdefault('acts', {})
+    cache = context.setdefault('acts', {}).setdefault((source_items, section_times), {})
     requested = list(dict.fromkeys(message_ids))
-    message_ids = [mid for mid in requested if (source_items, mid) not in cache]
+    message_ids = [mid for mid in requested if mid not in cache]
     found = {}
     if not message_ids:
-        return {mid: cache[source_items, mid] for mid in requested if cache.get((source_items, mid)) is not None}
+        return {mid: cache[mid] for mid in requested if cache.get(mid) is not None}
     marks = ",".join("?" * len(message_ids))
     rows = db.execute(
         "SELECT a.* FROM message_acts a WHERE a.message_id IN (%s) AND a.owner IN ('',?) AND a.revision="
@@ -296,7 +296,7 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
                     (row["topic_id"],)).fetchone()
             owner = owners[row["topic_id"]]
             value = cover_values.stored_value(row["value"])
-            if value.get("sections") and "section_written_ms" not in value:
+            if section_times and value.get("sections") and "section_written_ms" not in value:
                 value["section_written_ms"] = cover_values.section_written_times(db, row["message_id"], value)
             acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
                                                row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
@@ -366,8 +366,8 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
                                  writer=writer[0] if writer else None, refresh=acts["cover_refresh"],
                                  refresh_revision=acts["cover_refresh_revision"])
     for mid in message_ids:
-        cache[source_items, mid] = found.get(mid)
-    return {mid: cache[source_items, mid] for mid in requested if cache.get((source_items, mid)) is not None}
+        cache[mid] = found.get(mid)
+    return {mid: cache[mid] for mid in requested if cache.get(mid) is not None}
 
 
 def act_fields(db, actor, items, *, batch_roots=False, context=None):
