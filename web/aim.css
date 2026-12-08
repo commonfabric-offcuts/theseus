@@ -1202,6 +1202,17 @@ dialog.naming-sheet[open] .chip{flex-wrap:wrap;width:100%;min-height:2.75rem;pad
 dialog.naming-sheet[open] .chip>.reach{flex:1}
 dialog.naming-sheet[open] input.name-filter{flex:none;width:100%;max-width:none;min-height:2.75rem;padding:.5rem 1rem;border:1px solid var(--line);border-radius:1.4rem;background:var(--panel);font-size:16px}
 .tiles{display:flex;flex-wrap:wrap;gap:.5rem}
+.plus-path-hint{margin:.45rem 0 0;color:var(--muted);font-size:.78rem}
+.plus-path-hint kbd{font-family:monospace}
+@media (pointer:coarse){.plus-path-hint{display:none}.plus-panel .tile{min-width:44px;min-height:44px}}
+.attachment-file-page{margin:12vh auto 2rem;max-width:36rem;padding:1.5rem;color:var(--ink);overflow-wrap:anywhere}
+.attachment-file-page p{color:var(--muted)}
+.sent-file-tile{display:inline-flex;flex-direction:column;justify-content:space-between;gap:.4rem;vertical-align:middle;
+  min-height:44px;min-width:5.5rem;max-width:10rem;padding:.4rem .45rem;border:1px solid var(--line);
+  border-radius:.4rem;background:var(--soft);color:var(--ink);text-align:left}
+.sent-file-tile .file-kind{display:flex;align-items:center;gap:.25rem;font-size:.68rem;letter-spacing:.06em}
+.sent-file-tile .file-kind svg{width:14px;height:14px;flex:none;color:var(--muted)}
+.sent-file-tile .file-name{font-size:.75rem;line-height:1.25;overflow-wrap:anywhere}
 .tile{min-height:2.5rem;padding:.35rem .9rem;border-radius:1.2rem;font-size:.85rem}
 .tile:disabled{opacity:.45}
 /* Images: a strip of thumbnails above the field, each with its ×; a mark on one that needs a choice; a press on a thumbnail opens its choices. */
@@ -1216,6 +1227,10 @@ dialog.naming-sheet[open] input.name-filter{flex:none;width:100%;max-width:none;
 .image-open>span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
 .image-choice:not(:has(.image-thumb:not([data-none]))) .image-open{position:static;width:auto;height:auto;min-height:2.75rem;max-width:14rem;padding:0 .7rem;border:1px solid var(--line);border-radius:.5rem;text-align:left}
 .image-choice:not(:has(.image-thumb:not([data-none]))) .image-open>span{position:static;width:auto;height:auto;clip:auto;white-space:normal}
+.image-choice[data-file] .image-open>span{display:flex;align-items:center;white-space:nowrap}
+.image-choice[data-file] .image-open svg{width:1em;height:1em;flex:none;margin-right:.25rem;color:var(--muted)}
+.image-choice[data-file] .image-open>span>span:first-of-type{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.image-choice[data-file] .image-open>span>span:last-child{flex:none;margin-left:.4rem;color:var(--muted)}
 .image-choice[data-needs]::after{content:'!';position:absolute;top:-.4rem;left:-.4rem;display:grid;place-items:center;width:1.1rem;height:1.1rem;border-radius:50%;background:var(--warn);color:var(--panel);font-size:.7rem;font-weight:700;pointer-events:none}
 .image-choice>button[data-method]{display:none;min-height:2.25rem;padding:.15rem .6rem;font-size:.78rem}
 .image-choice>button[data-method=remove]{display:inline-grid;place-items:center;position:absolute;top:-.55rem;right:-.55rem;width:1.5rem;height:1.5rem;min-height:0;padding:0;border-radius:50%;font-size:0;background:var(--panel)}

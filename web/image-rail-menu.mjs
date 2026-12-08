@@ -49,6 +49,39 @@ export function writeImage(read, { nav = globalThis.navigator, Item = globalThis
   catch (error) { return Promise.reject(error); }
 }
 
+export function attachmentMenuItems({ doc, inline, label, read, open, address, current, notice }) {
+  const win = doc.defaultView;
+  const perform = action => {
+    if (!current()) return;
+    try { return Promise.resolve(action()).catch(error => { if (current()) notice(error.message); }); }
+    catch (error) { if (current()) notice(error.message); }
+  };
+  return [
+    ...(!inline && open ? [{ label: 'Open', glyph: 'openpage', act: () => perform(open) }] : []),
+    ...(address ? [{ label: 'Copy link', glyph: 'link', act: () => perform(async () => {
+      const copied = await copyText(address(), win.navigator);
+      if (current()) notice(copied ? `${label} link copied.` : `The ${label.toLowerCase()} link could not be copied.`);
+    }) }] : []),
+    ...(inline ? [{ label: 'Copy image', glyph: 'copy', act: () => perform(() => writeImage(async () => {
+      const media = await read(), png = await pngImage(media.blob, win, doc);
+      still(current);
+      return png;
+    }, { nav: win.navigator, Item: win.ClipboardItem }).then(() => { if (current()) notice('Image copied.'); })) }] : []),
+    { label: 'Download', glyph: 'image', act: () => perform(async () => {
+      const media = await read();
+      still(current);
+      const url = win.URL.createObjectURL(media.blob.slice(0, media.blob.size, 'application/octet-stream'));
+      const link = doc.createElement('a');
+      link.href = url;
+      link.download = media.attachment.name;
+      doc.body.append(link);
+      try { link.click(); }
+      finally { link.remove(); win.setTimeout(() => win.URL.revokeObjectURL(url), 1000); }
+      notice('Download started.');
+    }) },
+  ];
+}
+
 // Same stack.aside act and revision fence as the feed. Retain an unknown
 // request with its pre-act position: a reread must not turn Retry into Bring back.
 export class ImageArchive {
@@ -159,25 +192,18 @@ export class ImageRailMenu {
         try { Promise.resolve(action()).catch(error => { if (current()) this.notice(error.message); }); }
         catch (error) { if (current()) this.notice(error.message); }
       };
-      const read = () => verifiedImage(handles, image, current);
+      const active = () => current() && serial === this.serial;
+      const read = inline ? () => verifiedImage(handles, image, active)
+        : async () => ({
+          ...await handles.inTurn(() => { still(active); return handles.api.media(handles.bootstrap.instance_id, image.attachment, image.source_ref); }),
+          attachment: image.attachment,
+        });
       const anchor = row.querySelector('img') ?? row;
       this.pending = null;
       const items = [
-        ...(!inline ? [{ label: 'Open', glyph: 'openpage', act: () => perform(() => row.click()) }] : []),
-        { label: 'Copy link', glyph: 'link', act: () => perform(async () => {
-          const address = inline ? imageAddress(image) : placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id });
-          const copied = await copyText(address, rail.win.navigator);
-          if (current()) this.notice(copied ? `${label} link copied.` : `The ${label.toLowerCase()} link could not be copied.`);
-        }) },
-        ...(inline ? [{ label: 'Copy image', glyph: 'copy', act: () => perform(() => writeImage(async () => {
-          const media = await read(), png = await pngImage(media.blob, rail.win, rail.doc); still(current); return png;
-        }, { nav: rail.win.navigator, Item: rail.win.ClipboardItem }).then(() => { if (current()) this.notice('Image copied.'); })) },
-        { label: 'Download', glyph: 'image', act: () => perform(async () => {
-          const media = await read(); still(current);
-          const url = URL.createObjectURL(media.blob), link = rail.doc.createElement('a');
-          link.href = url; link.download = media.attachment.name; rail.doc.body.append(link); link.click(); link.remove();
-          rail.win.setTimeout(() => URL.revokeObjectURL(url), 1000); this.notice('Download started.');
-        }) }] : []),
+        ...attachmentMenuItems({ doc: rail.doc, inline, label, read, open: () => row.click(), current: active,
+          address: () => inline ? imageAddress(image) : placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
+          notice: words => this.notice(words) }),
         ...railTileTagChoice(row, () => perform(() => handles.tagRailResource?.(row, anchor))),
         ...(plan ? [{ label: plan.label, glyph: 'archive', description: 'For you, including replies in its dossier', act: () => perform(async () => {
           const undo = await this.archive.perform(handles, plan, current);

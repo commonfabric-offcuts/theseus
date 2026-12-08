@@ -1,6 +1,6 @@
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, actionReporter, timingCall } from './action-timing.mjs';
-import { removedAttachmentText } from './attachment-open.mjs';
+import { attachmentActions, bindAttachmentMenu, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
 let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
@@ -1322,58 +1322,19 @@ function rechecked(session, ids, page) {
     if (registry.isCurrent(presentation, editor)) writingSurface(presentation).notice(error);
   });
 }
-// One attachment of a source: an existing thumbnail beside Open for a verified
-// inline image (653); Open still fetches it, shows it in place and offers the
-// file to save. The thumbnail keeps 651's new-tab act. current() says the place it was
-// offered from still shows that source; a refusal goes to notice, and an open
-// that succeeds sends notice('') to say an earlier refusal no longer holds.
-// Focus pressed onto Open moves to Download, or back to Open on a refusal,
-// unless the person has put it somewhere else meanwhile.
-function attachmentControl(attachment, sourceRef, current, notice, keepURL = url => mediaURLs.add(url)) {
+function attachmentControl(attachment, sourceRef, current, notice, topicId = topic?.id) {
   if (attachment.removal) return node('span', removedAttachmentText(attachment), 'attachment-label attachment-removal');
-  const host = node('span', undefined, 'attachment-label');
-  const available = () => host.isConnected && current();
-  const unplaced = () => !document.activeElement || document.activeElement === document.body;
-  const messagePicture = sourceRef?.kind === 'message' && isPictureAttachment(attachment);
-  const read = () => messagePicture
-    ? api.media(bootstrap.instance_id, attachment, sourceRef, { messagePicture: true })
-    : api.media(bootstrap.instance_id, attachment, sourceRef);
-  const show = button(`Open ${attachment.name ?? 'attachment'}`, async () => {
-    if (!available()) return;
-    const held = document.activeElement === show;
-    show.disabled = true;
-    try {
-      const media = await read();
-      if (!available()) return;
-      const url = URL.createObjectURL(media.blob);
-      keepURL(url); host.replaceChildren(); host.classList.remove('attachment-control');
-      if (media.inline) { const image = node('img'); image.alt = attachment.name; image.src = url; host.append(image); }
-      const download = node('a', `Download ${attachment.name}`); download.href = url; download.download = attachment.name; host.append(download);
-      notice('');
-      if (held && unplaced()) download.focus();
-    } catch (error) { if (available()) notice(error); }
-    finally { if (available() && show.isConnected) { show.disabled = false; if (held && unplaced()) show.focus(); } }
-  }); host.append(show);
-  // Use the same picture types as cards. Other files keep Open alone.
-  if (messagePicture || (attachment.inline === true && isPictureAttachment(attachment))) {
-    host.classList.add('attachment-control'); show.classList.add('attachment-open');
-    const key = JSON.stringify(['attachment', sourceRef ?? 'own', attachment.id, attachment.sha256]);
-    paintThumb(host, key, async () => {
-      // A queued read belongs only to the control still offering this source.
-      // Open may already have replaced it, or its page may have moved on.
-      const currentImage = () => !retired && available() && show.isConnected;
-      if (!currentImage()) return null;
-      const media = await read();
-      return currentImage() && media.inline ? media.blob : null;
-    });
-  }
-  return host;
+  if (isPictureAttachment(attachment) && (sourceRef?.kind === 'message' || attachment.inline === true))
+    return readerPicture(attachment, sourceRef, current, notice, topicId);
+  const control = node('button'); control.type = 'button';
+  return sentFileTile(control, { attachment, source: sourceRef, topicId, api, instanceId: bootstrap.instance_id,
+    current: () => control.isConnected && current(), notice });
 }
 // One of a Notebook page's images, read through the page at ref (page-image.mjs): the Reader's and a page in place.
 async function pageImage(attachment, ref) { return (await api.media(bootstrap.instance_id, attachment, ref)).blob; }
 // Reader pictures share the thumbnail reader's verified bytes and lifecycle,
 // and scroll below the message's words at the width of its reading pane.
-function readerPicture(attachment, sourceRef, current, notice) {
+function readerPicture(attachment, sourceRef, current, notice, topicId = topic?.id) {
   const host = node('div', undefined, 'reader-picture');
   const name = attachment.name || 'Image';
   const available = () => !retired && host.isConnected && current();
@@ -1399,6 +1360,9 @@ function readerPicture(attachment, sourceRef, current, notice) {
     if (available()) openThumbnail(host.querySelector('img'), event);
   };
   host.append(retry, open);
+  bindAttachmentMenu(host, { ...attachmentActions({ attachment, source: sourceRef, topicId, api,
+    instanceId: bootstrap.instance_id, current: available, notice, inline: true }),
+    anchor: () => host.querySelector('img') });
   paint();
   return host;
 }
@@ -1406,12 +1370,10 @@ function sourceAttachments(presentation) {
   const { source_ref: ref, attachments } = presentation.source;
   const picture = attachment => ref.kind === 'message' && isPictureAttachment(attachment);
   const items = attachments ?? [];
-  const hasRemoval = items.some(attachment => attachment.removal);
   const pictures = reader.sourcePictures;
   pictures?.replaceChildren();
   const host = $('source-attachments');
-  if (hasRemoval) host.replaceChildren();
-  else reader.drawAttachments(host, items.filter(attachment => !picture(attachment)));
+  host.replaceChildren();
   const removed = [];
   const current = () => registry.isSourceCurrent(presentation) && !registry.current.sourceUnavailable && !registry.current.availabilityUnconfirmed;
   // A refusal names its attachment. An open clears the notice only if this
@@ -1428,13 +1390,8 @@ function sourceAttachments(presentation) {
       if (failure) { mine.said = [`${attachment.name ?? 'attachment'}:`, failure]; last = mine; reader.notice(mine.said); }
       else if (last === mine && $('reader-notice').textContent === lineText(mine.said)) { reader.notice(''); last = null; }
     };
-    if (picture(attachment)) pictures.append(readerPicture(attachment, ref, current, notice));
-    else if (hasRemoval) {
-      const file = node('span', undefined, 'source-attachment');
-      file.append(node('span', attachment.name ?? attachment.id ?? 'Attached image', 'attachment-label'),
-        attachmentControl(attachment, ref, current, notice));
-      host.append(file);
-    } else host.append(attachmentControl(attachment, ref, current, notice));
+    if (picture(attachment)) pictures.append(readerPicture(attachment, ref, current, notice, presentation.source.topic_id));
+    else host.append(attachmentControl(attachment, ref, current, notice, presentation.source.topic_id));
   }
   host.append(...removed);
   reader.placeEnd?.();
@@ -2205,7 +2162,7 @@ function paintViews(kind, reactionId = null) {
       paintReleaseCard(card, item);
       // Its images as thumbnails after its words, each read through the message (card-images.mjs, item 474).
       if (adoption) adoptCardImages(card, item, cardImageBytes(item.id));
-      paintCardImages(card, item, cardImageBytes(item.id));
+      paintCardImages(card, item, cardImageBytes(item.id), cardImageMenu(item));
       // A message between others is one quiet line that opens its card.
       const entry = betweenOthers(item, bootstrap.actor, bootstrap.actor_kind) ? foldCard(card, item, document) : card;
       paintFold(entry, marks?.state(item.id)?.marked === true);
@@ -2409,8 +2366,7 @@ const cardDocumentKey = item => JSON.stringify([item.id, revisionOf(item), item.
 function dropCardDocuments(root = null) {
   for (const [card, state] of cardDocumentStates) if (!root || root === card || root.contains(card)) {
     state.active = false;
-    for (const url of state.urls) URL.revokeObjectURL(url);
-    state.urls.clear(); state.strip.remove(); cardDocumentStates.delete(card);
+    state.strip.remove(); cardDocumentStates.delete(card);
   }
 }
 function paintCardDocuments(card, item) {
@@ -2425,7 +2381,7 @@ function paintCardDocuments(card, item) {
   // Preserve the native button/link act without also replying or folding.
   strip.addEventListener('click', event => event.stopPropagation());
   strip.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); });
-  const state = { key, epoch, strip, urls: new Set(), active: true };
+  const state = { key, epoch, strip, active: true };
   cardDocumentStates.set(card, state);
   const current = () => {
     const latest = feedMessages().get(item.id);
@@ -2437,7 +2393,7 @@ function paintCardDocuments(card, item) {
     const row = node('span', undefined, 'card-document');
     const notice = node('span', undefined, 'card-document-notice'); notice.setAttribute('role', 'status'); showLine(notice, '');
     row.append(attachmentControl(file, { kind: 'message', id: item.id }, current,
-      failure => showLine(notice, failure ? [`${file.name ?? 'attachment'}:`, failure] : ''), url => state.urls.add(url)), notice);
+      failure => showLine(notice, failure ? [`${file.name ?? 'attachment'}:`, failure] : ''), item.topic_id), notice);
     strip.append(row);
   }
   card.append(strip);
@@ -2445,6 +2401,20 @@ function paintCardDocuments(card, item) {
 // A card's image, read through its message, so only a reader of the message gets it (item 474).
 const cardImageBytes = id => async attachment => (await api.media(
   bootstrap.instance_id, attachment, { kind: 'message', id }, { messagePicture: true })).blob;
+function cardImageMenu(item) {
+  return (host, attachment) => {
+    const current = () => host.isConnected && !retired && !topicUnavailable && !registry?.disposed &&
+      !authorityReviewPending() && feedMessages().get(item.id)?.attachments?.some(file => file.id === attachment.id && file.sha256 === attachment.sha256);
+    let notice = host.querySelector('.card-document-notice');
+    bindAttachmentMenu(host, { ...attachmentActions({ attachment, source: { kind: 'message', id: item.id }, topicId: item.topic_id, api,
+      instanceId: bootstrap.instance_id, current, inline: true, notice: words => {
+        notice ??= node('span', undefined, 'card-document-notice');
+        notice.setAttribute('role', 'status');
+        host.after(notice);
+        showLine(notice, words);
+      } }), anchor: () => host.querySelector('img') });
+  };
+}
 // Prefer the reader’s saved choice. Only agents have default colors.
 const colorShown = (id, kind = 'agent') => id === bootstrap.actor ? null : colors?.color(id, kind) ?? defaultColor(id, kind);
 // Only the label changes; all record lookup, color and routing keep the ID.
@@ -4640,7 +4610,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
       else if (cue && !item.preview) cue.remove();
       else if (cue) { cue.textContent = CUE; cue.hidden = false; }
     }
-    paintCardImages(card, item, cardImageBytes(id));
+    paintCardImages(card, item, cardImageBytes(id), cardImageMenu(item));
     paintCardDocuments(card, item);
     paintReleaseCard(card, item);
     paintFoldWords(entry, item);

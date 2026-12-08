@@ -1,25 +1,109 @@
+import { fileKind, fileSize, paintFileTile } from './file-tile.mjs';
+import { readInTurn } from './image-pick.mjs';
+import { attachmentMenuItems, imageAddress } from './image-rail-menu.mjs';
+import { placeLink } from './links.mjs';
+import { menuDoor } from './menu-door.mjs';
+import { openMessageMenu } from './message-menu.mjs';
+
 export function removedAttachmentText(attachment) {
   return `Removed: ${attachment.name} (${attachment.content_type}, ${attachment.size_bytes} bytes)`;
 }
 
-// Media reads verify the bytes and their association with this exact source.
-// Use the verified bytes as a download, including for file types a browser
-// could otherwise run as an active document.
-export async function openAttachment(control, { name, read, current, notice }) {
+const model = new WeakMap();
+export function bindAttachmentMenu(control, actions) {
+  const bound = model.has(control);
+  model.set(control, actions);
+  if (bound) return;
+  const doc = control.ownerDocument;
+  menuDoor(control, () => model.get(control)?.current() ? control : null, (_, at) => {
+    const selected = model.get(control);
+    const current = () => model.get(control) === selected && selected.current();
+    if (!current()) return;
+    const items = attachmentMenuItems({ ...selected, doc, current });
+    openMessageMenu({ anchor: selected.anchor?.() ?? control, at, label: selected.label, items, sheet: true,
+      requirePress: true, doc, win: doc.defaultView });
+  }, { clearSecondarySelection: true });
+}
+
+export function attachmentActions({ attachment, source, topicId, scope, api, instanceId, current, notice, inline = false }) {
+  const pageScope = scope?.kind === 'workspace' ? { kind: 'workspace', id: scope.id }
+    : topicId ? { kind: 'topic', id: topicId } : null;
+  const address = inline && source?.kind === 'message' ? () => imageAddress({ attachment, source_ref: source })
+    : source?.kind === 'message' && topicId ? () => placeLink({ kind: 'topic', id: topicId, message: source.id })
+    : source?.kind === 'memory' && pageScope ? () => placeLink({ ...pageScope, page: source.id })
+    : null;
+  const read = () => readInTurn(async () => {
+    if (!current()) throw Error('This attachment is no longer displayed.');
+    const media = await api.media(instanceId, attachment, source, { messagePicture: inline });
+    return { ...media, attachment };
+  });
+  const label = inline ? 'Image' : fileKind(attachment) === 'PDF' ? 'PDF' : 'File';
+  return { inline, label, current, notice, address, read };
+}
+
+export function wireFileOpen(control, options) {
+  const { attachment, source, api, instanceId, current, notice } = options;
+  const actions = attachmentActions(options), doc = control.ownerDocument;
+  const open = () => {
+    if (!current()) return;
+    if (attachment.content_type === 'application/pdf' && source) {
+      try { api.openPdfPreview(instanceId, attachment, source, doc); notice(''); }
+      catch (error) { notice(error); }
+      return;
+    }
+    return openAttachment(control, { name: attachment.name, size: attachment.size_bytes,
+      read: async () => (await actions.read()).blob, current, notice });
+  };
+  control.onclick = event => { event.preventDefault(); event.stopPropagation(); return open(); };
+  return { ...actions, open };
+}
+
+export function sentFileTile(control, options) {
+  const { attachment } = options;
+  const key = JSON.stringify([attachment.name, attachment.content_type]);
+  if (control.dataset.fileTile !== key) {
+    paintFileTile(control.ownerDocument, control, { name: attachment.name, kind: fileKind(attachment) });
+    control.dataset.fileTile = key;
+    control.classList.add('sent-file-tile');
+    control.setAttribute('aria-label', `Open ${attachment.name} in a new tab`);
+  }
+  bindAttachmentMenu(control, wireFileOpen(control, options));
+  return control;
+}
+
+// A file page shows verified metadata and leaves saving the bytes to Download.
+// The only URL carrying file bytes has an opaque content type.
+export async function openAttachment(control, { name, size, read, current, notice }) {
   if (control.getAttribute('aria-busy') === 'true' || !current()) return;
   control.setAttribute('aria-busy', 'true');
+  let tab;
   try {
+    tab = control.ownerDocument.defaultView.open('about:blank', '_blank');
+    if (!tab) throw Error('Allow pop-ups to open the file.');
+    tab.opener = null;
+    const doc = tab.document;
+    doc.title = name;
+    doc.body.textContent = 'Opening file…';
     const bytes = await read();
-    if (!current()) return;
-    const doc = control.ownerDocument;
-    const url = doc.defaultView.URL.createObjectURL(bytes);
-    const link = doc.createElement('a');
-    link.href = url;
-    link.download = name;
-    try { link.click(); }
-    finally { doc.defaultView.setTimeout(() => doc.defaultView.URL.revokeObjectURL(url), 1000); }
+    if (tab.closed) return;
+    if (!current()) { tab.close(); return; }
+    const main = doc.createElement('main'), title = doc.createElement('h1'), details = doc.createElement('p');
+    const download = doc.createElement('a');
+    title.textContent = name;
+    details.textContent = fileSize(size ?? bytes.size);
+    download.href = tab.URL.createObjectURL(bytes.slice(0, bytes.size, 'application/octet-stream'));
+    download.download = name;
+    download.textContent = 'Download';
+    main.className = 'attachment-file-page';
+    main.append(title, details, download);
+    const styles = doc.createElement('link');
+    styles.rel = 'stylesheet';
+    styles.href = new URL('/aim.css', control.ownerDocument.location.href).href;
+    doc.head.append(styles);
+    doc.body.replaceChildren(main);
     notice('');
   } catch (error) {
+    tab?.close();
     if (current()) notice(error);
   } finally {
     control.removeAttribute('aria-busy');

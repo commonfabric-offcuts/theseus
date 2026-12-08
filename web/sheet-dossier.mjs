@@ -14,6 +14,9 @@ import { samePin } from './upload-state.mjs';
 import { SheetDossierReply } from './sheet-dossier-reply.mjs';
 import { AWAITING_WORDS } from './card-reading.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
+import { isPictureAttachment } from './api.mjs';
+import { attachmentActions, bindAttachmentMenu, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
+import { paintThumb } from './image-pick.mjs';
 
 export function conversationReadThrough(api, bootstrap) {
   return new ReadThrough({ send: (topicId, from, seq, versions) => {
@@ -407,7 +410,7 @@ export class SheetDossier {
         item = { ...item, reactions: learned };
       }
       const signature = JSON.stringify([item.author_id, item.writer_id, item.sent_ms, item.body, item.revision, item.preview, item.reply_basis, item.struck,
-        item.withheld, item.removal, item.attachments?.length, item.acts?.cover, item.acts?.answered_choices,
+        item.withheld, item.removal, item.attachments, item.acts?.cover, item.acts?.answered_choices,
         item.acts?.answered_choices_at_ms, item.acts?.cover_revision,
         item.intent, item.withdrawal, item.question, item.go_ahead,
         item.reactions?.answers, item.reactions?.answer_revision]);
@@ -430,13 +433,7 @@ export class SheetDossier {
         card.append(notice);
       } else {
         paintCardWords(card, item, cardWordOptions(item, { revision: item.revision, displayRules: this.displayRules?.() }));
-        const count = item.attachments?.length ?? 0;
-        if (count) {
-          const attachment = this.document.createElement('p');
-          attachment.className = 'sheet-dossier-attachment';
-          attachment.textContent = count === 1 ? 'Attachment in Conversation' : `${count} attachments in Conversation`;
-          card.append(attachment);
-        }
+        this.addAttachments(card, item);
         this.addDetails(card, item, rootId);
       }
       const entry = { item, card, mayRead: this.isReply(item, rootId), signature, awaitingReply };
@@ -478,6 +475,44 @@ export class SheetDossier {
     } else this.waitingMark.remove();
     if (earlier && top > 0) this.scroll.scrollTop = top + this.scroll.scrollHeight - height;
     returnFocus?.focus({ preventScroll: true });
+  }
+
+  addAttachments(card, item) {
+    if (!item.attachments?.length) return;
+    const doc = this.document, source = { kind: 'message', id: item.id };
+    const strip = doc.createElement('div'), status = doc.createElement('p');
+    strip.className = 'attachments sheet-dossier-attachment';
+    status.setAttribute('role', 'status');
+    status.hidden = true;
+    const current = () => card.isConnected && this.current() && this.entries.get(item.id)?.card === card;
+    const notice = failure => {
+      status.textContent = failure?.message ?? failure;
+      status.hidden = !failure;
+    };
+    for (const attachment of item.attachments) {
+      const inline = isPictureAttachment(attachment);
+      const options = { attachment, source, topicId: item.topic_id, instanceId: this.bootstrap.instance_id,
+        api: this.api, current, notice, inline };
+      if (attachment.removal) {
+        const removed = doc.createElement('span');
+        removed.textContent = removedAttachmentText(attachment);
+        strip.append(removed);
+      } else if (inline) {
+        const host = doc.createElement('span');
+        strip.append(host);
+        paintThumb(host, JSON.stringify([item.id, attachment.id, attachment.sha256]), async () => {
+          if (!current()) return null;
+          const media = await this.api.media(this.bootstrap.instance_id, attachment, source, { messagePicture: true });
+          return current() && media.inline ? media.blob : null;
+        }, undefined, { alt: attachment.name });
+        bindAttachmentMenu(host, { ...attachmentActions(options), anchor: () => host.querySelector('img') });
+      } else {
+        const tile = doc.createElement('button');
+        tile.type = 'button';
+        strip.append(sentFileTile(tile, options));
+      }
+    }
+    card.append(strip, status);
   }
 
   canThumb(item) {

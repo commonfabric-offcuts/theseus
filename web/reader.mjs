@@ -15,6 +15,7 @@ import { retiredName } from './retired-actors.mjs';
 import { timeNode } from './times.mjs';
 import { recipientChoices, writingState, pasteImageError, namedPastedImage, imageChoices, sourceChange, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows, openImage } from './image-rows.mjs';
+import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { WritingInput, onMac, selectAllKey, copyKey } from './writing-input.mjs';
 import { paintChanges } from './page-changes.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
@@ -44,7 +45,7 @@ const QUOTE_OFFERS = '#quote-selection,#reader-menu,#plus-button';
 const KEPT = 'Your reply to the last one is kept.';
 // A blocked image named where the save status sits, short enough for its one
 // line: "Finish IMG_3307.heic first". Send says the whole sentence when pressed.
-const BLOCKED = /^Finish or remove the image (.+) before sending\.$/;
+const BLOCKED = /^Finish or remove the (?:image|file) (.+) before sending\.$/;
 const shortBarrier = barrier => { const named = BLOCKED.exec(barrier); return named ? `Finish ${named[1]} first` : barrier; };
 
 const node = (tag, text, className) => {
@@ -204,26 +205,33 @@ export class Reader {
     pill.addEventListener('pointerleave', event => { if (event.buttons) letGo(); });
     pill.onclick = () => this.quote();
     this.$('send-reply').onclick = () => this.mode === 'note' ? this.saveNote() : this.send(false);
-    // Add image, or Paste image when the clipboard is known to hold one
-    // (image-pick.mjs); Choose file beside it then still opens the picker.
-    this.$('add-image').onclick = async () => {
-      if (!this.admits()) return;
-      if (this.pasteReady) {
-        const file = await clipboardImage();
-        if (file) { await this.addImages([namedPastedImage(file)]); return; }
-        this.pasteReady = false; this.paintStatus();
-      }
-      this.chooseFile();
+    const acceptsFiles = () => this.mode === 'reply' && this.admits() && !this.writingReadOnly() && !this.editor.imageReservation;
+    listenForFileDrop(this.field, acceptsFiles, async files => {
+      const editor = this.editor, presentation = this.presentation;
+      const uploads = this.callbacks.uploads?.(editor);
+      if (!uploads) return;
+      try { await uploads.chooseFiles(uploads.reserve(presentation), files); }
+      catch (error) { if (this.admits(editor, presentation)) this.notice(error); }
+      finally { this.paintStatus(); }
+    });
+    showFilePickerHint(this.$('plus-panel')?.querySelector('.plus-path-hint'));
+    this.$('add-image').onclick = () => { if (acceptsFiles()) this.chooseFile(); };
+    this.$('choose-image').onclick = async () => {
+      const editor = this.editor, presentation = this.presentation;
+      if (!acceptsFiles()) return;
+      const file = await clipboardImage();
+      if (!this.admits(editor, presentation) || this.mode !== 'reply') return;
+      if (file) await this.addImages([namedPastedImage(file)]);
+      else { this.pasteReady = false; this.paintStatus(); }
     };
-    this.$('choose-image').onclick = () => { if (this.admits()) this.chooseFile(); };
     this.field.addEventListener('focus', () => this.checkClipboard());
     window.addEventListener('focus', () => { if (this.dialog.open) this.checkClipboard(); });
     this.$('cancel-image').onclick = () => { this.cancelImagePicker(); this.$('add-image').focus(); };
     this.$('image-file').addEventListener('cancel', () => this.cancelImagePicker());
     this.$('image-file').onchange = async event => {
-      const picker = this.imagePicker, file = event.target.files?.[0]; this.imagePicker = null;
-      if (!picker) { if (file) this.notice('That image selection expired. Choose it again.'); return; }
-      try { await picker.uploads.choose(picker.token, file); }
+      const picker = this.imagePicker, files = [...(event.target.files ?? [])]; this.imagePicker = null;
+      if (!picker) { if (files.length) this.notice('That file selection expired. Choose it again.'); return; }
+      try { await picker.uploads.chooseFiles(picker.token, files); }
       catch (error) { this.notice(error); }
       finally { this.paintStatus(); }
     };
@@ -1211,7 +1219,6 @@ export class Reader {
     const note = this.mode === 'note';
     this.$('add-image').hidden = note || Boolean(editor.imageReservation);
     this.$('add-image').disabled = state.addDisabled;
-    this.$('add-image').textContent = this.pasteReady ? 'Paste image' : 'Add image';
     this.$('choose-image').hidden = this.$('add-image').hidden || !this.pasteReady;
     this.$('choose-image').disabled = state.addDisabled;
     this.$('cancel-image').hidden = note || !editor.imageReservation;

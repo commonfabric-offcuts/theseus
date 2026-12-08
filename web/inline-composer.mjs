@@ -19,6 +19,7 @@ import { PencilSearch } from './pencil-search.mjs';
 import { PencilConversation } from './pencil-conversation.mjs';
 import { SheetDossier } from './sheet-dossier.mjs';
 import { holdsWriting } from './editor.mjs';
+import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   clientX >= left && clientX < right && clientY >= top && clientY < bottom;
@@ -187,27 +188,25 @@ export class InlineComposer {
       this.root.ownerDocument.addEventListener('keydown', this.pencilKey, true);
     }
     this.field.addEventListener('paste', event => this.paste(event));
-    this.field.addEventListener('dragover', event => {
-      if (this.admits() && !this.state().addDisabled && [...(event.dataTransfer?.items ?? [])].some(item => item.type.startsWith('image/'))) event.preventDefault();
+    listenForFileDrop(this.field, () => this.admits() && !this.state().addDisabled, async files => {
+      const p = this.presentation, editor = this.editor;
+      try {
+        const uploads = this.callbacks.uploads(editor);
+        await uploads.chooseFiles(uploads.reserve(p), files);
+      } catch (error) { this.notice(error, p, editor); }
+      finally { this.paintStatus(); }
     });
-    this.field.addEventListener('drop', event => {
-      const files = [...(event.dataTransfer?.files ?? [])].filter(file => file.type.startsWith('image/'));
-      if (!files.length) return;
-      event.preventDefault(); return this.addImages(files);
-    });
+    showFilePickerHint(this.$('plus-panel')?.querySelector('.plus-path-hint'));
     this.$('send').onclick = () => this.send();
-    // Add image, or Paste image when the clipboard is known to hold one;
-    // Choose file beside it then still opens the picker.
-    this.$('add-image').onclick = async () => {
-      if (!this.admits() || this.state().addDisabled) return;
-      if (this.pasteReady) {
-        const file = await clipboardImage();
-        if (file) { await this.addImages([namedPastedImage(file)]); return; }
-        this.pasteReady = false; this.paintStatus();
-      }
-      this.chooseFile();
+    this.$('add-image').onclick = () => this.chooseFile();
+    this.$('choose-image').onclick = async () => {
+      const p = this.presentation, editor = this.editor;
+      if (!this.admits(p, editor) || this.state().addDisabled) return;
+      const file = await clipboardImage();
+      if (!this.admits(p, editor)) return;
+      if (file) await this.addImages([namedPastedImage(file)]);
+      else { this.pasteReady = false; this.paintStatus(); }
     };
-    this.$('choose-image').onclick = () => this.chooseFile();
     this.chooseFile = () => {
       const p = this.presentation, editor = this.editor;
       if (!this.admits(p, editor) || this.state().addDisabled) return;
@@ -223,9 +222,9 @@ export class InlineComposer {
     };
     this.$('image-file').addEventListener('cancel', () => this.cancelPicker());
     this.$('image-file').onchange = async event => {
-      const picker = this.imagePicker, file = event.target.files?.[0]; this.imagePicker = null;
+      const picker = this.imagePicker, files = [...(event.target.files ?? [])]; this.imagePicker = null;
       if (!picker) return;
-      try { await picker.uploads.choose(picker.token, file); }
+      try { await picker.uploads.chooseFiles(picker.token, files); }
       catch (error) { this.notice(error, picker.p, picker.editor); }
       finally { this.paintStatus(); }
     };
@@ -711,7 +710,6 @@ export class InlineComposer {
     this.$('recipient-input').disabled = state.readOnly;
     this.paintChoice(state.readOnly);
     this.$('add-image').hidden = Boolean(editor.imageReservation); this.$('add-image').disabled = state.addDisabled;
-    this.$('add-image').textContent = this.pasteReady ? 'Paste image' : 'Add image';
     this.$('choose-image').hidden = this.$('add-image').hidden || !this.pasteReady; this.$('choose-image').disabled = state.addDisabled;
     this.$('cancel-image').hidden = !editor.imageReservation;
     const review = this.callbacks.reviewState?.(editor);

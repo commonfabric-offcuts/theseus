@@ -35,6 +35,9 @@ import { panes } from './panes.mjs';
 import { ImageRailMenu } from './image-rail-menu.mjs';
 import { WorkspaceLinks } from './workspace-links.mjs';
 import { RailFiles } from './rail-files.mjs';
+import { paintFileTile } from './file-tile.mjs';
+import { wireFileOpen } from './attachment-open.mjs';
+export { paintFileTile } from './file-tile.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { dismissMenuIn } from './message-menu.mjs';
@@ -173,26 +176,6 @@ const element = (doc, tag, props = {}, ...children) => {
 };
 const plainClick = event => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 const settle = promise => promise.then(value => ({ value }), error => ({ error }));
-
-function fileGlyph(doc) {
-  const ns = 'http://www.w3.org/2000/svg';
-  const icon = doc.createElementNS(ns, 'svg'), path = doc.createElementNS(ns, 'path');
-  for (const [key, value] of Object.entries({ viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-    'stroke-width': '1.3', 'aria-hidden': 'true' })) icon.setAttribute(key, value);
-  path.setAttribute('d', 'M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13');
-  icon.append(path);
-  return icon;
-}
-
-export function paintFileTile(doc, link, { name, kind, words = name, time }) {
-  link.className = 'thumb file-tile';
-  link.title = name;
-  link.setAttribute('aria-label', name);
-  link.replaceChildren(element(doc, 'span', { className: 'file-kind' }, fileGlyph(doc), kind),
-    element(doc, 'span', { className: 'file-name' }, words));
-  if (time) link.append(time);
-  return link;
-}
 
 export class ThingsRail {
   constructor({ host, backdrop, storage = null, doc = host.ownerDocument, win = doc.defaultView }) {
@@ -1218,23 +1201,22 @@ export class ThingsRail {
             this.message.hidden = false;
           } else if (last && this.message.textContent === last) this.message.hidden = true;
         };
-        link.onclick = event => {
-          if (!plainClick(event)) return;
-          event.preventDefault();
-          if (!current()) return;
-          try {
-            api.openPdfPreview(bootstrap.instance_id, attachment, image.source_ref, doc);
-            notice('');
-          } catch (error) { notice(error); }
-        };
+        wireFileOpen(link, { attachment, source: image.source_ref, topicId: image.topic_id, api,
+          instanceId: bootstrap.instance_id, current, notice });
         return markFile(link, image);
       }
       if (image.download) {
         const name = attachment.name ?? 'Attachment';
-        const link = paintFileTile(doc, this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, ''),
+        const link = paintFileTile(doc, element(doc, 'a', {
+          href: routeHref({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }),
+        }),
           { name, kind: 'FILE' });
         link.dataset.railFile = attachment.id;
         link.railFile = image;
+        const current = () => link.isConnected && this.handles === handles &&
+          handles.current?.() !== false && handles.readable?.() !== false;
+        wireFileOpen(link, { attachment, source: image.source_ref, topicId: image.topic_id, api,
+          instanceId: bootstrap.instance_id, current, notice: error => { if (error) this.imageMenus.notice(error.message); } });
         return markFile(link, image);
       }
       const label = `${attachment.name ?? 'Image'}, from ${image.author_id === reader ? 'you' : image.author_id}, ${datedTime(image.sent_ms)}`;
