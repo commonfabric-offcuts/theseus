@@ -102,6 +102,38 @@ class OwnerSignalCase(ReaderCase):
             self.assertNotIn("preview preference", batches["other-reader"]["body"])
             self.assertIsNone(self.store.claim_owner_signal(guard, token, revisions)["batch"])
 
+    def test_no_agent_notified_coexists_with_human_delivery_and_signal(self):
+        self.configure_second_wait_recipient()
+        self.participation("other-reader", True)
+        self.participation("agent-a", False)
+
+        def card(actor, message):
+            items = self.store.view(actor, "topic_messages", {"topic_id": "t1"})["items"]
+            return next(item for item in items if item["id"] == message)
+
+        def deliveries(message):
+            return self.sql("SELECT recipient_id, revision FROM deliveries WHERE message_id=?", (message,))
+
+        alone = self.post_addressed("owner", [], "A note for people in this topic.")["message_id"]
+        self.assertIn(("other-reader", 1), deliveries(alone))
+        self.assertTrue(card("owner", alone)["no_agent_notified"])
+        self.assertFalse(card("other-reader", alone)["no_agent_notified"])
+
+        self.participation("agent-a", True)
+        mixed = self.post_addressed("owner", [], "A note with an active agent in this topic.")["message_id"]
+        self.assertIn(("agent-a", 1), deliveries(mixed))
+        self.assertTrue(card("owner", mixed)["awaiting_reply"])
+        self.assertFalse(card("owner", mixed)["no_agent_notified"])
+
+        self.sql("UPDATE actors SET enabled=0 WHERE id='agent-a'")
+        told = self.post_addressed("owner", ["other-reader"], "Your copy is ready.", intent="tell")["message_id"]
+        self.assertIn(("other-reader", 1), deliveries(told))
+        self.assertNotIn(("agent-a", 1), deliveries(told))
+        self.assertEqual(self.sql("SELECT key FROM metadata WHERE key=?", (NOTICE + f"mention:{told}:other-reader",)),
+                         [(NOTICE + f"mention:{told}:other-reader",)])
+        self.assertTrue(card("owner", told)["no_agent_notified"])
+        self.assertFalse(card("other-reader", told)["no_agent_notified"])
+
     def test_prepared_person_mention_queues_each_named_recipient(self):
         self.configure_second_wait_recipient()
         message = self.send("Both of you need this update", addressees=["tony", "other-reader"])["id"]
