@@ -97,19 +97,21 @@ class EmojiCase(ReactionCase):
         self.assertEqual(self.store.view("outsider", "emoji_suggestions", {})["emoji"], [])
 
     def test_schema_step_preserves_existing_rows_and_keeps_removed_revisions(self):
-        from aim_next.migrations import MigrationError, migrate
+        from aim_next.emoji_reactions import EMOJI_UP
+        from aim_next.migrations import MigrationError, STEPS, migrate
+        predecessor = next(step[0] for step in STEPS if step[2] is EMOJI_UP)
         message = self.ask()
         self.committed(self.answer(message))
         self.committed(self.thumb(message))
         original = self.reactions(message)
-        migrate(self.path, "test-instance", self.binding, "93")
+        migrate(self.path, "test-instance", self.binding, predecessor)
         self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='message_emoji_reactions'"), [])
         migrate(self.path, "test-instance", self.binding)
         self.assertEqual(self.reactions(message), original)
         self.committed(self.react(message))
         self.committed(self.react(message, on=False, revision=1))
         with self.assertRaises(MigrationError) as error:
-            migrate(self.path, "test-instance", self.binding, "93")
+            migrate(self.path, "test-instance", self.binding, predecessor)
         self.assertEqual(error.exception.code, "RECORDS_WOULD_BE_LOST")
         self.assertEqual(self.reactions(message)["emoji_revisions"], {"🚀": 2})
 
