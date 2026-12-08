@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, select = '.'] = process.argv.slice(2);
+await mkdir(output, { recursive: true });
+const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const commit = async args => {
+  const receipt = await control(args);
+  assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  return receipt.result;
+};
+let browser;
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  for (const width of [390, 1280]) for (const colorScheme of ['light', 'dark']) {
+    const variant = `${width}-${colorScheme}`;
+    if (!new RegExp(select).test(variant)) continue;
+    const topic = `cover-window-${variant}`, north = topic + '-other';
+    const quote = 'The workshop meets at nine.';
+    await control({ method: 'navigation_topics', topics: [
+      { id: topic, title: 'Workshop plan' }, { id: north, title: 'Other workshop' },
+    ] });
+    const post = (suffix, body, args = {}) => commit({ method: 'agent_message', sender: agent, join: true,
+      topic_id: topic, operation_id: topic + suffix, source: 'topic', body,
+      divergence_reason: 'Isolated cover-window example.', ...args });
+    const { message_id: root } = await post('-root', 'Workshop plan');
+    const write = (suffix, args) => commit({ method: 'stack_act', sender: agent, kind: 'stack.cover',
+      message_id: root, operation_id: topic + suffix, args });
+    const initial = await write('-cover', {
+      nature: 'Build', stands: quote, sections: { how: '| Slot | Work |\n| --- | --- |\n| Now | Check the agenda |\n| Next | Pick the room |' },
+    });
+    const ask = 'Which room should the workshop use?';
+    await post('-ask', ask, { whole_topic: true, post_args: {
+      reply_to: root, intent: 'ask', addressees: [actor], reply_without_quote: 'Choose a room for the workshop.',
+      ask_wait: { root_id: root, cover_revision: initial.cover_revision,
+        questions: [{ actor_id: actor, text: ask, options: ['Use Room A', 'Use Room B'], default: 'Use Room A', reason: null }] },
+    } });
+    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme,
+      hasTouch: width === 390, reducedMotion: 'reduce' });
+    try {
+      const page = await context.newPage(), pageErrors = [], reads = [];
+      page.setDefaultTimeout(10_000);
+      page.on('pageerror', error => pageErrors.push(error.message));
+      page.on('request', req => { if (req.url().endsWith('/api/view')) reads.push(req.postDataJSON()); });
+      await page.goto(origin + '/?topic=' + topic);
+      await page.locator('body[data-ready=true]').waitFor();
+      const section = page.locator(`#messages .reply-stack[data-dossier="${root}"]`);
+      const inline = section.locator(':scope > .dossier-cover');
+      const popup = page.locator(`.message-window[data-window-cover="${root}"]`);
+      const inside = popup.locator('.dossier-cover');
+      const toggle = popup.locator('.message-window-title');
+      const pop = inline.getByRole('button', { name: 'Pop out cover' });
+      await inline.waitFor();
+      await inline.evaluate(node => { window.originalCover = node; });
+      assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), colorScheme === 'dark');
+      assert.equal(await inline.locator('.cover-pop-out').count(), 1, 'the live cover has a pop-out control');
+      if (width === 390) {
+        assert.equal(await pop.isVisible(), false);
+        const header = await inline.locator('[data-cover-window-handle]').first().boundingBox();
+        await page.mouse.move(header.x + 10, header.y + 7);
+        await page.mouse.down();
+        await page.mouse.move(header.x + 60, header.y + 32, { steps: 5 });
+        await page.mouse.up();
+        assert.equal(await popup.count(), 0);
+        await page.evaluate(() => getSelection()?.removeAllRanges());
+        assert.deepEqual(pageErrors, []);
+        await page.screenshot({ path: join(output, variant + '-feed.png') });
+        console.log(variant + ' passed');
+        continue;
+      }
+      await pop.focus();
+      const startReads = reads.length;
+      await pop.press('Enter');
+      await popup.waitFor();
+      assert.equal(await inline.count(), 0);
+      assert.equal(await inside.evaluate(node => node === window.originalCover), true);
+      assert.match(await popup.locator('.cover-window-newest').textContent(), /Newest: .+Which room/);
+      assert.equal(Math.round((await popup.boundingBox()).width), 400);
+      assert.equal(reads.slice(startReads).filter(read => read?.args?.dossier_id === root || read?.name === 'dossier_cover').length, 0);
+
+      const answer = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'message.choose');
+      await inside.getByRole('button', { name: 'Use Room B' }).click();
+      const answerReceipt = await (await answer).json();
+      assert.equal(answerReceipt.status, 'committed', JSON.stringify(answerReceipt));
+      await inside.locator('.ask-choice-chip[data-result=chosen]').filter({ hasText: 'Use Room B' }).waitFor();
+      assert.equal(await inside.evaluate(node => node === window.originalCover), true);
+      const request = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'stack.cover_refresh');
+      await popup.locator('.cover-window-refresh button').click();
+      const refreshReceipt = await (await request).json();
+      assert.equal(refreshReceipt.status, 'committed', JSON.stringify(refreshReceipt));
+      await popup.getByText('↻ Asked just now', { exact: true }).waitFor();
+      await write('-refreshed', { stands: quote + ' The room is booked.' });
+      await inside.getByText('The room is booked.', { exact: false }).first().waitFor();
+      await popup.getByText('↻ Ask for update', { exact: true }).waitFor();
+      assert.equal(await inside.evaluate(node => node === window.originalCover), true);
+
+      await toggle.click();
+      const arriving = await post('-later', 'Bring the updated agenda.', {
+        reply_to: root, reply_without_quote: 'The new agenda is part of this dossier.', addressees: [actor], intent: 'tell',
+      });
+      try { await popup.getByText('↩ 1 new', { exact: true }).waitFor(); }
+      catch (error) {
+        console.error(await popup.textContent(), await section.locator(`[data-id="${arriving.message_id}"]`).count(), pageErrors);
+        throw error;
+      }
+      assert.equal(await popup.locator('[data-floating-entry]').count(), 0);
+      await page.screenshot({ path: join(output, variant + '-folded.png') });
+      await toggle.click();
+      await popup.getByText(/Newest: .*Bring the updated agenda/).waitFor();
+      await popup.getByRole('button', { name: 'Open dossier ›' }).click();
+      await section.locator(`[data-id="${arriving.message_id}"]`).first().waitFor({ state: 'attached' });
+      assert.equal(await popup.count(), 1);
+      await page.screenshot({ path: join(output, variant + '-cover.png') });
+      const coverWords = inside.locator('.cover-stands');
+      await coverWords.click({ button: 'right' });
+      const menu = page.locator('.message-menu-list');
+      await menu.getByRole('menuitem', { name: 'Copy text', exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      await coverWords.evaluate((words, passage) => {
+        const walker = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const start = node.textContent.indexOf(passage);
+          if (start < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, start);
+          range.setEnd(node, start + passage.length);
+          const selection = getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          return;
+        }
+        throw Error('The authored passage was not drawn.');
+      }, quote);
+      await page.keyboard.press('Enter');
+      const writer = section.locator(`#reply-${root}-writing-body`);
+      await writer.waitFor();
+      assert.match(await writer.inputValue(), /> The workshop meets at nine\./);
+      await writer.fill('');
+      await writer.press('Escape');
+
+      const box = await popup.locator('.message-window-header').boundingBox();
+      await page.mouse.move(box.x + 18, box.y + 14);
+      await page.mouse.down();
+      await page.mouse.move(box.x - 31, box.y + 98, { steps: 6 });
+      await page.mouse.up();
+      const handle = await popup.locator('.message-window-resize').boundingBox();
+      await page.mouse.move(handle.x + 10, handle.y + 10);
+      await page.mouse.down();
+      await page.mouse.move(handle.x + 64, handle.y + 60, { steps: 6 });
+      await page.mouse.up();
+      const saved = await popup.boundingBox();
+      assert.ok(saved.width > 400);
+      await toggle.click();
+      await page.reload();
+      await popup.waitFor();
+      assert.equal(await popup.getAttribute('data-folded'), 'true');
+      assert.equal(Math.round((await popup.boundingBox()).width), Math.round(saved.width));
+      const outline = id => page.locator(`#outline a[data-topic-id="${id}"]`);
+      if (!await outline(north).isVisible())
+        await page.locator('#outline button.ol-disclosure[aria-controls="ol-topics-w1"]').click();
+      await outline(north).click();
+      await page.waitForURL(url => url.searchParams.get('topic') === north);
+      await page.locator('body[data-ready=true]').waitFor();
+      assert.equal(await popup.count(), 0);
+      await outline(topic).click();
+      await page.waitForURL(url => url.searchParams.get('topic') === topic);
+      await popup.waitFor();
+      assert.equal(await popup.getAttribute('data-folded'), 'true');
+      await toggle.press('Escape');
+      await inline.waitFor();
+      const header = await inline.locator('[data-cover-window-handle]').first().boundingBox();
+      await page.mouse.move(header.x + 8, header.y + 8);
+      await page.mouse.down();
+      await page.mouse.move(header.x + 60, header.y + 35, { steps: 6 });
+      await page.mouse.up();
+      await popup.waitFor();
+      await popup.getByRole('button', { name: /Bring back/ }).click();
+      await inline.waitFor();
+      assert.deepEqual(pageErrors, []);
+      console.log(variant + ' passed');
+    } finally { await context.close(); }
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null }, errors());
+}

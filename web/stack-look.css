@@ -1604,3 +1604,25 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 @media(hover:none),(any-pointer:coarse){
   .message-window-reference>.message-window-return{min-height:44px}
 }
+
+@media(min-width:761px) and (any-pointer:fine){
+  .dossier-cover:is(:hover,:focus-within) .cover-pop-out{opacity:1}
+  .dossier-cover [data-cover-window-handle],.cover-pop-out{cursor:grab}
+}
+.message-window .cover-pop-out,
+.message-window[data-window-cover] .cover-footer-meta>.cover-refresh,
+.message-window[data-folded=true] .cover-window-refresh{display:none}
+.message-window[data-window-cover] .message-window-byline,
+.message-window[data-window-cover] .message-window-preview{display:block}
+.message-window[data-window-cover] .message-window-title{flex-basis:8rem}
+.message-window[data-window-cover] .message-window-actions{margin-inline-start:auto}
+.message-window-body>.dossier-cover{padding:.6rem;max-height:none;overflow:visible}
+.message-window[data-window-cover] .message-window-footer{display:flex;align-items:center;gap:.4rem;min-width:0}
+.message-window[data-window-cover] .message-window-footer[hidden]{display:none}
+.cover-window-newest{display:flex;gap:.18rem;flex:1;min-width:0;align-items:baseline;
+  font-size:.8rem;color:#c2cdce;white-space:nowrap;overflow:hidden}
+.cover-window-newest time{flex:none}
+.cover-window-author,.cover-window-excerpt{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cover-window-author{max-width:33%}
+.cover-window-open{flex:none;white-space:nowrap}
+.cover-window-refresh .cover-refresh-glyph{width:auto;min-width:0;white-space:nowrap}

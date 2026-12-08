@@ -2388,6 +2388,9 @@ function paintStack(section, stack, byId, context) {
     if (previous !== p.cover) previous?.remove();
     p.coverKey = key;
   }
+  const coverSlot = p.cover && (state.on?.coverSlot?.(p.cover, {
+    rootId, section, name: shown.name, cover, head: stack.head, replies: stack.replies,
+  }) ?? p.cover);
   // The cover precedes every message; adjacent message faces overlap as usual.
   let previousFace = whole ? head : null;
   for (const entry of withEchoes) {
@@ -2411,7 +2414,7 @@ function paintStack(section, stack, byId, context) {
   p.requestLine = !p.cover && firstTarget ? refreshLine(doc, firstTarget, coverContext) : null;
   section.dataset.askCover = String(Boolean(coverTools.get(p.tools)?.node));
   paintFolderColor(section, stack, colorOf);
-  reconcile(section, [...(separate ? [p.header] : []), ...(p.cover ? [p.cover] : []), ...(recordToggle ? [recordToggle] : []),
+  reconcile(section, [...(separate ? [p.header] : []), ...(coverSlot ? [coverSlot] : []), ...(recordToggle ? [recordToggle] : []),
     ...(coverDisclosure ? [coverDisclosure] : []), ...(coverRows.length ? [p.coverChanges] : []),
     ...(p.requestLine ? [p.requestLine] : []), ...(headEcho ? [headEcho] : []), head,
     ...(pendingPeek === head ? [pendingPair] : []),
