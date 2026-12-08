@@ -1073,7 +1073,7 @@ const cardsSeen = (shown, test) => entries => {
   noteRead();
 };
 function observeReadEntry(entry) {
-  if (readingStopped) return;
+  if (readingStopped || Object.hasOwn(entry.dataset, 'exchangePlaceholder')) return;
   cardObserver?.observe(entry); middleObserver?.observe(entry);
 }
 function forgetReadEntry(entry) {
@@ -2335,18 +2335,19 @@ function paintViews(kind, reactionId = null) {
   let following = $('messages').firstElementChild;
   const messages = renderedMessages;
   for (const item of messages ? [...messages.values()].sort((a, b) => b.seq - a.seq) : []) {
-    let entry = messageEntries.get(item.id);
-    if (!entry) {
+    let card = messageEntries.get(item.id);
+    if (!card) {
       const defer = item.dossier_exchange?.labelled && item.author_id !== bootstrap.actor &&
         !item.yours?.note && !item.yours?.reply && !item.removal;
-      entry = defer ? exchangePlaceholder(item) : messageCards.create(item);
+      const entry = defer ? exchangePlaceholder(item) : messageCards.create(item);
       // Insert before the composer, retaining the message's ordinary sequence.
       while (following && following !== $('new-message-sheet') && !(Number(following.dataset.seq) < item.seq)) following = following.nextElementSibling;
       $('messages').insertBefore(entry, following);
       messageEntries.set(item.id, entry);
       observeReadEntry(entry);
+      card = entry;
     }
-    if (!Object.hasOwn(entry.dataset, 'exchangePlaceholder')) paintMessageEntry(entry, item, messages);
+    if (!Object.hasOwn(card.dataset, 'exchangePlaceholder')) paintMessageEntry(card, item, messages);
     // A whispered answer arrived: the whisper it answers no longer waits for one.
     const asked = item.whisper && item.reply_to ? views.messages.get(item.reply_to) : null;
     if (asked?.no_answer && item.author_id === asked.private_to) {

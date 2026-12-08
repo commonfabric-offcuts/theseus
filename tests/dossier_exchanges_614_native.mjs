@@ -202,6 +202,17 @@ try {
       await dossier.locator('.stack-exchange[data-state=moved_on]').screenshot({ path: join(output, name + '-moved-on.png') });
       await continued.click();
       await page.waitForFunction(id => document.activeElement?.closest('.reply-stack')?.dataset.dossier === id, destination);
+      if (mode === 'long') {
+        const draft = 'Keep this reply on the supplies card.';
+        await control({ method: 'private_writing', message_id: supplies, kind: 'reply', body: draft,
+          operation_id: name + '-saved-reply' }).then(committed);
+        await page.goto(`${origin}/?topic=${topic}&message=${root}&land=dossier`);
+        const reply = dossier.locator(`.message-card[data-id="${supplies}"] .card-reply-composer textarea`);
+        await reply.waitFor();
+        assert.equal(await reply.inputValue(), draft);
+        assert.equal(await reply.evaluate(field => document.activeElement === field), false);
+        assert.equal(await controls.first().getAttribute('aria-expanded'), 'true');
+      }
       assert.deepEqual(pageErrors, []);
       report.push({ name, reads: reads.slice(0, start), disclosureReads: reads.slice(start).filter(read => read.args.dossier_id === root) });
       console.log(`${name}: exchange disclosures, lazy cards, live arrival and continuation`);
