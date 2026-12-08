@@ -208,7 +208,7 @@ export class NotebookPage extends DeckPage {
     this.openingLoad=this.loadPage(true, initialSource).finally(()=>{this.openingLoad=null;});
     return this.openingLoad;
   }
-  async loadPage(opening, initialSource = null) {
+  async loadPage(opening, prepared = null) {
     if (opening) {
       try {
         await this.deleteUI?.beforeOpen(this.item);
@@ -221,13 +221,34 @@ export class NotebookPage extends DeckPage {
         this.store={get:async()=>null,put:async()=>{},close:()=>{}};
       }
       if(this.detached){this.store.close();return false;}
-      this.writing=new NotebookWriting({item:this.item,bootstrap:this.bootstrap,api:this.api,store:this.store,changed:()=>{if(!this.detached)this.writingChanged();this.deleteUI?.changed(this.writing);},
+      let preparing = Boolean(prepared), readAt = 0;
+      this.writing=new NotebookWriting({item:this.item,bootstrap:this.bootstrap,api:this.api,store:this.store,changed:()=>{
+        if(!this.detached && !preparing)this.writingChanged();
+        this.deleteUI?.changed(this.writing);
+      },
         reconcile:(base,mine,theirs)=>this.mergeIncoming(base,mine,theirs),localActive:()=>Boolean(this.editing&&this.boxChanged(this.editing))});
       if(this.unavailable)this.writing.readOnly=true;
-      await this.writing.open(undefined, initialSource);
+      await this.writing.open(undefined, prepared && (() => {
+        readAt = prepared.currentCommit();
+        return Number.isSafeInteger(prepared.confirmedThrough) && readAt <= prepared.confirmedThrough ? prepared.source : null;
+      }));
       if(this.detached)return false;
       await this.deleteUI?.register(this);
       if(this.detached)return false;
+      // Preparing the writer can wait for a device copy or persistence. Drain
+      // changes heard during these waits before publishing the first revision.
+      while (prepared && prepared.currentCommit() > readAt) {
+        readAt = prepared.currentCommit();
+        const current = await this.writing.refresh();
+        if (this.detached) return false;
+        if (!current) {
+          preparing = false;
+          this.writingChanged();
+          return false;
+        }
+      }
+      preparing = false;
+      if (prepared && !this.writing.base) this.writingChanged();
       globalThis.addEventListener('pagehide',()=>{this.writing.close();this.writing.serial.finally(()=>this.store.close());},{signal:this.listening.signal});
       globalThis.addEventListener('pageshow',event=>{if(event.persisted)globalThis.location.reload();},{signal:this.listening.signal});
     } else {

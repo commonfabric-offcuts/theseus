@@ -44,7 +44,7 @@ export function confirmTopicOpening(answer, bootstrap, topicId) {
     if (editor !== null && (editor?.instance_id !== bootstrap.instance_id || editor.source_ref?.kind !== 'topic' ||
         editor.source_ref.id !== topicId || editor.destination?.topic_id !== topicId)) return null;
     return { header, feed, checkpoint: checkpoint.checkpoint, actorCheckpoint: actor.checkpoint,
-      notebookVersion: checkpoint.covered_versions.notebook, editor };
+      notebookVersion: checkpoint.covered_versions.notebook, commit: answer.commit_seq, editor };
   } catch {
     return null;
   }

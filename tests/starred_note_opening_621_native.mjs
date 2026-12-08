@@ -15,7 +15,8 @@ const topic = 't-' + '1'.repeat(32), other = 't-' + '2'.repeat(32);
 const item = '621-starred-note', words = 'The note opens while reply recovery continues.';
 const reply = 'An unsent reply to keep in the composer.';
 const revised = 'The note changed before its owning topic opened.';
-const racingRevision = mode === 'revision', missingEditor = mode === 'editor-fallback';
+const lateRevision = mode === 'late-revision';
+const racingRevision = mode === 'revision' || lateRevision, missingEditor = mode === 'editor-fallback';
 const slowSheet = mode === 'slow-sheet' || mode === 'move-away';
 const leavingNote = mode === 'move-away', brokenJournal = mode === 'broken-journal';
 const report = { engine, width, mode, samples: [], errors: [] };
@@ -35,10 +36,14 @@ try {
     const receipt = await api.command({ v: 1, instance_id: instance, operation_id: crypto.randomUUID(), kind, target, args,
       expected: { ...expected, authority: { authority_id, authority_epoch } } });
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    return receipt;
   };
   await command('memory.create', { item_id: item, owner_scope: { kind: 'topic', id: topic } },
     { title: 'Starred test note', body: '## First card\n\n' + words + '\n', attachments: [], references: [] }, { item_revision: 0 });
   const noted = await api.view('memory_current', { item_id: item });
+  const reviseNote = () => command('memory.revise', { item_id: item }, {
+    title: 'Starred test note', body: '## First card\n\n' + revised + '\n', attachments: [], references: [],
+  }, { item_revision: noted.source_ref.revision });
   const starred = await api.command(notebookActionEnvelope(boot, item, noted, 'memory.star', { starred: true }));
   assert.equal(starred.status, 'committed', JSON.stringify(starred));
   await command('draft.save', { draft_id: crypto.randomUUID() }, {
@@ -49,7 +54,7 @@ try {
   browser = await browserType.launch({ executablePath: phone ? process.env.AIM_WEBKIT : process.env.AIM_CHROME });
   const context = await browser.newContext({ viewport: { width, height: 850 }, isMobile: phone, hasTouch: phone,
     reducedMotion: 'reduce' });
-  await context.addInitScript(({ instance, actor, item, words, revised, racingRevision, topic, slowSheet, brokenJournal }) => {
+  await context.addInitScript(({ instance, actor, item, words, revised, racingRevision, lateRevision, topic, slowSheet, brokenJournal }) => {
     localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
     const delayed = new WeakSet(), original = IDBIndex.prototype.getAll;
     if (brokenJournal) {
@@ -73,9 +78,13 @@ try {
     Object.defineProperty(IDBTransaction.prototype, 'oncomplete', { ...complete, set(callback) {
       complete.set.call(this, event => {
         const sample = window.noteSample;
-        if (slowSheet && sample && !sample.sheetDelayStarted && this.db.name === 'theseus-notebook-writing-v1' &&
+        if ((slowSheet || lateRevision) && sample && !sample.sheetDelayStarted && this.db.name === 'theseus-notebook-writing-v1' &&
             this.mode === 'readonly' && this.objectStoreNames.contains('writing')) {
           sample.sheetDelayStarted = performance.now();
+          if (lateRevision) {
+            window.resumeSheetRead = () => callback?.call(this, event);
+            return;
+          }
           return setTimeout(() => callback?.call(this, event), 1500);
         }
         if (!delayed.has(this)) return callback?.call(this, event);
@@ -99,12 +108,12 @@ try {
       };
       requestAnimationFrame(frame);
     }, true);
-  }, { instance, actor, item, words, revised, racingRevision, topic, slowSheet, brokenJournal });
+  }, { instance, actor, item, words, revised, racingRevision, lateRevision, topic, slowSheet, brokenJournal });
 
   page = await context.newPage();
   page.setDefaultTimeout(12000);
   const traffic = [];
-  if (racingRevision || missingEditor) {
+  if (mode === 'revision' || missingEditor) {
     let updated = false;
     await page.route('**/api/view', async route => {
       const query = route.request().postDataJSON();
@@ -116,9 +125,7 @@ try {
       }
       if (!updated && query.name === 'topic_opening' && query.args.topic_id === topic) {
         updated = true;
-        await command('memory.revise', { item_id: item }, {
-          title: 'Starred test note', body: '## First card\n\n' + revised + '\n', attachments: [], references: [],
-        }, { item_revision: noted.source_ref.revision });
+        await reviseNote();
       }
       await route.continue();
     });
@@ -132,7 +139,7 @@ try {
   const activate = locator => phone ? locator.tap() : locator.click();
   await page.goto(origin + '/?topic=' + other);
   await page.locator('body[data-ready=true]').waitFor();
-  const measureOpening = !['control', 'revision', 'editor-fallback'].includes(mode);
+  const measureOpening = !['control', 'revision', 'late-revision', 'editor-fallback'].includes(mode);
   for (let pass = 0; pass < (['candidate', 'control'].includes(mode) ? 2 : 1); pass++) {
     if (phone) await activate(page.locator('#rail-open'));
     const star = page.locator('#outline .ol-page[data-page-id="' + item + '"]');
@@ -145,6 +152,24 @@ try {
     recorded?.catch(() => {});
     await activate(star);
     const close = page.locator('#notebook-sheet-dialog .notebook-sheet-close');
+    if (lateRevision) {
+      await page.waitForFunction(() => typeof window.resumeSheetRead === 'function');
+      // The editor state and note have already arrived. Wait for this live
+      // revision to reach the browser before releasing its local device read.
+      const changed = page.waitForResponse(async response => {
+        const request = response.request();
+        if (!response.ok() || new URL(request.url()).pathname !== '/api/view' ||
+            request.postDataJSON()?.name !== 'changes') return false;
+        const changes = await response.json().catch(() => null);
+        return changes?.items?.some(change => change.resource_kind === 'memory' &&
+          change.resource_id === item && change.version === noted.source_ref.revision + 1);
+      });
+      changed.catch(() => {});
+      const receipt = await reviseNote();
+      assert.equal(receipt.result.revision, noted.source_ref.revision + 1);
+      await changed;
+      await page.evaluate(() => window.resumeSheetRead());
+    }
     if (leavingNote) {
       await page.waitForFunction(() => window.noteSample?.sheetDelayStarted);
       await activate(close);

@@ -474,6 +474,7 @@ class Memory(MemoryTransfers):
         A source_ref without a revision never reads the latest one; this is asked for by name."""
         item = self._memory_identity(db, actor, args.get("item_id"))
         answer = self._memory_source(db, actor, {"kind": "memory", "id": item["id"], "revision": item["current_revision"]}, current=True)
+        answer["commit_seq"] = self._commit_seq(db)
         answer["relevant_versions"] = {"notebook": self._notebook_version(db, answer["owner_scope"])}
         return answer
 

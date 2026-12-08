@@ -52,6 +52,8 @@ page look changed again.
   only when that is asked for by name. Its `relevant_versions.notebook`
   names the version of the owning Notebook in the same read. A topic opening
   can reuse those words when it confirms the same owner and Notebook version.
+  The opening's `commit_seq` names that snapshot. If the browser hears a newer
+  content commit before the first draw, it checks the current page again.
 - View `memory_items`: each item carries `read_revision`, the viewer's own,
   `0` when they have not read it. A page is changed for the viewer when
   `0 < read_revision < revision`. A page never read is not marked: the light

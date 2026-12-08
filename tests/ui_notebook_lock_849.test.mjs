@@ -185,6 +185,48 @@ test('a commit during first paint refreshes the Notebook sheet after opening',as
   assert.equal(f.disk.requested.length,3,'follow refreshes the shared writer');
 });
 
+test('a reused Notebook source catches up to commits received before its first paint', async t => {
+  const f = await fixture(t);
+  f.owner.close();
+  await f.disk.lifetimes[0];
+  const registered = Promise.withResolvers(), finishRegister = Promise.withResolvers();
+  const reading = Promise.withResolvers(), finishRead = Promise.withResolvers();
+  let commit = 10, reads = 0;
+  const page = f.create('cards', {
+    register() { registered.resolve(); return finishRegister.promise; },
+    beforeOpen() {}, changed() {}, release() {}, retains() { return false; },
+  });
+  const view = page.api.view;
+  page.api = { ...page.api, view: async (...args) => {
+    const source = await view(...args);
+    if (args[0] === 'memory_current' && ++reads === 1) {
+      reading.resolve();
+      await finishRead.promise;
+    }
+    return source;
+  } };
+  const painted = [];
+  const changed = page.writingChanged.bind(page);
+  page.writingChanged = () => {
+    if (page.writing?.base) painted.push(page.writing.base.revision);
+    changed();
+  };
+  const opening = page.load({ source: structuredClone(f.source), currentCommit: () => commit, confirmedThrough: commit });
+  await registered.promise;
+  f.source.source_ref.revision = 2;
+  commit++;
+  finishRegister.resolve();
+  await reading.promise;
+  f.source.source_ref.revision = 3;
+  f.source.body = '## Third\n\nThe latest words.\n';
+  commit++;
+  finishRead.resolve();
+  assert.equal(await opening, true);
+  assert.equal(reads, 2);
+  assert.deepEqual([...new Set(painted)], [3]);
+  assert.equal(deckBody(page.deck), f.source.body);
+});
+
 test('returning to a Notebook sheet during its first open uses the same writer',async t=>{
   const f=await fixture(t);
   f.owner.close();await f.disk.lifetimes[0];

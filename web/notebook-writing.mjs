@@ -85,7 +85,7 @@ export class NotebookWriting {
         !Number.isSafeInteger(state.source_ref.revision))throw Error('The page status could not be confirmed.');
     this.observe(state);this.notify();
   }
-  async open(beforeRetry = async () => {}, initialSource = null) {
+  async open(beforeRetry = async () => {}, preparedSource = null) {
     const held = await this.store.get();
     if (held) {
       if (held.v !== 1 || !same(held.binding, this.binding)) throw Error('The saved writing belongs to a different Notebook page.');
@@ -96,13 +96,14 @@ export class NotebookWriting {
       // revision-fenced request decide access again, including old v1 journals.
     }
     // A kept operation can change the page. Its replay must be followed by a fresh read.
-    const reuse = initialSource && !this.actionPending && !this.deleteUndo?.undoRequested && !this.pending &&
-      initialSource.source_ref.revision >= (this.pageState?.source_ref.revision ?? 0);
+    const mayReuse = !this.actionPending && !this.deleteUndo?.undoRequested && !this.pending;
     await beforeRetry(this);
     if (this.actionPending) await this.retryAction();
     if (this.deleteUndo?.undoRequested) await this.finishDeleteUndo();
     if (this.pending) await this.flush();
-    await this.refresh(reuse ? initialSource : null);
+    const source = preparedSource?.();
+    const reuse = source && mayReuse && source.source_ref.revision >= (this.pageState?.source_ref.revision ?? 0);
+    await this.refresh(reuse ? source : null);
     if (this.dirty && !this.pending && !this.actionPending && !this.conflict && !this.readOnly) this.schedule();
     this.notify();
   }

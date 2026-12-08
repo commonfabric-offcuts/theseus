@@ -6230,6 +6230,8 @@ async function initialize() {
   const opening = openingId === topicId && !notebookReturning() ?
     (await preparedOpening?.snapshot(bootstrap)) ?? await readTopicOpening(api, bootstrap, topicId) : null;
   if (retired) return;
+  const latestContentCommit = () => live?.browserVersions?.content ?? live?.seq ?? 0;
+  let noteThrough = opening?.commit;
   // Reuse the confirmed page only while its owning Notebook is at the same
   // version. If the page moved meanwhile, its current owner still wins.
   if (pageAnchor && initialNote && (initialNote.source_ref?.id !== pageAnchor.id ||
@@ -6240,7 +6242,8 @@ async function initialize() {
     try {
       const resolved = await resolveTopicLink({ kind: 'topic', id: topicId, page: pageAnchor.id }, {
         read: (name, args) => api.view(name, args, { readClass: 'foreground' }), instanceId: bootstrap.instance_id,
-        current: () => !retired && landingSerial === arrivalNavigation, openedPage: page => { initialNote = page; },
+        current: () => !retired && landingSerial === arrivalNavigation,
+        openedPage: page => { initialNote = page; noteThrough = page.commit_seq; },
       });
       if (retired || !resolved) return;
       if (resolved.kind !== 'topic' || resolved.id !== topicId) { shell.leave(routeHref(resolved)); return; }
@@ -7025,7 +7028,8 @@ async function initialize() {
   const showArrivingNote = () => {
     if (!stillArriving()) return null;
     return run(async () => (initialNote
-      ? openNotebook(pageAnchor.id, { opener: $('main'), initialSource: initialNote })
+      ? openNotebook(pageAnchor.id, { opener: $('main'),
+        initialSource: { source: initialNote, currentCommit: latestContentCommit, confirmedThrough: noteThrough } })
       : openNotebook(pageAnchor.id, { opener: $('main') })));
   };
   const showNoteFirst = pageAnchor && !pageAnchor.revision && !opening?.editor;
