@@ -1,11 +1,9 @@
 export const ROLE_LABELS = {
-  design: 'Design', triage: 'Triage', filing: 'Filing', build: 'Build',
-  preview: 'Preview', audit: 'Audit', coordinate: 'Coordinate',
+  intake: 'Intake', build: 'Build', preview: 'Preview', audit: 'Audit', operate: 'Operate',
 };
 
 export const ROLE_COLORS = {
-  design: 'violet', triage: 'peach', filing: 'olive', build: 'blue',
-  preview: 'cyan', audit: 'rose', coordinate: 'green',
+  intake: 'olive', build: 'blue', preview: 'cyan', audit: 'rose', operate: 'green',
 };
 
 export function roleChips(doc, roles) {

@@ -1,8 +1,6 @@
-const roles = [
-  ['design', 'Design', 'violet'], ['triage', 'Triage', 'peach'], ['filing', 'Filing', 'olive'],
-  ['build', 'Build', 'blue'], ['preview', 'Preview', 'cyan'], ['audit', 'Audit', 'rose'],
-  ['coordinate', 'Coordinate', 'green'],
-];
+import { ROLE_COLORS, ROLE_LABELS } from './role-chips.mjs';
+
+const roles = Object.entries(ROLE_LABELS).map(([role, label]) => [role, label, ROLE_COLORS[role]]);
 const day = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric'});
 
 const node = (doc, tag, classname, words) => {

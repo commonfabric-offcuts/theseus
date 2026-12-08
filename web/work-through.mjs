@@ -591,6 +591,11 @@ export class WorkThroughPage {
       if (roleRoster.workspace_id !== this.scope) throw Error('The role assignments could not be confirmed.');
       const stations = Object.fromEntries(Object.entries(roleRoster.stations).map(
         ([station, indices]) => [station, indices.map(index => roleRoster.holders[index])]));
+      // The diagram has distinct work steps for these combined assignments.
+      if (stations.intake) {
+        stations.design = stations.preview;
+        stations.triage = stations.filing = stations.intake;
+      }
       const lanes = events.open_lanes;
       if (lanes) {
         const currentLanes = new Map(lanes.items.map(row => [row.piece_id, row]));
@@ -914,7 +919,7 @@ export class WorkThroughPage {
         at = station;
       }
     }
-    const stations = Object.keys(this.tools.stations);
+    const stations = Object.keys(this.tools.stations).filter(station => Object.hasOwn(STATIONS, station));
     if (this.run.mode !== 'live' || !stations.length) return at;
     const assigned = stations.filter(station => (!liveBuildLanes || station !== 'build')
       && this.tools.stations[station].some(holder => holder.actor_id === actor));

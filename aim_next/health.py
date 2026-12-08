@@ -59,7 +59,7 @@ from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
 from . import codex_quota, machine_health, mail_watcher_health, owner_signal, runner_faults
-from .agent_roles import role_holders, roles_in_mask
+from .agent_roles import ROLE_MASK_SQL, role_holders, roles_in_mask
 
 
 # Attempts that got through: a notice in the agent's chat, an earlier one leading there, the agent
@@ -983,7 +983,8 @@ class Health:
                 runner['prior']['fault'] = prior_fault
         agents = []
         rows = db.execute("SELECT a.id,a.name,s.recipient_id IS NOT NULL AS scheduled,s.next_due_ms,f.reached_ms,f.failed_ms,s.claim_until_ms, "
-                          "coalesce((SELECT role_mask FROM agent_role_versions WHERE actor_id=a.id ORDER BY version DESC LIMIT 1),0) AS role_mask "
+                          f"coalesce((SELECT {ROLE_MASK_SQL} FROM agent_role_versions WHERE actor_id=a.id "
+                          "ORDER BY version DESC LIMIT 1),0) AS role_mask "
                           "FROM actors a LEFT JOIN recipient_schedule s ON s.recipient_id=a.id LEFT JOIN wake_facts f ON f.recipient_id=a.id "
                           "WHERE a.kind='agent' AND a.enabled=1 AND NOT " + ACTOR_SEAT_ENDED + " ORDER BY a.id LIMIT ?",
                           (AGENT_LIMIT,)).fetchall()

@@ -703,21 +703,26 @@ can be reused and the retirement is visible on this outcome's team.
 
 ## Instance-wide agent roles
 
-Schema 83 records the set of roles for an agent as an attributed revision.
-The fixed roles are Design, Triage, Filing, Build, Preview, Audit and
-Coordinate. An agent can hold any combination, including none. The newest
-revision is the current set. Each previous set stays in history with its
-editor and time.
+An agent can hold Intake, Build, Preview, Audit and Operate, in any
+combination. The newest revision is the current set. Each previous set
+stays in history with its editor and time.
 
-The upgrade from schema 82 creates an empty role history. Existing agent
-and retirement records stay as written. Rollback to 82 is allowed while
-the history is empty. The first recorded revision holds the downgrade,
-including a revision that clears every role, because rollback would erase
-its recorded change.
+The catalog combines Triage and Filing into Intake, and Design and Preview
+into Preview. Either old assignment grants the combined role. Coordinate is
+retired, and its old assignments grant no role. Build and Audit keep their
+existing meaning. Operate records the holder of operating work.
+
+Schema 83 introduced role history. Rollback to 82 requires empty history.
+The catalog upgrade adds an Operate field with a default of zero and
+interprets the old bits on reads, including in role history. It keeps
+all existing rows and masks. Before any Operate assignment is recorded,
+rollback removes the new field and preserves the original role records.
+A recorded Operate assignment holds rollback even if the agent's latest
+revision clears it.
 
 Use `agent_roles.set` with target `actor_id`, the complete `roles` list
-and expected `role_revision`. The role keys are `design`, `triage`,
-`filing`, `build`, `preview`, `audit` and `coordinate`. An empty list
+and expected `role_revision`. The role keys are `intake`, `build`,
+`preview`, `audit` and `operate`. An empty list
 clears a saved set. The first revision is based on revision zero. A save
 of the current set returns its current revision.
 
