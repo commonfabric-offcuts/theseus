@@ -911,6 +911,7 @@ class Conversation:
             "topic_id": topic_id,
             "header": header,
             "feed": self._view_topic_dossiers(db, actor, args),
+            "commit_seq": self._commit_seq(db),
             "topic_changes": self._view_changes(db, actor, {"scope": {"kind": "topic", "id": topic_id}}),
             "actor_changes": self._view_changes(db, actor, {"scope": {"kind": "actor", "id": actor}}),
             "editor": None,

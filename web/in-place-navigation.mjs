@@ -536,12 +536,12 @@ export class Shell {
   // place, false when the caller loads the destination as before. Asked
   // before the run is up, the move waits for it. still: the guard's last look
   // (TopicNavigation.openTarget), asked again where the move is made (decide).
-  go(target, still = () => true, title, started = globalThis.performance?.now() ?? 0) {
+  go(target, still = () => true, title, started = globalThis.performance?.now() ?? 0, noteOpening = null) {
     const from = this.route(), popped = this.popping;
     this.popping = null;
     if (this.peopleFenced) return true;
     if (!this.installed || !this.page || !movesInPlace(from, target) || (this.moving && !this.checkingBuild)) return false;
-    if (this.checkingBuild || this.restoringHistory || this.deferredNavigation || !this.handles) { this.owe({ go: target, still, title, started }); return true; }
+    if (this.checkingBuild || this.restoringHistory || this.deferredNavigation || !this.handles) { this.owe({ go: target, still, title, started, noteOpening }); return true; }
     // Return on a row (the keys, in a rail) keeps the keys there, and so does
     // a click or a tap on a row of the outline, which selected it as the keys
     // would. A press on a row of the right rail, a link in the page, a tap in
@@ -550,8 +550,8 @@ export class Shell {
     // Where the move began, for what the shell keeps (the outline's drawer opens on the row chosen only while that stands).
     const began = popped ? null : this.by === 'keys' ? at : this.pressed;
     for (const listener of this.listeners) listener.leaving?.(began);
-    const timing = this.win?.performance && ['topic', 'conversation'].includes(target.kind) ? new TopicOpeningTiming('switch', { started }) : null;
-    const way = { target, popped, still, title, timing, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
+    const timing = noteOpening?.timing ?? (this.win?.performance && ['topic', 'conversation'].includes(target.kind) ? new TopicOpeningTiming('switch', { started }) : null);
+    const way = { target, popped, still, title, timing, noteOpening, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
     // The rail lets the focus go now (its tree no longer holds it), so a key
     // meanwhile rings nothing there, and the phone's drawer, closing, hands it to no button.
     if (way.landing === 'page' && inRails(at)) at.blur();
@@ -595,6 +595,7 @@ export class Shell {
     const options = { signal: cancel.signal };
     this.opening = {
       route: routeKey(way.target), token, cancel, binding: bindingOf(previous), claimed: false,
+      noteOpening: way.noteOpening,
       bootstrap: api.bootstrap(options).catch(() => null),
       snapshot: readTopicOpening(api, previous, topicId, options).catch(() => null),
     };
@@ -616,12 +617,15 @@ export class Shell {
     opening.claimed = true;
     const current = () => opening === this.opening && page === this.page && !this.owed &&
       this.doc.querySelector('meta[name="aim-next-session"]')?.content === token;
+    const matches = (fresh, binding = opening.binding) => current() && fresh.build === this.build &&
+      Object.entries(bindingOf(fresh)).every(([key, value]) => value === binding[key]);
     return {
       bootstrap: opening.bootstrap.then(answer => current() ? answer : null),
+      // Pass the authorized content only into the matching in-place run.
+      note: fresh => opening.noteOpening?.token === token && matches(fresh, opening.noteOpening.binding)
+        ? opening.noteOpening.source : null,
       snapshot: async fresh => {
-        const binding = bindingOf(fresh);
-        if (!current() || fresh.build !== this.build ||
-            Object.keys(binding).some(key => binding[key] !== opening.binding[key])) return null;
+        if (!matches(fresh)) return null;
         const answer = await opening.snapshot;
         return current() ? answer : null;
       },
@@ -778,7 +782,7 @@ export class Shell {
   // The run is up: what was asked meanwhile is done now, through its guard.
   async settle(owed) {
     if (this.peopleFenced) { owed.resolve?.(false); return; }
-    if (owed.go) { this.go(owed.go, owed.still, owed.title, owed.started); return; }
+    if (owed.go) { this.go(owed.go, owed.still, owed.title, owed.started, owed.noteOpening); return; }
     if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
     // A back or forward: the address may have moved on from the run's place.
     const to = this.route();
