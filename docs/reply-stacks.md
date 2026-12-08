@@ -565,11 +565,13 @@ their acts.
   under reduced motion. When the answer arrives, the usual answer pair draws
   from the loaded dossier messages. The page makes no extra reads.
 - **A reply elsewhere in the dossier (item 616).** Under the folded waiting
-  Ask, a link names the newest later readable reply from one of its addressed
-  agents back to the asker when that reply belongs to a different message in
-  this dossier. An explicitly addressed reply must include the asker. A plain
-  reply must be to the asker's message. The link opens that exact reply,
-  even if it was written under a note sent after the Ask. It appears only
+  Ask, a link shows the time and first words of the newest later readable
+  reply from one of its addressed agents back to the asker when that reply
+  belongs to a different message in this dossier. The link fits on one line
+  on desktop and up to two on narrow screens. An explicitly addressed reply
+  must include the asker. A plain reply must be to the asker's message. The
+  link opens that exact reply, even if it was written under a note sent after
+  the Ask. It appears only
   while the Ask waits, using the messages already loaded. An Ask outside the
   opening preview appears after the reader loads the earlier Record messages.
 - **Sending a reply in a closed Record (item 611).** The source card stays

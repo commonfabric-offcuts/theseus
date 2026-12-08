@@ -113,7 +113,7 @@ try {
         } })
         : null;
       if (!before) {
-        const link = pending.getByRole('link', { name: /replied elsewhere in this dossier\./ });
+        const link = pending.getByRole('link', { name: /^Replied\b/ });
         if (laterNote) {
           const untouched = await post('-unaddressed', 'I heard the workshop opens at nine.', {
             sender: 'fixture-outside-agent', join: true, post_args: {
@@ -124,13 +124,21 @@ try {
           assert.equal(await link.count(), 0, 'a reply from another agent does not appear below this Ask');
         }
 
-        const separate = await post('-elsewhere', 'The doors open at nine as well.', { sender: agent, post_args: {
+        const replyWords = 'The doors open at nine as well. Use the entrance by the courtyard when you arrive. The volunteers will be waiting there to show you where to leave your coat and materials.';
+        const separate = await post('-elsewhere', replyWords, { sender: agent, post_args: {
           reply_to: laterNote?.message_id ?? root, addressees: [actor], intent: 'tell',
           reply_without_quote: laterNote ? 'Reply to the later entrance note.' : 'Answer the older opening question.',
         } });
         await dossier.locator(`[data-id="${separate.message_id}"]`).waitFor({ state: 'attached' });
         assert.equal(await link.count(), 1, 'the waiting Ask has one link to the addressed agent’s reply');
         assert.equal(await pending.locator('.item-waiting > span').count(), 3, 'the Ask still waits');
+        assert.match(await link.textContent(), /^Replied .+: “The doors open at nine as well\./);
+        assert.ok(await link.locator('time').getAttribute('datetime'), 'the reply has a machine-readable time');
+        assert.ok(await link.locator('.stack-pending-elsewhere-summary').evaluate((summary, narrow) => {
+          const style = getComputedStyle(summary);
+          return narrow ? style.webkitLineClamp === '2' && summary.scrollHeight > summary.clientHeight
+            : style.textOverflow === 'ellipsis' && summary.scrollWidth > summary.clientWidth;
+        }, width === 390), 'a long preview is clipped to one line on desktop and two on mobile');
         const destination = new URL(await link.getAttribute('href'), origin);
         assert.equal(destination.searchParams.get('topic'), topic);
         assert.equal(destination.searchParams.get('message'), separate.message_id);
@@ -140,13 +148,14 @@ try {
             && bounds.height >= 44;
         }), 'the link fits at both widths and has a 44px target');
         await dossier.screenshot({ path: join(output, name + '-reply-elsewhere.png') });
+        await pending.screenshot({ path: join(output, name + '-reply-preview.png') });
 
         if (width === 390) await link.tap();
         else if (theme === 'dark') await link.press('Enter');
         else await link.click();
         await page.waitForFunction(id => document.activeElement?.closest('[data-id]')?.dataset.id === id,
           separate.message_id);
-        assert.ok(await dossier.getByText('The doors open at nine as well.', { exact: true })
+        assert.ok(await dossier.getByText(replyWords, { exact: true })
           .filter({ visible: true }).count(), 'the link opens the exact reply');
         // The opening preview includes two replies. The case with a later
         // note and two agents keeps the already loaded Ask in view.

@@ -31,7 +31,7 @@ import { messagePreview } from './message-preview.mjs';
 import { placeInlineReplyMarker } from './message-format.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 import { paintRemoval } from './message-removal.mjs';
-import { paintTimeRange, shownTime, timeNode } from './times.mjs';
+import { paintTimeRange, shownTime, spokenNode, timeNode } from './times.mjs';
 import { coordinationStack } from './coordination-stacks.mjs';
 import { carriesNode, carriesOf } from './marks.mjs';
 import { coverKey, coverSheet, paintCoverPills } from './dossier-cover.mjs';
@@ -1008,7 +1008,23 @@ function paintPendingQuestion(section, pending, elsewhere, { state, nameOf, doc 
   if (!elsewhere) link?.remove();
   else {
     const anchor = link ?? element(doc, 'a', 'stack-pending-elsewhere');
-    detailText(anchor, `${nameOf(elsewhere.author_id)} replied elsewhere in this dossier.`);
+    if (!link) {
+      const summary = element(doc, 'span', 'stack-pending-elsewhere-summary');
+      summary.append('Replied', element(doc, 'span'), element(doc, 'span'));
+      const arrow = element(doc, 'span', '', '›');
+      arrow.setAttribute('aria-hidden', 'true');
+      anchor.append(summary, arrow);
+      pair.append(anchor);
+    }
+    const [timestamp, words] = anchor.firstElementChild.children;
+    if (!Number.isSafeInteger(elsewhere.sent_ms)) {
+      if (timestamp.firstChild) timestamp.replaceChildren();
+    } else if (timestamp.firstElementChild?.dataset.ms !== String(elsewhere.sent_ms)) {
+      timestamp.replaceChildren(' ', spokenNode(elsewhere.sent_ms, 'at', doc));
+    }
+    const excerpt = messagePreview(elsewhere);
+    const quoted = excerpt.startsWith('“') ? excerpt : `“${excerpt}”`;
+    detailText(words, excerpt ? `: ${quoted}` : '');
     anchor.href = '/?' + new URLSearchParams({ topic: elsewhere.topic_id, message: elsewhere.id });
     anchor.onclick = event => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !state.on?.landReply) return;
@@ -1016,7 +1032,6 @@ function paintPendingQuestion(section, pending, elsewhere, { state, nameOf, doc 
       event.stopPropagation();
       return state.on.landReply(elsewhere.id, { highlight: true });
     };
-    if (!link) pair.append(anchor);
   }
   return pair;
 }

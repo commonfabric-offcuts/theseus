@@ -540,9 +540,10 @@
 .stack-pending-recipients{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650}
 .stack-answer-waiting .item-waiting{flex:none}
 .stack-pending-elsewhere{
-  display:flex;align-items:center;width:fit-content;max-width:100%;min-height:2.75rem;
-  color:var(--stack-cover-accent);overflow-wrap:anywhere;text-underline-offset:.15em
+  display:flex;align-items:center;gap:.35rem;width:fit-content;max-width:100%;min-height:2.75rem;
+  color:var(--stack-cover-accent);text-underline-offset:.15em
 }
+.stack-pending-elsewhere-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stack-pending-elsewhere:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .stack-answer-reply{
   width:100%;min-height:2.75rem;padding:0;border:0;background:transparent;
@@ -552,6 +553,9 @@
 .stack-answer-label{flex:none;color:var(--answer-rule);font-size:.72rem}
 .stack-answer-author{max-width:28%;overflow:hidden;text-overflow:ellipsis;font-weight:650}
 @media(max-width:560px){
+  .stack-pending-elsewhere-summary{
+    display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere
+  }
   .stack-answer-reply{display:grid;grid-template-columns:max-content minmax(0,1fr);align-content:start;row-gap:.15rem}
   .stack-answer-author{max-width:none;white-space:nowrap}
   .stack-answer-author::before{content:"· "}
