@@ -39,6 +39,9 @@ class Seat(unittest.TestCase):
         shutil.copytree(KIT, self.kit, ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copy(ROOT / 'tools' / 'lane_lock.py', self.kit.parent / 'lane_lock.py')
         shutil.copy(ROOT / 'tools' / 'with_comparison.py', self.kit.parent / 'with_comparison.py')
+        self.ship = self.kit.parent / 'ship' / 'ship.py'
+        self.ship.parent.mkdir()
+        shutil.copy(ROOT / 'tools' / 'ship' / 'ship.py', self.ship)
         package = self.kit.parents[1] / 'aim_next'
         package.mkdir()
         (package / '__init__.py').touch()
@@ -98,6 +101,16 @@ class Config(Seat):
         self.assertEqual(self.run_kit('config.py', 'seat').stdout.strip(), 'tester')
         self.assertIn('all %d keys present' % len(config.KEYS), self.run_kit('config.py', '--check').stdout)
 
+    def test_ship_defaults_to_the_checkout_and_keeps_an_explicit_override(self):
+        override = self.settings.pop('ship')
+        self.write_config()
+        out = self.run_kit('config.py', 'ship')
+        self.assertEqual((out.returncode, out.stdout.strip()), (0, str(self.ship)), out.stderr)
+        self.settings['ship'] = override
+        self.write_config()
+        out = self.run_kit('config.py', 'ship')
+        self.assertEqual((out.returncode, out.stdout.strip()), (0, override), out.stderr)
+
     def test_a_missing_file_refuses_and_names_the_example(self):
         self.env['THESEUS_LANDING_CONFIG'] = str(self.root / 'none.json')
         out = self.run_kit('config.py', 'seat')
@@ -153,9 +166,9 @@ class Config(Seat):
         out = self.run_kit('config.py', 'on_live')
         self.assertEqual((out.returncode, out.stdout), (0, '\n'))
 
-    def test_the_example_holds_every_key(self):
+    def test_the_example_holds_every_key_without_a_default(self):
         example = json.loads((KIT / 'config.example.json').read_text())
-        self.assertEqual(sorted(example), sorted(config.KEYS))
+        self.assertEqual(set(example), set(config.KEYS) - {'ship'})
 
 
 class CarryRefusal(unittest.TestCase):
@@ -257,6 +270,32 @@ class Inputs(Seat):
         out = self.run_kit('check_inputs.py', folder)
         self.assertEqual(out.returncode, 2)
         self.assertIn('the kit changed since the folder was made: decisions.py', out.stdout)
+
+    def test_a_changed_repository_ship_tool_invalidates_the_landing_receipt(self):
+        del self.settings['ship']
+        self.write_config()
+        folder = self.folder()
+        (folder / 'MERGE-BODY.txt').write_text('body\n')
+        self.assertIn('INPUTS OK', self.run_kit('check_inputs.py', folder).stdout)
+        with self.ship.open('a') as source:
+            source.write('\n# changed\n')
+        out = self.run_kit('check_inputs.py', folder)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn('changed since the folder was made: %s' % self.ship, out.stdout)
+
+    def test_a_selected_ship_override_is_also_bound_to_the_landing_receipt(self):
+        folder = self.folder()
+        (folder / 'MERGE-BODY.txt').write_text('body\n')
+        self.assertIn('INPUTS OK', self.run_kit('check_inputs.py', folder).stdout)
+        original = Path(self.settings['ship'])
+        replacement = self.root / 'reselected-ship.py'
+        shutil.copy(original, replacement)
+        self.settings['ship'] = str(replacement)
+        self.write_config()
+        out = self.run_kit('check_inputs.py', folder)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn('changed since the folder was made', out.stdout)
+        self.assertIn(str(replacement), out.stdout)
 
     def test_a_second_folder_for_the_same_item_refuses(self):
         self.folder()
@@ -400,9 +439,7 @@ class Landing(Seat):
         git(self.root, 'init', '-q', '--bare', str(remote))
         git(live, 'push', '-q', str(remote), 'b')
         self.settings['remote'] = str(remote)
-        ship = self.root / 'ship.py'
-        ship.write_text("STOPS = ()\ndef open_turns(): return 0, 'fixture'\n")
-        self.settings['ship'] = str(ship)
+        del self.settings['ship']
         self.write_config()
 
         bin_dir = self.root / 'bin'
@@ -505,6 +542,11 @@ class Landing(Seat):
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn('landing profile does not bind to the selected instance', blocked.stderr)
         linked_database.unlink()
+        runner = selected_instance / 'run-runner-1'
+        runner.mkdir()
+        (runner / 'stdout.log').write_text(
+            '{"event":"host_dispatch","mode":"start","outcome":"handed","thread":"fixture-thread"}\n'
+        )
         (folder / 'BACKUP-VERIFIED.json').write_text(json.dumps({'verified': True, 'bundle_path': str(self.root / 'backup')}))
         (self.kit / 'realdata_proof.py').write_text(
             "import json, os, subprocess, sys\nfrom pathlib import Path\n"
@@ -548,6 +590,7 @@ class Landing(Seat):
                 self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
                 self.assertTrue((folder / 'board-command-ran').exists())
                 self.assertIn(f'RUNNER POLICY {policy}', preview.stdout)
+                self.assertIn('open hosted turns now: 1 fixture-thread', preview.stdout)
                 (folder / 'PRE-MERGE.json').unlink()
         self.env['FIXTURE_RUNNER_POLICY'] = 'keep'
         receipt = json.loads((folder / 'JUDGED-PREFLIGHT.json').read_text())

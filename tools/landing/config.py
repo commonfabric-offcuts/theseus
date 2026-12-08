@@ -19,6 +19,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shipping_instance import select_instance  # noqa: E402
 
+REPOSITORY_SHIP = Path(__file__).resolve().parents[1] / 'ship' / 'ship.py'
+
 KEYS = {
     'seat': 'the seat that lands, as the board names it (signs the posts)',
     'profile': "the seat's own profile file for the board's CLI",
@@ -68,6 +70,7 @@ def load():
         values['instance'] = str(select_instance(values.get('instance')))
     except ValueError as error:
         raise SystemExit('REFUSED: %s' % error) from error
+    values.setdefault('ship', str(REPOSITORY_SHIP))
     missing = [key for key in KEYS if not values.get(key)]
     if missing:
         raise SystemExit('REFUSED: the landing config at %s lacks %s' % (source, ', '.join(missing)))
