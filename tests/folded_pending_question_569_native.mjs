@@ -107,16 +107,81 @@ try {
       const throughSend = [...views];
       await dossier.screenshot({ path: join(output, name + '-pending.png') });
 
-      await post('-answer', 'The workshop is in Room Four.', { sender: agent, post_args: {
+      const laterNote = !before && inline && theme === 'dark'
+        ? await post('-later-note', 'I will leave a sign on the entrance.', { sender: 'person', post_args: {
+          reply_to: root, reply_without_quote: 'Add a note without asking a further question.',
+        } })
+        : null;
+      if (!before) {
+        const link = pending.getByRole('link', { name: /^Replied\b/ });
+        if (laterNote) {
+          const untouched = await post('-unaddressed', 'I heard the workshop opens at nine.', {
+            sender: 'fixture-outside-agent', join: true, post_args: {
+              reply_to: root, addressees: [actor], intent: 'tell', reply_without_quote: 'An agent the Ask did not name.',
+            },
+          });
+          await dossier.locator(`[data-id="${untouched.message_id}"]`).waitFor({ state: 'attached' });
+          assert.equal(await link.count(), 0, 'a reply from another agent does not appear below this Ask');
+        }
+
+        const replyWords = 'The doors open at nine as well. Use the entrance by the courtyard when you arrive. The volunteers will be waiting there to show you where to leave your coat and materials.';
+        const separate = await post('-elsewhere', replyWords, { sender: agent, post_args: {
+          reply_to: laterNote?.message_id ?? root, addressees: [actor], intent: 'tell',
+          reply_without_quote: laterNote ? 'Reply to the later entrance note.' : 'Answer the older opening question.',
+        } });
+        await dossier.locator(`[data-id="${separate.message_id}"]`).waitFor({ state: 'attached' });
+        assert.equal(await link.count(), 1, 'the waiting Ask has one link to the addressed agent’s reply');
+        assert.equal(await pending.locator('.item-waiting > span').count(), 3, 'the Ask still waits');
+        assert.match(await link.textContent(), /^Replied .+: “The doors open at nine as well\./);
+        assert.ok(await link.locator('time').getAttribute('datetime'), 'the reply has a machine-readable time');
+        assert.ok(await link.locator('.stack-pending-elsewhere-summary').evaluate((summary, narrow) => {
+          const style = getComputedStyle(summary);
+          return narrow ? style.webkitLineClamp === '2' && summary.scrollHeight > summary.clientHeight
+            : style.textOverflow === 'ellipsis' && summary.scrollWidth > summary.clientWidth;
+        }, width === 390), 'a long preview is clipped to one line on desktop and two on mobile');
+        const destination = new URL(await link.getAttribute('href'), origin);
+        assert.equal(destination.searchParams.get('topic'), topic);
+        assert.equal(destination.searchParams.get('message'), separate.message_id);
+        assert.ok(await link.evaluate(element => {
+          const bounds = element.getBoundingClientRect();
+          return bounds.width > 0 && bounds.right <= document.documentElement.clientWidth
+            && bounds.height >= 44;
+        }), 'the link fits at both widths and has a 44px target');
+        await dossier.screenshot({ path: join(output, name + '-reply-elsewhere.png') });
+        await pending.screenshot({ path: join(output, name + '-reply-preview.png') });
+
+        if (width === 390) await link.tap();
+        else if (theme === 'dark') await link.press('Enter');
+        else await link.click();
+        await page.waitForFunction(id => document.activeElement?.closest('[data-id]')?.dataset.id === id,
+          separate.message_id);
+        assert.ok(await dossier.getByText(replyWords, { exact: true })
+          .filter({ visible: true }).count(), 'the link opens the exact reply');
+        // The opening preview includes two replies. The case with a later
+        // note and two agents keeps the already loaded Ask in view.
+        if (!laterNote) {
+          await page.reload();
+          await page.locator('body[data-ready=true]').waitFor();
+        }
+        await link.waitFor();
+        assert.equal(await dossier.getAttribute('data-fold'), 'folded', 'the link does not change the saved fold');
+        assert.equal(await pending.locator('.item-waiting > span').count(), 3, 'opening the reply does not answer the Ask');
+      }
+
+      const direct = await post('-answer', 'The workshop is in Room Four.', { sender: agent, post_args: {
         reply_to: sent.result.message_id, addressees: [actor], intent: 'tell',
         reply_without_quote: 'Answer the most recent workshop question.',
       } });
-      await pair.getByText('The workshop is in Room Four.', { exact: true }).waitFor();
-      assert.equal(await pending.count(), 0);
-      assert.match(await pair.textContent(), /You asked:.*Which room is the workshop in\?/);
+      await dossier.locator(`[data-id="${direct.message_id}"]`).waitFor({ state: 'attached' });
+      await pending.waitFor({ state: 'detached' });
+      assert.equal(await dossier.locator('.stack-pending-elsewhere').count(), 0);
+      if (!laterNote) {
+        await pair.getByText('The workshop is in Room Four.', { exact: true }).waitFor();
+        assert.match(await pair.textContent(), /You asked:.*Which room is the workshop in\?/);
+      }
       if (!before && width === 1280 && theme === 'dark') {
         const other = 'fixture-outside-agent';
-        await post('-second-agent', 'I can help with the workshop.', { sender: other, join: true, post_args: {
+        await post('-second-agent', 'I can help with the workshop.', { sender: other, post_args: {
           reply_to: root, reply_without_quote: 'Join the workshop dossier.',
         } });
         await post('-both', 'Can you both check the projector?', { sender: 'person', post_args: {

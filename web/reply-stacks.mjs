@@ -31,7 +31,7 @@ import { messagePreview } from './message-preview.mjs';
 import { placeInlineReplyMarker } from './message-format.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 import { paintRemoval } from './message-removal.mjs';
-import { paintTimeRange, shownTime, timeNode } from './times.mjs';
+import { paintTimeRange, shownTime, spokenNode, timeNode } from './times.mjs';
 import { coordinationStack } from './coordination-stacks.mjs';
 import { carriesNode, carriesOf } from './marks.mjs';
 import { coverKey, coverSheet, paintCoverPills } from './dossier-cover.mjs';
@@ -947,18 +947,25 @@ function latestAnswerForReader(stack, cover, viewer, messages) {
   }, null);
 }
 
-function latestPendingQuestion(stack, viewer, answer, messages) {
+function pendingQuestionForReader(stack, viewer, answer, messages) {
   const answeredQuestion = messages.get(answer?.reply_to);
   const answeredQuestionAt = answerQuestionTime(answer, messages);
-  return [stack.head, ...stack.replies].reduce((latest, item) => {
+  let newest = null, fallback = null;
+  for (const item of [stack.head, ...stack.replies]) {
     if (item.author_id !== viewer || item.intent !== 'ask' || item.awaiting_ask_reply !== true ||
-        item.withheld || item.removal || item.withdrawal || !item.addressees?.length ||
-        item.seq <= (latest?.seq ?? 0)) return latest;
-    if (answeredQuestion ? item.seq <= answeredQuestion.seq
+        item.withheld || item.removal || item.withdrawal || !item.addressees?.length) continue;
+    if (item.seq > (newest?.seq ?? 0)) newest = item;
+    if (item.seq <= (fallback?.seq ?? 0) || (answeredQuestion ? item.seq <= answeredQuestion.seq
       : answeredQuestionAt != null ? item.sent_ms < answeredQuestionAt
-      : answer && item.seq <= answer.seq) return latest;
-    return item;
-  }, null);
+      : answer && item.seq <= answer.seq)) continue;
+    fallback = item;
+  }
+  if (!newest) return null;
+  // A reply elsewhere can answer a more recent note. Keep the outstanding
+  // Ask visible so its reader can follow that reply without treating it as an answer.
+  const elsewhere = latestReplyElsewhere(stack, newest);
+  if (elsewhere || newest === fallback) return { pending: newest, elsewhere };
+  return fallback ? { pending: fallback, elsewhere: latestReplyElsewhere(stack, fallback) } : null;
 }
 
 function answerQuestionRow(doc) {
@@ -967,7 +974,18 @@ function answerQuestionRow(doc) {
   return row;
 }
 
-function paintPendingQuestion(section, pending, { nameOf, doc }) {
+function latestReplyElsewhere(stack, pending) {
+  return [stack.head, ...stack.replies].reduce((latest, item) => {
+    if (!(item.seq > (latest?.seq ?? pending.seq)) || !item.reply_to || item.reply_to === pending.id ||
+        item.author_kind !== 'agent' || !pending.addressees.includes(item.author_id) ||
+        item.withheld || item.removal || item.withdrawal) return latest;
+    const toAsker = item.addressees?.length ? item.addressees.includes(pending.author_id)
+      : item.reply_to_author === pending.author_id;
+    return toAsker ? item : latest;
+  }, null);
+}
+
+function paintPendingQuestion(section, pending, elsewhere, { state, nameOf, doc }) {
   if (!pending) return null;
   const words = messagePreview(pending);
   if (!words) return null;
@@ -986,6 +1004,35 @@ function paintPendingQuestion(section, pending, { nameOf, doc }) {
   const [question, waiting] = pair.children;
   detailText(question.children[1], words);
   detailText(waiting.children[0], pending.addressees.map(nameOf).join(', '));
+  const link = pair.querySelector('.stack-pending-elsewhere');
+  if (!elsewhere) link?.remove();
+  else {
+    const anchor = link ?? element(doc, 'a', 'stack-pending-elsewhere');
+    if (!link) {
+      const summary = element(doc, 'span', 'stack-pending-elsewhere-summary');
+      summary.append('Replied', element(doc, 'span'), element(doc, 'span'));
+      const arrow = element(doc, 'span', '', '›');
+      arrow.setAttribute('aria-hidden', 'true');
+      anchor.append(summary, arrow);
+      pair.append(anchor);
+    }
+    const [timestamp, words] = anchor.firstElementChild.children;
+    if (!Number.isSafeInteger(elsewhere.sent_ms)) {
+      if (timestamp.firstChild) timestamp.replaceChildren();
+    } else if (timestamp.firstElementChild?.dataset.ms !== String(elsewhere.sent_ms)) {
+      timestamp.replaceChildren(' ', spokenNode(elsewhere.sent_ms, 'at', doc));
+    }
+    const excerpt = messagePreview(elsewhere);
+    const quoted = excerpt.startsWith('“') ? excerpt : `“${excerpt}”`;
+    detailText(words, excerpt ? `: ${quoted}` : '');
+    anchor.href = '/?' + new URLSearchParams({ topic: elsewhere.topic_id, message: elsewhere.id });
+    anchor.onclick = event => {
+      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !state.on?.landReply) return;
+      event.preventDefault();
+      event.stopPropagation();
+      return state.on.landReply(elsewhere.id, { highlight: true });
+    };
+  }
   return pair;
 }
 
@@ -1851,10 +1898,11 @@ function paintStack(section, stack, byId, context) {
   const earlierReplies = state.on?.earlierReplies?.(stack.dossier);
   const discloseNew = level === 'folded' && !state.only && record === null;
   const answer = record === false && state.headerUnread ? latestAnswerForReader(stack, cover, state.viewer, context.messages) : null;
-  const pending = record === false && state.headerUnread && !state.only
-    ? latestPendingQuestion(stack, state.viewer, answer, context.messages) : null;
+  const question = record === false && state.headerUnread && !state.only
+    ? pendingQuestionForReader(stack, state.viewer, answer, context.messages) : null;
+  const pending = question?.pending;
   const pendingSource = pending && isReplySource(pending);
-  const pendingPair = pendingSource ? null : paintPendingQuestion(section, pending, context);
+  const pendingPair = pendingSource ? null : paintPendingQuestion(section, pending, question?.elsewhere, context);
   const answerPair = pendingPair || pendingSource || answer && isReplySource(answer) ? null : paintAnswerPair(section, answer, context);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? byId.get(answer.id) : null;
   const openDecisions = new Set((cover?.waiting ?? [])
