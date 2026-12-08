@@ -6,19 +6,20 @@ const newAttempt = (role, contentType) => ({ role, media_id: crypto.randomUUID()
   publish_envelope: null, begin_response: null, publish_response: null, last_attempt_error: null, ready_descriptor: null });
 
 export class Uploads {
-  constructor(session, registry) {
-    this.session = session; this.editor = session.editor; this.registry = registry;
+  constructor(session, registry, localDraft = null) {
+    this.session = session; this.editor = session.editor; this.registry = registry; this.localDraft = localDraft;
     this.api = session.api; this.journal = session.journal;
     this.memory = new Map(); this.running = new Map(); this.aborters = new Map();
   }
-  valid() { return !this.registry.disposed && this.registry.sessions.get(this.editor.key) === this.session; }
+  valid() { return !this.registry.disposed && (this.localDraft ? this.localDraft.current() : this.registry.sessions.get(this.editor.key) === this.session); }
   initialize() {
     return this.editor.uploadState ??= { format: 2, revision: 0, client_cycle_id: this.editor.clientCycleId, entries: [], submission_links: {} };
   }
   current() { return currentImages(this.editor); }
   find(id) { const e = this.editor.uploadState?.entries.find(e => e.selection_id === id); if (!e) throw Error('This image is not in this editor.'); return e; }
   pending() { return Boolean(imageBarrier(this.editor)); }
-  notify() { this.registry.changed(this.editor); }
+  notify() { if (this.localDraft) this.localDraft.changed(); else this.registry.changed(this.editor); }
+  schedule() { if (!this.localDraft) this.registry.schedule(this.editor); }
   selected(e) { return this.valid() && e.selected && e.owner.kind === 'cycle' && e.owner.id === this.editor.clientCycleId; }
   pinned(e) { return samePin(e.binding.authority, this.session.authority) && samePin(e.binding.authority, this.registry.runtime.current) && !this.editor.authorityRecovery; }
   status(id) {
@@ -232,7 +233,7 @@ export class Uploads {
         await this.accept(e, a, 'publish', await this.api.upload(a.publish_envelope, checked.blob, { signal: abort.signal, whileBusy: () => this.selected(e) && this.pinned(e) }));
       });
       this.registry.uploadTail = transport; await transport;
-      if (this.selected(e) && e.association) this.registry.schedule(this.editor);
+      if (this.selected(e) && e.association) this.schedule();
     } catch (error) {
       if (!this.valid()) throw error;
       await this.transition(() => {
@@ -243,7 +244,7 @@ export class Uploads {
   }
   async check(id) {
     const e = this.find(id), a = e.attempts[e.choice];
-    this.registry.cancelSave(this.editor);
+    if (!this.localDraft) this.registry.cancelSave(this.editor);
     if (e.origin === 'retained-ref') return this.checkRetained(e);
     if (!a || this.running.has(id)) throw Error('Wait for this image attempt to finish.');
     await this.transition(() => { a.retry_allowed = false; });
@@ -280,7 +281,7 @@ export class Uploads {
       if (!e.bytes_ref) { e.bytes_state = 'released'; this.memory.delete(id); }
     });
     this.aborters.get(id)?.abort();
-    this.registry.schedule(this.editor);
+    this.schedule();
   }
   // A confirmed Notebook creation consumes the exact ready selections with
   // its writing. One journal transition checks the caller's current writing

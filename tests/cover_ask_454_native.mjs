@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
+import { checkCoverAttachments } from './cover_ask_587_native.mjs';
 
 const [out, mode, cell] = process.argv.slice(2);
 assert.ok(out);
@@ -114,6 +115,13 @@ try {
       await page.waitForTimeout(1200);
       results.push({ label, opening: [...requests].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))) });
       if (mode === '--opening-only') continue;
+      if (mode === '--attachments') {
+        await checkCoverAttachments({ page, context, cover, field, ask, open, normal, agent, actor, width,
+          first, topic, origin, out, label, control, ready });
+        assert.deepEqual(pageErrors, []);
+        results.at(-1).verified = true;
+        continue;
+      }
       const firstSize = await field.boundingBox();
       if (width === 390) assert.equal(firstSize.height, 44);
       assert.equal(await open.isVisible(), false);

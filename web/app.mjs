@@ -44,7 +44,7 @@ import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
-import { readableUploads, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
+import { imageBarrier, readableUploads, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
 import { typingField } from './writing-input.mjs';
 import { Freshness, initialViews, actorBaseline, readFailure, checkedView, bindingOf } from './freshness.mjs';
 import { OutcomeChanges, outcomeReads } from './outcome-refresh.mjs';
@@ -3789,7 +3789,7 @@ function publicCoverRoot(root, id, topicId) {
   return source;
 }
 
-async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, direct }) {
+async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments, opener, direct }) {
   const available = () => coverWritingAvailable(topicId);
   const reachable = () => coverAskRecipient(keeper, topicId);
   if (!available()) return;
@@ -3846,18 +3846,24 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, opener, dire
   const intent = whisper ? null : 'ask';
   const block = quote.excerpt.split('\n').map(line => '> ' + line).join('\n');
   const quoted = `${block}\n\n${body}`;
-  const writing = { ...noWriting(), body: quoted, quotes: [quote], addressees: recipients, intent, whisper,
+  const writing = { ...noWriting(), body: quoted, quotes: [quote], addressees: recipients, attachments, intent, whisper,
     caret: { start: quoted.length, end: quoted.length, direction: 'none' } };
   const draft = editor.draft;
   const sameAsk = WRITING_FIELDS.every(field => field === 'caret' || same(draft[field], writing[field]));
   const openComposer = () => replyInCard(id, card);
-  if (uploadWork(editor) || holdsWriting(draft) && !sameAsk) {
+  if (!sameAsk && (uploadWork(editor) || holdsWriting(draft))) {
     await openComposer();
     throw Error('There is a reply already in the composer. Your Ask is kept on the cover.');
   }
   if (!sameAsk) editor.receive(writing);
   const version = editor.localVersion;
   const current = () => held() && editor.localVersion === version;
+  if (attachments.length) {
+    await registry.sessionFor(editor).uploads.validateRetained({ readClass: 'foreground' });
+    if (!current()) return;
+    const blocked = imageBarrier(editor);
+    if (blocked) { await openComposer(); throw Error(blocked); }
+  }
   composer.drawEditor();
   composer.paintRecipients(); composer.paintChoice();
   await registry.persistLocal(editor);
@@ -5927,7 +5933,8 @@ async function initialize() {
   configureCoverAnswers(() => ({ reactions, changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
   coverAsks = new CoverAsks({ instanceId: bootstrap.instance_id, actor: bootstrap.actor, nameOf: displayActor,
     available: coverWritingAvailable, eligible: coverAskRecipient, replyBelow: (...args) => run(() => replyBelowCover(...args)),
-    transfer: transferCoverAsk, review: showCoverAskRecovery });
+    transfer: transferCoverAsk, review: showCoverAskRecovery,
+    members: topicId => whisperPeople().members(topicId), uploadOwner: () => registry });
   configureCoverActions({ accept: acceptCoverPayload, payloadAttachments: drawCoverPayloadFiles, privateReply: (id, topicId, ...args) => run(() => {
       if (coverWritingAvailable(topicId)) return askFromCover(id, topicId, ...args);
     }),
