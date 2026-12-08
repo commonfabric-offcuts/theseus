@@ -65,7 +65,6 @@ export function attachmentActions({ attachment, source, topicId, scope, api, ins
 export function wireFileOpen(control, options) {
   const { attachment, source, api, instanceId, current, notice, downloads } = options;
   const actions = attachmentActions(options), doc = control.ownerDocument;
-  const available = downloads ? current : () => current() && !control.closest('[hidden], details:not([open]), dialog:not([open])');
   let observedDownloads;
   const open = () => {
     if (!current()) return;
@@ -74,9 +73,9 @@ export function wireFileOpen(control, options) {
       catch (error) { notice(error); }
       return;
     }
-    observedDownloads ??= downloads ?? watchFileDownloads(control, available);
+    observedDownloads ??= downloads ?? watchFileDownloads(control, current);
     return openAttachment(control, { name: attachment.name, size: attachment.size_bytes,
-      read: async () => (await actions.read()).blob, current: available, notice, downloads: observedDownloads });
+      read: async () => (await actions.read()).blob, current, notice, downloads: observedDownloads });
   };
   control.onclick = event => { event.preventDefault(); event.stopPropagation(); return open(); };
   return { ...actions, open };

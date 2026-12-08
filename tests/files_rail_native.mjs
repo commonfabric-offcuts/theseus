@@ -49,14 +49,19 @@ try {
   });
   const press = locator => phone ? locator.tap() : locator.click();
   const readsOf = id => report.requests.filter(request => request.media_id === id);
+  const verifyDownload = async (tab, name, content) => {
+    const link = tab.getByRole('link', { name: 'Download', exact: true });
+    assert.equal(await link.count(), 1, 'the current source still offers Download');
+    const [savedFile] = await Promise.all([tab.waitForEvent('download'), link.click()]);
+    assert.equal(savedFile.suggestedFilename(), name);
+    assert.deepEqual(await readFile(await savedFile.path()), Buffer.from(content));
+  };
   const openFilePage = async (activate, id, expectedName, content, source) => {
     const before = readsOf(id).length;
     const [tab] = await Promise.all([context.waitForEvent('page'), activate()]);
     await tab.getByRole('heading', { name: expectedName, exact: true }).waitFor();
     assert.equal(await tab.evaluate(() => window.opener === null), true);
-    const [savedFile] = await Promise.all([tab.waitForEvent('download'), tab.getByRole('link', { name: 'Download' }).click()]);
-    assert.equal(savedFile.suggestedFilename(), expectedName);
-    assert.deepEqual(await readFile(await savedFile.path()), Buffer.from(content));
+    await verifyDownload(tab, expectedName, content);
     assert.equal(readsOf(id).length, before + 1);
     for (const [key, value] of Object.entries(source)) assert.equal(readsOf(id).at(-1).source_ref[key], value);
     return tab;
@@ -152,6 +157,12 @@ try {
   report.checks.push('Files opens an authorized sandboxed PDF in its native viewer with the same tile geometry.');
   const railFile = await openFilePage(() => press(section.getByRole('treeitem', { name: 'Rail notes.txt', exact: true })),
     'fixture-rail-files-media-2', 'Rail notes.txt', plain, messageRef);
+  const foldFiles = section.locator('summary button').first();
+  await press(foldFiles);
+  assert.equal(await section.getAttribute('open'), null);
+  await verifyDownload(railFile, 'Rail notes.txt', plain);
+  await press(foldFiles);
+  report.checks.push('Folding Files keeps the open tab’s Download and returns the same bytes.');
   const unsent = await api.command({ v: 1, instance_id, operation_id: 'fixture-retire-rail-file', kind: 'message.unsend',
     target: { message_id: messageRef.id }, args: {}, expected: { authority: { authority_id, authority_epoch } } });
   assert.equal(unsent.status, 'committed', JSON.stringify(unsent));
