@@ -22,12 +22,7 @@ OFFER_KEY = "ordinary_landing_offer.v1:"
 
 
 def _audit_actor(db, workspace):
-    station = resolve_role(db, workspace, "audit")
-    if station["actor_id"] or station["status"] != "unassigned" or workspace != "first-steps":
-        return station["actor_id"]
-    row = db.execute("SELECT 1 FROM actors a JOIN workspace_members w ON a.id=w.actor_id "
-                     "WHERE w.workspace_id=? AND a.id='auditor' AND a.kind='agent' AND a.enabled=1", (workspace,)).fetchone()
-    return "auditor" if row else None
+    return resolve_role(db, workspace, "audit")["actor_id"]
 
 
 def _build_actor(db, workspace):
@@ -37,8 +32,6 @@ def _build_actor(db, workspace):
         return coordinator
     if len(holders) == 1:
         return holders[0]
-    if not holders and workspace["id"] == "first-steps" and coordinator == "build-master":
-        return coordinator
     return None
 
 

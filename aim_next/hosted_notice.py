@@ -38,8 +38,9 @@ def saved_prompt(prompt):
 
 
 def queue_notice(number, announced_seq):
-    text = (f"Theseus queue wake for first-steps. Next is item {number}. "
-            "Read your bound inbox and pipeline, then continue the current queue order.")
+    text = (f"Theseus release queue wake. Next is item {number}. "
+            "Read your bound inbox. Find the release pipeline as work_pipeline_id in aim-next --json health, "
+            "then read its current Next order.")
     return {"input": [{"type": "text", "text": text, "text_elements": []}],
             "additionalContext": None, "announced_seq": announced_seq}
 

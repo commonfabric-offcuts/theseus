@@ -57,9 +57,9 @@ from .contract import ACTOR_SEAT_ENDED, Refusal
 from .database_contention import longest_write
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
-from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS
-from . import machine_health, mail_watcher_health, owner_signal, runner_faults
-from .agent_roles import roles_in_mask
+from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
+from . import codex_quota, machine_health, mail_watcher_health, owner_signal, runner_faults
+from .agent_roles import role_holders, roles_in_mask
 
 
 # Attempts that got through: a notice in the agent's chat, an earlier one leading there, the agent
@@ -78,6 +78,25 @@ ANNOUNCED_KEY = "health_announced"
 DUE_KEY = "health_due"
 # What is red, kept by every settling with the commit it is true at: {"red": [...], "seq": N}.
 LIGHT_KEY = "health_light"
+
+
+def _review_role_warnings(db, workspace_id):
+    auditors = role_holders(db, workspace_id, 'audit')
+    preview = role_holders(db, workspace_id, 'preview', 1)
+    if len(auditors) == 1 and preview:
+        return []
+    title = db.execute('SELECT title FROM workspaces WHERE id=?', (workspace_id,)).fetchone()[0]
+    warnings = []
+    if not auditors:
+        warnings.append(f'{title} has no eligible Audit agent. Give one agent the Audit role in Team.')
+    elif len(auditors) > 1:
+        names = ', '.join(row[0] for row in db.execute(
+            'SELECT a.name FROM actors a JOIN json_each(?) ids ON a.id=ids.value ORDER BY a.id',
+            (json.dumps(auditors),)))
+        warnings.append(f'{title} has {len(auditors)} eligible Audit agents ({names}). Keep the role on one in Team.')
+    if not preview:
+        warnings.append(f'{title} has no eligible Preview agent. Give one agent the Preview role in Team.')
+    return warnings
 
 
 def committed_health_light(text, seq):
@@ -623,7 +642,7 @@ class Health:
             return "unrenewed", None, min(state["lease_until_ms"], now)
         return None, None, None
 
-    def _health_routes(self, db):
+    def _health_routes(self, db, quota_homes=None):
         """How each agent is woken, from its route pin: this binding's pin first, else
         one kept from another binding of the same agent (a recovery copy's)."""
         routes = {}
@@ -637,6 +656,10 @@ class Health:
                                      "authority_id": self.binding["authority_id"], "authority_epoch": self.binding["authority_epoch"]})
             if exact or agent not in routes:
                 routes[agent] = ROUTE_KINDS.get(kind, "other")
+            if quota_homes is not None and exact and kind == "codex-hosted-stdio":
+                home = pin["destination"].get("codex_home")
+                if isinstance(home, str) and home:
+                    quota_homes[agent] = home
         return routes
 
     @staticmethod
@@ -900,10 +923,9 @@ class Health:
         return int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])
 
     def _health_pipeline(self, db, actor):
-        row = db.execute("SELECT workspace_id FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
-        if row is None:
+        workspace_id = release_workspace_id(db)
+        if workspace_id is None:
             return None
-        workspace_id = row["workspace_id"]
         try:
             self._workspace(db, actor, workspace_id)
         except Refusal as error:
@@ -936,7 +958,8 @@ class Health:
         from . import action_performance, topic_open_timing
         now = _now_ms()
         state = self._runner_state(db)
-        routes = self._health_routes(db)
+        quota_homes = {}
+        routes = self._health_routes(db, quota_homes)
         reds = self._health_reds(db, now, routes)
         runner = dict(self._runner_light(db, now))
         fault = runner_faults.read(db, state['guard_generation'])
@@ -1014,16 +1037,26 @@ class Health:
                 "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": machine, "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
                 "longest_database_write": longest_write(self.path)}
+        seats_by_home = collections.defaultdict(list)
+        for agent in agents:
+            seat = agent["actor_id"]
+            if seat in quota_homes:
+                seats_by_home[quota_homes[seat]].append(seat)
+        if seats_by_home:
+            answer["codex_quotas"] = codex_quota.view(db, seats_by_home, now)
         watcher = mail_watcher_health.view(self.path, self.instance_id, _now_ms())
         if watcher is not None:
             answer['mail_watcher'] = watcher
         if release_gap is not None:
             answer['release_gap'] = release_gap
         from . import queue_wake
-        if workspace_id == queue_wake.WORKSPACE:
-            _, warning = queue_wake.build_target(self, db, now)
+        if workspace_id is not None:
+            _, warning = queue_wake.build_target(self, db, now, workspace_id)
             if warning is not None:
                 answer['queue_build_warning'] = warning
+            review = _review_role_warnings(db, workspace_id)
+            if review:
+                answer['queue_review_warnings'] = review
         signal_recipients = owner_signal.signal_recipients(self.path, self.instance_id)
         if signal_recipients:
             answer["owner_signal"] = owner_signal.health(db, signal_recipients)
@@ -1110,9 +1143,34 @@ def report_lines(answer, at):
         problems.append(answer['release_gap'])
     if answer.get('queue_build_warning'):
         problems.append(answer['queue_build_warning'])
+    problems.extend(answer.get('queue_review_warnings', ()))
+    quotas = []
+    for row in answer.get("codex_quotas", ()):
+        names = row["seats"]
+        seats = ", ".join(names[:2]) + (f" +{len(names) - 2}" if len(names) > 2 else "")
+        status = row["status"]
+        if status == "reached":
+            reset = at(row["resumes_ms"])
+            words = "Quota reached · resets at " + reset
+            problems.append(f"Codex quota for {seats} is used up until {reset}.")
+        elif row["runs_out_ms"] is not None:
+            run_out = at(row["runs_out_ms"])
+            past = row["runs_out_ms"] <= answer["read_ms"]
+            words = ("May have run out at " if past else "Estimated to run out at ") + run_out
+            if status == "warning":
+                action = "may have run out at" if past else "runs out around"
+                problems.append(f"Codex quota for {seats} {action} {run_out}.")
+        elif status == "observing":
+            words = "No run-out estimate yet"
+        else:
+            words = "No recent quota reading"
+        quotas.append(f"Codex quota ({seats}): {words}.")
+        if len(names) > 2:
+            quotas.append("  Seats sharing this quota: " + ", ".join(names) + ".")
     lines = ["Needs attention:"] + ["  - " + line for line in problems] if problems else [
         "Everything is working: the agent runner is sending wakes and they are getting through."]
     lines.append("Agent runner: " + runner_words)
+    lines.extend(quotas)
     if watcher_words is not None:
         lines.append("Mail watcher: " + watcher_words)
     for person in signal_people:

@@ -589,6 +589,24 @@ their acts.
   waiting. The question appears once. The dots stay still
   under reduced motion. When the answer arrives, the usual answer pair draws
   from the loaded dossier messages. The page makes no extra reads.
+- **A reply elsewhere in the dossier (item 616).** Under the folded waiting
+  Ask, a link shows the time and first words of the newest later readable
+  reply from one of its addressed agents back to the asker when that reply
+  belongs to a different message in this dossier. The link fits on one line
+  on desktop and up to two on narrow screens. An explicitly addressed reply
+  must include the asker. A plain reply must be to the asker's message. The
+  link opens that exact reply, even if it was written under a note sent after
+  the Ask. It appears only
+  while the Ask waits, using the messages already loaded. An Ask outside the
+  opening preview appears after the reader loads the earlier Record messages.
+- **Sending a reply in a closed Record (item 611).** The source card stays
+  open for the visit while the local reply is sent or its draft is restored.
+  Its full card takes the place of any Record summary for that message.
+  If the source is an unanswered Ask, it still waits while its full card
+  takes the place of “You asked”. Closing the peek restores the waiting row.
+  The confirmed Tell takes its place below the source in the closed dossier.
+  A confirmed Ask uses the usual pending question row. The reader's saved
+  folds and the Record disclosure keep their existing values.
 - **Earlier messages (item 476).** In the legacy Conversation feed, open, a dossier of more than seven
   messages shows its newest seven as cards and one row at the top of the
   folder for the rest: "8 earlier messages", with how many of them are new

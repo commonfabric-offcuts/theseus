@@ -6,6 +6,7 @@ import json
 
 from . import delivery, queue_wake
 from .agent_roles import role_holders
+from .releases import release_workspace_id
 from .contract import Refusal
 from .piece_clock import PREFIX as CLOCK_PREFIX
 from .piece_freeze import HANDOFF, HANDOFF_OFFER
@@ -55,7 +56,7 @@ def _before_upgrade(db, actor, thread):
              "kind": "idle", "runner": None} if row else None)
 
 
-def _work(db, routed, fallback_builder):
+def _work(db, routed, release_workspace, fallback_builder):
     # The partial index keeps this on open stage entries. Prefer a current
     # clock binding to the Build entrant. Like take-next, choose the most
     # recent active Build entry. A clock edit does not reopen a Build entry.
@@ -79,7 +80,7 @@ def _work(db, routed, fallback_builder):
         (CLOCK_PREFIX, HANDOFF))
     for row in rows:
         actor = row["lane"]
-        if (actor is None and row["workspace_id"] == queue_wake.WORKSPACE
+        if (actor is None and row["workspace_id"] == release_workspace
                 and row["stage_id"] == "build" and row["entered_by"] == fallback_builder):
             actor = fallback_builder
         if actor in actors and row["number"] is not None:
@@ -93,8 +94,6 @@ def _held(store, db, actor, work):
         return True
     workspace = work["workspace_id"]
     reviewers = {person for role in ("audit", "preview") for person in role_holders(db, workspace, role)}
-    if workspace == queue_wake.WORKSPACE:
-        reviewers.update(("auditor", "designer"))
     if work["stage_id"] == "review":
         return True
     waits = db.execute(
@@ -265,8 +264,9 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
             if startup is None:
                 startup = _startup_release(db, state)
             restart_skips.append(dict(skipped, release=startup[0]))
-    fallback_builder, _ = queue_wake.build_target(store, db, now)
-    pieces = _work(db, actors, fallback_builder)
+    workspace = release_workspace_id(db)
+    fallback_builder = queue_wake.build_target(store, db, now, workspace)[0] if workspace else None
+    pieces = _work(db, actors, workspace, fallback_builder)
     result = []
     for actor in sorted(actors):
         work = pieces.get(actor)

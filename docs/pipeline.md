@@ -465,6 +465,12 @@ unfinished prerequisites. The earlier items retain their places in Next,
 and landing uses its existing ordering rules. Work in Review or landing
 leaves the lane free to take the next item.
 
+Recording the exact freeze also frees the bound lane while the frozen piece
+waits to enter Review. Once the builder's current turn ends, the runner can
+offer that hosted seat a turn if the lane is still free and Next has an
+eligible item. The seat reads Next and uses the same atomic take-next command.
+A piece sent back to the lane for Build takes priority over the queue.
+
 ### Audit handoffs
 
 The release pipeline gives a frozen Build entry ten minutes to receive an

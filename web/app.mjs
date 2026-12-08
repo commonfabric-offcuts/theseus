@@ -640,12 +640,16 @@ function focusPendingSend(item, current = () => true, fallback = null) {
   const active = document.activeElement;
   if (target?.isConnected && !(target.contains(active) && active?.getClientRects().length)) target.focus({ preventScroll: true });
 }
+function keepPendingReplySource(item) {
+  return stackFeed?.keepClosedReplySource(pendingSendReplyTo(item));
+}
 async function handoffReaderSend(p, editor, item, current, owns) {
   const access = listAccessEpoch, destination = topic;
   const available = () => !retired && !registry.disposed && !topicUnavailable && !authorityReviewPending() &&
     topic === destination && listAccessEpoch === access && !item.detached && !editor.unavailable && !editor.conflict && !editor.authorityRecovery &&
     item.authority?.authority_id === registry.runtime.current.authority_id && item.authority?.authority_epoch === registry.runtime.current.authority_epoch;
   if (!current() || !available() || !pendingSendCard(item.id)?.getClientRects().length) return false;
+  const feed = stackFeed, keptSource = keepPendingReplySource(item);
   // close keeps both registered editors locally; its predicate fences input
   // and Reader state that could change during that keep. No command is awaited.
   const finish = cardReplies?.trackReaderHandoff(p, editor, item);
@@ -653,6 +657,7 @@ async function handoffReaderSend(p, editor, item, current, owns) {
   try { handed = await registry.close(p, { current: () => owns() && available() }); }
   finally { finish?.(handed); }
   if (!handed) return false;
+  if (keptSource && feed === stackFeed && available()) feed.arrange();
   if (!registry.current && !registry.pendingOpen && available() && owns(false)) focusPendingSend(item);
   return true;
 }
@@ -745,7 +750,11 @@ function placeSubmittedWriting(editor, item) {
   const task = (async () => {
     const id = item.receipt.result.message_id;
     if (!current()) return false;
-    const regroup = () => item.sourceRef?.kind === 'message' && regroupDossierAfterReply($('messages'), item.sourceRef.id);
+    const regroup = () => {
+      const kept = stackFeed?.keepClosedReplyReceipt(pendingSendReplyTo(item), views.messages.get(id));
+      const grouped = item.sourceRef?.kind === 'message' && regroupDossierAfterReply($('messages'), item.sourceRef.id);
+      return kept || grouped;
+    };
     if (!views.messages.has(id)) {
       const placement = await foregroundRead(registry.cleanup, async options => {
         let seq = item.receipt.result.seq;
@@ -2306,8 +2315,12 @@ function paintViews(kind, reactionId = null) {
     learnReply(views.messages, item, bootstrap.actor);
     if (topic?.kind === 'topic' && bootstrap.actor_kind === 'human') views.learnDossierReply(item);
   }
-  // The stacks are drawn with the new messages in before any of them is dealt with (stack-feed.mjs, arrived).
-  if (kind === 'messages') { syncDossierHeads(); feedOf().arrived([...views.messages.values()], reading); paintCardReading(); }
+  if (kind === 'messages') {
+    syncDossierHeads();
+    // A direct answer settles the Ask before the folded summary is drawn.
+    paintCardReading();
+    feedOf().arrived([...views.messages.values()], reading);
+  }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
     placeLine(); menu?.paint(); paintDossierSourceStatus();
@@ -6372,7 +6385,11 @@ async function initialize() {
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
     send: (editor, p, replyArchiveConfirmed) => registry.send(editor, { presentation: p, stay: true, replyArchiveConfirmed, timing: beginTiming('send') }),
-    pending: (_p, _editor, item) => Boolean(pendingSendCard(item.id)?.getClientRects().length),
+    pending: (_p, _editor, item) => {
+      if (!pendingSendCard(item.id)?.getClientRects().length) return false;
+      keepPendingReplySource(item);
+      return true;
+    },
     settled: (editor, item) => timingCall(item && registry.sessions.get(editor.key)?.timingFor?.(item), 'endpoint', 'composer_settled'),
     pendingFocus: focusPendingSend,
     sent: (_p, result, current) => focusPendingSend(result, current),

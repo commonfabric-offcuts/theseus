@@ -6,6 +6,8 @@ Keep the Gmail app password at `~/.config/theseus-mail-watcher/app-password` wit
 
 Tony or Cynthia supplies the private `~/.config/theseus-mail-watcher/approved-senders` file on the Mac. Set mode `0600` and put one approved address per line. Keep the list on the Mac. Reload the job after changing the list. If the file is missing, unsafe, empty or malformed, the watcher leaves the cursor and mail alone and posts one setup notice.
 
+[Kalyan’s send tool](codex-hosting.md#kalyans-approved-recipient-sender) uses the same list and app password. It reloads the list for each send.
+
 Generate the LaunchAgent with the exact paths and topic ID for the released instance.
 
 ```sh

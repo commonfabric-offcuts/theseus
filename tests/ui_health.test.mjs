@@ -19,6 +19,38 @@ test('Health shows the Build-role warning when Core keeps the previous queue tar
   assert.deepEqual(healthProblems(answer(), { now: NOW }), []);
 });
 
+test('Codex quotas warn about approaching exhaustion and say when there are no recent readings', () => {
+  const quotas = [
+    { seats: ['build-a', 'build-b', 'coder', 'designer'], status: 'warning', observed_ms: NOW,
+      runs_out_ms: NOW + 120 * MIN, windows: [
+        { minutes: 10080, used_percent: 81, resets_ms: NOW + 2000 * MIN },
+      ] },
+    { seats: ['reviewer'], status: 'reached', observed_ms: NOW, runs_out_ms: null, resumes_ms: NOW + 360 * MIN, windows: [] },
+    { seats: ['design'], status: 'unavailable', observed_ms: null, runs_out_ms: null, windows: [] },
+  ];
+  const current = answer({ codex_quotas: quotas });
+  const warnings = healthProblems(current, { now: NOW });
+  assert.match(warnings[0], /^Codex quota for build-a, build-b \+2 runs out around 11:00 AM/);
+  assert.match(warnings[1], /^Codex quota for reviewer is used up until 3:00 PM/);
+  assert.equal(warnings.length, 2);
+  const [warning, reached, unavailable] = healthLines(current, { now: NOW }).filter(row => row.group === 'Codex quotas');
+  assert.equal(warning.label, 'build-a, build-b +2');
+  assert.equal(warning.bad, true);
+  assert.match(warning.details[0], /build-a, build-b, coder and designer/);
+  assert.match(warning.details[1], /81% used/);
+  assert.match(reached.summary, /^Quota reached · resets at 3:00 PM/);
+  assert.equal(unavailable.summary, 'No recent quota reading');
+  assert.equal(unavailable.bad, false);
+});
+
+test('Health shows missing release review roles beside queue scheduling warnings', () => {
+  const build = 'Queue wakes have several Build agents and no Build coordinator.';
+  const audit = 'Theseus Build has 2 eligible Audit agents (auditor, coder). Keep the role on one in Team.';
+  const preview = 'Theseus Build has no eligible Preview agent. Give one agent the Preview role in Team.';
+  assert.deepEqual(healthProblems(answer({ queue_build_warning: build, queue_review_warnings: [audit, preview] }), { now: NOW }),
+    [build, audit, preview]);
+});
+
 test('Health shows decimal disk space, the power source, and low readings', () => {
   const sample = { ...answer().machine, disk_free_bytes: 49_990_000_000,
     disk_floor_bytes: 50_000_000_000, disk_drop_gb_per_min: 3.4, power_source: 'battery',
