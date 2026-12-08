@@ -43,11 +43,20 @@ try {
       { name: zipName, text: zip.toString('ascii') }, { name: 'Harbor image.png', png: [60, 40] }] });
   assert.equal(seed.status, 'committed');
   const message = seed.result.message_id;
-  const cover = await api.command({ v: 1, instance_id: facts.instance_id, operation_id: '586-delivered-cover',
-    kind: 'stack.cover', target: { message_id: message },
-    expected: { authority: { authority_id, authority_epoch }, cover_revision: 0 },
-    args: { nature: 'Build', stands: 'The harbor survey is ready.',
-      payload: { message_id: message, kind: 'answer', text: 'Harbor survey delivered' } } });
+  const review = await control({ method: 'agent_message', sender: facts.agent, source: 'topic',
+    operation_id: '586-cover-reply', topic_id: 't1', reply_to: message,
+    reply_without_quote: 'Review the whole file set.', body: 'The survey files are ready.' });
+  assert.equal(review.status, 'committed');
+  const coverAct = (kind, operation_id, args) => control({ method: 'stack_act', kind, operation_id,
+    sender: facts.agent, message_id: message, args });
+  const birth = await coverAct('stack.birth', '586-first-cover', {
+    reply_id: review.result.message_id, nature: 'Build', done_when: 'The harbor survey and packet are available.',
+    stands: 'The harbor survey is ready.',
+  });
+  assert.equal(birth.status, 'committed');
+  const cover = await coverAct('stack.cover', '586-delivered-cover', {
+    payload: { message_id: message, kind: 'answer', text: 'Harbor survey delivered' },
+  });
   assert.equal(cover.status, 'committed');
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const context = await browser.newContext({ viewport: { width, height: 880 }, colorScheme, isMobile: phone, hasTouch: phone,
@@ -153,7 +162,8 @@ try {
 
   await page.goto(origin + '/?topic=t1');
   await ready();
-  await page.getByText('Harbor survey delivered', { exact: true }).first().waitFor();
+  await page.locator('#messages .dossier-cover').filter({ hasText: 'Harbor survey delivered' })
+    .getByText('Delivered', { exact: true }).waitFor();
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(sourceReads.filter(id => id === message).length, 0, 'a visible delivered cover adds no source read');
   checks.push('Opening a topic with a Delivered cover adds no source read for its payload');
