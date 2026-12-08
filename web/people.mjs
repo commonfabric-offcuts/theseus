@@ -258,8 +258,9 @@ function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded)
 export class PeoplePanel {
   // read, when given, answers who is here now, read again once when a change
   // is not confirmed, so the panel says what it found.
-  constructor({ host, label, fixed = () => [] , add, remove, named = () => null, light = () => null, pill = null, read = null, candidates = () => [], opened = () => {}, dismissible = false }) {
-    Object.assign(this, { host, label, fixed, add, remove, named, light, pill, read, candidates, opened });
+  constructor({ host, label, fixed = () => [] , add, remove, named = () => null, light = () => null,
+    pill = null, read = null, candidates = () => [], opened = () => {}, dismissible = false, trailing = null }) {
+    Object.assign(this, { host, label, fixed, add, remove, named, light, pill, read, candidates, opened, trailing });
     this.busy = false; this.error = ''; this.people = []; this.manage = false; this.pills = new Map(); this.removers = new Map(); this.namers = new Map();
     this.chips = element('div', { className: 'chips' });
     this.opener = element('button', { type: 'button', className: 'choice-chip add-chip', textContent: '+ Add' });
@@ -367,7 +368,9 @@ export class PeoplePanel {
       ended: person.seat_ended, light: this.light(person), removable: manage && !fixed.has(person.actor_id) }));
     this.paintChips(shown);
     // "+ Add" stays the same node after the pills, so a repaint never takes its focus.
-    if (manage || this.beforeChoice && !this.beforeChoice.hidden) { if (this.opener.parentNode !== this.chips) this.chips.append(this.opener); }
+    if (manage || this.beforeChoice && !this.beforeChoice.hidden) {
+      if (this.opener.parentNode !== this.chips) this.chips.insertBefore(this.opener, this.trailing);
+    }
     else { this.opener.remove(); this.toggle(false, false); }
     this.paintChoices();
     this.notice.textContent = this.error; this.notice.hidden = !this.error;
@@ -398,7 +401,9 @@ export class PeoplePanel {
       return pill.chip;
     });
     // "+ Add", when shown, stays after the pills, the same node.
-    placeChips(this.chips, this.opener.parentNode === this.chips ? [...pills, this.opener] : pills);
+    if (this.opener.parentNode === this.chips) pills.push(this.opener);
+    if (this.trailing) pills.push(this.trailing);
+    placeChips(this.chips, pills);
     if (held !== undefined && this.manage) (this.removers.get(held) ?? this.opener).focus();
     else if (heldName !== undefined) this.namers.get(heldName)?.focus();
   }

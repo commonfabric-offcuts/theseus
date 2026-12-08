@@ -316,7 +316,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   loadPageScope(context, 'app.mjs');
   let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
   assert.equal(source.match(/^begin\(\);$/gm)?.length, 1); source = source.replace(/^begin\(\);$/m, '');
-  vm.runInContext(source + `\nglobalThis.wiring = { initialize, begin, toggleMark, readPage, sourceAttachments, initializeInlineComposer, openSource, present, retrySource, checkAvailability, checkInlineAvailability, changed, paintViews, showVersions, discover, openSent, offerAuthor, run, updateStatus, readerDossierName, enableFreshness, loadOlderMessages,
+  vm.runInContext(source + `\nglobalThis.wiring = { initialize, begin, toggleMark, readPage, sourceAttachments, initializeInlineComposer, openSource, present, retrySource, checkAvailability, checkInlineAvailability, changed, paintViews, showVersions, discover, openSent, offerAuthor, run, updateStatus, readerDossierName, enableFreshness, loadOlderMessages, pickColor,
     inject(value) { ({api,bootstrap,registry,reader,inline,topic,views,freshness}=value); marks = value.marks ?? marks; if ('outcomeMembers' in value) outcomeMembers = value.outcomeMembers; if ('topicUnavailable' in value) topicUnavailable = value.topicUnavailable; if ('stackFeed' in value) stackFeed = value.stackFeed; if ('here' in value) here = value.here; },
     useLive(value) { live = value; },
     inline(callbacks, options) { return new InlineComposer(callbacks, options); },
@@ -3444,9 +3444,10 @@ test('attention is read again when the stream comes back, and not when it goes d
   assert.equal(f.owners().attention.unread, 2);
 });
 
-test('clicking an agent\'s name on its card opens its color picker, not the message; a choice recolors its cards', async () => {
+test('clicking an agent\'s name on its card opens Agents and setup color changes still recolor its cards', async () => {
   const opened = [];
-  const f = fixture(undefined, { openColorPicker: options => { opened.push(options); return {}; } });
+  const cards = defer();
+  const f = fixture(undefined, { openColorPicker: options => { opened.push(options); return {}; }, loadTeamCardViews: () => cards.promise });
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
@@ -3459,10 +3460,16 @@ test('clicking an agent\'s name on its card opens its color picker, not the mess
   const opens = () => f.calls.filter(c => c.name === 'source' || c.name === 'editor_state').length;
   const before = opens();
   await card('m3').onclick({ target: name('m3') }); await settle();
-  assert.equal(opened.length, 1, 'the picker opened');
+  assert.equal(f.get('topic-team-link')['aria-expanded'], 'true', 'the Agents pane opened');
+  assert.equal(f.runObservation('topicAgents.opener.dataset.id'), 'm3');
+  assert.equal(opened.length, 0, 'opening Agents leaves setup closed');
+  assert.equal(opens(), before, 'the message was not opened');
+  f.runObservation('closeTopicAgents(false)');
+  cards.resolve({});
+  await f.pickColor('fable', name('m3'), card('m3'));
+  assert.equal(opened.length, 1, 'the setup color control opens the picker');
   assert.deepEqual([opened[0].anchor, opened[0].agent, opened[0].own, opened[0].chosen, opened[0].palette], [name('m3'), 'fable', 'green', null, AGENT_PALETTE]);
   assert.equal(opened[0].back, card('m3'), 'closing it gives the focus to the card, which can hold it');
-  assert.equal(opens(), before, 'the message was not opened');
   // Choosing goes to Core, and every card of that agent changes.
   card('m1').classList.add('stack-head-card');
   card('m1').classList.add('lit');
@@ -3500,11 +3507,14 @@ test('the topic participants’ names target their Team cards and retain their p
   await f.initialize(); await settle();
   Object.assign(f.views, { topic: f.topic, participants: [{ actor_id: 'dan', kind: 'human' }, { actor_id: 'fable', kind: 'agent' }, { actor_id: 'fixture-person', kind: 'human' }] });
   f.paintViews('topic');
-  const chips = f.get('participants').children[0].children;
+  const row = f.get('participants').children[0].children;
+  assert.equal(row.at(-1).id, 'topic-team-link');
+  const chips = row.slice(0, -1);
   const names = chips.map(chip => chip.children[0]);
   assert.deepEqual(names.map(n => n.textContent), ['dan', 'fable', 'fixture-person']);
   assert.deepEqual(names.map(name => name.type), ['button', 'button', 'button']);
   assert.deepEqual(names.map(name => name.dataset.topicTeam), [undefined, 'fable', 'fixture-person']);
+  assert.equal(typeof names[1].oncontextmenu, 'function', 'the agent pill offers setup');
   // Each person is one pill in their colour: an agent's as the reader sees it,
   // the reader's own black, another person's the plain one.
   assert.deepEqual(chips.map(chip => chip.className), ['person-pill', 'person-pill agent-green', 'person-pill own-pill'], 'in the agent\'s color');
@@ -3512,7 +3522,7 @@ test('the topic participants’ names target their Team cards and retain their p
   assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && !name.onclick));
   assert.deepEqual(opened, []);
   f.paintViews('topic');
-  const repainted = f.get('participants').children[0].children.map(chip => chip.children[0]);
+  const repainted = f.get('participants').children[0].children.slice(0, -1).map(chip => chip.children[0]);
   for (const [index, name] of names.entries()) assert.equal(repainted[index], name);
 });
 

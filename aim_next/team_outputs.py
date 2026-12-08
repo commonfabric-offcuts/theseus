@@ -37,7 +37,7 @@ PAYLOAD_FOR_POST = ("a.kind='cover' AND a.owner='' AND "
 OP_OUTPUTS = """
     SELECT o.rowid AS ordinal, {time} AS output_ms,
            m.id AS message_id, m.topic_id, m.attachments,
-           page.id AS page_id, page.scope_kind, page.scope_id, rev.revision, rev.title
+           page.id AS page_id, page.scope_kind, page.scope_id, rev.revision, rev.title, substr(rev.body,1,160) AS opening
     FROM {operations}
     LEFT JOIN messages m ON m.author_id=o.actor_id AND m.operation_id=o.id
     LEFT JOIN topics t ON t.id=m.topic_id
@@ -426,7 +426,7 @@ class TeamOutputs:
                         if error.code != "FORBIDDEN":
                             raise
                         continue
-                    outputs = (("", {"kind": "page", "title": row["title"], "recorded_ms": recorded, "owner_scope": owner,
+                    outputs = (("", {"kind": "page", "title": row["title"], "opening": row["opening"], "recorded_ms": recorded, "owner_scope": owner,
                                      "source_ref": {"kind": "memory", "id": row["page_id"], "revision": row["revision"]}}),)
                 for position, output in outputs:
                     yield (recorded or 0, 1, f"{row['ordinal']:019d}", position), output

@@ -647,25 +647,37 @@ def dossier_unread_for_roots(db, actor, topic_id, roots, wanted):
         if entry["oldest_unread"] is None or row["seq"] < entry["oldest_unread"]["seq"]:
             entry["oldest_unread"] = {key: row[key] for key in ("id", "seq", "sent_ms")}
 
+    for row in dossier_unread_rows(db, actor, topic_id):
+        count(row)
+    return result
+
+
+def dossier_unread_rows(db, actor, topic_id):
+    """The eligible delivery and mark rows used by dossier unread counts."""
     for group in unread_groups(db, actor, topic_id):
-        for row in db.execute(
-                "SELECT m.id,m.seq,m.sent_ms FROM deliveries d INDEXED BY pending_group_topic_deliveries "
+        yield from db.execute(
+                "SELECT m.id,m.seq,m.sent_ms,m.author_id FROM deliveries d INDEXED BY pending_group_topic_deliveries "
                 "CROSS JOIN messages m ON m.id=d.message_id "
                 "WHERE d.group_id=:group AND d.topic_id=:topic AND d.state='pending' "
                 "AND d.recipient_id=:actor AND d.answer_id IS NULL "
                 "AND m.author_id<>:actor AND " + VISIBLE + " AND NOT EXISTS "
                 "(SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent')",
-                {"group": group, "topic": topic_id, "actor": actor}):
-            count(row)
-    for row in db.execute(
-            "SELECT m.id,m.seq,m.sent_ms FROM message_marks k INDEXED BY reader_marks "
+                {"group": group, "topic": topic_id, "actor": actor})
+    yield from db.execute(
+            "SELECT m.id,m.seq,m.sent_ms,m.author_id FROM message_marks k INDEXED BY reader_marks "
             "CROSS JOIN messages m ON m.id=k.message_id CROSS JOIN topics t ON t.id=k.topic_id "
             "CROSS JOIN workspaces w ON w.id=t.workspace_id "
             "WHERE k.actor_id=:actor AND k.topic_id=:topic AND " + MARKED_BY_MESSAGE + " AND " + VISIBLE +
             " AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent')",
-            {"actor": actor, "topic": topic_id}):
-        count(row)
-    return result
+            {"actor": actor, "topic": topic_id})
+
+
+def dossier_unread_by_author(db, actor, topic_id):
+    counts = {}
+    for row in dossier_unread_rows(db, actor, topic_id):
+        author = row["author_id"]
+        counts[author] = counts.get(author, 0) + 1
+    return counts
 
 
 def _dossier_through(db, actor, root, message):

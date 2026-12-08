@@ -552,6 +552,20 @@ metadata in the selected topic. Message previews and their acts are read only
 for the selected dossier page. A reader's private replies are visible only to
 the people in the whisper.
 
+The counts refresh, first dossier page, and `topic_opening.feed.counts`
+include `unread_by_author`. It maps actor IDs to positive unread counts for
+this reader in the topic. It uses the same pending delivery and mark rows
+as the dossier unread totals, with the same visibility and removal rules.
+The additional work visits the reader's pending deliveries and marks in the
+topic. The header draws unread dots from the opening. The existing
+`topic_unread {topic_id, agent_attention: true}` refresh returns both author
+maps under `agent_attention` when deliveries, marks, or waits change.
+
+`waiting_by_author` tracks covers waiting on this reader in the topic. Each
+entry has a `count` and the first visible dossier root to open. Core uses the
+existing indexed cover-wait projection and attributes a wait to its visible
+asker or the author of the cover.
+
 `topic_open_dossiers {topic_id, cursor?, limit?}` pages both the feed roots
 and kept dossiers in the reader's dossier order, up to 40 per read.
 It returns `items`, `next_cursor`,

@@ -6,6 +6,7 @@ import { routeHref, topicTarget } from './topic-navigation.mjs';
 const previewSize = 6;
 const labels = { file: 'FILE', payload: 'LINK', page: 'NOTE', release: 'RELEASE' };
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
 function node(doc, tag, className, text = '') {
   const element = doc.createElement(tag);
@@ -42,22 +43,35 @@ function outputLabel(row) {
   return labels[row.kind];
 }
 
-function outputDate(doc, ms) {
+function outputDate(doc, ms, timeOnly = false) {
   if (!Number.isFinite(ms)) return null;
-  const time = node(doc, 'time', 'file-date', date.format(ms));
+  const time = node(doc, 'time', 'file-date', (timeOnly ? clock : date).format(ms));
   time.dateTime = new Date(ms).toISOString();
   time.title = datedTime(ms);
   return time;
 }
 
-export function renderAgentOutputTiles(doc, outputs, { openPdf, onError = () => {} } = {}) {
+export function renderAgentOutputTiles(doc, outputs, { openPdf, onError = () => {}, compact = false, thumbnail } = {}) {
   const grid = node(doc, 'div', 'agent-output-grid');
   const occurrences = new Map();
   for (const row of outputs) {
     const href = outputHref(row, doc.baseURI);
     const tile = doc.createElement(href ? 'a' : 'span');
     if (href) tile.href = href;
-    paintFileTile(doc, tile, { name: row.title, kind: outputLabel(row), time: outputDate(doc, row.recorded_ms) });
+    paintFileTile(doc, tile, {
+      name: compact && row.kind === 'release' ? String(row.release) : row.title,
+      kind: outputLabel(row), time: outputDate(doc, row.recorded_ms, compact && row.kind === 'release'),
+    });
+    if (compact && row.kind === 'file' && row.attachment.content_type?.startsWith('image/') && thumbnail) {
+      const photo = node(doc, 'img', 'agent-output-image');
+      photo.alt = '';
+      tile.classList.add('agent-output-photo');
+      tile.prepend(photo);
+      thumbnail(photo, row);
+    }
+    if (compact && row.kind === 'page' && row.opening?.trim()) {
+      tile.querySelector('.file-name').append(node(doc, 'small', 'agent-output-opening', row.opening.trim()));
+    }
     if (href && openPdf && row.kind === 'file' && row.attachment.content_type === 'application/pdf') {
       tile.onclick = event => {
         if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -107,8 +121,8 @@ export function releasesOutsideTiles(outputs, releases) {
 }
 
 export class TeamCardOutputs {
-  constructor({host, workspace, read, openPdf}) {
-    Object.assign(this, {host, workspace, read, openPdf, doc: host.ownerDocument});
+  constructor({host, workspace, read, openPdf, readImage}) {
+    Object.assign(this, {host, workspace, read, openPdf, readImage, doc: host.ownerDocument});
     this.timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.views = new Map();
     this.cache = new Map();
@@ -117,7 +131,7 @@ export class TeamCardOutputs {
   section(page, row, name) {
     const { doc } = this;
     const section = node(doc, 'section', 'agent-card-outputs');
-    const heading = node(doc, 'h3', 'agent-card-label', 'Recent outputs');
+    const heading = node(doc, 'h3', 'agent-card-label', page.topicAgents ? 'Outputs' : 'Recent outputs');
     const all = page.button(row, 'card-outputs', 'All ›',
       event => void this.openHistory(row.actor_id, name, event.currentTarget), 'agent-card-all');
     const body = node(doc, 'div', 'agent-output-body');
@@ -130,7 +144,8 @@ export class TeamCardOutputs {
     notice.setAttribute('role', 'status');
     notice.hidden = true;
     section.append(heading, all, body, releases, notice);
-    const view = {body, tiles, empty, releases, all, notice};
+    this.views.get(row.actor_id)?.clearThumbnails?.();
+    const view = {body, tiles, empty, releases, all, notice, compact: Boolean(page.topicAgents), limit: page.topicAgents ? 3 : previewSize};
     this.views.set(row.actor_id, view);
     this.paint(view, this.cache.get(row.actor_id));
     return section;
@@ -138,8 +153,8 @@ export class TeamCardOutputs {
 
   paint(view, data) {
     const { doc } = this;
-    const { body, tiles, empty, notice, releases, all } = view;
-    const outputs = data?.outputs ?? null;
+    const { body, tiles, empty, notice, releases, all, limit = previewSize } = view;
+    const outputs = data?.outputs?.slice(0, limit) ?? null;
     const releaseRows = releasesOutsideTiles(outputs ?? [], data?.releases ?? []);
     const releaseKey = JSON.stringify(releaseRows);
     if (view.releaseKey !== releaseKey) {
@@ -151,11 +166,28 @@ export class TeamCardOutputs {
 
     const outputKey = JSON.stringify([outputs, outputs?.length === 0 && releaseRows.length > 0]);
     if (view.outputKey === outputKey) return;
+    view.clearThumbnails?.();
+    const urls = new Set();
+    let current = true;
+    view.clearThumbnails = () => {
+      current = false;
+      for (const url of urls) URL.revokeObjectURL(url);
+      urls.clear();
+    };
     const fresh = renderAgentOutputTiles(doc, outputs ?? [], {
       openPdf: this.openPdf,
+      compact: view.compact,
+      thumbnail: this.readImage && ((image, row) => {
+        void this.readImage(row.attachment, row.source_ref).then(blob => {
+          if (!current || !image.isConnected) return;
+          const url = URL.createObjectURL(blob);
+          urls.add(url);
+          image.src = url;
+        }).catch(() => {});
+      }),
       onError: words => { notice.textContent = words; notice.hidden = !words; },
     });
-    for (let index = fresh.childElementCount; index < previewSize; index += 1) {
+    for (let index = fresh.childElementCount; index < limit; index += 1) {
       const placeholder = node(doc, 'span', outputs ? 'agent-output-space' : 'agent-output-placeholder');
       placeholder.setAttribute('aria-hidden', 'true');
       fresh.append(placeholder);
@@ -183,7 +215,10 @@ export class TeamCardOutputs {
 
   observe(grid) {
     for (const [actor, view] of this.views) {
-      if (!grid.contains(view.body)) this.views.delete(actor);
+      if (!grid.contains(view.body)) {
+        view.clearThumbnails?.();
+        this.views.delete(actor);
+      }
     }
   }
 
@@ -253,6 +288,7 @@ export class TeamCardOutputs {
 
   dispose() {
     this.disposed = true;
+    for (const view of this.views.values()) view.clearThumbnails?.();
     this.dialog?.close();
   }
 }
