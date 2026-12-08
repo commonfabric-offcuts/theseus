@@ -61,6 +61,19 @@ dialog::backdrop{background:#17252666;backdrop-filter:blur(2px)}
 .unread-count{display:inline-block;min-width:1.4rem;margin-left:.45rem;padding:0 .4rem;border-radius:1rem;background:color-mix(in srgb,var(--accent) 30%,transparent);color:var(--ink);font-size:.72rem;font-weight:650;line-height:1.4rem;text-align:center;vertical-align:middle}.together{white-space:nowrap}.unread-count.addressed{background:var(--accent);color:var(--panel)}
 /* The feed keeps its own top-edge anchor, including late image and cover layout. */
 html:has(#messages:not([hidden])){overflow-anchor:none}
+/* Use clip so the width guard does not create a sticky element's scroll container. */
+@media(max-width:760px){
+  html[data-pan-guard], html[data-pan-guard] body { overflow-x: clip; }
+  .workspace-layout { max-inline-size: 100%; }
+  .message-card .message-author > .author-name {
+    display: inline-block;
+    max-inline-size: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+    white-space: nowrap;
+  }
+}
 /* Centre on the message column, overriding the legacy inline left edge. */
 #messages{anchor-name:--message-column}
 #messages[data-opening-link]:not([inert])>:not(#new-message-sheet){visibility:hidden}
@@ -112,6 +125,17 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 .chip .wake-light { color: var(--warn); }
 .chip.unreachable button:not([aria-label]) { font-size: .75rem; color: var(--warn); text-decoration: underline; }
 .message-time { font-weight: 400; color: var(--muted); }
+.message-card .message-author > .author-name {
+  display: inline-block;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  overflow-x: clip;
+  overflow-y: visible;
+  text-overflow: ellipsis;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+.message-time:has(> .unread-mark) { display: inline-block; white-space: nowrap; }
 
 /* Reading colors: paint only; passage bounds and writing geometry stay put. The page is neutral, never the green that is Fable's card; an agent's message is read on its card's color under the pointer. */
 .reading-pane { background: #eff0f0; }
@@ -200,7 +224,7 @@ main::after{content:"";display:block;height:var(--line-room,0px)}
 .message-card:not(.own-message):not(.agent-card,.person-card):hover{--muted:#56616a;background:#eff0f0}
 @media(prefers-color-scheme:dark){.message-card:not(.own-message):not(.agent-card,.person-card):hover{--muted:#9aaba8;--accent:#79c7ab;background:#252b2e}}
 @media(prefers-color-scheme:dark){.agent-green{--agent-card:#263d35;--agent-tag:#385a4d;--agent-hover:#29403a}.agent-blue{--agent-card:#202d3c;--agent-tag:#32465d;--agent-hover:#243242}.agent-indigo{--agent-card:#222339;--agent-tag:#363759;--agent-hover:#262740}.agent-violet{--agent-card:#2d2438;--agent-tag:#463757;--agent-hover:#32283e}.agent-rose{--agent-card:#39222a;--agent-tag:#593641;--agent-hover:#40262f}.agent-peach{--agent-card:#372d26;--agent-tag:#57453a;--agent-hover:#3d312a}.agent-cyan{--agent-card:#223539;--agent-tag:#365259;--agent-hover:#263b40}.agent-olive{--agent-card:#313626;--agent-tag:#4c543b;--agent-hover:#373c2a}.deck-card.deck-tinted{--muted:#9aaba8;--accent:#79c7ab;}.message-card.agent-card,.message-card.person-card{--muted:#9aaba8;--accent:#79c7ab}}
-:is(.agent-card,.person-card) .message-author:not(:has(.delegated-for)) .author-name{background:var(--agent-tag);padding:0 .3rem;border-radius:.3rem;-webkit-box-decoration-break:clone;box-decoration-break:clone}:is(.agent-card,.person-card) .author-name-start{padding-right:0;border-top-right-radius:0;border-bottom-right-radius:0}:is(.agent-card,.person-card) .author-name-end{padding-left:0;border-top-left-radius:0;border-bottom-left-radius:0}
+:is(.agent-card,.person-card) .message-author:not(:has(.delegated-for)) .author-name{background:var(--agent-tag);padding:0 .3rem;border-radius:.3rem}
 :is(.agent-card,.person-card) .message-author .delegated-for{background:var(--agent-tag);border-color:transparent}
 /* Choosing an agent's color (docs/reading-colors.md): its name, on a card or in the participants, opens a small picker of the palette's swatches. */
 .agent-card .author-name:hover,.person-card:not(:has(.delegated-for)) .author-name:hover,.delegated-for[role=button]:hover{text-decoration:underline}
@@ -1939,13 +1963,15 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 /* 1025: a reason reply's basis is a quiet mark; its words remain in title/ARIA. */
 .reply-basis-mark{display:block;width:14px;height:14px;margin:0 0 .35rem;color:var(--muted);user-select:none;-webkit-user-select:none}
 .reply-basis-mark>svg{display:block}
-/* Phone reading keeps code and every table cell in the page's column (1065).
-   The original words remain intact; wrapping adds height, never hidden content. */
+/* Phone reading wraps ordinary table cells. A wide table or code line
+   scrolls inside its own container. */
 @media(max-width:760px){
-  .md-pre{white-space:pre-wrap;overflow-wrap:anywhere}
+  .md-pre{overscroll-behavior-inline:contain}
   .md-table-wrap{width:100%}
   .md-table{width:100%;table-layout:fixed}
   .md-cell{width:auto;max-width:100%;overflow-wrap:anywhere}
+  .md-table:has(tr > :nth-child(5)){table-layout:auto}
+  .md-table:has(tr > :nth-child(5)) :is(th,td){min-inline-size:5rem}
 }
 
 /* Message tables fill the reading column while wide tables keep room to scroll. */

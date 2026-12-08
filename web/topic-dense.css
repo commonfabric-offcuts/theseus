@@ -23,7 +23,7 @@
   .message-menu[aria-expanded=true]{background:var(--row-current);color:var(--ink)}
   .topic-subtitle{margin-top:.15rem;font-size:.85rem}
   /* The topic's state: the Reader's small hairline chip. Its own colours (mine, review) stay. */
-  .topic-subtitle .topic-state{height:1.25rem;display:inline-flex;align-items:center;padding:0 .45rem;border-radius:.4rem;font-size:.7rem;font-weight:600;line-height:1;vertical-align:.1em}
+  .topic-subtitle .topic-state{min-height:1.25rem;display:inline-flex;align-items:center;padding:0 .45rem;border-radius:.4rem;font-size:.7rem;font-weight:600;line-height:1;vertical-align:.1em}
 
   /* The team: one line of the sheet's chips. */
   .topic-people{align-items:center;gap:.45rem;margin-top:.1rem}

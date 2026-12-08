@@ -345,7 +345,7 @@ test('the Reader button names the state and is pressed while marked', () => {
   assert.deepEqual([marksWords(1), marksWords(3)], ['1 message marked unread', '3 messages marked unread']);
 });
 
-test('a card\'s Unread pill keeps the name\'s last character with it, and leaves with the mark', t => {
+test('a marked card keeps the whole name together and puts Unread beside the time', t => {
   const previous = globalThis.document;
   class Node {
     constructor(tag) { Object.assign(this, { tag, children: [], dataset: {}, attributes: {}, parentElement: null }); }
@@ -381,8 +381,8 @@ test('a card\'s Unread pill keeps the name\'s last character with it, and leaves
   clock.now = () => new Date(2026, 10, 5, 18, 0).getTime();
   const sent = new Date(2026, 10, 5, 15, 4).getTime();
   paintAuthor(author, 'agent-👨‍👩‍👧', sent, true);
-  assert.deepEqual(shape(), [['author-name author-name-start', 'agent-'], ['together', ['author-name author-name-end', '👨‍👩‍👧', null], ['unread-mark', 'Unread', 'true'], ['sr-only', ', marked unread', null]], ['message-time', ' · ', [undefined, '3:04 PM', null]]]);
-  const time = author.children[2].children[1];
+  assert.deepEqual(shape(), [['author-name', 'agent-👨‍👩‍👧'], ['message-time', ['unread-mark', 'Unread', 'true'], ['sr-only', ', marked unread', null], ' · ', [undefined, '3:04 PM', null]]]);
+  const time = author.children[1].children[3];
   assert.deepEqual([time.tag, time.title, time.dataset.ms], ['time', '3:04 PM Thu Nov 5', String(sent)], 'sent today: the time alone, its title dated');
   paintAuthor(author, 'agent-👨‍👩‍👧', sent, false);
   assert.deepEqual(shape(), [['author-name', 'agent-👨‍👩‍👧'], ['message-time', ' · ', [undefined, '3:04 PM', null]]]);
@@ -391,7 +391,8 @@ test('a card\'s Unread pill keeps the name\'s last character with it, and leaves
   paintAuthor(author, 'agent-👨‍👩‍👧', sent, false);
   assert.equal(author.children[1].children[1].textContent, 'Yesterday 3:04 PM');
   paintAuthor(author, 'alice', null, true);
-  assert.deepEqual(shape(), [['author-name author-name-start', 'alic'], ['together', ['author-name author-name-end', 'e', null], ['unread-mark', 'Unread', 'true'], ['sr-only', ', marked unread', null]]]);
+  assert.deepEqual(shape(), [['author-name', 'alice'], ['unread-mark'], ['sr-only']]);
+  assert.deepEqual(author.children.slice(1).map(child => child.textContent), ['Unread', ', marked unread']);
 });
 
 test('a superseded open cannot discard the current reading open deferred until focus', async t => {

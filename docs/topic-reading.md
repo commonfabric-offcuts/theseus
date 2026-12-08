@@ -230,6 +230,10 @@ then press the actual corners and the message words separately. Their named
 
 ## What a card carries (127)
 
+A card shows the author in a single pill. When the name and metadata do
+not fit together, the Unread chip and time move together below the name.
+A name wider than the entire header ends in an ellipsis.
+
 A card shows at a glance what its message carries: a small, quiet glyph in
 its author line, just after the time, for an image (a picture; "Has 2 images"
 for more than one), for the person's own private note (a page), and for a
@@ -396,7 +400,8 @@ punctuation shows it as written, and before anything else stays.
   message tables in the feed and Reader fill the available width, with a
   compact label column and room for the other cells to wrap. Tables with many
   columns keep a minimum width per column so they can scroll inside their box.
-  At smaller widths the columns fit the reading area and the words wrap.
+  At smaller widths ordinary tables wrap in the reading area. Tables with five
+  or more columns keep room for their labels and scroll within the table box.
   While more of it is off to one side, that edge fades, repainted as it
   scrolls or changes size. A row draws the cells it was written with; a row
   shorter than the widest ends in one empty cell across the rest. An
@@ -411,7 +416,7 @@ punctuation shows it as written, and before anything else stays.
 - **Code.** A fence closes only on a line of its own marker, at least as long,
   with nothing after it, so a line like `` ```js `` inside it stays code; its
   language is kept on the block (`data-lang`). Lines ending in CR LF read as
-  lines.
+  lines. Wide lines scroll inside the code block.
 - **Quotes** hold blocks (lists, headings, code, quotes) up to nine deep;
   deeper, the words are one paragraph.
 - **In a line** (a paragraph, a heading, a list item or a table cell) the
