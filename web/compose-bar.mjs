@@ -113,8 +113,11 @@ function trackKeyboard(win, doc) {
       // keyboard resize without following that pan. The Notebook's caret
       // watcher already handles movement during typing.
       if (pencilSheet || cardReply || notebookChild) {
-        if (widthChanged || vv.height !== last || event?.type === 'focusin') settle(false);
-        else if (!notebookChild && event?.type === 'input' && event.target === field) settle(true);
+        const heightChanged = vv.height !== last;
+        // Small toolbar movements in the Pencil can lift a hidden Send.
+        const keyboardResize = pencilSheet ? Math.abs(vv.height - last) > KEYBOARD_MIN : heightChanged;
+        if (widthChanged || keyboardResize || event?.type === 'focusin') settle(false);
+        else if ((pencilSheet && heightChanged) || (!notebookChild && event?.type === 'input' && event.target === field)) settle(true);
       } else if (changed || event?.type === 'focusin' || event?.type === 'input' && event.target === field) settle(false);
     }
     last = vv.height; lastTop = vv.offsetTop;

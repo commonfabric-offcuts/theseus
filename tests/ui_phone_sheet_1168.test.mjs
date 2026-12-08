@@ -47,6 +47,21 @@ test('1168 keyboard resize retains bidirectional pencil settling', () => viewpor
   assert.deepEqual(f.moves, [{ who: 'window', by: -178 }]); assert.equal(f.state.sendBottom, 422);
 }, { boxTop: 100, boxBottom: 200, sendBottom: 244 }));
 
+test('641 Pencil toolbar resizes lift a hidden Send without pulling it back', () => viewport1168('pencil', f => {
+  f.focus();
+  f.emit('resize', { height: 450 });
+  f.pump();
+  f.moves.length = 0;
+  f.emit('resize', { height: 400 });
+  f.pump();
+  assert.deepEqual(f.moves, [{ who: 'window', by: 50 }]);
+  assert.equal(f.state.sendBottom, 392);
+  f.emit('resize', { height: 450 });
+  f.input();
+  f.pump();
+  assert.deepEqual(f.moves, [{ who: 'window', by: 50 }]);
+}));
+
 test('1168 focus takes precedence over a coalesced typing-only request', () => viewport1168('pencil', f => {
   f.focus(); f.emit('resize', { height: 430 }); f.pump();
   f.state.boxTop = 100; f.state.boxBottom = 200; f.state.sendBottom = 244; f.moves.length = 0;
