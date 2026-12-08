@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 from __future__ import annotations
 
-"""Install one Dev instance's macOS login and operator files."""
+"""Prepare one Dev instance's macOS startup and operator files."""
 
 import argparse
 from contextlib import contextmanager
@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import pwd
 import re
 import shlex
 import stat
@@ -201,7 +202,7 @@ def _seat_wrappers(config, server, profiles, folder):
     return files
 
 
-def _launch_files(config, config_path, launch_agents, server, runner):
+def _launch_files(config, config_path, destination, server, runner, *, service_user=None):
     label = "org.commonfabric.theseus." + hashlib.sha256(str(config.instance).encode()).hexdigest()[:20]
     digest = _binding_digest(server, runner)
     for kind in ("server", "runner"):
@@ -210,11 +211,14 @@ def _launch_files(config, config_path, launch_agents, server, runner):
         args = [config.python, "-I", str(config.live / "tools/lane_lock.py"), "run",
                 "--label", job, "--", config.python, "-I", str(config.live / "tools/setup_instance.py"),
                 "--config", str(config_path), "boot", kind, "--binding", digest]
-        yield launch_agents / (job + ".plist"), plistlib.dumps({
+        settings = {
             "Label": job, "ProgramArguments": args, "RunAtLoad": True, "KeepAlive": False,
             "EnvironmentVariables": {"PATH": LOGIN_PATH}, "WorkingDirectory": str(config.live),
             "StandardOutPath": str(logfile), "StandardErrorPath": str(logfile),
-        }), 0o600
+        }
+        if service_user is not None:
+            settings["UserName"] = service_user
+        yield destination / (job + ".plist"), plistlib.dumps(settings), 0o600
 
 
 def install(config_path, launch_agents, signal_private, signal_origin, seat_profiles, wrappers):
@@ -234,6 +238,27 @@ def install(config_path, launch_agents, signal_private, signal_origin, seat_prof
             _existing(path)
         for path, data, mode in files:
             _write(path, data, mode, wrapper_pin=pins.get(path))
+    return [str(path) for path, _, _ in files]
+
+
+
+def stage_boot(config_path, output):
+    require(os.getuid() != 0, "stage the boot jobs as the non-root instance operator")
+    require(config_path.is_absolute() and output.is_absolute() and output.resolve() == output,
+            "use an absolute deploy config and a canonical staging directory")
+    config = deploy.load_config(config_path)
+    server, runner = _bound_profiles(config)
+    user = pwd.getpwuid(os.getuid()).pw_name
+    with _login_lock(config):
+        output.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = output.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+                "the staging directory must be private and owned by the instance operator")
+        files = list(_launch_files(config, config_path, output, server, runner, service_user=user))
+        for path, _, _ in files:
+            _existing(path)
+        for path, data, mode in files:
+            _write(path, data, mode)
     return [str(path) for path, _, _ in files]
 
 
@@ -446,6 +471,8 @@ def main(argv=None):
     setup.add_argument("--signal-origin")
     setup.add_argument("--seat", action="append", default=[], type=Path)
     setup.add_argument("--wrappers", type=Path, default=Path.home() / ".local/bin")
+    system = commands.add_parser("stage-boot")
+    system.add_argument("--output", required=True, type=Path)
     start = commands.add_parser("boot")
     start.add_argument("kind", choices=("server", "runner"))
     start.add_argument("--binding", required=True)
@@ -454,6 +481,8 @@ def main(argv=None):
         if args.action == "install":
             result = {"installed": install(args.config, args.launch_agents, args.signal_private,
                                            args.signal_origin, args.seat, args.wrappers)}
+        elif args.action == "stage-boot":
+            result = {"staged": stage_boot(args.config, args.output)}
         else:
             result = boot(args.config, args.kind, args.binding)
     except (OSError, ValueError, ProfileError, StoreError, deploy.Refused, runner_runtime.Refused,

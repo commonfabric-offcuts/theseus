@@ -851,6 +851,32 @@ The review ask for each card slice attaches its comparison.json alongside
 the usual release-speed gate evidence. Use --quick to exercise the harness
 on short windows and a small fixture.
 
+## Dev Mac reboot setup
+
+Stage the server and runner jobs as the instance operator, using an existing
+deploy configuration and a private staging directory:
+
+```sh
+/usr/bin/python3 -I /absolute/live/tools/setup_instance.py \
+  --config /absolute/instance/deploy.json stage-boot \
+  --output /absolute/staged-launch-daemons
+```
+
+The two property lists name the instance operator as the service user and
+retain the existing instance and authority pins. They start once per system
+boot using the same startup probes, run records and logs as the login jobs.
+The staging command writes the files. Installation is a separate operator
+action.
+
+For an installation, use the approved staged files in
+`/Library/LaunchDaemons` with the ownership and mode required by the system
+domain, `root:wheel` and `0644`. Unload the corresponding login jobs before
+transitioning to system jobs. Verify both services before login and check the
+bound `INSTANCE/login/health.json` report. Retain the accepted plists for
+rollback. To disable automatic startup, unload the system jobs and remove
+their installed plists. The existing run records identify the processes for
+a deliberate service stop.
+
 ## Dev Mac login setup
 
 After [preparing the instance](first-use.md#prepare-one-instance), use its

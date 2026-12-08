@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import pwd
 import signal
 import socket
 import stat
@@ -95,6 +96,28 @@ class InstanceLoginCase(unittest.TestCase):
         self.assertEqual((binding["instance_id"], binding["actor_id"]), ("login-fixture", "coder"))
         overridden = subprocess.run([str(wrapper), "--profile", str(self.owner), "binding"], capture_output=True)
         self.assertEqual(overridden.returncode, 2)
+
+    def test_stages_system_boot_jobs_with_the_instance_owner_and_bound_login_entry(self):
+        output = self.root / "reviewed system jobs"
+        with mock.patch.object(setup_instance.subprocess, "run", side_effect=AssertionError("stage only")):
+            files = setup_instance.stage_boot(self.deploy_config, output)
+            first = {path: Path(path).stat().st_ino for path in files}
+            second = {path: Path(path).stat().st_ino
+                      for path in setup_instance.stage_boot(self.deploy_config, output)}
+        self.assertEqual(first, second)
+        self.assertEqual(len(files), 2)
+        self.assertFalse(self.agents.exists())
+        self.assertFalse((self.instance / "owner-signal.json").exists())
+        config = deploy.load_config(self.deploy_config)
+        profiles = setup_instance._bound_profiles(config)
+        login = {Path(path).name: plistlib.loads(data) for path, data, _ in
+                 setup_instance._launch_files(config, self.deploy_config, self.agents, *profiles)}
+        for path in map(Path, files):
+            job = plistlib.loads(path.read_bytes())
+            self.assertEqual(job.pop("UserName"), pwd.getpwuid(os.getuid()).pw_name)
+            self.assertEqual(job, login[path.name])
+            self.assertTrue(job["RunAtLoad"])
+            self.assertFalse(job["KeepAlive"])
 
     def test_installed_signal_sender_uses_private_settings_and_preserves_other_recipients(self):
         old = self.instance / "owner-signal.json"
