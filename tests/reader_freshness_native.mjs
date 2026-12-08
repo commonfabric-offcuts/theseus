@@ -465,7 +465,7 @@ export async function freshnessChecks({ check, page, until, root, facts, view, c
         await until(() => a.evaluate('observedRegistry.current.source.source_ref.id !== ' + JSON.stringify(facts.sources[1].id)), 'foreground navigation completes while close held');
       } finally { await control({ method: 'read_release', hold_id: closeId }); }
       await a.send('Page.setInterceptFileChooserDialog', { enabled: true });
-      await a.point('#add-image');
+      await a.point('#choose-image');
       const chooser = await until(() => a.events.find(e => e.method === 'Page.fileChooserOpened'), 'producer image chosen natively');
       await a.send('DOM.setFileInputFiles', { backendNodeId: chooser.params.backendNodeId, files: [path.join(root, 'tests/fixtures/media/screen.png')] });
       await until(() => hasText(a, '#writing-attachments', 'Ready'), 'producer image ready');
@@ -548,7 +548,7 @@ export async function freshnessChecks({ check, page, until, root, facts, view, c
     await until(() => p.evaluate('observedRegistry?.current?.source.source_ref.kind === "memory"'), 'Notebook opens in the ordinary reader');
     await replace(p, 'Writing stays pinned to this Notebook revision');
     await p.point('#source-body span:first-child'); await p.key('Enter');
-    await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#add-image');
+    await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#choose-image');
     const chooser = await until(() => p.events.find(e => e.method === 'Page.fileChooserOpened'), 'Notebook reply image reservation');
     await p.send('DOM.setFileInputFiles', { backendNodeId: chooser.params.backendNodeId, files: [path.join(root, 'tests/fixtures/media/screen.png')] });
     await until(() => hasText(p, '#writing-attachments', 'Ready'), 'Notebook reply image ready');
@@ -591,7 +591,7 @@ export async function freshnessChecks({ check, page, until, root, facts, view, c
     const holdId = operation('cleanup-bootstrap'), beforeEvents = await control({ method: 'admission_events' });
     await control({ method: 'read_hold', hold_id: holdId, name: 'bootstrap', phase: 'callback', read_class: 'background' });
     try {
-      await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#add-image');
+      await p.send('Page.setInterceptFileChooserDialog', { enabled: true }); await p.point('#choose-image');
       const chooser = await until(() => p.events.find(e=>e.method==='Page.fileChooserOpened'), 'format2 image picker');
       await p.send('DOM.setFileInputFiles', { backendNodeId: chooser.params.backendNodeId, files: [path.join(root, 'tests/fixtures/media/screen.png')] });
       await until(() => hasText(p, '#writing-attachments', 'Ready'), 'format2 image ready');
@@ -740,7 +740,7 @@ export async function freshnessChecks({ check, page, until, root, facts, view, c
     for (const key of ['presentation','sourceObject','editorObject','generation','shows','source','editorSource','key','cycle','body','quotes','selected','range','focus','caret','scroll']) assert.deepEqual(selectedAfter[key], selectedBefore[key], key);
     observations.push({ name: 'native selected passage', selectedBefore, selectedAfter });
     await p.send('Page.setInterceptFileChooserDialog', { enabled: true });
-    await p.point('#add-image');
+    await p.point('#choose-image');
     const chooser = await until(() => p.events.find(e => e.method === 'Page.fileChooserOpened'), 'browser file chooser reservation');
     const before = await p.evaluate('freshSnapshot()'); assert.ok(before.reservation);
     assert.ok(before.cycle, 'the image cycle instrument must name the real cycle');

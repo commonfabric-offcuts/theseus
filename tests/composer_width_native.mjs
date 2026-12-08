@@ -64,8 +64,8 @@ export async function composerWidthCases(h) {
   const near = (actual, expected, words) => assert.ok(Math.abs(actual - expected) <= GEOMETRY_PX,
     `${words}, tolerance ${GEOMETRY_PX}px: ${actual} vs ${expected}`);
   const at = surface => surface === 'New message'
-    ? { dialog: '#new-message-sheet', composer: '#inline-composer', field: '#inline-writing-body', sign: '#inline-save-state', send: '#inline-send', plus: '#inline-plus-button', add: '#inline-add-image', strip: '#inline-attachments', retry: '#inline-retry', review: '#inline-review-versions', ref: 'item650Inline' }
-    : { dialog: '#reader', composer: '#reader-composer', field: '#writing-body', sign: '#save-state', send: '#send-reply', plus: '#plus-button', add: '#add-image', strip: '#writing-attachments', retry: '#retry-source', review: '#review-versions', ref: 'item650Reader' };
+    ? { dialog: '#new-message-sheet', composer: '#inline-composer', field: '#inline-writing-body', sign: '#inline-save-state', send: '#inline-send', plus: '#inline-plus-button', add: '#inline-choose-image', strip: '#inline-attachments', retry: '#inline-retry', review: '#inline-review-versions', ref: 'item650Inline' }
+    : { dialog: '#reader', composer: '#reader-composer', field: '#writing-body', sign: '#save-state', send: '#send-reply', plus: '#plus-button', add: '#choose-image', strip: '#writing-attachments', retry: '#retry-source', review: '#review-versions', ref: 'item650Reader' };
   const geometry = (p, a) => p.evaluate(a => {
     const d = document.querySelector(a.dialog), b = d.getBoundingClientRect();
     return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height,

@@ -96,7 +96,7 @@ try {
   };
   await until(() => evaluate('document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(x=>x.playState!=="running")'), 'sheet settled');
   await tap('#inline-plus-button');
-  const tiles = await evaluate(`(()=>{const b=s=>{const r=document.querySelector(s).getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:r.height,left:r.left,right:r.right}};return {hidden:document.querySelector('#inline-plus-panel').hidden,panel:b('#inline-plus-panel'),head:b('#inline-who-chip'),field:b('#inline-writing-body'),send:b('#inline-send'),tile:b('#inline-add-image'),width:innerWidth,scrollWidth:document.documentElement.scrollWidth}})()`);
+  const tiles = await evaluate(`(()=>{const b=s=>{const r=document.querySelector(s).getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:r.height,left:r.left,right:r.right}};return {hidden:document.querySelector('#inline-plus-panel').hidden,panel:b('#inline-plus-panel'),head:b('#inline-who-chip'),field:b('#inline-writing-body'),send:b('#inline-send'),tile:b('#inline-choose-image'),width:innerWidth,scrollWidth:document.documentElement.scrollWidth}})()`);
   await writeFile(path.join(evidence, 'tiles.json'), JSON.stringify(tiles));
   assert.equal(tiles.hidden, false); assert.equal(tiles.width, 390);
   assert.ok(tiles.panel.top >= tiles.head.bottom - TILE_GEOMETRY_TOLERANCE_PX &&

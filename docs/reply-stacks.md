@@ -607,9 +607,9 @@ their acts.
   Latest plus unread, and a dossier of seven or fewer, are unchanged.
 - **First messages.** A dossier's first message is a message like any other
   (item 471): with the dossier fully open it folds to its own row under the
-  head row, by its header, x, a swipe or Fold in ⋯, and its row, x or Unfold
-  unfolds it; shown whole or folded it has its bar, which offers Unfold once
-  it is folded. The head row stays the dossier's
+  head row, by its header, x, a swipe or Fold in ⋯. Pressing its row or x
+  unfolds it. The message shows its bar when it is open (item 581).
+  The head row stays the dossier's
   title, the one special row, and says nothing of the fold. At latest and
   unread the head shows only that title row, and x there does nothing, as on
   the chevron. Among an open dossier's earlier messages (Earlier messages,
@@ -675,10 +675,12 @@ their acts.
   the light where the tap landed: the message it was in is read from the
   path the release was sent along, so the tap is not taken for one outside
   the messages.
-- **The bar.** A head showing only its row has no message bar; Return still
-  replies to it, and the bar comes back once its whole message shows. A
-  dossier's folded row keeps its bar, which offers Unfold (item 473 over item
-  471's barless fold).
+- **The bar (item 581).** In a dossier it shows only on an unfolded message
+  card. Folded message rows and reply-run rows use their full width. A
+  folded message still takes focus and shortcuts, and a press unfolds it.
+  On a laptop a right-click on that row still opens the message menu.
+  Return on a compact dossier head still replies; once the head's whole
+  message shows, it gets the message bar too.
   In a stack the bar stays below the head row's bottom edge while that row
   is in the window; where that leaves no room above a card's reply arrow, the
   bar sits under the card rather than over its words and answers. It never
@@ -832,8 +834,9 @@ glyphs.
 The bar over a lit message shows Reply as its glyph, named Reply (Return), and
 two more: Show full message (two arrows pointing out), only while the card
 cuts the message off, showing it whole there as ⋯'s Show full message does;
-and Fold (arrows pointing in to a line), Unfold once the message is folded,
-none on a starred message, for the reader alone as ⋯'s Fold is. Tab goes
+and Fold (arrows pointing in to a line), for the reader alone as ⋯'s Fold is.
+A starred message stays open. Outside dossiers, a folded message on its own
+can still show Unfold in its bar. Tab goes
 through them as through the rest of the bar. With these a go-ahead ask its
 card cuts off has seven buttons, too wide for a 320px window by touch: the bar
 puts Fold, then Show full message, behind its ⋯, which offers both, and keeps
@@ -1107,6 +1110,11 @@ included. Own messages
 retain black. Folded words keep at least 4.5:1 contrast across all agent palettes in
 light and dark.
 
+In a dossier's folded message row, the author label keeps its space as the
+preview clips to the rest of the row. A name longer than 12 characters shows
+its first 12 and an ellipsis, and the full name remains available to screen
+readers (item 604).
+
 A folded face is 44px tall on a laptop. On a phone or coarse pointer it is
 56px tall: its successor covers 12px, leaving a reachable 44px strip and the
 folded thumbs-up. A hit box hidden under the successor does not count toward
@@ -1165,7 +1173,7 @@ twin without judging it, as the rule for that case is still open (item 430).
 | x folds and unfolds the selected message; a starred one, a dossier and writing | `tests/ui_outline_order.test.mjs` (the key map); `tests/stack_native.mjs`, "reading stacks x folds the selected message …" |
 | the 👍 on a folded row | `tests/stack_native.mjs`, "reading stacks a folded message's row carries its 👍 …" |
 | inside a dossier: a message shown whole keeps its agent name's badge (its computed corner, fill, border and padding those of a message on its own), folded rows with a plain name, no pill and a 👍 only once given, a message on its own unchanged, at 320, 375 and 390 pixels and on a laptop, light and dark, and a reload finding order, names and folds as they were | in Chrome and Safari's engine, `tests/stack_native.mjs`, "reading stacks inside a dossier a message shown whole keeps its agent name's pill …" |
-| inside a dossier: a header press folds, the words open the Reader, a folded row keeps its bar with Unfold, the first message folded and unfolded as any message, the title row still the dossier's, a message on its own opened from its header | in Chrome and Safari's engine, at 320, 375 and 390 pixels and on a laptop, `tests/stack_native.mjs`, "reading stacks inside a dossier a press on a shown message's header …" |
+| inside a dossier: a header press folds, the words open the Reader, a folded row lights without the message bar, the first message folded and unfolded as any message, the title row still the dossier's, a message on its own opened from its header | in Chrome and Safari's engine, at 320, 375 and 390 pixels and on a laptop, `tests/stack_native.mjs`, "reading stacks inside a dossier a press on a shown message's header …" |
 | Option and a swipe right fold the message and every one before it, later and starred ones whole, ⌘Z, and a plain swipe folding one | in Chrome, `tests/stack_native.mjs`, "reading stacks Option held with two fingers right on the trackpad folds the message …" |
 | in a dossier longer than the loaded page, the messages not loaded fold too, by one request, another reader's folds stand, ⌘Z unfolds every one, and Earlier messages on a new document shows them folded | in Chrome, `tests/stack_native.mjs`, "reading stacks Option held with two fingers right on the trackpad folds every message before it in a dossier longer than the loaded page …"; in Core, `tests/test_stacks.py` (`FoldThroughCase`) |
 | a swipe on a dossier's last visible message folds it in place; the title bar alone moves the dossier below More and back | in Chrome (a finger's drag), `tests/stack_native.mjs`, "reading stacks below More uses a real swipe …"; the trackpad, "reading stacks on a laptop two fingers swiped right on the trackpad …" |

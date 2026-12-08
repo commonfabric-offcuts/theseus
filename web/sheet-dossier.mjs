@@ -14,6 +14,7 @@ import { samePin } from './upload-state.mjs';
 import { SheetDossierReply } from './sheet-dossier-reply.mjs';
 import { AWAITING_WORDS } from './card-reading.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
+import { paintSentAttachmentTiles } from './attachment-open.mjs';
 
 export function conversationReadThrough(api, bootstrap) {
   return new ReadThrough({ send: (topicId, from, seq, versions) => {
@@ -93,6 +94,7 @@ export class SheetDossier {
     }
     if (this.posted !== posted) {
       this.stop();
+      this.dropDownloads();
       this.posted = posted;
       this.cursor = null;
       this.paged = this.refreshPending = false;
@@ -114,7 +116,7 @@ export class SheetDossier {
     const reopening = !this.host.hidden && (wasHidden || newOpening);
     if (reopening) this.reply.checkOnOpen(this.entries);
     this.paintReply();
-    if (this.host.hidden) { this.stop(); return; }
+    if (this.host.hidden) { this.stop(); this.dropDownloads(); return; }
     const feed = this.live?.();
     if (!this.unlisten && feed) {
       this.unlisten = feed.listen(event => {
@@ -217,6 +219,7 @@ export class SheetDossier {
       if (this.flight !== flight) return;
       const forbidden = readFailure(error).kind === 'forbidden';
       if (forbidden) {
+        this.dropDownloads();
         this.entries.clear();
         this.latestIds.clear();
         this.newestSeq = 0;
@@ -328,8 +331,9 @@ export class SheetDossier {
 
   forgetEarlier(ids) {
     let lost = false;
-    for (const [id, { card }] of this.entries) {
+    for (const [id, { card, downloads }] of this.entries) {
       if (ids.has(id)) continue;
+      for (const release of downloads) release();
       this.half.unobserve(card);
       card.remove();
       this.entries.delete(id);
@@ -407,7 +411,7 @@ export class SheetDossier {
         item = { ...item, reactions: learned };
       }
       const signature = JSON.stringify([item.author_id, item.writer_id, item.sent_ms, item.body, item.revision, item.preview, item.reply_basis, item.struck,
-        item.withheld, item.removal, item.attachments?.length, item.acts?.cover, item.acts?.answered_choices,
+        item.withheld, item.removal, item.attachments, item.acts?.cover, item.acts?.answered_choices,
         item.acts?.answered_choices_at_ms, item.acts?.cover_revision,
         item.intent, item.withdrawal, item.question, item.go_ahead,
         item.reactions?.answers, item.reactions?.answer_revision]);
@@ -418,7 +422,7 @@ export class SheetDossier {
         this.paintThumbs(existing);
         continue;
       }
-      const card = this.document.createElement('article');
+      const card = this.document.createElement('article'), downloads = new Set();
       const author = this.document.createElement('p');
       author.className = 'sheet-dossier-author';
       paintByline(author, item, id => this.actorName?.(id) ?? id);
@@ -430,16 +434,10 @@ export class SheetDossier {
         card.append(notice);
       } else {
         paintCardWords(card, item, cardWordOptions(item, { revision: item.revision, displayRules: this.displayRules?.() }));
-        const count = item.attachments?.length ?? 0;
-        if (count) {
-          const attachment = this.document.createElement('p');
-          attachment.className = 'sheet-dossier-attachment';
-          attachment.textContent = count === 1 ? 'Attachment in Conversation' : `${count} attachments in Conversation`;
-          card.append(attachment);
-        }
+        this.addAttachments(card, item, downloads);
         this.addDetails(card, item, rootId);
       }
-      const entry = { item, card, mayRead: this.isReply(item, rootId), signature, awaitingReply };
+      const entry = { item, card, downloads, mayRead: this.isReply(item, rootId), signature, awaitingReply };
       if (this.canThumb(item)) {
         card.tabIndex = 0;
         card.addEventListener('click', event => {
@@ -461,6 +459,7 @@ export class SheetDossier {
             }
           } else if (active === existing.card && card.tabIndex === 0) returnFocus = card;
         }
+        for (const release of existing.downloads) release();
         this.half.unobserve(existing.card);
         existing.card.remove();
       }
@@ -478,6 +477,28 @@ export class SheetDossier {
     } else this.waitingMark.remove();
     if (earlier && top > 0) this.scroll.scrollTop = top + this.scroll.scrollHeight - height;
     returnFocus?.focus({ preventScroll: true });
+  }
+
+  dropDownloads() {
+    for (const { downloads } of this.entries.values())
+      for (const release of downloads) release();
+  }
+
+  addAttachments(card, item, downloads) {
+    if (!item.attachments?.length) return;
+    const doc = this.document, source = { kind: 'message', id: item.id };
+    const strip = doc.createElement('div'), status = doc.createElement('p');
+    strip.className = 'attachments sheet-dossier-attachment';
+    status.setAttribute('role', 'status');
+    status.hidden = true;
+    const current = () => card.isConnected && !this.host.hidden && this.current() && this.entries.get(item.id)?.card === card;
+    const notice = failure => {
+      status.textContent = failure?.message ?? failure;
+      status.hidden = !failure;
+    };
+    paintSentAttachmentTiles(strip, item.attachments, { source, topicId: item.topic_id,
+      instanceId: this.bootstrap.instance_id, api: this.api, current, notice, downloads });
+    card.append(strip, status);
   }
 
   canThumb(item) {
@@ -719,6 +740,7 @@ export class SheetDossier {
 
   dispose() {
     this.stop();
+    this.dropDownloads();
     this.posted = null;
     this.reply.dispose();
     this.goAheadAttempts.clear();
