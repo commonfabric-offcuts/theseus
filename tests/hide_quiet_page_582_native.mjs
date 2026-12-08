@@ -191,10 +191,27 @@ try {
       await feedback.filter({ hasText: /^Nothing quiet$/ }).waitFor({ state: 'attached' });
       assert.equal(await page.locator('.dossier-set-notice, .kept-dossier-toast').count(), 0);
       await hide.focus();
+      if (phone) {
+        await page.keyboard.press('Tab');
+        assert.equal(await popup.evaluate(dialog =>
+          dialog.contains(document.activeElement) && document.activeElement.matches('button[data-open-dossier]')), true);
+      }
       await page.keyboard.press('Meta+z');
-      await section(shown).waitFor();
-      await row(shown).and(roster.locator(':not([data-kept])')).waitFor();
+      for (const id of roots) {
+        await section(id).waitFor();
+        await row(id).and(roster.locator(':not([data-kept])')).waitFor();
+      }
       await page.screenshot({ path: join(output, `undo-${width}-${look}.png`) });
+      if (phone) {
+        await row(shown).focus();
+        await page.keyboard.press('Space');
+        await row(shown).and(roster.locator('[data-kept]')).waitFor();
+        await section(shown).waitFor({ state: 'hidden' });
+        assert.equal(await row(shown).evaluate(button => document.activeElement === button), true);
+        await page.keyboard.press('Meta+z');
+        await section(shown).waitFor();
+        await row(shown).and(roster.locator(':not([data-kept])')).waitFor();
+      }
 
       await press(row(unread).locator('.open-dossier-title'));
       await row(unread).and(roster.locator('[data-kept]')).waitFor();

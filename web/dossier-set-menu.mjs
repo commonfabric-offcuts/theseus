@@ -402,7 +402,7 @@ export class DossierSetMenu {
       feedback.failed('A dossier change is still running.');
       return;
     }
-    const dossierUndo = this.reserveUndo(handles);
+    const dossierUndo = this.reserveUndo(handles, { entryKind: 'kept-dossier' });
     return this.send(handles, { kind: 'stack.hide', target: { topic_id: handles.topic.id }, args,
       quietHide: feedback, dossierUndo });
   }
@@ -443,7 +443,7 @@ export class DossierSetMenu {
     }
   }
 
-  reserveUndo(handles, { notebook, files, links, shortcut } = {}) {
+  reserveUndo(handles, { notebook, files, links, shortcut, entryKind } = {}) {
     const entry = {};
     const ready = () => {
       if (!this.current(handles)) return false;
@@ -458,8 +458,8 @@ export class DossierSetMenu {
       this.send(handles, { kind: undoKind, target: { ...target, operation_id: entry.operationId },
         args: {}, undoWords: report && entry.words, undoTitle: entry.title, quietUndo: entry.quiet, forwardNotice: entry.notice });
       return false;
-    }, { ready, kind: links ? 'workspace.link_batch_remove' : files ? 'file.archive' : notebook ? 'memory.batch' :
-      shortcut ? 'rail-dossier-shortcut' : 'stack.batch' });
+    }, { ready, kind: entryKind ?? (links ? 'workspace.link_batch_remove' : files ? 'file.archive' : notebook ? 'memory.batch' :
+      shortcut ? 'rail-dossier-shortcut' : 'stack.batch') });
     return entry;
   }
 
