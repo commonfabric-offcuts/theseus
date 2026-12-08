@@ -87,3 +87,53 @@ export function closeUp(list, change, { holdFor = CLOSE_HOLD } = {}) {
   }
   return result;
 }
+
+
+// Hide quiet uses the feed's normal anchored arrangement. A copy fades where
+// the departing dossier was, while the survivors wait at their previous tops.
+export function quietDossierMotion(list, change, { leaving = [], returning = [] }) {
+  const doc = list.ownerDocument, view = doc.defaultView;
+  if (!view || typeof list.animate !== 'function' || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return change();
+
+  const visibleBox = node => {
+    const rect = box(node);
+    return rect && rect.bottom > 0 && rect.top < view.innerHeight ? rect : null;
+  };
+  const before = new Map(), ghosts = new Map();
+  const leavingIds = new Set(leaving), returningIds = new Set(returning);
+  for (const node of list.children) {
+    const id = node.dataset.stack, rect = id && visibleBox(node);
+    if (!rect) continue;
+    before.set(id, rect);
+    if (leavingIds.has(id)) ghosts.set(id, node.cloneNode(true));
+  }
+  const result = change();
+  const after = new Map([...list.children].filter(node => node.dataset.stack).map(node => [node.dataset.stack, node]));
+  let delay = 0;
+  for (const [id, ghost] of ghosts) {
+    if (box(after.get(id))) continue;
+    const rect = before.get(id);
+    for (const part of [ghost, ...ghost.querySelectorAll('[id]')]) part.removeAttribute('id');
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.inert = true;
+    Object.assign(ghost.style, { position: 'fixed', top: rect.top + 'px', left: rect.left + 'px',
+      width: rect.width + 'px', height: rect.height + 'px', margin: '0', boxSizing: 'border-box', pointerEvents: 'none', zIndex: '30' });
+    doc.body.append(ghost);
+    ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: CLOSE_HOLD, easing: CLOSE_EASE, fill: 'forwards' })
+      .finished.catch(() => {}).finally(() => ghost.remove());
+    delay = CLOSE_HOLD;
+  }
+
+  for (const [id, node] of after) {
+    const rect = box(node), previous = before.get(id);
+    if (!rect) continue;
+    if (returningIds.has(id) && !previous && rect.bottom > 0 && rect.top < view.innerHeight) {
+      node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: CLOSE_SLIDE, easing: CLOSE_EASE });
+    } else if (previous) {
+      const shift = previous.top - rect.top;
+      if (Math.abs(shift) > .5) node.animate([{ transform: `translateY(${shift}px)` }, { transform: 'translateY(0)' }],
+        { delay, duration: CLOSE_SLIDE, easing: CLOSE_EASE, fill: 'backwards' });
+    }
+  }
+  return result;
+}

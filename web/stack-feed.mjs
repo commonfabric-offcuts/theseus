@@ -32,7 +32,7 @@ import { mayThumb, thumbed, currentThumbs, paintThumbPending, ungivenThumb } fro
 import { contact, heard, notTaken, NOT_TAKEN } from './api.mjs';
 import { CoordinationChoice } from './coordination-choice.mjs';
 import { firstCoverMenuItem } from './cover-refresh.mjs';
-import { foldInMotion, closeUp } from './fold-motion.mjs';
+import { foldInMotion, closeUp, quietDossierMotion } from './fold-motion.mjs';
 import { ArchiveShelf } from './archive-shelf.mjs';
 import { TRASH_PAGE_SIZE } from './archive-trash.mjs';
 import { confirmTagPage } from './dossier-tag-panel.mjs';
@@ -332,11 +332,13 @@ export class StackFeed {
       return { message_id: id, placed: acts.placed ?? null, place_revision: acts.place_revision ?? 0, at_ms: latest + making.length - index };
     }), ...listed];
   }
-  arrange(reading) {
+  arrange(reading, quietMotion) {
     const before = this.arrangeMessages;
     this.arrangeMessages = this.messages();
-    try { return this.paintArrangement(reading); }
-    finally { this.arrangeMessages = before; }
+    try {
+      const paint = () => this.paintArrangement(reading);
+      return quietMotion ? quietDossierMotion(this.list, paint, quietMotion) : paint();
+    } finally { this.arrangeMessages = before; }
   }
   // Only the synchronous pass shares this map. Nested passes take their own,
   // and deferred gestures use the ordinary current provider after it returns.
