@@ -286,6 +286,7 @@ def _parser(verbs_out=None):
 
     for name in LEGACY_VERBS:
         verb(name).add_argument("request", nargs="?")
+    verb("sign-in")
     search = verb("search")
     search.add_argument("query")
     search_scope = search.add_mutually_exclusive_group()
@@ -1126,6 +1127,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         archived = self.last_page["groups"]["archived"]
         if archived:
             self.out.plain("archived (%d): topics %s --archived" % (archived, self.options.outcome))
+
+    def do_sign_in(self):
+        self.command('agent_invitation.sign_in', {}, {})
+        self.out.plain('Sign-in confirmed')
 
     def do_seat_add(self):
         from .hosted_seats import KIND
