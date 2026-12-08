@@ -64,6 +64,8 @@ try {
     assert.equal(await page.evaluate(() => window.openingCountReads), 0);
     const topicAdd = page.locator('#participants .add-chip');
     const picker = page.locator('#participants .topic-add-row');
+    const removeFromTopic = page.locator('#participants').getByRole('button', { name: /^Remove / });
+    if (scopeOnly) assert.equal(await removeFromTopic.count(), 0);
     await follow(topicAdd);
     await picker.waitFor();
     assert.equal(await topicAdd.textContent(), 'Done');
@@ -74,6 +76,7 @@ try {
       for (const button of await picker.getByRole('button').all()) assert.ok((await button.boundingBox()).height >= 44);
     }
     if (scopeOnly) {
+      assert.ok(await removeFromTopic.count() > 0);
       const reviewer = picker.locator('[data-id=agent-b]');
       await reviewer.waitFor();
       await page.keyboard.press('r');
@@ -115,6 +118,7 @@ try {
     await page.keyboard.press('Escape');
     await picker.waitFor({ state: 'hidden' });
     if (scopeOnly) {
+      assert.equal(await removeFromTopic.count(), 0);
       await page.goto(origin + '/?team=w1');
       await page.locator('body[data-ready=true]').waitFor();
       const outside = page.locator('.team-additions');

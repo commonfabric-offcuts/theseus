@@ -345,7 +345,6 @@ export class PeoplePanel {
     if (this.topicAdd && changed) {
       this.lastTyped = -Infinity;
       this.host.classList.toggle('topic-add-open', open);
-      if (this.manage) this.paint();
     }
     if (open) { this.opened(); this.paintChoices(); (this.topicAdd ? this.opener : this.manage ? this.input : this.beforeChoice ?? this.input).focus(); }
     else if (restoreFocus) this.opener.focus();
@@ -416,7 +415,7 @@ export class PeoplePanel {
     const shown = people.filter(person => this.topicChanges?.get(person.actor_id)?.present !== false)
       .map(person => ({ id: person.actor_id, label: distinctName(person, people), named: this.named(person, distinctName(person, people)),
       className: this.pill ? ['person-pill', this.pill(person)].filter(Boolean).join(' ') : 'chip',
-      ended: person.seat_ended, light: this.light(person), removable: manage && (!this.topicAdd || !this.row.hidden) && !fixed.has(person.actor_id) }));
+      ended: person.seat_ended, light: this.light(person), removable: manage && !fixed.has(person.actor_id) }));
     this.paintChips(shown);
     // "+ Add" stays the same node after the pills, so a repaint never takes its focus.
     if (manage || this.beforeChoice && !this.beforeChoice.hidden) {

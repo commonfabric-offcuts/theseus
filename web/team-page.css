@@ -50,6 +50,7 @@
   flex: 1 1 100%;
   width: auto;
   min-width: 0;
+  contain: inline-size;
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
@@ -85,6 +86,17 @@
 }
 .topic-add-directory:hover { text-decoration: underline; }
 .topic-add-open .person-pill .pill-remove { width: auto; min-width: 1.65rem; margin: 0; }
+/* Keep the desktop Team's width stable beside the subtitle as the × appears. */
+@media (min-width: 761px) {
+  #participants .person-pill .pill-remove {
+    flex: 0 0 1.65rem;
+    margin-inline-start: 0;
+  }
+  #participants:not(.topic-add-open) .person-pill .pill-remove { visibility: hidden; }
+}
+@media (max-width: 760px) {
+  #participants:not(.topic-add-open) .person-pill .pill-remove { display: none; }
+}
 .pill-name[data-agent-unread]::after {
   content: '';
   inline-size: .38rem;
