@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from test_stacks import StackCase
 
 
@@ -277,3 +279,26 @@ class HideQuietCase(StackCase):
                       "REVISION_CONFLICT")
         self.assertEqual(self.position(root)["order_key"], newer["order_key"])
         self.assertFalse(self.rail()[root].get("kept"))
+
+    def test_hidden_and_restored_asides_do_not_fill_archived_search_candidates(self):
+        ordinary = self.post("A dossier in Archived")
+        returned = self.post("An archived dossier returning to the feed")
+        for root in (ordinary, returned):
+            self.committed(self.command("stack.aside", {"through": self.position(root)["order_tie"]},
+                                        {"message_id": root}, {"aside_revision": 0}))
+        self.committed(self.command("stack.aside", {"through": None}, {"message_id": returned},
+                                    {"aside_revision": 1}))
+
+        quiet = [self.post(f"Quiet dossier {number}") for number in range(3)]
+        first = self.hide(*quiet)
+        self.committed(first)
+        self.committed(self.undo(first))
+        self.committed(self.hide(*quiet))
+
+        with patch("aim_next.search.MAX_MATCH_ROWS", 2):
+            answer = self.store.view("owner", "search", {
+                "query": "tag:Archived", "topic_id": "t1", "kinds": ["dossier"],
+            })
+        self.assertNotIn("error", answer, answer)
+        self.assertEqual({row["id"] for group in answer["groups"] for row in group["results"]}, {ordinary})
+        self.assertFalse(answer["partial"])
