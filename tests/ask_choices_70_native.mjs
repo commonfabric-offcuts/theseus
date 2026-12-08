@@ -164,14 +164,39 @@ try {
         await waitUntil(async () => (await inReader.locator('button.ask-choice-chip:enabled').count()) === 3 &&
           (await inCover.locator('button.ask-choice-chip:enabled').count()) === 3, 'The reopened Ask did not regain all choices on both surfaces');
         assert.equal(await page.locator('#messages [data-id="' + result.reopened.replyId + '"]').count(), 0);
-        await press(inReader.getByRole('button', { name: /Use the north entrance/ }));
-        await inReader.locator('[data-result=chosen]').waitFor();
+        assert.equal(await reader.isVisible(), true, 'an already unsent choice keeps the Reader open');
+
+        let releaseAnswer;
+        const heldAnswer = new Promise(resolve => { releaseAnswer = resolve; });
+        await page.route('**/api/command', async route => {
+          if (!exactChoice(route.request().postDataJSON())) return route.fallback();
+          await heldAnswer;
+          return route.continue();
+        });
+        const field = page.locator('#writing-body');
+        const writing = 'I started writing while the answer was sending.';
+        try {
+          await press(inReader.getByRole('button', { name: /Use the north entrance/ }));
+          await inReader.getByRole('button', { name: /sending/ }).waitFor();
+          await press(field);
+          await page.keyboard.type(writing);
+          assert.equal(await field.inputValue(), writing);
+        } finally { releaseAnswer(); }
+        const chip = inReader.locator('[data-result=chosen]');
+        await chip.waitFor({ state: 'attached' });
+        // Let the accepted answer's close and local draft save finish on the old head.
+        await page.waitForTimeout(300);
+        assert.equal(await reader.isVisible(), true, 'a newer writing gesture keeps the Reader open after the choice is drawn');
+        assert.equal(await field.evaluate(node => node === document.activeElement), true);
+        assert.equal(await field.inputValue(), writing);
+        assert.equal(await chip.innerText(), '✓ ' + choices[0]);
+        result.writingSurvivedChoice = true;
         const chosen = (await api.view('source', { kind: 'message', id: askId })).question.choice_rows[0].answer;
         assert.equal(chosen.option, choices[0]);
         assert.notEqual(chosen.reply_id, result.reopened.replyId);
         result.reopened.newReplyId = chosen.reply_id;
       }
-      await closedReader();
+      if (await reader.isVisible()) await closedReader();
     };
     const checkNavigation = async () => {
       const workspace = 'waiting-paths-' + key;
@@ -334,9 +359,9 @@ try {
       assert.equal(await page.locator('#source-body').innerText(), 'Please choose the schedule to send to the group.');
       await picture(reader, 'waiting-pill-reader');
       if (mobile) await page.screenshot({ path: out + '/' + key + '-reader-crop.png', clip: { x: 0, y: 0, width, height: 640 } });
-      const chooseInReader = key === '390-light';
+      const chooseInReader = colorScheme === 'light';
       if (!chooseInReader) await closedReader();
-      const chooseInCard = key === '1280-light' || key === '390-dark';
+      const chooseInCard = key === '390-dark';
       const choiceHost = chooseInReader ? info : chooseInCard ? askCard : cover;
       const actionRow = chooseInCard ? cardRow : choiceHost.getByRole('group', { name: question });
       const actionFriday = actionRow.getByRole('button', { name: options[1], exact: true });
@@ -374,7 +399,15 @@ try {
           await info.getByText(question, { exact: true }).waitFor();
         }
       }
+      if (chooseInReader && !mobile) {
+        await press(info.getByRole('button', { name: 'Other…' }));
+        const field = page.locator('#writing-body');
+        await waitUntil(async () => (await field.inputValue()).includes('> ' + question), 'Other did not quote the question');
+        assert.equal(await field.evaluate(el => el === document.activeElement), true);
+        assert.equal(await reader.isVisible(), true);
+      }
       let release, started, refused = false;
+      const refuseChoice = width === 1280;
       const held = new Promise(resolve => { release = resolve; });
       const startedPromise = new Promise(resolve => { started = resolve; });
       await page.route('**/api/command', async route => {
@@ -382,26 +415,34 @@ try {
         const command = route.request().postDataJSON();
         if (command?.kind !== 'message.choose') return route.continue();
         result.commands.push(command);
-        if (key === '1280-dark' && !refused) {
+        if (refuseChoice && !refused) {
           refused = true;
           return route.fulfill({ json: { instance_id: facts.instance_id, operation_id: command.operation_id, kind: command.kind, status: 'rejected', recorded: true,
             error: { code: 'FIXTURE_REFUSAL', message: 'This answer was refused in the test.' } } });
         }
         started();
         await held;
+        if (chooseInReader && !mobile) {
+          const response = await route.fetch();
+          assert.equal((await response.json()).status, 'committed');
+          await cardRow.locator('span[data-result=chosen]').waitFor({ state: 'attached' });
+          assert.equal(await reader.isVisible(), true, 'a fresh read can arrive before the exact choice receipt');
+          return route.fulfill({ response });
+        }
         await route.continue();
       });
-      if (key === '1280-dark') {
-        await press(friday);
-        await row.getByRole('status').getByText('This answer was refused in the test').waitFor();
-        assert.equal(await cardRow.locator('[role=status]').textContent(), '');
+      if (refuseChoice) {
+        await press(actionFriday);
+        await actionRow.getByRole('status').getByText('This answer was refused in the test').waitFor();
+        assert.equal(await reader.isVisible(), chooseInReader);
+        assert.equal(await actionFriday.isEnabled(), true);
         assert.equal(await friday.isEnabled(), true);
         assert.equal(await cardFriday.isEnabled(), true);
-        await picture(cover, 'refusal');
+        await picture(choiceHost, 'refusal');
       }
       if (mobile) await press(actionFriday);
       else {
-        await (chooseInCard ? cardDefault : morning).focus();
+        await actionRow.getByRole('button', { name: /Keep the morning session.*default/ }).focus();
         await page.keyboard.press('ArrowRight');
         assert.equal(await actionFriday.evaluate(el => el === document.activeElement), true);
         assert.equal(await actionFriday.evaluate(el => getComputedStyle(el).outlineWidth), '2px');
@@ -415,35 +456,34 @@ try {
         })]);
       } finally { clearTimeout(commandTimeout); }
       try {
+        if (chooseInReader) assert.equal(await reader.isVisible(), true, 'the Reader stays open while the choice sends');
         await actionRow.getByRole('button', { name: /sending/ }).waitFor();
         assert.equal(await actionRow.locator('button:disabled').count(), 4);
         assert.equal(await row.locator('button:disabled').count(), 4);
         assert.equal(await cardRow.locator('button:disabled').count(), 4);
         await picture(choiceHost, 'sending');
       } finally { release(); }
-      await cardRow.locator('[data-result=chosen]').waitFor({ state: 'attached' });
-      assert.equal(await cardRow.locator('[data-result=chosen]').innerText(), '✓ ' + options[1]);
+      if (chooseInReader) {
+        await reader.waitFor({ state: 'hidden' });
+        assert.equal(await askCard.evaluate(node => node === document.activeElement), true, 'focus returns to the updated Ask card');
+        assert.equal(await cardRow.locator('[data-result=chosen]').innerText(), '✓ ' + options[1]);
+        result.returnedToCard = true;
+      }
+      await cardRow.locator('span[data-result=chosen]').waitFor({ state: 'attached' });
+      assert.equal(await cardRow.locator('span[data-result=chosen]').innerText(), '✓ ' + options[1]);
       assert.equal(await cardRow.locator('button').count(), 0);
       assert.equal(await cardRow.getByRole('button', { name: 'Change' }).count(), 0);
       const answered = page.locator('#messages .dossier-cover .ask-choice-group').filter({ hasText: 'answered by' }).first();
       await answered.waitFor();
       assert.equal(await answered.locator('button').count(), 0);
       assert.match(await answered.locator('[data-result=chosen]').innerText(), /✓ Move it to Friday afternoon/);
-      if (chooseInReader) {
-        const readerAnswer = info.locator('.ask-choice-group').filter({ hasText: 'answered by' });
-        await readerAnswer.waitFor();
-        assert.equal(await readerAnswer.locator('button').count(), 0);
-        assert.match(await readerAnswer.locator('[data-result=chosen]').innerText(), /✓ Move it to Friday afternoon/);
-        await picture(readerAnswer, 'reader-answered');
-        await closedReader();
-      }
       await picture(answered, 'answered');
       const actual = (await api.view('topic_messages', { topic_id: topic })).items.filter(item => item.reply_to === id);
       assert.equal(actual.length, 1, JSON.stringify(actual));
       assert.equal(actual[0].body, options[1]);
       assert.equal(actual[0].ask_choice.ordinal, 1);
       assert.equal(actual[0].author_id, facts.actor);
-      assert.equal(result.commands.length, key === '1280-dark' ? 2 : 1);
+      assert.equal(result.commands.length, refuseChoice ? 2 : 1);
       for (const command of result.commands) {
         assert.deepEqual(command.target, { message_id: id });
         assert.equal(command.expected.message_revision, 1);

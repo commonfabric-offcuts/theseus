@@ -43,6 +43,33 @@ test('a refreshed canonical answer clears pending and a late unconfirmed result 
   assert.equal(choices.state(row), undefined);
 });
 
+for (const learned of ['answer', 'another-answer']) {
+  test('a choice completing after a refresh reports only its own accepted answer: ' + learned, async () => {
+    let finish, saved, answered;
+    const choices = setup(request => new Promise(resolve => {
+      saved = receipt(request);
+      finish = () => resolve(saved);
+    }));
+    const pending = choices.choose(row, 1, () => {}, null, result => { answered = result; });
+    choices.learn({ ...row, answer: { reply_id: learned } });
+    finish();
+    await pending;
+    assert.equal(answered, learned === 'answer' ? saved : undefined);
+    assert.equal(choices.state(row), undefined);
+  });
+}
+
+test('a saved choice completes only when its matching answer is drawn', async () => {
+  let answered = 0;
+  const choices = setup(async request => receipt(request));
+  await choices.choose(row, 1, () => {}, null, () => { answered++; });
+  assert.equal(answered, 0);
+  choices.learn({ ...row, answer: { reply_id: 'answer' } });
+  assert.equal(answered, 0);
+  await Promise.resolve();
+  assert.equal(answered, 1);
+});
+
 test('a newer open Ask enables fresh choices without accepting stale events', async () => {
   const sent = [], choices = setup(async request => {
     sent.push(request); throw Error('Connection lost');
