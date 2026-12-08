@@ -7,7 +7,7 @@ let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
 import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, adoptPendingSend, reconcilePlacedSend, clearPendingSends, keepPendingSendPlace } from './pending-sends.mjs';
-import { paintCardWords, cardWordOptions } from './message-card-content.mjs';
+import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
 import { OlderFeed } from './older-feed.mjs';
@@ -2281,6 +2281,7 @@ function paintMessageEntry(entry, item, messages) {
   paintCardDocuments(card, item);
   paintReplyContext(card, item, messages);
   paintCardChoiceRows(card, item);
+  paintAnswerLinks(card, item);
 }
 
 
@@ -2294,7 +2295,20 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'dossierCounts') { refreshDossierCounts(); return; }
   // All but the header and the people, which repaint in place, move the list:
   // under a press held down they wait for it to end, so the click lands where it began.
+  if (kind === 'answered_in' && pressHold.down) {
+    pressHold.after('answered_in:' + reactionId, () => paintViews(kind, reactionId));
+    return;
+  }
   if (kind !== 'topic' && pressHold.down) { pressHold.after(kind, () => paintViews(kind)); return; }
+  if (kind === 'answered_in') {
+    const item = feedMessages().get(reactionId), entry = messageEntries.get(reactionId);
+    if (item && entry) paintAnswerLinks(cardIn(entry), item);
+    if (item && reader?.source?.source_ref?.id === reactionId) {
+      reader.source.answered_in = item.answered_in;
+      reader.paintOrigin(reader.source);
+    }
+    return;
+  }
   if (kind === 'acts' || kind === 'edited') stackFeed?.shelf?.refresh();
   const dossierPaging = views?.dossierPaging;
   if (dossierPaging && (kind === 'acts' || kind === 'messages' && dossierPaging.newest < views.newest)) {
@@ -5038,6 +5052,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     paintReleaseCard(card, item);
     paintFoldWords(entry, item);
     paintCardChoiceRows(card, item);
+    paintAnswerLinks(card, item);
     if (keepingWhole) {
       // Keep the old whole source while its revision is read, rather than
       // briefly shrinking this reply's source to the arriving excerpt.
