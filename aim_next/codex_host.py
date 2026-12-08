@@ -1077,8 +1077,12 @@ class Host:
             params['sandboxPolicy'] = sandbox_policy(config)
         else:
             params['permissions'] = permission_profile(config, thread.bridge.path)[0]
-        if config.reasoning_effort is not None:
-            params["effort"] = config.reasoning_effort
+        runtime = observation.get("runtime", {})
+        if "model" in runtime:
+            params["model"] = runtime["model"]
+        effort = runtime.get("reasoning_effort", config.reasoning_effort)
+        if effort is not None:
+            params["effort"] = effort
         self._request(work, "turn/start", params, lambda result, error: self._started(work, result, error))
 
     def _recover_thread(self, work, intent):

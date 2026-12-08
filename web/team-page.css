@@ -498,15 +498,9 @@
 .agent-day-cover > .dossier-cover { margin-block: .35rem; padding: .55rem; border-radius: .42rem; }
 .agent-day-group > button { margin-block: .4rem; }
 .agent-day-empty { color: var(--muted); font-size: .86rem; }
-.agent-day-waits { margin: 0; padding-inline-start: 1rem; }
+.agent-day-waits { margin: 0; padding-inline-start: 1rem; font-size: .82rem; }
+.agent-day-waits .agent-day-empty { font-size: inherit; }
 .agent-day-now { display: grid; gap: .25rem; font-size: .82rem; }
-.agent-day-setup-header { display: flex; align-items: center; justify-content: space-between; }
-.agent-day-setup > .agent-card-setup:not([hidden]) {
-  height: auto;
-  margin-block-start: .45rem;
-  overflow: visible;
-  transition: none;
-}
 .team-agent-day .agent-output-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .team-agent-day :is(.agent-output-space, .agent-output-release-slot:empty) { display: none; }
 

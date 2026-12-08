@@ -134,8 +134,8 @@ try {
     }
     const gear = card.getByRole('button', { name: /Setup for/ });
     await follow(gear);
-    await card.getByRole('button', { name: 'Color…', exact: true }).waitFor();
-    await follow(gear);
+    await card.getByRole('group', { name: 'Agent color', exact: true }).waitFor();
+    await follow(card.getByRole('button', { name: 'Done', exact: true }));
     await follow(feed);
     assert.equal(await fromTopic.getAttribute('aria-expanded'), 'false');
     await page.locator('#messages').waitFor();

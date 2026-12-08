@@ -223,8 +223,8 @@ function holdRowWords(category, row, ordinal) {
 
 export class TeamPage {
   constructor({ host, workspace, member, read, reload, add, send, cards, current = () => true, doc = host.ownerDocument,
-    backHost = host, color = defaultColor, topicAgents = null }) {
-    Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, topicAgents });
+    backHost = host, color = defaultColor, agentColors = null, topicAgents = null, undoCurrent = current }) {
+    Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors, topicAgents });
     this.back = topicAgents ? el(doc, 'button', 'team-back', '‹ Feed') : el(doc, 'a', 'team-back', '← Outcome');
     if (topicAgents) {
       this.back.type = 'button';
@@ -279,6 +279,7 @@ export class TeamPage {
     });
     this.buttons = new Map();
     this.editAttempts = new Map();
+    this.setupAttempts = new Map();
     const controls = el(doc, 'div', 'team-management-controls');
     if (topicAgents) {
       controls.classList.add('topic-agents-controls');
@@ -298,7 +299,7 @@ export class TeamPage {
       backHost.append(this.back);
       controls.append(this.summary);
     }
-    if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current});
+    if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current, undoCurrent});
     if (topicAgents && this.management) scopeLabel(this.management.add, '+ New agent', '+ New');
     host.append(controls, this.filterBar, this.note, this.grid, this.moreRetired);
     this.additions = new TeamAdditions({ host, workspace, read, reload, add, current, color,
@@ -400,9 +401,12 @@ export class TeamPage {
     } catch (error) {
       if (!this.current()) return false;
       const code = error?.details?.error?.code ?? error?.code;
-      if (this.editor && !['FORBIDDEN', 'NOT_FOUND', 'INVALID_ACTOR'].includes(code)) {
-        this.editor.showTeamRead('The Team could not be read. Your edits are still here.');
-        return false;
+      if (!['FORBIDDEN', 'NOT_FOUND', 'INVALID_ACTOR'].includes(code)) {
+        if (this.cards?.reportRetirementReadFailure?.() || this.topicAgents?.reportRetirementReadFailure?.()) return false;
+        if (this.editor) {
+          this.editor.showTeamRead('The Team could not be read. Your edits are still here.');
+          return false;
+        }
       }
       this.closeSheet();
       this.answer = null;
@@ -473,7 +477,12 @@ export class TeamPage {
     const focused = this.grid.contains(active) ? active.dataset : null;
     const focusedCard = focused && active.closest('.team-agent-card');
     this.buttons.clear();
-    const cards = rows.map(row => this.card(row));
+    const retained = this.answer ? this.cards?.retiring : null;
+    const cards = rows.map(row => retained?.get(row.actor_id) ?? this.card(row));
+    if (retained?.size) {
+      const drawn = new Set(rows.map(row => row.actor_id));
+      for (const [actor, card] of retained) if (!drawn.has(actor)) cards.push(card);
+    }
     if (this.cards) arrange(this.grid, cards, focusedCard);
     else this.grid.replaceChildren(...cards);
     this.cards?.observe(this.grid);
