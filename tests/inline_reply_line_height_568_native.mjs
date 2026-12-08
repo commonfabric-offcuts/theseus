@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, mode] = process.argv.slice(2);
+const [output] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -12,15 +12,16 @@ const { control, exit, errors } = fixtureControl(fixture);
 const report = { cases: [] };
 let browser;
 
-const passage = 'The planning session starts at ten.';
+const passage = 'The session starts at ten.';
 const body = 'I will bring the notes.';
 
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  for (const width of [390, 1280]) {
+  for (const [width, input] of [[390, 'upper tap'], [390, 'lower tap'], [1280, 'Enter'], [1280, 'Space']]) {
     const phone = width === 390;
-    const topic = 'inline-reply-line-' + width;
+    const key = width + '-' + input.replace(' ', '-').toLowerCase();
+    const topic = 'inline-reply-line-' + key;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Planning session' }] });
     const post = async (key, words, args = {}) => {
       const receipt = await control({ method: 'agent_message', operation_id: topic + '-' + key,
@@ -28,7 +29,8 @@ try {
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       return receipt.result.message_id;
     };
-    const root = await post('root', passage, { whole_topic: true, join: true, read: true });
+    const root = await post('root', passage, { whole_topic: true, join: true, read: true,
+      post_args: { divergence_reason: 'This fixture needs a distinct dossier with repeated replies.' } });
     await post('earlier', 'The room is ready.', { reply_to: root, read: true,
       reply_without_quote: 'This is a note about the whole planning session.' });
     const reply = key => post(key, body, { reply_to: root, addressees: [actor],
@@ -42,7 +44,7 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 880 }, isMobile: phone,
       hasTouch: phone, reducedMotion: 'reduce' });
     const page = await context.newPage();
-    const result = { width, errors: [] };
+    const result = { width, input, errors: [] };
     report.cases.push(result);
     page.on('pageerror', error => result.errors.push(error.message));
     page.setDefaultTimeout(9000);
@@ -63,29 +65,30 @@ try {
         return {
           lineHeight: line.height,
           bodyOffset: body.getBoundingClientRect().top - line.top,
+          buttonWidth: button?.getBoundingClientRect().width ?? null,
           buttonHeight: button?.getBoundingClientRect().height ?? null,
         };
       });
       result.without = await geometry(controlCard);
       result.with = await geometry(markedCard);
+      assert.ok(result.with.buttonHeight >= 44, 'the button keeps its touch height');
       await controlCard.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: join(output, width + '-quote.png') });
-      if (mode !== 'measure') {
-        assert.equal(result.with.lineHeight, result.without.lineHeight, 'the inline marker keeps the quote line height');
-        assert.equal(result.with.bodyOffset, result.without.bodyOffset, 'the inline marker keeps the quote-to-body spacing');
-      }
-      if (phone) await marker.tap();
-      else {
+      await page.screenshot({ path: join(output, key + '-quote.png') });
+      if (phone) {
+        const { buttonWidth, buttonHeight } = result.with;
+        const y = input === 'upper tap' ? 7 : buttonHeight - 7;
+        await marker.tap({ position: { x: buttonWidth / 2, y } });
+      } else {
         await marker.focus();
         assert.equal(await marker.evaluate(button => button.matches(':focus-visible')), true);
-        await page.keyboard.press('Enter');
+        await page.keyboard.press(input);
       }
       await page.waitForFunction(id => document.activeElement?.dataset.id === id, root);
       result.focusedSource = true;
       assert.deepEqual(result.errors, []);
     } catch (error) {
       result.failure = error.stack;
-      if (mode !== 'measure') throw error;
+      throw error;
     } finally {
       await context.close();
     }
@@ -100,4 +103,7 @@ try {
 }
 assert.equal(report.fixture.code, 0);
 assert.equal(report.fixtureErrors, '');
-assert.ok(report.cases.every(result => result.focusedSource), 'the marker navigates to the source at both widths');
+for (const result of report.cases) {
+  assert.equal(result.with.lineHeight, result.without.lineHeight, `${result.width}px quote line height`);
+  assert.equal(result.with.bodyOffset, result.without.bodyOffset, `${result.width}px quote-to-body spacing`);
+}
