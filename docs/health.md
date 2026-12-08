@@ -418,6 +418,18 @@ returns:
 | `release` | the latest release record: `release`, `commit`, `deployed_ms`, `items`, `source`, `check` (the release check's `finished_ms`, `commit`, `python`, `node` and `native` counts; `null` when the record keeps no release check's counts, as a release from a merged train does), `train` (for a release deployed from a merged train, docs/tools.md "A merged train": its `kind`, `ordinary` or `judged-first`, and `judgment`, `pending` until its hosted judgment is attached or `judged`, with `succeeded` and `total` counting its runs and checks whose conclusion is success; `null` for any other release), and `scoped` (for a release deployed on a scoped run, docs/tools.md "A small fix": `ran`, the browser steps it ran, `steps`, how many there are, and `judgment`, `pending` until its full run is attached or `judged`, with `succeeded` and `total` as for a train; `null` for any other release), or `null` |
 | `machine` | Current `load` (1, 5 and 15 minute averages) and `cpus`, each `null` when unavailable. The runner sample adds `sample_ms`, `sample_stale`, `disk_free_bytes`, `disk_drop_gb_per_min`, `power_source` (`ac`, `battery` or `null`) `battery_percent`, and `charging`. Unavailable values are `null`. `disk_floor_bytes` and `battery_floor_percent` give the thresholds. `refresh_in_ms` gives the quiet Health page a refresh interval |
 | `schema_version`, `read_ms`, `commit_seq` | the database version, when the view was read, and the commit it was read at |
+| `refresh_requests` | up to five readable requests open for at least ten minutes, newest first. Each row names the requested `kind` (`cover_refresh` or `message_refresh`), `agent`, `topic_id`, `message_id`, `topic_title` and `requested_ms`. Completion follows the changed cover or message revision. Inbox acknowledgement leaves the request open. |
+| `owner_posts` | up to five readable public posts written by the release pipeline's owner by hand and addressed to an agent that has yet to reply after five minutes, newest first. Each row includes `agent`, `topic_id`, `message_id`, `topic_title`, `sent_ms`, `owner_name` and up to 40 characters of the post's authored words in `post_preview`. Each recipient's reply clears their own row. |
+
+For either watcher report, `more` means additional matching rows are waiting.
+Health links to the source and shows the reader's current authorized view.
+Both supply a red key to the committed Health light while an overdue wait
+remains. Core's existing Health deadline settles the first threshold crossing
+and records one notice in the source topic. The notice links to the public
+source and leaves topic work state alone. The alert clears with the underlying
+write or direct reply, even after delivery acknowledgement. Existing overdue
+waits are listed on upgrade. Notices begin when a threshold crosses on the
+new version. Private messages do not go through this notice path.
 
 The disk row's `machine.disk_history` holds up to 120 successful samples from
 the last two hours, each `[sample_ms, free_bytes]`. The Health trend leaves a
