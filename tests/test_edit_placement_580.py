@@ -81,3 +81,21 @@ class EditPlacementCase(ConversationCase):
         self.assertNotIn(skipped, cards)
         dossier = next(item for item in page["dossiers"] if item["root_id"] == root)
         self.assertEqual(dossier["message_cursor"], cards[retained]["seq"])
+
+    def test_changes_pages_grouped_revisions_with_existing_source_permissions(self):
+        root = self.send_at("Planning", 1000)
+        card = self.send_at("Room 1 is reserved.", 2000, root)
+        for revision in range(2, 37):
+            self.edit_at(card, f"Room {revision} is reserved.", 2000 + revision, revision=revision - 1)
+        self.edit_at(card, "room 36 is reserved.", 2050, revision=36)
+
+        def source(actor="owner", **args):
+            return self.store.view(actor, "source", {"source_ref": {"kind": "message", "id": card, **args}})
+
+        first = source(edit_history_before=38)["edit_history"]
+        self.assertEqual([row[0] for row in first["items"]], list(range(36, 4, -1)))
+        earlier = source(edit_history_before=first["before"])["edit_history"]
+        self.assertEqual([row[0] for row in earlier["items"]], [4, 3, 2])
+        self.assertIsNone(earlier["before"])
+        self.assertEqual(source(edit_echo_revision=2)["edit_echo"]["revision"], 2)
+        self.assertNotIn("edit_echo", source("agent-a", edit_echo_revision=2))

@@ -19,7 +19,7 @@ from .removal import value as removal_value
 from .questions import record_exact_reply_start
 from .topic_reading import reading_fields, unread_groups, writing_fields
 from .stacks import MEMBERS, StackRoots, current_acts, act_fields, awaiting_fields, record_wait_start, source_dossier, topic_stars
-from .message_edit import (current_words, edit_echo_for_source, edit_echo_summaries, edited, is_held, mark, plain, quoted_revision, reading, record_agent_exposure_start, revision,
+from .message_edit import (current_words, edit_echo_for_source, edit_echo_summaries, edit_history_page, edited, is_held, mark, plain, quoted_revision, reading, record_agent_exposure_start, revision,
                            struck, words, withheld)
 
 
@@ -803,7 +803,14 @@ class Conversation:
 
     def _view_source(self, db, actor, args):
         from .ask_choice_views import reply_choice
-        source = self._source(db, actor, args.get("source_ref", args), include_edit_echo=True)
+        ref = args.get("source_ref", args)
+        source = self._source(db, actor, ref, include_edit_echo=True)
+        if ref.get("kind") == "message" and "edit_history_before" in ref:
+            before = ref["edit_history_before"]
+            if type(before) is not int or not 2 <= before <= source["revision"] + 1:
+                raise Refusal("INVALID_ARGUMENT", "Choose a revision in the message's edit history")
+            if not (source.get("withheld") or source.get("removal") or source.get("withdrawal")):
+                source["edit_history"] = edit_history_page(db, source["source_ref"]["id"], before)
         if source.get("reply_to") and not (source.get("withheld") or source.get("removal") or source.get("whisper")):
             choice = reply_choice(db, actor, source["source_ref"]["id"], source["reply_to"], source["author"])
             if choice is not None:
@@ -1086,11 +1093,9 @@ class Conversation:
             # struck through (item 614); measured with the item.
             item["struck"] = None if item["withheld"] else struck(db, actor, item["id"], item["revision"], whole, cut if item["preview"] else None)
             if item["revision"] > 1 and not item["withheld"] and not removal_value(db, item["id"]):
-                echoes, history = edit_echo_summaries(db, item["id"], item["revision"])
+                echoes = edit_echo_summaries(db, item["id"], item["revision"])
                 if echoes:
                     item["edit_echo"] = echoes[0]
-                    if len(history) > len(echoes):
-                        item["edit_history"] = history
                 if len(echoes) > 1:
                     item["previous_edit_echoes"] = echoes[1:]
             encoded = len(_json(plain(item)).encode("utf-8")) + 1

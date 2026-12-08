@@ -37,7 +37,7 @@ export function followEdits(items, edits) {
     if (held) {
       const { body, preview, revision, edited_ms } = edited;
       const next = { ...held, body, preview, revision, edited_ms };
-      for (const key of ['edit_echo', 'previous_edit_echoes', 'edit_history', 'edit_placement']) {
+      for (const key of ['edit_echo', 'previous_edit_echoes', 'edit_placement']) {
         if (Object.hasOwn(edited, key)) next[key] = edited[key];
         else delete next[key];
       }

@@ -84,33 +84,70 @@ export function activateEditEcho(row, item, echo, latest, read) {
 const histories = new WeakMap();
 
 export function cardRevisionTime(item) {
-  return (item.edit_placement || item.stack_position?.root_id === item.id) ? item.edit_echo?.edited_ms : null;
+  return item && (item.edit_placement || item.stack_position?.root_id === item.id) ? item.edit_echo?.edited_ms : null;
+}
+
+async function appendHistoryPage(state, item, read, before) {
+  const { control, panel, more } = state, doc = panel.ownerDocument;
+  const request = ++state.request;
+  more.disabled = true;
+  more.textContent = 'Loading changes…';
+  const source = await read({ kind: 'message', id: item.id, edit_history_before: before }).catch(() => null);
+  if (request !== state.request || !panel.isConnected || panel.hidden) return;
+  const page = source?.edit_history;
+  if (source?.source_ref?.id !== item.id || source.topic_id !== item.topic_id ||
+      source.revision !== item.revision || !page?.items?.length) {
+    more.disabled = false;
+    more.textContent = 'Try again';
+    more.title = unavailable;
+    return;
+  }
+  for (const [revision, edited_ms, group_revision] of page.items) {
+    const label = element(doc, 'span', 'message-edit-history-revision', `Revision ${revision} · `);
+    label.append(timeNode(edited_ms, doc));
+    const row = makeEditEcho(doc, `${panel.id}-${revision}`, label);
+    parts.get(row).toggle.textContent = 'Show diff';
+    activateEditEcho(row, item, { revision, edited_ms, group_revision }, revision === source.edit_echo?.revision, read);
+    panel.insertBefore(row, more);
+  }
+  if (page.before == null) {
+    if (doc.activeElement === more) control.focus();
+    more.remove();
+  } else {
+    more.disabled = false;
+    more.textContent = 'Earlier revisions';
+    more.title = '';
+    more.onclick = () => appendHistoryPage(state, item, read, page.before);
+  }
 }
 
 export function paintCardEditHistory(author, item, read) {
-  const latest = item.edit_echo, doc = author.ownerDocument;
   let history = histories.get(author);
   if (!Number.isSafeInteger(cardRevisionTime(item)) || item.withheld || item.removal || item.withdrawal) {
     history?.control.remove(); history?.panel.remove();
     histories.delete(author);
     return;
   }
+  const doc = author.ownerDocument;
 
   if (!history) {
     const control = element(doc, 'span', 'message-edit-history-button', 'Changes');
     control.tabIndex = 0;
     control.setAttribute('role', 'button');
     const panel = element(doc, 'div', 'message-edit-history');
+    const more = element(doc, 'button', 'reply-echo');
+    more.type = 'button';
     panel.id = `edit-history-${item.id}`;
     panel.hidden = true;
     panel.onclick = event => event.stopPropagation();
     control.setAttribute('aria-controls', panel.id);
     control.setAttribute('aria-expanded', 'false');
-    histories.set(author, history = { control, panel, revision: null });
+    histories.set(author, history = { control, panel, more, revision: null, request: 0 });
   }
-  const { control, panel } = history;
+  const { control, panel, more } = history;
   if (history.revision !== item.revision) {
     history.revision = item.revision;
+    history.request++;
     control.setAttribute('aria-expanded', 'false');
     panel.hidden = true;
     panel.replaceChildren();
@@ -121,17 +158,15 @@ export function paintCardEditHistory(author, item, read) {
     event.preventDefault(); event.stopPropagation();
     panel.hidden = !panel.hidden;
     control.setAttribute('aria-expanded', String(!panel.hidden));
-    if (panel.hidden) { panel.replaceChildren(); return; }
-    const echoes = item.edit_history?.map(([revision, edited_ms, group_revision]) =>
-      ({ revision, edited_ms, group_revision })) ?? [latest, ...item.previous_edit_echoes ?? []];
-    for (const echo of echoes) {
-      const label = element(doc, 'span', 'message-edit-history-revision', `Revision ${echo.revision} · `);
-      label.append(timeNode(echo.edited_ms, doc));
-      const row = makeEditEcho(doc, `${panel.id}-${echo.revision}`, label);
-      parts.get(row).toggle.textContent = 'Show diff';
-      activateEditEcho(row, item, echo, echo.revision === latest.revision, read);
-      panel.append(row);
+    if (panel.hidden) {
+      history.request++;
+      panel.replaceChildren();
+      return;
     }
+    const before = item.revision + 1;
+    more.onclick = () => appendHistoryPage(history, item, read, before);
+    panel.append(more);
+    appendHistoryPage(history, item, read, before);
   };
   control.onclick = toggle;
   control.onkeydown = event => {

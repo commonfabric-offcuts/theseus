@@ -1,6 +1,7 @@
 import { delegatePill } from './message-attribution.mjs';
 import { detailChildren } from './card-detail-dom.mjs';
 import { editChangeMark } from './message-changes.mjs';
+import { cardRevisionTime, paintCardEditHistory } from './edit-echo.mjs';
 // The person's marks on messages, as this page knows them. A mark's revision
 // is its whole state (odd marked, even not, 0 never marked) and only grows, so
 // the page keeps, for each message, the highest revision anything has told it:
@@ -229,8 +230,13 @@ export function carriesNode(doc, carries, marks = carryMarks(carries)) {
 // words were changed after it was sent (docs/message-edit.md), said last.
 export function paintAuthor(author, name, sent, marked, edited = false, carries = null, changes = null, principal = null) {
   const marks = carryMarks(carries);
-  const shows = JSON.stringify([marks, name, principal, sent, sent === null ? null : shownTime(sent), marked, edited, changes?.struck, changes?.shown(), changes?.revisedAt]);
-  if (author.dataset.shows === shows) return;
+  const revisedAt = cardRevisionTime(changes?.item);
+  const shows = JSON.stringify([marks, name, principal, sent, sent === null ? null : shownTime(sent),
+    marked, edited, changes?.struck, changes?.shown(), revisedAt]);
+  if (author.dataset.shows === shows) {
+    paintCardEditHistory(author, changes?.item, changes?.read);
+    return;
+  }
   author.dataset.shows = shows;
   const details = new Map([...author.children].filter(child => ['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'].some(name => child.classList.contains(name)))
     .map(child => [['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'].find(name => child.classList.contains(name)), child]));
@@ -257,13 +263,14 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
     else at.append(' · ', time);
     content.append(at);
   } else if (held) content.append(held);
-  const edit = editChangeMark(document, edited, changes, '·\u00a0');
+  const edit = editChangeMark(document, edited, { ...changes, revisedAt }, '·\u00a0');
   if (edit) content.append(edit);
   const core = [...content.children], at = core.findIndex(child => child.classList.contains('message-time'));
   const kept = names => names.flatMap(name => details.has(name) ? [details.get(name)] : []);
   const desired = at < 0 ? [...core, ...kept(['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'])]
     : [...core.slice(0, at), ...kept(['whisper-label', 'asks-you']), ...core.slice(at), ...kept(['message-retracted', 'whisper-wait'])];
   detailChildren(author, desired);
+  paintCardEditHistory(author, changes?.item, changes?.read);
 }
 
 // Item 649: a shortcut on the drawn card to the reader's own private note.

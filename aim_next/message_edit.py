@@ -614,21 +614,37 @@ def edit_echo_metadata(db, message_id, current, number=None):
 
 
 def edit_echo_summaries(db, message_id, current):
-    """Return the grouped summaries and the revision keys in the indexed edit window."""
-    groups, history = {}, []
+    """Return the grouped summaries in the feed's edit window."""
+    groups = {}
     for row in db.execute("SELECT revision,edited_ms,edit_echo FROM message_revisions WHERE message_id=? "
                           "AND revision BETWEEN ? AND ? AND edit_echo IS NOT NULL ORDER BY revision DESC",
                           (message_id, max(2, current - EDIT_ECHO_LOOKBACK + 1), current)):
         metadata = json.loads(row["edit_echo"])
         group = metadata["group_revision"]
-        history.append([row["revision"], row["edited_ms"], group])
         if group in groups:
             continue
         # A topic page may show current words. An exact source read owns the
         # permission check for words that have since been replaced.
         groups[group] = dict(metadata, revision=row["revision"], edited_ms=row["edited_ms"],
                              summary=metadata["summary"] if row["revision"] == current else "Revised wording")
-    return list(groups.values()), history
+    if not groups and current > EDIT_ECHO_LOOKBACK + 1:
+        older = db.execute("SELECT revision,edited_ms,edit_echo FROM message_revisions WHERE message_id=? "
+                           "AND revision<? AND edit_echo IS NOT NULL ORDER BY revision DESC LIMIT 1",
+                           (message_id, current - EDIT_ECHO_LOOKBACK + 1)).fetchone()
+        if older:
+            return [dict(json.loads(older["edit_echo"]), revision=older["revision"],
+                         edited_ms=older["edited_ms"], summary="Revised wording")]
+    return list(groups.values())
+
+
+def edit_history_page(db, message_id, before):
+    """Substantive revision identities only. The exact source read decides which words a reader can see."""
+    rows = db.execute("SELECT revision,edited_ms,edit_echo FROM message_revisions WHERE message_id=? "
+                      "AND revision<? AND edit_echo IS NOT NULL ORDER BY revision DESC LIMIT ?",
+                      (message_id, before, EDIT_ECHO_LOOKBACK + 1)).fetchall()
+    items = [[row["revision"], row["edited_ms"], json.loads(row["edit_echo"])["group_revision"]]
+             for row in rows[:EDIT_ECHO_LOOKBACK]]
+    return {"items": items, "before": items[-1][0] if len(rows) > EDIT_ECHO_LOOKBACK else None}
 
 
 def _person_exposed_revision(db, actor, message_id):

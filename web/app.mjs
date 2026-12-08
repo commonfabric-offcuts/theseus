@@ -81,7 +81,6 @@ import { TopicStatePanel, paintWaiting, managesTopic, organises, topicUpdateEnve
 import { paintTopicHeader } from './topic-header.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, timeNode, watchDays } from './times.mjs';
-import { cardRevisionTime, paintCardEditHistory } from './edit-echo.mjs';
 import { PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
 import { rememberActorHistory, rememberActorStatus, retiredName } from './retired-actors.mjs';
 import { NotebookCreate } from './notebook-create.mjs';
@@ -3069,7 +3068,9 @@ function paintCardAuthor(author, item) {
   const retained = messageEntries.get(item.id), entry = retained ?? author, previousUpdate = entry.querySelector('.message-update');
   const struck = cardScroll?.revisions.get(item.id) === revisionOf(item) && cardScroll.wholes.has(item.id)
     ? cardScroll.strikes.get(item.id) : item.struck;
-  const changes = { struck, revisedAt: cardRevisionTime(item), shown: () => messageChanges?.shown(item.id, revisionOf(item)) ?? true,
+  const changes = { struck, item, read: async ref =>
+    checkedView(await api.view('source', { source_ref: ref }, { readClass: 'foreground' }), bootstrap.instance_id),
+    shown: () => messageChanges?.shown(item.id, revisionOf(item)) ?? true,
     toggle: () => toggleMessageChanges(item.id, revisionOf(item)) };
   paintAuthor(author, displayActor(messageWriter(item)), Number.isSafeInteger(item.sent_ms) ? item.sent_ms : null, marks?.state(item.id)?.marked === true, wasEdited(item), carriesOf(item), changes, delegationLabel(item, displayActor));
   const principal = author.querySelector('.delegated-for');
@@ -3098,8 +3099,6 @@ function paintCardAuthor(author, item) {
   const host = retained ? messageUpdateHost(cardIn(retained), retained) ?? author : author;
   if (update && update.parentElement !== host) host.append(update);
   paintVisitNew(author, author, Boolean(visitNew?.has(item.id)));
-  paintCardEditHistory(author, item, async ref =>
-    checkedView(await api.view('source', { source_ref: ref }, { readClass: 'foreground' }), bootstrap.instance_id));
 }
 // Who the composers may whisper to, and who everyone in this topic is: the
 // topic's participants and the outcome's team, by kind, never the reader.

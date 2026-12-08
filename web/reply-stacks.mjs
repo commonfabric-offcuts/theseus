@@ -2323,7 +2323,7 @@ export function arrangeStacks(list, messages, options = {}) {
   const heldEdits = new Map();
   for (const stack of state.stacks) {
     const members = [stack.head, ...stack.replies];
-    if (members.some(item => cardIn(byId.get(item.id))?.hasAttribute('data-card-edit')))
+    if (members.some(item => cardIn(byId.get(item.id))?.dataset?.cardEdit != null))
       for (const item of members) heldEdits.set(item.id, item.edit_placement);
   }
   const placed = heldEdits.size ? paged.map(item =>

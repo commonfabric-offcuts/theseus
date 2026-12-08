@@ -572,7 +572,7 @@ What the edit mode shows (`web/message-edit.mjs`):
 A message's author line, and the Reader's provenance, say "Edited" once it has
 been. For a substantive edit of a dossier's first message or a reply that
 moved, the feed gives the revision time and Changes in that card instead.
-Changes names each substantive revision in Core's existing edit window and
+Changes reads one page of substantive revisions at a time and
 uses the existing exact-source permission check when its diff is opened.
 
 ### Added and removed words
