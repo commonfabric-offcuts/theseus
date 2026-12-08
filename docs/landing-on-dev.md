@@ -319,13 +319,13 @@ pull requests and for pushes to `release/**`.
    the App client ID from `VERDICT_APP_CLIENT_ID` and the private key from
    `VERDICT_APP_PRIVATE_KEY` in that environment. It requests an installation
    token with **Checks: write**.
-3. If that installation needs restoration, an administrator opens the
-   [App's installation settings](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app)
-   and selects the shared repository. Verify that the App grants the repository
-   permission **Checks: write** and uses the existing publishing identity. To
-   restore the credentials, set the client ID as an environment variable and
-   save the private key as an environment secret, following the
-   [GitHub App authentication steps](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/making-authenticated-api-requests-with-a-github-app-in-a-github-actions-workflow).
+3. If that installation needs restoration, an administrator opens the App's
+   installation settings and selects the shared repository. Verify that the App
+   grants **Checks: write** for the repository and uses the existing publishing
+   identity. To restore the credentials, set the client ID as an environment
+   variable and save the private key as an environment secret.
+   [App installation](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app) ·
+   [Actions authentication](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/making-authenticated-api-requests-with-a-github-app-in-a-github-actions-workflow)
 4. When the allowlist change is on the default branch and the approved release
    branch has been created, record its first completed push Checks run. On a
    reviewed trial pull request targeting the branch, verify that Verdict publishes
