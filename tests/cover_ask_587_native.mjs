@@ -137,7 +137,7 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
     assert.equal(await chips.count(), 1, 'the cover keeps the file while the destination saves');
   } finally {
     allowSave();
-    await page.unroute('**/api/command', holdSave);
+    await page.unrouteAll({ behavior: 'wait' });
   }
   await normal.waitFor();
   assert.match(await normal.inputValue(), /Open the next file in the full composer\./);
