@@ -534,6 +534,8 @@
 .agent-day-feedback,
 .agent-day-other { margin: 0; }
 .agent-day-turn, .agent-day-location, .agent-day-cover-topic, .agent-day-other { color: var(--muted); }
+.agent-day-turn { grid-row: 1; grid-column: 3; }
+.agent-day-gear { grid-row: 1; grid-column: 4; }
 .agent-day-turn::before {
   content: '';
   display: inline-block;
@@ -545,7 +547,23 @@
   vertical-align: .03em;
 }
 .agent-day-turn[data-working]::before { background: var(--day-accent); }
-.agent-day-location { grid-column: 2 / -1; font-size: .86rem; }
+.agent-day-location {
+  display: flex;
+  align-items: center;
+  gap: .25em;
+  grid-row: 2;
+  grid-column: 2 / -1;
+  min-inline-size: 0;
+  font-size: .86rem;
+  white-space: nowrap;
+}
+.agent-day-location a { min-inline-size: 0; }
+.agent-day-location-title {
+  display: block;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .agent-day-location a,
 .agent-day-link,
 .agent-day-cover > a,
@@ -639,9 +657,9 @@
 @media (max-width: 700px) {
   .agent-day-columns { grid-template-columns: minmax(0, 1fr); }
   .agent-day-header { grid-template-columns: auto minmax(0, 1fr) auto; gap: .35rem .55rem; }
-  .agent-day-turn { grid-row: 2; grid-column: 2 / -1; }
+  .agent-day-turn { grid-row: 3; grid-column: 2 / -1; }
+  .agent-day-location[hidden] + .agent-day-turn { grid-row: 2; }
   .agent-day-gear { grid-row: 1; grid-column: 3; }
-  .agent-day-location { grid-row: 3; grid-column: 2 / -1; }
 }
 @media (pointer: coarse) {
   .team-agent-day :is(button, .agent-day-other a, .agent-day-location a, .agent-day-cover > a, .agent-day-waits a) {

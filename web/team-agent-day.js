@@ -45,7 +45,7 @@ export class TeamAgentDay {
     this.gear.setAttribute('aria-label', 'Agent setup');
     this.gear.setAttribute('aria-expanded', 'false');
     this.nav = element(this.doc, 'header', 'agent-day-header');
-    this.nav.append(this.back, this.pill, this.turn, this.gear, this.location);
+    this.nav.append(this.back, this.pill, this.gear, this.location, this.turn);
     this.message = this.compose();
     this.feedback = element(this.doc, 'p', 'agent-day-feedback', 'Loading dossiers…');
     this.feedback.setAttribute('role', 'status');
@@ -152,7 +152,8 @@ export class TeamAgentDay {
 
   paintTurn() {
     if (!this.row) return;
-    const words = turnWords(this.row, Date.now());
+    const runtime = this.row.kind === 'mac' ? "On Tony’s Mac" : 'Hosted';
+    const words = `${turnWords(this.row, Date.now())} · ${runtime}`.replaceAll(' · ', '\u00a0·\u00a0');
     if (this.turn.textContent !== words) this.turn.textContent = words;
     this.turn.toggleAttribute('data-working', Boolean(cardActivity(this.row).busy));
   }
@@ -198,8 +199,13 @@ export class TeamAgentDay {
   paintLocation() {
     const active = this.row.now?.where, where = active ?? this.recentTopic;
     this.location.replaceChildren();
-    if (where) this.location.append(active ? 'Working in ' : 'Last wrote in ', link(this.doc, where.title, where.topic_id), ' · ');
-    this.location.append(this.row.kind === 'mac' ? "On Tony’s Mac" : 'Hosted');
+    this.location.hidden = !where;
+    if (where) {
+      const topic = link(this.doc, where.title, where.topic_id);
+      topic.title = where.title;
+      topic.replaceChildren(element(this.doc, 'span', 'agent-day-location-title', where.title));
+      this.location.append(active ? 'Working in ' : 'Last wrote in ', topic);
+    }
   }
 
   setup(on) {
