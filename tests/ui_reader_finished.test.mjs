@@ -136,7 +136,7 @@ test('a quote lets go of the message\'s selection before the field takes focus, 
   assert.equal(f.field.scrollTop, f.field.scrollHeight, 'the field scrolls so the cursor is in view');
 });
 
-test('the page: + holds Add file, the note and Quote, the message keeps no row of buttons under it, the pill says what Shift-click and Return do, the arrows go up and down', () => {
+test('the page: + holds Add image, the note and Quote, the message keeps no row of buttons under it, the pill says what Shift-click and Return do, the arrows go up and down', () => {
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   // The Reader runs to the dialog after it: its who panel holds a dialog of its own, the naming sheet.
   const reader = html.slice(html.indexOf('<dialog id="reader"'), html.indexOf('<dialog id="topic-settings"'));

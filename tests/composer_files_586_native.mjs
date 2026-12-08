@@ -40,9 +40,15 @@ try {
   assert.equal(coordinator.status, 'committed');
   const seed = await control({ method: 'agent_message', source: 'topic', sender: 'person', operation_id: '586-attachment-source',
     topic_id: 't1', body: 'Files for the harbor survey.', attachments: [{ name: pdfName, pdf: pdf.toString('ascii') },
-      { name: zipName, text: zip.toString('ascii') }] });
+      { name: zipName, text: zip.toString('ascii') }, { name: 'Harbor image.png', png: [60, 40] }] });
   assert.equal(seed.status, 'committed');
   const message = seed.result.message_id;
+  const cover = await api.command({ v: 1, instance_id: facts.instance_id, operation_id: '586-delivered-cover',
+    kind: 'stack.cover', target: { message_id: message },
+    expected: { authority: { authority_id, authority_epoch }, cover_revision: 0 },
+    args: { nature: 'Build', stands: 'The harbor survey is ready.',
+      payload: { message_id: message, kind: 'answer', text: 'Harbor survey delivered' } } });
+  assert.equal(cover.status, 'committed');
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const context = await browser.newContext({ viewport: { width, height: 880 }, colorScheme, isMobile: phone, hasTouch: phone,
     acceptDownloads: true });
@@ -51,6 +57,12 @@ try {
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   const savedDrafts = [];
+  const sourceReads = [];
+  page.on('request', request => {
+    if (!request.url().endsWith('/api/view')) return;
+    const view = request.postDataJSON();
+    if (view?.name === 'source') sourceReads.push(view.args?.source_ref?.id ?? view.args?.id);
+  });
   page.on('response', async response => {
     const request = response.request();
     if (!request.url().endsWith('/api/command')) return;
@@ -83,6 +95,20 @@ try {
       await chip.locator('.image-open[aria-label*=" · Ready"]').waitFor();
       const suffix = name.slice(name.lastIndexOf('.'));
       assert.equal(await chip.locator('.image-open>span>span:nth-of-type(2)').textContent(), suffix);
+      assert.equal(await chip.getAttribute('data-needs'), null, 'ready files do not show an attention badge');
+      const geometry = await chip.evaluate(row => {
+        const parts = ['.file-chip-stem', '.file-chip-suffix', '.file-chip-size'].map(selector => row.querySelector(selector));
+        const remove = row.querySelector('[data-method=remove]');
+        return { levels: parts.map(part => Math.round(part.getBoundingClientRect().y)),
+          stem: getComputedStyle(parts[0]).textOverflow, suffix: getComputedStyle(parts[1]).flexShrink,
+          size: getComputedStyle(parts[2]).flexShrink, max: row.getBoundingClientRect().width,
+          remove: remove.getBoundingClientRect().width, drawn: getComputedStyle(remove, '::before').width };
+      });
+      assert.equal(new Set(geometry.levels).size, 1, 'name, extension and size share one line');
+      assert.deepEqual([geometry.stem, geometry.suffix, geometry.size], ['ellipsis', '0', '0']);
+      assert.ok(geometry.max <= 18 * 16 + 1);
+      assert.equal(geometry.remove, phone ? 44 : 24);
+      assert.equal(geometry.drawn, '24px');
     }
   };
   const drop = async (field, file) => {
@@ -95,6 +121,20 @@ try {
   };
   const exercise = async ({ scope, plus, field, label }) => {
     await field.fill(`Writing in the ${label} with attachments.`);
+    if (!phone) {
+      await press(plus);
+      const paste = scope.getByRole('button', { name: 'Paste image', exact: true });
+      await paste.waitFor();
+      await scope.getByRole('button', { name: 'Add file', exact: true }).waitFor();
+      await page.screenshot({ path: `${out}/${label}-add-panel.png` });
+      await press(paste);
+      const pasted = scope.getByRole('button', { name: 'Remove pasted.png', exact: true });
+      await pasted.waitFor();
+      await scope.locator('.image-open').filter({ hasText: 'pasted.png · Ready' }).waitFor();
+      await pasted.click();
+      await pasted.waitFor({ state: 'detached' });
+      checks.push(`${label} keeps Paste image alongside Add file`);
+    }
     const missing = await choose(scope, plus);
     await missing.setFiles([]);
     assert.equal(await scope.locator('.image-choice[data-file]').count(), 0);
@@ -113,6 +153,20 @@ try {
 
   await page.goto(origin + '/?topic=t1');
   await ready();
+  await page.getByText('Harbor survey delivered', { exact: true }).first().waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(sourceReads.filter(id => id === message).length, 0, 'a visible delivered cover adds no source read');
+  checks.push('Opening a topic with a Delivered cover adds no source read for its payload');
+  if (!phone) {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 10;
+      canvas.getContext('2d').fillRect(0, 0, 10, 10);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    });
+  }
   await pencil();
   const sheet = page.locator('#new-message-sheet');
   const pencilScope = sheet.locator('#inline-composer');
@@ -127,13 +181,38 @@ try {
   assert.equal(await pencilField.inputValue(), 'Writing in the Pencil with attachments.');
   checks.push('Pencil draft and files restore after navigation');
 
+  if (phone) {
+    await page.goto(origin + '/?topic=t1');
+    await ready();
+    const card = page.locator(`.message-card[data-id="${message}"]`);
+    const cdp = await context.newCDPSession(page);
+    for (const [target, label] of [
+      [card.locator('.card-document .sent-file-tile').first(), 'PDF'],
+      [card.locator('.card-image img.image-thumb:not([hidden])').first(), 'Image'],
+    ]) {
+      await target.scrollIntoViewIfNeeded();
+      const box = await target.boundingBox();
+      const count = context.pages().length;
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart',
+        touchPoints: [{ x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) }] });
+      await page.getByRole('menu', { name: label, exact: true }).waitFor();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      assert.equal(await page.locator('[role="menu"]:visible').count(), 1);
+      assert.equal(context.pages().length, count);
+      await page.keyboard.press('Escape');
+    }
+    checks.push('Native touch long-press opens only the attachment menu for a card PDF and image');
+    await cdp.detach();
+  }
+
   await page.goto(origin + `/?topic=t1&message=${message}`);
   await ready();
   const reader = page.locator('#reader');
   await reader.waitFor();
   const readerField = reader.locator('#writing-body');
   await exercise({ scope: reader, plus: reader.locator('#plus-button'), field: readerField, label: 'Reader' });
-  const fileTile = reader.getByRole('button', { name: `Open ${zipName} in a new tab`, exact: true });
+  const readerFiles = reader.locator('#source-attachments');
+  const fileTile = readerFiles.getByRole('button', { name: `Open ${zipName} in a new tab`, exact: true });
   const opened = context.waitForEvent('page');
   await press(fileTile);
   const tab = await opened;
@@ -152,7 +231,7 @@ try {
   await page.keyboard.press('Escape');
   const pdfOpened = context.waitForEvent('page');
   const pdfResponse = context.waitForEvent('response', { predicate: response => response.url().endsWith('/api/media/pdf-preview') });
-  await press(reader.getByRole('button', { name: `Open ${pdfName} in a new tab`, exact: true }));
+  await press(readerFiles.getByRole('button', { name: `Open ${pdfName} in a new tab`, exact: true }));
   const [pdfTab, response] = await Promise.all([pdfOpened, pdfResponse]);
   assert.equal(response.status(), 200);
   assert.match(response.headers()['content-disposition'], /^inline;/);

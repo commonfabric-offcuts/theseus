@@ -53,8 +53,8 @@ export function attachmentMenuItems({ doc, inline, label, read, open, address, c
   const win = doc.defaultView;
   const perform = action => {
     if (!current()) return;
-    try { return Promise.resolve(action()).catch(error => { if (current()) notice(error.message); }); }
-    catch (error) { if (current()) notice(error.message); }
+    try { return Promise.resolve(action()).catch(error => { if (current()) notice(error); }); }
+    catch (error) { if (current()) notice(error); }
   };
   return [
     ...(!inline && open ? [{ label: 'Open', glyph: 'openpage', act: () => perform(open) }] : []),
@@ -138,7 +138,7 @@ export class ImageArchive {
           notice(plan.undo ? 'Message action undone.' : plan.request.args.through === null ? 'Message brought back.' : 'Message archived, for you only.', undo);
           handles.menuChanged?.();
         }
-      } catch (error) { if (current()) notice(error.message); }
+      } catch (error) { if (current()) notice(error); }
     } };
   }
 }
@@ -182,7 +182,7 @@ export class ImageRailMenu {
     const handles = rail.handles;
     this.noticeNode ??= rail.doc.createElement('p');
     this.noticeNode.className = 'notice image-menu-notice'; this.noticeNode.setAttribute('role', 'status');
-    this.noticeNode.replaceChildren(words); rail.host.append(this.noticeNode);
+    this.noticeNode.replaceChildren(words instanceof Error ? words.message : words); rail.host.append(this.noticeNode);
     if (undo) {
       const button = rail.doc.createElement('button'); button.type = 'button'; button.textContent = 'Undo';
       button.onclick = async () => { button.disabled = true; try { await undo(); if (rail.handles === handles) { this.notice('Message action undone.'); handles?.menuChanged?.(); } } catch (error) { if (rail.handles === handles) this.notice(error.message, undo); } };

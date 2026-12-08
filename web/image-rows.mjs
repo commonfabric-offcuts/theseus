@@ -97,7 +97,7 @@ export function paintImageRows(host, choices, enabled, press, preview = null) {
         openImage(row, !row.hasAttribute('data-open'));
       };
       opener.append(document.createElement('span')); row.append(opener); host.append(row);
-      if (preview) paintThumb(row, choice.id, () => preview(choice.id), image => row.firstElementChild.after(image));
+      if (preview && !choice.file) paintThumb(row, choice.id, () => preview(choice.id), image => row.firstElementChild.after(image));
     }
     // Repainted when its state or its choices change.
     const methods = JSON.stringify(choice.actions.map(action => action.method));
@@ -105,10 +105,14 @@ export function paintImageRows(host, choices, enabled, press, preview = null) {
     row.dataset.view = choice.view; row.dataset.methods = methods;
     const opener = row.firstElementChild, words = opener.firstElementChild;
     row.toggleAttribute('data-file', Boolean(choice.file));
+    words.className = choice.file ? 'file-chip-words' : '';
     words.textContent = choice.text;
     if (choice.file) {
       const doc = row.ownerDocument, { name, size } = choice.file;
       const stem = doc.createElement('span'), suffix = doc.createElement('span'), bytes = doc.createElement('span');
+      stem.className = 'file-chip-stem';
+      suffix.className = 'file-chip-suffix';
+      bytes.className = 'file-chip-size';
       const dot = name.lastIndexOf('.');
       stem.textContent = dot > 0 && name.length - dot <= 12 ? name.slice(0, dot) : name;
       suffix.textContent = name.slice(stem.textContent.length);
@@ -118,7 +122,7 @@ export function paintImageRows(host, choices, enabled, press, preview = null) {
       opener.title = choice.text;
     }
     // A mark sits on an image that still needs a choice: more than Remove.
-    row.toggleAttribute('data-needs', choice.actions.length > 1);
+    row.toggleAttribute('data-needs', !choice.file && choice.actions.length > 1);
     const labels = new Set(choice.actions.map(action => action.label));
     const kept = new Map();
     // After its words, a row holds its thumbnail, then its buttons (data-action).

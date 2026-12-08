@@ -1383,30 +1383,45 @@ function sentAttachmentControl(attachment, sourceRef, current, notice, topicId =
 
 function drawCoverPayloadFiles(words, messageId, topicId) {
   const known = views && feedMessages().get(messageId);
-  if (known?.topic_id === topicId && !known.attachments?.length) return;
   const host = node('span', undefined, 'attachments cover-payload-files');
   const page = shell.page, source = { kind: 'message', id: messageId };
   const current = () => host.isConnected && shell.page === page && !retired && !api.signedOut &&
     !topicUnavailable && !authorityReviewPending();
-  const status = node('span'); status.setAttribute('role', 'status');
-  const observe = new IntersectionObserver(async entries => {
-    if (!entries.some(entry => entry.isIntersecting)) {
-      if (!host.isConnected) observe.disconnect();
-      return;
+  const line = node('span'); line.setAttribute('role', 'status'); line.tabIndex = -1;
+  const paint = attachments => {
+    paintSentAttachmentTiles(host, attachments, { source, topicId, api, instanceId: bootstrap.instance_id,
+      current, notice: failure => showLine(line, failure || '') });
+    host.append(line);
+  };
+  if (known?.topic_id === topicId) {
+    if (!known.withheld && !known.removal && known.attachments?.length) {
+      words.append(host);
+      paint(known.attachments);
     }
-    observe.disconnect();
+    return;
+  }
+  const reveal = button('Show attachments', async () => {
     if (!current()) return;
+    reveal.disabled = true;
     try {
-      const item = checkedView(await api.view('source', source, { readClass: 'background' }), bootstrap.instance_id);
-      if (!current() || item.topic_id !== topicId || item.source_ref?.id !== messageId || item.withheld || item.removal ||
-          !item.attachments?.length) { host.remove(); return; }
-      paintSentAttachmentTiles(host, item.attachments, { source, topicId, api, instanceId: bootstrap.instance_id,
-        current, notice: failure => showLine(status, failure || '') });
-      host.append(status);
-    } catch { host.remove(); }
+      const item = checkedView(await api.view('source', source, { readClass: 'foreground' }), bootstrap.instance_id);
+      if (!current()) return;
+      if (item.topic_id !== topicId || item.source_ref?.id !== messageId || item.withheld || item.removal)
+        throw Error('The attachments are unavailable.');
+      const focused = document.activeElement === reveal;
+      reveal.remove();
+      paint(item.attachments ?? []);
+      if (!item.attachments?.length) showLine(line, 'No attachments.');
+      if (focused) {
+        const target = host.querySelector('button, img');
+        (target ?? line).focus();
+      }
+    } catch (error) {
+      if (current()) { showLine(line, error); reveal.disabled = false; }
+    }
   });
   words.append(host);
-  observe.observe(words);
+  host.append(reveal, line);
 }
 
 const notebookAttachmentOptions = (source, current, notice) => ({
@@ -6556,7 +6571,7 @@ async function initialize() {
   for (const kind of ['pointercancel', 'keydown']) readerMore.addEventListener(kind, () => { readerCopyHeld = null; });
   readerMore.onclick = () => openReaderMenu();
   const readerDoor = $('reader');
-  const readerMenuHost = target => target.closest('a, button, input, textarea, select, [contenteditable]') ? null : target.closest('.dossier-cover, #source-body');
+  const readerMenuHost = target => target.closest('[data-attachment-menu], a, button, input, textarea, select, [contenteditable]') ? null : target.closest('.dossier-cover, #source-body');
   const cancelReaderHold = menuDoor(readerDoor, readerMenuHost, (host, at) => openReaderMenuAt(at, host), { context: false });
   readerDoor.addEventListener('contextmenu', event => {
     const host = readerMenuHost(event.target);
@@ -6577,7 +6592,7 @@ async function initialize() {
   $('reader-star').onclick = () => starFromReader();
   $('reader-aside').onclick = () => asideFromReader();
   const cancelDossierHold = menuDoor($('messages'), target => {
-    if (target.closest('[data-thumb-chip], a, input, textarea, select, [contenteditable]')) return null;
+    if (target.closest('[data-thumb-chip], [data-attachment-menu], a, input, textarea, select, [contenteditable]')) return null;
     const section = target.closest('.reply-stack');
     if (section?.parentElement === $('messages') && (target === section || target.closest('.stack-head, .stack-frame-head, .stack-toggle'))) return section;
     return target.closest('.dossier-cover') ?? entryOf($('messages'), target);

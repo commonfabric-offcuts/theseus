@@ -18,6 +18,7 @@ export function bindAttachmentMenu(control, actions) {
   const bound = model.has(control);
   model.set(control, actions);
   if (bound) return;
+  control.dataset.attachmentMenu = '';
   const doc = control.ownerDocument;
   menuDoor(control, () => model.get(control)?.current() ? control : null, async (_, at) => {
     const selected = model.get(control), revision = ++menuRevision;

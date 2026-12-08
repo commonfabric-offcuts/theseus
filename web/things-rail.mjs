@@ -37,7 +37,6 @@ import { WorkspaceLinks } from './workspace-links.mjs';
 import { RailFiles } from './rail-files.mjs';
 import { paintFileTile } from './file-tile.mjs';
 import { wireFileOpen } from './attachment-open.mjs';
-export { paintFileTile } from './file-tile.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { dismissMenuIn } from './message-menu.mjs';
