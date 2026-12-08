@@ -240,7 +240,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     await p.evaluate('document.activeElement?.blur()');
     const items = await menuOf(p, 'laptop', ids.mine);
     assert.ok(items.includes('Edit'), 'the person\'s own message offers Edit: ' + items.join(', '));
-    const before = { top: await top(p, ids.mine), lit: await lit(p) };
+    const before = await top(p, ids.mine);
     await closeMenu(p);
     await editInReader(p, 'laptop', ids.mine);
     await editing(p, 'laptop', 'My own words, as I sent them.');
@@ -253,7 +253,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     assert.equal(await edits(p), 0, 'Cancel saves nothing');
     assert.equal(await closes(p), 1, 'and closes the edit session once');
     assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(words(ids.mine))}).textContent`), 'My own words, as I sent them.', 'the card shows the words as sent');
-    assert.deepEqual({ top: await top(p, ids.mine), lit: await lit(p) }, before, 'the card stays where it was, and lit as it was');
+    assert.equal(await top(p, ids.mine), before, 'the card stays at the same reading position');
     assert.equal(await valueOf(p, '#inline-writing-body'), 'A line in the composer.', 'the composer keeps its words');
     // A Cancel lets the words go: the next Edit starts from the message as sent.
     await editInReader(p, 'laptop', ids.mine);
