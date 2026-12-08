@@ -1057,7 +1057,8 @@ export class NotebookPage extends DeckPage {
   }
   attachmentOptions(host, attachment, writing, inline = false) {
     const { source_ref: source, owner_scope: scope } = writing.base.source;
-    const current = () => host.isConnected && !host.closest('[hidden]') && this.writing === writing &&
+    const current = () => host.isConnected && !host.closest('[hidden]') && !this.detached &&
+      this.writing === writing && !writing.closed && !writing.deleted &&
       writing.base?.source.source_ref.revision === source.revision && writing.base.source.attachments.some(file =>
         file.id === attachment.id && file.sha256 === attachment.sha256 && !file.removal);
     return { attachment, source, scope, topicId: scope?.kind === 'topic' ? scope.id : null,

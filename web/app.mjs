@@ -1,6 +1,6 @@
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, actionReporter, timingCall } from './action-timing.mjs';
-import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, paintSentAttachmentTiles, removedAttachmentText, sentFileTile, watchFileDownloads } from './attachment-open.mjs';
+import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
 import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
@@ -1400,9 +1400,8 @@ function drawCoverPayloadFiles(words, messageId, topicId) {
       return !latest || latest.topic_id === topicId && !latest.withheld && !latest.removal &&
         JSON.stringify(latest.attachments ?? []) === original;
     };
-    const downloads = watchFileDownloads(host, showing);
     paintSentAttachmentTiles(host, attachments, { source, topicId, api, instanceId: bootstrap.instance_id,
-      current: showing, notice: failure => showLine(line, failure || ''), downloads });
+      current: showing, notice: failure => showLine(line, failure || '') });
     host.append(line);
   };
   if (known?.topic_id === topicId) {
@@ -8154,6 +8153,7 @@ function openNotebook(id, options = {}) {
 // An outcome's Notebook page opening in place, on a page of the outcome's with no
 // topic of its own: the outcome's page, its pipeline, its Measurements, a new topic.
 function pagesInPlace(workspace,recorded) {
+  const page = shell.page;
   const reads=new PageReads({recorded,send:(id,revision)=>{
     const {authority_id,authority_epoch}=bootstrap.authority;
     return api.command({v:1,instance_id:bootstrap.instance_id,operation_id:crypto.randomUUID(),kind:'memory.read',
@@ -8162,7 +8162,7 @@ function pagesInPlace(workspace,recorded) {
   pageHere=new PageHere({host:$('page-here'),reads,read:ref=>pipelineView('source',ref),status:id=>pipelineView('memory_status',{item_id:id}),media:pageImage,cards:id=>routeHref({kind:'cards',id,view:'text'}),passages:notebookPassagesOf(),
     pictureMenu: notebookPictureMenu, fileTiles: (host, source, current, notice) =>
       paintSentAttachmentTiles(host, (source.attachments ?? []).filter(file => !isPictureAttachment(file) || file.removal),
-        notebookAttachmentOptions(source, current, notice))});pageHereOutcome=workspace;
+        notebookAttachmentOptions(source, () => !retired && shell.page === page && host.isConnected && current(), notice))});pageHereOutcome=workspace;
   const shown=pageHere;followCommits(()=>shown.follow());
 }
 // The outcome's own page lists its Notebook pages first, each opening

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { paintedBand, pngPixels } from './png-bands.mjs';
 
@@ -18,10 +19,13 @@ const name = 'Harbor site plan and reference drawings with accessibility notes.p
 const plain = 'Fixture field notes.\n';
 let browser, page;
 try {
-  const { origin } = await control({ method: 'ready' });
+  const { origin, token, instance_id } = await control({ method: 'ready' });
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
   const posted = await control({ method: 'agent_message', source: 'topic', sender: 'person',
     operation_id: 'fixture-rail-files', topic_id: 't1', body: 'Reference files for the sample plan.',
-    attachments: [{ name, pdf }, { name: 'Harbor diagram.png', png: [70, 40] }] });
+    attachments: [{ name, pdf }, { name: 'Harbor diagram.png', png: [70, 40] }, { name: 'Rail notes.txt', text: plain }] });
   assert.equal(posted.status, 'committed');
   const saved = await control({ method: 'outcome_reference', operation_id: 'fixture-notebook-files', item_id: 'file-references',
     title: 'Harbor references', body: 'Reference attachments for the synthetic plan.',
@@ -55,6 +59,12 @@ try {
     assert.deepEqual(await readFile(await savedFile.path()), Buffer.from(content));
     assert.equal(readsOf(id).length, before + 1);
     for (const [key, value] of Object.entries(source)) assert.equal(readsOf(id).at(-1).source_ref[key], value);
+    return tab;
+  };
+  const expectRetired = async tab => {
+    await tab.getByText('File no longer available', { exact: true }).waitFor();
+    assert.equal(await tab.locator('a[href]').count(), 0);
+    assert.equal(tab.isClosed(), false);
     await tab.close();
   };
   const preview = async (activate, source, tag, mediaId = 'fixture-rail-files-media-0') => {
@@ -140,6 +150,24 @@ try {
     await preview(() => page.keyboard.press('Enter'), { message_id: messageRef.id }, 'return');
   }
   report.checks.push('Files opens an authorized sandboxed PDF in its native viewer with the same tile geometry.');
+  const railFile = await openFilePage(() => press(section.getByRole('treeitem', { name: 'Rail notes.txt', exact: true })),
+    'fixture-rail-files-media-2', 'Rail notes.txt', plain, messageRef);
+  const retracted = await api.command({ v: 1, instance_id, operation_id: 'fixture-retire-rail-file', kind: 'message.retract',
+    target: { message_id: messageRef.id }, args: {}, expected: { authority: { authority_id, authority_epoch } } });
+  assert.equal(retracted.status, 'committed');
+  await expectRetired(railFile);
+  report.checks.push('Files downloads the original text and retires the link when the source message is retracted.');
+
+  const pageRef = { kind: 'memory', id: 'file-references', revision: 1 };
+  await page.goto(origin + '/?workspace=w1&page=file-references&revision=1');
+  const inPlace = page.locator('#page-here');
+  const inPlaceFile = await openFilePage(
+    () => press(inPlace.getByRole('button', { name: 'Open Field notes.txt in a new tab', exact: true })),
+    'fixture-notebook-files-media-2', 'Field notes.txt', plain, pageRef);
+  await press(inPlace.getByRole('button', { name: 'Close page', exact: true }));
+  await expectRetired(inPlaceFile);
+  report.checks.push('The in-place Notebook downloads the original text and retires its link when the page closes.');
+
   await page.goto(origin + '/?topic=t1&page=file-references');
   const sheet = page.locator('.notebook-sheet-page:not([hidden])');
   const pdfButton = sheet.getByRole('button', { name: `Open ${name} in a new tab`, exact: true });
@@ -149,17 +177,21 @@ try {
   await image.waitFor();
   assert.equal(await pdfButton.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
   assert.equal(readsOf('fixture-notebook-files-media-0').length, 0);
-  assert.equal(readsOf('fixture-notebook-files-media-2').length, 0);
+  assert.equal(readsOf('fixture-notebook-files-media-2').length, 1, 'opening the sheet issues no additional file byte read');
   assert.ok(readsOf('fixture-notebook-files-media-1').length > 0);
   await pdfButton.scrollIntoViewIfNeeded();
   await page.screenshot({ path: out + '/notebook-attachments.png' });
-  const pageRef = { kind: 'memory', id: 'file-references', revision: 1 };
   await preview(() => press(pdfButton), { page_id: pageRef.id, page_revision: '1' }, 'notebook', 'fixture-notebook-files-media-0');
-  await openFilePage(() => press(textButton), 'fixture-notebook-files-media-2', 'Field notes.txt', plain, pageRef);
+  const sheetFile = await openFilePage(() => press(textButton), 'fixture-notebook-files-media-2', 'Field notes.txt', plain, pageRef);
   const [popup] = await Promise.all([context.waitForEvent('page'), press(image)]);
   await popup.waitForLoadState();
   assert.match(popup.url(), /^blob:/);
   await popup.close();
+  const revised = await control({ method: 'memory_revise', operation_id: 'fixture-retire-notebook-file',
+    item_id: pageRef.id, expected_revision: pageRef.revision, title: 'Harbor references', body: 'Reference attachments were replaced.' });
+  assert.equal(revised.status, 'committed');
+  await expectRetired(sheetFile);
+  report.checks.push('The Notebook sheet downloads the original text and retires its link when a new revision removes the file.');
   report.checks.push('Notebook files wait for click or tap, and the existing image opens from its thumbnail.');
   assert.deepEqual(pageErrors, []);
   report.served = {};

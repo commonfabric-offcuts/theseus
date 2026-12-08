@@ -65,15 +65,18 @@ export function attachmentActions({ attachment, source, topicId, scope, api, ins
 export function wireFileOpen(control, options) {
   const { attachment, source, api, instanceId, current, notice, downloads } = options;
   const actions = attachmentActions(options), doc = control.ownerDocument;
+  const available = downloads ? current : () => current() && !control.closest('[hidden], details:not([open]), dialog:not([open])');
+  let observedDownloads;
   const open = () => {
-    if (!current()) return;
+    if (!available()) return;
     if (attachment.content_type === 'application/pdf' && source) {
       try { api.openPdfPreview(instanceId, attachment, source, doc); notice(''); }
       catch (error) { notice(error); }
       return;
     }
+    observedDownloads ??= downloads ?? watchFileDownloads(control, available);
     return openAttachment(control, { name: attachment.name, size: attachment.size_bytes,
-      read: async () => (await actions.read()).blob, current, notice, downloads });
+      read: async () => (await actions.read()).blob, current: available, notice, downloads: observedDownloads });
   };
   control.onclick = event => { event.preventDefault(); event.stopPropagation(); return open(); };
   return { ...actions, open };
@@ -119,9 +122,9 @@ export function paintSentAttachmentTiles(strip, attachments, options) {
   }
 }
 
-// A cover can retire with its row or with any of the surfaces that show it.
-// Observe those changes only while the source has an open file download.
-export function watchFileDownloads(host, current) {
+// Some surfaces retire with their row or a containing panel. Watch for those
+// changes only while the source has an open file download.
+function watchFileDownloads(host, current) {
   const releases = new Set();
   const doc = host.ownerDocument, win = doc.defaultView;
   const retire = () => { for (const release of releases) release(); };
