@@ -19,20 +19,22 @@ const cases = [
   { name: 'older-ask', target: 1, width: 390, theme: 'light', intent: 'ask', words: 'Can you send the timetable?' },
   { name: 'older-refused', target: 1, width: 1280, theme: 'light', intent: 'tell', refused: true, words: 'I saved the local update.' },
   { name: 'root-tell', target: 0, width: 390, theme: 'dark', intent: 'tell', words: 'Thanks for the original note.' },
+  { name: 'previous-answer', target: 2, width: 1280, theme: 'dark', intent: 'ask', answered: true, words: 'Can you confirm the room?' },
 ];
 let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  for (const { name, target, width, theme, intent, refused, words } of cases) {
+  for (const { name, target, width, theme, intent, refused, answered, words } of cases) {
     if (select && select !== name) continue;
     const topic = 'reply-source-' + name;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Reply source' }] });
-    const post = (label, body, post_args) => commit({ method: 'agent_message', operation_id: topic + label,
-      topic_id: topic, sender: agent, join: true, whole_topic: true, read: true, body, post_args });
-    const { message_id: root } = await post('-root', 'Original schedule.', {
-      divergence_reason: 'Isolated closed reply source fixture.', intent: 'tell', addressees: [actor],
-    });
+    const post = (label, body, post_args, sender = agent) => commit({ method: 'agent_message', operation_id: topic + label,
+      topic_id: topic, sender, join: true, whole_topic: true, read: true, body, post_args });
+    const { message_id: root } = await post('-root', answered ? 'When is the session?' : 'Original schedule.', {
+      divergence_reason: 'Isolated closed reply source fixture.',
+      ...(!answered && { intent: 'tell', addressees: [actor] }),
+    }, answered ? actor : agent);
     const ids = [root];
     for (const [index, body] of ['The earlier schedule.', 'The latest schedule.'].entries()) {
       const result = await post('-reply-' + index, body, { reply_to: root,
@@ -62,6 +64,7 @@ try {
       const field = page.locator(`#reply-${ids[target]}-writing-body`);
       const send = page.locator(`#reply-${ids[target]}-send`);
       const pending = section.locator('[data-pending-send]');
+      if (answered) await section.locator('.stack-answer-reply').waitFor();
       const checkClosed = async (phase, next) => {
         assert.equal(await record.getAttribute('aria-expanded'), 'false', phase + ' leaves the Record closed');
         assert.equal(await chevron.getAttribute('data-state'), 'folded', phase + ' leaves the dossier folded');
@@ -115,12 +118,13 @@ try {
         receipt = await (await retry).json();
         assert.equal(receipt.status, 'committed');
       }
-      await pending.waitFor({ state: 'detached' });
+      await section.locator(`[data-pending-send="${receipt.result.submission_id}"]`).waitFor({ state: 'detached' });
       const confirmed = intent === 'ask' ? section.locator(`[data-pending-question="${receipt.result.message_id}"]`)
         : section.locator(`.message-card[data-id="${receipt.result.message_id}"]`);
       await confirmed.waitFor();
       await checkClosed('Confirmation', confirmed);
-      assert.equal(await section.getByText(words, { exact: true }).filter({ visible: true }).count(), 1);
+      assert.equal(await section.getByText(words, { exact: true }).filter({ visible: true }).evaluateAll(nodes =>
+        nodes.filter(node => !node.closest('[data-send-state="refused"]')).length), 1);
       assert.deepEqual(pageErrors, []);
       await page.screenshot({ path: join(output, name + '-settled.png') });
       console.log(JSON.stringify({ name, target: ids[target], intent, width, theme, refused: Boolean(refused) }));
