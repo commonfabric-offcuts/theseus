@@ -4,12 +4,13 @@ from .contract import READABLE
 from .dossier_tags import (NAME_LENGTH, TAG_FOLD_COUNT, TOPIC_DOSSIER_ASSIGNMENTS,
                            _normalize, _prefix_end)
 from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
+from .stacks import ARCHIVED_ASIDE
 from .whispers import VISIBLE
 
 
 PLACE_ACTS = {
     'Starred': ('star', "json_extract(a.value,'$.starred')=1"),
-    'Archived': ('aside', "json_extract(a.value,'$.through') IS NOT NULL"),
+    'Archived': ('aside', ARCHIVED_ASIDE),
     'Trash': ('trash', "json_extract(a.value,'$.trashed')=1"),
 }
 

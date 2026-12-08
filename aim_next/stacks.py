@@ -72,6 +72,11 @@ def _act_table(kinds):
             "revision INTEGER NOT NULL CHECK(revision>0), UNIQUE(message_id,kind,owner,revision))" % ",".join("'%s'" % kind for kind in kinds))
 
 
+# SQL for an aside that can appear on the Archived shelf. The caller still
+# selects the reader's latest act and checks whether a newer reply returned it.
+ARCHIVED_ASIDE = "json_extract(a.value,'$.through') IS NOT NULL AND json_type(a.value,'$.keep') IS NOT 'true'"
+
+
 ACT_INDEXES = ["CREATE INDEX topic_acts ON message_acts(topic_id,seq)", "CREATE INDEX reader_stars ON message_acts(owner,kind,id)"]
 # Version 35's table, which the stacks' step makes; version 37 adds the fold.
 ACT_SCHEMA = [_act_table(("star", "deal", "place", "name", "join"))] + ACT_INDEXES
