@@ -2781,16 +2781,18 @@ function feedOf() {
       });
     },
     pendingEdit: item => messageEditChoice(item),
-    showPendingCard: entry => {
-      const id = entry.dataset.id, item = feedMessages().get(id);
-      if (!item) return;
+    showPendingCard: (id, pointerType) => {
+      const entry = messageEntries.get(id), item = feedMessages().get(id);
+      if (!entry?.isConnected || entry.hidden || Object.hasOwn(entry.dataset, 'exchangePlaceholder') || !item) return;
+      const card = cardIn(entry);
+      if (pointerType !== 'touch') card.focus({ preventScroll: true });
       menu?.light(entry);
       const current = () => {
         const latest = feedMessages().get(id);
         return !retired && !topicUnavailable && !entry.hidden && messageEntries.get(id) === entry &&
           latest && !latest.removal && !latest.withdrawal && revisionOf(latest) === revisionOf(item);
       };
-      return run(() => cardScroll.showFull(cardIn(entry), item, current));
+      return run(() => cardScroll.showFull(card, item, current));
     },
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
@@ -4762,7 +4764,7 @@ async function editMessageInCard(id) {
     keepListAnchor(() => {
       const entry = messageEntries.get(id);
       if (!revealPendingQuestion(entry)) reveal(entry, { full: true, open: true });
-      card = opened(entry);
+      card = opened(messageEntries.get(id));
       card.querySelector(':scope > .message-preview').before(host);
       card.dataset.cardEdit = '';
     });

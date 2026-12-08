@@ -1049,9 +1049,7 @@ function paintPendingQuestion(section, pending, elsewhere, entry, { state, nameO
   const open = event => {
     if (expanded || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
         !pair.isConnected || !revealPendingQuestion(entry)) return;
-    const card = cardIn(entry);
-    if (event.pointerType !== 'touch') card.focus({ preventScroll: true });
-    state.on?.showPendingCard?.(entry);
+    state.on?.showPendingCard?.(pending.id, event.pointerType);
   };
   const editQuestion = event => {
     if (edit.hidden || !pair.isConnected) return;
