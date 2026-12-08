@@ -299,6 +299,19 @@ test('a folded message\'s line shows its first line\'s web addresses as links, a
     assert.deepEqual(folded({ body: 'Logs: https://ci.example/run/7-and-the-rest', preview: true }).links, [],
       'an excerpt of one line may end inside its address, so the address is words');
     assert.deepEqual(folded({ body: 'Logs: https://ci.example/run/7-and-the-rest', preview: false }).links, ['https://ci.example/run/7-and-the-rest']);
+    const reply = { author_kind: 'agent', reply_to: 'm-parent', reply_basis: { reason: 'Answers the whole post.', reason_format: 2 } };
+    const basis = '> Answers the whole post.\n\n';
+    assert.deepEqual(folded({ ...reply, body: basis + '**Run**: https://ci.example/run/a__b\nMore below.' }),
+      { text: ' to aim-ux: Run: https://ci.example/run/a__b', links: ['https://ci.example/run/a__b'] });
+    assert.deepEqual(folded({ ...reply, body: basis + 'https://ci.example/run/cut', preview: true }),
+      { text: ' to aim-ux: https://ci.example/run/cut', links: [] });
+    assert.deepEqual(folded({ ...reply, body: basis + '> https://ci.example/run/cut', preview: true }),
+      { text: ' to aim-ux: “https://ci.example/run/cut”', links: [] });
+    assert.deepEqual(folded({ ...reply, body: basis + '> https://ci.example/run/whole', preview: false }).links,
+      ['https://ci.example/run/whole']);
+    assert.deepEqual(folded({ body: 'Logs: https://ci.example/run/7\nMore https://ci.example/run/7', preview: true }).links,
+      ['https://ci.example/run/7'], 'a repeated address on a later line cannot make the first address partial');
+    assert.deepEqual(folded({ ...reply, body: basis + 'https://ci.example/run/' + 'a'.repeat(230) }).links, []);
   } finally { globalThis.document = previous; }
 });
 
