@@ -198,7 +198,8 @@ def serve(input_stream, output_stream, error_stream, send):
             except SendRefused as error:
                 response = tool_result(str(error), failed=True)
             else:
-                print(json.dumps(receipt), file=error_stream, flush=True)
+                with suppress(OSError):
+                    print(json.dumps(receipt), file=error_stream, flush=True)
                 response = tool_result(f"Gmail accepted the email. Message-ID {receipt['message_id']}.")
         elif method == 'tools/call':
             response = rpc_error(-32602, 'Unknown mail tool.')

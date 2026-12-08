@@ -182,6 +182,7 @@ class MailSendTest(unittest.TestCase):
         return ''.join(json.dumps({'jsonrpc': '2.0', **value}) + '\n' for value in messages)
 
     def test_isolated_stdio_offers_one_tool_and_privately_refuses(self):
+        (self.state / 'app-password').unlink()
         argv = [sys.executable, '-I', '-B', str(TOOLS / 'mail_send_mcp.py'), '--account', ACCOUNT, '--state-dir', str(self.state)]
         completed = subprocess.run(argv, input=self.mcp_requests(), text=True, capture_output=True, timeout=10, check=True)
         initialized, tools, refused = map(json.loads, completed.stdout.splitlines())
@@ -208,6 +209,21 @@ class MailSendTest(unittest.TestCase):
         self.assertEqual(receipt['recipient_count'], 1)
         self.assertNotIn(ACCOUNT, log.getvalue())
         self.assertNotIn(PASSWORD, log.getvalue())
+
+    def test_closed_log_still_returns_the_accepted_send_receipt(self):
+        request = {'jsonrpc': '2.0', 'id': 4, 'method': 'tools/call',
+                   'params': {'name': 'send_email', 'arguments': self.arguments}}
+        start = self.mcp_requests().splitlines()[:2]
+        input_stream = BytesIO(('\n'.join([*start, json.dumps(request)]) + '\n').encode())
+        closed_log = Mock()
+        closed_log.write.side_effect = BrokenPipeError
+        output = StringIO()
+        send = Mock(return_value={'message_id': '<fixture@theseus.local>', 'recipient_count': 1})
+        sender.serve(input_stream, output, closed_log, send)
+        result = json.loads(output.getvalue().splitlines()[-1])
+        self.assertFalse(result['result']['isError'])
+        self.assertIn('<fixture@theseus.local>', result['result']['content'][0]['text'])
+        send.assert_called_once_with(self.arguments)
 
 
 if __name__ == '__main__':
