@@ -5,10 +5,12 @@ import json
 from pathlib import Path
 import sqlite3
 import time
+from unittest.mock import patch
 
 from aim_next.cli import main
 from aim_next.migrations import MigrationError, migrate
 from aim_next.profile import write_profile
+from aim_next.store import Store
 from reader_fixture import ReaderCase
 from tests.historical_fixture import post_fields
 
@@ -19,7 +21,7 @@ class ExchangeCase(ReaderCase):
         return self.command("message.post", fields, target={"topic_id": topic}, actor=actor)
 
     def dossier(self, root, actor="owner", topic="t1", **args):
-        return self.store.view(actor, "topic_messages", dict(topic_id=topic, dossier_id=root, **args))
+        return self.store.view(actor, "topic_messages", dict(topic_id=topic, dossier_id=root, exchanges=True, **args))
 
     def tell(self, parent, **args):
         return self.committed(self.reply(parent, **args))["message_id"]
@@ -113,9 +115,15 @@ class ExchangeCase(ReaderCase):
 
         latest = self.dossier(root, limit=5)
         self.assertIn(root, {item["id"] for item in latest["items"]})
-        cached = self.store._dossier_exchange_snapshot
-        older = self.dossier(root, limit=5, cursor=latest["next_cursor"])
-        self.assertIs(self.store._dossier_exchange_snapshot, cached)
+        reopened_store = Store(self.path, "test-instance", expected_binding=self.binding)
+        with patch("aim_next.dossier_exchanges._membership", side_effect=AssertionError("Unexpected member walk")):
+            older = reopened_store.view("owner", "topic_messages", {
+                "topic_id": "t1", "dossier_id": root, "exchanges": True,
+                "limit": 5, "cursor": latest["next_cursor"],
+            })
+            ordinary = reopened_store.view("owner", "topic_messages", {"topic_id": "t1", "dossier_id": root, "limit": 5})
+        self.assertEqual([item["id"] for item in ordinary["items"]], [item["id"] for item in latest["items"]])
+        self.assertFalse(any("dossier_exchange" in item for item in ordinary["items"]))
         self.assertNotIn(root, {item["id"] for item in older["items"]})
         for item in latest["items"] + older["items"]:
             self.assertEqual(item.get("dossier_exchange"), by_id[item["id"]].get("dossier_exchange"))
@@ -123,7 +131,6 @@ class ExchangeCase(ReaderCase):
         new_page = self.dossier(root, limit=8)
         self.assertEqual(next(item["dossier_exchange"]["state"] for item in new_page["items"]
                               if item["id"] == own), "open")
-        self.assertIsNot(self.store._dossier_exchange_snapshot, cached)
 
     def test_provisional_title_and_public_continuation_use_dossier_access(self):
         root = self.opening["id"]

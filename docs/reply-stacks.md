@@ -285,7 +285,7 @@ optionally `continues`, a member of an earlier exchange. The label is a
 shared, revisioned act. Ordinary message rows with an authored label carry
 `exchange`; the label and its revision are also in their `acts`.
 
-`topic_messages` with an existing `dossier_id` carries `dossier_exchange`
+`topic_messages` with an existing `dossier_id` and `exchanges: true` carries `dossier_exchange`
 on each eligible reply in the page. It has `id`, `label`, `state`, and
 `continues_in` when a later, readable continuation applies. The dossier's
 first message has no exchange. The first spelling of a label in the dossier
@@ -298,8 +298,9 @@ The newest person message or a waiting Ask or Decide keeps an exchange open.
 Otherwise its state is moved on when a later readable continuation names a
 member in this exchange, and settled when no such continuation exists. The
 link names the destination dossier's current root. Joins and moves are read
-as they stand. Topic openings keep their existing reads. The targeted dossier
-page uses one member walk for its window and exchange projection.
+as they stand. Ordinary topic and dossier openings keep their existing reads.
+The requested exchange page uses one member walk for its window and exchange
+projection, reused across pages of the same bound snapshot.
 
 ## Personal tag switches
 

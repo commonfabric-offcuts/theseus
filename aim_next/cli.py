@@ -361,7 +361,7 @@ def _parser(verbs_out=None):
         # A message to someone asks or tells them; --to, which said neither, is refused by name.
         self_quote_options(post)
         post.add_argument("--exchange", metavar="LABEL", help="label the exchange this public agent reply advances")
-        post.add_argument("--continues", metavar="MESSAGE", help="with --exchange, link to a member of the exchange in another dossier")
+        post.add_argument("--continues", metavar="MESSAGE", help="with --exchange, the message in the earlier dossier this exchange carries on from")
         post.add_argument("--divergence-reason")
         post.add_argument("--asks")
         post.add_argument("--decide", metavar="PERSON", help="ask a person for a named decision on the dossier cover")
@@ -1466,6 +1466,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         args = {"topic_id": options.topic, "limit": options.limit}
         if dossier:
             args["dossier_id"] = options.dossier
+            args["exchanges"] = True
             if options.before is not None:
                 args["cursor"] = options.before
         else:

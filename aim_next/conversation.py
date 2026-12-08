@@ -18,7 +18,7 @@ from .reactions import GO_AHEAD_NEEDS_ASK, go_ahead_flag
 from .removal import value as removal_value
 from .questions import record_exact_reply_start
 from .topic_reading import reading_fields, unread_groups, writing_fields
-from .stacks import StackRoots, current_acts, act_fields, awaiting_fields, record_wait_start, source_dossier, topic_stars
+from .stacks import MEMBERS, StackRoots, current_acts, act_fields, awaiting_fields, record_wait_start, source_dossier, topic_stars
 from .message_edit import (current_words, edit_echo_for_source, edit_echo_summaries, edit_history_diff, edit_history_page, edited, is_held, mark, plain, quoted_revision, reading, record_agent_exposure_start, revision,
                            struck, words, withheld)
 
@@ -1036,14 +1036,24 @@ class Conversation:
             rows, limit = [by_id[mid] for mid in dossier_preview_ids], len(dossier_preview_ids)
         elif dossier is not None:
             root = self._message_access(db, actor, dossier)
-            dossier_context = {}
-            roots = dossier_context.setdefault("roots", StackRoots(db, actor))
+            roots = StackRoots(db, actor)
             if root["topic_id"] != topic["id"] or roots.root(dossier) != dossier:
                 raise Refusal("INVALID_ARGUMENT", "Name the canonical root of a dossier in this topic")
-            ids, exchanges = dossier_exchanges.page(self, db, actor, dossier, args.get("cursor"), limit + 1)
-            rows = db.execute("SELECT " + columns + " FROM json_each(?) window "
-                              "CROSS JOIN messages m ON m.id=window.value" + parent +
-                              " ORDER BY window.key", (_json(ids),)).fetchall()
+            if args.get("exchanges"):
+                dossier_context = {"roots": roots}
+                ids, exchanges = dossier_exchanges.page(self, db, actor, topic, dossier, args.get("cursor"), limit + 1)
+                rows = db.execute("SELECT " + columns + " FROM json_each(?) window "
+                                  "CROSS JOIN messages m ON m.id=window.value" + parent +
+                                  " ORDER BY window.key", (_json(ids),)).fetchall()
+            else:
+                # Admit the root even when the newest members fill the rest of
+                # the page. Unrelated topic messages never enter the walk.
+                before = args.get("cursor")
+                rows = db.execute(MEMBERS + " SELECT " + columns + " FROM members"
+                                  " JOIN messages m ON m.id=members.id" + parent +
+                                  " WHERE :before IS NULL OR (m.id<>:root AND m.seq<:before)"
+                                  " ORDER BY (m.id<>:root), m.seq DESC LIMIT :limit",
+                                  {"root": dossier, "actor": actor, "before": before, "limit": limit + 1}).fetchall()
         elif args.get("message_ids") is not None:
             # Named messages of this topic, in page shape (a page refreshing one it holds, docs/message-edit.md).
             ids = self._named_messages(db, actor, topic, args["message_ids"])

@@ -5,10 +5,14 @@ from __future__ import annotations
 from bisect import bisect_left
 import json
 
-from .blocking import first_line
+from .blocking import WAITS_FROM_AN_ASK, first_line
 from .contract import READABLE, Refusal, _identifier
 from .message_edit import current_words, reading, withheld
 from .removal import value as removal_value
+
+# The HTTP adapter opens a fresh Store for each request. Keep only the last
+# snapshot in this process so consecutive pages can reuse the member walk.
+_last_snapshot = None
 
 
 def label(value):
@@ -106,17 +110,36 @@ def _continuations(db, actor, root, assignments, groups):
     return result
 
 
-def _dossier(store, db, actor, root):
+def _possible_waits(db, groups, topic):
+    asks = [ask for group in groups.values() if group["newest"]["author_kind"] != "human" for ask in group["asks"]]
+    if not asks:
+        return set()
+    # A topic wait can point at a different Ask to the same member. Narrow by
+    # recipient and existence of a wait, then use the shared question rule for
+    # the candidates rather than treating the pointer as an answer ledger.
+    return {row["id"] for row in db.execute(
+        "SELECT m.id FROM json_each(?) asked CROSS JOIN messages m ON m.id=asked.value "
+        "WHERE EXISTS (SELECT 1 FROM json_each(m.addressees) member "
+        "CROSS JOIN topic_waiting ON topic_waiting.topic_id=? AND topic_waiting.actor_id=member.value "
+        "WHERE member.value<>m.author_id AND " + WAITS_FROM_AN_ASK + ") "
+        "AND NOT EXISTS (SELECT 1 FROM question_closures c WHERE c.message_id=m.id) "
+        "AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)",
+        (json.dumps(asks), topic["id"]),
+    )}
+
+
+def _dossier(store, db, actor, topic, root):
     from .stacks import MEMBERS
 
-    # Cache one structural snapshot. The transaction's commit sequence covers
+    # The transaction's commit identity covers
     # writes in either dossier, waits and access changes. Held words also vary
     # as an edit expires. Cache neither message bodies nor live read markers.
+    global _last_snapshot
     edit = reading.get()
     held = frozenset(edit.held) if edit is not None and edit.agent else frozenset()
-    version = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
-    key = (actor, root, version, held)
-    cached = getattr(store, "_dossier_exchange_snapshot", None)
+    version = db.execute("SELECT value FROM metadata WHERE key='commit_id'").fetchone()[0]
+    key = (store.binding, actor, root, version, held)
+    cached = _last_snapshot
     if cached is not None and key == cached[0]:
         return cached[1]
     rows = db.execute(
@@ -132,11 +155,13 @@ def _dossier(store, db, actor, root):
     assignments, groups = _membership(
         [row for row in rows if row["removed"] is None and row["id"] not in held], root)
     continuations = _continuations(db, actor, root, assignments, groups) if assignments else {}
+    possible_waits = _possible_waits(db, groups, topic)
     summaries = {}
     for identity, group in groups.items():
         continuation = continuations.get(identity)
         if group["newest"]["author_kind"] == "human" or any(
-            (store._question_value(db, actor, ask) or {}).get("waiting_on") for ask in group["asks"]
+            (store._question_value(db, actor, ask) or {}).get("waiting_on")
+            for ask in group["asks"] if ask in possible_waits
         ):
             state = "open"
         else:
@@ -147,12 +172,12 @@ def _dossier(store, db, actor, root):
         summaries[identity] = summary
     snapshot = members, assignments, summaries
     if len(members) <= 10000:
-        store._dossier_exchange_snapshot = key, snapshot
+        _last_snapshot = key, snapshot
     return snapshot
 
 
-def page(store, db, actor, root, before, limit):
-    members, assignments, summaries = _dossier(store, db, actor, root)
+def page(store, db, actor, topic, root, before, limit):
+    members, assignments, summaries = _dossier(store, db, actor, topic, root)
     last = bisect_left(members, (before, "")) if before is not None else len(members)
     head = [root] if before is None else []
     take = limit - len(head)
