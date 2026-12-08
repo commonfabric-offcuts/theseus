@@ -876,8 +876,7 @@ views against the 20 ms line. It reports the Team roster separately and counts
 successful, failed and unfinished requests for each view. Negative margins
 show readings above the line. Each round keeps the original browser
 traces and summaries beside the report. Use the report and exact receipts as
-first-landing evidence. The command measures disposable fixtures and leaves
-the instance, check definitions and deploy configuration alone.
+first-landing evidence. Both harnesses measure disposable fixtures.
 
 ## Dev Mac reboot setup
 
