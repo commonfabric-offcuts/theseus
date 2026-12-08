@@ -536,6 +536,14 @@ sequence, even when the initial dossier page does not include that message.
 `unread_dossier_id` is the canonical root of the oldest unread message, when
 there is one.
 
+An existing human topic feed can carry a labelled dossier's full visible
+membership when it fits the page row and byte bounds. It gives the ordinary
+previews space first. The browser's existing dossier-scoped pages accept
+`exchange_layout: true` to carry the same projection, expanding the first
+page when the eligible dossier fits the bounds. A reply cursor means there
+are still members to load. Folding and opening a loaded exchange are local
+acts.
+
 The counts use the same reader-specific canonical roots, visibility and
 archive boundary as the feed. `counts.open` is the feed total and
 `counts.archived` is the Archived total. `counts.open_dossiers` includes

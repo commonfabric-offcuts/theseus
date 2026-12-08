@@ -114,7 +114,7 @@ test('a starred dossier has a scoped landing and keeps the separate topic paging
   };
   await f.open({ ...target(), land: 'dossier' });
   assert.deepEqual(f.calls.filter(call => call[0] === 'read').map(call => call.slice(1, 3)),
-    [['topic_messages', { topic_id: 't', dossier_id: 'root', limit: 30 }]]);
+    [['topic_messages', { topic_id: 't', dossier_id: 'root', exchange_layout: true, limit: 30 }]]);
   assert.equal(f.views.olderCursor, 80);
   assert.equal(f.views.newest, 80);
   assert.notEqual(f.views.runOf('root'), f.views.runOf('reply'));
