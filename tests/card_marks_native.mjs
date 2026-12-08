@@ -223,12 +223,14 @@ const readHead = (p, id) => p.evaluate(selector => {
   if (!row) return null;
   const box = rect => ({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height });
   // A part laid out by its children alone (display: contents) is its children.
-  const parts = [...row.children].flatMap(part => (getComputedStyle(part).display === 'contents' ? [...part.children] : [part]))
+  const lines = row.querySelectorAll(':scope > :is(.stack-tab-title, .stack-tab-details)');
+  const parts = [...lines].flatMap(line => [...line.children])
+    .flatMap(part => getComputedStyle(part).display === 'contents' ? [...part.children] : [part])
     .filter(part => !part.matches('.stack-hide') && getComputedStyle(part).display !== 'none')
     .map(part => ({ part: part.className, box: box(part.getBoundingClientRect()), text: part.textContent }));
   // The reply count's words ("1 reply"), and whether they read whole: inside what clips them, with room left for the
   // ellipsis when that box is cut short, and inside the tab.
-  const meta = row.querySelector(':scope > .stack-meta'), text = meta && document.createTreeWalker(meta, NodeFilter.SHOW_TEXT).nextNode();
+  const meta = row.querySelector('.stack-meta'), text = meta && document.createTreeWalker(meta, NodeFilter.SHOW_TEXT).nextNode();
   let count = null;
   if (text) {
     const range = document.createRange(); range.selectNodeContents(text);
@@ -242,7 +244,7 @@ const readHead = (p, id) => p.evaluate(selector => {
     const room = Math.min(edge.right - (cut ? pen.measureText('\u2026').width : 0), row.getBoundingClientRect().right);
     count = { text: text.textContent, words: box(words), whole: words.width > 0 && words.left >= edge.left - 0.5 && words.right <= room + 0.5 };
   }
-  const held = row.querySelector(':scope > .card-carries'), who = row.querySelector(':scope > .stack-who');
+  const held = row.querySelector('.card-carries'), who = row.querySelector('.stack-who');
   return {
     row: box(row.getBoundingClientRect()), parts, held: held ? box(held.getBoundingClientRect()) : null,
     marks: [...row.querySelectorAll('.carry')].map(mark => ({ kind: mark.className.replace('carry carry-', ''), label: mark.getAttribute('aria-label'), box: box(mark.getBoundingClientRect()) })), count,
@@ -388,7 +390,7 @@ async function run() {
     const label = `${width}px ${dark ? 'dark' : 'light'}`;
     await check(`head rows at ${label}: a starred or folded new head with every mark, one with an image alone and one with none stay two lines inside the tab, each showing its reply count`, async () => {
       const p = await open(`/?topic=heads-${engine}-${index}`, { width, dark }), h = headIds[engine][index];
-      await until(p, ([starred, ...rest]) => [starred, ...rest].every(id => document.querySelector(`.message-card[data-id="${id}"] > .stack-head > .stack-who`))
+      await until(p, ([starred, ...rest]) => [starred, ...rest].every(id => document.querySelector(`.message-card[data-id="${id}"] > .stack-head .stack-who`))
         && document.querySelectorAll(`.message-card[data-id="${starred}"] > .stack-head .carry`).length === 3, 'every head row drawn, the starred one with its marks', [h.starred, h.folded, h.one, h.bare]);
       const inTab = async (name, state) => {
         const seen = await readHead(p, h[name]);
@@ -447,7 +449,7 @@ async function run() {
   for (const theme of THEMES) {
     await check(`picture-only head row at 390px ${theme}: selected by touch, the dossier keeps its image mark and who began it whole while its title bar's ⋯ stands beside the tab, past its corner`, async () => {
       const p = await open(`/?topic=picture-${engine}-${theme}`, { width: 390, dark: theme === 'dark' }), id = pictureIds[engine][theme], selector = card(id);
-      await until(p, sel => document.querySelector(`${sel} > .stack-head > .stack-who`) && document.querySelectorAll(`${sel} > .stack-head .carry`).length === 1, 'the head row drawn with its mark', selector);
+      await until(p, sel => document.querySelector(`${sel} > .stack-head .stack-who`) && document.querySelectorAll(`${sel} > .stack-head .carry`).length === 1, 'the head row drawn with its mark', selector);
       // What a person reads in the row: its parts on two lines inside the tab, the image mark whole, who began it whole,
       // and the reply count whole.
       const row = async state => {
@@ -473,7 +475,7 @@ async function run() {
       await row('at rest');
       assert.equal((await tools()).shown, false, 'at rest the title bar shows no glyph');
       // A tap on who began it selects the dossier, as a person does; its title bar then shows ⋯.
-      await p.locator(`${selector} > .stack-head > .stack-who`).tap();
+      await p.locator(`${selector} > .stack-head .stack-who`).tap();
       await until(p, sel => (t => t && getComputedStyle(t).opacity === '1')(document.querySelector(sel).closest('.reply-stack').querySelector(':scope > .stack-tools')), 'the tap selects the dossier and its title bar shows ⋯', selector);
       const seen = await row('selected'), t = await tools(), where = JSON.stringify(t);
       assert.deepEqual([t.menu.label, t.menu.title, t.menu.text, t.others], ['More for this dossier', 'More for this dossier', '⋯', 0], `⋯ alone, named with its tooltip: ${where}`);
@@ -515,7 +517,7 @@ async function run() {
     await until(p, () => [...document.querySelectorAll('.message-card .message-preview')].some(words => words.textContent.includes('Sending this one.')), 'the reply is a card of its own');
     // Now the message heads a stack, whose head row stands for it while its card is folded in: the row shows its marks.
     await until(p, selector => {
-      const marks = [...document.querySelectorAll(selector + ' > .stack-head > .card-carries > .carry')];
+      const marks = [...document.querySelectorAll(selector + ' > .stack-head .card-carries > .carry')];
       return marks.map(mark => mark.className).join() === 'carry carry-note' && marks.every(mark => mark.getBoundingClientRect().width >= 12);
     }, 'the stack\'s head row shows the note\'s mark, beside who started it', card(m.plain));
     assert.equal(await p.locator(card(m.plain) + ' > .stack-head .carry-note').getAttribute('aria-label'), WORDS.note);
@@ -523,7 +525,7 @@ async function run() {
     await until(p, () => !document.querySelector('#reader').open, 'the Reader closed');
     assert.deepEqual(await marksOf(m.plain), ['note']);
     // A reply saved, then emptied, on another device moves the head row's marks as it stands, without the stacks arranged again.
-    const headRow = kinds => until(p, ([selector, want]) => [...document.querySelectorAll(selector + ' > .stack-head > .card-carries > .carry')].map(mark => mark.className.replace('carry carry-', '')).join() === want,
+    const headRow = kinds => until(p, ([selector, want]) => [...document.querySelectorAll(selector + ' > .stack-head .card-carries > .carry')].map(mark => mark.className.replace('carry carry-', '')).join() === want,
       `the head row shows ${kinds.join(', ') || 'no mark'}`, [card(m.plain), kinds.join()]);
     const write = (name, body) => control({ method: 'private_writing', operation_id: `marks-${engine}-head-${name}`, topic_id: `marks-${engine}`, kind: 'draft', message_id: m.plain, body });
     await write('saved', 'Another reply, begun on my phone.');

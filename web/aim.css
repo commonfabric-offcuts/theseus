@@ -385,12 +385,12 @@ main>#outcomes-home{margin-bottom:.4rem}
 /* A closed head is drawn as the folder and its tab, not the zero-height card.
    Keep both parts dashed and remove the old tab's solid shadow/fillet ring. */
 #messages .reply-stack[data-head-open=false]:has(.stack-head-card.whisper),
-#messages .reply-stack:has(.stack-head-card.whisper) .stack-head{/*704-header*/outline:1px dashed var(--whisper-line);outline-offset:0;box-shadow:none;--stack-tab-shadow:none;--stack-tab-fillet:initial}
-#messages .reply-stack:has(.stack-head-card.whisper) .stack-head{--whisper-line:var(--ink)}
+#messages .reply-stack:has(.stack-head-card.whisper) .stack-head-card>.stack-head{/*704-header*/outline:1px dashed var(--whisper-line);outline-offset:0;box-shadow:none;--stack-tab-shadow:none;--stack-tab-fillet:initial}
+#messages .reply-stack:has(.stack-head-card.whisper) .stack-head-card>.stack-head{--whisper-line:var(--ink)}
 #messages .reply-stack[data-head-open=false]:has(.stack-head-card.whisper.lit),
-#messages .reply-stack[data-head-open=false]:has(.stack-head-card.whisper.lit) .stack-head,
+#messages .reply-stack[data-head-open=false]:has(.stack-head-card.whisper.lit) .stack-head-card>.stack-head,
 #messages:not(:has(.lit)) .reply-stack:has(.stack-head-card.whisper):has(:is(.stack-toggle,.stack-rename-input):focus),
-#messages:not(:has(.lit)) .reply-stack:has(.stack-head-card.whisper):has(:is(.stack-toggle,.stack-rename-input):focus) .stack-head{/*704-header-selection*/outline:2px dashed var(--focus);outline-offset:0;box-shadow:none;--stack-tab-shadow:none;--stack-tab-fillet:initial}
+#messages:not(:has(.lit)) .reply-stack:has(.stack-head-card.whisper):has(:is(.stack-toggle,.stack-rename-input):focus) .stack-head-card>.stack-head{/*704-header-selection*/outline:2px dashed var(--focus);outline-offset:0;box-shadow:none;--stack-tab-shadow:none;--stack-tab-fillet:initial}
 /* A whispered source, its quoted writing and the who chip keep their normal
    focus visibility, width, colour and offset; only the stroke changes. */
 :is(#source-body.whispering,textarea.whispering,.who-chip.whispering):focus-visible{/*704-focus*/outline-style:dashed}

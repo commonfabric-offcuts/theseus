@@ -18,10 +18,10 @@
                              data-color = agent (with its agent-* class) | ''
      > [data-id]             its head's entry (a card, or a fold's card), the
                              card marked .stack-head-card and holding
-       .stack-head           the head row: .stack-name, .stack-pen,
-                             .stack-who, .card-carries (the first message's
+       .stack-head           the tab: .stack-tab-title (.stack-name, .stack-pen a leading star and Pop out),
+                             .stack-tab-details (.stack-who, .card-carries (the first message's
                              marks, aim.css), .stack-named, .stack-new, .stack-star, .stack-meta
-                             (.stack-count, .stack-repliers, .stack-fresh), .stack-hide
+                             (.stack-count, .stack-repliers, .stack-fresh)), .stack-hide
      > .stack-rename         the rename field: .stack-rename-input, .stack-rename-hint
      > .stack-frame-head     an independent title for a singleton or Only new
      > .stack-replies        the replies, oldest first, each an entry; between them
@@ -163,7 +163,7 @@
 /* The tab: the head row (or, while renaming, the rename field) standing on the folder's top edge, two lines high. */
 .reply-stack :is(.stack-head-card>.stack-head,.reply-stack>.stack-rename){position:absolute;top:calc(-1 * var(--stack-tab-h));left:0;
   box-sizing:border-box;height:var(--stack-tab-h);width:max-content;max-width:min(var(--stack-tab-max),calc(100% - var(--stack-r-tab) - max(var(--stack-r),var(--stack-tools-room))));
-  display:flex;flex-wrap:wrap;align-items:baseline;align-content:center;column-gap:.5rem;margin:0;padding:var(--stack-tab-pad);
+  display:flex;align-items:baseline;column-gap:.5rem;margin:0;padding:var(--stack-tab-pad);
   border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;background:var(--stack-folder);color:var(--stack-folder-ink);
   font-size:.78rem;font-weight:400;line-height:var(--stack-meta-lh);text-align:left;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .reply-stack:not(.only-new *) .stack-head-card:not(.stack-frame-head)>.stack-head{padding-left:calc(var(--stack-toggle-size) + 2 * var(--stack-toggle-inset))}
@@ -247,20 +247,22 @@
   --stack-folder-ink:#d3dcd9;--stack-meta-ink:#a8b8b5;--stack-star:#e8c67f;--stack-new:#ff8a80}}
 /* Where the tab meets the body, a concave fillet: tab and body are one cut. The ring follows it. The focus ring's tab
    part is a layer under the tab that runs past the seam and drops its own bottom edge, so its sides run on into the
-   body's. Both hang off the tab's box: the head row's own ::after breaks its first line, so they sit on its name. */
-.reply-stack :is(.stack-head-card>.stack-head>.stack-name,.reply-stack>.stack-rename)::after{content:"";position:absolute;left:100%;bottom:0;width:var(--stack-r-tab);height:var(--stack-r-tab);pointer-events:none;
+   body's. Both hang off the tab's box. */
+.reply-stack :is(.stack-head-card>.stack-head,.reply-stack>.stack-rename)::after{content:"";position:absolute;left:100%;bottom:0;width:var(--stack-r-tab);height:var(--stack-r-tab);pointer-events:none;
   background:var(--stack-tab-fillet,radial-gradient(circle at 100% 0,transparent calc(var(--stack-r-tab) - .5px),var(--stack-folder) var(--stack-r-tab)))}
-.reply-stack :is(.stack-head-card>.stack-head>.stack-name,.reply-stack>.stack-rename)::before{content:"";position:absolute;inset:0 0 -6px;border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;pointer-events:none;
+.reply-stack :is(.stack-head-card>.stack-head,.reply-stack>.stack-rename)::before{content:"";position:absolute;inset:0 0 -6px;border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;pointer-events:none;
   clip-path:polygon(-8px -8px,calc(100% + 8px) -8px,calc(100% + 8px) calc(100% - 6px),0 calc(100% - 6px),0 100%,-8px 100%);box-shadow:var(--stack-tab-shadow,none)}
-/* The head row's two lines: the name and its pen, a break, then the rest, which never wraps to a third: who replied
-   and what is new give way first, then the first message's marks, then who began it; the count never does (below). */
-.reply-stack .stack-head::after{content:"";order:1;flex-basis:100%;height:0}
-.reply-stack .stack-head>:not(.stack-name,.stack-pen){order:2}
+/* Full tabs reserve one line each for the title and details. Each line has
+   its own horizontal space, so a long name cannot displace the pencil. */
+.reply-stack .stack-head-card>.stack-head{flex-direction:column;align-items:stretch}
+.stack-tab-title,.stack-tab-details{display:flex;align-items:baseline;column-gap:.5rem;min-width:0}
+.stack-tab-title{flex:0 0 var(--stack-name-lh);min-block-size:0;align-items:center}
+.stack-tab-title>.message-pop-out{flex:none}
+.stack-tab-details{flex:0 0 var(--stack-meta-lh)}
 .reply-stack[data-renaming=true] .stack-head{display:none}
 .reply-stack[data-renaming=true]>.stack-rename{width:min(var(--stack-tab-max),calc(100% - var(--stack-r-tab) - var(--stack-r)))}
 
-/* The tab's first line: the short name (double-click to rename), then the pen; the rest wraps to the second. */
-.stack-name{flex:0 1 auto;min-width:0;max-width:calc(100% - 1.3rem);margin:0 -.3rem;padding:0 .3rem;border-radius:.35rem;
+.stack-name{flex:0 1 auto;min-width:0;margin:0 -.3rem;padding:0 .3rem;border-radius:.35rem;
   color:var(--stack-folder-ink);font-size:.95rem;font-weight:650;letter-spacing:-.005em;line-height:var(--stack-name-lh);overflow:hidden;text-overflow:ellipsis;cursor:text;user-select:text;touch-action:manipulation}
 .stack-pen svg{width:1em;height:1em;vertical-align:-.125em}
 .stack-pen{flex:none;min-height:0;margin-left:-.1rem;padding:0 .2em;border:0;border-radius:.35rem;background:transparent;color:var(--stack-meta-ink);font-size:.8rem;line-height:var(--stack-name-lh);cursor:pointer;opacity:0}
@@ -287,36 +289,38 @@
    the glyphs. The count, who replied and what is new are parts of the line themselves: .stack-meta, which holds them
    as one run of words, lays out as its children (below). */
 .stack-who{flex:10000 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis;color:var(--stack-meta-ink)}
-.stack-head>.card-carries{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;align-self:center;flex:100 1 0;min-width:0;max-width:max-content;
+.stack-tab-details>.card-carries{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;align-self:center;flex:100 1 0;min-width:0;max-width:max-content;
   height:var(--stack-meta-lh);overflow:hidden}
 .stack-head>.card-carries::before{content:"";width:0;height:var(--stack-meta-lh)}
 .stack-head .carry{flex:none;background-color:var(--stack-meta-ink)}
 /* Update activity shares the metadata line; its larger tap target overflows
    this slot without changing the two-line tab or the title's alignment. */
-.stack-head>.message-update{flex:none;height:var(--stack-meta-lh);align-self:center}
+.stack-tab-details>.message-update{flex:none;height:var(--stack-meta-lh);align-self:center}
+.stack-tab-details>.message-update:has(>.refresh-request-line:not([hidden])){flex:0 1 auto;flex-wrap:nowrap}
+.stack-tab-details .message-update-activity{flex:none}
+.stack-tab-details :is(.refresh-request-line,.message-retracted){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stack-tab-details .refresh-request-line{flex:0 1 auto}
 /* A minted name (item 479) says who named it, after the marks of the first message. It keeps its own width ahead of
    the parts that give way, so short of room who began it, the marks and who replied give way first; only a name too
    long for the tab is shortened by its ellipsis. The count, New and the star keep theirs. */
 .stack-named{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--stack-meta-ink);font-style:italic}
-.stack-head>:is(.stack-named,.stack-new,.stack-star,.stack-meta){margin-left:calc(.3em - .5rem)}
-.stack-head>:is(.stack-named,.stack-new,.stack-star,.stack-meta)::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400;font-style:normal}
+.stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta){margin-left:calc(.3em - .5rem)}
+.stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta)::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400;font-style:normal}
 .stack-new{flex:none;color:var(--stack-new);font-size:.72rem;font-weight:700}
 /*646: familiar star, transparent natural glyph box; keep the live title padding. */
 .stack-star{flex:none;color:var(--stack-meta-ink);cursor:pointer;background:transparent;-webkit-tap-highlight-color:transparent}
 .stack-star[aria-pressed=true]{color:var(--stack-star)}
 .stack-star:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
-.reply-stack .stack-head>:is(.archive-title-star,.dossier-reply-star){order:-1;flex:none;margin-left:0;color:var(--stack-star)}
-.stack-head>.archive-title-star::before{content:none}
+.stack-tab-title>:is(.archive-title-star,.dossier-reply-star){flex:none;color:var(--stack-star)}
 .stack-meta{flex:1 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis;color:var(--stack-meta-ink)}
-/* On the tab (a compact row keeps .stack-meta whole, above), the count keeps its width and who replied and what is
+/* On the full tab (a compact row keeps .stack-meta whole), the count keeps its width and who replied and what is
    new give way, each a part of the line. */
 .reply-stack:not([data-compact=true]) .stack-head>.stack-meta{display:contents}
-.reply-stack:not([data-compact=true]) .stack-head>.stack-meta::before{content:none}
-/* Each stands on the second line, as the row's own parts do (order 2, above). */
-.reply-stack:not([data-compact=true]) .stack-head>.stack-meta>*{order:2;margin-left:calc(.3em - .5rem)}
-.reply-stack:not([data-compact=true]) .stack-head>.stack-meta>.stack-count{flex:none}
-.reply-stack:not([data-compact=true]) .stack-head>.stack-meta>.stack-count::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400}
-.reply-stack:not([data-compact=true]) .stack-head>.stack-meta>:is(.stack-repliers,.stack-fresh){flex:1 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis}
+.reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta::before{content:none}
+.reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>*{margin-left:calc(.3em - .5rem)}
+.reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>.stack-count{flex:none}
+.reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>.stack-count::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400}
+.reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>:is(.stack-repliers,.stack-fresh){flex:1 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis}
 .stack-fresh{color:var(--stack-new);font-weight:700}
 .stack-tags{
   display:inline-flex;align-items:baseline;gap:.35rem;flex:1 1 0;min-width:0;max-width:max-content;
@@ -710,12 +714,12 @@
 /* Agent-only dossiers start as one quiet row. Opening it steps into the two
    states every dossier has; the compact treatment never means a saved message fold. */
 .reply-stack[data-compact=true]:not(.only-new *){margin:.65rem 0;padding:0;border-radius:.55rem;box-shadow:none;min-height:2.75rem;background:transparent}
-.reply-stack[data-compact=true]:not(.only-new *) .stack-head-card>.stack-head{position:relative;top:0;width:100%;max-width:100%;height:2.75rem;flex-wrap:nowrap;align-items:center;padding-block:.25rem;border-radius:.55rem;background:transparent}
+.reply-stack[data-compact=true]:not(.only-new *) .stack-head-card>.stack-head{position:relative;top:0;width:100%;max-width:100%;height:2.75rem;flex-direction:row;align-items:center;padding-block:.25rem;border-radius:.55rem;background:transparent}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head-card{height:2.75rem;scroll-margin-top:4px}
-.reply-stack[data-compact=true]:not(.only-new *) .stack-head>:not(.stack-name,.stack-meta,.stack-tags,.stack-star,.archive-title-star,.dossier-reply-star,.stack-cover-preview){display:none}
-.reply-stack[data-compact=true]:not(.only-new *) .stack-head::after,
-.reply-stack[data-compact=true]:not(.only-new *) .stack-name::before,
-.reply-stack[data-compact=true]:not(.only-new *) .stack-name::after{display:none}
+.reply-stack[data-compact=true]:not(.only-new *) :is(.stack-tab-title,.stack-tab-details){display:contents}
+.reply-stack[data-compact=true]:not(.only-new *) :is(.stack-tab-title,.stack-tab-details)>:not(.stack-name,.stack-meta,.stack-tags,.stack-star,.archive-title-star,.dossier-reply-star){display:none}
+.reply-stack[data-compact=true]:not(.only-new *) .stack-head::before,
+.reply-stack[data-compact=true]:not(.only-new *) .stack-head::after{display:none}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-name{flex:1;font-size:.85rem;font-weight:400;color:var(--muted)}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-meta{flex:none;font-size:.75rem;max-width:35%}
 .reply-stack[data-compact=true] .stack-repliers{display:none}
@@ -1522,10 +1526,10 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   border:1px solid var(--line);border-radius:.35rem;background:var(--panel);color:var(--ink);
   font:inherit;opacity:0
 }
-.message-card>.stack-head>.message-pop-out{display:none}
+.message-card>.stack-head>:where(.stack-tab-title)>.message-pop-out{display:none}
 @media(min-width:761px) and (any-pointer:fine){
   .message-pop-out{display:inline-grid;place-items:center}
-  .reply-stack[data-head-open=false] .message-card>.stack-head>.message-pop-out{display:inline-grid}
+  .reply-stack[data-head-open=false] .message-card>.stack-head>:where(.stack-tab-title)>.message-pop-out{display:inline-grid}
   .message-card:is(:hover,:focus-within) .message-pop-out,
   .stack-head:is(:hover,:focus-within) .message-pop-out{opacity:1}
   .message-author:has(>.message-pop-out){cursor:grab}

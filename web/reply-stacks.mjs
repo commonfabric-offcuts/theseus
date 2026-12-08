@@ -1399,12 +1399,21 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   }
   const hide = open ? piece('hide', () => act('hide', 'stack-hide')) : null;
   if (hide) detailText(hide, hasRecord ? 'Close dossier' : 'Show latest and unread replies');
-  paintRemoval(row, original ? stack.head : null, doc);
-  const removal = row.querySelector('.message-retracted');
-  const pop = row.querySelector(':scope > .message-pop-out');
-  detailChildren(row, [...(replyStar ? [replyStar] : []), name, pen, who, ...(carried ? [carried] : []), ...(minted ? [minted] : []),
-    ...(newHead ? [newHead] : []), star, meta, ...(tagLine ? [tagLine] : []), ...(hide ? [hide] : []), ...(removal ? [removal] : []), ...(pop ? [pop] : [])]);
-  state.on?.popMessage?.(row, stack.head);
+  const titleLine = piece('title-line', () => element(doc, 'span', 'stack-tab-title'));
+  const detailLine = piece('detail-line', () => element(doc, 'span', 'stack-head stack-tab-details'));
+  const leadingStar = replyStar ?? (archiveStarred ? star : null);
+  paintRemoval(detailLine, original ? stack.head : null, doc);
+  const removal = detailLine.querySelector('.message-retracted');
+  const update = detailLine.querySelector(':scope > .message-update');
+  const pop = titleLine.querySelector(':scope > .message-pop-out');
+  detailChildren(titleLine, [leadingStar, name, pen, pop].filter(Boolean));
+  detailChildren(detailLine, [
+    who,
+    ...(carried ? [carried] : []),
+    ...[minted, newHead, leadingStar === star ? null : star, meta, tagLine, removal, update].filter(Boolean),
+  ]);
+  detailChildren(row, [titleLine, detailLine, hide].filter(Boolean));
+  state.on?.popMessage?.(titleLine, stack.head);
   row.dataset.renaming = String(state.renaming === stack.id);
   return head;
 }
@@ -1467,11 +1476,12 @@ export function paintHeadCarries(card, item, doc = card.ownerDocument) {
   if (section?.dataset.stack !== item.id) return;
   card = section.querySelector(':scope > .stack-frame-head') ?? card;
   if (card.dataset.dossierHead !== 'true') return;
-  const row = headRows.get(card), who = row?.parentElement === card ? row.querySelector(':scope > .stack-who') : null;
-  if (!who) return;
-  const carried = headCarries(row, carriesOf(item), doc), previous = row.querySelector(':scope > .card-carries');
+  const row = headRows.get(card);
+  const details = row?.parentElement === card ? row.querySelector(':scope > .stack-tab-details') : null;
+  if (!details) return;
+  const carried = headCarries(row, carriesOf(item), doc), previous = details.querySelector(':scope > .card-carries');
   if (previous !== carried) previous?.remove();
-  if (carried && carried.parentElement !== row) who.after(carried);
+  if (carried && carried.parentElement !== details) details.firstElementChild.after(carried);
 }
 
 // A message that no longer heads a stack is a card again.

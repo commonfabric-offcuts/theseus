@@ -80,7 +80,8 @@ test('1243 direct cached author repaint preserves folded, closed-head and wrappe
   if(mode==='head'){
    const section=f.doc.createElement('section');section.className='reply-stack';section.dataset.headOpen='false';
    f.card.classList.add('stack-head-card');const head=f.doc.createElement('span');head.className='stack-head';f.card.append(head);
-   f.card.parentElement.append(section);section.append(f.card);visible=head;
+   visible=f.doc.createElement('span');visible.className='stack-tab-details';head.append(visible);
+   f.card.parentElement.append(section);section.append(f.card);
   }
   if(mode==='wrapped'){
    const parent=f.card.parentElement,entry=foldCard(f.card,{...f.item,seq:1,body:'Source',addressees:['other']},f.doc);parent.append(entry);

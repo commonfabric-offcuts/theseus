@@ -472,7 +472,9 @@ export class MessageWindows {
     const index = this.windows.get(panel?.dataset.windowMessage);
     if (index) this.front(index);
     const resize = Boolean(event.target.closest('.message-window-resize'));
-    const header = event.target.closest(index ? '.message-window-header' : '.message-author, .stack-head');
+    const header = event.target.closest(index
+      ? '.message-window-header'
+      : '.message-author, .stack-head-card > .stack-head');
     if (!resize && (!header || event.target.closest('a, button:not(.message-window-title), input, [contenteditable]'))) return;
     const id = header?.closest('.message-card')?.dataset.id ?? header?.closest('.reply-stack')?.dataset.stack;
     const entry = id && this.entry(id);

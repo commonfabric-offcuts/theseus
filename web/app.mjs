@@ -1717,7 +1717,7 @@ function actedListCard(mark) {
   const section = entry.closest('.reply-stack'), card = cardIn(entry);
   const dossier = stackState(mark.list).stacks.find(stack => stack.id === section?.dataset.stack)?.dossier;
   if (mark.title && dossier !== mark.dossier) return null;
-  const node = mark.title ? [...(section?.querySelectorAll('.stack-rename, .stack-head') ?? [])]
+  const node = mark.title ? [...(section?.querySelectorAll('.stack-rename, .stack-head-card > .stack-head') ?? [])]
     .find(node => node.getClientRects().length) : card.getClientRects().length ? card : entry;
   return node?.getClientRects().length && node.getBoundingClientRect().height > 0 ? { entry, node, mark } : null;
 }
@@ -3302,7 +3302,7 @@ function paintMessageUpdates(ids = null) {
       // A between-others entry wraps a button and a hidden card. Its badge
       // belongs inside the visible button, not below that overlapping row.
       const host = entry !== card && card.hidden ? entry.querySelector(':scope > .fold-line')
-        : author.classList.contains('stack-head') ? card.querySelector(':scope > .message-author') : author;
+        : author.classList.contains('stack-tab-details') ? card.querySelector(':scope > .message-author') : author;
       paintVisitNew(entry, host, Boolean(visitNew?.has(id)));
     }
   }
@@ -7256,7 +7256,7 @@ async function initialize() {
       for (const [id, entry] of messageEntries) messageWindows.paintButton(
         cardIn(entry).querySelector(':scope > .message-author'), views.messages.get(id));
       for (const section of $('messages').querySelectorAll(':scope > .reply-stack')) {
-        messageWindows.paintButton(section.querySelector('.stack-head'), views.messages.get(section.dataset.stack));
+        messageWindows.paintButton(section.querySelector('.stack-head-card > .stack-head > .stack-tab-title'), views.messages.get(section.dataset.stack));
       }
       return messageWindows.restore();
     });
