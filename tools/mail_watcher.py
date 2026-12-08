@@ -114,6 +114,7 @@ class WatcherStatus:
         self.path = path
         self.started_ms = time.time_ns() // 1_000_000
         self.state = self.scope = None
+        self.reason = self.retry_seconds = None
         self.profile_identity = None
         if profile is not None:
             try:
@@ -148,6 +149,7 @@ class WatcherStatus:
         if state != self.state:
             self.state = state
             self.since_ms = time.time_ns() // 1_000_000
+        self.reason, self.retry_seconds = reason, retry_seconds
         payload = dict(state=state, started_ms=self.started_ms, since_ms=self.since_ms,
                        last_email_posted_ms=self.last_email_posted_ms, reason=reason, retry_seconds=retry_seconds)
         if self.scope is not None:
@@ -156,7 +158,7 @@ class WatcherStatus:
 
     def posted(self):
         self.last_email_posted_ms = time.time_ns() // 1_000_000
-        self.record('watching')
+        self.record(self.state or 'watching', reason=self.reason, retry_seconds=self.retry_seconds)
 
 
 class Mailbox(imaplib.IMAP4_SSL):
@@ -365,7 +367,7 @@ def message_text(raw):
 
 
 class Publisher:
-    def __init__(self, cli, profile, outbox, topic, recipient):
+    def __init__(self, cli, profile, outbox, topic, recipient, *, status=None):
         require_private(profile)
         self.command = ['/usr/bin/python3', '-I', str(cli), '--profile', str(profile)]
         self.outbox, self.topic, self.recipient = outbox, topic, recipient
@@ -377,6 +379,8 @@ class Publisher:
                 completed = None
             if completed is not None and completed.returncode != CLI_TEMPORARY_FAILURE:
                 break
+            if status is not None and status.scope is not None:
+                status.record('retrying', reason='CoreBindingUnavailable', retry_seconds=delay)
             print('Core is temporarily unavailable. Retrying the mail actor binding.', file=sys.stderr, flush=True)
             time.sleep(delay)
             delay = min(delay * 2, BINDING_RETRY_MAX_SECONDS)
@@ -596,9 +600,10 @@ def run_watcher(args):
             outbox = args.state_dir / 'outbox'
             outbox.mkdir(mode=0o700, exist_ok=True)
             require_private(outbox, directory=True)
-            publish = Publisher(args.cli, args.mail_profile, outbox, args.topic, args.recipient)
-            status.bind(publish.status_scope)
-            status.record('starting')
+            publish = Publisher(args.cli, args.mail_profile, outbox, args.topic, args.recipient, status=status)
+            if status.scope != publish.status_scope or status.state != 'retrying':
+                status.bind(publish.status_scope)
+                status.record('starting')
             try:
                 approval = approved_senders(args.state_dir / 'approved-senders')
             except (SetupError, OSError, UnicodeError):

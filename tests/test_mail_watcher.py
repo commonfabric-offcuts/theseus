@@ -21,6 +21,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tools'))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import mail_watcher as watcher
+from aim_next import mail_watcher_health
 from aim_next.profile import write_profile
 from aim_next.store import Store, initialize
 
@@ -376,6 +377,132 @@ class MailWatcherTest(unittest.TestCase):
         self.assertEqual([seconds for seconds, _ in readings], [3, 6, 12])
         self.assertEqual(len({since for _, since in readings}), 1)
         self.assertEqual(status.state, 'retrying')
+
+    def scoped_status_fixture(self):
+        home = self.state.parent
+        root = home / '.config' / 'theseus-mail-watcher'
+        root.mkdir(mode=0o700, parents=True)
+        profile = root / 'mail.json'
+        profile.touch(mode=0o600)
+        scope = {'instance_id': 'fixture', 'db_path': str(home / 'data.sqlite3')}
+        args = SimpleNamespace(state_dir=root, mail_profile=profile, password_file=root / 'app-password',
+                               cli='cli', topic='mail-fixture', recipient='kalyan', host='imap.gmail.com',
+                               account='fixture@example.test')
+        home_patch = patch.object(Path, 'home', return_value=home)
+        home_patch.start()
+        self.addCleanup(home_patch.stop)
+        return args, scope
+
+    def test_a_post_during_failed_idle_updates_health_without_restarting_the_retry_clock(self):
+        args, scope = self.scoped_status_fixture()
+        now = 1_000_000
+        outage = now
+        readings = {}
+        mailbox = Mock(capabilities=('IDLE',))
+        mailbox.wait_for_change.side_effect = [imaplib.IMAP4.abort('fixture IDLE failed'),
+                                               imaplib.IMAP4.abort('fixture IDLE still failed'), None]
+        publish = Mock(instance=scope['instance_id'])
+        saved = {'uid': 20, 'pending': {'uid': 21, 'body': 'fixture only',
+                                       'kind': 'preview', 'approval': APPROVAL[1]}}
+        resumes = iter((573_000, 633_000))
+
+        def read_health():
+            return mail_watcher_health.view(scope['db_path'], scope['instance_id'], now)
+
+        def sleeping(_seconds):
+            nonlocal now
+            now = outage + next(resumes)
+            if now == outage + 633_000:
+                readings['continued'] = read_health()
+
+        def deliver(_mailbox, state_path, saved, prefix, publish, approval, status):
+            if now == outage + 573_000:
+                watcher.deliver_pending(state_path, saved, prefix, publish, approval[1], status)
+                readings['posted'] = read_health()
+            if mailbox.wait_for_change.call_count == 3:
+                readings['recovered'] = read_health()
+                raise KeyboardInterrupt
+
+        with patch.object(watcher.time, 'time_ns', side_effect=lambda: now * 1_000_000), \
+                patch.object(watcher.time, 'sleep', side_effect=sleeping), \
+                patch.object(watcher, 'Mailbox', return_value=FixtureConnection(mailbox)), \
+                patch.object(watcher, 'catch_up', return_value=(saved, 'fixture')), \
+                patch.object(watcher, 'deliver_new', side_effect=deliver):
+            status = watcher.WatcherStatus(args.state_dir / 'status.json', args.mail_profile)
+            status.bind(scope)
+            with self.assertRaises(KeyboardInterrupt):
+                watcher.watch(args, publish, 'fixture', APPROVAL, status)
+
+        publish.assert_called_once_with('fixture-21', 'fixture only')
+        self.assertEqual(readings['posted']['last_email_posted_ms'], outage + 573_000)
+        self.assertEqual(readings['posted']['state'], 'retrying')
+        self.assertFalse(readings['posted']['red'])
+        self.assertEqual(readings['continued']['since_ms'], outage)
+        self.assertTrue(readings['continued']['red'])
+        self.assertEqual(readings['recovered']['state'], 'watching')
+        self.assertFalse(readings['recovered']['red'])
+        self.assertEqual(readings['recovered']['last_email_posted_ms'], outage + 573_000)
+
+    def test_startup_binding_retries_remain_red_until_the_first_successful_poll(self):
+        args, scope = self.scoped_status_fixture()
+        now = 1_000_000
+        outage = now
+        readings = {}
+        mailbox = Mock(capabilities=('IDLE',))
+        temporary = subprocess.CompletedProcess([], watcher.CLI_TEMPORARY_FAILURE, stdout='')
+        confirmed = subprocess.CompletedProcess([], 0, stdout=json.dumps({
+            'binding': {'actor_id': 'mail', **scope}}))
+
+        def read_health():
+            return mail_watcher_health.view(scope['db_path'], scope['instance_id'], now)
+
+        def binding(_arguments):
+            if now < outage + 601_000:
+                return temporary
+            readings['before_binding'] = read_health()
+            readings['other_instance'] = mail_watcher_health.view(scope['db_path'], 'other-instance', now)
+            return confirmed
+
+        def polling():
+            if 'after_binding' not in readings:
+                readings['after_binding'] = read_health()
+                raise imaplib.IMAP4.abort('fixture IDLE still failed')
+            readings['before_success'] = read_health()
+
+        def deliver(*_arguments):
+            if 'before_success' in readings:
+                readings['after_poll'] = read_health()
+                raise KeyboardInterrupt
+
+        def sleeping(seconds):
+            nonlocal now
+            if now < outage + 601_000:
+                now = min(now + seconds * 1000, outage + 601_000)
+            else:
+                now += seconds * 1000
+
+        mailbox.wait_for_change.side_effect = polling
+        with patch.object(watcher.time, 'time_ns', side_effect=lambda: now * 1_000_000), \
+                patch.object(watcher.time, 'sleep', side_effect=sleeping), \
+                patch.object(watcher, 'read_password', return_value='fixture'), \
+                patch.object(watcher, 'approved_senders', return_value=APPROVAL), \
+                patch.object(watcher.Publisher, 'call', side_effect=binding), \
+                patch.object(watcher, 'Mailbox', return_value=FixtureConnection(mailbox)), \
+                patch.object(watcher, 'catch_up', return_value=({}, 'fixture')), \
+                patch.object(watcher, 'deliver_new', side_effect=deliver):
+            prior = watcher.WatcherStatus(args.state_dir / 'status.json', args.mail_profile)
+            prior.bind(scope)
+            prior.record('watching')
+            with self.assertRaises(KeyboardInterrupt):
+                watcher.run_watcher(args)
+
+        self.assertIsNone(readings['other_instance'])
+        for phase in ('before_binding', 'after_binding', 'before_success'):
+            self.assertEqual(readings[phase]['state'], 'retrying', phase)
+            self.assertEqual(readings[phase]['since_ms'], outage, phase)
+            self.assertTrue(readings[phase]['red'], phase)
+        self.assertEqual(readings['after_poll']['state'], 'watching')
+        self.assertFalse(readings['after_poll']['red'])
 
     def test_unavailable_list_holds_all_mail_with_one_setup_notice(self):
         root = self.state.parent
