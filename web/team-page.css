@@ -304,7 +304,7 @@
   background: var(--soft);
   font-size: .68rem;
 }
-[data-topic-agents] :is(#messages, #topic-pending, #starred-status, .feed-filters, .dossier-window-gap) {
+[data-topic-agents] :is(#messages, #topic-pending, #starred-status, .feed-filters, .dossier-window-gap, .new-above) {
   display: none;
 }
 .topic-agents-controls,

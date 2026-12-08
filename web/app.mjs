@@ -1990,7 +1990,7 @@ function paintNewAbove() {
   if (!newAboveButton && newAbove.size) {
     newAboveButton = button('New above ↑', () => {
       const entry = entries(list).find(card => newAbove.has(card.dataset.id));
-      if (!entry || topicAgents || retired || topicUnavailable || authorityReviewPending() || !list.isConnected || list.hidden) return;
+      if (!entry || retired || topicUnavailable || authorityReviewPending() || !list.isConnected || list.hidden) return;
       const id = entry.dataset.id, currentTopic = topic, message = views.messages.get(id);
       if (!message || message.topic_id !== currentTopic?.id || messageEntries.get(id) !== entry) return;
       releaseTopArrivals();
@@ -2016,7 +2016,7 @@ function paintNewAbove() {
     const count = newAbove.size, words = `New above · ${count} ↑`;
     if (newAboveButton.textContent !== words) newAboveButton.textContent = words;
     newAboveButton.setAttribute('aria-label', `Read ${count} new ${count === 1 ? 'message' : 'messages'} above`);
-    newAboveButton.hidden = !count || Boolean(topicAgents) || list.hidden || retired || topicUnavailable || authorityReviewPending();
+    newAboveButton.hidden = !count || list.hidden || retired || topicUnavailable || authorityReviewPending();
     newAboveButton.style.left = `${list.getBoundingClientRect().left}px`;
   }
 }
@@ -8015,7 +8015,6 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
   host.hidden = false;
   toggle.setAttribute('aria-expanded', 'true');
   document.body.dataset.topicAgents = '';
-  paintNewAbove();
   window.scrollTo({ top: 0, behavior: 'instant' });
   let CardViews;
   try { ({ TeamCardViews: CardViews } = await loadTeamCardViews()); }
