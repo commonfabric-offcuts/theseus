@@ -33634,6 +33634,20 @@
    "check": {
     "python": "test_dev_lookahead_316.py"
    }
+  },
+  {
+   "item": 589,
+   "act": "The new-Mac check reports a Codex version that differs from the reviewed pin.",
+   "break": [
+    [
+     "tools/check_mac_install.sh",
+     "exact) [[ $version == \"$required\" ]] ;;",
+     "exact) true ;;"
+    ]
+   ],
+   "check": {
+    "python": "test_tools_check_mac_install.py"
+   }
   }
  ]
 }
