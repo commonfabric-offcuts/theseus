@@ -664,7 +664,10 @@ export class ThingsRail {
     if (handles.bootstrap.actor_kind !== 'human') this.kept.delete(handles.topic.id);
     this.handles = handles;
     this.openingNotebook = this.shows() ? handles.openingNotebook : null;
-    if (handles.openDossiers) handles.openDossiers.archiveRow = (root, callbacks) => this.dossierSetMenu.archiveRow(root, callbacks);
+    if (handles.openDossiers) {
+      handles.openDossiers.archiveRow = (root, callbacks) => this.dossierSetMenu.archiveRow(root, callbacks);
+      handles.openDossiers.hideDossiers = (args, feedback) => this.dossierSetMenu.hideDossiers(args, feedback);
+    }
     this.folds ??= new SectionFolds(this.storage, `aim-next.things.${handles.bootstrap.instance_id}.${handles.bootstrap.actor}`);
     this.clear();
     const dossiers = this.sections.get('dossiers');
