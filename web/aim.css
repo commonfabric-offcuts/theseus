@@ -1209,6 +1209,8 @@ dialog.naming-sheet[open] .naming-people>:not([hidden]){display:flex;flex:none;f
 dialog.naming-sheet[open] .naming-people>*>*{flex:none}
 dialog.naming-sheet[open] .choice-chip{justify-content:space-between;width:100%;min-height:2.75rem;padding:.4rem 1rem;border-radius:.75rem;font-size:1rem;text-align:left}
 dialog.naming-sheet[open] .choice-chip[aria-pressed=true]::after{content:'✓';margin-left:.5rem}
+dialog.naming-sheet[open] .choice-chip[data-person-choice-color]{justify-content:flex-start}
+dialog.naming-sheet[open] .choice-chip[data-person-choice-color][aria-pressed=true]::after{margin-inline-start:auto}
 dialog.naming-sheet[open] .chip{flex-wrap:wrap;width:100%;min-height:2.75rem;padding:.3rem .4rem .3rem 1rem;border-radius:.75rem;font-size:1rem}
 dialog.naming-sheet[open] .chip>.reach{flex:1}
 dialog.naming-sheet[open] input.name-filter{flex:none;width:100%;max-width:none;min-height:2.75rem;padding:.5rem 1rem;border:1px solid var(--line);border-radius:1.4rem;background:var(--panel);font-size:16px}

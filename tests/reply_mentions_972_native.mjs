@@ -249,7 +249,7 @@ try {
         assert.deepEqual(await page.locator('[title], [aria-label]').evaluateAll(nodes => nodes
           .filter(node => node.getClientRects().length && [node.title, node.getAttribute('aria-label')].some(value => /p-[0-9a-f]{32}/i.test(value)))
           .map(node => node.className)), [], stage + ' accessible names');
-        await page.screenshot({ path: `${evidence}/${key}-${stage}.png` });
+        await page.screenshot({ path: `${evidence}/${key}-${stage}.png`, animations: 'disabled' });
       };
       const ready = async route => {
         await page.goto(origin + route);
@@ -339,6 +339,7 @@ try {
         const marks = await Promise.all([dot(first), dot(second)]);
         assert.ok(marks.every(mark => mark.width === '10px' && mark.height === '10px'));
         assert.notEqual(marks[0].color, marks[1].color);
+        if (width === 390) assert.equal(await first.evaluate(node => getComputedStyle(node).justifyContent), 'flex-start');
         const pill = page.locator(`#participants [data-topic-team="${other}"]`);
         assert.deepEqual(await dot(pill), marks[1], 'the topic pill and To choice use the same color');
         await visibleNames('duplicate');
