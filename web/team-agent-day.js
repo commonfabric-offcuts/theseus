@@ -1,0 +1,398 @@
+import { cardActivity, cardDuration } from './team-agent-cards.js';
+import { routeHref, topicTarget } from './topic-navigation.mjs';
+
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const sections = { waiting: 'Waiting on you', working: 'Working in' };
+
+function element(doc, tag, className, text) {
+  const node = doc.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function link(doc, title, topic, root) {
+  const node = element(doc, 'a', '', title);
+  node.href = routeHref(topicTarget(topic, root, root ? null : 'latest'));
+  return node;
+}
+
+function turnWords(row, now) {
+  const { label, since, busy } = cardActivity(row);
+  if (busy && Number.isFinite(since)) return `In a turn now · ${cardDuration(since, now)}`;
+  if (label === 'Idle' && Number.isFinite(since)) return `Idle since ${clock.format(since)}`;
+  if (label === 'Last wrote') return Number.isFinite(since) ? `Wrote ${cardDuration(since, now)} ago` : 'No recorded writes yet';
+  return label;
+}
+
+export class TeamAgentDay {
+  constructor({ host, actor, current, read, navigate, back, backLabel, draft, write, openComposer, send, reply, cover, nameOf, colorOf, side }) {
+    Object.assign(this, { actor, current, read, navigate, draft, write, openComposer, send, reply, cover, nameOf, colorOf, side });
+    this.doc = host.ownerDocument;
+    this.host = element(this.doc, 'article', 'team-agent-day');
+    this.host.dataset.agentView = actor;
+    this.control = (label, act, cls = 'agent-day-button') => {
+      const button = element(this.doc, 'button', cls, label);
+      button.type = 'button';
+      button.onclick = act;
+      return button;
+    };
+    this.back = this.control(backLabel, back);
+    this.pill = element(this.doc, 'h2', 'person-pill agent-day-pill');
+    this.turn = element(this.doc, 'p', 'agent-day-turn');
+    this.location = element(this.doc, 'p', 'agent-day-location');
+    this.gear = this.control('⚙', () => this.setup(!this.setupOpen), 'agent-day-button agent-day-gear');
+    this.gear.setAttribute('aria-label', 'Agent setup');
+    this.gear.setAttribute('aria-expanded', 'false');
+    this.nav = element(this.doc, 'header', 'agent-day-header');
+    this.nav.append(this.back, this.pill, this.turn, this.gear, this.location);
+    this.message = this.compose();
+    this.feedback = element(this.doc, 'p', 'agent-day-feedback', 'Loading dossiers…');
+    this.feedback.setAttribute('role', 'status');
+    this.waiting = this.group('waiting');
+    this.working = this.group('working');
+    this.other = element(this.doc, 'p', 'agent-day-other');
+    const main = element(this.doc, 'div', 'agent-day-main');
+    main.append(this.feedback, this.waiting.host, this.working.host, this.other);
+
+    this.activity = element(this.doc, 'aside', 'agent-day-activity');
+    this.now = element(this.doc, 'section', 'agent-day-panel');
+    this.now.append(element(this.doc, 'h3', 'agent-day-label', 'Now'));
+    this.nowWords = element(this.doc, 'div', 'agent-day-now');
+    this.now.append(this.nowWords);
+    this.outgoing = element(this.doc, 'section', 'agent-day-panel');
+    this.outgoing.append(element(this.doc, 'h3', 'agent-day-label', 'Waiting on others'));
+    this.outgoingWords = element(this.doc, 'ul', 'agent-day-waits');
+    this.outgoing.append(this.outgoingWords);
+    this.activity.append(this.now, this.outgoing);
+    this.setupPanel = element(this.doc, 'aside', 'agent-day-setup');
+    this.setupPanel.hidden = true;
+    const columns = element(this.doc, 'div', 'agent-day-columns');
+    columns.append(main, this.activity, this.setupPanel);
+    this.host.append(this.nav, this.message, columns);
+    host.append(this.host);
+    this.back.focus({ preventScroll: true });
+    this.tick = this.doc.defaultView.setInterval(() => this.paintTurn(), 60_000);
+  }
+
+  compose() {
+    const form = element(this.doc, 'form', 'agent-day-compose');
+    this.field = element(this.doc, 'textarea', 'agent-day-message');
+    this.field.rows = 2;
+    this.sendButton = element(this.doc, 'button', 'agent-day-button', 'Send');
+    this.sendButton.type = 'submit';
+    this.sendNote = element(this.doc, 'p', 'agent-day-feedback');
+    this.sendNote.setAttribute('role', 'status');
+    const shortcut = element(this.doc, 'kbd', '', '⌘↵');
+    this.sendButton.append(' ', shortcut);
+    this.sendButton.disabled = true;
+    this.openWriting = this.control('Open New message', () => {
+      this.openComposer();
+      this.sendNote.textContent = '';
+    });
+    this.openWriting.hidden = true;
+    this.field.oninput = () => {
+      this.write(this.field.value, this.draftShown);
+      this.paintDraft();
+      this.paintSend();
+    };
+    this.field.onkeydown = event => {
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) {
+        event.preventDefault();
+        form.requestSubmit(this.sendButton);
+      }
+    };
+    form.onsubmit = event => { event.preventDefault(); void this.submit(); };
+    form.append(this.field, this.sendButton, this.sendNote, this.openWriting);
+    return form;
+  }
+
+  paintDraft() {
+    const body = this.draftShown = this.draft();
+    this.field.readOnly = this.sending || body === null;
+    if (!this.sending && this.field.value !== (body ?? '')) this.field.value = body ?? '';
+    this.openWriting.hidden = body !== null && !this.sendNote.textContent.includes('Open New message');
+    this.paintSend();
+  }
+
+  paintSend() {
+    this.sendButton.disabled = !this.row?.enabled || this.field.readOnly || !this.field.value.trim();
+  }
+
+  async submit() {
+    if (this.sendButton.disabled || !this.current()) return;
+    const text = this.field.value;
+    this.sending = true;
+    this.paintDraft();
+    this.sendNote.textContent = '';
+    try {
+      await this.send(text, this.sendButton);
+      if (this.current()) this.sendNote.textContent = 'Sent.';
+    } catch (error) {
+      if (this.current()) this.sendNote.textContent = error.message;
+    } finally {
+      this.sending = false;
+      if (this.current()) this.paintDraft();
+    }
+  }
+
+  group(section) {
+    const host = element(this.doc, 'section', 'agent-day-group');
+    const heading = element(this.doc, 'h3', 'agent-day-label', sections[section]);
+    heading.tabIndex = -1;
+    const items = element(this.doc, 'div', 'agent-day-covers');
+    const empty = element(this.doc, 'p', 'agent-day-empty',
+      section === 'waiting' ? 'Nothing waiting on you.' : 'No open dossiers here.');
+    empty.hidden = true;
+    const more = this.control('More covers', () => void this.more(section));
+    more.hidden = true;
+    host.append(heading, items, empty, more);
+    return { host, heading, items, empty, more, count: 0, pages: 1, cursor: null, rows: new Map(), cards: new Map() };
+  }
+
+  paintTurn() {
+    if (!this.row) return;
+    const words = turnWords(this.row, Date.now());
+    if (this.turn.textContent !== words) this.turn.textContent = words;
+    this.turn.toggleAttribute('data-working', Boolean(cardActivity(this.row).busy));
+  }
+
+  paintIdentity(row) {
+    this.row = row;
+    this.inlineSetup?.updateRow(row);
+    this.pill.textContent = row.name || row.actor_id;
+    const color = this.colorOf(this.actor);
+    this.host.className = `team-agent-day${color ? ` agent-${color}` : ''}`;
+    this.field.placeholder = `Message ${this.pill.textContent}: starts a dossier addressed to it…`;
+    this.field.setAttribute('aria-label', `Message ${this.pill.textContent}`);
+    this.paintDraft();
+    this.paintTurn();
+    this.paintLocation();
+
+
+    this.nowWords.replaceChildren();
+    const task = Number.isSafeInteger(row.now?.item_number) ? `Building item ${row.now.item_number}` :
+      turnWords(row, Date.now());
+    this.nowWords.append(element(this.doc, 'p', '', task));
+    const queue = ['deliveries', 'asks', 'pieces'].filter(kind => row.holds?.[kind]?.count);
+    const labels = { deliveries: 'message', asks: 'ask', pieces: 'Build item' };
+    if (queue.length) {
+      const text = element(this.doc, 'p', '', 'Its queue: ');
+      queue.forEach((kind, index) => {
+        if (index) text.append(' · ');
+        const count = row.holds[kind].count;
+        text.append(this.control(`${count} ${labels[kind]}${count === 1 ? '' : 's'}`,
+          event => this.side.openQueue(row, kind, event.currentTarget), 'agent-day-link'));
+      });
+      this.nowWords.append(text);
+    }
+    const teams = row.holds?.teams?.preview ?? [];
+    if (teams.length) this.nowWords.append(element(this.doc, 'p', '', `On: ${teams.join(', ')}`));
+    if (!this.panelsMounted) {
+      this.side.mount(this.activity, row);
+      this.panelsMounted = true;
+    }
+    this.gear.hidden = !this.side.canSetup(row);
+  }
+
+  paintLocation() {
+    const active = this.row.now?.where, where = active ?? this.recentTopic;
+    this.location.replaceChildren();
+    if (where) this.location.append(active ? 'Working in ' : 'Last wrote in ', link(this.doc, where.title, where.topic_id), ' · ');
+    this.location.append(this.row.kind === 'mac' ? "On Tony’s Mac" : 'Hosted');
+  }
+
+  setup(on) {
+    if (!on) {
+      this.inlineSetup?.leave();
+      return;
+    }
+    this.setupOpen = true;
+    this.gear.setAttribute('aria-expanded', 'true');
+    this.activity.hidden = true;
+    this.setupPanel.hidden = false;
+    const host = element(this.doc, 'section', 'team-inline-setup');
+    this.setupPanel.replaceChildren(host);
+    this.inlineSetup = this.side.setup(this.row, host, () => {
+      this.setupOpen = false;
+      this.inlineSetup = null;
+      this.retirementPending = false;
+      this.gear.setAttribute('aria-expanded', 'false');
+      if (!this.row) { this.unavailable(); this.back.focus({ preventScroll: true }); return; }
+      this.activity.hidden = false;
+      this.setupPanel.hidden = true;
+      host.remove();
+      this.gear.focus({ preventScroll: true });
+    });
+  }
+
+  paintGroup(section, page, append = false) {
+    const group = this[section], previous = group.rows, rows = append ? new Map(previous) : new Map();
+    for (const item of page.items) rows.set(item.root_id, item);
+    const seen = new Map();
+    for (const [root, item] of rows) {
+      const prior = group.cards.get(root), key = JSON.stringify(item);
+      if (prior?.key === key) { seen.set(root, prior); continue; }
+      const card = element(this.doc, 'article', 'agent-day-cover');
+      card.dataset.dossier = root;
+      const title = this.cover.title(item);
+      const titleLink = link(this.doc, title, item.topic_id, root);
+      titleLink.onclick = event => {
+        if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        this.navigate(item.topic_id, root, titleLink);
+      };
+      card.append(titleLink);
+      if (item.topic_title) card.append(element(this.doc, 'span', 'agent-day-cover-topic', item.topic_title));
+      const drawing = this.cover.draw(item, prior?.drawing);
+      if (drawing) card.append(drawing);
+      if (item.open_full_cover) card.append(element(this.doc, 'p', 'agent-day-empty', 'Open the dossier to read its full cover.'));
+      if (section === 'waiting') {
+        const target = this.cover.replyTarget(item, this.actor);
+        card.append(this.control('Reply', event => this.reply(item.topic_id, target, event.currentTarget), 'agent-day-button'));
+      }
+      seen.set(root, { card, key, drawing });
+    }
+    for (const old of group.cards.values()) if (!seen.has(old.card.dataset.dossier) ||
+        old !== seen.get(old.card.dataset.dossier)) old.card.remove();
+    let after = group.items.firstChild;
+    for (const { card } of seen.values()) {
+      if (card !== after) group.items.insertBefore(card, after);
+      after = card.nextSibling;
+    }
+    group.rows = rows;
+    group.cards = seen;
+    group.count = page.count;
+    group.cursor = page.next_cursor;
+    group.heading.textContent = `${sections[section]} · ${page.count}`;
+    group.empty.hidden = Boolean(page.count);
+    group.more.hidden = page.next_cursor == null;
+    group.more.disabled = false;
+  }
+
+  paintOther(answer) {
+    this.other.replaceChildren();
+    answer.other_topics.forEach((item, index) => {
+      this.other.append(index ? ' · ' : 'Other topics: ', link(this.doc, item.title, item.topic_id));
+    });
+  }
+
+  paintOutgoing(waits) {
+    const rows = waits.map(wait => {
+      const row = element(this.doc, 'li');
+      row.append(this.nameOf(wait.actor_id), ' · ', link(this.doc, wait.text, wait.topic_id, wait.root_id));
+      return row;
+    });
+    this.outgoingWords.replaceChildren(...(rows.length ? rows : [element(this.doc, 'li', 'agent-day-empty', 'Nothing waiting.')]));
+  }
+
+  unavailable() {
+    this.row = null;
+    this.recentTopic = null;
+    for (const group of [this.waiting, this.working]) {
+      group.items.replaceChildren();
+      group.rows.clear();
+      group.cards.clear();
+      group.pages = 1;
+      group.cursor = null;
+    }
+    this.other.replaceChildren();
+    this.setupPanel.replaceChildren();
+    this.nowWords.replaceChildren();
+    this.outgoingWords.replaceChildren();
+    this.feedback.textContent = 'This agent is unavailable.';
+    this.turn.replaceChildren();
+    this.location.replaceChildren();
+    this.message.hidden = this.waiting.host.hidden = this.working.host.hidden = this.activity.hidden =
+      this.setupPanel.hidden = this.other.hidden = this.gear.hidden = true;
+    this.setupOpen = false;
+    this.inlineSetup = null;
+  }
+
+  async load(row, teamReadable = true) {
+    const revision = this.revision = (this.revision ?? 0) + 1;
+    if (!row) {
+      if (teamReadable && this.retirementPending && this.inlineSetup) {
+        this.row = null;
+        this.message.hidden = this.waiting.host.hidden = this.working.host.hidden =
+          this.other.hidden = this.gear.hidden = true;
+        this.turn.replaceChildren();
+        this.location.replaceChildren();
+        return true;
+      }
+      this.unavailable();
+      return false;
+    }
+    this.message.hidden = this.waiting.host.hidden = this.working.host.hidden = this.other.hidden = false;
+    this.activity.hidden = Boolean(this.setupOpen);
+    this.gear.setAttribute('aria-expanded', String(Boolean(this.setupOpen)));
+    this.paintIdentity(row);
+    try {
+      const answer = await this.read();
+      if (!this.current() || revision !== this.revision) return false;
+      const pages = await Promise.all(Object.keys(sections).map(async section => {
+        const page = answer[section];
+        for (let i = 1; i < this[section].pages && page.next_cursor != null; i++) {
+          const more = await this.read(section, page.next_cursor);
+          if (!this.current() || revision !== this.revision) return;
+          page.items.push(...more[section].items);
+          page.next_cursor = more[section].next_cursor;
+        }
+        return page;
+      }));
+      if (!this.current() || revision !== this.revision) return false;
+      this.feedback.textContent = '';
+      this.recentTopic = answer.recent_topic;
+      this.paintLocation();
+      this.paintGroup('waiting', pages[0]);
+      this.paintGroup('working', pages[1]);
+      this.paintOther(answer);
+      this.paintOutgoing(answer.waiting_on_others);
+      return true;
+    } catch (error) {
+      if (this.current() && revision === this.revision) {
+        const code = error?.details?.error?.code ?? error?.code;
+        if (['FORBIDDEN', 'NOT_FOUND', 'INVALID_ACTOR'].includes(code)) this.unavailable();
+        else {
+          this.feedback.textContent = 'The agent’s dossiers could not be read.';
+          this.waiting.more.disabled = this.working.more.disabled = false;
+        }
+      }
+      return false;
+    }
+  }
+
+  async more(section) {
+    const group = this[section], revision = this.revision, cursor = group.cursor;
+    if (cursor == null || group.more.disabled) return;
+    group.more.disabled = true;
+    group.pages++;
+    try {
+      const answer = await this.read(section, cursor);
+      if (!this.current() || revision !== this.revision) return;
+      this.paintGroup(section, answer[section], true);
+      if (group.more.hidden && this.doc.activeElement === group.more) group.heading.focus();
+    } catch {
+      if (this.current() && revision === this.revision) {
+        group.pages--;
+        group.more.disabled = false;
+        this.feedback.textContent = 'More dossiers could not be read. Try again.';
+      }
+    }
+  }
+
+  landWaiting(rootId) {
+    const card = this.waiting.cards.get(rootId)?.card ?? this.waiting.cards.values().next().value?.card;
+    const target = card ?? this.waiting.heading;
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center' });
+    return card;
+  }
+
+  dispose() {
+    this.doc.defaultView.clearInterval(this.tick);
+    this.side.dispose();
+    this.host.remove();
+  }
+}

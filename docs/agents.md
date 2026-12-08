@@ -580,6 +580,27 @@ outputs. The destination fields depend on the row kind.
 
 A preview or day summary may omit `cover_root_id` to fit its response byte limit.
 
+### One agent’s view
+
+Press an agent’s pill in the topic header or an Agents card to see that
+agent’s work in place of the feed. The header and activity panels reuse the
+Team status, queue, recent outputs and calendar. The message box sends a new
+dossier in the current topic with the selected agent addressed. The setup
+control shows the existing setup actions beside the covers and Done restores
+the activity panels.
+
+The agent view reads `workspace_team_agent_dossiers` with `workspace_id`,
+`topic_id` (the topic it opens from) and `actor_id`. Core rechecks the Team
+and topic access. It returns the agent’s open public dossiers in that outcome
+and dossiers with its open cover waits on the reader. The current topic’s
+waiting covers come first, in the same order as the pill’s attention count.
+Both groups report their count and a bounded page of live covers. A page names
+each root and its topic, and can be extended by passing back its cursor with
+the section name. Other topics show recent public activity without one of
+the selected agent’s open dossiers. The side column lists current public
+cover waits from this agent on other participants. Replies keep their
+source topic as their destination. Drafts use the topic’s New message draft.
+
 ## Prompt versions
 
 Schema 81 gives each agent a separate prompt history. Its migration copies

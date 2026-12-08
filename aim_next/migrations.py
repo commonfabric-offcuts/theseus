@@ -60,6 +60,7 @@ from .pipeline import (PIPELINE_DECIDED_AGAIN_DOWN, PIPELINE_DECIDED_AGAIN_UP, P
 from .checks import CHECKS_DOWN, CHECKS_OCCUPIED, CHECKS_SCHEMA, PROBLEMS_SCHEMA
 from .outcome_kind import KINDS_DOWN, KINDS_SCHEMA
 from .health import HEALTH_BACKFILL, HEALTH_DOWN, HEALTH_OCCUPIED, HEALTH_SCHEMA
+from .health_watchers import WATCHER_DOWN, WATCHER_UP
 from .reactions import REACTION_DOWN, REACTION_OCCUPIED, REACTION_SCHEMA
 from .outline_order import (ORDER_DOWN, ORDER_OCCUPIED, ORDER_SCHEMA, TOPIC_POSITION_DOWN,
                             TOPIC_POSITION_OCCUPIED, TOPIC_POSITION_SCHEMA)
@@ -298,6 +299,8 @@ STEPS = (
     ("90", "91", EXCHANGE_UP, EXCHANGE_DOWN, EXCHANGE_OCCUPIED),
     # Item 602. Add Operate without rewriting the agents' role revisions.
     ("91", "92", OPERATE_UP, OPERATE_DOWN, OPERATE_OCCUPIED),
+    # Item 601. The deadline index is derived; the original acts and notices remain on rollback.
+    ("92", "93", WATCHER_UP, WATCHER_DOWN, None),
 )
 
 

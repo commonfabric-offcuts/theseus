@@ -741,6 +741,9 @@ def current_legacy_rows(path):
     expected_links = {(item, number) for number, items in release_items for item in json.loads(items)}
     assert rows.pop("source_cover_releases") == sorted(expected_links, key=repr), \
         "every old release/item has its exact derived source-cover link"
+    for source, agent, message, kind, owner, deadline, _, _ in rows.pop("health_watches"):
+        assert kind == "owner_post" and source == message and owner is not None, \
+            (source, agent, deadline, "legacy watcher rows are derived from public posts")
     maximum = max((row[0] for row in rows["messages"]), default=0)
     assert rows.pop("message_removal_horizon") == [(maximum,)], "removal backfill retains the last old message"
     for row in rows["deliveries"]:
