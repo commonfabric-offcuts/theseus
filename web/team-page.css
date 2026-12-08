@@ -648,6 +648,12 @@
 .agent-creation-advanced .agent-creation-section { margin-block-start: .45rem; }
 .agent-creation-role-row { display: grid; gap: .25rem; }
 .agent-creation-footer { justify-items: start; }
+.agent-creation-actions { display: flex; flex-wrap: wrap; gap: .45rem; max-inline-size: 100%; }
+.agent-creation-actions .choice-chip { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+.agent-creation-footer:has(.agent-creation-skip-outcome:not([hidden])) .agent-creation-state {
+  grid-row: 1;
+  color: var(--warn);
+}
 .agent-creation-sign-in { width: 100%; }
 .agent-creation-state[data-phase=working]::before,
 .agent-creation-state[data-phase=ready]::before,

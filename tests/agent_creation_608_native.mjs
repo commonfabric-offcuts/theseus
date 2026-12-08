@@ -6,7 +6,7 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 
-async function withDraft(use, route = '?topic=t1') {
+async function withDraft(use, route = '?topic=t1', touch = false) {
   const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
   const fixture = fixtureControl(child);
   let browser;
@@ -14,7 +14,7 @@ async function withDraft(use, route = '?topic=t1') {
     const { origin } = await fixture.control({ method: 'ready' });
     await fixture.control({ method: 'creation-coordinator', actor: 'owner' });
     browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-    const page = await browser.newPage();
+    const page = await browser.newPage(touch ? { hasTouch: true, viewport: { width: 390, height: 950 } } : {});
     page.setDefaultTimeout(12000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -47,6 +47,13 @@ async function promptFor(draft, actor) {
   const profile = (await prompt.inputValue()).match(/^Your sign-in file is (.+)\. It is private:/m)?.[1];
   assert.ok(profile?.endsWith('/' + actor + '.profile.json'));
   return profile;
+}
+
+async function outlinedTouchTarget(button) {
+  const size = await button.boundingBox();
+  const border = await button.evaluate(node => getComputedStyle(node).borderTopStyle);
+  assert.ok(size.width >= 44 && size.height >= 44);
+  assert.equal(border, 'solid');
 }
 
 function signIn(profile) {
@@ -91,13 +98,23 @@ test('a saved invitation survives an unknown and then refused secondary membersh
     draft = await open();
     await omit.waitFor();
     assert.equal(await promptFor(draft, 'partial-create'), profile);
+    const retry = draft.getByRole('button', { name: 'Try Shared until removed again' });
+    const copy = draft.getByRole('button', { name: 'Copy', exact: true });
+    const warning = draft.getByText('Partial create is created. Shared until removed refused it: no permission there.');
+    assert.equal(await warning.isVisible(), true);
+    assert.ok((await warning.boundingBox()).y < (await retry.boundingBox()).y);
+    for (const choice of [retry, omit, copy]) await outlinedTouchTarget(choice);
     await omit.click();
     await draft.getByText('Waiting for it to sign in…', { exact: true }).waitFor();
     signIn(profile);
+    const show = draft.getByRole('button', { name: 'Show card' });
+    await show.waitFor();
+    await outlinedTouchTarget(show);
+    await show.click();
     await page.locator('[data-team-actor="partial-create"][data-creation-arrival]').waitFor();
     assert.equal(invitations, 1);
     assert.equal(requests.length, 2, 'skipping a settled refusal sends no more membership requests');
-  });
+  }, '?topic=t1', true);
 });
 
 test('standalone Team retains the arrival when creation selects another outcome only', async () => {

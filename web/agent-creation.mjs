@@ -164,7 +164,8 @@ export class AgentCreation {
       } catch (error) {
         const message = `${outcome.title}: ${error.message}`;
         if (error.settled) {
-          this.save({ ...this.record, refusedOutcome: { id: outcome.id, title: outcome.title, message } });
+          const reason = error.code === 'FORBIDDEN' ? 'no permission there.' : error.message;
+          this.save({ ...this.record, refusedOutcome: { id: outcome.id, title: outcome.title, reason } });
         }
         throw Error(message, { cause: error });
       }
@@ -261,18 +262,20 @@ export class AgentDraft {
     this.copyWords.setAttribute('role', 'status');
     this.signIn = make('div', 'agent-creation-sign-in');
     this.signIn.hidden = true;
-    this.signIn.append(this.paste, button(doc, 'Copy', () => void this.copy(), 'quiet'), this.copyWords);
+    this.signIn.append(this.paste, button(doc, 'Copy', () => void this.copy(), 'choice-chip'), this.copyWords);
     this.skipOutcome = button(doc, '', () => {
       if (this.busy || !this.current()) return;
       const skipped = this.creation.skipRefusedOutcome();
       if (!skipped) return;
       this.chosen.delete(skipped.id);
       void this.submitDraft();
-    }, 'quiet');
-    this.done = button(doc, 'Show card', () => this.finish(), 'quiet');
+    }, 'choice-chip agent-creation-skip-outcome');
+    this.done = button(doc, 'Show card', () => this.finish(), 'choice-chip');
     this.done.hidden = true;
+    const actions = make('div', 'agent-creation-actions');
+    actions.append(this.submit, this.skipOutcome, this.done);
     const foot = make('footer', 'agent-creation-footer');
-    foot.append(this.submit, this.state, this.skipOutcome, this.signIn, this.done);
+    foot.append(actions, this.state, this.signIn);
     this.form.append(this.fields, foot);
     this.form.onsubmit = event => { event.preventDefault(); void this.submitDraft(); };
     this.card.append(this.form);
@@ -514,14 +517,15 @@ export class AgentDraft {
     if (refused && !this.busy) {
       this.skipOutcome.textContent = `Continue without ${refused.title}`;
       this.state.dataset.phase = 'error';
-      this.state.textContent = refused.message;
+      const agentName = kept.receipts.agent.result.agent.name;
+      this.state.textContent = `${agentName} is created. ${refused.title} refused it: ${refused.reason}`;
     }
     const savedPrompt = kept?.receipts.agent?.signIn?.prompt;
     this.signIn.hidden = !savedPrompt;
     if (savedPrompt && this.paste.value !== savedPrompt) this.paste.value = savedPrompt;
     this.submit.hidden = Boolean(this.created) && !this.retrySeat;
     this.submit.textContent = this.choicesFailed ? 'Retry reading choices' : this.retrySeat ? 'Retry setup' :
-      kept ? 'Continue creation' : hosted ? 'Create and start' : 'Create';
+      refused ? `Try ${refused.title} again` : kept ? 'Continue creation' : hosted ? 'Create and start' : 'Create';
     this.submit.disabled = Boolean(this.busy) || !this.choicesFailed && !kept &&
       (!this.catalog || !this.name.value.trim() || !this.primary() ||
         hosted && (!this.templates?.available || this.templates.items.length > 1 && !this.template.input.value));
