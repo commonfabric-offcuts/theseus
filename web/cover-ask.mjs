@@ -15,7 +15,7 @@ let nextAsk = 0;
 function attachmentBlock(entry) {
   if (!entry.uploads) return null;
   if (entry.uploads.removing.size) return 'Wait for the file to be removed.';
-  if (entry.uploads.removalFailures.size) return 'Retry removing the file before sending.';
+  if (entry.uploads.current().some(file => file.remove_requested)) return 'Retry removing the file before sending.';
   return imageBarrier(entry.editor);
 }
 

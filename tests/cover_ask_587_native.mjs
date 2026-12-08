@@ -126,8 +126,19 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
   assert.equal(await ask.isDisabled(), true, 'Ask stays blocked after a failed removal');
   assert.equal(await open.isDisabled(), true);
   assert.equal(await normal.isVisible(), false);
+
+  await page.reload();
+  await field.waitFor();
+  await page.evaluate(() => releaseCoverHold());
+  await ready();
+  await removeFile.waitFor();
+  assert.equal(await field.inputValue(), drafting);
+  assert.equal(await ask.isDisabled(), true, 'Ask stays blocked after reloading a failed removal');
+  assert.equal(await open.isDisabled(), true, 'composer handoff stays blocked after reloading a failed removal');
+  await field.press('Meta+Enter');
   await press(removeFile);
   await removeFile.waitFor({ state: 'hidden' });
+  assert.equal(await ask.isEnabled(), true, 'retrying removal unblocks the remaining draft');
   await press(plus);
   const afterRemoval = page.waitForEvent('filechooser');
   await press(choose);

@@ -484,7 +484,10 @@ The focused Ask and a draft with writing or attachments show the shared +
 control. Add file opens the file picker. Paste accepts images, and @ opens
 the topic's mention picker. The + panel opens below the field in the card
 and closes when the mention picker opens. Removable attachment chips wrap
-below the field while the field keeps its six-line limit.
+below the field while the field keeps its six-line limit. Remove saves the
+request before clearing the file. If clearing the file is interrupted,
+the chip still offers Remove after reload, and both Ask and Open in composer
+wait for removal to finish.
 
 The sent reply appears in the record. Open in composer moves the draft,
 quote and verified attachments into the reply composer. The cover keeps

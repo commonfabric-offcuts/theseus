@@ -10,7 +10,6 @@ export class Uploads {
     this.session = session; this.editor = session.editor; this.registry = registry; this.localDraft = localDraft;
     this.api = session.api; this.journal = session.journal;
     this.memory = new Map(); this.running = new Map(); this.aborters = new Map(); this.removing = new Set();
-    this.removalFailures = new Set();
   }
   valid() { return !this.registry.disposed && (this.localDraft ? this.localDraft.current() : this.registry.sessions.get(this.editor.key) === this.session); }
   initialize() {
@@ -22,10 +21,11 @@ export class Uploads {
   notify() { if (this.localDraft) this.localDraft.changed(); else this.registry.changed(this.editor); }
   schedule() { if (!this.localDraft) this.registry.schedule(this.editor); }
   ownsSelection(e) { return this.valid() && e.selected && e.owner.kind === 'cycle' && e.owner.id === this.editor.clientCycleId; }
-  selected(e) { return this.ownsSelection(e) && !this.removing.has(e.selection_id); }
+  selected(e) { return this.ownsSelection(e) && !e.remove_requested && !this.removing.has(e.selection_id); }
   pinned(e) { return samePin(e.binding.authority, this.session.authority) && samePin(e.binding.authority, this.registry.runtime.current) && !this.editor.authorityRecovery; }
   status(id) {
     const e = this.find(id), a = e.attempts[e.choice];
+    if (e.remove_requested) return 'Removal pending';
     if (e.local_error) return e.local_error;
     if (e.origin === 'retained-ref' && !e.ready_descriptor) return 'Checking attachment';
     if (e.bytes_state === 'memory-only') return 'Bytes not saved on this device';
@@ -289,8 +289,8 @@ export class Uploads {
     this.aborters.get(id)?.abort();
     this.schedule();
   }
-  // A cover has no separate retained-file review. A failed deletion must
-  // keep the selection and its Remove control together with its bytes.
+  // Keep the intent before deleting bytes. If cleanup is interrupted, a
+  // recovered cover still offers Remove and cannot send this selection.
   async removeLocalSelection(entry) {
     const { selection_id: id, bytes_ref: ref } = entry;
     if (this.removing.has(id) || !this.ownsSelection(entry)) return;
@@ -298,15 +298,17 @@ export class Uploads {
     this.notify();
     try {
       this.aborters.get(id)?.abort();
+      await this.transition(() => { entry.remove_requested = true; entry.version++; });
       await this.running.get(id)?.catch(() => {});
       const editor = this.editor, version = editor.localVersion, selectionVersion = entry.version;
       const current = () => this.ownsSelection(entry) && entry.bytes_ref === ref && entry.version === selectionVersion &&
         editor.localVersion === version && !this.running.has(id);
       const media = entry.association?.media_id;
-      const detach = file => Object.assign(file, {
-        selected: false, association: null, bytes_ref: null, bytes_state: 'released',
-        discarded: true, version: file.version + 1,
-      });
+      const detach = file => {
+        delete file.remove_requested;
+        Object.assign(file, { selected: false, association: null, bytes_ref: null, bytes_state: 'released',
+          discarded: true, version: file.version + 1 });
+      };
       const release = await this.journal.releaseBytes(editor.key, () => {
         const snapshot = this.session.snapshot();
         detach(snapshot.uploadState.entries.find(file => file.selection_id === id));
@@ -325,10 +327,6 @@ export class Uploads {
         this.notify();
       });
       if (!release) throw Error('The file changed before it was removed. Try again.');
-      this.removalFailures.delete(id);
-    } catch (error) {
-      if (this.ownsSelection(entry)) this.removalFailures.add(id);
-      throw error;
     } finally { this.removing.delete(id); this.notify(); }
   }
 
