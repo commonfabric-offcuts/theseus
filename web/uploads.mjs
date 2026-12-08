@@ -87,8 +87,10 @@ export class Uploads {
     this.editor.passiveImages = false;
     const editor = this.editor, state = this.initialize(), selection_id = crypto.randomUUID();
     const isImage = imageTypes.has(file.type);
+    // Keep the existing file-or-remove choice for unsupported images.
+    const attachAsFile = fromFilePicker && !file.type.startsWith('image/');
     const attempt = isImage ? newAttempt('image', file.type)
-      : fromFilePicker ? newAttempt('file', fileAttachmentType(file)) : null;
+      : attachAsFile ? newAttempt('file', fileAttachmentType(file)) : null;
     const entry = { selection_id, origin: 'file', binding: { instance_id: editor.context.instanceId, actor_id: editor.context.actor,
       editor_key: editor.key, source_ref: copy(editor.sourceRef), topic_id: editor.context.topicId, captured_cycle_id: editor.clientCycleId,
       authority: pair(this.session.authority), draft_at_selection: { id: editor.draft.id, generation: editor.draft.generation } },

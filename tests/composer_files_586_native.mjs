@@ -225,6 +225,17 @@ try {
   await reader.waitFor();
   const readerField = reader.locator('#writing-body');
   await exercise({ scope: reader, plus: reader.locator('#plus-button'), field: readerField, label: 'Reader' });
+  const imagePicker = await choose(reader, reader.locator('#plus-button'));
+  const heicName = 'Harbor aerial.heic';
+  await imagePicker.setFiles({ name: heicName, mimeType: 'image/heic', buffer: Buffer.from('Unsupported image fixture') });
+  const removeHeic = page.getByRole('button', { name: `Remove ${heicName}`, exact: true });
+  const imageChoice = reader.locator('.image-choice[data-needs]').filter({ has: removeHeic });
+  await imageChoice.waitFor();
+  await press(imageChoice.locator('.image-open'));
+  await imageChoice.getByRole('button', { name: 'Attach as download', exact: true }).waitFor();
+  await press(removeHeic);
+  await removeHeic.waitFor({ state: 'detached' });
+  checks.push('Selecting an unsupported image retains the attach-as-download or Remove choice');
   const readerFiles = reader.locator('#source-attachments');
   const fileTile = readerFiles.getByRole('button', { name: `Open ${zipName} in a new tab`, exact: true });
   const opened = context.waitForEvent('page');
