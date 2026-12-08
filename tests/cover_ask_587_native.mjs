@@ -76,6 +76,47 @@ export async function checkCoverAttachments({ page, context, cover, field, ask, 
   await readyChip(longName).waitFor();
   assert.equal(await field.inputValue(), drafting);
 
+  // Hold the failure callback for a real aborted removal. A ready chip is
+  // blocked as soon as its Remove starts and stays blocked until retried.
+  await page.evaluate(() => {
+    const tx = IDBTransaction.prototype;
+    const abort = Object.getOwnPropertyDescriptor(tx, 'onabort');
+    let removing;
+    Object.defineProperty(tx, 'onabort', { ...abort, set(callback) {
+      abort.set.call(this, event => {
+        if (this === removing) window.finishFailedRemove = () => callback.call(this, event);
+        else callback.call(this, event);
+      });
+    } });
+    const remove = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (id) {
+      const request = remove.call(this, id);
+      if (!removing) {
+        removing = this.transaction;
+        removing.abort();
+      }
+      return request;
+    };
+  });
+  const removeFile = cover.getByRole('button', { name: 'Remove ' + longName, exact: true });
+  await press(removeFile);
+  await page.waitForFunction(() => Boolean(window.finishFailedRemove));
+  assert.equal(await ask.isDisabled(), true, 'Ask waits for removal');
+  assert.equal(await open.isDisabled(), true, 'composer handoff waits for removal');
+  await field.press('Meta+Enter');
+  await page.evaluate(() => finishFailedRemove());
+  await cover.locator('.cover-answer-status').filter({ hasText: /abort|interrupt/i }).waitFor();
+  assert.equal(await ask.isDisabled(), true, 'Ask stays blocked after a failed removal');
+  assert.equal(await open.isDisabled(), true);
+  assert.equal(await normal.isVisible(), false);
+  await press(removeFile);
+  await removeFile.waitFor({ state: 'hidden' });
+  await press(plus);
+  const afterRemoval = page.waitForEvent('filechooser');
+  await press(choose);
+  await (await afterRemoval).setFiles(file);
+  await readyChip(longName).waitFor();
+
   let refusedMedia = 0;
   const failMediaRead = route => {
     if (route.request().method() === 'POST' && route.request().postDataJSON()?.name === 'media') {

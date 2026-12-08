@@ -3841,6 +3841,7 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
   const composer = cardReplies.surface(p), editor = composer?.editor;
   const transferLock = Symbol();
   const held = () => available() && editor && registry.isCurrent(p, editor) && !p.sourceUnavailable &&
+    !p.availabilityUnconfirmed && !editor.unavailable && !editor.conflict && !editor.authorityRecovery &&
     p.source?.topic_id === topicId && p.source?.source_ref?.id === id &&
     (editor.adopting === transferLock || !composer.state().readOnly);
   if (!held()) throw Error('The reply composer is unavailable. Your Ask is kept on the cover.');
@@ -3890,43 +3891,49 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
       owner.changed(editor);
     }
   };
-  const keys = ['draft', 'localVersion', 'offered', 'replyEdit', 'uploadState', 'passiveImages'];
-  const prior = Object.fromEntries(keys.map(key => [key, editor[key]]));
-  let installed, snapshot;
-  try {
-    editor.draft = structuredClone(editor.draft);
-    editor.uploadState = structuredClone(editor.uploadState);
-    if (!sameAsk) editor.receive(writing);
-    if (verified) session.uploads.useVerifiedRetained(verified);
-    installed = Object.fromEntries(keys.map(key => [key, editor[key]]));
-    snapshot = session.snapshot();
-  } catch (error) {
-    release();
-    throw error;
-  } finally { Object.assign(editor, prior); }
-
+  let installedVersion;
   const currentOwner = () => !owner.disposed && owner.sessions.get(editor.key) === session &&
     editor.adopting === transferLock && editor.clientCycleId === cycle &&
     editor.imageReservation === reservation && samePin(authority, session.authority) &&
     samePin(authority, owner.runtime.current);
   return { release, keep: async (row, clear) => {
     const current = () => currentOwner() && currentDestination();
-    const saved = await owner.journal.transferCover(row, clear, snapshot, current);
-    if (saved && currentOwner() && editor.localVersion === before) {
-      Object.assign(editor, installed);
+    const saved = await session.keepCoverReplacement(async () => {
+      if (!current() || session.unsettledSave() || session.sends.size) return false;
+      const keys = ['draft', 'localVersion', 'offered', 'replyEdit', 'uploadState', 'passiveImages'];
+      const prior = Object.fromEntries(keys.map(key => [key, editor[key]]));
+      let installed, snapshot;
+      try {
+        editor.draft = structuredClone(editor.draft);
+        editor.uploadState = structuredClone(editor.uploadState);
+        if (!sameAsk) editor.receive(writing);
+        if (verified) session.uploads.useVerifiedRetained(verified);
+        installed = Object.fromEntries(keys.map(key => [key, editor[key]]));
+        snapshot = session.snapshot();
+      } finally { Object.assign(editor, prior); }
+      const kept = await owner.journal.transferCover(row, clear, snapshot, current);
+      if (kept && currentOwner() && editor.localVersion === before) {
+        Object.assign(editor, installed);
+        installedVersion = editor.localVersion;
+      }
+      return kept;
+    });
+    if (installedVersion !== undefined) {
       owner.changed(editor);
       if (held()) { composer.drawEditor(); composer.paintRecipients(); composer.paintChoice(); }
     }
     return saved;
   }, finish: async () => {
-    const current = () => currentOwner() && held() && editor.localVersion === installed.localVersion;
+    const current = () => currentOwner() && held() && editor.localVersion === installedVersion;
     if (!current()) return;
-    const saved = await owner.flush(editor);
+    let saved, saveError;
+    try { saved = await owner.flush(editor); } catch (error) { saveError = error; }
     if (!current()) return;
     release();
-    if (!direct || saved && saved.status !== 'committed' ||
-        editor.ackVersion < installed.localVersion || editor.journalError) {
+    if (!direct || saveError || saved && saved.status !== 'committed' ||
+        editor.ackVersion < installedVersion || editor.journalError) {
       await openComposer();
+      if (saveError) throw saveError;
       return;
     }
     if (reachable()) await composer.send();

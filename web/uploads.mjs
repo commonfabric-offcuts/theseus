@@ -10,6 +10,7 @@ export class Uploads {
     this.session = session; this.editor = session.editor; this.registry = registry; this.localDraft = localDraft;
     this.api = session.api; this.journal = session.journal;
     this.memory = new Map(); this.running = new Map(); this.aborters = new Map(); this.removing = new Set();
+    this.removalFailures = new Set();
   }
   valid() { return !this.registry.disposed && (this.localDraft ? this.localDraft.current() : this.registry.sessions.get(this.editor.key) === this.session); }
   initialize() {
@@ -293,6 +294,7 @@ export class Uploads {
   async removeLocalSelection(entry) {
     const { selection_id: id, bytes_ref: ref } = entry;
     this.removing.add(id);
+    this.notify();
     try {
       this.aborters.get(id)?.abort();
       await this.running.get(id)?.catch(() => {});
@@ -322,7 +324,11 @@ export class Uploads {
         this.notify();
       });
       if (!release) throw Error('The file changed before it was removed. Try again.');
-    } finally { this.removing.delete(id); }
+      this.removalFailures.delete(id);
+    } catch (error) {
+      this.removalFailures.add(id);
+      throw error;
+    } finally { this.removing.delete(id); this.notify(); }
   }
 
   // A confirmed Notebook creation consumes the exact ready selections with

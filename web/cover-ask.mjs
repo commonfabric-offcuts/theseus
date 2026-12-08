@@ -12,6 +12,13 @@ import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 
 let nextAsk = 0;
 
+function attachmentBlock(entry) {
+  if (!entry.uploads) return null;
+  if (entry.uploads.removing.size) return 'Wait for the file to be removed.';
+  if (entry.uploads.removalFailures.size) return 'Retry removing the file before sending.';
+  return imageBarrier(entry.editor);
+}
+
 function drawExtras(doc, fieldBox, field) {
   const make = (tag, className, text) => {
     const node = doc.createElement(tag);
@@ -323,7 +330,7 @@ export class CoverAsks {
 
   paint(entry) {
     const text = entry.writing?.body ?? '', typed = this.hasWriting(entry);
-    const attachmentBlock = entry.uploads ? imageBarrier(entry.editor) : null;
+    const blocked = attachmentBlock(entry);
     for (const controls of entry.controls) {
       const { fieldBox, field, mirror, ask, composer, status, reply } = controls;
       const keeper = this.target(entry, controls)?.keeper;
@@ -343,10 +350,10 @@ export class CoverAsks {
       const busy = Boolean(entry.busy || entry.adopting);
       reply.disabled = busy;
       field.readOnly = busy;
-      ask.disabled = !available || busy || !typed || Boolean(attachmentBlock);
-      composer.disabled = !available || busy || Boolean(attachmentBlock);
+      ask.disabled = !available || busy || !typed || Boolean(blocked);
+      composer.disabled = !available || busy || Boolean(blocked);
       composer.hidden = !hasTarget || !typed;
-      status.textContent = entry.notice || attachmentBlock || '';
+      status.textContent = entry.notice || blocked || '';
       if (controls.attachmentsMounted) {
         controls.plus.hidden = !available || !(typed || fieldBox.contains(field.ownerDocument.activeElement) ||
           controls.panel.contains(field.ownerDocument.activeElement));
@@ -456,7 +463,7 @@ export class CoverAsks {
   }
 
   async submit(entry, opener, direct) {
-    if (!this.canWrite(entry) || !this.hasWriting(entry) || entry.uploads && imageBarrier(entry.editor)) return;
+    if (!this.canWrite(entry) || !this.hasWriting(entry) || attachmentBlock(entry)) return;
     entry.busy = true;
     entry.notice = '';
     this.paint(entry);
