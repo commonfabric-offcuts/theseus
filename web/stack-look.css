@@ -364,6 +364,12 @@
   color:var(--stack-meta-ink);font:.72rem ui-monospace,monospace;white-space:nowrap;cursor:pointer;
   user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent
 }
+/* Keep the button's touch height while its inline box fits the text line. */
+.message-preview .reply-echo-marker{
+  --marker-height:2.75rem;
+  display:inline-flex;align-items:center;vertical-align:middle;
+  min-height:var(--marker-height);margin-block:calc((1em - var(--marker-height)) / 2)
+}
 .reply-echo-marker::before{content:attr(data-words)}
 @media(hover:hover){.reply-echo-marker:hover{text-decoration:underline}}
 .reply-echo-marker:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
