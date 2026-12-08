@@ -110,19 +110,48 @@ def write_atomic(path, payload):
 
 
 class WatcherStatus:
-    def __init__(self, path):
+    def __init__(self, path, profile=None):
         self.path = path
         self.started_ms = time.time_ns() // 1_000_000
+        self.state = self.scope = None
+        self.profile_identity = None
+        if profile is not None:
+            try:
+                require_private(profile)
+                info = profile.lstat()
+                identity = [str(profile), info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns]
+                self.profile_identity = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+            except (SetupError, OSError):
+                pass
+        self.since_ms = self.started_ms
         try:
             prior = json.loads(read_private(path))
         except (SetupError, OSError, ValueError):
             prior = {}
-        posted = prior.get('last_email_posted_ms') if isinstance(prior, dict) else None
+        if not isinstance(prior, dict):
+            prior = {}
+        prior_scope = {key: prior.get(key) for key in ('instance_id', 'db_path')}
+        self.prior_scope = prior_scope if all(isinstance(value, str) for value in prior_scope.values()) else None
+        if self.profile_identity is not None and prior.get('profile_identity') == self.profile_identity:
+            self.scope = self.prior_scope
+        posted = prior.get('last_email_posted_ms')
         self.last_email_posted_ms = posted if type(posted) is int and posted >= 0 else None
+        if self.prior_scope is not None and self.scope is None:
+            self.last_email_posted_ms = None
+
+    def bind(self, scope):
+        if self.prior_scope is not None and self.prior_scope != scope:
+            self.last_email_posted_ms = None
+        self.scope = scope
 
     def record(self, state, *, reason=None, retry_seconds=None):
-        payload = dict(state=state, started_ms=self.started_ms, last_email_posted_ms=self.last_email_posted_ms,
-                       reason=reason, retry_seconds=retry_seconds)
+        if state != self.state:
+            self.state = state
+            self.since_ms = time.time_ns() // 1_000_000
+        payload = dict(state=state, started_ms=self.started_ms, since_ms=self.since_ms,
+                       last_email_posted_ms=self.last_email_posted_ms, reason=reason, retry_seconds=retry_seconds)
+        if self.scope is not None:
+            payload.update(self.scope, profile_identity=self.profile_identity)
         write_atomic(self.path, json.dumps(payload).encode())
 
     def posted(self):
@@ -355,6 +384,7 @@ class Publisher:
         if not isinstance(binding, dict) or binding.get('actor_id') != 'mail' or not binding.get('instance_id'):
             raise SetupError('Use a dedicated mail actor profile for this watcher.')
         self.instance = binding['instance_id']
+        self.status_scope = {'instance_id': self.instance, 'db_path': binding.get('db_path')}
 
     def call(self, arguments, body=None):
         try:
@@ -519,11 +549,11 @@ def watch(args, publish, password, approval, status=None):
                 if not {'IDLE', 'IMAP4REV2'}.intersection(mailbox.capabilities):
                     raise SetupError('The designated mailbox does not advertise IMAP IDLE.')
                 saved, prefix = catch_up(mailbox, state_path, identity, publish)
-                if status is not None:
-                    status.record('watching')
                 while True:
                     deliver_new(mailbox, state_path, saved, prefix, publish, approval, status)
                     mailbox.wait_for_change()
+                    if status is not None and status.state != 'watching':
+                        status.record('watching')
                     delay = RETRY_SECONDS
         except (OSError, imaplib.IMAP4.abort, DeliveryUnavailable) as error:
             if status is not None:
@@ -541,20 +571,20 @@ def stop_watcher(status, reason):
 
 def run_watcher(args):
     status_path = args.state_dir / 'status.json'
+    status = WatcherStatus(status_path, getattr(args, 'mail_profile', None))
     unusable_lock = 'The mailbox cursor lock cannot be used.'
     try:
         lock = os.open(args.state_dir / 'watcher.lock',
                        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     except OSError:
-        return stop_watcher(WatcherStatus(status_path), unusable_lock)
+        return stop_watcher(status, unusable_lock)
     with os.fdopen(lock, 'rb') as stream:
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SetupError('Another mail watcher already holds the inbox cursor.') from None
         except OSError:
-            return stop_watcher(WatcherStatus(status_path), unusable_lock)
-        status = WatcherStatus(status_path)
+            return stop_watcher(status, unusable_lock)
         try:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
@@ -567,6 +597,8 @@ def run_watcher(args):
             outbox.mkdir(mode=0o700, exist_ok=True)
             require_private(outbox, directory=True)
             publish = Publisher(args.cli, args.mail_profile, outbox, args.topic, args.recipient)
+            status.bind(publish.status_scope)
+            status.record('starting')
             try:
                 approval = approved_senders(args.state_dir / 'approved-senders')
             except (SetupError, OSError, UnicodeError):

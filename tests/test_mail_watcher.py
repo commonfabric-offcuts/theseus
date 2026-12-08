@@ -264,12 +264,15 @@ class MailWatcherTest(unittest.TestCase):
         args = SimpleNamespace(state_dir=self.state.parent, recipient='kalyan', topic='mail-fixture',
                                host='localhost', account='fixture@example.test')
         delays = []
+        retry_starts = []
 
         def sleeping(seconds):
             delays.append(seconds)
             saved = json.loads(status_path.read_text())
             self.assertEqual(saved['state'], 'retrying')
             self.assertEqual(saved['retry_seconds'], seconds)
+            self.assertIsInstance(saved.get('since_ms'), int)
+            retry_starts.append(saved['since_ms'])
             self.assertEqual(saved['last_email_posted_ms'], last_posted)
             if len(delays) == 7:
                 raise KeyboardInterrupt
@@ -278,11 +281,13 @@ class MailWatcherTest(unittest.TestCase):
         watcher.save_cursor(self.state, dict(json.loads(self.state.read_text()), identity=identity))
         with patch.object(watcher, 'Mailbox', return_value=FixtureConnection(mailbox)), \
                 patch.object(watcher.Publisher, 'call', side_effect=[bound] + [refused] * 7) as call, \
-                patch.object(watcher.time, 'sleep', side_effect=sleeping):
+                patch.object(watcher.time, 'sleep', side_effect=sleeping), \
+                patch.object(watcher.time, 'time_ns', side_effect=iter((status.started_ms + i * 120_000) * 1_000_000 for i in range(1, 8))):
             publish = watcher.Publisher('cli', profile, self.state.parent, 'mail-fixture', 'kalyan')
             with self.assertRaises(KeyboardInterrupt):
                 watcher.watch(args, publish, 'fixture', APPROVAL, status)
         self.assertEqual(delays, [3, 6, 12, 24, 48, 60, 60])
+        self.assertEqual(retry_starts, [retry_starts[0]] * 7)
         saved = json.loads(self.state.read_text())
         self.assertEqual(saved['uid'], 20)
         self.assertEqual(saved['pending']['uid'], 21)
@@ -304,7 +309,9 @@ class MailWatcherTest(unittest.TestCase):
         mailbox = Mock()
         mailbox.login.side_effect = imaplib.IMAP4.error('private details')
         status_path = root / 'status.json'
-        with patch.object(watcher, 'Publisher'), \
+        scope = {'instance_id': 'fixture', 'db_path': str(root / 'data.sqlite3')}
+        publisher = Mock(instance='fixture', status_scope=scope)
+        with patch.object(watcher, 'Publisher', return_value=publisher), \
                 patch.object(watcher, 'Mailbox', return_value=FixtureConnection(mailbox)), \
                 patch.object(watcher.time, 'sleep') as sleep:
             self.assertEqual(watcher.main(argv), 0)
@@ -312,16 +319,63 @@ class MailWatcherTest(unittest.TestCase):
             sleep.assert_not_called()
         stopped = json.loads(status_path.read_text())
         self.assertEqual(stopped['state'], 'stopped')
+        self.assertTrue(all(stopped.get(key) == value for key, value in scope.items()))
         self.assertEqual(stopped['reason'], 'Gmail rejected the app password.')
         self.assertIsInstance(stopped['started_ms'], int)
         self.assertIsNone(stopped['last_email_posted_ms'])
         self.assertEqual(stat_mode(status_path), 0o600)
-        with patch.object(watcher, 'Publisher'), patch.object(watcher, 'watch', side_effect=RuntimeError('private details')):
+        with patch.object(watcher, 'Publisher', return_value=publisher), patch.object(watcher, 'watch', side_effect=RuntimeError('private details')):
             self.assertEqual(watcher.main(argv), 1)
         failed = json.loads(status_path.read_text())
         self.assertEqual(failed['state'], 'failed')
         self.assertEqual(failed['reason'], 'RuntimeError')
         self.assertNotIn('private details', status_path.read_text())
+
+    def test_a_local_setup_stop_keeps_the_last_verified_scope_for_the_same_profile(self):
+        root = self.state.parent
+        profile = root / 'mail.json'
+        profile.touch(mode=0o600)
+        args = SimpleNamespace(state_dir=root, mail_profile=profile, password_file=root / 'app-password',
+                               host='imap.gmail.com')
+        scope = {'instance_id': 'fixture', 'db_path': str(root / 'data.sqlite3')}
+        previous = watcher.WatcherStatus(root / 'status.json', profile)
+        previous.bind(scope)
+        previous.posted()
+        self.assertEqual(watcher.run_watcher(args), 0)
+        stopped = json.loads(previous.path.read_text())
+        self.assertEqual(stopped['state'], 'stopped')
+        self.assertEqual(stopped['instance_id'], 'fixture')
+        self.assertEqual(stopped['last_email_posted_ms'], previous.last_email_posted_ms)
+        profile.write_text('changed profile')
+        self.assertEqual(watcher.run_watcher(args), 0)
+        replaced = json.loads(previous.path.read_text())
+        self.assertNotIn('instance_id', replaced)
+        self.assertIsNone(replaced['last_email_posted_ms'])
+
+    def test_repeated_idle_failures_keep_the_same_retry_timestamp(self):
+        root = self.state.parent
+        args = SimpleNamespace(state_dir=root, recipient='kalyan', topic='mail-fixture',
+                               host='localhost', account='fixture@example.test')
+        mailbox = Mock(capabilities=('IDLE',))
+        mailbox.wait_for_change.side_effect = imaplib.IMAP4.abort('fixture disconnect')
+        publish = Mock(instance='fixture')
+        status = watcher.WatcherStatus(root / 'status.json')
+        readings = []
+
+        def sleeping(seconds):
+            readings.append((seconds, status.since_ms))
+            if len(readings) == 3:
+                raise KeyboardInterrupt
+
+        with patch.object(watcher, 'Mailbox', return_value=FixtureConnection(mailbox)), \
+                patch.object(watcher, 'catch_up', return_value=({}, 'fixture')), \
+                patch.object(watcher, 'deliver_new'), patch.object(watcher.time, 'sleep', side_effect=sleeping), \
+                patch.object(watcher.time, 'time_ns', side_effect=iter(range(1_000_000_000, 2_000_000_000, 100_000_000))):
+            with self.assertRaises(KeyboardInterrupt):
+                watcher.watch(args, publish, 'fixture', APPROVAL, status)
+        self.assertEqual([seconds for seconds, _ in readings], [3, 6, 12])
+        self.assertEqual(len({since for _, since in readings}), 1)
+        self.assertEqual(status.state, 'retrying')
 
     def test_unavailable_list_holds_all_mail_with_one_setup_notice(self):
         root = self.state.parent
@@ -330,7 +384,7 @@ class MailWatcherTest(unittest.TestCase):
                                account='fixture@example.test')
         cursor = root / 'inbox-cursor.json'
         cursor.write_bytes(b'unchanged fixture cursor')
-        publisher = Mock(side_effect=self.publish, instance='fixture')
+        publisher = Mock(side_effect=self.publish, instance='fixture', status_scope=None)
         allowlist = root / 'approved-senders'
         with patch.object(watcher, 'read_password', return_value='fixture'), \
                 patch.object(watcher, 'Publisher', return_value=publisher), patch.object(watcher, 'Mailbox') as mailbox:

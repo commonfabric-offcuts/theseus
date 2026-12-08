@@ -541,3 +541,8 @@ Speed star count can include background requests and requests after ready. In JS
 unavailable measurements are null and times and durations are in milliseconds.
 Timing reports never record a topic title or message content. These displays
 read saved observations without adding a request to topic opening.
+
+
+## Mail watcher
+
+Health lists **Mail watcher** on the instance watched by the Mac job. The Health view includes only state, start and last-post times, an approved stop reason, and the red state. A retry first appears without an alert and turns red after ten continuous minutes. The Health page rereads the external state while it is visible. Mail watcher health does not change the committed Health light or send a team notice. See [Mail watcher](mail-watcher.md) for the private status record and deployment receipt.

@@ -70,6 +70,13 @@ function signalRecipients(answer) {
   return signal?.recipients ?? (signal ? [{ ...signal, recipient: 'tony', name: 'Tony' }] : []);
 }
 
+function mailWatcherPhrase(watcher, now) {
+  if (watcher.state === 'watching') return `Running since ${at(watcher.started_ms, now)}`;
+  if (watcher.state === 'retrying') return `Retrying since ${at(watcher.since_ms, now)}`;
+  if (watcher.state === 'starting') return `Starting since ${at(watcher.started_ms, now)}`;
+  return [watcher.state === 'stopped' ? 'Stopped' : 'Failed', watcher.reason].filter(Boolean).join(' · ');
+}
+
 // What is wrong, as sentences, most urgent first; [] when nothing is.
 // behind: the answer is from before the live feed last came back, and the read after it has not answered.
 export function healthProblems(answer, { now, feed, behind = false } = {}) {
@@ -84,6 +91,10 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
   if (red.has('runner')) {
     const waiting = routedWaiting.length ? ` ${plural(routedWaiting.length, 'agent has', 'agents have')} work waiting.` : '';
     problems.push(`The agent runner ${runnerPhrase(answer.runner, now)}, so no wakes are going out.${waiting}`);
+  }
+  if (answer.mail_watcher?.red) {
+    const words = mailWatcherPhrase(answer.mail_watcher, now);
+    problems.push(`Mail watcher: ${words.endsWith('.') ? words : words + '.'}`);
   }
   if (red.has('owner_signal')) {
     for (const { name, retrying, unconfirmed } of signalRecipients(answer)) {
@@ -220,6 +231,12 @@ export function healthLines(answer, { now, feed } = {}) {
     const key = signal.recipient === 'tony' ? 'owner-signal' : `owner-signal:${signal.recipient}`;
     lines.push({ group: 'Theseus', key, label: `Signal to ${signal.name}`,
       summary, details, bad: Boolean(signal.retrying) && (answer.red ?? []).includes('owner_signal') });
+  }
+  const watcher = answer.mail_watcher;
+  if (watcher) {
+    const summary = [mailWatcherPhrase(watcher, now)];
+    if (Number.isInteger(watcher.last_email_posted_ms)) summary.push(`Last email posted ${at(watcher.last_email_posted_ms, now)}`);
+    lines.push({ group: 'Theseus', key: 'mail-watcher', label: 'Mail watcher', summary: summary.join(' · '), details: [], bad: watcher.red });
   }
   const server = answer.server;
   if (server) {
@@ -366,11 +383,13 @@ export class HealthPage {
     if (!this.current()) return false;
     const { contention_refresh_in_ms: contention, passkey_refresh_in_ms: passkey } = this.answer?.server ?? {};
     const machine = this.answer?.machine?.refresh_in_ms;
+    const mail = this.answer?.mail_watcher?.refresh_in_ms;
     const passkeyDelay = Number.isInteger(passkey) && passkey > 0 && passkey <= 301000 ? passkey : Infinity;
     const delay = this.failed && Number.isFinite(passkeyDelay) ? 5000 : Math.min(
       Number.isInteger(contention) && contention > 0 && contention <= 60000 ? contention : Infinity,
       passkeyDelay,
       Number.isInteger(machine) && machine > 0 && machine <= 60000 ? machine : Infinity,
+      Number.isInteger(mail) && mail > 0 && mail <= 30000 ? mail : Infinity,
     );
     clearTimeout(this.refreshTimer);
     if (Number.isFinite(delay)) {
