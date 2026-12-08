@@ -12,6 +12,7 @@ from .contract import LIMITS, READABLE, Refusal, _identifier
 from .health import LIGHT_KEY, committed_health_light
 from .message_edit import current_words, reading, withheld
 from .removal import value as removal_value
+from .reply_passages import LEGACY_HEADING
 
 EXCHANGE_UP = [
     "CREATE TABLE message_exchanges (id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -115,7 +116,7 @@ def _membership(rows, root):
         info["newest"] = row
         info["count"] += 1
         if row["author_kind"] == "agent":
-            info["answer"] = row
+            info.setdefault("answers", []).append(row)
         if row["intent"] == "ask" and not row["private_to"]:
             info["asks"].append(identity)
     return assignments, groups
@@ -342,10 +343,8 @@ def add_layout_fields(db, items, projection):
             summary = dict(summaries[key], labelled=True, count=group["count"],
                            first_seq=first["seq"], last_seq=last["seq"],
                            first_ms=first["sent_ms"], last_ms=last["sent_ms"])
-            if group.get("answer"):
-                answer = group["answer"]
-                words, _, _ = current_words(db, answer["id"], shape=_answer_line)
-                summary["answer"] = {"author_id": answer["author_id"], "body": words}
+            if group.get("answers"):
+                summary["answer"] = _latest_answer(db, group["answers"])
             if summary.get("continues_in"):
                 destination = summary["continues_in"]
                 continued = db.execute(
@@ -361,5 +360,24 @@ def add_layout_fields(db, items, projection):
         item["dossier_exchange"] = details[key]
 
 
+def _latest_answer(db, answers):
+    # Membership is reader-scoped, including earlier replies outside this page.
+    # Keep the empty projection when no reply has prose so the browser does
+    # not fall back to showing a quote from the latest message.
+    for answer in reversed(answers):
+        body, _, _ = current_words(db, answer["id"], shape=_answer_line)
+        if body:
+            return {"author_id": answer["author_id"], "body": body}
+    return {"author_id": answers[-1]["author_id"], "body": ""}
+
+
 def _answer_line(body):
-    return first_line("\n".join(part for part in (body or "").splitlines() if not part.lstrip().startswith(">")))
+    if not body:
+        return ""
+    if body.startswith(LEGACY_HEADING) and body.startswith("> ", len(LEGACY_HEADING)):
+        body = body[len(LEGACY_HEADING):]
+    for line in body.splitlines():
+        line = line.strip()
+        if line and not line.startswith(">"):
+            return first_line(line)
+    return ""

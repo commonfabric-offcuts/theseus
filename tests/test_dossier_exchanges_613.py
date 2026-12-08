@@ -7,7 +7,7 @@ import sqlite3
 import time
 from unittest.mock import patch
 
-from aim_next import dossier_exchanges
+from aim_next import dossier_exchanges, reply_passages
 from aim_next.cli import main
 from aim_next.dossier_exchanges import EXCHANGE_UP
 from aim_next.contract import LIMITS
@@ -71,6 +71,48 @@ class ExchangeCase(ReaderCase):
         })
         self.assertEqual(live["items"][0]["id"], next_question)
         self.assertEqual(live["items"][0]["dossier_exchange"]["state"], "open")
+
+    def test_layout_uses_newest_visible_answer_with_prose(self):
+        root = self.opening["id"]
+        earlier = self.tell(root, exchange="Reply reason", body="An earlier update.")
+        reason = self.tell(earlier, reply_without_quote="This follows the whole ask.",
+                           body="Two updates for the workshop.\nThe second line stays in the message.")
+        quoted = self.tell(root, exchange="Quoted passage", body="The signs are ready.",
+                           reply_passage={"source": {"kind": "message", "id": root, "revision": 1},
+                                          "start": 0, "end": 4})
+        prior = self.tell(root, exchange="Earlier answer", actor="agent-b", body="Use the earlier answer.")
+        reason_only = self.tell(prior, reply_without_quote="This only names a reason.", body="")
+        self.tell(reason_only, reply_without_quote="This only names another reason.", body="")
+        empty = self.tell(root, exchange="No prose", reply_without_quote="This has no answer.", body="")
+
+        select = reply_passages.select
+        def old_reason(source, snapshot):
+            basis = select(source, snapshot)
+            basis.pop("reason_format", None)
+            return basis
+
+        with patch("aim_next.reply_passages.select", side_effect=old_reason):
+            legacy = self.tell(root, exchange="Legacy reply", reply_without_quote="A historical reply reason.",
+                               body="The older format has prose too.")
+
+        views = [
+            self.store.view("owner", "topic_dossiers", {"topic_id": "t1"}),
+            self.store.view("owner", "topic_messages",
+                            {"topic_id": "t1", "dossier_id": root, "exchange_layout": True, "limit": 2}),
+        ]
+        for view, page in zip(("feed", "dossier"), views):
+            by_id = {item["id"]: item["dossier_exchange"] for item in page["items"]
+                     if "dossier_exchange" in item}
+            for selected, author, body in [
+                (reason, "agent-a", "Two updates for the workshop."),
+                (quoted, "agent-a", "The signs are ready."),
+                (reason_only, "agent-b", "Use the earlier answer."),
+                (legacy, "agent-a", "The older format has prose too."),
+                (empty, "agent-a", ""),
+            ]:
+                with self.subTest(view=view, body=body):
+                    self.assertEqual(by_id[selected]["state"], "settled")
+                    self.assertEqual(by_id[selected]["answer"], {"author_id": author, "body": body})
 
     def test_layout_lands_on_oldest_member_within_the_existing_page_bounds(self):
         root = self.opening["id"]
