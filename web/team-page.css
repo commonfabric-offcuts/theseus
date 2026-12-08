@@ -158,9 +158,13 @@
   overflow-wrap: anywhere;
 }
 .team-outside-runtime { color: var(--muted); font-size: .75rem; }
-.team-outside-card > .team-link { font-weight: 600; }
+.team-outside-card > .team-outside-add {
+  min-height: 28px;
+  font-size: .8rem;
+  font-weight: 600;
+}
 @media (any-pointer: coarse) {
-  .team-outside-card > .team-link { min-height: 44px; }
+  .team-outside-card > .team-outside-add { min-height: 44px; }
 }
 .team-add-notice:empty { margin: 0; }
 .team-add-notice { color: var(--muted); font-size: .85rem; margin-bottom: .85rem; }

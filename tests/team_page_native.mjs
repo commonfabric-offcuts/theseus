@@ -125,7 +125,14 @@ try {
       const outsideVisitor = outside.locator('[data-outside-actor=visitor]');
       const add = outsideVisitor.getByRole('button', { name: 'Add Visiting agent to this team' });
       await add.waitFor();
-      if (width === 390) assert.ok((await add.boundingBox()).height >= 44);
+      assert.match(await add.getAttribute('class'), /\bchoice-chip\b/);
+      const addSize = await add.evaluate(button => {
+        const style = getComputedStyle(button);
+        return { height: button.getBoundingClientRect().height,
+          relativeFontSize: parseFloat(style.fontSize) / parseFloat(getComputedStyle(document.documentElement).fontSize) };
+      });
+      assert.ok(Math.abs(addSize.height - (width === 390 ? 44 : 28)) <= .5, JSON.stringify(addSize));
+      assert.ok(Math.abs(addSize.relativeFontSize - .8) < .01, JSON.stringify(addSize));
       await follow(add);
       await page.locator('.team-grid [data-team-actor=visitor]').waitFor();
       await outsideVisitor.waitFor({ state: 'detached' });

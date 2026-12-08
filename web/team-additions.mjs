@@ -133,7 +133,7 @@ export class TeamAdditions {
     const heading = node(doc, 'header', 'team-card-heading');
     heading.append(node(doc, 'h3', 'team-outside-name', name),
       node(doc, 'span', 'team-outside-runtime', row.runtime === 'hosted' ? 'Hosted' : "On Tony's Mac"));
-    const button = node(doc, 'button', 'team-link', '+ Add to this team');
+    const button = node(doc, 'button', 'choice-chip team-outside-add', '+ Add to this team');
     button.type = 'button';
     button.dataset.addActor = row.id;
     button.setAttribute('aria-label', `Add ${name} to this team`);
