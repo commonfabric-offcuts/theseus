@@ -14,6 +14,7 @@ import { glyph } from './glyphs.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
+const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread]`;
 const EDITOR = 'input, textarea, select, [contenteditable]';
 
 function flashKeptRow(row) {
@@ -549,7 +550,7 @@ export class OpenDossiers {
     const fromHide = active === this.popupHide || active === this.rail?.hideQuiet;
     const headingUndo = undo && event.target === active && (active === this.button || active === this.heading || fromHide);
     if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || this.editorsOwnInput(event.target) ||
-        writing(event.target) && !event.target.closest(ROW) && !headingUndo) return;
+        writing(event.target) && !event.target.closest(ROW_CONTROL) && !headingUndo) return;
     if (undo) {
       if ((fromHide || !active?.closest('#things, #outline, #notebook-sheet-dialog')) && this.undo?.(headingUndo)) {
         event.preventDefault();
@@ -800,7 +801,8 @@ export class OpenDossiers {
       const menu = this.activeMenu?.anchor === button ? this.activeMenu : null;
       lostFocus ||= Boolean(page.tag && (item.contains(before) || menu?.root?.contains(before)));
       menu?.close(false);
-      if (this.doc.activeElement === button) {
+      if (item.contains(this.doc.activeElement)) {
+        if (this.doc.activeElement !== button) button.focus({ preventScroll: true });
         foldDossierRow(button, button, sibling => page.items.has(sibling.querySelector(ROW)?.dataset.openDossier));
         this.markRailFocus();
       }
@@ -808,7 +810,8 @@ export class OpenDossiers {
       rows.delete(id);
     }
     const active = this.doc.activeElement;
-    const focused = list.contains(active) && active?.matches(ROW) ? active : null;
+    const focused = list.contains(active) && active?.matches(ROW_CONTROL) ? active : null;
+    let restoreFocus = focused;
     const ring = focused?.matches(':focus-visible');
     let next = list.firstElementChild;
     for (const row of page.items.values()) {
@@ -822,13 +825,21 @@ export class OpenDossiers {
         if (row.unread) controls.unread.dataset.lands = 'unread';
         else delete controls.unread.dataset.lands;
       }
+      if (controls.unreadAction) {
+        if (controls.unreadAction === focused && !row.unread) restoreFocus = controls.button;
+        controls.unreadAction.hidden = !row.unread;
+        const name = `Go to first unread in ${row.title}`;
+        if (controls.unreadAction.getAttribute('aria-label') !== name)
+          controls.unreadAction.setAttribute('aria-label', name);
+      }
       if (controls.item !== next) list.insertBefore(controls.item, next);
       next = controls.item.nextElementSibling;
     }
-    // Moving an existing row with insertBefore can blur it. Restore focus
-    // only when this paint displaced the focused row directly to the body.
-    if (focused && list.contains(focused) && this.doc.activeElement === this.doc.body)
-      focused.focus({ preventScroll: true, ...(ring && { focusVisible: true }) });
+    // A reorder can blur the focused control. When the unread action goes
+    // away, its dossier row keeps the place.
+    if (restoreFocus && list.contains(restoreFocus) &&
+        (this.doc.activeElement === this.doc.body || restoreFocus !== focused && this.doc.activeElement === focused))
+      restoreFocus.focus({ preventScroll: true, ...(ring && { focusVisible: true }) });
     if (lostFocus && view.box.isConnected && this.doc.activeElement === this.doc.body)
       (list.querySelector(ROW) ?? this.rail?.part.disclosure)?.focus({ preventScroll: true });
     const remaining = Math.max(0, (page.listCount ?? 0) - page.items.size);
@@ -848,24 +859,33 @@ export class OpenDossiers {
     const controls = makeDossierListRow(this.doc, 'button', { folder: rail });
     controls.button.type = 'button';
     controls.button.dataset.openDossier = id;
-    if (rail || this.hideDossiers) {
+    item.append(controls.button);
+    if (this.hideDossiers) {
+      const action = controls.unreadAction = element(this.doc, 'button', 'open-dossier-unread-action');
+      action.type = 'button';
+      action.hidden = true;
+      action.title = UNREAD_TIP;
+      action.dataset.openDossierUnread = id;
+      controls.unread.classList.add('unread-count');
+      action.append(controls.unread);
+      action.onclick = () => this.land(controls.button, true).catch(this.failed);
+      item.append(action);
+    } else if (rail) {
       controls.unread.classList.add('unread-count');
       controls.unread.title = UNREAD_TIP;
       controls.button.onkeydown = event => {
         if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Enter' ||
             event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         const unread = Boolean(this.rowProjection(controls.button)?.unread);
-        if (this.hideDossiers && !unread) return;
         event.preventDefault();
         event.stopPropagation();
         this.land(controls.button, unread).catch(this.failed);
       };
     }
     controls.button.onclick = event => {
-      const unread = this.hideDossiers ? landsOnUnread(event.target) : rail && landsOnUnread(event.target, event);
+      const unread = !controls.unreadAction && rail && landsOnUnread(event.target, event);
       this.land(controls.button, unread).catch(this.failed);
     };
-    item.append(controls.button);
     return { item, ...controls };
   }
 
@@ -879,7 +899,8 @@ export class OpenDossiers {
   }
 
   markRailFocus() {
-    const id = this.doc.activeElement?.dataset?.openDossier;
+    const active = this.doc.activeElement?.dataset;
+    const id = active?.openDossier ?? active?.openDossierUnread;
     if (id || !this.railPage.items.size) this.setCurrent(id ?? null);
     this.ringRailDossier(id);
   }

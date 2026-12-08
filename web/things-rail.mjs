@@ -548,6 +548,7 @@ export class ThingsRail {
         // Several images can share their message's link; the attachment
         // identity keeps each picture its own cursor place across refresh.
         const identity = el.dataset.openDossier ? 'dossier:' + el.dataset.openDossier :
+          el.dataset.openDossierUnread ? 'dossier-unread:' + el.dataset.openDossierUnread :
           el.dataset.railImage ? 'image:' + el.dataset.railImage :
           el.dataset.railFile ? 'file:' + el.dataset.railFile : el.getAttribute('href') ?? el.textContent.trim();
         rows.push({ el, level: 2, set: part.details, key: `section:${key}|${identity}`, parent: summary });

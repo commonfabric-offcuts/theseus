@@ -479,7 +479,9 @@ export class DossierSetMenu {
       }
       const who = count === 1 && undoTitle ? `“${undoTitle}”` : dossierCount(moved || count);
       const words = action === 'stack.trash' ? `Moved ${who} to Trash` :
-        action === 'unstar-kept' ? `Unstarred${moved ? ' and archived' : ''} ${who}` : `Archived ${who}`;
+        action === 'unstar-kept' ? (moved > 0 && moved < count
+          ? `Unstarred ${dossierCount(count)} · archived ${dossierCount(moved)}`
+          : `Unstarred${moved ? ' and archived' : ''} ${who}`) : `Archived ${who}`;
       this.message(words, undo && { label: 'Undo', act: undo }, undoTitle ?? '');
       entry.notice = this.notice;
       return;
@@ -641,7 +643,8 @@ export class DossierSetMenu {
         moved = changes.filter(({ message_id, acts }) => {
           const position = positions?.get(message_id);
           if (position?.below !== true || position.trashed || position.starred.length) return false;
-          if (action === 'unstar-kept') return operation.keptRoots.has(message_id) && !handles.dossierInFeed?.(message_id);
+          if (action === 'unstar-kept')
+            return position.aside_keep !== true && operation.keptRoots.has(message_id) && !handles.dossierInFeed?.(message_id);
           const revision = acts?.[0]?.after_revision;
           return Number.isSafeInteger(revision) && position.aside_revision === revision;
         }).length;

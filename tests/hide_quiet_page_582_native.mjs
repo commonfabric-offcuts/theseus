@@ -38,6 +38,9 @@ try {
     const star = await control({ method: 'stack_act', sender: actor, kind: 'message.star',
       message_id: starred, args: { starred: true }, operation_id: topic + '-star' });
     assert.equal(star.status, 'committed', JSON.stringify(star));
+    const secondStar = await control({ method: 'stack_act', sender: actor, kind: 'message.star',
+      message_id: shown, args: { starred: true }, operation_id: topic + '-second-star' });
+    assert.equal(secondStar.status, 'committed', JSON.stringify(secondStar));
     const wait = await control({ method: 'stack_act', sender: actor, kind: 'stack.cover',
       message_id: waiting, args: { nature: 'Decision', waiting: [{ text: 'Choose a trail', default: 'Upper trail' }] },
       operation_id: topic + '-wait' });
@@ -112,6 +115,7 @@ try {
       await press(row(kept));
       await section(kept).waitFor();
       await page.waitForFunction(id => document.activeElement?.closest('.reply-stack')?.dataset.dossier === id, kept);
+      await section(kept).and(page.locator('[data-open-dossier-focus]')).waitFor();
       const persistedFrames = await page.evaluate(from => quietFrames.slice(from), beforePersistedReturn);
       if (reducedMotion === 'no-preference') {
         assert.equal(persistedFrames.filter(({ root, timing, frames }) =>
@@ -165,7 +169,16 @@ try {
 
       const marks = await control({ method: 'mark', message_ids: [unread], marked: true, operation_id: topic + '-mark' });
       assert.equal(marks[0].marked, true);
-      await row(unread).locator('.open-dossier-unread[data-lands]').waitFor();
+      const unreadAction = row(unread).locator('..').locator('button.open-dossier-unread-action');
+      await unreadAction.waitFor();
+      const unreadTitle = await row(unread).locator('.open-dossier-title').textContent();
+      assert.equal(await unreadAction.getAttribute('aria-label'), `Go to first unread in ${unreadTitle}`);
+      await unreadAction.focus();
+      await control({ method: 'mark', message_ids: [unread], marked: false, operation_id: topic + '-read-in-another-view' });
+      await unreadAction.waitFor({ state: 'hidden' });
+      await page.waitForFunction(id => document.activeElement?.dataset.openDossier === id, unread);
+      await control({ method: 'mark', message_ids: [unread], marked: true, operation_id: topic + '-mark-again' });
+      await unreadAction.waitFor();
       const hide = roster.getByRole('button', { name: 'Hide quiet', exact: true });
       const feedback = hide.locator('.open-dossiers-hide-answer');
       const expectedSize = phone ? 44 : 26;
@@ -208,18 +221,47 @@ try {
         await row(shown).and(roster.locator('[data-kept]')).waitFor();
         await section(shown).waitFor({ state: 'hidden' });
         assert.equal(await row(shown).evaluate(button => document.activeElement === button), true);
+        await unreadAction.focus();
         await page.keyboard.press('Meta+z');
         await section(shown).waitFor();
         await row(shown).and(roster.locator(':not([data-kept])')).waitFor();
       }
 
-      await press(row(unread).locator('.open-dossier-title'));
+      await row(unread).focus();
+      await page.keyboard.press('Enter');
       await row(unread).and(roster.locator('[data-kept]')).waitFor();
       await section(unread).waitFor({ state: 'hidden' });
-      await press(row(unread).locator('.open-dossier-unread[data-lands]'));
+      await unreadAction.waitFor();
+      await row(unread).focus();
+      await page.keyboard.press(phone ? 'Tab' : 'ArrowDown');
+      assert.equal(await unreadAction.evaluate(button => document.activeElement === button), true,
+        await unreadAction.evaluate(button => JSON.stringify({ button: button.outerHTML, focused: document.activeElement.outerHTML.slice(0, 400) })));
+      await page.keyboard.press('Enter');
       await section(unread).waitFor();
       await page.waitForFunction(id => document.activeElement?.closest('.reply-stack')?.dataset.dossier === id, unread);
       await openRoster();
+
+      if (!phone) {
+        for (const id of [starred, shown]) {
+          await press(row(id));
+          await row(id).and(roster.locator('[data-kept]')).waitFor();
+        }
+        await row(shown).click({ modifiers: ['Shift'] });
+        await row(starred).click({ modifiers: ['Meta'] });
+        assert.equal(await roster.locator('[aria-selected=true]').count(), 2);
+        await row(starred).press('Shift+F10');
+        const selected = page.getByRole('menu', { name: '2 dossiers selected', exact: true });
+        await selected.getByRole('menuitem', { name: 'Unstar 2', exact: true }).click();
+        const notice = page.locator('.dossier-set-notice');
+        await notice.getByRole('status', { name: 'Unstarred 2 dossiers', exact: true }).waitFor();
+        for (const id of [starred, shown]) {
+          await row(id).and(roster.locator('[data-kept]:not([data-title-star])')).waitFor();
+          await section(id).waitFor({ state: 'hidden' });
+        }
+        await page.keyboard.press('Escape');
+        await press(row(shown));
+        await row(shown).and(roster.locator(':not([data-kept])')).waitFor();
+      }
 
       await press(row(shown).locator('.open-dossier-title'));
       await row(shown).and(roster.locator('[data-kept]')).waitFor();

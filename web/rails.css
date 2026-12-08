@@ -348,6 +348,16 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 .open-dossier-unread.unread-count[data-lands]{--unread-ink:var(--stack-new,var(--alert));margin-left:0;
   color:var(--unread-ink);background:color-mix(in srgb,var(--unread-ink) 14%,transparent);outline:1px solid transparent;outline-offset:-1px}
 .open-dossier-unread.unread-count[data-lands]:hover{background:color-mix(in srgb,var(--unread-ink) 24%,transparent);outline-color:var(--unread-ink)}
+.open-dossiers-rows>li:not([hidden]):has(>.open-dossier-unread-action:not([hidden])){
+  display:grid;grid-template-columns:minmax(0,1fr) auto}
+.open-dossiers-rows>li:has(>.open-dossier-unread-action:not([hidden]))>.open-dossier-row{
+  grid-template-columns:.8rem minmax(0,1fr)}
+.open-dossier-unread-action:not([hidden]){display:grid;place-items:center;padding:0 .4rem;
+  min-width:2rem;border:0;border-radius:.35rem;background:transparent;touch-action:pan-y pinch-zoom}
+.open-dossier-unread-action:hover>.unread-count[data-lands]{background:color-mix(in srgb,var(--unread-ink) 24%,transparent);
+  outline-color:var(--unread-ink)}
+.open-dossier-unread-action:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.open-dossiers-rows>li[data-swipe-band]>.open-dossier-unread-action{visibility:hidden}
 .open-dossiers-status,.open-dossiers-more{margin:.25rem .35rem;color:var(--muted);font-size:.78rem}
 .open-dossiers-more{min-height:2rem}
 @media(max-width:760px){

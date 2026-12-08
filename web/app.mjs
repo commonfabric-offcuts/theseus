@@ -4925,6 +4925,7 @@ async function jumpOpenDossier(root, still = () => true) {
   if (!header.hasAttribute('tabindex')) header.tabIndex = -1;
   header.focus({ preventScroll: true });
   openDossiers?.setCurrent(root);
+  openDossiers?.ringRailDossier(root);
   return true;
 }
 
