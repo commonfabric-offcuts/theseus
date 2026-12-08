@@ -4448,10 +4448,13 @@ async function editMessageInCard(id) {
     await writing.resume();
   } catch (error) {
     if (stillEditing()) status(error);
-    await session.writing?.abandon();
+    if (session.writing?.started) await session.writing.abandon();
     leaveEdit(session);
   } finally {
-    if (messageEdit === session && !session.host) leaveEdit(session);
+    if (!session.host) {
+      session.writing?.close();
+      leaveEdit(session);
+    }
   }
 }
 // The Reader's More menu edits its current source. When a source has no feed
@@ -4487,8 +4490,12 @@ async function editMessage(id, opener) {
 function leaveEdit(session, { closing = false } = {}) {
   if (messageEdit !== session) return;
   messageEdit = null;
-  session.writing?.close();
   if (!session.presentation) {
+    if (session.host) {
+      session.writing.cancelDraft();
+      // Finish keeping the last input before releasing the device's store.
+      session.writing.serial.then(() => session.writing.close());
+    }
     const remove = () => {
       session.host?.remove();
       if (session.opener) delete session.opener.dataset.cardEdit;
@@ -4497,6 +4504,7 @@ function leaveEdit(session, { closing = false } = {}) {
     if (!closing && !retired && session.opener?.isConnected) session.opener.focus({ preventScroll: true });
     return;
   }
+  session.writing.close();
   reader.stopEdit();
   if (closing) return;
   if (session.opened && registry.isSourceCurrent(session.presentation)) { run(() => reader.close()); return; }
@@ -5516,7 +5524,10 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       }
       if (key.startsWith('edit:')) return messageEdited(key, version, read, current);
       // The edit session of one of the person's messages moved (docs/message-edit.md): another device may have taken it.
-      if (key.startsWith('edit_session:')) { if (messageEdit?.id === key.slice(13)) messageEdit.writing?.sessionChanged(version); return true; }
+      if (key.startsWith('edit_session:')) {
+        if (!messageEdit?.writing) return true;
+        if (messageEdit?.id === key.slice(13)) messageEdit.writing.sessionChanged(version); return true;
+      }
       if (key !== 'neighbors') {
         const done = await views.refresh(key, version, read, current);
         const retiredRevision = views.topic?.retired_revision ?? 0;
