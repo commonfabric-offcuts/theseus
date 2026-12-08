@@ -36,6 +36,57 @@ class HealthCase(HostedFixture):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def light(self, actor="owner"):
+        answer = self.store.view(actor, "health_light", {})
+        self.assertNotIn("error", answer, answer)
+        return answer["red"]
+
+    def health(self, actor="owner"):
+        answer = self.store.view(actor, "health", {})
+        self.assertNotIn("error", answer, answer)
+        return answer
+
+    def agent(self, actor_id="agent-a", reader="owner"):
+        return next(item for item in self.health(reader)["agents"] if item["actor_id"] == actor_id)
+
+    def conversation(self):
+        return self.sql("SELECT id FROM topics WHERE workspace_id='w1' AND kind='conversation'")[0][0]
+
+    def notices(self):
+        """Theseus's notices, oldest first, as (topic, body)."""
+        return self.sql("SELECT topic_id,body FROM messages WHERE author_id='theseus' ORDER BY seq")
+
+    def miss(self, outcome="unavailable", reason="route_unavailable"):
+        """One wake to agent-a that did not get through, then on to when the next is due."""
+        claim = self.claim_now()
+        result = self.store.finish_wake(self.hosting, self.runner, claim["claim_token"], outcome, reason=reason)
+        self.assertEqual(result["status"], "settled", result)
+        self.now = max(self.now + 1000, result["next_due_ms"] or 0)
+        self.fresh_lease()
+
+    def failing(self, times=FAILING_AFTER, **args):
+        for _ in range(times):
+            self.miss(**args)
+
+    def part(self, present):
+        """The owner takes agent-a off the topic t1, or puts it back."""
+        self.serial += 1
+        topic = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]
+        result = self.store.command("owner", {
+            "v": 1, "instance_id": "test-instance", "operation_id": "op-part%d" % self.serial, "kind": "participation.set",
+            "target": {"topic_id": "t1"}, "expected": {"topic_revision": topic["version"], "authority": dict(self.pin)},
+            "args": {"actor_id": "agent-a", "present": present}})
+        self.assertEqual(result.get("status"), "committed", result)
+
+    def deliveries_of(self, body_start):
+        return self.sql("SELECT d.recipient_id,d.state FROM deliveries d JOIN messages m ON m.id=d.message_id "
+                        "WHERE m.author_id='theseus' AND m.body LIKE ? ORDER BY d.recipient_id", (body_start + "%",))
+
+
+@own_cases
+class CodexQuotaHealthCase(HostedFixture):
+    health = HealthCase.health
+
     def test_codex_quota_forecast_warns_then_clears_after_a_reset_or_account_change(self):
         from aim_next.codex_quota import fingerprint
 
@@ -104,53 +155,6 @@ class HealthCase(HostedFixture):
         self.store.record_hosted_quota(self.hosting, token, child, account, initial, preserve=receipt["invalidated"])
         row, = self.health()["codex_quotas"]
         self.assertEqual((row["status"], row["windows"]), ("unavailable", []))
-
-    def light(self, actor="owner"):
-        answer = self.store.view(actor, "health_light", {})
-        self.assertNotIn("error", answer, answer)
-        return answer["red"]
-
-    def health(self, actor="owner"):
-        answer = self.store.view(actor, "health", {})
-        self.assertNotIn("error", answer, answer)
-        return answer
-
-    def agent(self, actor_id="agent-a", reader="owner"):
-        return next(item for item in self.health(reader)["agents"] if item["actor_id"] == actor_id)
-
-    def conversation(self):
-        return self.sql("SELECT id FROM topics WHERE workspace_id='w1' AND kind='conversation'")[0][0]
-
-    def notices(self):
-        """Theseus's notices, oldest first, as (topic, body)."""
-        return self.sql("SELECT topic_id,body FROM messages WHERE author_id='theseus' ORDER BY seq")
-
-    def miss(self, outcome="unavailable", reason="route_unavailable"):
-        """One wake to agent-a that did not get through, then on to when the next is due."""
-        claim = self.claim_now()
-        result = self.store.finish_wake(self.hosting, self.runner, claim["claim_token"], outcome, reason=reason)
-        self.assertEqual(result["status"], "settled", result)
-        self.now = max(self.now + 1000, result["next_due_ms"] or 0)
-        self.fresh_lease()
-
-    def failing(self, times=FAILING_AFTER, **args):
-        for _ in range(times):
-            self.miss(**args)
-
-    def part(self, present):
-        """The owner takes agent-a off the topic t1, or puts it back."""
-        self.serial += 1
-        topic = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]
-        result = self.store.command("owner", {
-            "v": 1, "instance_id": "test-instance", "operation_id": "op-part%d" % self.serial, "kind": "participation.set",
-            "target": {"topic_id": "t1"}, "expected": {"topic_revision": topic["version"], "authority": dict(self.pin)},
-            "args": {"actor_id": "agent-a", "present": present}})
-        self.assertEqual(result.get("status"), "committed", result)
-
-    def deliveries_of(self, body_start):
-        return self.sql("SELECT d.recipient_id,d.state FROM deliveries d JOIN messages m ON m.id=d.message_id "
-                        "WHERE m.author_id='theseus' AND m.body LIKE ? ORDER BY d.recipient_id", (body_start + "%",))
-
 
 @own_cases
 class MailWatcherCase(HealthCase):
