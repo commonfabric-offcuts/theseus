@@ -120,17 +120,53 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     if (width === 390) assert.ok((await card.locator('.person-pill button').boundingBox()).height >= 44);
     await card.getByText('The carry includes the native check.', { exact: true }).waitFor();
+    const agentScopes = page.getByRole('radiogroup', { name: 'Agents shown', exact: true });
+    const thisTeam = agentScopes.getByRole('radio', { name: /^This team · \d+$/ });
+    const allAgents = agentScopes.getByRole('radio', { name: /^All agents · \d+$/ });
+    const controls = page.locator('.topic-agents-controls');
+    const grid = page.locator('.topic-agents-page .team-grid');
+    const verifiedScope = async (chosen, other) => {
+      assert.equal(await chosen.getAttribute('aria-checked'), 'true');
+      assert.equal(await other.getAttribute('aria-checked'), 'false');
+      assert.equal(await chosen.evaluate(button => button.tabIndex), 0);
+      assert.equal(await other.evaluate(button => button.tabIndex), -1);
+      assert.match(await chosen.locator('.topic-agents-count').innerText(), /^\d+$/);
+      assert.equal(await chosen.evaluate(button => getComputedStyle(button).borderBottomWidth), '2px');
+      assert.equal(await other.evaluate(button => getComputedStyle(button).borderBottomColor), 'rgba(0, 0, 0, 0)');
+    };
+    assert.equal(await controls.evaluate(node => getComputedStyle(node).borderBottomWidth), '1px');
+    const controlsBox = await controls.boundingBox();
+    const gridBox = await grid.boundingBox();
+    assert.ok(Math.abs(controlsBox.x - gridBox.x) < 1 && Math.abs(controlsBox.width - gridBox.width) < 1);
+    assert.equal(await thisTeam.locator(width === 390 ? '.topic-agents-short' : '.topic-agents-wide').innerText(),
+      width === 390 ? 'Team' : 'This team');
+    if (await allAgents.isVisible()) {
+      await verifiedScope(thisTeam, allAgents);
+      const initial = await thisTeam.boundingBox();
+      assert.ok(initial.height >= 44);
+      await feed.focus();
+      await page.keyboard.press('Tab');
+      assert.equal(await thisTeam.evaluate(button => button === document.activeElement), true);
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await allAgents.evaluate(button => button === document.activeElement), true);
+      await verifiedScope(allAgents, thisTeam);
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      assert.equal(await allAgents.evaluate(button => button === document.activeElement), true);
+      await page.keyboard.press('ArrowLeft');
+      await verifiedScope(thisTeam, allAgents);
+      assert.deepEqual(await thisTeam.boundingBox(), initial);
+    }
     for (const palette of ['quiet', 'vivid']) {
       await page.evaluate(color => { document.documentElement.dataset.agentColors = color; }, palette);
       await page.screenshot({ path: join(output, `agents-${width}-${colorScheme}-${palette}.png`) });
-    }
-    const allAgents = page.getByRole('button', { name: /^(All agents|All) ·/ });
-    if (await allAgents.isVisible()) {
-      await follow(allAgents);
-      assert.equal(await allAgents.getAttribute('aria-pressed'), 'true');
-      const thisTeam = page.getByRole('button', { name: /^(This team|Team) ·/ });
-      await follow(thisTeam);
-      assert.equal(await thisTeam.getAttribute('aria-pressed'), 'true');
+      if (await allAgents.isVisible()) {
+        await follow(allAgents);
+        await verifiedScope(allAgents, thisTeam);
+        await page.screenshot({ path: join(output, `agents-${width}-${colorScheme}-${palette}-all.png`) });
+        await follow(thisTeam);
+        await verifiedScope(thisTeam, allAgents);
+      }
     }
     const gear = card.getByRole('button', { name: /Setup for/ });
     await follow(gear);

@@ -197,13 +197,19 @@ const el = (doc, tag, cls, words) => {
 };
 
 function scopeLabel(button, label, short, count = null) {
-  const suffix = Number.isSafeInteger(count) ? ` · ${count}` : '';
-  button.setAttribute('aria-label', label + suffix);
-  const compact = el(button.ownerDocument, 'span', 'topic-agents-short', short + suffix);
-  const wide = el(button.ownerDocument, 'span', 'topic-agents-wide', label + suffix);
+  const doc = button.ownerDocument;
+  const compact = el(doc, 'span', 'topic-agents-short', short);
+  const wide = el(doc, 'span', 'topic-agents-wide', label);
+  const counted = Number.isSafeInteger(count);
+  button.setAttribute('aria-label', counted ? `${label} · ${count}` : label);
   compact.setAttribute('aria-hidden', 'true');
   wide.setAttribute('aria-hidden', 'true');
   button.replaceChildren(wide, compact);
+  if (counted) {
+    const badge = el(doc, 'span', 'topic-agents-count', String(count));
+    badge.setAttribute('aria-hidden', 'true');
+    button.append(badge);
+  }
 }
 
 const topicAgent = row => row.kind !== 'person' && !row.retired && row.seat_state !== 'ended';
@@ -286,15 +292,25 @@ export class TeamPage {
       controls.classList.add('topic-agents-controls');
       controls.append(this.back);
       const scope = el(doc, 'div', 'topic-agents-scope');
-      scope.setAttribute('role', 'group');
+      scope.setAttribute('role', 'radiogroup');
       scope.setAttribute('aria-label', 'Agents shown');
-      this.thisTeam = el(doc, 'button', 'team-filter', 'This team');
-      this.allAgents = el(doc, 'button', 'team-filter', 'All agents');
+      this.thisTeam = el(doc, 'button', 'topic-agents-tab', 'This team');
+      this.allAgents = el(doc, 'button', 'topic-agents-tab', 'All agents');
       for (const button of [this.thisTeam, this.allAgents]) {
         button.type = 'button';
+        button.setAttribute('role', 'radio');
         button.onclick = () => this.showOutside(button === this.allAgents);
         scope.append(button);
       }
+      this.selectScope(false);
+      scope.addEventListener('keydown', event => {
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        const other = event.target === this.thisTeam ? this.allAgents : this.thisTeam;
+        if (other.hidden) return;
+        event.preventDefault();
+        other.focus();
+        other.click();
+      });
       controls.append(scope);
     } else {
       backHost.append(this.back);
@@ -312,10 +328,17 @@ export class TeamPage {
     host.append(this.sheet);
   }
 
+  selectScope(outside) {
+    for (const button of [this.thisTeam, this.allAgents]) {
+      const selected = (button === this.allAgents) === outside;
+      button.setAttribute('aria-checked', String(selected));
+      button.tabIndex = selected ? 0 : -1;
+    }
+  }
+
   showOutside(outside) {
     this.outside = outside;
-    this.thisTeam.setAttribute('aria-pressed', String(!outside));
-    this.allAgents.setAttribute('aria-pressed', String(outside));
+    this.selectScope(outside);
     this.additions.details.open = outside;
     this.additions.details.hidden = !outside || !this.additions.snapshot;
     this.paint();
