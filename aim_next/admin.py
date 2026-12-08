@@ -24,6 +24,12 @@ class Parser(argparse.ArgumentParser):
 def _parser():
     parser = Parser(prog="aim-next-admin", add_help=False)
     verbs = parser.add_subparsers(dest="verb", parser_class=Parser)
+    fresh = verbs.add_parser("bootstrap")
+    fresh.add_argument("--roster", required=True)
+    fresh.add_argument("--destination", required=True)
+    fresh.add_argument("--origin", required=True)
+    fresh.add_argument("--codex-executable")
+    fresh.add_argument("--template", action="append", default=[])
     upgrade = verbs.add_parser("migrate", add_help=False)
     upgrade.add_argument("--db", required=True)
     upgrade.add_argument("--instance", required=True)
@@ -94,6 +100,10 @@ def _record(path):
 
 
 def _run(options):
+    if options.verb == "bootstrap":
+        from .bootstrap import bootstrap
+
+        return bootstrap(options.roster, options.destination, options.origin, options.codex_executable, options.template)
     if options.verb == "dev-copy":
         return create_dev_copy(options.bundle, options.bundle_digest, options.destination)
     if options.verb == "migrate":
@@ -141,10 +151,12 @@ def main(argv=None, *, stdout=None, stderr=None):
         if options.verb is None or any(not Path(path).is_absolute() for path in (
                 getattr(options, "db", "/"), getattr(options, "binding", "/"), getattr(options, "profile", "/"),
                 getattr(options, "record", "/"), getattr(options, "seed", "/"),
-                getattr(options, "bundle", "/"), getattr(options, "destination", "/"))):
+                getattr(options, "bundle", "/"), getattr(options, "roster", "/"),
+                getattr(options, "destination", "/"))):
             raise ValueError("absolute paths")
     except ValueError:
-        stderr.write("usage: aim-next-admin migrate --db /abs/db --instance ID --binding /abs/profile.json [--to VERSION]\n"
+        stderr.write("usage: aim-next-admin bootstrap --roster /abs/team.json --destination /abs/new-instance --origin HTTPS_ORIGIN [--codex-executable /abs/codex --template NAME=/abs/home]\n"
+                     "       aim-next-admin migrate --db /abs/db --instance ID --binding /abs/profile.json [--to VERSION]\n"
                      "       aim-next-admin add-actor --profile /abs/profile.json --id ID --kind human|agent --name NAME\n"
                      "       aim-next-admin passkey-setup-link --profile /abs/profile.json --person ID --origin HTTPS_ORIGIN\n"
                      "       aim-next-admin passkey-list --profile /abs/profile.json --person ID\n"
