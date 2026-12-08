@@ -391,7 +391,8 @@ test('a marked card keeps the whole name together and puts Unread beside the tim
   paintAuthor(author, 'agent-👨‍👩‍👧', sent, false);
   assert.equal(author.children[1].children[1].textContent, 'Yesterday 3:04 PM');
   paintAuthor(author, 'alice', null, true);
-  assert.deepEqual(shape(), [['author-name', 'alice'], ['unread-mark', 'Unread'], ['sr-only', ', marked unread']]);
+  assert.deepEqual(shape(), [['author-name', 'alice'], ['unread-mark'], ['sr-only']]);
+  assert.deepEqual(author.children.slice(1).map(child => child.textContent), ['Unread', ', marked unread']);
 });
 
 test('a superseded open cannot discard the current reading open deferred until focus', async t => {

@@ -276,8 +276,9 @@ test('a whisper card\'s name says the marks of what it carries, as the words of 
   const host = document.createElement('article'); host.className = 'message-card';
   const author = document.createElement('div'), metadata = document.createElement('span');
   const time = document.createElement('time'); time.textContent = '6:50 AM';
+  const unread = document.createElement('span'); unread.className = 'unread-mark'; unread.textContent = 'Unread';
   metadata.className = 'message-time';
-  metadata.append(' · ', time, carriesNode(document, { images: 1, note: true, reply: false }));
+  metadata.append(unread, ' · ', time, carriesNode(document, { images: 1, note: true, reply: false }));
   author.append('tony', metadata); host.append(author);
   const item = { author_id: 'tony', private_to: 'aim-ux', body: 'Is the copy final?' };
   paintWhisperAuthor(author, item, 'tony', document);

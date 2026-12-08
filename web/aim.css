@@ -116,9 +116,10 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
   display: inline-block;
   box-sizing: border-box;
   max-inline-size: 100%;
-  overflow: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
   text-overflow: ellipsis;
-  vertical-align: bottom;
+  vertical-align: baseline;
   white-space: nowrap;
 }
 .message-time:has(> .unread-mark) { display: inline-block; white-space: nowrap; }
