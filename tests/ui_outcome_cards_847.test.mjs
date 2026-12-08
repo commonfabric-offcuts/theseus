@@ -95,8 +95,10 @@ test('945 outcome home keeps the one retained topic owner and never shows empty 
   f.queue.push(f.page([a]));await f.rail.load();
   const row=f.rail.links.get('a'),outcome={id:'w',rail:f.rail,li:{hidden:false},topics:{hidden:false},item:{id:'w',unread:2,addressed:0}};
   const bootstrap={instance_id:'847-test',actor:'reader'};
-  const outline=Object.assign(Object.create(OutlineRail.prototype),{bootstrap,started:true,outcomes:new Map([['w',outcome]]),
-    handles:{route:{kind:'topic',id:'a'},workspaceId:'w',topic:a}});
+  const outline=Object.assign(Object.create(OutlineRail.prototype),{sessionFenced:()=>false,sessionMarker:()=>undefined,newOutcomeLine(){},
+    outcomes:new Map(),handles:{route:{kind:'topic',id:'a'},workspaceId:'w',topic:a}});
+  outline.initialize(bootstrap,20);
+  outline.outcomes.set('w',outcome);
   assert.equal(outline.topicsFor(bootstrap,a,20),f.rail,'topic page consumes the already retained owner');
   outline.handles={route:{kind:'workspace',id:'w'},workspaceId:'w',readable:()=>true,outcomeTopics:values=>f.cards.paint(values)};
   f.rail.updateCurrent(null);f.rail.painted=()=>outline.publishTopics();outline.publishTopics();
