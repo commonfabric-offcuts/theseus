@@ -1110,6 +1110,11 @@ included. Own messages
 retain black. Folded words keep at least 4.5:1 contrast across all agent palettes in
 light and dark.
 
+In a dossier's folded message row, the author label keeps its space as the
+preview clips to the rest of the row. A name longer than 12 characters shows
+its first 12 and an ellipsis, and the full name remains available to screen
+readers (item 604).
+
 A folded face is 44px tall on a laptop. On a phone or coarse pointer it is
 56px tall: its successor covers 12px, leaving a reachable 44px strip and the
 folded thumbs-up. A hit box hidden under the successor does not count toward
