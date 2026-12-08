@@ -200,15 +200,15 @@ export class NotebookPage extends DeckPage {
       : this.openPageMenu(at);
     if(menu){this.contextClick=Boolean(event.ctrlKey);event.preventDefault();}
   }
-  load() {
+  load(initialSource = null) {
     if(this.detached)return Promise.resolve(false);
     if(this.openingLoad)return this.openingLoad;
     if(this.writing)return this.loadPage(false);
     // A refresh or second opener needs the same writer, device lock and first paint.
-    this.openingLoad=this.loadPage(true).finally(()=>{this.openingLoad=null;});
+    this.openingLoad=this.loadPage(true, initialSource).finally(()=>{this.openingLoad=null;});
     return this.openingLoad;
   }
-  async loadPage(opening) {
+  async loadPage(opening, initialSource = null) {
     if (opening) {
       try {
         await this.deleteUI?.beforeOpen(this.item);
@@ -224,7 +224,7 @@ export class NotebookPage extends DeckPage {
       this.writing=new NotebookWriting({item:this.item,bootstrap:this.bootstrap,api:this.api,store:this.store,changed:()=>{if(!this.detached)this.writingChanged();this.deleteUI?.changed(this.writing);},
         reconcile:(base,mine,theirs)=>this.mergeIncoming(base,mine,theirs),localActive:()=>Boolean(this.editing&&this.boxChanged(this.editing))});
       if(this.unavailable)this.writing.readOnly=true;
-      await this.writing.open();
+      await this.writing.open(undefined, initialSource);
       if(this.detached)return false;
       await this.deleteUI?.register(this);
       if(this.detached)return false;

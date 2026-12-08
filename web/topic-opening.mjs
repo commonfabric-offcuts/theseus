@@ -7,7 +7,7 @@ const OPENING_CARDS = OPENING_DOSSIERS * 4;
 
 export function openingTopic(route, confirmedTopicId = null) {
   return route?.kind === 'topic' && !topicLinkNeedsLookup(route, confirmedTopicId) &&
-    Object.keys(route).every(key => ['kind', 'id', 'at'].includes(key)) ? route.id : null;
+    Object.keys(route).every(key => ['kind', 'id', 'at', 'page'].includes(key)) ? route.id : null;
 }
 
 export async function readTopicOpening(api, bootstrap, topicId, options) {
@@ -43,7 +43,8 @@ export function confirmTopicOpening(answer, bootstrap, topicId) {
     const editor = answer.editor;
     if (editor !== null && (editor?.instance_id !== bootstrap.instance_id || editor.source_ref?.kind !== 'topic' ||
         editor.source_ref.id !== topicId || editor.destination?.topic_id !== topicId)) return null;
-    return { header, feed, checkpoint: checkpoint.checkpoint, actorCheckpoint: actor.checkpoint, editor };
+    return { header, feed, checkpoint: checkpoint.checkpoint, actorCheckpoint: actor.checkpoint,
+      notebookVersion: checkpoint.covered_versions.notebook, editor };
   } catch {
     return null;
   }

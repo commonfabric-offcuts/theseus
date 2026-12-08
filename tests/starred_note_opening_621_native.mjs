@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { writeFile } from 'node:fs/promises';
+import { Api } from '../web/api.mjs';
+import { notebookActionEnvelope } from '../web/notebook-writing.mjs';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, engine, mode = 'candidate'] = process.argv.slice(2);
+assert.ok(output && ['chromium', 'webkit'].includes(engine));
+const phone = engine === 'webkit', width = phone ? 390 : 1280, targetMs = phone ? 1000 : 500;
+const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const topic = 't-' + '1'.repeat(32), other = 't-' + '2'.repeat(32);
+const item = '621-starred-note', words = 'The note opens while reply recovery continues.';
+const reply = 'An unsent reply to keep in the composer.';
+const revised = 'The note changed before its owning topic opened.';
+const racingRevision = mode === 'revision';
+const report = { engine, width, mode, samples: [], errors: [] };
+let browser, page;
+
+try {
+  const { origin, token, instance_id: instance, actor } = await control({ method: 'ready' });
+  const created = await control({ method: 'navigation_topics', topics: [
+    { id: topic, title: 'Destination notes' }, { id: other, title: 'Starting topic' },
+  ] });
+  assert.ok(created.every(receipt => receipt.status === 'committed'), JSON.stringify(created));
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  const boot = await api.bootstrap();
+  const command = async (kind, target, args, expected) => {
+    const { authority_id, authority_epoch } = boot.authority;
+    const receipt = await api.command({ v: 1, instance_id: instance, operation_id: crypto.randomUUID(), kind, target, args,
+      expected: { ...expected, authority: { authority_id, authority_epoch } } });
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  };
+  await command('memory.create', { item_id: item, owner_scope: { kind: 'topic', id: topic } },
+    { title: 'Starred test note', body: '## First card\n\n' + words + '\n', attachments: [], references: [] }, { item_revision: 0 });
+  const noted = await api.view('memory_current', { item_id: item });
+  const starred = await api.command(notebookActionEnvelope(boot, item, noted, 'memory.star', { starred: true }));
+  assert.equal(starred.status, 'committed', JSON.stringify(starred));
+  await command('draft.save', { draft_id: crypto.randomUUID() }, {
+    topic_id: topic, source_ref: { kind: 'topic', id: topic }, body: reply, generation: crypto.randomUUID(),
+    addressees: [], attachments: [], quotes: [],
+  }, { draft_revision: 0 });
+
+  browser = await browserType.launch({ executablePath: phone ? process.env.AIM_WEBKIT : process.env.AIM_CHROME });
+  const context = await browser.newContext({ viewport: { width, height: 850 }, isMobile: phone, hasTouch: phone,
+    reducedMotion: 'reduce' });
+  await context.addInitScript(({ instance, actor, item, words, revised, racingRevision, topic }) => {
+    localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ w1: true }));
+    const delayed = new WeakSet(), original = IDBIndex.prototype.getAll;
+    IDBIndex.prototype.getAll = function (range, ...args) {
+      const matchesReply = this.name === 'scopedActive' && Array.isArray(range?.lower) &&
+        range.lower[1] === JSON.stringify([instance, actor, 'reply', 'topic', topic, topic]);
+      if (matchesReply) delayed.add(this.objectStore.transaction);
+      return original.call(this, range, ...args);
+    };
+    const complete = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
+    Object.defineProperty(IDBTransaction.prototype, 'oncomplete', { ...complete, set(callback) {
+      complete.set.call(this, event => {
+        if (!delayed.has(this)) return callback?.call(this, event);
+        const sample = window.noteSample;
+        sample.recoveryStarted = performance.now();
+        setTimeout(() => {
+          sample.recoveryFinished = performance.now();
+          callback?.call(this, event);
+        }, 3200);
+      });
+    } });
+    document.addEventListener('click', event => {
+      if (!event.isTrusted || event.target.closest('.ol-page')?.dataset.pageId !== item) return;
+      const sample = window.noteSample = { start: performance.now() };
+      const frame = () => {
+        const body = document.querySelector('#notebook-sheet-dialog[open] .notebook-text');
+        const cards = document.querySelector('#notebook-sheet-dialog[open] .deck-cards');
+        const shown = body?.getClientRects().length ? body.value : cards?.getClientRects().length ? cards.innerText : '';
+        if (racingRevision && shown.includes(words)) sample.stale = true;
+        if (shown.includes(racingRevision ? revised : words)) sample.shown = performance.now();
+        else if (performance.now() - sample.start < 12000) requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    }, true);
+  }, { instance, actor, item, words, revised, racingRevision, topic });
+
+  page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  const traffic = [];
+  if (racingRevision) {
+    let updated = false;
+    await page.route('**/api/view', async route => {
+      const query = route.request().postDataJSON();
+      if (!updated && query.name === 'topic_opening' && query.args.topic_id === topic) {
+        updated = true;
+        await command('memory.revise', { item_id: item }, {
+          title: 'Starred test note', body: '## First card\n\n' + revised + '\n', attachments: [], references: [],
+        }, { item_revision: noted.source_ref.revision });
+      }
+      await route.continue();
+    });
+  }
+  page.on('pageerror', error => report.errors.push(error.message));
+  page.on('request', request => {
+    if (!['/api/view', '/api/command'].includes(new URL(request.url()).pathname)) return;
+    const data = request.postDataJSON();
+    traffic.push({ at: performance.now(), name: data.name ?? data.kind, args: data.args });
+  });
+  const activate = locator => phone ? locator.tap() : locator.click();
+  await page.goto(origin + '/?topic=' + other);
+  await page.locator('body[data-ready=true]').waitFor();
+  for (let pass = 0; pass < (racingRevision ? 1 : 2); pass++) {
+    if (phone) await activate(page.locator('#rail-open'));
+    const star = page.locator('#outline .ol-page[data-page-id="' + item + '"]');
+    await star.waitFor();
+    const clock = await page.evaluate(() => performance.now()), observed = performance.now();
+    const offset = traffic.length;
+    const recorded = mode === 'candidate' ? page.waitForResponse(response =>
+      response.request().method() === 'POST' &&
+      response.request().postDataJSON()?.args?.records?.some(row => row.kind === 'topic_open' && row.topic_id === topic)) : null;
+    recorded?.catch(() => {});
+    await activate(star);
+    await page.waitForFunction(() => window.noteSample?.shown);
+    const { start, shown, recoveryStarted, recoveryFinished, stale } = await page.evaluate(() => window.noteSample);
+    const beforeWords = traffic.slice(offset).filter(entry => entry.at - observed <= shown - clock);
+    const sample = { pass, shownMs: shown - start, recoveryStarted, recoveryFinished,
+      reads: beforeWords.filter(entry => !entry.name.includes('.')).map(entry => entry.name) };
+    report.samples.push(sample);
+    if (racingRevision) assert.equal(stale, undefined, 'the superseded note never paints');
+    if (recorded) {
+      const response = await recorded, saved = await response.json();
+      assert.equal(saved.status, 'committed', JSON.stringify(saved));
+      const row = response.request().postDataJSON().args.records.find(row => row.kind === 'topic_open' && row.topic_id === topic);
+      sample.record = row;
+      assert.ok(row.ready_ms <= targetMs, JSON.stringify(row));
+      assert.ok((row.waits_ms.recovery_discovery ?? 0) <= 50, JSON.stringify(row));
+      assert.deepEqual(row.reads.map(read => read.view).filter(view => ['memory_current', 'editor_state', 'topic_opening'].includes(view)),
+        ['memory_current', 'topic_opening']);
+    }
+    await activate(page.locator('#notebook-sheet-dialog .notebook-sheet-close'));
+    await page.waitForFunction(expected => document.getElementById('inline-writing-body')?.value === expected &&
+      !document.querySelector('#inline-composer').inert && window.noteSample.recoveryFinished, reply);
+    assert.ok(await page.evaluate(() => window.noteSample.recoveryFinished - window.noteSample.recoveryStarted >= 3000));
+    if (pass === 0 && !racingRevision) {
+      if (phone) await activate(page.locator('#rail-open'));
+      await activate(page.locator('#outline a[data-topic-id="' + other + '"]'));
+      await page.waitForFunction(() => document.body.dataset.ready === 'true' &&
+        document.getElementById('topic-title').textContent === 'Starting topic');
+    }
+  }
+  assert.deepEqual(report.errors, []);
+  for (const sample of report.samples) {
+    if (mode === 'control') {
+      assert.ok(sample.shownMs >= 3000 && sample.reads.includes('editor_state'), JSON.stringify(sample));
+      continue;
+    }
+    if (!racingRevision) assert.ok(sample.shownMs <= targetMs, JSON.stringify(sample));
+    assert.equal(sample.reads.filter(name => name === 'memory_current').length, racingRevision ? 2 : 1, JSON.stringify(sample));
+    assert.ok(sample.reads.includes('topic_opening') && !sample.reads.includes('editor_state'), JSON.stringify(sample));
+  }
+} catch (error) {
+  report.failure = error.stack ?? error.message;
+  report.page = await page?.evaluate(() => ({ url: location.href, sample: window.noteSample,
+    title: document.querySelector('#topic-title')?.innerText,
+    sheet: document.querySelector('#notebook-sheet-dialog')?.innerText,
+    notice: document.querySelector('#topic-navigation-status')?.innerText,
+  })).catch(() => null);
+  throw error;
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  await exit;
+  report.fixtureErrors = errors();
+  await writeFile(output, JSON.stringify(report, null, 2) + '\n');
+}
