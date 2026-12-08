@@ -70,6 +70,26 @@ test('Health shows the release age and puts Core\'s gap warning under Needs atte
   }
 });
 
+test('Mail watcher shows running, retrying and the reason when stopped', () => {
+  const sample = { started_ms: NOW - 20 * MIN, since_ms: NOW - 9 * MIN, last_email_posted_ms: NOW - 16 * MIN };
+  for (const [state, red, reason, summary] of [
+    ['watching', false, null, /^Running since .* · Last email posted /],
+    ['retrying', false, null, /^Retrying since .* · Last email posted /],
+    ['retrying', true, null, /^Retrying since .* · Last email posted /],
+    ['stopped', true, 'Gmail rejected the app password.', /^Stopped · Gmail rejected the app password · Last email posted /],
+  ]) {
+    const current = answer({ mail_watcher: { ...sample, state, red, reason } });
+    const line = healthLines(current, { now: NOW }).find(row => row.key === 'mail-watcher');
+    assert.equal(line.label, 'Mail watcher');
+    assert.equal(line.bad, red);
+    assert.match(line.summary, summary);
+    const problems = healthProblems(current, { now: NOW });
+    assert.equal(problems.length, red ? 1 : 0);
+    if (state === 'stopped') assert.deepEqual(problems, ['Mail watcher: Stopped · Gmail rejected the app password.']);
+    else if (red) assert.match(problems[0], /^Mail watcher: Retrying since /);
+  }
+});
+
 test('Signal retries and unconfirmed receipts are visible in Health', () => {
   const value = answer({ red: ['owner_signal'], owner_signal: { queued: 1, sending: 1, retrying: 1, unconfirmed: 1 } });
   assert.deepEqual(healthProblems(value, { now: NOW }), ['Signal to Tony: 1 message will try again, and 1 may not have arrived.']);

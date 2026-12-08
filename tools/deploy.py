@@ -39,7 +39,7 @@ import re
 import select
 import subprocess
 import sys
-from tempfile import mkdtemp
+from tempfile import NamedTemporaryFile, mkdtemp
 import time
 import urllib.error
 import urllib.request
@@ -1056,6 +1056,106 @@ def outcome_summary(config, sha, head, evidence, summary, view, *, seeds=None):
     return written, (place / "speed.json").resolve(), (speed["started_at"], speed["finished_at"])
 
 
+MAIL_WATCHER_SCRIPT = "tools/mail_watcher.py"
+MAIL_WATCHER_LABEL = "com.theseus.mail-watcher"
+
+
+def deploy_git(root, *args):
+    return run(["git", "-C", str(root), *args])
+
+
+def restart_mail_watcher(live, before_kick):
+    target = "gui/%d/%s" % (os.getuid(), MAIL_WATCHER_LABEL)
+    script = live.resolve() / MAIL_WATCHER_SCRIPT
+    if not script.is_file():
+        return {"status": "script-unavailable"}
+    launchctl = ["/bin/launchctl"]
+    try:
+        loaded = run(launchctl + ["print", target], timeout=10)
+        if loaded.returncode == 113 and "Could not find service" in loaded.stderr:
+            return {"status": "not-loaded"}
+        if loaded.returncode != 0:
+            return {"status": "lookup-failed", "exit": loaded.returncode}
+        arguments = re.search(r"^\s+arguments = \{\n(.*?)^\s+\}", loaded.stdout, re.MULTILINE | re.DOTALL)
+        if arguments is None:
+            return {"status": "arguments-unavailable"}
+        # Only the script argument can identify this watcher. Other arguments
+        # and all launchctl output stay out of deployment evidence.
+        argv = arguments.group(1).strip().splitlines()
+        if len(argv) < 3 or argv[2].strip() != str(script):
+            return {"status": "different-checkout"}
+        before_kick()
+        kicked = run(launchctl + ["kickstart", "-k", target], timeout=10)
+        return {"status": "restarted" if kicked.returncode == 0 else "kickstart-failed", "exit": kicked.returncode}
+    except FileNotFoundError:
+        return {"status": "launchctl-unavailable"}
+    except (OSError, subprocess.TimeoutExpired):
+        return {"status": "launchctl-unconfirmed"}
+
+
+def mail_watcher_plan(config, head, sha):
+    path = config.instance / "mail-watcher-deploy.json"
+    try:
+        saved = json.loads(path.read_text())
+        if not isinstance(saved, dict) or not all(re.fullmatch(r"[0-9a-f]{40}", saved[key]) for key in ("commit", "previous")):
+            raise ValueError("missing release commits")
+        if not isinstance(saved["status"], str):
+            raise ValueError("missing restart status")
+    except FileNotFoundError:
+        saved = None
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
+        raise Refused("the mail watcher restart receipt could not be read") from error
+    if saved is not None and saved["commit"] == sha:
+        return saved
+    if head != sha:
+        try:
+            changed = release_check.changed_paths(config.live, head, sha, deploy_git)
+        except release_check.Refused as error:
+            raise Refused(str(error)) from None
+        if MAIL_WATCHER_SCRIPT in changed:
+            return {"commit": sha, "previous": head, "status": "pending"}
+    return None
+
+
+def save_mail_watcher_plan(config, result):
+    # The intent lives beside the instance, across different deploy evidence
+    # directories. Persist it before the checkout move and before launchctl.
+    path = config.instance / "mail-watcher-deploy.json"
+    temporary = None
+    try:
+        with NamedTemporaryFile(mode="w", dir=path.parent, delete=False, encoding="utf-8") as stream:
+            temporary = Path(stream.name)
+            json.dump(result, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(path)
+        directory = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    except OSError as error:
+        raise Refused("the mail watcher restart receipt could not be saved") from error
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def settle_mail_watcher(config, watcher):
+    if watcher["status"] == "pending":
+        def mark_attempted():
+            save_mail_watcher_plan(config, dict(watcher, status="attempted"))
+
+        result = dict(watcher, **restart_mail_watcher(config.live, mark_attempted))
+    elif watcher["status"] == "attempted":
+        # The earlier kickstart may have succeeded before the deploy stopped.
+        result = dict(watcher, status="kickstart-unconfirmed")
+    else:
+        return watcher
+    save_mail_watcher_plan(config, result)
+    return result
+
+
 def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, live_since=None, known_reds=None,
            train=None, github=None, revert=()):
     seed_directory = None if dry else getattr(config, "speed_seed_dir", None)
@@ -1229,6 +1329,9 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     check_people_route(config, sha)
     if dry:
         return
+    watcher = mail_watcher_plan(config, head, sha)
+    if watcher is not None and watcher["status"] == "pending" and head != sha:
+        save_mail_watcher_plan(config, watcher)
     if view is not None:
         enter_deploy(config, evidence, view, planned)
 
@@ -1383,6 +1486,9 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         raise Refused("%s is live but verification evidence was not saved: %s; coordinator recovery required" % (this, error))
     require(passed_verify, "%s did not verify, so no release record was written: %s. %s is live; coordinator recovery required"
             % (this, verified, sha[:12]))
+    if watcher is not None:
+        watcher = settle_mail_watcher(config, watcher)
+        record(evidence, "10-mail-watcher", watcher)
     # The records keep verification time even if evidence or Core writing takes much longer.
     records = before + ([dict(planned, deployed_at=deployed_at, evidence=str(evidence.resolve()))] if planned else [])
     try:
@@ -1398,7 +1504,10 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                        "stderr": wrote.stderr})
         if wrote.returncode != 0:
             break
-    record(evidence, "11-release", {"records": records, "writes": writes})
+    receipt = {"records": records, "writes": writes}
+    if watcher is not None:
+        receipt["mail_watcher"] = watcher
+    record(evidence, "11-release", receipt)
     if writes and writes[-1]["exit"] != 0:
         failed = writes[-1]
         raise Refused("%s is live but the record of release %d was not written (%s); write it, and those after it, "
