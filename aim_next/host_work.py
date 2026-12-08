@@ -148,7 +148,7 @@ def old_tree(path, cutoff, device):
     return True
 
 
-def sweep_test_temp(instance=None):
+def sweep_test_temp(instance=None, *, archive_directory=None):
     result = {"status": "swept", "removed": [], "retained": []}
     _, lease = temp_scope(instance)
     try:
@@ -165,7 +165,7 @@ def sweep_test_temp(instance=None):
                     regular = stat.S_ISREG(initial.st_mode) and initial.st_nlink == 1
                     old = initial.st_mtime < cutoff and (
                         regular or (directory and old_tree(entry, cutoff, root.stat().st_dev)))
-                    if not old or has_open_files(entry):
+                    if not old or (archive_directory is not None and not directory) or has_open_files(entry):
                         result["retained"].append(str(entry))
                         continue
                     current = entry.lstat()
@@ -173,7 +173,11 @@ def sweep_test_temp(instance=None):
                             initial.st_dev, initial.st_ino, initial.st_mtime_ns):
                         result["retained"].append(str(entry))
                         continue
-                    if directory:
+                    if archive_directory is not None:
+                        if not archive_directory(entry):
+                            result["retained"].append(str(entry))
+                            continue
+                    elif directory:
                         shutil.rmtree(entry)
                     else:
                         entry.unlink()

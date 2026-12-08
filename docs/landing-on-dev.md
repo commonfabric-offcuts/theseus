@@ -218,6 +218,33 @@ leaving recent or open paths in place. The receipt names removed paths and
 records available bytes before and after the sweep. Other applications’ temp
 files and unmarked bare fetches stay outside the sweep.
 
+### Periodic SSD archive pass
+
+`cleanup_released_work.py --archive-due` runs one archive pass using the selected
+landing configuration. It uses the latest bound deployment and the existing
+two-release retention window. Eligible declared and hosted evidence,
+published landing attempts and real-data evidence, and recognized loose
+receipts go to `archive_root`. Publication records and landing specifications
+stay in place. The local `.scheduled-archive.jsonl` records archive results
+and available bytes.
+The pass leaves Git worktrees and release disk measurements to publication.
+
+The archive pass defers while a landing, cleanup, or disk comparison holds
+its lock. It requires the archive directory on another volume. An unavailable
+archive leaves sources intact. Each destination and SHA-256 manifest is read
+back before retirement, and a checksum mismatch preserves the source for
+inspection. A rerun can finish retiring a source whose verified copy already
+exists. Existing verification and retention rules apply to scheduled passes.
+
+With an archive configured, old directories in the selected instance's
+marked test-temp root use the same copy and verification path. The test-temp
+lease protects active comparisons. Recent, open or changed entries, Git
+checkouts, and files outside the marked root stay in place.
+
+This entry performs one pass. Tony's current schedule rule requires his
+explicit go-ahead before Review of scheduled execution and before installing
+a timer or hook.
+
 After verifying publication, Build Master saves the completed landing and
 publication receipts under `landing-receipts/<release>/<item>/` in the seat’s
 work directory, before starting the next landing. For both landing kinds,
