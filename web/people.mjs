@@ -63,6 +63,8 @@ export function fillNames(list, people) {
 
 export function nameEntered(field, words) {
   const options = Array.from(field.list?.options ?? []);
+  const exactId = options.find(option => option.value === words && option.dataset.actorId === words);
+  if (exactId) return words;
   const match = options.filter(option => folded(option.value) === folded(words));
   if (match.length > 1 || !match.length && options.some(option =>
     option.dataset.personName && folded(option.dataset.personName) === folded(words))) return null;
@@ -395,7 +397,7 @@ export class PeoplePanel {
       if (this.topicAdd) chip.className = ['choice-chip', 'topic-add-person', this.pill?.({ ...person, actor_id: person.id })].filter(Boolean).join(' ');
       const label = distinctName(person, this.candidates());
       paintActorChoice(chip, person.id, label);
-      markSeatEnded(chip, person.seat_ended, actorName(person));
+      markSeatEnded(chip, person.seat_ended, person.name && actorName(person) !== person.id ? actorName(person) : '');
       chip.disabled = this.busy;
       return chip;
     });

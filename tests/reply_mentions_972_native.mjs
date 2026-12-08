@@ -218,7 +218,9 @@ try {
   if (widths.length) {
     const cynthia = 'p-' + '1'.repeat(32), other = 'p-' + '2'.repeat(32);
     const opaque = /p-[0-9a-f]{32}/i;
-    await control({ method: 'actor_name', actor_id: 'fixture-other-person', name: 'Fixture Person' });
+    for (const [actor_id, name] of [
+      ['fixture-other-person', 'Fixture Person'], ['fixture-outside-agent', 'Outside Guide'], ['fixture-planning-agent', 'Planning Guide'],
+    ]) await control({ method: 'actor_name', actor_id, name });
     const [today] = await control({ method: 'navigation_topics', topics: [{ id: 'today-fixture', title: 'Today' }] });
     assert.equal(today.status, 'committed');
     const agent = await control({ method: 'agent_message', operation_id: '637-grid-agent', sender: facts.agent, member: true,

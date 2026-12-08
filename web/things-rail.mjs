@@ -1068,7 +1068,7 @@ export class ThingsRail {
         if (!this.wide?.matches) this.close(false);
         this.handles.open(target, row.title, link);
       };
-      if (row.item) paintMarks(link, row.item, reader, this.handles.displayPerson);
+      if (row.item) paintMarks(link, row.item, reader);
       if (sub) link.append(sub);
       if (row.topic === here) link.setAttribute('aria-current', 'page');
       return link;
