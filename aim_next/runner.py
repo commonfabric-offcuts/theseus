@@ -6,7 +6,7 @@ import re
 import sqlite3
 import uuid
 
-from . import delivery, machine_health, owner_signal, queue_wake
+from . import codex_quota, delivery, machine_health, owner_signal, queue_wake
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
 from .database_contention import WriteHold, read_refusals
@@ -783,6 +783,26 @@ class Runner:
             db.execute("UPDATE hosted_children SET user_agent=? WHERE id=?", (user_agent, child_id))
             return {"status": "recorded"}, True
         return self._effect(guard, action)
+
+    def record_hosted_quota(self, guard, runner_token, child_id, account, payload=None, partial=False, preserve=()):
+        """Accept the default Codex quota from a child this runner still owns."""
+        _text(child_id, "child_id")
+        if account is not None and (not isinstance(account, str) or re.fullmatch("[0-9a-f]{64}", account) is None):
+            raise RunnerError("INVALID_ARGUMENT", "Use the signed-in account fingerprint")
+        if type(partial) is not bool or not isinstance(preserve, (list, tuple)) or any(name not in codex_quota.WINDOWS for name in preserve):
+            raise RunnerError("INVALID_ARGUMENT", "Name the quota windows to preserve")
+        windows = codex_quota.snapshot(payload)
+
+        def action(db, now):
+            if self._ownership(self._runner_state(db), guard, runner_token, now) != "running":
+                return {"status": "stale"}, False
+            row = self._own_child(db, guard, runner_token, now, child_id)
+            if row is None or row["user_agent"] is None or row["exited_ms"] is not None:
+                return {"status": "stale"}, False
+            changed = codex_quota.record(db, row["codex_home"], account, windows, now, partial=partial, preserve=preserve)
+            return {"status": "recorded" if changed else "unchanged"}, changed
+
+        return self._effect(guard, action, content_unchanged=True)
 
     def end_hosted_child(self, guard, runner_token, child_id, exit_status, cleanup):
         """Record a reaped child's exit once; 'confirmed' means its pipes are closed and it was reaped."""

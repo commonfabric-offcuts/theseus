@@ -65,6 +65,25 @@ function failedPhrase(failing, now) {
 }
 const why = failing => `Why: ${failing.why}.`;
 
+function quotaSummary(quota, now) {
+  if (quota.status === 'reached') return 'Quota reached';
+  if (quota.status === 'unavailable') return 'No recent quota reading';
+  if (!Number.isInteger(quota.runs_out_ms)) return 'No run-out estimate yet';
+  return quota.runs_out_ms <= now
+    ? `May have run out at ${datedTime(quota.runs_out_ms)}`
+    : `Estimated to run out at ${datedTime(quota.runs_out_ms)}`;
+}
+
+function quotaWindow(minutes) {
+  if (minutes % 1440 === 0) return `${minutes / 1440}-day window`;
+  if (minutes % 60 === 0) return `${minutes / 60}-hour window`;
+  return `${minutes}-minute window`;
+}
+
+function quotaWarning(quota) {
+  return quota.status === 'reached' || quota.status === 'warning';
+}
+
 function signalRecipients(answer) {
   const signal = answer.owner_signal;
   return signal?.recipients ?? (signal ? [{ ...signal, recipient: 'tony', name: 'Tony' }] : []);
@@ -91,6 +110,9 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
   if (red.has('runner')) {
     const waiting = routedWaiting.length ? ` ${plural(routedWaiting.length, 'agent has', 'agents have')} work waiting.` : '';
     problems.push(`The agent runner ${runnerPhrase(answer.runner, now)}, so no wakes are going out.${waiting}`);
+  }
+  for (const quota of answer.codex_quotas ?? []) {
+    if (quotaWarning(quota)) problems.push(`Codex quota for ${list(quota.seats)}. ${quotaSummary(quota, now ?? answer.read_ms)}.`);
   }
   if (answer.mail_watcher?.red) {
     const words = mailWatcherPhrase(answer.mail_watcher, now);
@@ -275,6 +297,14 @@ export function healthLines(answer, { now, feed } = {}) {
       summary: ready ? `Ready · webauthn ${helper.version}` : (statusWords[helper.status] ?? 'Not answering'),
       details: ['It checks each passkey sign-in from a phone or another computer.', 'To fix it, follow docs/passkey-helper.md.'] });
   }
+  for (const quota of answer.codex_quotas ?? []) {
+    const details = quota.windows.map(window =>
+      `${quotaWindow(window.minutes)} · ${window.used_percent}% used · Resets at ${datedTime(window.resets_ms)}`);
+    if (Number.isInteger(quota.observed_ms)) details.push(`Last reading at ${datedTime(quota.observed_ms)}.`);
+    lines.push({ group: 'Codex quotas', key: `quota:${quota.seats.join(',')}`, label: list(quota.seats),
+      summary: quotaSummary(quota, now ?? answer.read_ms), details, bad: quotaWarning(quota) });
+  }
+
   for (const agent of answer.agents ?? []) lines.push({ group: 'Agents', key: `agent:${agent.actor_id}`, label: null, ...agentLines(agent, now, runner.live) });
   // The Mac's load and core count are each said, or said to be unreadable; never left out.
   const machine = answer.machine ?? { load: null, cpus: null };

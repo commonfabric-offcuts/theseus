@@ -56,6 +56,30 @@ Counters follow the replay and then the live feed. A keyboard-readable
 list summarizes the stations, trays and shelves. Pause holds the frame.
 Reduced motion shows settled positions without spin or pulses.
 
+### Codex account quotas
+
+Health groups hosted seats that share a Codex home on one account row. It
+labels the row with the seat IDs. Account addresses, credentials and Codex
+home paths stay out of the Health response.
+
+The hosted app-server supplies the default Codex quota's window percentages
+and reset times. The runner reads them on sign-in and every 30 minutes and
+accepts changes from the app-server in between. Core keeps a bounded pair of
+readings for each window of the same signed-in account. An update to one
+window leaves the others' reading times alone. A quota reset, a decrease
+in usage or a changed account starts a new comparison. With at least 30
+minutes of increasing usage between readings, Health estimates when the
+window will reach its limit at that rate. It shows the earliest estimate
+that falls before a reset, warns when it is within 24 hours, and shows
+reached limits separately. Readings older than 90 minutes, or a window
+whose reset has passed, do not produce estimates. If the host cannot supply
+a reading or there is not enough history, Health says so.
+
+The `health` view returns `codex_quotas` with each row's `seats`,
+`observed_ms`, `windows` (duration, percent, reset and optional estimated
+run-out), and derived `status`. The page and `aim-next health` use these
+facts for the same estimate and warning.
+
 ### What the link shows
 
 Every answer the link has is tied to the commit it is true at, and what it

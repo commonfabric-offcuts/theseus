@@ -19,6 +19,24 @@ test('Health shows the Build-role warning when Core keeps the previous queue tar
   assert.deepEqual(healthProblems(answer(), { now: NOW }), []);
 });
 
+test('Codex quotas warn about approaching exhaustion and say when there are no recent readings', () => {
+  const quotas = [
+    { seats: ['build-a', 'build-b'], status: 'warning', observed_ms: NOW,
+      runs_out_ms: NOW + 120 * MIN, windows: [
+        { minutes: 10080, used_percent: 81, resets_ms: NOW + 2000 * MIN },
+      ] },
+    { seats: ['design'], status: 'unavailable', observed_ms: null, runs_out_ms: null, windows: [] },
+  ];
+  const current = answer({ codex_quotas: quotas });
+  assert.match(healthProblems(current, { now: NOW })[0], /^Codex quota for build-a and build-b. Estimated to run out at 11:00 AM/);
+  assert.equal(healthProblems(current, { now: NOW }).length, 1);
+  const [warning, unavailable] = healthLines(current, { now: NOW }).filter(row => row.group === 'Codex quotas');
+  assert.equal(warning.bad, true);
+  assert.match(warning.details[0], /81% used/);
+  assert.equal(unavailable.summary, 'No recent quota reading');
+  assert.equal(unavailable.bad, false);
+});
+
 test('Health shows decimal disk space, the power source, and low readings', () => {
   const sample = { ...answer().machine, disk_free_bytes: 49_990_000_000,
     disk_floor_bytes: 50_000_000_000, disk_drop_gb_per_min: 3.4, power_source: 'battery',

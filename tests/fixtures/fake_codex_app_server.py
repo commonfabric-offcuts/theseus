@@ -204,7 +204,16 @@ class Fake:
             result = {"account": {"type": "chatgpt"}, "requiresOpenaiAuth": True}
         else:
             result = {"account": None, "requiresOpenaiAuth": True}
+        email = self.script.get("account_email")
+        if email and result["account"]:
+            result["account"]["email"] = email
         self.send({"id": request["id"], "result": result})
+
+    def on_account_rateLimits_read(self, request, params):
+        limits = self.script.get("quota_poll")
+        if limits is None:
+            return self.error(request, -32601, "unknown method")
+        self.send({"id": request["id"], "result": {"rateLimits": limits}})
 
     # Threads -------------------------------------------------------------------
 
@@ -464,6 +473,8 @@ class Fake:
             os.kill(os.getpid(), signal.SIGKILL)
         if hold in ("interrupt", "release") or (hold == "steer" and not turn["steered"]):
             return
+        if "quota_event" in behaviour:
+            self.notify("account/rateLimits/updated", {"rateLimits": behaviour["quota_event"]})
         self.finish(thread_id, "failed" if behaviour.get("fail") else "completed")
 
     def command(self, thread_id, turn, command):

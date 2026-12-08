@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+"""Bounded, private state for the hosted Codex quota readings in Health."""
+
+import hashlib
+import json
+
+MINUTE_MS = 60_000
+DAY_MS = 24 * 60 * MINUTE_MS
+POLL_SECONDS = 30 * 60
+STALE_MS = 90 * MINUTE_MS
+WINDOWS = ("primary", "secondary")
+PREFIX = "codex_quota.v1:"
+
+
+def fingerprint(value):
+    return hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def account_identity(result):
+    account = result.get("account") if isinstance(result, dict) else None
+    if isinstance(account, dict) and account.get("type") == "chatgpt":
+        email = account.get("email")
+        if isinstance(email, str) and 0 < len(email) <= 320 and email.strip():
+            plan = account.get("planType")
+            plan = plan if isinstance(plan, str) and len(plan) <= 100 else None
+            return fingerprint(json.dumps([email.strip().casefold(), plan]))
+    return None
+
+
+def snapshot(payload):
+    if not isinstance(payload, dict):
+        return None
+    buckets = payload.get("rateLimitsByLimitId")
+    limits = buckets.get("codex") if isinstance(buckets, dict) else None
+    if limits is None:
+        limits = payload.get("rateLimits")
+    if not isinstance(limits, dict) or limits.get("limitId") not in (None, "codex"):
+        return None
+    windows = {}
+    for name in WINDOWS:
+        row = limits.get(name)
+        if name in limits and row is None:
+            windows[name] = None
+            continue
+        if not isinstance(row, dict):
+            continue
+        used, minutes, resets = (row.get(key) for key in ("usedPercent", "windowDurationMins", "resetsAt"))
+        if (type(used) not in (float, int) or not 0 <= used <= 100
+                or type(minutes) is not int or not 0 < minutes <= 525_600
+                or type(resets) is not int or not 0 < resets <= 4_102_444_800):
+            continue
+        windows[name] = {"used_percent": used, "minutes": minutes, "resets_ms": resets * 1000}
+    return windows or None
+
+
+def _load(db, key):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def record(db, home, account, windows, now, *, partial=False, preserve=()):
+    key = PREFIX + fingerprint(home)
+    old = _load(db, key)
+    if account is None:
+        return bool(db.execute("DELETE FROM metadata WHERE key=?", (key,)).rowcount)
+    same_account = old.get("account") == account
+    previous = old.get("windows", {}) if same_account else {}
+    if windows is None:
+        if same_account:
+            return False
+        windows = {}
+
+    current = {name: row for name, row in previous.items() if partial or name in preserve}
+    for name, row in windows.items():
+        if name in preserve:
+            continue
+        if row is None:
+            current.pop(name, None)
+            continue
+        if row["resets_ms"] <= now:
+            continue
+        prior = previous.get(name)
+        if prior and now < prior["observed_ms"]:
+            current[name] = prior
+            continue
+        same_window = (prior and prior["resets_ms"] == row["resets_ms"] and prior["minutes"] == row["minutes"]
+                       and row["used_percent"] >= prior["used_percent"])
+        # Notifications often repeat both windows after a turn. Keep the
+        # latest change, and record unchanged readings at most once a minute.
+        if same_window and row["used_percent"] == prior["used_percent"] and now - prior["observed_ms"] < MINUTE_MS:
+            current[name] = prior
+            continue
+        current[name] = dict(row, observed_ms=now,
+                             since_ms=prior["since_ms"] if same_window else now,
+                             since_percent=prior["since_percent"] if same_window else row["used_percent"])
+
+    if same_account and current == previous:
+        return False
+    value = {"account": account, "windows": current}
+    db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)", (key, json.dumps(value)))
+    return True
+
+
+def _estimate(row, observed):
+    used = row["used_percent"]
+    if used == 100:
+        return None
+    elapsed = observed - row["since_ms"]
+    increase = used - row["since_percent"]
+    if elapsed < POLL_SECONDS * 1000 or increase <= 0:
+        return None
+    remaining = (100 - used) * elapsed
+    if remaining >= (row["resets_ms"] - observed) * increase:
+        return None
+    return observed + round(remaining / increase)
+
+
+def view(db, homes, now):
+    accounts = []
+    for home, seats in sorted(homes.items(), key=lambda pair: tuple(sorted(pair[1]))):
+        value = _load(db, PREFIX + fingerprint(home))
+        samples = value.get("windows", {}).values()
+        observed = max((sample["observed_ms"] for sample in samples), default=None)
+        windows = [
+            {key: sample[key] for key in ("minutes", "used_percent", "resets_ms", "observed_ms")}
+            | {"runs_out_ms": _estimate(sample, sample["observed_ms"])}
+            for sample in samples if 0 <= now - sample["observed_ms"] <= STALE_MS and sample["resets_ms"] > now
+        ]
+        reached = any(window["used_percent"] == 100 for window in windows)
+        forecasts = [window["runs_out_ms"] for window in windows if window["runs_out_ms"] is not None]
+        runs_out = None if reached else min(forecasts, default=None)
+        status = ("reached" if reached else "unavailable" if not windows else "observing" if runs_out is None
+                  else "warning" if runs_out - now <= DAY_MS else "forecast")
+        accounts.append({"seats": sorted(seats), "observed_ms": observed, "windows": windows,
+                         "status": status, "runs_out_ms": runs_out})
+    return accounts

@@ -36,6 +36,53 @@ class HealthCase(HostedFixture):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def test_codex_quota_forecast_warns_then_clears_after_a_reset_or_account_change(self):
+        from aim_next.codex_quota import fingerprint
+
+        self.pin_route(self.hosting, "codex-hosted-stdio", OTHER_THREAD, actor="agent-b")
+        def spawn():
+            child = self.store.record_hosted_child(self.hosting, self.runner, str(self.home), 12345, "fixture")["child_id"]
+            self.assertEqual(self.store.hosted_child_ready(self.hosting, self.runner, child, "fixture")["status"], "recorded")
+            return child
+
+        child = spawn()
+        account = fingerprint("first@example.invalid")
+        start = self.now
+        resets = (start + 6 * 24 * 3600_000) // 1000
+        hour = 3600_000
+
+        def reading(percent, reset=resets):
+            limits = {"secondary": {"usedPercent": percent, "windowDurationMins": 10080, "resetsAt": reset}}
+            return self.store.record_hosted_quota(self.hosting, self.runner, child, account, {"rateLimits": limits})["status"]
+
+        def quota():
+            row, = self.health()["codex_quotas"]
+            self.assertEqual(row["seats"], ["agent-a", "agent-b"])
+            return row
+
+        self.assertEqual(reading(60), "recorded")
+        self.assertEqual(quota()["status"], "observing")
+        self.assertEqual(self.store.stop_runner(self.hosting, self.runner)["status"], "stopped")
+        self.now += hour
+        self.runner = self.token(self.hosting)
+        self.assertEqual(reading(70), "stale")
+        child = spawn()
+        self.assertEqual(reading(70), "recorded")
+        row = quota()
+        self.assertEqual((row["status"], row["runs_out_ms"]), ("warning", start + 4 * hour))
+        self.assertIn("Estimated to run out", "\n".join(report_lines(self.health(), str)))
+        self.assertEqual(reading(100), "recorded")
+        self.assertEqual(quota()["status"], "reached")
+        self.assertEqual(reading(0, resets + 7 * 86400), "recorded")
+        self.assertEqual(quota()["status"], "observing")
+        account = fingerprint("other@example.invalid")
+        self.assertEqual(reading(40), "recorded")
+        self.assertIsNone(quota()["runs_out_ms"])
+        self.assertEqual(self.store.end_hosted_child(self.hosting, self.runner, child, 0, "confirmed")["status"], "recorded")
+        self.assertEqual(reading(100), "stale")
+        self.now += 91 * 60_000
+        self.assertEqual(quota()["status"], "unavailable")
+
     def light(self, actor="owner"):
         answer = self.store.view(actor, "health_light", {})
         self.assertNotIn("error", answer, answer)
