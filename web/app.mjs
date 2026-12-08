@@ -142,7 +142,7 @@ import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
-import { entries, entryOf, lineSeq, reveal, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
+import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, setInlineImageRatio } from './image-pick.mjs';
 import { newestNew } from './stack-order.mjs';
@@ -2780,6 +2780,20 @@ function feedOf() {
         return target.id === topic.id ? jumpOpenDossier(target.message) : openDestination(target, summary.continues_title);
       });
     },
+    pendingEdit: item => messageEditChoice(item),
+    showPendingCard: (id, pointerType) => {
+      const entry = messageEntries.get(id), item = feedMessages().get(id);
+      if (!entry?.isConnected || entry.hidden || Object.hasOwn(entry.dataset, 'exchangePlaceholder') || !item) return;
+      const card = cardIn(entry);
+      if (pointerType !== 'touch') card.focus({ preventScroll: true });
+      menu?.light(entry);
+      const current = () => {
+        const latest = feedMessages().get(id);
+        return !retired && !topicUnavailable && !entry.hidden && messageEntries.get(id) === entry &&
+          latest && !latest.removal && !latest.withdrawal && revisionOf(latest) === revisionOf(item);
+      };
+      return run(() => cardScroll.showFull(card, item, current));
+    },
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
     tagSwitches: bootstrap.actor_kind === 'human' && topic?.id
@@ -4748,7 +4762,8 @@ async function editMessageInCard(id) {
     host.setAttribute('role', 'group');
     host.setAttribute('aria-label', 'Edit your message');
     keepListAnchor(() => {
-      reveal(messageEntries.get(id), { full: true, open: true });
+      const entry = messageEntries.get(id);
+      if (!revealPendingQuestion(entry)) reveal(entry, { full: true, open: true });
       card = opened(messageEntries.get(id));
       card.querySelector(':scope > .message-preview').before(host);
       card.dataset.cardEdit = '';

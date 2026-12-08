@@ -76,7 +76,7 @@ const replyMarkers = new WeakMap();
 export function forgetStackMessages(list, retained) {
   const state = states.get(list); if (!state) return;
   readingFrames.delete(list);
-  for (const name of ['kept', 'unreadKept', 'reading', 'newOpen', 'peeked', 'replySources', 'earlier', 'whole', 'waiting', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows', 'recordOpen', 'recordRows', 'coverChangesOpen']) {
+  for (const name of ['kept', 'unreadKept', 'reading', 'newOpen', 'peeked', 'pendingPeeks', 'replySources', 'earlier', 'whole', 'waiting', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows', 'recordOpen', 'recordRows', 'coverChangesOpen']) {
     const set = state[name]; if (set) for (const id of set) if (!retained.has(id)) set.delete(id);
   }
   // Sections still own their DOM until arrange moves surviving children and
@@ -264,7 +264,7 @@ export function stackState(list) {
       if (left || top) scrolled.set(box, { left, top });
       else scrolled.delete(box);
     }, { capture: true, passive: true });
-    const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), newOpen: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), replySources: new Set(), here: new Map(), renaming: null,
+    const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), newOpen: new Set(), contextRows: new Set(), recordOpen: new Set(), recordRows: new Set(), peeked: new Set(), pendingPeeks: new Set(), replySources: new Set(), here: new Map(), renaming: null,
     stacks: [], sections: new Map(), folded: new Set(), coordination: new Set(), showCoordination: false, coordinationHere: new Set(), below: new Set(), viewer: null, again: () => {}, waiting: new Set(), trashed: new Set(), trashedRoots: new Set(), coverChangesOpen: new Set(),
       checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), openRuns: new Map(), exchangeViews: new Map(),
       sentRows: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set() };
@@ -335,6 +335,7 @@ export function levelOf(state, id) {
 // closes again, and what it showed whole folds back to rows (item 476).
 export function setLevel(state, stack, level, { save = false } = {}) {
   state.levels.set(stack.id, level);
+  for (const item of [stack.head, ...stack.replies]) state.pendingPeeks?.delete(item.id);
   if (state.sentRows?.delete(stack.id) && level === 'open') {
     if (save) state.on?.level?.(stack, level);
     return;
@@ -985,8 +986,8 @@ function pendingQuestionForReader(stack, viewer, answer, messages) {
   return fallback ? { pending: fallback, elsewhere: latestReplyElsewhere(stack, fallback) } : null;
 }
 
-function answerQuestionRow(doc) {
-  const row = element(doc, 'div', 'stack-answer-question');
+function answerQuestionRow(doc, tag = 'div') {
+  const row = element(doc, tag, 'stack-answer-question');
   row.append(element(doc, 'strong', '', 'You asked:'), element(doc, 'span'));
   return row;
 }
@@ -1002,7 +1003,21 @@ function latestReplyElsewhere(stack, pending) {
   }, null);
 }
 
-function paintPendingQuestion(section, pending, elsewhere, { state, nameOf, doc }) {
+export function revealPendingQuestion(entry) {
+  const section = entry?.closest('.reply-stack');
+  const row = section?.querySelector(':scope > .stack-pending-question');
+  if (!row || row.dataset.pendingQuestion !== entry.dataset.id) return false;
+  const state = stackState(section.parentElement);
+  const id = entry.dataset.id;
+  if (!state.pendingPeeks.has(id)) {
+    state.pendingPeeks.add(id);
+    state.peeked.add(id);
+    state.again();
+  }
+  return true;
+}
+
+function paintPendingQuestion(section, pending, elsewhere, entry, { state, nameOf, doc }) {
   if (!pending) return null;
   const words = messagePreview(pending);
   if (!words) return null;
@@ -1010,17 +1025,50 @@ function paintPendingQuestion(section, pending, elsewhere, { state, nameOf, doc 
     const row = element(doc, 'div', 'stack-answer-pair stack-pending-question');
     row.dataset.pendingQuestion = pending.id;
     row.setAttribute('role', 'group');
-    const question = answerQuestionRow(doc);
+    const question = answerQuestionRow(doc, 'button');
+    question.type = 'button';
     question.id = `pending-question-${pending.id}`;
     row.setAttribute('aria-labelledby', question.id);
+    const edit = element(doc, 'button', 'stack-pending-edit');
+    edit.type = 'button';
+    edit.setAttribute('aria-label', 'Edit your question');
+    edit.setAttribute('aria-keyshortcuts', 'E');
+    edit.append(element(doc, 'span', 'choice-chip', 'Edit'));
     const waiting = element(doc, 'div', 'stack-answer-waiting');
     waiting.append(element(doc, 'span', 'stack-pending-recipients'), waitingDots(doc, 'Waiting for a reply'));
-    row.append(question, waiting);
+    row.append(question, edit, waiting);
     return row;
   });
-  const [question, waiting] = pair.children;
+  const [question, edit, waiting] = pair.children;
+  const expanded = state.pendingPeeks.has(pending.id);
+  question.hidden = expanded;
+  edit.hidden = expanded || !state.on?.pendingEdit?.(pending);
+  question.setAttribute('aria-expanded', String(expanded));
   detailText(question.children[1], words);
   detailText(waiting.children[0], pending.addressees.map(nameOf).join(', '));
+  const open = event => {
+    if (expanded || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+        !pair.isConnected || !revealPendingQuestion(entry)) return;
+    state.on?.showPendingCard?.(pending.id, event.pointerType);
+  };
+  const editQuestion = event => {
+    if (edit.hidden || !pair.isConnected) return;
+    event.stopPropagation();
+    state.on?.pendingEdit?.(pending)?.act();
+  };
+  pair.onclick = event => {
+    if (!event.target.closest('a, .stack-pending-edit')) open(event);
+  };
+  edit.onclick = editQuestion;
+  pair.onkeydown = event => {
+    if (event.defaultPrevented || event.isComposing || event.repeat || event.metaKey || event.ctrlKey ||
+        event.shiftKey || event.altKey || (event.target !== pair && event.target !== question)) return;
+    if (event.key.toLowerCase() === 'e' && !edit.hidden) {
+      event.preventDefault(); editQuestion(event);
+    } else if (event.target === pair && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault(); event.stopPropagation(); open(event);
+    }
+  };
   const link = pair.querySelector('.stack-pending-elsewhere');
   if (!elsewhere) link?.remove();
   else {
@@ -1986,7 +2034,7 @@ function paintStack(section, stack, byId, context) {
   const hasRecord = hasDossierRecord(state, stack, cover);
   const record = hasRecord && level !== 'open' ? state.recordOpen.has(stack.id) : null;
   const isReplySource = item => state.replySources.has(item.id) && state.peeked.has(item.id);
-  const whole = single || open || stack.dossier !== stack.id || stack.head.yours?.note === true ||
+  let whole = single || open || stack.dossier !== stack.id || stack.head.yours?.note === true ||
     state.writing.has(stack.id) || record === false && isReplySource(stack.head);
   if (!record) {
     p.coverHistory = null;
@@ -2014,8 +2062,15 @@ function paintStack(section, stack, byId, context) {
     ? pendingQuestionForReader(stack, state.viewer, answer, context.messages) : null;
   const pending = question?.pending;
   const pendingSource = pending && isReplySource(pending);
-  const pendingPair = pendingSource ? null : paintPendingQuestion(section, pending, question?.elsewhere, context);
+  const pendingEntry = pending && byId.get(pending.id);
+  const pendingPair = pendingSource ? null : paintPendingQuestion(section, pending, question?.elsewhere, pendingEntry, context);
+  // Keep a question opened at the waiting row in that slot for the visit.
+  // A direct answer can drop the waiting row while its editor still has focus.
+  const heldQuestion = id => record === false && state.pendingPeeks.has(id);
+  const pendingPeek = pendingPair && heldQuestion(pending.id) ? pendingEntry : null;
+  if (heldQuestion(stack.id)) whole = true;
   const answerPair = pendingPair || pendingSource || answer && isReplySource(answer) ? null : paintAnswerPair(section, answer, context);
+  if (answerPair) answerPair.firstElementChild.hidden = heldQuestion(answer.reply_to);
   const answerPeek = answerPair && state.peeked.has(answer.id) ? exchangeEntryOf(byId, answer, true, context) : null;
   const openDecisions = new Set((cover?.waiting ?? [])
     .filter(wait => !wait.met && (wait.go_ahead || wait.options?.length)).map(wait => wait.ask_id));
@@ -2265,8 +2320,14 @@ function paintStack(section, stack, byId, context) {
   const headEcho = paintReplyEcho(section, head, null, replyContext, headVisible && !state.recordRows.has(stack.id), echoParents);
   if (answerPeek) paintReplyEcho(section, answerPeek, null, replyContext, false, echoParents);
   let previous = headVisible ? head : null;
-  const withEchoes = [];
+  const withEchoes = [], openedQuestions = [];
   for (const entry of desired) {
+    if (heldQuestion(entry.dataset.id)) {
+      paintReplyEcho(section, entry, null, replyContext, false, echoParents);
+      openedQuestions.push(entry);
+      if (entry === pendingPeek) openedQuestions.push(pendingPair);
+      continue;
+    }
     if (pendingPair && entry.dataset.id === pending.id) entry.hidden = true;
     if (entry.dataset.id && !Object.hasOwn(entry.dataset, 'exchangePlaceholder')) {
       if (!grouped) delete entry.dataset.dossierExchange;
@@ -2338,9 +2399,11 @@ function paintStack(section, stack, byId, context) {
   reconcile(section, [...(separate ? [p.header] : []), ...(p.cover ? [p.cover] : []), ...(recordToggle ? [recordToggle] : []),
     ...(coverDisclosure ? [coverDisclosure] : []), ...(coverRows.length ? [p.coverChanges] : []),
     ...(p.requestLine ? [p.requestLine] : []), ...(headEcho ? [headEcho] : []), head,
+    ...(pendingPeek === head ? [pendingPair] : []),
     ...(answerPair ? [answerPair] : []), ...(answerPeek ? [answerPeek] : []),
     ...(rename ? [rename] : [...(separate ? [] : [p.toggle]), p.tools]), p.replies,
-    ...(pendingPair ? [pendingPair] : []), ...(stack.placed !== null ? [p.placed] : [])], moved);
+    ...openedQuestions, ...(pendingPair && !pendingPeek ? [pendingPair] : []),
+    ...(stack.placed !== null ? [p.placed] : [])], moved);
   if (focusedSentAsk && !active.isConnected && doc.activeElement === doc.body) {
     const card = cardIn(byId.get(sent));
     if (card?.getClientRects().length) card.focus({ preventScroll: true });
@@ -2408,6 +2471,7 @@ function hasCardWriting(entry) {
 
 function forgetClosedReplySources(state) {
   for (const id of state.replySources) if (!state.peeked.has(id)) state.replySources.delete(id);
+  for (const id of state.pendingPeeks) if (!state.peeked.has(id)) state.pendingPeeks.delete(id);
 }
 
 // Repaint existing affected folders without gathering, sorting or reconciling
