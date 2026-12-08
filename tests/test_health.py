@@ -84,6 +84,98 @@ class HealthCase(HostedFixture):
 
 
 @own_cases
+class CodexQuotaHealthCase(HostedFixture):
+    health = HealthCase.health
+
+    def test_codex_quota_forecast_warns_then_clears_after_a_reset_or_account_change(self):
+        from aim_next.codex_quota import fingerprint
+
+        self.pin_route(self.hosting, "codex-hosted-stdio", OTHER_THREAD, actor="agent-b")
+        def spawn():
+            child = self.store.record_hosted_child(self.hosting, self.runner, str(self.home), 12345, "fixture")["child_id"]
+            self.assertEqual(self.store.hosted_child_ready(self.hosting, self.runner, child, "fixture")["status"], "recorded")
+            return child
+
+        child = spawn()
+        account = fingerprint("first@example.invalid")
+        start = self.now
+        resets = (start + 6 * 24 * 3600_000) // 1000
+        hour = 3600_000
+
+        def reading(percent, reset=resets):
+            limits = {"secondary": {"usedPercent": percent, "windowDurationMins": 10080, "resetsAt": reset}}
+            return self.store.record_hosted_quota(self.hosting, self.runner, child, account, {"rateLimits": limits})["status"]
+
+        def quota():
+            row, = self.health()["codex_quotas"]
+            self.assertEqual(row["seats"], ["agent-a", "agent-b"])
+            return row
+
+        self.assertEqual(reading(60), "recorded")
+        self.assertEqual(quota()["status"], "observing")
+        self.assertEqual(self.store.stop_runner(self.hosting, self.runner)["status"], "stopped")
+        self.now += hour
+        self.runner = self.token(self.hosting)
+        self.assertEqual(reading(70), "stale")
+        child = spawn()
+        self.assertEqual(reading(70), "recorded")
+        row = quota()
+        self.assertEqual((row["status"], row["runs_out_ms"]), ("warning", start + 4 * hour))
+        self.assertIn("Estimated to run out", "\n".join(report_lines(self.health(), str)))
+        self.assertEqual(reading(100), "recorded")
+        self.assertEqual((quota()["status"], quota()["resumes_ms"]), ("reached", resets * 1000))
+        self.assertIn("is used up until", "\n".join(report_lines(self.health(), str)))
+        self.assertEqual(reading(0, resets + 7 * 86400), "recorded")
+        self.assertEqual(quota()["status"], "observing")
+        account = fingerprint("other@example.invalid")
+        self.assertEqual(reading(40), "recorded")
+        self.assertIsNone(quota()["runs_out_ms"])
+        self.assertEqual(self.store.end_hosted_child(self.hosting, self.runner, child, 0, "confirmed")["status"], "recorded")
+        self.assertEqual(reading(100), "stale")
+        self.now += 91 * 60_000
+        self.assertEqual(quota()["status"], "unavailable")
+
+    def test_codex_quota_poll_cannot_restore_a_window_invalidated_by_a_sparse_update(self):
+        from aim_next.codex_quota import fingerprint
+
+        token = self.runner
+        child = self.store.record_hosted_child(self.hosting, token, str(self.home), 12345, "fixture")["child_id"]
+        self.store.hosted_child_ready(self.hosting, token, child, "fixture")
+        resets = self.now // 1000 + 10_000
+        original = {"windowDurationMins": 300, "usedPercent": 100, "resetsAt": resets}
+        newer = {"usedPercent": 15, "resetsAt": resets + 600}
+
+        for had_window, poll_account_id in ((True, "earlier"), (False, "earlier"), (False, "new-id")):
+            with self.subTest(had_window=had_window, poll_account_id=poll_account_id):
+                account = fingerprint(f"fixture-{had_window}-{poll_account_id}")
+                startup = {"accountId": "earlier"}
+                if had_window:
+                    startup["rateLimits"] = {"primary": original}
+                self.assertEqual(
+                    self.store.record_hosted_quota(self.hosting, token, child, account, startup)["status"], "recorded")
+
+                # An account event arrived after the poll was sent. Its newer
+                # reset gives no duration, so only a subsequent poll can fill it in.
+                update = {"rateLimits": {"primary": newer}}
+                receipt = self.store.record_hosted_quota(self.hosting, token, child, account, update, partial=True)
+                self.assertEqual(receipt["invalidated"], ["primary"])
+                self.assertEqual(receipt["windows"], [])
+                stale = {"accountId": poll_account_id, "rateLimits": {"primary": original}}
+                self.store.record_hosted_quota(self.hosting, token, child, account, stale,
+                                               preserve=receipt["invalidated"])
+                row, = self.health()["codex_quotas"]
+                self.assertEqual((row["status"], row["windows"]), ("unavailable", []))
+
+                fresh = {"accountId": poll_account_id,
+                         "rateLimits": {"primary": dict(newer, windowDurationMins=300)}}
+                self.store.record_hosted_quota(self.hosting, token, child, account, fresh)
+                row, = self.health()["codex_quotas"]
+                window, = row["windows"]
+                self.assertEqual((row["status"], window["used_percent"], window["resets_ms"]),
+                                 ("observing", 15, (resets + 600) * 1000))
+
+
+@own_cases
 class MailWatcherCase(HealthCase):
     def setUp(self):
         super().setUp()

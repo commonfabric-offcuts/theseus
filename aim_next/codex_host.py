@@ -5,9 +5,9 @@ from __future__ import annotations
 The effects runner process owns one `codex app-server` child per CODEX_HOME,
 talks newline-delimited JSON-RPC to it, answers every server request at once,
 keeps each pinned thread's state from notifications, and turns each claim
-into one `turn/start` or `turn/steer`. Nothing here waits on a timer: the
-caller's kqueue reports child output and child exits, and every step resumes
-from the response or notification it waits for.
+into one `turn/start` or `turn/steer`. The caller's kqueue reports child
+output and exits and advances maintenance deadlines without blocking on
+quota readings or other app-server responses.
 """
 
 import argparse
@@ -25,7 +25,7 @@ import subprocess
 import time
 from dataclasses import replace
 
-from . import broker_routes, hosted_notice
+from . import broker_routes, codex_quota, hosted_notice
 from .hosted_cli import HostedCLI
 from .hosted_tool_usage import ToolUsage
 from .hosted_recovery import REASON as RECOVERY_REASON
@@ -249,6 +249,11 @@ class Child:
         self.state = "initializing"
         self.child_id = None
         self.ready_waiters = []
+        self.quota_account = None
+        self.quota_due = None
+        self.quota_request = None
+        self.quota_updates = set()
+        self.quota_check_account = False
         # Threads whose attach began after this child was ended; they attach to its successor.
         self.successors = []
         # Set when a lease ended with a request unanswered: the highest request ID
@@ -302,7 +307,10 @@ class Child:
         self.next_id += 1
         request_id = self.next_id
         self.waiting[request_id] = handler
-        if not self.send({"id": request_id, "method": method, "params": params}):
+        message = {"id": request_id, "method": method}
+        if params is not None:
+            message["params"] = params
+        if not self.send(message):
             self.waiting.pop(request_id, None)
             handler(None, GONE)
         return request_id
@@ -729,17 +737,18 @@ class Host:
             child = self.children.get(work.thread.home)
             if child is None:
                 return
+            unanswered = len(child.waiting) - (child.quota_request in child.waiting)
             if child.state == "stalled":
                 self.log.write("child_killed", pid=child.pid)
                 child.signal(signal.SIGKILL)
             elif child.outbox:
                 self.log.write("input_stalled", pid=child.pid, unread=len(child.outbox))
                 self._end_child(child)
-            elif child.waiting and child.suspect is None:
+            elif unanswered and child.suspect is None:
                 child.suspect = child.next_id
-                self.log.write("child_suspect", pid=child.pid, unanswered=len(child.waiting))
-            elif child.waiting:
-                self.log.write("child_unresponsive", pid=child.pid, unanswered=len(child.waiting))
+                self.log.write("child_suspect", pid=child.pid, unanswered=unanswered)
+            elif unanswered:
+                self.log.write("child_unresponsive", pid=child.pid, unanswered=unanswered)
                 self._end_child(child)
 
     def _end_child(self, child):
@@ -780,6 +789,9 @@ class Host:
         deadlines.extend(thread.control_stop_at + STOP_GRACE_SECONDS for thread in self.threads.values()
                          if thread.control_stop_at is not None and self._control_busy(thread)
                          and thread.home in self.children and signal.SIGTERM not in self.children[thread.home].signals)
+        if not self.stopping and self.current is None:
+            deadlines.extend(child.quota_due for child in self.children.values()
+                             if child.state == "ready" and child.quota_due is not None)
         if self.stop_started is not None and any(signal.SIGTERM not in child.signals for child in self.children.values()):
             deadlines.append(self.stop_started + STOP_GRACE_SECONDS)
         return min(deadlines) if deadlines else None
@@ -795,6 +807,9 @@ class Host:
                 # other seats' pending work can then resume in its successor.
                 self._end_child(child)
         for child in list(self.children.values()):
+            if (not self.stopping and self.current is None and child.state == "ready" and child.quota_due is not None
+                    and now >= child.quota_due):
+                self._poll_quota(child, now)
             if signal.SIGTERM in child.signals and signal.SIGKILL not in child.signals and child.kill_at is None:
                 self._terminate(child)
             if self.stop_started is not None and now >= self.stop_started + STOP_GRACE_SECONDS and signal.SIGTERM not in child.signals:
@@ -1300,12 +1315,50 @@ class Host:
         if error is GONE:
             return None
         if error is not None or not signed_in(result):
+            self._set_quota_account(child, None)
             return self._fail_child(child, "auth_missing")
         child.state = "ready"
         self.log.write("initialized", pid=child.pid)
         waiters, child.ready_waiters = child.ready_waiters, []
         for ready, failed in waiters:
             ready(child)
+        self._set_quota_account(child, result)
+
+    @staticmethod
+    def _clear_quota_request(child):
+        child.waiting.pop(child.quota_request, None)
+        child.quota_request = None
+        child.quota_updates.clear()
+
+    def _set_quota_account(self, child, result):
+        self._clear_quota_request(child)
+        child.quota_account = codex_quota.account_identity(result, child.child_id)
+        child.quota_check_account = False
+        child.quota_due = self.monotonic() if child.quota_account is not None else None
+        self.core("record_hosted_quota", child.child_id, child.quota_account)
+
+    def _poll_quota(self, child, now):
+        # A late optional response cannot replace a newer event. Expire the
+        # old handler so a server that ignores this RPC cannot grow the map.
+        self._clear_quota_request(child)
+        child.quota_due = now + codex_quota.POLL_SECONDS
+        if child.quota_check_account:
+            def checked(result, error):
+                if error is None:
+                    self._set_quota_account(child, result)
+
+            child.quota_request = child.request("account/read", {"refreshToken": False}, checked)
+            return
+
+        def read(result, error):
+            child.quota_request = None
+            if error is None:
+                receipt = self.core("record_hosted_quota", child.child_id, child.quota_account, result,
+                                    False, sorted(child.quota_updates))
+                if receipt["status"] == "recorded":
+                    self.log.write("quota_sample", pid=child.pid)
+
+        child.quota_request = child.request("account/rateLimits/read", None, read)
 
     def _fail_child(self, child, state):
         """Close a child that cannot serve; every claim on its home is unavailable until it exits and respawns."""
@@ -1609,7 +1662,7 @@ class Host:
             if handler is None:
                 self.log.write("unexpected_response", pid=child.pid)
                 return
-            if child.suspect is not None and message["id"] > child.suspect:
+            if child.suspect is not None and message["id"] > child.suspect and message["id"] != child.quota_request:
                 child.suspect = None
                 self.log.write("child_recovered", pid=child.pid)
             error = message.get("error")
@@ -1628,6 +1681,25 @@ class Host:
 
     def _notification(self, child, method, params):
         if type(params) is not dict:
+            return
+        if method == "account/updated":
+            if child.state == "ready":
+                self._set_quota_account(child, None)
+                child.quota_check_account = True
+                child.quota_due = self.monotonic()
+            return
+        if method == "account/rateLimits/updated":
+            if child.state == "ready" and child.quota_account:
+                windows = codex_quota.snapshot(params)
+                if windows is not None:
+                    receipt = self.core("record_hosted_quota", child.child_id, child.quota_account, params, True)
+                    accepted = receipt.get("windows", ())
+                    if child.quota_request is not None:
+                        child.quota_updates.update(accepted)
+                        child.quota_updates.update(receipt.get("invalidated", ()))
+                    if any(sample is not None and name not in accepted for name, sample in windows.items()):
+                        sooner = self.monotonic() + codex_quota.RECHECK_SECONDS
+                        child.quota_due = min(child.quota_due, sooner)
             return
         if "threadId" in params and not isinstance(params["threadId"], str):
             raise ProtocolError("invalid_thread")
@@ -1660,6 +1732,7 @@ class Host:
                     # Later claims on this home wait for account/read: unavailable until it recovers.
                     self.log.write("auth_failed", pid=child.pid)
                     child.state = "initializing"
+                    self._set_quota_account(child, None)
                     child.request("account/read", {"refreshToken": False}, lambda value, problem: self._account(child, value, problem))
         elif method == "item/completed" and type(params.get("item")) is dict:
             item = params["item"]
