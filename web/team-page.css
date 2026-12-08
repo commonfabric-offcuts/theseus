@@ -359,10 +359,10 @@
 }
 
 @media (min-width: 1181px) {
-  :is([data-rails][data-agent-day], [data-rails] [data-agent-day]) .workspace-layout {
-    grid-template-columns: 18rem minmax(0, 1fr);
+  :root[data-rails] body[data-agent-day] .workspace-layout:has(> .rail:not([hidden])) {
+    grid-template-columns: var(--rail-w, var(--rail-col, 18rem)) minmax(0, 1fr);
   }
-  :is([data-rails][data-agent-day], [data-rails] [data-agent-day]) .workspace-layout > .things {
+  :root[data-rails] body[data-agent-day] .workspace-layout > .things {
     display: none;
   }
 }
@@ -496,7 +496,7 @@
 }
 .agent-day-cover > a { font-weight: 600; }
 .agent-day-cover-topic { display: block; font-size: .8rem; margin-block: .22rem; }
-.agent-day-cover > .dossier-cover { margin-block: .35rem; }
+.agent-day-cover > .dossier-cover { margin-block: .35rem; padding: .55rem; border-radius: .42rem; }
 .agent-day-group > button { margin-block: .4rem; }
 .agent-day-empty { color: var(--muted); font-size: .86rem; }
 .agent-day-waits { margin: 0; padding-inline-start: 1rem; }

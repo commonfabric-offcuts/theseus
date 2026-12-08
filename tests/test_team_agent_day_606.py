@@ -71,5 +71,5 @@ class TeamAgentDayCase(ReaderCase):
 
     def test_reader_and_selected_agent_are_scoped(self):
         for answer in (self.view("outsider"), self.view(actor_id="outsider"), self.view(workspace_id="elsewhere")):
-            self.assertEqual(answer["error"]["code"], "FORBIDDEN", answer)
+            self.assertEqual(answer.get("error", {}).get("code"), "FORBIDDEN", answer)
         self.assertEqual(self.view(section="working", cursor=-1)["error"]["code"], "INVALID_ARGUMENT")

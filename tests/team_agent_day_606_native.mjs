@@ -55,10 +55,16 @@ try {
         return { overflow: document.documentElement.scrollWidth > innerWidth + 1,
           columns: getComputedStyle(columns).gridTemplateColumns.split(' ').length,
           stacked: columns.getBoundingClientRect().x === main.getBoundingClientRect().x,
+          unused: innerWidth - node.closest('#main').getBoundingClientRect().right,
+          rightRail: getComputedStyle(document.querySelector('#things')).display,
           strength: document.documentElement.dataset.agentColors ?? '' };
       });
       assert.equal(layout.overflow, false, id);
       assert.equal(layout.columns, width === 390 ? 1 : 2, id);
+      if (width === 1280) {
+        assert.ok(layout.unused < 8, `the agent day uses the right-hand space (${layout.unused}px left)`);
+        assert.equal(layout.rightRail, 'none');
+      }
       assert.equal(layout.strength, strength === 'vivid' ? 'vivid' : '');
       await page.evaluate(() => scrollTo(0, 0));
       await page.screenshot({ path: join(output, `${id}-view.png`), fullPage: true });
