@@ -9,7 +9,7 @@ await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME, headless: true });
 const results = [];
 
-async function setup(page) {
+async function setup(page, { retryEmpty = false } = {}) {
   await page.route('http://team-card-focus.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/') {
@@ -23,7 +23,7 @@ async function setup(page) {
   });
   await page.clock.setFixedTime(new Date('2026-12-13T18:00:00Z'));
   await page.goto('http://team-card-focus.test/');
-  await page.evaluate(async () => {
+  await page.evaluate(async retryEmpty => {
     const { TeamCardViews } = await import('/team-agent-cards.js');
     const { TeamPage } = await import('/team-page.mjs');
     const host = document.querySelector('#team');
@@ -38,6 +38,10 @@ async function setup(page) {
     const requests = {};
     const read = async name => {
       requests[name] = (requests[name] || 0) + 1;
+      if (name === 'workspace_team_card_output_history' && retryEmpty) {
+        if (requests[name] === 1) throw Error('The first output read failed.');
+        return { outputs: [], next_cursor: null };
+      }
       if (name === 'workspace_team_card_topics' || name === 'workspace_team_card_output_history') {
         const isTopics = name === 'workspace_team_card_topics';
         const data = isTopics ? { items: [first] } : { outputs: [file] };
@@ -71,14 +75,14 @@ async function setup(page) {
       paintOutputs(items) { cards.outputs.paint(cards.outputs.views.get(actor), { ...outputs, outputs: items }); },
       first, second, file, otherFile,
     };
-  });
+  }, retryEmpty);
 }
 
-async function check(name, run) {
+async function check(name, run, options) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(4000);
   try {
-    await setup(page);
+    await setup(page, options);
     await run(page);
     await page.screenshot({ path: join(output, name + '.png') });
     results.push({ name, passed: true });
@@ -281,6 +285,25 @@ try {
       if (outputs) assert.equal(await status.textContent(), 'No more outputs');
     });
   }
+
+  await check('empty-outputs-retry', async page => {
+    await page.locator('.agent-card-outputs').getByRole('button', { name: 'All ›', exact: true }).press('Enter');
+    const dialog = page.getByRole('dialog');
+    const retry = dialog.getByRole('button', { name: 'Retry', exact: true });
+    const status = dialog.getByRole('status');
+    await retry.waitFor();
+    assert.equal(await status.textContent(), 'Outputs could not be read.');
+    await retry.focus();
+    await page.keyboard.press('Enter');
+    const more = dialog.getByRole('button', { name: 'More', exact: true });
+    await more.waitFor();
+    assert.ok(await isFocused(more), 'Retry keeps focus on the same control');
+    assert.equal(await more.getAttribute('aria-disabled'), 'true');
+    assert.equal(await status.textContent(), 'No outputs recorded');
+    await page.keyboard.press('Space');
+    assert.equal(await page.evaluate(() => fixture.requests.workspace_team_card_output_history), 2);
+    assert.equal(await status.textContent(), 'No outputs recorded');
+  }, { retryEmpty: true });
 } finally {
   await browser.close();
   await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2) + '\n');

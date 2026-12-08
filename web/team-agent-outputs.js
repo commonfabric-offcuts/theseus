@@ -234,8 +234,8 @@ export class TeamCardOutputs {
         cursor = answer.next_cursor ?? null;
         more.textContent = 'More';
         more.hidden = more.hidden && cursor === null;
-        status.textContent = cursor === null && !more.hidden ? 'No more outputs'
-          : grid.childElementCount ? '' : 'No outputs recorded';
+        status.textContent = !grid.childElementCount ? 'No outputs recorded'
+          : cursor === null && !more.hidden ? 'No more outputs' : '';
       } catch {
         if (!dialog.open) return;
         status.textContent = 'Outputs could not be read.';
