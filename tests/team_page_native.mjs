@@ -12,7 +12,7 @@ const topicOnly = process.argv.includes('--topic-agents-only');
 await mkdir(output, { recursive: true });
 const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py', ...(topicOnly ? ['--long-agent'] : [])]);
 const fixture = fixtureControl(child);
-let browser, releasePage, endedSeatRefused = false;
+let browser, releasePage, endedSeatRefused = false, aboveReturns = 0;
 const cases = [];
 const refreshFailures = [];
 try {
@@ -145,17 +145,26 @@ try {
       const author = source.locator('.author-name');
       await source.waitFor();
       if (!await author.isVisible()) await follow(source);
+      const newAbove = page.locator('.new-above');
+      const aboveLabel = await newAbove.isVisible() ? await newAbove.textContent() : null;
       await follow(author);
       const entry = page.locator('.team-visiting-author');
       await entry.getByRole('heading', { name: 'Visiting agent', exact: true }).waitFor();
       assert.equal(await entry.evaluate(node => node === document.activeElement), true);
-      assert.equal(await entry.getByText('Agent from this topic', { exact: true }).isVisible(), true);
+      assert.equal(await entry.locator('.person-pill.agent-olive .pill-name').textContent(), 'Visiting agent');
+      assert.equal(await entry.getByText('Writes in this topic · not on this team', { exact: true }).isVisible(), true);
       assert.equal(await page.locator('.team-grid [data-team-actor=visitor]').count(), 0);
+      assert.equal(await newAbove.isVisible(), false);
       await page.screenshot({ path: join(output, `visiting-author-${width}-${colorScheme}.png`) });
       await follow(feed);
       await source.waitFor();
       assert.equal(await source.evaluate(node => node === document.activeElement), true);
       assert.equal(await source.evaluate(node => node.classList.contains('waiting-landing')), true);
+      if (aboveLabel) {
+        await newAbove.waitFor();
+        assert.equal(await newAbove.textContent(), aboveLabel);
+        aboveReturns += 1;
+      }
       assert.deepEqual(errors, []);
       cases.push({ width, colorScheme, errors });
       await context.close();
@@ -439,11 +448,12 @@ try {
     await context.close();
   }
   assert.deepEqual(refreshFailures, []);
+  if (topicOnly) assert.ok(aboveReturns > 0, 'the fixture offered a new arrival above the current reading position');
 } finally {
   releasePage?.();
   await browser?.close();
   child.stdin.end();
   const exited = await fixture.exit;
-  await writeFile(join(output, 'results.json'), JSON.stringify({ cases, fixtureExit: exited.code, refreshFailures, endedSeatRefused }, null, 2));
+  await writeFile(join(output, 'results.json'), JSON.stringify({ cases, fixtureExit: exited.code, refreshFailures, endedSeatRefused, aboveReturns }, null, 2));
   assert.equal(exited.code, 0, fixture.errors());
 }

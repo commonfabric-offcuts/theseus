@@ -318,8 +318,12 @@ export class TeamPage {
       if (!this.topicAgents || !this.answer || sourceName === null) return false;
       // This name came from the visible source message. Keep the Team read and its cards scoped to members.
       const entry = this.visitingAuthor = el(this.doc, 'section', 'team-card team-visiting-author');
-      entry.append(el(this.doc, 'h2', 'agent-card-name', sourceName),
-        el(this.doc, 'p', 'agent-card-kind', 'Agent from this topic'));
+      const name = el(this.doc, 'h2', 'person-pill');
+      name.dataset.teamAgent = member;
+      const color = this.color(member);
+      if (color) name.classList.add(`agent-${color}`);
+      name.append(el(this.doc, 'span', 'pill-name', sourceName));
+      entry.append(name, el(this.doc, 'p', 'agent-card-kind', 'Writes in this topic · not on this team'));
       this.grid.before(entry);
     }
     const destination = card ?? this.visitingAuthor;
