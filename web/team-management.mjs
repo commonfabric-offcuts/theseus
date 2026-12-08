@@ -1,8 +1,3 @@
-import { ROLE_COLORS, ROLE_DETAILS, ROLE_GUIDE, ROLE_LABELS } from './role-chips.mjs';
-
-const roles = Object.entries(ROLE_LABELS).map(([role, label]) => [role, label, ROLE_COLORS[role]]);
-const day = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric'});
-
 const node = (doc, tag, classname, words) => {
   const el = doc.createElement(tag);
   if (classname) el.className = classname;
@@ -16,10 +11,10 @@ export class TeamManagement {
     const {doc} = this;
     this.serial = 0;
     this.undoControls = new Map();
-    this.add = node(doc, 'button', 'quiet team-add-agent', 'Add agent');
+    this.add = node(doc, 'button', 'quiet team-add-agent', '+ New agent');
     this.add.type = 'button';
     this.add.hidden = true;
-    this.add.onclick = () => this.openAdd();
+
     this.toast = node(doc, 'div', 'team-retirement-toast');
     this.toast.setAttribute('role', 'status');
     this.toast.hidden = true;
@@ -277,114 +272,4 @@ export class TeamManagement {
     if (act && undo.isConnected) void undo.onclick();
   }
 
-  openAdd() {
-    if (!this.answer?.can_add_agent) return;
-    const serial = this.begin('Add agent', this.add);
-    if (serial === null) return;
-    const {doc} = this, form = node(doc, 'form', 'team-management-form');
-    const name = node(doc, 'input');
-    name.maxLength = 60;
-    name.required = true;
-    const nameLabel = node(doc, 'label', '', 'Name');
-    nameLabel.append(name);
-    const hint = node(doc, 'p', 'team-status-detail');
-    hint.setAttribute('role', 'status');
-    let hintRevision = 0, timer;
-    name.oninput = () => {
-      clearTimeout(timer);
-      hint.textContent = '';
-      const revision = ++hintRevision, typed = name.value.trim();
-      button.dataset.label = typed ? `Add ${typed}` : 'Add agent';
-      if (!this.pending) button.textContent = button.dataset.label;
-      if (!typed) return;
-      timer = setTimeout(async () => {
-        try {
-          const prior = await this.read('workspace_retired_name', {workspace_id: this.workspace, name: typed});
-          if (this.isCurrent(serial) && revision === hintRevision && Number.isSafeInteger(prior.retired_ms))
-            hint.textContent = `${prior.name} belonged to an agent retired ${day.format(prior.retired_ms)}. This makes a new one with that name.`;
-        } catch {}
-      }, 160);
-    };
-    const runner = node(doc, 'select'), runnerLabel = node(doc, 'label', '', 'Where it runs');
-    runner.append(Object.assign(node(doc, 'option', '', "On Tony's Mac, in Codex"), {value: 'codex'}),
-      Object.assign(node(doc, 'option', '', "On Tony's Mac, in Claude Code"), {value: 'claude-code'}));
-    if (this.answer.can_add_hosted) {
-      const seats = this.answer.hosted_seats;
-      runner.append(Object.assign(node(doc, 'option', '', `Hosted here, on Codex · ${seats.in_use} of ${seats.limit} hosted seats in use`),
-        {value: 'hosted'}));
-    }
-    runnerLabel.append(runner);
-    const template = node(doc, 'select'), templateLabel = node(doc, 'label', '', 'Host template');
-    templateLabel.hidden = true;
-    templateLabel.append(template);
-    runner.onchange = async () => {
-      templateLabel.hidden = true;
-      template.replaceChildren();
-      if (runner.value !== 'hosted') return;
-      try {
-        const answer = await this.read('hosted_seat_templates', {workspace_id: this.workspace});
-        if (!this.isCurrent(serial) || runner.value !== 'hosted') return;
-        for (const item of answer.items || [])
-          template.append(Object.assign(node(doc, 'option', '', item.name), {value: item.id}));
-        templateLabel.hidden = template.options.length < 2;
-      } catch (error) { if (this.isCurrent(serial)) this.status.textContent = error.message; }
-    };
-    const selected = node(doc, 'fieldset', 'team-add-roles');
-    selected.append(node(doc, 'legend', '', 'Roles'));
-    for (const [id, label, color] of roles) {
-      const toggle = Object.assign(node(doc, 'button', `team-editor-role-toggle agent-${color}`, label),
-        {type: 'button', value: id});
-      toggle.setAttribute('aria-pressed', 'false');
-      if (Object.hasOwn(ROLE_DETAILS, id)) toggle.title = ROLE_DETAILS[id];
-      toggle.onclick = () => toggle.setAttribute('aria-pressed', String(toggle.getAttribute('aria-pressed') !== 'true'));
-      selected.append(toggle);
-    }
-    selected.append(node(doc, 'p', 'team-add-role-guide muted', ROLE_GUIDE));
-    const prompt = node(doc, 'textarea');
-    prompt.rows = 5;
-    const promptLabel = node(doc, 'label', '', 'Prompt');
-    promptLabel.append(prompt);
-    form.append(nameLabel, hint, runnerLabel, templateLabel, selected, promptLabel);
-    const button = this.submit(form, 'Add agent');
-    this.body.append(form);
-    name.focus();
-    this.handle(form, button, () => {
-      const choices = [...selected.querySelectorAll('button[aria-pressed=true]')].map(input => input.value);
-      const text = prompt.value;
-      const target = {workspace_id: this.workspace}, expected = {workspace_revision: this.answer.workspace_revision};
-      if (runner.value !== 'hosted')
-        return {kind: 'workspace.agent_invite', target, expected,
-          args: {name: name.value, harness: runner.value, setup: {roles: choices, prompt: text}}};
-      const role = [choices.length ? `Roles: ${choices.join(', ')}.` : '', text].filter(part => part.trim()).join('\n\n');
-      if (!role) throw Error('Choose a role or write the prompt for the hosted agent.');
-      return {kind: 'workspace.hosted_seat_add', target, expected,
-        args: {name: name.value, role, create_only: true, ...(template.value ? {template_id: template.value} : {})}};
-    }, async receipt => {
-      if (receipt.kind === 'workspace.agent_invite') {
-        if (receipt.sign_in?.written !== true || typeof receipt.sign_in.prompt !== 'string')
-          throw Error(receipt.sign_in?.message || 'The sign-in was not confirmed. Retry the same invitation.');
-        const output = node(doc, 'textarea', 'team-invite-prompt');
-        output.readOnly = true;
-        output.value = receipt.sign_in.prompt;
-        output.rows = 12;
-        output.setAttribute('aria-label', 'Agent setup prompt');
-        const copy = node(doc, 'button', 'quiet', 'Copy prompt');
-        copy.type = 'button';
-        copy.onclick = async () => {
-          try { await navigator.clipboard.writeText(output.value); this.status.textContent = 'Prompt copied.'; }
-          catch { output.focus(); output.select(); this.status.textContent = 'The prompt is selected. Copy it with your keyboard or menu.'; }
-        };
-        this.title.textContent = `${receipt.result.agent.name} added`;
-        this.body.replaceChildren(output, copy);
-        this.close.textContent = 'Done';
-        this.footer.replaceChildren(this.status, this.close);
-        output.focus();
-      } else {
-        this.sheet.close();
-        this.toast.hidden = false;
-        this.toast.append(node(doc, 'p', '', `${receipt.result.agent.name} added. Hosted setup is pending.`));
-      }
-      await this.reload();
-    }, serial);
-  }
 }

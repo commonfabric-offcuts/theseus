@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
-from . import delegation, dossier_exchanges
+from . import delegation, dossier_exchanges, mail_delivery
 from . import reply_passages
 
 import json
@@ -171,7 +171,7 @@ IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
-POST_FIELDS |= {"exchange", "continues"}
+POST_FIELDS |= {"exchange", "continues", "mail_delivery"}
 
 
 def _preview(value, size=1024):
@@ -351,13 +351,14 @@ class Conversation:
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"topic_id"} or "body" not in args or set(args) - POST_FIELDS:
             raise Refusal("INVALID_ARGUMENT", "A post names one topic and carries its body, and optionally attachments, addressees, intent, reply_to, quotes and whisper")
+        delivery = mail_delivery.validate(actor, self._actor_kind(db, actor), args) if "mail_delivery" in args else None
         subjects, blocks = args.get("subjects"), args.get("blocks")
         confirmation = args.get("no_decision")
         if "no_decision" in args and (args.get("intent") != "tell" or args.get("whisper")
                 or not isinstance(confirmation, str) or not confirmation.strip() or len(confirmation) > 300):
             raise Refusal("INVALID_ARGUMENT", "A no-decision confirmation names a reason of up to 300 characters for a public Tell")
         snapshot = self._writing({key: value for key, value in args.items()
-                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues")})
+                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues", "mail_delivery")})
         # An Ask that asks for a go-ahead offers its people ✅ and 🚫 (reactions.py); only a post says so.
         snapshot["go_ahead"] = go_ahead_flag(args)
         if snapshot.get("reply_to") is not None:
@@ -365,6 +366,8 @@ class Conversation:
         topic_id = _identifier(target["topic_id"], "topic_id")
         exchange = dossier_exchanges.write_value(self, db, actor, snapshot, args)
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot)
+        if delivery is not None:
+            mail_delivery.record(db, result["message_id"], delivery)
         if exchange is not None:
             if "continues" in exchange:
                 dossier_exchanges.check_continuation(self, db, actor, result["message_id"], exchange["continues"])
@@ -782,6 +785,8 @@ class Conversation:
         if echo is not None:
             result["edit_echo"] = echo
         self._removal_fields(db, actor, [result])
+        if row["author_id"] == mail_delivery.WATCHER:
+            mail_delivery.add_to_read(db, actor, message_id, result)
         from .release_cards import enrich
         enrich(db, [result])
         return result
@@ -1169,6 +1174,8 @@ class Conversation:
         self._question_fields(db, actor, items)
         from .ask_choice_views import reply_choice
         for item in items:
+            if item["author_id"] == mail_delivery.WATCHER:
+                mail_delivery.add_to_read(db, actor, item["id"], item)
             if item["reply_to"] and not (item["withheld"] or item["removal"] or item["whisper"]):
                 choice = reply_choice(db, actor, item["id"], item["reply_to"], item["author_id"])
                 if choice is not None:

@@ -26,6 +26,12 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from aim_next.mail_delivery import REQUEST_NOTE_LIMIT, REQUEST_SUBJECT_LIMIT, WATCHER, normalized_address
+
+
 PRIVATE_DIR = Path.home() / '.config' / 'theseus-mail-watcher'
 TEXT_LIMIT = 16 * 1024
 MESSAGE_LIMIT = 64 * 1024 * 1024
@@ -37,12 +43,11 @@ CLI_TEMPORARY_FAILURE = 75
 HEADER_BREAKS = str.maketrans({character: ' ' for character in '\r\n\v\f\x85\u2028\u2029'})
 HEADER_LIMIT = 64 * 1024
 GMAIL_HOSTS = {'imap.gmail.com', 'imap.googlemail.com'}
-DOT_ATOM = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
-DOMAIN_LABEL = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
-ADDRESS = re.compile(rf'({DOT_ATOM}(?:\.{DOT_ATOM})*)@({DOMAIN_LABEL}(?:\.{DOMAIN_LABEL})*)')
 AUTH_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\((?:\\.|[^()\\])*\)|[^;()"]+|;')
 AUTH_METHOD = re.compile(r'([a-z0-9_-]+)(?:/[0-9]+)?\s*=\s*([a-z0-9_-]+)(.*)', re.I)
 AUTH_PROPERTY = re.compile(r'\s+([a-z][a-z0-9_.-]*)\s*=\s*("(?:\\.|[^"\\])*"|[^\s"]+)', re.I)
+QUOTED_MAIL = re.compile(r'^(?:>|On .+ wrote:|From:|Begin forwarded message:|[- ]*(?:Original|Forwarded) Message[- :]*$)', re.I)
+REUSED_SUBJECT = re.compile(r'^\s*(?:re|fw|fwd)\s*:', re.I)
 
 
 class SetupError(Exception):
@@ -221,17 +226,6 @@ def bounded_header(value, limit):
     return bounded(value.translate(HEADER_BREAKS), limit)
 
 
-def normalized_address(value):
-    if len(value) > 254:
-        return None
-    match = ADDRESS.fullmatch(value)
-    if match is None or len(match[1]) > 64:
-        return None
-    local, domain = match.groups()
-    domain = domain.lower()
-    return (local.lower() if domain == 'gmail.com' else local) + '@' + domain
-
-
 def approved_senders(path):
     addresses = {normalized_address(line.strip()) for line in read_private(path, mode=0o600).splitlines() if line.strip()}
     if not addresses or None in addresses:
@@ -260,8 +254,11 @@ def authentication_results(value):
         return []
     results = []
     for clause in clauses[1:]:
-        method = AUTH_METHOD.fullmatch(clause.strip())
+        clause = clause.strip()
+        method = AUTH_METHOD.fullmatch(clause)
         if method is None:
+            if re.match(r'^(dmarc|spf|dkim)\b', clause, re.I):
+                return []
             continue
         name, outcome, remainder = method.groups()
         properties = {}
@@ -272,8 +269,11 @@ def authentication_results(value):
             key, item = prop.groups()
             properties[key.lower()] = item.strip('"')
             remainder = remainder[prop.end():]
-        if not remainder.strip() and outcome.lower() == 'pass':
-            results.append((name.lower(), properties))
+        if remainder.strip():
+            if name.lower() in ('dmarc', 'spf', 'dkim'):
+                return []
+            continue
+        results.append((name.lower(), outcome.lower(), properties))
     return results
 
 
@@ -293,10 +293,14 @@ def sender_envelope(raw):
     return sender, authentication_results(auth)
 
 
-def sender_may_post(sender, results, approved):
-    for method, facts in results:
-        if method == 'dmarc' and sender in approved and facts.get('header.from', '').lower() == sender.rsplit('@', 1)[1]:
-            return True
+def sender_admission(sender, results, approved):
+    dmarc_checks = []
+    recognized_forwarding = False
+    approved_forwarding = False
+    for method, outcome, facts in results:
+        if method == 'dmarc':
+            dmarc_checks.append(outcome == 'pass' and sender in approved
+                                and facts.get('header.from', '').lower() == sender.rsplit('@', 1)[1])
         if method in ('spf', 'dkim'):
             envelope = facts.get('smtp.mailfrom', '')
             if envelope.startswith('<') and envelope.endswith('>'):
@@ -305,9 +309,16 @@ def sender_may_post(sender, results, approved):
             if forwarded is not None:
                 local, domain = forwarded.rsplit('@', 1)
                 account, marker, destination = local.partition('+caf_=')
-                if domain == 'gmail.com' and marker and destination and f'{account}@gmail.com' in approved:
-                    return True
-    return False
+                if domain == 'gmail.com' and account and marker and destination:
+                    recognized_forwarding = True
+                    approved_forwarding |= outcome == 'pass' and f'{account}@gmail.com' in approved
+    domain_aligned = dmarc_checks == [True]
+    if recognized_forwarding:
+        if domain_aligned or approved_forwarding:
+            return dict(admission_path='forwarded', approved_from=None)
+    elif domain_aligned:
+        return dict(admission_path='dmarc_allowlist', approved_from=sender)
+    return None
 
 
 def held_notice(sender):
@@ -324,8 +335,13 @@ class MailHTML(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if self.ignored is None and tag in ('style', 'script', 'head'):
             self.ignored = tag
-        elif self.ignored is None and tag in ('br', 'p', 'div', 'li', 'tr'):
-            self.words.append('\n')
+        elif self.ignored is None:
+            attrs = dict(attrs)
+            if (tag == 'blockquote' or set((attrs.get('class') or '').split()) & {'gmail_quote', 'yahoo_quoted'}
+                    or attrs.get('id') == 'divRplyFwdMsg'):
+                self.words.append('\n> ')
+            elif tag in ('br', 'p', 'div', 'li', 'tr'):
+                self.words.append('\n')
 
     def handle_endtag(self, tag):
         if self.ignored == tag:
@@ -336,7 +352,66 @@ class MailHTML(HTMLParser):
             self.words.append(text)
 
 
-def message_text(raw):
+def body_text(part):
+    decoded = True
+    try:
+        text = str(part.get_content(errors='strict'))
+    except (LookupError, ValueError):
+        decoded = False
+        try:
+            text = str(part.get_content(errors='replace'))
+        except (LookupError, ValueError):
+            text = (part.get_payload(decode=True) or b'').decode('utf-8', 'replace')
+    complete = decoded and not part.defects
+    if part.get_content_subtype() != 'html':
+        return text, complete
+    source = bounded(text, 4 * TEXT_LIMIT)
+    plain = MailHTML()
+    plain.feed(source)
+    plain.close()
+    return ''.join(plain.words).strip(), complete and source == text
+
+
+def note_before_quote(text):
+    text = text.strip()
+    authored = []
+    for line in text[:REQUEST_NOTE_LIMIT + 1].splitlines():
+        if QUOTED_MAIL.match(line.lstrip()):
+            return '\n'.join(authored).strip(), True
+        authored.append(line)
+    return text, False
+
+
+def request_candidate(message, part, text):
+    if (message.defects or message.get_content_type() == 'multipart/report'
+            or message.get('List-Id') is not None
+            or any(str(value).strip().lower() != 'no' for value in message.get_all('Auto-Submitted', ()))):
+        return None
+    subjects = message.get_all('Subject', ())
+    subject = str(subjects[0]).translate(HEADER_BREAKS) if len(subjects) == 1 and not subjects[0].defects else ''
+    reply = REUSED_SUBJECT.match(subject) or 'In-Reply-To' in message or 'References' in message
+    if reply:
+        subject = ''
+    note, quoted = note_before_quote(text)
+    if quoted:
+        subject = ''
+    elif reply:
+        return None
+    if part is not None and part.get_content_subtype() == 'plain':
+        alternative = message.get_body(preferencelist=('html',))
+        if alternative is not None:
+            alternate_text, complete = body_text(alternative)
+            if not complete:
+                return None
+            alternate_note, alternate_quoted = note_before_quote(alternate_text)
+            if (alternate_quoted and not quoted) or alternate_note.split() != note.split():
+                return None
+    if len(subject) > REQUEST_SUBJECT_LIMIT or len(note) > REQUEST_NOTE_LIMIT:
+        return None
+    return dict(subject=subject, note=note) if subject.strip() or note else None
+
+
+def message_preview(raw, *, permit_request=False):
     message = BytesParser(policy=policy.default).parsebytes(raw)
     lines = [f'{header}: {bounded_header(str(message.get(header, "")), 512)}' for header in ('From', 'Subject', 'Date')]
     filenames = (part.get_filename() for part in message.walk())
@@ -346,15 +421,8 @@ def message_text(raw):
     part = message.get_body(preferencelist=('plain', 'html'))
     text = ''
     if part is not None:
-        try:
-            text = str(part.get_content(errors='replace'))
-        except (LookupError, ValueError):
-            text = (part.get_payload(decode=True) or b'').decode('utf-8', 'replace')
-        if part.get_content_subtype() == 'html':
-            plain = MailHTML()
-            plain.feed(bounded(text, 4 * TEXT_LIMIT))
-            plain.close()
-            text = ''.join(plain.words).strip()
+        text, decoded = body_text(part)
+        permit_request = permit_request and decoded
     lines.extend(('', bounded(text, TEXT_LIMIT)))
     if len(raw) == MESSAGE_LIMIT:
         lines.append('[Email exceeded the preview limit.]')
@@ -363,7 +431,9 @@ def message_text(raw):
     fences = (mark * max(3, 1 + max((len(run) for run in re.findall(mark + '+', content)), default=0))
               for mark in ('~', '`'))
     fence = min(fences, key=len)
-    return f'Forwarded email\n\n{fence}text\n{content}\n{fence}\n'
+    body = f'Forwarded email\n\n{fence}text\n{content}\n{fence}\n'
+    request = request_candidate(message, part, text) if permit_request and len(raw) < MESSAGE_LIMIT else None
+    return body, request
 
 
 class Publisher:
@@ -385,7 +455,7 @@ class Publisher:
             time.sleep(delay)
             delay = min(delay * 2, BINDING_RETRY_MAX_SECONDS)
         binding = self.response(completed).get('binding') if completed.returncode == 0 else None
-        if not isinstance(binding, dict) or binding.get('actor_id') != 'mail' or not binding.get('instance_id'):
+        if not isinstance(binding, dict) or binding.get('actor_id') != WATCHER or not binding.get('instance_id'):
             raise SetupError('Use a dedicated mail actor profile for this watcher.')
         self.instance = binding['instance_id']
         self.status_scope = {'instance_id': self.instance, 'db_path': binding.get('db_path')}
@@ -408,15 +478,18 @@ class Publisher:
                 return response
         return {}
 
-    def __call__(self, operation, body):
+    def __call__(self, operation, body, mail_delivery=None):
         saved = self.outbox / f'{operation}.request.json'
         arguments = ['--json', '--outbox', str(self.outbox)]
         if saved.exists():
             completed = self.call(arguments + ['retry', operation])
         else:
-            completed = self.call(arguments + ['post', self.topic, '--tells', self.recipient,
-                                                '--divergence-reason', 'The mailbox watcher publishes an automatic Mail update.',
-                                                '--operation', operation, '-'], body)
+            post = ['post', self.topic, '--tells', self.recipient,
+                    '--divergence-reason', 'The mailbox watcher publishes an automatic Mail update.']
+            if mail_delivery is not None:
+                post.append('--mail-delivery')
+                body = json.dumps(dict(body=body, mail_delivery=mail_delivery))
+            completed = self.call(arguments + post + ['--operation', operation, '-'], body)
         receipt = self.response(completed, operation)
         result = receipt.get('result')
         if (receipt.get('status') == 'committed' and receipt.get('recorded')
@@ -487,7 +560,11 @@ def deliver_pending(state_path, saved, prefix, publish, fingerprint, status=None
     if kind in ('held', 'approval-held'):
         publish(operation + ('-approval-held' if kind == 'approval-held' else ''), pending['body'])
     elif kind == 'preview' and pending.get('approval') == fingerprint:
-        publish(operation, pending['body'])
+        delivery = pending.get('mail_delivery')
+        if delivery is None:
+            publish(operation, pending['body'])
+        else:
+            publish(operation, pending['body'], delivery)
         if status is not None:
             status.posted()
     elif publish.already_posted(operation):
@@ -516,12 +593,16 @@ def deliver_new(mailbox, state_path, saved, prefix, publish, approval, status=No
             except Exception:
                 # Header parser errors can contain unapproved mail.
                 sender, results = None, []
-            if sender_may_post(sender, results, approved):
+            delivery = sender_admission(sender, results, approved)
+            if delivery is not None:
                 try:
-                    body = message_text(raw)
+                    body, request = message_preview(raw, permit_request=delivery['admission_path'] == 'dmarc_allowlist')
+                    if request is not None:
+                        delivery['request'] = request
                 except Exception as error:
                     body = f'Email UID {uid} could not be read ({type(error).__name__}).'
                 saved['pending'] = dict(uid=uid, body=body, kind='preview', approval=fingerprint)
+                saved['pending']['mail_delivery'] = delivery
             else:
                 saved['pending'] = dict(uid=uid, body=held_notice(sender), kind='held')
             save_cursor(state_path, saved)

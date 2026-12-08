@@ -6516,9 +6516,11 @@ test('899 Coordinator row names current member above Invite and offers only team
   const p = await coordinatorPage899(); p.open();
   assert.equal(p.row().textContent, 'Coordinator: Ally');
   assert.deepEqual(p.choices().map(node => [node.dataset.coordinator, node.textContent]), [['', 'Nobody'], ['fixture-person', 'Fixture'], ['ally', 'Ally'], ['other899', 'Other member']]);
-  const extra = p.panel().choices.children;
-  assert.ok(extra.indexOf(p.row()) >= 0); assert.ok(extra.indexOf(p.row()) < extra.indexOf(p.f.runObservation('teamInvite.opener')));
-  assert.equal(extra.at(-1), p.f.runObservation('teamInvite.opener'), 'Invite remains last');
+  const extra = p.panel().choices.children.filter(choice => !choice.hidden);
+  const creation = p.f.runObservation('teamInvite.opener');
+  assert.ok(extra.indexOf(p.row()) >= 0);
+  assert.ok(extra.indexOf(p.row()) < extra.indexOf(creation), 'Coordinator comes before agent creation');
+  assert.equal(extra.at(-1), creation, 'New agent is the last visible choice');
   assert.equal(p.sent().length, 0, 'opening makes no change');
 });
 
