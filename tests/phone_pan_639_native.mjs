@@ -10,8 +10,11 @@ const { webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_COR
 const dir = dirname(fileURLToPath(import.meta.url));
 const [output, ...options] = process.argv.slice(2);
 const control = options.includes('--control');
-const filter = new RegExp(options.find(option => option !== '--control') ?? '.', 'i');
-if (!output) throw Error('Supply an evidence directory for the phone-width check.');
+const selectionArgs = options.filter(option => option !== '--control');
+if (!output || selectionArgs.length && (selectionArgs.length !== 2 || selectionArgs[0] !== '--only' || !selectionArgs[1])) {
+  throw Error('Usage: node tests/phone_pan_639_native.mjs OUTPUT [--control] [--only REGEX]');
+}
+const selection = selectionArgs.length ? new RegExp(selectionArgs[1], 'i') : null;
 await mkdir(output, { recursive: true });
 
 const dimensions = { width: 390, height: 844 };
@@ -36,31 +39,40 @@ function geometry({ width, guard }) {
     if (element.id) return '#' + CSS.escape(element.id);
     return element.localName + [...element.classList].slice(0, 2).map(name => '.' + CSS.escape(name)).join('');
   };
+  const describeElement = element => ({
+    selector: element.parentElement ? selector(element.parentElement) + ' > ' + selector(element) : selector(element),
+    words: (element.getAttribute('aria-label') || element.textContent).trim().replace(/\s+/g, ' ').slice(0, 64),
+  });
   const edges = [];
+  const sidewaysScrollers = [];
+  const intentionalScrollers = '.md-table-wrap, .md-pre, .team-agent-card .agent-output-grid';
   const nodes = root === document.body ? root.querySelectorAll('*') : [root, ...root.querySelectorAll('*')];
   for (const element of nodes) {
-    if (element.closest('[hidden],[inert]') || !element.getClientRects().length ||
-        style(element).visibility !== 'visible' || excludes(element)) continue;
+    if (element.closest('[hidden],[inert]') || !element.getClientRects().length) continue;
     const rect = element.getBoundingClientRect(), computed = style(element);
-    if (!rect.width || !rect.height || computed.clip !== 'auto' || computed.clipPath === 'inset(50%)') continue;
+    if (computed.visibility !== 'visible' || !rect.width || !rect.height ||
+        computed.clip !== 'auto' || computed.clipPath === 'inset(50%)') continue;
+    if (['auto', 'scroll'].includes(computed.overflowX) && element.scrollWidth > element.clientWidth + 1 &&
+        !element.matches(intentionalScrollers)) {
+      sidewaysScrollers.push({ ...describeElement(element), clientWidth: element.clientWidth, scrollWidth: element.scrollWidth });
+    }
+    if (excludes(element)) continue;
     const right = Math.max(rect.right, computed.overflowX === 'visible' ? rect.left + element.scrollWidth : rect.right);
     if (right > width + .5 || rect.left < -.5) {
       let depth = 0;
       for (let parent = element.parentElement; parent; parent = parent.parentElement) depth++;
-      edges.push({ depth, selector: element.parentElement ? selector(element.parentElement) + ' > ' + selector(element) : selector(element),
-        left: Math.round(rect.left * 10) / 10, right: Math.round(right * 10) / 10,
-        words: (element.getAttribute('aria-label') || element.textContent).trim().replace(/\s+/g, ' ').slice(0, 64) });
+      edges.push({ ...describeElement(element), depth, left: Math.round(rect.left * 10) / 10, right: Math.round(right * 10) / 10 });
     }
   }
   return { documentWidth: document.scrollingElement.scrollWidth, innerWidth, scale: visualViewport.scale,
     visualWidth: visualViewport.width, guard: html.hasAttribute(guard), pageOverflow: style(html).overflowX,
-    bodyOverflow: style(document.body).overflowX, bodyOverflowY: style(document.body).overflowY,
+    bodyOverflow: style(document.body).overflowX, bodyOverflowY: style(document.body).overflowY, sidewaysScrollers,
     beyond: edges.sort((left, right) => Math.round(right.right) - Math.round(left.right) || right.depth - left.depth)
       .slice(0, 3).map(({ depth, ...edge }) => edge) };
 }
 
 const fits = reading => reading.documentWidth <= dimensions.width && reading.innerWidth === dimensions.width &&
-  Math.abs(reading.visualWidth - dimensions.width) < .5 && reading.scale === 1 && !reading.beyond.length;
+  Math.abs(reading.visualWidth - dimensions.width) < .5 && reading.scale === 1 && !reading.beyond.length && !reading.sidewaysScrollers.length;
 const describe = reading => `document=${reading.documentWidth}px, viewport=${reading.innerWidth}px, visual=${reading.visualWidth}px at ${reading.scale}×`;
 const tick = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
@@ -174,7 +186,7 @@ try {
   const context = await browser.newContext({ viewport: dimensions, deviceScaleFactor: 3, isMobile: true, hasTouch: true,
     colorScheme: 'light', reducedMotion: 'reduce' });
   try {
-    for (const [name, url, visible, action] of surfaces.filter(([name]) => filter.test(name))) {
+    for (const [name, url, visible, action] of surfaces.filter(([name]) => !selection || selection.test(name))) {
       const page = await context.newPage();
       page.setDefaultTimeout(7000);
       const row = { name, errors: [] };
@@ -217,6 +229,9 @@ try {
           details.every(check => check.passed) && row.errors.length === 0;
         console.log(`${row.passed ? 'PASS' : 'FAIL'} ${name}: ${describe(row.unguarded)}`);
         if (!row.passed) {
+          for (const scroller of row.unguarded.sidewaysScrollers) {
+            console.log(`  ${scroller.selector} scrolls sideways: ${scroller.scrollWidth}px in ${scroller.clientWidth}px · ${scroller.words}`);
+          }
           for (const edge of row.unguarded.beyond) console.log(`  ${edge.selector} → ${edge.right}px · ${edge.words}`);
           for (const [label, check] of [['table', row.table], ['code', row.code], ['outputs', row.outputs], ['sticky', row.sticky],
             ['page pan', row.pagePan], ['Today controls', row.todayControls]]) {
@@ -244,4 +259,5 @@ try {
   await writeFile(join(output, 'result.json'), JSON.stringify({ dimensions, results, fixtureExit }, null, 2) + '\n');
   assert.equal(fixtureExit.code, 0, fixture.errors());
 }
+if (!selection) assert.equal(results.length, 11, 'The complete run must measure all eleven surfaces.');
 assert.ok(results.length && results.every(row => row.passed), 'See the phone-width report on stdout.');
