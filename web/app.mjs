@@ -1,5 +1,5 @@
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
-import { ActionTimings, actionReporter, timingCall } from './action-timing.mjs';
+import { ActionTimings, TopicOpeningTiming, actionReporter, timingCall } from './action-timing.mjs';
 import { attachmentActions, bindAttachmentMenu, configureAttachmentMenus, paintSentAttachmentTiles, removedAttachmentText, sentFileTile } from './attachment-open.mjs';
 import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
@@ -6154,11 +6154,19 @@ async function initialize() {
   let route = parseRoute(new URL(location.href));
   let openingId = openingTopic(route);
   const arrivalNavigation = landingSerial, quotedNotebook = notebookQuoteRoute(route);
-  if(route.page && !quotedNotebook) {
+  let initialNote = preparedOpening?.note(bootstrap) ?? null;
+  if (route.page && !quotedNotebook && !initialNote) {
     try {
-      const resolved=await resolveTopicLink(route,{read:(name,args)=>api.view(name,args,{readClass:'foreground'}),instanceId:bootstrap.instance_id,current:()=>!retired});
-      if(retired)return;
-      if(resolved&&(resolved.kind!==route.kind||resolved.id!==route.id)){route=resolved;history.replaceState(history.state,'',routeHref(route));}
+      const resolved = await resolveTopicLink(route, {
+        read: (name, args) => api.view(name, args, { readClass: 'foreground' }),
+        instanceId: bootstrap.instance_id, current: () => !retired,
+      });
+      if (retired) return;
+      if (resolved && (resolved.kind !== route.kind || resolved.id !== route.id)) {
+        route = resolved;
+        openingId = openingTopic(route);
+        history.replaceState(history.state, '', routeHref(route));
+      }
     } catch { /* Core did not confirm new ownership; ordinary reads keep their refusal. */ }
   }
   if (!['topic', 'conversation'].includes(route.kind)) {
@@ -6221,6 +6229,25 @@ async function initialize() {
   const opening = openingId === topicId && !notebookReturning() ?
     (await preparedOpening?.snapshot(bootstrap)) ?? await readTopicOpening(api, bootstrap, topicId) : null;
   if (retired) return;
+  const latestContentCommit = () => live?.browserVersions?.content ?? live?.seq ?? 0;
+  let noteThrough = opening?.commit;
+  // Reuse the confirmed page only while its owning Notebook is at the same
+  // version. If the page moved meanwhile, its current owner still wins.
+  if (pageAnchor && initialNote && (initialNote.source_ref?.id !== pageAnchor.id ||
+      initialNote.owner_scope?.kind !== 'topic' || initialNote.owner_scope.id !== topicId ||
+      !Number.isSafeInteger(opening?.notebookVersion) ||
+      initialNote.relevant_versions?.notebook !== opening.notebookVersion)) {
+    initialNote = null;
+    try {
+      const resolved = await resolveTopicLink({ kind: 'topic', id: topicId, page: pageAnchor.id }, {
+        read: (name, args) => api.view(name, args, { readClass: 'foreground' }), instanceId: bootstrap.instance_id,
+        current: () => !retired && landingSerial === arrivalNavigation,
+        openedPage: page => { initialNote = page; noteThrough = page.commit_seq; },
+      });
+      if (retired || !resolved) return;
+      if (resolved.kind !== 'topic' || resolved.id !== topicId) { shell.leave(routeHref(resolved)); return; }
+    } catch { /* The sheet shows a refused or disconnected read. */ }
+  }
   // Both saved checkpoints precede the separate view reads on other routes.
   const checkpoint = opening ? opening.checkpoint : await initialViews({ api, bootstrap, topicId, load: async () => {} });
   const actorCheckpoint = opening ? opening.actorCheckpoint : await actorBaseline({ api, bootstrap });
@@ -6825,7 +6852,10 @@ async function initialize() {
   document.addEventListener('visibilitychange', notePageRead);
   window.addEventListener('focus', notePageRead);
   topicNavigation = new TopicNavigation({ registry, current: route,
-    navigateTarget: (target, still, title, started) => { marks.leave(); if (!shell.go(target, still, title, started)) shell.leave(routeHref(target)); } });
+    navigateTarget: (target, still, title, started, noteOpening) => {
+      marks.leave();
+      if (!shell.go(target, still, title, started, noteOpening)) shell.leave(routeHref(target));
+    } });
   const place = dossierPaging ? dossierPlace() : null;
   const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
   holdCardReplyRestores = true;
@@ -6998,6 +7028,23 @@ async function initialize() {
     undoFileBatch: () => stackFeed?.undoBatch('file.archive'),
     undoLinkBatch: () => stackFeed?.undoBatch('workspace.link_batch_remove'),
     rememberDossierUndo: (undo, options) => stackFeed?.remember(undo, options) }, { deferNavigation: true });
+  const stillArriving = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
+  const showArrivingNote = () => {
+    if (!stillArriving()) return null;
+    return run(async () => (initialNote
+      ? openNotebook(pageAnchor.id, { opener: $('main'),
+        initialSource: { source: initialNote, currentCommit: latestContentCommit, confirmedThrough: noteThrough,
+          currentAt: seq => live?.contentCurrentAt(seq) === true } })
+      : openNotebook(pageAnchor.id, { opener: $('main') })));
+  };
+  const showNoteFirst = pageAnchor && !pageAnchor.revision && !opening?.editor;
+  // A bounded opening can omit editor state. Keep its standalone read and
+  // reply-copy discovery off the path to the note.
+  if (showNoteFirst) {
+    $('inline-composer').inert = true;
+    await showArrivingNote();
+  }
+  if (retired) return;
   await recoverTopicWriting(opening?.editor, journalRead);
   if (retired) return;
   document.body.dataset.ready = 'true';
@@ -7070,8 +7117,9 @@ async function initialize() {
       // Back from a reply stack in another topic, by the way back its Reader showed.
       notebookSheetOf().resume();
     }
-    if (pageAnchor) run(async () => (pageAnchor.revision ? openSource(await pageSource(pageAnchor), $('main')) : openNotebook(pageAnchor.id, { opener: $('main') })));
+    if (pageAnchor?.revision) run(async () => openSource(await pageSource(pageAnchor), $('main')));
   };
+  if (pageAnchor && !pageAnchor.revision && !showNoteFirst) showArrivingNote();
   if (!holdCardReplyRestores) finishWritingArrival();
   if (['topic-rename', 'topic-settings'].includes(route.act) && consumeMenuRoute(route)) run(() => runTopicMenuAction(topic, route.act.slice(6)));
 }
@@ -7431,6 +7479,7 @@ nameTopicsWith(topicName);
 // from: the link pressed, which takes the focus back when the Reader closes.
 async function openDestination(target, title, from = null, writtenQuery = false, { notebookQuote = false } = {}) {
   const landing = ++landingSerial;
+  let noteOpening = null;
   // Here the shared sheet reads the page by id through Core itself. Resolving
   // its label first must not replace this local opening or lose its opener.
   // Authored URL queries still confirm existence/access before opening. An
@@ -7442,9 +7491,17 @@ async function openDestination(target, title, from = null, writtenQuery = false,
     const original = target;
     topicNavigation?.cancelPending();
     try {
-      target = await resolveTopicLink(target, { read: (name, args) => api.view(name, args, { readClass: 'foreground' }),
+      const timing = target.kind === 'topic' && target.page && !target.revision ? new TopicOpeningTiming('switch') : null;
+      const binding = bindingOf(bootstrap), token = api.token;
+      target = await resolveTopicLink(target, {
+        read: (name, args) => {
+          const done = timing?.read(name);
+          return api.view(name, args, { readClass: 'foreground' }).finally(() => done?.());
+        },
         instanceId: bootstrap.instance_id, workspaceId: topic?.workspace_id ?? shell.handles?.workspaceId ?? pageHereOutcome,
-        ownerScope: linkOwnerScope?.(), current: () => !retired && landing === landingSerial, confirm: true, currentTopicId: topic?.id });
+        ownerScope: linkOwnerScope?.(), current: () => !retired && landing === landingSerial, confirm: true, currentTopicId: topic?.id,
+        openedPage: source => { if (timing) noteOpening = { source, timing, binding, token }; },
+      });
       if (!target || retired || landing !== landingSerial) return false;
     } catch (error) {
       if (retired || landing !== landingSerial) return false;
@@ -7491,7 +7548,8 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   // A page whose start failed has no navigation; leave it for the destination.
   if (!topicNavigation) { shell.leave(routeHref(target)); return; }
   const notice=$('topic-navigation-status');showLine(notice,'');
-  const pending=topicNavigation.openTarget(target,title),serial=topicNavigation.serial;
+  const pending = topicNavigation.openTarget(target, title, target.kind === 'topic' ? noteOpening : null);
+  const serial = topicNavigation.serial;
   // A press on a rail row whose move went nowhere (the place being read, or a
   // move the guard refused) lands as a move does (in-place-navigation.mjs).
   try { const moved = await pending; if (!moved) shell.stayed(); return moved; }

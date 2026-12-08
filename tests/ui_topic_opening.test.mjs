@@ -29,15 +29,20 @@ test('only canonical topic and unread destinations use the opening snapshot', ()
   assert.equal(openingTopic(route), id);
   assert.equal(openingTopic({ ...route, at: 'unread' }), id);
   for (const destination of [{ ...route, id: 'By name' }, { ...route, message: 'm' },
-    { ...route, page: 'p' }, { ...route, act: 'topic-rename' }, { kind: 'conversation', id }]) {
+    { ...route, page: 'p', revision: '2' }, { ...route, act: 'topic-rename' }, { kind: 'conversation', id }]) {
     assert.equal(openingTopic(destination), null);
   }
+});
+
+test('a canonical topic with a current Notebook destination uses its opening snapshot', () => {
+  assert.equal(openingTopic({ kind: 'topic', id, page: 'p' }), id);
 });
 
 test('the opening binds both checkpoints and every projected destination', () => {
   const answer = fixture();
   const confirmed = confirmTopicOpening(answer, bootstrap, id);
   assert.equal(confirmed.feed, answer.feed);
+  assert.equal(confirmed.notebookVersion, 0);
   assert.equal(confirmed.checkpoint.after_seq, confirmed.actorCheckpoint.after_seq);
   for (const alter of [
     answer => { answer.actor_changes.checkpoint.actor_id = 'other'; },
