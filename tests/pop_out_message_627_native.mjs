@@ -59,6 +59,15 @@ try {
         assert.equal(await card.evaluate(card => card === globalThis.originalWindowCard), true);
         assert.equal(Math.round((await window.boundingBox()).width), 400);
         assert.equal(await feedCard.count(), 0);
+        assert.equal(await title.locator('.message-window-byline').isVisible(), false);
+        assert.equal(await title.locator('svg.message-window-cue').isVisible(), true);
+        const returnChip = page.locator(`#messages [data-id="${id}"][data-window-reference] .choice-chip`);
+        assert.equal((await returnChip.boundingBox()).height, 28);
+        await title.click();
+        const name = title.locator('.message-window-byline');
+        assert.equal(await name.isVisible(), true);
+        assert.equal(await name.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
+        await title.click();
         const menu = page.locator('.message-menu-list');
         const edit = card.getByRole('group', { name: 'Edit your message' }).locator('textarea');
         const words = card.locator(':scope > .message-preview');
@@ -86,7 +95,7 @@ try {
         await picker.getByRole('button', { name: /Done/ }).click();
         assert.equal((await (await tagging).json()).status, 'committed');
         await picker.waitFor({ state: 'detached' });
-        await window.locator('.message-window-tags').filter({ hasText: /^Workshop$/ }).waitFor();
+        await page.locator('#messages .stack-head').filter({ hasText: /Workshop/ }).first().waitFor();
         await card.focus();
         const sentence = 'The workshop opens at nine.';
         const span = await words.evaluate((body, text) => {

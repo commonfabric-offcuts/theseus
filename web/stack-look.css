@@ -1540,7 +1540,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 }
 .message-window>.message-window-header{
   display:flex;flex-wrap:wrap;align-items:center;gap:.2rem .4rem;
-  padding:.35rem .45rem;background:#191d1e;cursor:grab;touch-action:none;
+  padding:.15rem .35rem;background:#191d1e;cursor:grab;touch-action:none;
   border-bottom:1px solid #4e5558
 }
 .message-window-header button,.message-window-footer>button{
@@ -1552,22 +1552,20 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   outline:2px solid #87d5be;outline-offset:1px
 }
 .message-window-header>.message-window-title{
-  display:flex;flex:1 1 9rem;min-width:0;align-items:center;gap:.35rem;
+  display:flex;flex:1 1 1.6rem;min-width:0;align-items:center;gap:.35rem;
   border-color:transparent;background:none;text-align:left;cursor:grab
 }
-.message-window-byline,.message-window-preview,.message-window-tags{
-  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+.message-window-cue{flex:none;transform:rotate(90deg)}
+.message-window-byline{display:none;flex:none;white-space:nowrap;font-weight:650}
+.message-window-preview{
+  display:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#c2cdce
 }
-.message-window-byline{font-weight:650}
-.message-window-tags{color:#c2cdce;font-size:.75rem}
-.message-window-preview{display:none;color:#c2cdce}
-.message-window-new{flex:none;color:#ff9c9c}
+.message-window-new{flex:none;margin-inline-start:auto;color:#ff9c9c}
 .message-window-actions{display:flex;flex-wrap:wrap;gap:.25rem}
 .message-window[data-folded=true] .message-window-header{display:grid;grid-template-columns:minmax(0,1fr) auto}
-.message-window[data-folded=true] .message-window-byline{max-width:45%}
 .message-window[data-folded=true] .message-window-actions{flex-wrap:nowrap}
-.message-window[data-folded=true] .message-window-preview{display:block}
-.message-window[data-folded=true] .message-window-cue{transform:rotate(-90deg)}
+.message-window[data-folded=true] :is(.message-window-byline,.message-window-preview){display:block}
+.message-window[data-folded=true] .message-window-cue{transform:none}
 .message-window[data-folded=true] :is(.message-window-more,.message-window-update,.message-window-resize){display:none}
 .message-window-body{
   min-height:0;overflow:auto;overscroll-behavior:contain;padding:.5rem;
@@ -1592,7 +1590,13 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   border:1px dashed var(--line);border-radius:.35rem;color:var(--muted);font-size:.84rem
 }
 .message-window-reference[hidden]{display:none}
-.message-window-reference>button{min-height:1.9rem;border:0;background:none;color:inherit;font:inherit}
-.message-window-jump{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;flex:1}
-.message-window-return{flex:none}
-.message-window-reference>button:hover{color:var(--ink);text-decoration:underline}
+.message-window-jump{
+  flex:1;min-width:0;min-height:1.9rem;border:0;background:none;color:inherit;font:inherit;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left
+}
+.message-window-jump:hover{color:var(--ink);text-decoration:underline}
+.message-window-reference>.message-window-return{flex:none;min-height:28px;padding:0 .55rem;font:inherit}
+.message-window-return:hover{background:var(--row-hover)}
+@media(hover:none),(any-pointer:coarse){
+  .message-window-reference>.message-window-return{min-height:44px}
+}

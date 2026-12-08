@@ -1,4 +1,5 @@
 import { cardIn, opened } from './fold.mjs';
+import { glyph } from './glyphs.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { messageWriter } from './message-attribution.mjs';
 import { shownTime } from './times.mjs';
@@ -170,13 +171,12 @@ export class MessageWindows {
     panel.dataset.windowMessage = id; panel.tabIndex = -1;
     const header = element(doc, 'header', 'message-window-header');
     const title = element(doc, 'button', 'message-window-title');
-    const cue = element(doc, 'span', 'message-window-cue', '⌄');
-    cue.setAttribute('aria-hidden', 'true');
+    const cue = glyph('chevron', doc, 18);
+    cue.classList.add('message-window-cue');
     const byline = element(doc, 'span', 'message-window-byline');
     const preview = element(doc, 'span', 'message-window-preview');
     const fresh = element(doc, 'span', 'message-window-new');
-    const tags = element(doc, 'span', 'message-window-tags');
-    title.append(cue, byline, preview, tags, fresh);
+    title.append(cue, byline, preview, fresh);
     const actions = element(doc, 'div', 'message-window-actions');
     const more = element(doc, 'button', 'message-window-more', '⋯');
     more.setAttribute('aria-label', 'More for this message'); more.setAttribute('aria-haspopup', 'menu');
@@ -193,7 +193,7 @@ export class MessageWindows {
     footer.append(history, reply); panel.append(header, body, footer, resize);
     title.setAttribute('aria-controls', body.id);
     const dossier = item.stack_position?.root_id ?? item.id;
-    const index = { id, dossier, panel, header, title, byline, preview, tags, fresh, update, body, footer, history,
+    const index = { id, dossier, panel, header, title, byline, preview, fresh, update, body, footer, history,
       width: saved?.width ?? 400, height: Number.isFinite(saved?.height) ? saved.height : null, seen: Date.now(), folded: Boolean(saved?.folded) };
     index.foldedThrough = Number.isSafeInteger(saved?.foldedThrough) ? saved.foldedThrough : 0;
     title.onclick = () => {
@@ -264,7 +264,7 @@ export class MessageWindows {
     jump.onclick = () => this.raise(item.id, true);
     line.append(jump);
     if (root) {
-      const back = element(doc, 'button', 'message-window-return', 'Bring back');
+      const back = element(doc, 'button', 'message-window-return choice-chip', 'Bring back');
       back.onclick = () => this.close(item.id, true);
       line.append(back);
     }
@@ -377,12 +377,11 @@ export class MessageWindows {
   paint(index) {
     const item = this.messages().get(index.id);
     if (!item) return;
-    const byline = `${this.nameOf(messageWriter(item))} · ${shownTime(item.sent_ms)}`;
-    index.panel.setAttribute('aria-label', `Message from ${byline}`);
-    index.byline.textContent = byline;
+    const name = this.nameOf(messageWriter(item));
+    index.panel.setAttribute('aria-label', `Message from ${name} · ${shownTime(item.sent_ms)}`);
+    index.byline.textContent = name;
     index.preview.textContent = messagePreview(item);
-    const tags = (item.acts?.tags ?? []).map(tag => tag.name).join(', ');
-    index.tags.textContent = tags; index.tags.title = tags; index.tags.hidden = !tags;
+    index.title.setAttribute('aria-label', index.folded ? 'Expand message window' : 'Fold message window');
     index.title.setAttribute('aria-expanded', String(!index.folded));
     const newest = (index.thread ?? []).filter(reply => reply.id !== index.id && reply.seq > index.foldedThrough && this.unread(reply)).length;
     index.fresh.textContent = newest && index.folded ? `↩ ${newest} new` : '';
