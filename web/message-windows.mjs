@@ -59,6 +59,11 @@ export class MessageWindows {
       if (!id) return;
       event.preventDefault(); event.stopPropagation(); this.close(id, true);
     }, options);
+    this.win.addEventListener('scroll', event => {
+      if (!this.hasWindows) return;
+      const at = event.target;
+      if (at === this.win || at === this.doc || at.contains?.(this.list) || this.list.contains(at)) this.scheduleReading();
+    }, { ...options, capture: true, passive: true });
     this.win.addEventListener('resize', () => {
       for (const index of this.windows.values()) {
         this.size(index); this.position(index, index.x, index.y);
@@ -169,7 +174,7 @@ export class MessageWindows {
   }
 
   readingPanels() {
-    return Array.from(this.windows.values()).filter(index => !index.folded).map(({ panel }) => ({
+    return Array.from(this.windows.values(), ({ panel }) => ({
       panel, order: Number(panel.style.zIndex), box: panel.getBoundingClientRect(),
     }));
   }

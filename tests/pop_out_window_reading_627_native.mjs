@@ -5,7 +5,7 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const scenario = process.argv[2];
-assert.ok(['width', 'reading', 'covered'].includes(scenario));
+assert.ok(['width', 'reading', 'covered', 'covered-folded'].includes(scenario));
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const topic = 'window-reading-' + scenario;
@@ -21,7 +21,7 @@ try {
   const body = Array.from({ length: 6 }, (_, i) =>
     `Workshop plan ${i + 1}. Please check the agenda with the registration desk.`).join('\n\n');
   const root = await send({ operation_id: topic + '-root', sender: 'person', whole_topic: true, body });
-  const coverId = scenario === 'covered'
+  const coverId = scenario.startsWith('covered')
     ? await send({ operation_id: topic + '-cover', sender: 'person', whole_topic: true, body })
     : null;
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
@@ -94,9 +94,11 @@ try {
     const cover = coverId && await openWindow(coverId);
     if (cover) {
       const position = await floating.boundingBox();
-      await drag(cover, position.x + 46, position.y);
+      const middle = box.y + box.height / 2;
+      await drag(cover, position.x + 46, scenario === 'covered-folded' ? middle - 14 : position.y);
+      if (scenario === 'covered-folded') await cover.locator('.message-window-title').click();
       const overlapping = await cover.boundingBox();
-      assert.ok(overlapping.x < box.x + box.width / 2 && overlapping.y + overlapping.height > box.y + box.height / 2,
+      assert.ok(overlapping.x < box.x + box.width / 2 && overlapping.y <= middle && middle < overlapping.y + overlapping.height,
         'the second window covers the first window’s body midpoint');
     }
     const acknowledged = () => page.waitForResponse(response => {
