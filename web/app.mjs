@@ -139,6 +139,7 @@ import { MessageWindows } from './message-windows.mjs';
 import { dossierRailRow } from './dossier-selection.mjs';
 import { NotebookPassages } from './notebook-passages.mjs';
 import { NotebookQuoteTransfer } from './notebook-quote-transfer.mjs';
+import { paintEmojiChips } from './emoji-reactions.mjs';
 import { Reactions, learnReactions, paintReaderThumb, paintReaderReactions, paintReactions, mayAnswer, thumbed } from './reactions.mjs';
 import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
@@ -3790,12 +3791,19 @@ async function thumbMessage(item, on, said = null) {
   }
   return receipt;
 }
+function emojiControls(current, notice) {
+  return { current, notice, nameOf: displayActor,
+    react: (item, emoji, on) => emoji === '👍' ? thumbMessage(item, on) : reactions.react(item, emoji, on),
+    suggest: () => reactions.suggestions() };
+}
 function paintReaderThumb$() {
   const item = readerItem();
   paintReaderThumb($('thumb-source'), reactions && item, bootstrap.actor, Boolean(item && reactions?.busy.has(item.id)), item ? reactions?.pending.get(item.id) ?? null : null);
   paintReaderReactions($('reader-reactions'), reactions && item, bootstrap.actor, bootstrap.actor_kind, {
     nameOf: displayPerson, busy: Boolean(item && reactions?.busy.has(item.id)), answer: (_id, choice) => run(() => answerFromReader(item, choice)),
     repeat: () => thumbFromReader(false, item) });
+  paintEmojiChips($('reader-emoji'), reactions && item, bootstrap.actor,
+    emojiControls(id => readerItem()?.id === id ? readerItem() : null, error => reader.notice(error)));
 }
 function thumbFromReader(closeOnGive = true, expected = null) {
   const item = readerItem(), presentation = registry.current;
@@ -6812,7 +6820,7 @@ async function initialize() {
       const source = registry.current?.source;
       if (source?.source_ref?.id === answer.message_id) Object.assign(source, { reactions: answer.reactions, go_ahead: answer.go_ahead });
       if (learnReactions(views.messages, answer)) {
-        if (kind === 'message.thumb') paintThumbMessage(answer.message_id, false); else paintViews('reactions');
+        if (kind === 'message.answer') paintViews('reactions'); else paintThumbMessage(answer.message_id, false);
       } else if (source?.source_ref?.id === answer.message_id) paintReaderThumb$();
     },
     // A 👍 or an answer that cleared the person's mark on its message: the card, its pill and the marks line read so at once.
@@ -6978,6 +6986,8 @@ async function initialize() {
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
   menu = new MessageMenu({ host: $('messages'), nameOf: displayPerson, cardLayer: messageWindows?.layer, acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
+    emoji: emojiControls(id => !retired && !topicUnavailable && feedMessages().get(id),
+      (error, anchor) => noteAt(anchor, error.message)),
     editChoice: (item, card) => {
       const edit = messageEditChoice(item, card);
       if (edit) return cardMenuActs(item, [edit], card)[0];

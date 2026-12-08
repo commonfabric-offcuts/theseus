@@ -46,7 +46,7 @@ test('a card\'s line counts its thumbs-up, names who, and offers the reader\'s o
   const { doc, card: c } = card();
   const item = { id: 'm', author_id: 'aim-core', reactions: reactions({ thumbs: [{ actor_id: 'dan' }, { actor_id: 'tony' }] }) };
   paintReactions(c, item, 'tony', 'human', doc);
-  assert.deepEqual(parts(c), [['reaction-count mine', '👍 2dan, you', 'thumb']]);
+  assert.deepEqual(parts(c), [['reaction-count mine', '👍 2dan, You', 'thumb']]);
   assert.equal(line(c).children[0].title, 'Thumbs-up: dan, you. Press to take yours off.');
   assert.equal(line(c).children[0].tagName, 'BUTTON');
   assert.equal(line(c).children[0].getAttribute('aria-pressed'), 'true');
@@ -109,7 +109,7 @@ test('an edit splits the thumbs using loaded timestamps and marks the reader’s
     thumbs: [{ actor_id: 'tony', at_ms: 100 }, { actor_id: 'dan', at_ms: 300 }]
   }) };
   paintReactions(c, item, 'tony', 'human', doc);
-  assert.deepEqual(parts(c), [['reaction-count mine', '👍 2you, dan', 'thumb']]);
+  assert.deepEqual(parts(c), [['reaction-count mine', '👍 2You, dan', 'thumb']]);
   paintReactions(c, { ...item, revision: 2, edited_ms: 200 }, 'tony', 'human', doc);
   assert.deepEqual(parts(c), [['reaction-count', '👍 1dan', 'thumb'], ['reaction-count reaction-stale', '👍 1', 'thumb-again']]);
   assert.equal(line(c).children[1].title, 'Thumbed before the latest edit: you');

@@ -730,7 +730,7 @@ def current_legacy_rows(path):
                   "schedule_definitions", "schedule_revisions", "schedule_runs", "tag_names", "target_tags",
                   "attachment_removals", "attachment_sources", "resource_tags", "agent_prompt_versions", "retirements",
                   "agent_role_versions", "delegation_grants", "person_passkeys",
-                  "person_setup_links", "person_sessions", "person_challenges", "message_exchanges"):
+                  "person_setup_links", "person_sessions", "person_challenges", "message_exchanges", "message_emoji_reactions"):
         assert rows.pop(table) == [], "no post-48 act in this fixture: " + table
     with sqlite3.connect(str(path)) as db:
         release_items = db.execute("SELECT number,items FROM releases").fetchall()
