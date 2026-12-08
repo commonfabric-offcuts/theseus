@@ -85,19 +85,18 @@ function selected(words, doc) {
   return text.trim() ? { start, end, text, section: selectionSection(words, range) } : null;
 }
 
-export function installCoverQuote({ host, readerHost, template, available, quote, copy }) {
+export function installCoverQuote({ host, floatingHost, readerHost, template, available, quote, copy }) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const entryOf = node => element(node)?.closest(FIELD);
-  const activeHost = () => {
+  const activeHost = node => {
     if (doc.querySelector('.message-menu-list')) return null;
     const dialogs = doc.querySelectorAll('dialog[open]');
-    if (dialogs.length === 0) return host;
+    if (dialogs.length === 0) return floatingHost?.contains(element(node)) ? floatingHost : host;
     if (dialogs.length === 1 && readerHost?.closest('dialog') === dialogs[0]) return readerHost;
     return null;
   };
-  const uncovered = () => activeHost() === host;
   const choose = (words, excerpt, fromReturn = false, chartWords) => {
-    const surface = activeHost(), source = coverQuoteSource(words), body = drawnText(words);
+    const surface = activeHost(words), source = coverQuoteSource(words), body = drawnText(words);
     if (!source || !surface?.contains(words) || !available(source, surface) || typeof body !== 'string' ||
         body.slice(excerpt.start, excerpt.end) !== excerpt.text ||
         excerpt.revision !== undefined && source.revision !== excerpt.revision) return;
@@ -110,7 +109,7 @@ export function installCoverQuote({ host, readerHost, template, available, quote
   const quoteChart = (target, fromReturn = false) => {
     const chart = releaseChartQuoteSpan(target), words = entryOf(target);
     const source = words && coverQuoteSource(words);
-    const surface = activeHost();
+    const surface = activeHost(target);
     if (!chart || !source || !surface?.contains(words) || !available(source, surface)) return false;
     choose(words, { ...chart.span, section: fieldNames.stands }, fromReturn, chart.quoteWords);
     return true;
@@ -119,20 +118,22 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     const button = element(event.target)?.closest('.release-chart-quote');
     if (button && quoteChart(button)) event.stopPropagation();
   };
-  host.addEventListener('click', chartClick);
   readerHost?.addEventListener('click', chartClick);
-
-  new DossierSelectionQuote({ host, template, entryOf, selected: words => selected(words, doc),
-    eligible: (_id, words) => {
-      const source = coverQuoteSource(words);
-      return source && available(source, host);
-    },
-    quote: (_id, words, excerpt) => choose(words, excerpt),
-    surface: {
-      pillId: 'cover-quote-selection', cardOf: words => words, wordsOf: words => words,
-      idOf: words => coverQuoteSource(words)?.id, revisionOf: words => coverQuoteSource(words)?.revision,
-      accepts: words => Boolean(coverQuoteSource(words)), uncovered,
-    } });
+  for (const surface of [host, floatingHost].filter(Boolean)) {
+    surface.addEventListener('click', chartClick);
+    new DossierSelectionQuote({ host: surface, template, entryOf, selected: words => selected(words, doc),
+      eligible: (_id, words) => {
+        const source = coverQuoteSource(words);
+        return source && available(source, surface);
+      },
+      quote: (_id, words, excerpt) => choose(words, excerpt),
+      surface: {
+        pillId: surface === host ? 'cover-quote-selection' : 'floating-cover-quote-selection',
+        cardOf: words => words, wordsOf: words => words,
+        idOf: words => coverQuoteSource(words)?.id, revisionOf: words => coverQuoteSource(words)?.revision,
+        accepts: words => Boolean(coverQuoteSource(words)), uncovered: () => activeHost(surface) === surface,
+      } });
+  }
 
   const highlights = win.CSS?.highlights;
   const mac = onMac(win.navigator);
@@ -158,7 +159,7 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     if (!cover || event.pointerType === 'touch' || (!pressing && event.buttons) || !pointerLight(doc) ||
         !highlights || typeof win.Highlight !== 'function' ||
         doc.getSelection()?.isCollapsed === false) { clear(); return; }
-    const surface = activeHost();
+    const surface = activeHost(target);
     if (!surface?.contains(cover)) { clear(); return; }
     if (lit && lit.cover !== cover) clear();
     const words = target.closest(FIELD + ',' + PEEK);
@@ -240,9 +241,9 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     const returning = event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
     const copying = copyKey(event, mac);
     if ((!returning && !copying) || event.defaultPrevented || event.isComposing || event.repeat) return;
-    const surface = activeHost(), target = element(event.target);
+    const target = element(event.target), selection = doc.getSelection();
+    const surface = activeHost(selection?.isCollapsed === false ? selection.anchorNode : lit?.words ?? target);
     if (!surface || !available(undefined, surface)) return;
-    const selection = doc.getSelection();
     const control = target?.closest(RETURN_CONTROL);
     if (returning && selection?.isCollapsed !== false) {
       const pointed = pointerLight(doc) ? surface.querySelector(`:is(${chartQuoteMark}):hover`) : null;

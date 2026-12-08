@@ -167,7 +167,10 @@ function activity(doc, target, context, existing = null) {
       : doc.createElement(pending ? 'span' : 'button');
     control.className = isCover ? 'cover-refresh-glyph' : 'message-update-activity';
     control.title = label; control.setAttribute('aria-label', label); control.dataset.pending = String(pending || busy);
-    control.append(pending || busy ? waitingDots(doc, label) : glyph(target.first ? 'coverplus' : 'refresh', doc, 17));
+    if (context.windowHeader) {
+      const words = pending ? '↻ Asked just now' : busy ? '↻ Requesting update' : '↻ Ask for update';
+      control.textContent = words;
+    } else control.append(pending || busy ? waitingDots(doc, label) : glyph(target.first ? 'coverplus' : 'refresh', doc, 17));
     if (!pending) {
       control.type = 'button'; control.setAttribute('aria-disabled', String(busy));
       control.onclick = async event => { event.stopPropagation(); await request.send(); };

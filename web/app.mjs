@@ -33,7 +33,7 @@ import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
 import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
-import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
+import { configureCoverRefresh, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
@@ -1220,6 +1220,9 @@ function stacksRedrawn() {
   messageWindows?.sync();
   if (topic?.kind === 'topic' && !readingStopped) {
     const rows = new Set($('messages').querySelectorAll('[data-dossier-ask]'));
+    if (messageWindows?.hasCovers) {
+      for (const row of messageWindows.layer.querySelectorAll('.dossier-cover [data-dossier-ask]')) rows.add(row);
+    }
     for (const row of coverReadEntries.keys()) if (!rows.has(row)) {
       forgetReadEntry(row);
       coverReadEntries.delete(row);
@@ -2797,6 +2800,7 @@ function feedOf() {
     landReply: (id, { highlight = false } = {}) => run(() => landOnMessage(id, { exact: true, highlight })),
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     popMessage: (header, item) => messageWindows?.paintButton(header, item),
+    coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
     exchangeHref: summary => routeHref(exchangeDestination(summary)),
     continueExchange: (event, summary) => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -4552,8 +4556,10 @@ function messageContextMenu(event) {
   const section = event.target.closest('.reply-stack');
   const cover = event.target.closest('.dossier-cover');
   const header = section?.parentElement === $('messages') && (cover || event.target === section || event.target.closest('.stack-head, .stack-frame-head, .stack-toggle'));
-  const found = header ? section.querySelector(':scope > [data-id]') :
-    menu?.entryOf(event.target) ?? entryOf($('messages'), event.target);
+  const floatingCover = cover?.closest('[data-window-cover]')?.dataset.windowCover;
+  const found = floatingCover ? messageEntries.get(floatingCover)
+    : header ? section.querySelector(':scope > [data-id]')
+    : menu?.entryOf(event.target) ?? entryOf($('messages'), event.target);
   const entry = found?.dataset.windowReference ? messageEntries.get(found.dataset.id) : found;
   const item = entry && views?.messages.get(entry.dataset.id);
   if (!item) return;
@@ -6895,6 +6901,8 @@ async function initialize() {
           { background: true, pin: id });
       },
       notice: status,
+      openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
+      coverUpdate: cover => refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowHeader: true }),
     });
     layer.addEventListener('contextmenu', messageContextMenu);
     window.addEventListener('pagehide', () => messageWindows?.dispose(), { once: true });
@@ -6916,7 +6924,8 @@ async function initialize() {
     copied.then(done => { if (!done) status(COPY_REFUSED); });
   };
   const coverQuoteHost = $('reader-cover');
-  installCoverQuote({ host: $('messages'), readerHost: coverQuoteHost, template: $('quote-selection'),
+  installCoverQuote({ host: $('messages'), floatingHost: topic.kind === 'topic' ? $('message-windows') : null, readerHost: coverQuoteHost,
+    template: $('quote-selection'),
     available: (source, surface) => coverActionAvailable(topic?.id) && Boolean(topic) &&
       (surface === coverQuoteHost ? reader.dialog.open && registry.current?.source?.topic_id === topic.id &&
         !registry.current.sourceUnavailable && (!source || source.id === reader.coverDossier)

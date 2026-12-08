@@ -509,3 +509,17 @@ The sent reply appears in the record. Open in composer moves the draft,
 quote and verified attachments into the reply composer. The cover keeps
 its separate draft until the reply has saved the transfer. A cover on a
 whisper offers Reply privately, which opens its private reply composer.
+
+### Pop-out cover windows
+
+On desktop, the cover's ⧉ control opens the same sheet in a movable window.
+Dragging its header also opens the window. The dossier keeps a reference to
+the window and a Bring back control in the cover's original place. The usual
+cover controls, selection, and refresh request follow the live sheet.
+
+The window shows the newest reply already loaded in the dossier and offers
+Open dossier. When new replies arrive, the window shows their count while the
+full cards stay in the dossier. Message and cover windows share the floating
+layer. The device remembers the cover window's position, size, and fold per
+topic and reader. Restoration uses the normal feed and waits for the cover to
+become available. Covers stay in the dossier on phones and touch-only screens.
