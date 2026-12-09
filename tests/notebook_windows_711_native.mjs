@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out] = process.argv.slice(2);
+const renameOnly = process.argv.includes('--rename-only');
 assert.ok(out);
 await mkdir(out, { recursive: true });
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -37,7 +38,44 @@ try {
     } } });
   assert.equal(cover.status, 'committed', JSON.stringify(cover));
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  for (const layout of ['paper', 'bookends', 'phone', 'coarse']) {
+  const previousTopic = 'notebook-back-711';
+  await control({ method: 'navigation_topics', topics: [{ id: previousTopic, title: 'Before garden notes' }] });
+  const link = await control({ method: 'agent_message', operation_id: '711-back-link', sender: 'person',
+    topic_id: previousTopic, source: 'topic', body: '[Open garden topic](?topic=t1)', divergence_reason: 'A history entry for the rename check.' });
+  assert.equal(link.status, 'committed', JSON.stringify(link));
+  page = await browser.newPage({ viewport: { width: 1280, height: 950 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(9_000);
+  const renameErrors = [];
+  page.on('pageerror', error => renameErrors.push(error.stack));
+  await page.goto(origin + '/?topic=' + previousTopic);
+  await page.locator('body[data-ready=true]').waitFor();
+  await page.evaluate(() => { window.notebookBackProbe = true; });
+  await page.getByRole('link', { name: 'Open garden topic', exact: true }).click();
+  await page.waitForURL('**/?topic=t1');
+  await page.locator('body[data-ready=true]').waitFor();
+  const shelf = page.locator(rail);
+  if (await shelf.getAttribute('open') === null) await shelf.locator('summary').click();
+  await shelf.locator('a[data-page-id="' + three + '"]').click();
+  const editingTitle = page.locator(panels + '[data-notebook-page="' + three + '"]');
+  await editingTitle.getByRole('button', { name: 'Edit page title: Third notebook' }).click();
+  const renamed = 'Third notebook after Back';
+  const field = editingTitle.getByRole('textbox', { name: 'Page title' });
+  await field.fill(renamed);
+  assert.equal(await field.evaluate(input => input === document.activeElement), true);
+  const readThird = () => control({ method: 'agent_view', actor, name: 'memory_current', args: { item_id: three } });
+  assert.equal((await readThird()).title, 'Third notebook');
+  await page.goBack();
+  await page.waitForURL('**/?topic=' + previousTopic);
+  await editingTitle.waitFor({ state: 'detached' });
+  await page.locator('#topic-title').getByText('Before garden notes', { exact: true }).waitFor();
+  await page.locator('body[data-ready=true]').waitFor();
+  assert.equal(await page.evaluate(() => window.notebookBackProbe), true, 'Back occurred in the same document');
+  assert.equal((await readThird()).title, renamed, 'Back preserved the focused title rename');
+  assert.deepEqual(renameErrors, []);
+  report.push({ focusedRenameBack: true, title: renamed });
+  await page.close();
+
+  for (const layout of renameOnly ? [] : ['paper', 'bookends', 'phone', 'coarse']) {
     const phone = layout === 'phone', touch = phone || layout === 'coarse';
     const context = await browser.newContext({ viewport: { width: phone ? 390 : 1280, height: phone ? 844 : 950 },
       colorScheme: layout === 'paper' ? 'light' : 'dark', hasTouch: touch, isMobile: phone, reducedMotion: 'reduce' });

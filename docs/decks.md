@@ -680,7 +680,9 @@ bubble without a count.
 A live Notebook link opens the existing editor in a floating window on a
 desktop with a fine pointer (item 711). A second press of the same link raises
 that window. Open windows and their geometry return on reload within that tab. The title edits in place, and a still press on the clear part of
-the header folds it. The footer gives the editor's current keys and a link to
+the header folds it. In-app navigation, including Back and Forward, keeps a
+focused title rename through the page's revision journal before leaving.
+The footer gives the editor's current keys and a link to
 the full page. At 760 px or below, and on a coarse pointer, the same editor
 opens in full-screen Cards with ‹ Back and 44 px controls. Links to specific
 revisions still open those revisions for reading.

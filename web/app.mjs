@@ -7617,6 +7617,7 @@ async function initialize() {
   document.addEventListener('visibilitychange', notePageRead);
   window.addEventListener('focus', notePageRead);
   topicNavigation = new TopicNavigation({ registry, current: route,
+    beforeLeave: () => notebookWindows?.keepRenames(),
     navigateTarget: (target, still, title, started, opening) =>
       navigateDestination(target, still, title, started, opening, () => marks.leave()) });
   const place = dossierPaging ? dossierPlace() : null;
@@ -8484,6 +8485,7 @@ async function initializeOutcomePage(route) {
   drawFeed(false,'topic-pending','inline-composer');
   $('outcome-page').hidden=false;
   topicNavigation=new TopicNavigation({current:route,registry:()=>outcomePencil?.registry,sending:()=>outcomePencil?.sending,
+    beforeLeave: () => notebookWindows?.keepRenames(),
     navigateTarget: navigateDestination });
   if(route.kind==='root') {
     // What waits on the reader, every outcome's, heads the Outcomes home only (item 86):

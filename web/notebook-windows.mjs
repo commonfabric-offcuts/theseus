@@ -434,9 +434,18 @@ export class NotebookWindows {
     if (!preserve) this.changed();
   }
 
+  async keepRenames() {
+    for (const { page } of this.windows.values()) {
+      if (!this.current()) return;
+      if (page?.hasPendingRename && !await page.endRename(true, { focus: false }))
+        throw Error('Keep this page open until the Notebook title is safely saved.');
+    }
+  }
+
   holds() {
+    const current = this.current();
     return Boolean(this.draft?.busy || [...this.windows.values(), ...this.leaving.values()].some(({ page }) =>
-      page?.writing?.journalPending || page?.writing?.journalError));
+      page?.writing?.journalPending || page?.writing?.journalError || current && page?.hasPendingRename));
   }
 
   async saw(entry) {
