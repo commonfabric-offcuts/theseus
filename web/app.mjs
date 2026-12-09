@@ -7116,7 +7116,9 @@ async function initialize() {
       },
     },
     opened: () => refreshMembers(),
-    add: id => setParticipation(id, true), remove: id => setParticipation(id, false), named: topicTeamName, badge: name => topicTeamBadges.get(name?.dataset.topicTeam), light: wakeLight, pill: participantPill,
+    add: (id, revision) => setParticipation(id, true, revision),
+    remove: (id, revision) => setParticipation(id, false, revision),
+    named: topicTeamName, badge: name => topicTeamBadges.get(name?.dataset.topicTeam), light: wakeLight, pill: participantPill,
     read: async () => (await readTopic()).participants });
   teamLink.replaceChildren(glyph('agents', document, 16), node('span', 'Agents'));
   teamLink.onclick = () => {
@@ -8037,8 +8039,9 @@ function recipientReach(name) {
   if (outcomeMembers === null) return null;
   return { reachable: outcomeMembers.some(person => person.actor_id === name), add, scope: topic.id };
 }
-async function setParticipation(id, present) {
-  const receipt = await setPresence('participation.set', { topic_id: topic.id }, 'topic_revision', topic.version, { actor_id: id, present });
+async function setParticipation(id, present, at = 0) {
+  const revision = Math.max(topic.version, at);
+  const receipt = await setPresence('participation.set', { topic_id: topic.id }, 'topic_revision', revision, { actor_id: id, present });
   freshness?.request();
   return receipt;
 }

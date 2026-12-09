@@ -26,8 +26,8 @@ try {
         const page = await context.newPage();
         page.setDefaultTimeout(9000);
         const name = width + '-' + colorScheme;
-        const errors = [], commands = [], restrictedReads = [];
-        const report = { width, colorScheme, errors, commands, restrictedReads };
+        const errors = [], commands = [], committed = [], replies = [], restrictedReads = [];
+        const report = { width, colorScheme, errors, commands, committed, restrictedReads };
         reports.push(report);
         try {
           page.on('pageerror', error => errors.push(error.message));
@@ -45,6 +45,16 @@ try {
                   (view.args?.actor_id === 'visitor' || view.args?.actor_ids?.includes('visitor') ||
                    view.args?.actor_id === 'z-extra' || view.args?.actor_ids?.includes('z-extra'))) restrictedReads.push(view.name);
             }
+          });
+          page.on('response', response => {
+            if (new URL(response.url()).pathname !== '/api/command') return;
+            const command = response.request().postDataJSON();
+            if (command?.kind !== 'participation.set') return;
+            replies.push(response.json().then(receipt => {
+              if (receipt.status === 'committed') return command.args;
+              assert.equal(receipt.error?.code, 'REVISION_CONFLICT');
+              return null;
+            }));
           });
           const press = target => phone ? target.tap() : target.click();
           const titlePeople = page.locator('#participants');
@@ -144,7 +154,8 @@ try {
           await scope.getByRole('radio', { name: /^This team · / }).waitFor();
           await press(scope.getByRole('radio', { name: /^All agents · / }));
           await outcome.locator('.team-outside-card[data-outside-actor=z-extra]').waitFor();
-          assert.deepEqual(commands.map(command => [command.args.actor_id, command.args.present]),
+          committed.push(...(await Promise.all(replies)).filter(Boolean));
+          assert.deepEqual(committed.map(args => [args.actor_id, args.present]),
             [['relay', true], ['relay', false], ['z-extra', true], ['z-extra', false], ['z-extra', true], ['z-extra', false]]);
           assert.ok(commands.every(command => command.kind === 'participation.set' && command.target.topic_id === 't1'));
           assert.deepEqual(restrictedReads, []);

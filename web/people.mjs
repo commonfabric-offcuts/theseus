@@ -553,8 +553,9 @@ export class PeoplePanel {
     if (!id || !this.topicAdd || !this.manage || this.busy || this.topicAdd.current?.() === false) return false;
     if (this.presentPeople().some(person => person.actor_id === id) === present) return false;
     const changing = { ...person, actor_id: id };
+    const revision = Math.max(this.revision ?? 0, ...Array.from(this.topicChanges.values(), change => change.version));
     let applied = false;
-    const action = this.submit(() => present ? this.add(id) : this.remove(id), receipt => {
+    const action = this.submit(() => present ? this.add(id, revision) : this.remove(id, revision), receipt => {
       if (this.topicAdd.current?.() === false) return;
       const version = receipt.result?.version;
       if (!Number.isSafeInteger(version)) return;
