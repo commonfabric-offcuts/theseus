@@ -5561,7 +5561,6 @@ function refreshDossierCounts(scopeOnly = false) {
         const answer = checkedView(await registry.cleanup.list(options =>
           api.view('topic_dossier_counts', { topic_id: paging.topicId, ...(scope && { window: scope }) }, options)), bootstrap.instance_id);
         if (!openDossierPage(paging, access)) return;
-        const currentCount = answer.commit_seq >= paging.countAt;
         keepListAnchor(() => {
           paintDossierCounts(answer, paging);
           if (scope && answer.commit_seq >= paging.countAt && JSON.stringify(dossierWindow(paging)) === paging.countReadingWindow) {
@@ -5578,7 +5577,6 @@ function refreshDossierCounts(scopeOnly = false) {
             paintWindowGaps();
           }
         });
-        if (currentCount) await admitReturnedArchives(answer.returned_archives, paging, access);
       } catch {
         if (scope && openDossierPage(paging, access)) {
           paging.gapReadFailed = true;
@@ -5592,21 +5590,6 @@ function refreshDossierCounts(scopeOnly = false) {
   });
   if (paging.gapReadFailed) keepListAnchor(paintWindowGaps);
   return paging.countFlight;
-}
-async function admitReturnedArchives(roots, paging, access) {
-  if (roots === undefined) return;
-  if (!Array.isArray(roots) || roots.length > 8 || roots.some(root => typeof root !== 'string'))
-    throw Error('The returned dossiers could not be confirmed.');
-  const current = () => openDossierPage(paging, access);
-  const returned = new Set(roots);
-  for (const root of paging.returnedArchives) if (!returned.has(root)) paging.returnedArchives.delete(root);
-  for (const root of roots) {
-    if (!current()) return;
-    if (paging.returnedArchives.has(root)) continue;
-    if (views.messages.has(root) || await loadDossierMembers(root, null, null, current, null, { background: true, pin: root })) {
-      paging.returnedArchives.add(root);
-    }
-  }
 }
 function openDossierPage(paging, access) {
   return paging === views?.dossierPaging && access === listAccessEpoch && !retired && !topicUnavailable &&
@@ -6402,11 +6385,6 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (key === 'topic' || key === 'acts' || key === 'dossier_move' && version > 0 ||
           /^(whisper|edit|removal|reaction|question|withdrawal):/.test(key)) openDossiers?.invalidate();
       if (key === 'topic_links') { topicSharedLinks?.refresh(); return true; }
-      if (key === 'archive_returns') {
-        stackFeed?.shelf?.refresh();
-        await refreshDossierCounts();
-        return current();
-      }
       if (key === 'availability') { await checkAvailability(read, current, false); return true; }
       if (key === 'starred') return views.readStarred(read, () => current() && !topicUnavailable && !authorityReviewPending());
       if (key === 'acts' || key === 'topic') views.resetStars();
@@ -6988,7 +6966,6 @@ async function initialize() {
   here = { workspaceId: topic.workspace_id, title: topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
   const dossierPaging = views.dossierPaging = topic.kind === 'topic' ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
-    returnedArchives: new Set(),
   } : null;
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;

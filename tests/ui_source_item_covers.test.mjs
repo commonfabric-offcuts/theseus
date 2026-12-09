@@ -103,8 +103,7 @@ test('757 opaque source-cover change refreshes only this loaded topic and forces
       { seq: 2, resource_kind: 'source_cover', resource_id: 'elsewhere', version: 1 },
       { seq: 3, resource_kind: 'source_cover', resource_id: 't1', version: 1 },
     ] }), () => true);
-  assert.deepEqual(invalidated, [['acts', 0, true], ['archive_returns', 3]],
-    'only the loaded topic refreshes its positions and returned archives, even without a new cover act');
+  assert.deepEqual(invalidated, [['acts', 0, true]], 'only loaded relevant topic refreshes, even without a new cover act');
 });
 
 

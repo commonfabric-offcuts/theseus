@@ -19,18 +19,12 @@ Earlier messages showed where its button was (items 378 and 550,
 docs/reader.md). The page's New message composer at rest sits between the last
 dossier above More and the More line (item 465).
 
-The choice survives reloads and devices. After a person archives a dossier,
-a new Ask or decision addressed to them, a new cover wait asking them to act,
-or a new payload waiting for their acceptance brings it back. Text-only waits
-on the cover return the dossier when their number grows for that reader.
-A verified deployment also brings it back if a readable source of a shipped item belongs
-to that dossier and the release followed the archive. The dossier shows the
-item and release number until the next archive. New Tells and unaddressed
-replies increase the archived row's unread count. Existing unread messages and
-the reader's own replies leave the archive in place. Links, search and Waiting
-can reveal its messages. Bring back clears the archive. A star changes where
-an archived dossier is listed. Agents and archives requested by an agent use
-their existing message-based return rule.
+The choice survives reloads and devices. Existing unread messages and the
+reader's own new replies do not bring it back. A newer visible message by
+someone else in the same dossier does. Read state, answers and other readers
+never change. Links, search and Waiting can reveal a message without removing
+the choice. Explicit Bring back clears it. A star changes where the archived
+dossier is listed while preserving the archive boundary.
 
 Command–Right Arrow archives a dossier from its chevron, a message card
 or a folded message row in a topic feed or Conversation. With a reply
@@ -51,8 +45,6 @@ reader can see in the topic. A target which is no longer a
 visible root is refused as STACK_CHANGED, so a concurrent join cannot hide a
 different dossier. Retry uses the same operation identity; ordinary act revision
 fencing prevents a late Undo from reversing another device's change.
-Undo restores the original archive boundary, so a dossier that had already
-returned for a cover or release still shows that return after Undo.
 
 `stack_positions`, args `{topic_id, message_ids:[up to 100 ids]}`, returns
 `items:[{message_id, stack_position}]`. Topic-message pages also carry
@@ -72,11 +64,6 @@ the dossier by the one set last.
 The `cover` and `cover_revision` carry its cover ([dossier-covers.md](dossier-covers.md))
 from the first message the reader can see, so replies alone show it and a reader
 outside a whispered first message is never given its cover.
-A position may include `archive_release: {item, release}` for an item
-whose verified release returned this dossier after the current archive.
-The topic's counts include up to eight recently returned roots in
-`returned_archives` for cover and release updates that arrive without a
-message. The page can fetch those dossiers using its existing member read.
 Membership follows the latest shared join, otherwise same-topic reply ancestry,
 including ancestors outside the loaded page; inaccessible ancestors terminate
 it. Joined dossiers use the destination root's choice. Splitting restores the
@@ -118,8 +105,8 @@ fenced on the move's own answer, as on a loaded root.
 
 Archive and stars are personal and independent. Archive accepts a dossier
 with a starred message. Starring or unstarring an archived message leaves
-the saved boundary and its revision alone. The same return rules apply to
-starred dossiers, and the reader can still use Bring back.
+the saved boundary and its revision alone. A newer visible reply and an
+explicit Bring back still return the dossier under the existing rules.
 
 Core positions include the reader's visible starred message IDs for the
 dossier, including messages outside the loaded page. In a topic, an archive

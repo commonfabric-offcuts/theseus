@@ -207,30 +207,6 @@ def preview_releases(db, actor, requested, roots):
     return shipped
 
 
-def archive_releases(db, actor, topic, after, roots):
-    """First verified deployment after each archive with an admitted item source."""
-    matches = [
-        [root, row["workspace_id"], row["number"], after[root]]
-        for root, rows in sources_by_root(db, actor, topic, after, roots).items()
-        for row in rows
-    ]
-    if not matches:
-        return {}
-    rows = db.execute(
-        "WITH matching AS (SELECT json_extract(value,'$[0]') AS root,"
-        " json_extract(value,'$[1]') AS workspace,json_extract(value,'$[2]') AS item,"
-        " json_extract(value,'$[3]') AS archived FROM json_each(?))"
-        " SELECT matching.root,matching.item,r.number AS release,r.recorded_ms FROM matching"
-        " CROSS JOIN pipelines p ON p.workspace_id=matching.workspace AND p.ships_in_releases=1"
-        " CROSS JOIN source_cover_releases s ON s.item=matching.item"
-        " JOIN releases r ON r.number=s.release AND r.source='deploy' AND r.deployed_ms>matching.archived"
-        " ORDER BY r.number,matching.item", (json.dumps(matches),))
-    found = {}
-    for row in rows:
-        found.setdefault(row["root"], (row["recorded_ms"], {"item": row["item"], "release": row["release"]}))
-    return found
-
-
 def release_destination(db, actor, done):
     # A typed release card is preferred when the reader can open its message.
     # Older verified records can still be reached through the numbered item.
