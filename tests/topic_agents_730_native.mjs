@@ -62,6 +62,7 @@ try {
           const roster = page.locator('.topic-agent-roster');
           const gallery = page.locator('.topic-agents-list .team-grid');
           const card = id => gallery.locator('[data-team-actor="' + id + '"]');
+          const add = roster.getByRole('button', { name: 'Add Relay', exact: true });
           const feed = page.getByRole('button', { name: '‹ Feed', exact: true });
           const undo = page.locator('.topic-participation-undo').getByRole('button', { name: 'Undo', exact: true });
           await page.goto(origin + '/?topic=t1');
@@ -70,9 +71,50 @@ try {
           const visitorPill = titlePeople.locator('[data-topic-team=relay]');
           await visitorPill.waitFor();
           await press(visitorPill);
-          await page.locator('[data-agent-view=relay]').waitFor();
+          const litAdd = add.and(page.locator('.team-card-arrival:focus'));
+          await litAdd.waitFor();
+          assert.equal(await card('relay').count(), 0);
+          assert.equal(await page.locator('[data-agent-view]').count(), 0);
+          await assertInView(litAdd);
+          await page.screenshot({ path: join(output, name + '-visitor-arrival.png') });
           await press(feed);
-          await press(toggle);
+          await visitorPill.and(page.locator(':focus')).waitFor();
+          const badge = visitorPill.locator('..').locator('button.pill-wait-count');
+          await press(badge);
+          await page.locator('#messages .waiting-landing:focus').filter({ hasText: 'Would you read the visitor’s note?' }).waitFor();
+
+          const namePill = titlePeople.locator('[data-topic-team=agent-a]');
+          if (phone) await press(namePill);
+          else await namePill.press('Enter');
+          const litCard = card('agent-a').and(page.locator('.team-card-arrival:focus'));
+          await litCard.waitFor();
+          await assertInView(litCard);
+          await page.screenshot({ path: join(output, name + '-member-arrival.png') });
+          await press(namePill);
+          await litCard.waitFor();
+          const cardName = card('agent-a').locator('button[data-team-action=agent]');
+          const day = page.locator('[data-agent-view=agent-a]');
+          await press(cardName);
+          await day.waitFor();
+          await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
+          await cardName.and(page.locator(':focus')).waitFor();
+          if (!phone) {
+            const newTab = context.waitForEvent('page');
+            await cardName.click({ modifiers: ['Meta'] });
+            const tab = await newTab;
+            try {
+              await tab.locator('[data-agent-view=agent-a]').waitFor({ timeout: 9000 });
+              assert.equal(new URL(tab.url()).searchParams.get('member'), 'agent-a');
+              await cardName.waitFor();
+            } finally {
+              await tab.close();
+            }
+            await press(feed);
+            await namePill.click({ button: 'right' });
+            await day.locator('.team-inline-setup').waitFor();
+            await press(feed);
+            await press(toggle);
+          }
           await card('agent-a').waitFor();
           await card('visitor').waitFor();
           assert.equal(await card('relay').count(), 0, 'a waiting visitor is offered as a choice');
@@ -83,7 +125,6 @@ try {
           assert.match(await card('visitor').textContent(), /In this topic only · not on Release work's team/);
           assert.equal(await card('visitor').getByText('Its queue').count(), 0);
           await card('visitor').getByRole('button', { name: /^\d+ waiting on you here/ }).waitFor();
-          const add = roster.getByRole('button', { name: 'Add Relay', exact: true });
           const pillStyle = await add.evaluate(el => ({ height: el.getBoundingClientRect().height,
             width: el.getBoundingClientRect().width, color: getComputedStyle(el).backgroundColor }));
           assert.ok(pillStyle.height >= (phone ? 44 : 30) && (phone || pillStyle.height <= 32));
@@ -119,6 +160,25 @@ try {
           assert.match(await added.textContent(), /In this topic only/);
           assert.equal(commands.filter(command => command.kind === 'workspace.member_set').length, 0);
           await press(feed);
+          const outsideName = titlePeople.getByRole('button', { name: 'Additional agent', exact: true });
+          assert.equal(await outsideName.getAttribute('data-topic-team'), null);
+          if (phone) await press(outsideName);
+          else await outsideName.press('Enter');
+          const litShortCard = added.and(page.locator('.topic-only-agent.team-card-arrival:focus'));
+          await litShortCard.waitFor();
+          await assertInView(litShortCard);
+          assert.equal(await page.locator('[data-agent-view]').count(), 0);
+          assert.equal(await litShortCard.locator('button[data-team-action=agent]').count(), 0);
+          await page.screenshot({ path: join(output, name + '-topic-only-arrival.png') });
+          await press(feed);
+          await outsideName.and(page.locator(':focus')).waitFor();
+          if (!phone) {
+            await outsideName.click({ button: 'right' });
+            const picker = page.locator('.color-picker');
+            await picker.waitFor();
+            await page.keyboard.press('Escape');
+            await picker.waitFor({ state: 'hidden' });
+          }
           const titleAdd = titlePeople.getByRole('button', { name: '+ Add', exact: true });
           await press(titleAdd);
           const remove = titlePeople.getByRole('button', { name: 'Remove Additional agent' });
@@ -133,7 +193,7 @@ try {
           const oldest = card('visitor').getByRole('button', { name: /^\d+ waiting on you here/ });
           await press(oldest);
           await roster.waitFor({ state: 'hidden' });
-          await page.locator('#messages .waiting-landing').waitFor();
+          await page.locator('#messages .waiting-landing:focus').filter({ hasText: 'Please check this topic-only sample.' }).waitFor();
           await press(toggle);
           const creation = roster.getByRole('button', { name: 'New agent…', exact: true });
           await press(creation);
@@ -166,6 +226,11 @@ try {
 
           function cardIds() {
             return gallery.locator('[data-team-actor]').evaluateAll(cards => cards.map(card => card.dataset.teamActor));
+          }
+
+          async function assertInView(target) {
+            const box = await target.boundingBox();
+            assert.ok(box && box.y < 930 && box.y + box.height > 0, 'the selected target is in view');
           }
         } catch (error) {
           report.error = error.stack;

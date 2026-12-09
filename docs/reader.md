@@ -406,6 +406,13 @@ Choose in To when people share a name or their names cannot be entered as
 one @word. The To picker uses the directory’s colors for people with the
 same name. If a selected suggestion changes during a roster refresh, choose
 the intended person again.
+A waiting agent who is outside the topic's roster has a dashed title pill.
+The numbered button still opens the agent's oldest wait. When the writer
+explicitly names that visitor, the composer shows the Add action to a person
+who manages the topic. Add uses the topic roster's participation command and
+Undo. The draft stays as written and can send after the add. Answering a
+visitor's question directly still uses the usual reply route.
+
 Agents’ readable handles remain available in the @ picker.
 If a choice changes while the picker is open, choosing it refreshes the
 menu before it can change the writing.

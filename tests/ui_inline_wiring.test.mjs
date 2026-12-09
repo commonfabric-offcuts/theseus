@@ -7133,16 +7133,21 @@ test('894 a recovered newer version in the same opening is not dismissed by an o
   assert.equal(f.sheet.open, true); assert.equal(f.editor.draft.body, 'Recovered newer writing'); assert.equal(f.opened.length, 0);
 });
 
-test('894 openNotebook is the single opening door for docked and phone/full-page creations', async () => {
+test('894 openNotebook routes desktop windows, explicit docks and full-screen touch', async () => {
   const app = webSource('app.mjs');
-  const body = app.slice(app.indexOf('function openNotebook(id,'), app.indexOf('// An outcome\'s Notebook page opening'));
+  const body = app.slice(app.indexOf('async function openNotebook(id,'), app.indexOf('// An outcome\'s Notebook page opening'));
   const calls = [], sheet = { canDock: () => true, open: (id, options) => calls.push(['sheet', id, options]) };
-  const open = new Function('notebookSheetOf', 'openDestination', body + '\nreturn openNotebook;')(() => sheet, (route, label) => calls.push(['page', route, label]));
-  open('new', { beside: true, mode: 'text' }); assert.equal(calls[0][0], 'sheet');
+  const windows = { current: () => true, desktop: { matches: true }, windows: new Map(), leaving: new Map(),
+    close: () => {}, open: (id, options) => calls.push(['window', id, options]),
+    openMobile: (id, options) => calls.push(['mobile', id, options]) };
+  const open = new Function('notebookSheetOf', 'notebookWindowsOf', 'openDestination', 'reader', 'notebookSheet',
+    body + '\nreturn openNotebook;')(() => sheet, () => windows, (route, label) => calls.push(['page', route, label]), null, null);
+  await open('existing'); assert.equal(calls[0][0], 'window');
+  await open('new', { beside: true, mode: 'text' }); assert.equal(calls[1][0], 'sheet');
   sheet.canDock = () => false;
-  open('phone', { beside: true, mode: 'text' }); assert.deepEqual(calls[1][1], { kind: 'cards', id: 'phone', view: 'text' });
-  open('card', { beside: true, mode: 'cards' }); assert.deepEqual(calls[2][1], { kind: 'cards', id: 'card' });
-  open('existing'); assert.equal(calls[3][0], 'sheet', 'ordinary Notebook openings keep their behavior');
+  await open('card', { beside: true, mode: 'cards' }); assert.deepEqual(calls[2][1], { kind: 'cards', id: 'card' });
+  windows.desktop.matches = false;
+  await open('phone', { beside: true, mode: 'text' }); assert.equal(calls[3][0], 'mobile');
 });
 
 // Build 2: the mounted owner catches folding/blur, and the actual image gate is driven.

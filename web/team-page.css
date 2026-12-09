@@ -941,11 +941,12 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   border: 1px solid transparent;
   border-radius: .45rem;
 }
-.topic-roster-choice[data-outside] {
+.topic-roster-choice[data-outside], #topic-people .person-pill[data-visiting] {
   background: transparent;
   border-color: color-mix(in srgb, var(--agent-tag, var(--line)) 62%, var(--ink));
   border-style: dashed;
 }
+#topic-people .person-pill[data-visiting] { border-width: 1px; }
 .topic-roster-choice:is(:hover, :focus-visible) { border-color: var(--focus); }
 .topic-roster-choice[aria-disabled=true] { opacity: .65; cursor: progress; }
 .topic-roster-other, .topic-roster-create, .topic-only-wait {
