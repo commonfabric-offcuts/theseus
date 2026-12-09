@@ -634,11 +634,13 @@ source topic as their destination. Drafts use the topic’s New message draft.
 
 The initial read returns up to six written-in topics in recent public-post
 order, followed by up to four topics where the agent is an active
-participant without a public post. Those rows carry `joined: true` and show
-“added, not yet active.” The joined group follows addition order, newest
+participant without a public post. Those rows carry `joined: true` and appear
+under “Added, not yet active.” The joined group follows addition order, newest
 first. A first public post changes the row to the written group. Archived
 and unreadable topics and topics already represented by a dossier stay out
-of both groups. `other_topics_more` counts topics beyond either cap.
+of both groups. `other_topics_more_by_group` counts topics beyond each cap.
+Each “more” button reads the rest of its own group in bounded pages. The page
+uses `other_topics_snapshot` to keep all parts of the list on the same read.
 
 An actual addition records its position with the existing participation
 change. Earlier memberships use the retained participation change, or the

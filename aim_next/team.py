@@ -36,6 +36,7 @@ CARD_TOPIC_LIMIT = 3
 AGENT_DOSSIER_OPENING_CHARS = 1024
 AGENT_WRITTEN_TOPICS = 6
 AGENT_JOINED_TOPICS = 4
+AGENT_MORE_TOPICS = 16
 CARD_HISTORY_CURSOR_LIMIT = 256
 CARD_HISTORY_TOKEN_BYTES = 24
 _CARD_HISTORY_CURSORS = OrderedDict()
@@ -126,7 +127,7 @@ JOINED_AGENT_TOPICS = """
               SELECT 1 FROM messages m INDEXED BY public_actor_writing
               WHERE m.topic_id=t.id AND m.author_id=:member AND m.private_to IS NULL AND """ + VISIBLE + """
           )
-        ORDER BY joined_position DESC,t.list_position DESC,t.id LIMIT :count
+        ORDER BY joined_position DESC,t.list_position DESC,t.id LIMIT :count OFFSET :offset
     )
     SELECT picked.id,substr(CAST(t.title AS BLOB),1,1025) AS title,picked.total
     FROM picked CROSS JOIN topics t ON t.id=picked.id
@@ -536,9 +537,13 @@ class Team(TeamOutputs):
             raise Refusal("FORBIDDEN", "Open the agent view from a topic on its Team")
         self._team_card_members(db, actor, workspace, [member])
         section, cursor = args.get("section"), args.get("cursor")
-        if section not in (None, "waiting", "working") or (cursor is not None and section is None):
+        topic_group = section in ("written_topics", "joined_topics")
+        if topic_group:
+            if type(cursor) is not int or not 0 <= cursor <= 2**63 - 1 - AGENT_WRITTEN_TOPICS:
+                raise Refusal("INVALID_ARGUMENT", "Pass the cursor from the selected topic group")
+        elif section not in (None, "waiting", "working") or (cursor is not None and section is None):
             raise Refusal("INVALID_ARGUMENT", "Pass the cursor from the selected agent view section")
-        if cursor is not None:
+        elif cursor is not None:
             cursor = tuple(cursor)
 
         activity = self._team_agent_topics(db, actor, workspace, member)
@@ -572,24 +577,46 @@ class Team(TeamOutputs):
         working.sort(key=lambda row: row["position"])
         answer = {"instance_id": self.instance_id, "workspace_id": workspace, "topic_id": here["id"],
                   "actor_id": member}
-        if section is None:
-            latest = next(iter(activity), None)
+        if section is None or topic_group:
+            # Covers can move a topic out of this list without a workspace write.
+            change = db.execute(
+                "SELECT coalesce(max(seq),0) FROM changes WHERE scope_kind='workspace' AND scope_id=?",
+                (workspace,)).fetchone()[0]
+            reader_change = db.execute(
+                "SELECT coalesce(max(seq),0) FROM changes WHERE scope_kind='actor' AND scope_id=?",
+                (actor,)).fetchone()[0]
+            answer["other_topics_snapshot"] = f"{change}/{reader_change}"
+        if section in (None, "written_topics"):
             written = [topic for topic in activity if topic not in covered_topics]
+            written_offset = AGENT_WRITTEN_TOPICS + cursor if topic_group else 0
+            written_count = AGENT_MORE_TOPICS if topic_group else AGENT_WRITTEN_TOPICS
+            written_rows = [{"topic_id": topic_id, "title": titles[topic_id]}
+                            for topic_id in written[written_offset:written_offset + written_count]]
+            written_remaining = max(0, len(written) - written_offset - len(written_rows))
+            if topic_group:
+                return dict(answer, other_topics=written_rows,
+                            next_cursor=cursor + len(written_rows) if written_remaining else None)
+        if section in (None, "joined_topics"):
+            joined_offset = AGENT_JOINED_TOPICS + cursor if topic_group else 0
             joined = db.execute(JOINED_AGENT_TOPICS, {
                 "actor": actor, "workspace": workspace, "member": member,
-                "excluded": _json(sorted(covered_topics)), "count": AGENT_JOINED_TOPICS,
+                "excluded": _json(sorted(covered_topics)), "offset": joined_offset,
+                "count": AGENT_MORE_TOPICS if topic_group else AGENT_JOINED_TOPICS,
             }).fetchall()
             joined_total = joined[0]["total"] if joined else 0
+            joined_remaining = max(0, joined_total - joined_offset - len(joined))
+            joined_rows = [{"topic_id": row["id"], "title": _prefix(row["title"])[0], "joined": True}
+                           for row in joined]
+            if topic_group:
+                return dict(answer, other_topics=joined_rows,
+                            next_cursor=cursor + len(joined_rows) if joined_remaining else None)
+        if section is None:
+            latest = next(iter(activity), None)
             answer.update(recent_topic={"topic_id": latest, "title": titles[latest]} if latest else None,
                           waiting_on_others=self._agent_outgoing_cover_waits(db, actor, workspace, member),
-                          other_topics=[
-                              {"topic_id": topic_id, "title": titles[topic_id]}
-                              for topic_id in written[:AGENT_WRITTEN_TOPICS]
-                          ] + [
-                              {"topic_id": row["id"], "title": _prefix(row["title"])[0], "joined": True}
-                              for row in joined
-                          ],
-                          other_topics_more=max(0, len(written) - AGENT_WRITTEN_TOPICS) + joined_total - len(joined))
+                          other_topics=written_rows + joined_rows,
+                          other_topics_more=written_remaining + joined_remaining,
+                          other_topics_more_by_group={"written": written_remaining, "joined": joined_remaining})
         for kind, rows in (("waiting", waiting), ("working", working)):
             if section is None or section == kind:
                 answer[kind] = self._team_agent_cover_page(db, actor, titles, rows, cursor)

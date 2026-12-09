@@ -56,7 +56,11 @@ export class TeamAgentDay {
     this.feedback.setAttribute('role', 'status');
     this.waiting = this.group('waiting');
     this.working = this.group('working');
-    this.other = element(this.doc, 'p', 'agent-day-other');
+    this.other = element(this.doc, 'div', 'agent-day-other');
+    this.topicGroups = [
+      this.topicGroup('written', 'Other topics:'),
+      this.topicGroup('joined', 'Added, not yet active:'),
+    ];
     const main = element(this.doc, 'div', 'agent-day-main');
     main.append(this.feedback, this.waiting.host, this.working.host, this.other);
 
@@ -229,13 +233,132 @@ export class TeamAgentDay {
     group.more.disabled = false;
   }
 
+  topicGroup(name, label) {
+    const line = element(this.doc, 'p', 'agent-day-topic-group');
+    line.hidden = true;
+    const items = element(this.doc, 'span', 'agent-day-topic-items');
+    items.id = `agent-day-${this.actor}-${name}-topics`;
+    const notice = element(this.doc, 'span', 'agent-day-topic-notice');
+    notice.setAttribute('role', 'status');
+    const group = { name, line, items, notice, first: [], extra: [], links: new Map(), more: 0, open: false, request: 0 };
+    group.button = this.control('', () => {
+      if (group.open) {
+        group.request++;
+        group.open = false;
+        group.loading = false;
+        group.extra = [];
+        group.notice.textContent = '';
+        this.paintTopicGroup(group);
+      } else void this.expandTopics(group);
+    }, 'agent-day-link agent-day-topic-more');
+    group.button.setAttribute('aria-controls', items.id);
+    group.button.hidden = true;
+    const caption = element(this.doc, 'span', 'agent-day-topic-label', label);
+    caption.id = items.id + '-label';
+    group.button.setAttribute('aria-describedby', caption.id);
+    items.append(group.button, group.notice);
+    line.append(caption, items);
+    this.other.append(line);
+    return group;
+  }
+
+  paintTopicGroup(group) {
+    const focused = this.doc.activeElement;
+    const hadFocus = group.items.contains(focused);
+    group.line.hidden = group.first.length === 0;
+    const links = new Map();
+    let after = group.items.firstChild;
+    for (const item of [...group.first, ...group.extra]) {
+      if (links.has(item.topic_id)) continue;
+      let entry = group.links.get(item.topic_id);
+      if (!entry) {
+        const row = element(this.doc, 'span', 'agent-day-topic-item');
+        const dot = element(this.doc, 'span', '', '·');
+        dot.setAttribute('aria-hidden', 'true');
+        const anchor = link(this.doc, item.title, item.topic_id);
+        row.append(dot, anchor);
+        entry = { row, dot, anchor };
+      }
+      if (entry.anchor.textContent !== item.title) entry.anchor.textContent = item.title;
+      entry.anchor.title = item.title;
+      entry.dot.hidden = links.size === 0;
+      links.set(item.topic_id, entry);
+      if (entry.row !== after) group.items.insertBefore(entry.row, after);
+      after = entry.row.nextSibling;
+    }
+    for (const [id, entry] of group.links) if (!links.has(id)) entry.row.remove();
+    group.links = links;
+    group.button.hidden = group.more === 0;
+    group.button.setAttribute('aria-expanded', String(group.open));
+    group.button.textContent = group.open ? 'Show fewer' : `+${group.more} more`;
+    if (hadFocus) {
+      const available = !group.line.hidden && group.items.contains(focused) && !focused.hidden;
+      const target = available ? focused : !group.button.hidden ? group.button : links.values().next().value?.anchor ?? this.back;
+      if (this.doc.activeElement !== target) target.focus({ preventScroll: true });
+    }
+  }
+
+  async expandTopics(group) {
+    if (group.loading) return;
+    const request = ++group.request;
+    const isCurrent = () => this.current() && request === group.request;
+    const snapshot = this.topicSnapshot;
+    group.open = true;
+    group.loading = true;
+    if (!group.extra.length) group.notice.textContent = 'Loading…';
+    this.paintTopicGroup(group);
+    const seen = new Set(group.first.map(item => item.topic_id));
+    const extra = [];
+    let cursor = 0;
+    try {
+      do {
+        const answer = await this.read(group.name + '_topics', cursor);
+        if (!isCurrent()) return;
+        if (answer.other_topics_snapshot !== snapshot || this.topicSnapshot !== snapshot) {
+          group.loading = false;
+          if (this.topicSnapshot !== snapshot) void this.expandTopics(group);
+          else void this.load(this.row);
+          return;
+        }
+        for (const item of answer.other_topics) {
+          if (seen.has(item.topic_id)) continue;
+          seen.add(item.topic_id);
+          extra.push(item);
+        }
+        cursor = answer.next_cursor;
+      } while (cursor !== null);
+      group.extra = extra;
+      group.notice.textContent = '';
+    } catch {
+      if (!isCurrent()) return;
+      group.open = false;
+      group.extra = [];
+      group.notice.textContent = 'Could not load more topics.';
+    }
+    group.loading = false;
+    this.paintTopicGroup(group);
+  }
+
   paintOther(answer) {
-    this.other.replaceChildren();
-    answer.other_topics.forEach((item, index) => {
-      this.other.append(index ? ' · ' : 'Other topics: ', link(this.doc, item.title, item.topic_id));
-      if (item.joined) this.other.append(' (added, not yet active)');
-    });
-    if (answer.other_topics_more > 0) this.other.append(` · +${answer.other_topics_more} more`);
+    const changed = this.topicSnapshot !== answer.other_topics_snapshot;
+    this.topicSnapshot = answer.other_topics_snapshot;
+    for (const group of this.topicGroups) {
+      group.first = answer.other_topics.filter(item => Boolean(item.joined) === (group.name === 'joined'));
+      group.more = answer.other_topics_more_by_group?.[group.name] ?? 0;
+      if (group.open && group.more) {
+        if (changed) group.extra = [];
+        this.paintTopicGroup(group);
+        if (changed) void this.expandTopics(group);
+      }
+      else {
+        group.request++;
+        group.loading = false;
+        group.extra = [];
+        group.notice.textContent = '';
+        group.open = false;
+        this.paintTopicGroup(group);
+      }
+    }
   }
 
   paintOutgoing(waits) {
@@ -258,7 +381,7 @@ export class TeamAgentDay {
       group.pages = 1;
       group.cursor = null;
     }
-    this.other.replaceChildren();
+    this.paintOther({ other_topics: [] });
     this.setupPanel.replaceChildren();
     this.nowWords.replaceChildren();
     this.outgoingWords.replaceChildren();

@@ -20,6 +20,7 @@ try {
       await fixture.control({ method: 'agent-day' });
       const { root } = await fixture.control({ method: 'agent-day-joined' });
       const page = await context.newPage();
+      page.setDefaultTimeout(10000);
       const errors = [], reads = [];
       page.on('pageerror', error => errors.push(error.message));
       page.on('request', request => {
@@ -28,7 +29,12 @@ try {
           reads.push(query.view ?? query.name);
         }
       });
-      const press = locator => width === 390 ? locator.tap() : locator.click();
+      const press = async locator => {
+        if (width === 390) {
+          await locator.evaluate(node => node.scrollIntoView({ block: 'center' }));
+          await locator.tap();
+        } else await locator.click();
+      };
       await page.goto(origin + '/?topic=t1');
       await page.locator('body[data-ready=true]').waitFor();
       await press(page.locator('#topic-team-link'));
@@ -63,29 +69,82 @@ try {
           await day.waitFor({ state: 'detached' });
         }
       }
+      const writtenLinks = [7, 6, 5, 4, 3, 2].map(number => `Written topic ${number}`);
       if (control) {
-        assert.deepEqual(await other.locator('a').allTextContents(), ['Written topic']);
+        assert.deepEqual(await other.locator('a').allTextContents(), writtenLinks);
       } else {
-        const links = ['Written topic', 'Joined topic 5', 'Joined topic 4', 'Joined topic 3', 'Joined topic 2'];
-        assert.deepEqual(await other.locator('a').allTextContents(), links);
-        assert.equal((await other.textContent()).match(/\(added, not yet active\)/g)?.length, 4);
-        assert.match(await other.textContent(), /\+1 more$/);
+        const written = other.locator('.agent-day-topic-group').filter({ hasText: 'Other topics:' });
+        const joined = other.locator('.agent-day-topic-group').filter({ hasText: 'Added, not yet active:' });
+        const joinedLinks = [5, 4, 3, 2].map(number => `Joined topic ${number}`);
+        assert.deepEqual(await written.locator('a').allTextContents(), writtenLinks);
+        assert.deepEqual(await joined.locator('a').allTextContents(), joinedLinks);
+        assert.equal(await joined.getByText('Added, not yet active:', { exact: true }).count(), 1);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
         await other.scrollIntoViewIfNeeded();
         await page.screenshot({ path: join(output, `${width}-joined-topics.png`), fullPage: true });
 
+        const moreJoined = joined.getByRole('button', { name: '+1 more', exact: true });
+        const moreWritten = written.getByRole('button', { name: '+1 more', exact: true });
+        let resume, paused;
+        const pending = new Promise(resolve => { resume = resolve; });
+        const pauseJoinedRead = route => {
+          if (route.request().postDataJSON()?.args?.section === 'joined_topics') {
+            paused = pending.then(() => route.continue());
+            return paused;
+          }
+          return route.continue();
+        };
+        await page.route('**/api/view', pauseJoinedRead);
+        try {
+          const requested = page.waitForRequest(request => request.url().endsWith('/api/view') &&
+            request.postDataJSON()?.args?.section === 'joined_topics');
+          await press(moreJoined);
+          await requested;
+          const collapse = joined.getByRole('button', { name: 'Show fewer', exact: true });
+          await press(collapse);
+          assert.equal(await joined.getByText('Loading…', { exact: true }).isVisible(), false);
+        } finally {
+          resume();
+          await paused;
+          await page.unroute('**/api/view', pauseJoinedRead);
+        }
+        await press(moreJoined);
+        const longTopic = joined.getByRole('link', { name: /^Joined topic 1 with a long name/ });
+        await longTopic.waitFor();
+        assert.equal(await longTopic.evaluate(anchor => getComputedStyle(anchor).whiteSpace), 'nowrap');
+        assert.ok(await longTopic.evaluate(anchor => anchor.scrollWidth > anchor.clientWidth));
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+        assert.deepEqual(await written.locator('a').allTextContents(), writtenLinks);
+        await press(moreWritten);
+        await written.getByRole('link', { name: 'Written topic 1', exact: true }).waitFor();
+        await page.screenshot({ path: join(output, `${width}-joined-topics-expanded.png`), fullPage: true });
+        await press(written.getByRole('button', { name: 'Show fewer', exact: true }));
+        await press(joined.getByRole('button', { name: 'Show fewer', exact: true }));
+        await moreJoined.waitFor();
+        await moreWritten.waitFor();
+        assert.deepEqual(await joined.locator('a').allTextContents(), joinedLinks);
+        assert.deepEqual(await written.locator('a').allTextContents(), writtenLinks);
+
+        await press(moreJoined);
+        await longTopic.waitFor();
+        await joined.getByRole('button', { name: 'Show fewer', exact: true }).focus();
         await fixture.control({ method: 'agent-day-first-public-reply', root });
-        await other.getByRole('link', { name: 'Joined topic 1', exact: true }).waitFor();
-        assert.deepEqual(await other.locator('a').allTextContents(),
-          ['Joined topic 5', 'Written topic', 'Joined topic 4', 'Joined topic 3', 'Joined topic 2', 'Joined topic 1']);
-        assert.match(await other.textContent(), /Joined topic 5 · Written topic/);
-        assert.doesNotMatch(await other.textContent(), /\+1 more/);
+        await written.getByRole('link', { name: 'Joined topic 5', exact: true }).waitFor();
+        assert.deepEqual(await written.locator('a').allTextContents(), ['Joined topic 5', ...writtenLinks.slice(0, 5)]);
+        assert.deepEqual((await joined.locator('a').allTextContents()).slice(0, 3), joinedLinks.slice(1));
+        assert.equal(await other.getByRole('link', { name: 'Joined topic 5', exact: true }).count(), 1);
+        assert.equal(await moreJoined.count(), 0);
+        assert.equal(await joined.getByRole('link', { name: 'Joined topic 4', exact: true })
+          .evaluate(anchor => anchor === document.activeElement), true);
         await press(other.getByRole('link', { name: 'Joined topic 4', exact: true }));
         await page.waitForURL(url => url.searchParams.get('topic') === 'joined-topic-4');
       }
       assert.deepEqual(errors, []);
       report.push({ width, times });
       console.log(JSON.stringify(report.at(-1)));
+    } catch (error) {
+      await context.pages()[0]?.screenshot({ path: join(output, `${width}-failure.png`), fullPage: true }).catch(() => {});
+      throw error;
     } finally {
       await context.close();
       child.stdin.end();
