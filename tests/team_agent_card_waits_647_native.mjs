@@ -79,7 +79,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
           try {
             await press(choice);
             await sent;
-            assert.equal(await block.locator('h3').textContent(), 'For you · 3');
+            assert.equal(await block.locator('h3').textContent(), 'For you · 2 questions · 1 to accept');
             await block.locator('[data-result="chosen"]').filter({ hasText: '✓ Tonight' }).waitFor();
             await block.screenshot({ path: join(output, `${id}-paired-held.png`) });
           } finally { release(); }
