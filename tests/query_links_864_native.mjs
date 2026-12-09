@@ -34,7 +34,7 @@ try {
       sender: 'person', whole_topic: true, body: 'The Health notice source.' })).result.message_id;
     notice = (await control({ method: 'agent_message', operation_id: '657-health-notice', topic_id: 't-864-source',
       sender: 'person', whole_topic: true,
-      body: `[Open the Health notice source](/?topic=t1&message=${sourceMessage}) \\[Ordinary path](/foo) \\[Local path](/etc/passwd)`
+      body: `[Open the Health notice source](/?topic=t1&message=${sourceMessage}) [Ordinary path](/foo) [Local path](/etc/passwd)`
     })).result.message_id;
   }
   await control({ method: 'stack_act', kind: 'stack.cover', operation_id: '864-cover', sender: facts.actor, message_id: root, args: { nature: 'Tracking', stands: markdown } });

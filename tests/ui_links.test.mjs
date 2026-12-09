@@ -528,6 +528,7 @@ test('660 written and bare link targets use the same address boundaries as Core'
     const host = doc.createElement('div');
     host.append(...inlineNodes(text, { doc }));
     const links = host.querySelectorAll('.words-link');
-    assert.deepEqual(links.map(link => new URL(link.href, globalThis.location).href), expected, text);
+    const destinations = links.map(link => link.matches('.words-reference') ? link.title : new URL(link.href, globalThis.location).href);
+    assert.deepEqual(destinations, expected, text);
   }
 });

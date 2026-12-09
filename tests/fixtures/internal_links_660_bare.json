@@ -5,5 +5,7 @@
   ["`https://ours.example/?topic=missing`", []],
   ["wordhttps://ours.example/?topic=missing", []],
   ["[Label https://ours.example/?topic=missing](https://other.example/)", ["https://other.example/"]],
-  ["https://ours.example/?topic=t1\\_remaining", ["https://ours.example/?topic=t1"]]
+  ["https://ours.example/?topic=t1\\_remaining", ["https://ours.example/?topic=t1"]],
+  ["[Plain path](/Volumes/a.log)", []],
+  ["[Copy path](</Volumes/a.log>)", ["/Volumes/a.log"]]
 ]

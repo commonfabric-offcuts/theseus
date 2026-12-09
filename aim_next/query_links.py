@@ -113,8 +113,8 @@ def _line_targets(line):
                 if end is not None:
                     start, stop = n + (3 if angled else 2), end - angled
                     target = _ESCAPE.sub(r"\1", line[start:stop])
-                    if (target.startswith(("?", "/")) or _SCHEME.match(target)
-                            or (angled and target.lower().startswith(("~", "file:")))):
+                    if (target.startswith(("?", "/?")) or _SCHEME.match(target)
+                            or (angled and target.lower().startswith(("/", "~", "file:")))):
                         named[opening] = (start, stop, angled, end)
                         last_link_end = end
                     n = end
@@ -177,12 +177,9 @@ def link_origins(addresses):
         _ORIGINS.reset(token)
 
 
-def _internal_route(address, origins=(), *, local_reference=False):
-    relative = address.startswith(("?", "/")) and not address.startswith("//")
-    if relative and not address.startswith(("?", "/?")):
-        if local_reference:
-            return None
-        raise _unopenable("The destination is not a complete Theseus link.")
+def _internal_route(address, origins=()):
+    # The renderer leaves path-shaped text alone, except for root queries.
+    relative = address.startswith(("?", "/?"))
     try:
         parts = urlsplit(address)
         own = relative or bool(origins and parts.scheme and _origin(parts) in origins)
@@ -400,13 +397,13 @@ class InternalLinks:
         recipients = tuple(sorted(set(recipients) - {writer}))
         checked, parts, previous = set(), [body[:protected]], protected
         origins = None
-        for start, end, angled in _written_targets(body[protected:]):
+        for start, end, _ in _written_targets(body[protected:]):
             start, end = start + protected, end + protected
             raw = body[start:end]
             target = _ESCAPE.sub(r"\1", raw)
             if origins is None and target.lower().startswith(("http://", "https://")):
                 origins = self._internal_link_origins(db)
-            route = _internal_route(target, origins or (), local_reference=angled)
+            route = _internal_route(target, origins or ())
             if route is None:
                 continue
             portable = target.startswith(("?", "/?"))

@@ -83,7 +83,8 @@ class InternalLinkCase(test_agent_verbs.AgentVerbCase):
 
     def test_validates_internal_routes_and_keeps_external_and_literal_words(self):
         name = "[Named](?topic=topic)"
-        other = "[Outside](https://example.invalid/?topic=missing) [File](</tmp/file.md:2>)"
+        other = ("[Outside](https://example.invalid/?topic=missing) [File](</tmp/file.md:2>) "
+                 "[A plain path](/Volumes/a.log) [Root spelling](/)")
         outside = "(https://example.invalid/?topic=missing)."
         inside = "https://ours.example/?topic=missing"
         literal = f"`[Code](?topic=missing) {inside}`\n\n```md\n{inside}\n```"
@@ -93,8 +94,8 @@ class InternalLinkCase(test_agent_verbs.AgentVerbCase):
             code, _, err = self.post(words)
             self.assertEqual(code, 0, err)
             self.assertEqual(self.latest()[3], words)
-        for target in ("?page=n-only", "?topic=missing", "?topic=t1&topic=t1", "/", "/old-path", "?topic=t1#act=unknown",
-                       "https://ours.example/?topic=missing"):
+        for target in ("?page=n-only", "?topic=missing", "?topic=t1&topic=t1", "?topic=t1#act=unknown",
+                       "https://ours.example/old-path", "https://ours.example/?topic=missing"):
             with self.subTest(target=target):
                 code, _, err = self.post(f"[Open]({target})")
                 self.assertEqual(code, 2, err)
