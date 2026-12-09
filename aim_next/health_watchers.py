@@ -147,50 +147,78 @@ def answer_links(db, actor, source_ids):
     return found
 
 
-def scope(db, workspace_id):
-    owner = None
-    if workspace_id:
-        row = db.execute("SELECT owner_id FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
-        owner = row[0] if row else None
-    return [(kind, None) for kind in REFRESH_KINDS] + ([(POST_KIND, owner)] if owner else [])
+def owner_asks(db, workspace_id):
+    """Read current Ask state for public owner posts with a Health watch.
+
+    Start at the live topic waits and seek only messages addressed to that
+    actor there. The watch supplies the clock and an answered-in link, while
+    the Ask record decides whether a reply, including a partial one, settled it.
+    """
+    from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
+
+    owner = db.execute("SELECT owner_id FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
+    if owner is None:
+        return []
+    rows = db.execute(
+        "SELECT " + ASK_COLUMNS + ",t.kind AS topic_kind,t.workspace_id,"
+        "health_watches.source_id,health_watches.agent_id,health_watches.deadline_ms,health_watches.noticed "
+        "FROM topic_waiting CROSS JOIN actors recipient ON recipient.id=topic_waiting.actor_id AND recipient.enabled=1 "
+        "CROSS JOIN message_addressees named "
+        "ON named.topic_id=topic_waiting.topic_id AND named.actor_id=topic_waiting.actor_id "
+        "CROSS JOIN messages m ON m.seq=named.seq CROSS JOIN topics t ON t.id=m.topic_id "
+        "CROSS JOIN health_watches ON health_watches.source_id=m.id AND health_watches.agent_id=named.actor_id "
+        "WHERE " + WAITS_FROM_AN_ASK + " AND m.author_id=? AND m.intent='ask' AND m.private_to IS NULL "
+        "AND health_watches.kind='owner_post' AND NOT " + _LINKED_ANSWER_PRESENT,
+        (owner[0],))
+    return [row for row in rows if ask_waits(
+        db, {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]},
+        row, row["agent_id"])]
 
 
-def red_groups(db, kind_owners, now):
-    red = set()
-    for kind, owner in kind_owners:
-        if db.execute("SELECT 1 FROM health_watches WHERE closed=0 AND kind=? AND owner_id IS ? "
-                      "AND deadline_ms<=? LIMIT 1", (kind, owner, now)).fetchone():
-            red.add("owner_posts" if kind == POST_KIND else "refresh_requests")
+def red_groups(db, asks, now):
+    red = {"owner_posts"} if any(ask["deadline_ms"] <= now for ask in asks) else set()
+    if db.execute(
+            "SELECT 1 FROM health_watches WHERE closed=0 AND kind IN (?,?) "
+            "AND owner_id IS NULL AND deadline_ms<=? LIMIT 1", (*REFRESH_KINDS, now)).fetchone():
+        red.add("refresh_requests")
     return red
 
 
-def next_due(db, kind_owners, now):
+def next_due(db, asks, now):
     moments = []
-    for kind, owner in kind_owners:
-        row = db.execute("SELECT deadline_ms FROM health_watches INDEXED BY health_watch_due WHERE closed=0 AND noticed=0 "
-                         "AND kind=? AND owner_id IS ? ORDER BY deadline_ms LIMIT 1", (kind, owner)).fetchone()
+    for kind in REFRESH_KINDS:
+        row = db.execute(
+            "SELECT deadline_ms FROM health_watches INDEXED BY health_watch_due WHERE closed=0 AND noticed=0 "
+            "AND kind=? AND owner_id IS NULL ORDER BY deadline_ms LIMIT 1", (kind,)).fetchone()
         if row:
-            deadline = row[0]
-            if kind == POST_KIND:
-                # The indexed deadline still ages the Health light at five
-                # minutes. Give the in-topic notice another ten minutes.
-                if deadline > now:
-                    moments.append(deadline)
-                deadline += POST_NOTICE_GRACE_MS
-            moments.append(deadline)
+            moments.append(row[0])
+    for ask in asks:
+        if not ask["noticed"]:
+            deadline = ask["deadline_ms"]
+            if deadline > now:
+                moments.append(deadline)
+            moments.append(deadline + POST_NOTICE_GRACE_MS)
     return min(moments) if moments else None
 
 
-def due(db, kind_owners, now):
-    rows = []
-    for kind, owner in kind_owners:
-        grace = POST_NOTICE_GRACE_MS if kind == POST_KIND else 0
-        rows.extend(db.execute(
-            "SELECT h.source_id,h.message_id,h.kind,h.deadline_ms+? AS deadline_ms,m.topic_id "
+def due(db, asks, now):
+    sources = {}
+    for ask in asks:
+        deadline = ask["deadline_ms"] + POST_NOTICE_GRACE_MS
+        if not ask["noticed"] and deadline <= now:
+            row = sources.setdefault(ask["source_id"], {
+                "source_id": ask["source_id"], "message_id": ask["id"], "topic_id": ask["topic_id"],
+                "deadline_ms": deadline, "kind": POST_KIND, "agents": []})
+            row["agents"].append(ask["agent_id"])
+    for kind in REFRESH_KINDS:
+        rows = db.execute(
+            "SELECT h.source_id,h.message_id,h.kind,h.deadline_ms,m.topic_id,h.agent_id "
             "FROM health_watches h INDEXED BY health_watch_due "
             "JOIN messages m ON m.id=h.message_id "
-            "WHERE h.closed=0 AND h.noticed=0 AND h.kind=? AND h.owner_id IS ? AND h.deadline_ms<=? "
+            "WHERE h.closed=0 AND h.noticed=0 AND h.kind=? AND h.owner_id IS NULL AND h.deadline_ms<=? "
             "ORDER BY h.deadline_ms,h.source_id,h.agent_id LIMIT ?",
-            (grace, kind, owner, now - grace, NOTICE_BATCH)))
-    sources = {row["source_id"]: row for row in rows}
+            (kind, now, NOTICE_BATCH))
+        for row in rows:
+            notice = sources.setdefault(row["source_id"], dict(row, agents=[]))
+            notice["agents"].append(row["agent_id"])
     return sorted(sources.values(), key=lambda row: (row["deadline_ms"], row["source_id"]))[:NOTICE_BATCH]

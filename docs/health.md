@@ -419,13 +419,13 @@ returns:
 | `machine` | Current `load` (1, 5 and 15 minute averages) and `cpus`, each `null` when unavailable. The runner sample adds `sample_ms`, `sample_stale`, `disk_free_bytes`, `disk_drop_gb_per_min`, `power_source` (`ac`, `battery` or `null`) `battery_percent`, and `charging`. Unavailable values are `null`. `disk_floor_bytes` and `battery_floor_percent` give the thresholds. `refresh_in_ms` gives the quiet Health page a refresh interval |
 | `schema_version`, `read_ms`, `commit_seq` | the database version, when the view was read, and the commit it was read at |
 | `refresh_requests` | up to five readable requests open for at least ten minutes, newest first. Each row names the requested `kind` (`cover_refresh` or `message_refresh`), `agent`, `topic_id`, `message_id`, `topic_title` and `requested_ms`. Completion follows the changed cover or message revision. Inbox acknowledgement leaves the request open. |
-| `owner_posts` | up to five readable public posts written by the release pipeline's owner by hand and addressed to an agent that has yet to reply after five minutes, newest first. Each row includes `agent`, `topic_id`, `message_id`, `topic_title`, `sent_ms`, `owner_name` and up to 40 characters of the post's authored words in `post_preview`. Each recipient's reply clears their own row. An addressed agent can also use `answered-in POST ANSWER` to clear their row with a later answer in another dossier. An acknowledgment alone leaves it open. |
+| `owner_posts` | up to five readable public Asks written by the release pipeline's owner by hand, still open for the addressed agent after five minutes, newest first. Each row includes `agent`, `topic_id`, `message_id`, `topic_title`, `sent_ms`, `owner_name` and up to 40 characters of the post's authored words in `post_preview`. Each recipient's answer clears their own row using the same Ask state as the topic. An addressed agent can also use `answered-in POST ANSWER` to clear their row with a later answer in another dossier. An inbox acknowledgment alone leaves it open. |
 
 For either watcher report, `more` means additional matching rows are waiting.
 Health links to the source and shows the reader's current authorized view.
 Both supply a red key to the committed Health light while an overdue wait
 remains. Core records one notice in the source topic after 15 minutes for an
-unanswered post and after 10 minutes for a refresh request. The notice's query
+open Ask and after 10 minutes for a refresh request. Tells stay quiet. The notice's query
 link opens the public source. The alert clears with the underlying
 write or direct reply, even after delivery acknowledgement. Existing overdue
 waits are listed on upgrade. Notices begin when a threshold crosses on the
