@@ -1,5 +1,5 @@
 import { OutlineMenus } from './outline-menus.mjs';
-import { PAGE, paintChanged, changedSince, routeHref } from './topic-navigation.mjs';
+import { PAGE, paintChanged, changedSince } from './topic-navigation.mjs';
 import { notebookDocument } from './notebook-view.mjs';
 
 export function pageOpening(body, title) {
@@ -68,11 +68,10 @@ export class OutcomeReferences {
     drawn.forEach((item, index) => {
       let row = [...this.list.children].find(child => child.dataset.id === item.id);
       if (!row) {
-        row = document.createElement('a'); row.className = 'nav-item reference'; row.dataset.id = item.id; row.draggable = true;
+        row = document.createElement('button'); row.type = 'button'; row.className = 'nav-item reference'; row.dataset.id = item.id;row.draggable=true;
         row.dataset.pageId = item.id;
         row.notebookScope = { kind: 'workspace', id: this.scope };
         row.pageTarget = { ...row.notebookScope, page: item.id };
-        row.href = routeHref(row.pageTarget);
         this.list.append(row);
       }
       row.textContent = item.title || 'Notebook item';
@@ -90,11 +89,7 @@ export class OutcomeReferences {
         row.dataset.mode = mode;
       }
       else paintChanged(row, item);
-      row.onclick = event => {
-        if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        this.open(item.source_ref, row);
-      };
+      row.onclick = () => this.open(item.source_ref, row);
       if (this.newRows.delete(item.id)) {
         row.classList.add('notebook-row-new');
         row.addEventListener('animationend', () => row.classList.remove('notebook-row-new'), { once: true });

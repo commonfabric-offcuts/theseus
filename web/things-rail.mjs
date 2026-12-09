@@ -261,7 +261,6 @@ export class ThingsRail {
     this.handles = null; this.unlisten = null; this.stale = false; this.serial = 0; this.folds = null;
     // The Notebook section's current-topic pencil; how many of its
     // pages the person has asked to see; and the first page More brought, which takes the focus from More.
-    this.notebookCreated = new Set(); this.newNotebookRows = new Set();
     this.creators = new Map(); this.notebookWant = NOTEBOOK_PAGE; this.notebookFrom = null;
     this.filesWant = 24; this.filesFrom = null;
     // How many of the outcome's Build topics the person has asked to see, and the rows shown when More topics was pressed.
@@ -707,7 +706,7 @@ export class ThingsRail {
     this.host.hidden = !shown;
     this.unlisten?.(); this.unlisten = null; this.handles = null;
     for (const creator of this.creators.values()) creator.remove();
-    this.notebookCreated.clear(); this.newNotebookRows.clear();
+    this.notebookCreated?.clear(); this.newNotebookRows?.clear();
     this.creators.clear(); this.notebookWant = NOTEBOOK_PAGE; this.buildWant = BUILD_PAGE;
     this.filesWant = 24; this.filesFrom = null;
     this.serial += 1;
@@ -998,7 +997,7 @@ export class ThingsRail {
         throw Error('Could not confirm the tagged Notebook page.');
       items.push(...(answer.items ?? [])); cursor = next ?? null; mayWrite ??= answer.reader_may_write;
     } while (cursor !== null && items.length < want);
-    if (!tag && this.notebookCreated.size) {
+    if (!tag && this.notebookCreated?.size) {
       const recent = await Promise.all([...this.notebookCreated].map(async id => {
         const listed = items.find(item => item.id === id);
         if (listed) return listed;
@@ -1021,8 +1020,8 @@ export class ThingsRail {
   }
   createdNotebookPage(id) {
     if (!this.handles || this.handles.readable?.() === false) return;
-    this.notebookCreated.add(id);
-    this.newNotebookRows.add(id);
+    (this.notebookCreated ??= new Set()).add(id);
+    (this.newNotebookRows ??= new Set()).add(id);
     if (this.notebookCreated.size > NOTEBOOK_PAGE) {
       const oldest = this.notebookCreated.values().next().value;
       this.notebookCreated.delete(oldest);
@@ -1249,7 +1248,7 @@ export class ThingsRail {
       const list = element(doc, 'ul', { className: 'things-list' }, ...items.map(item => {
         const link = this.placeLink({ ...scope, page: item.id }, this.notebookName(item));
         link.classList.add('ol-page'); link.dataset.pageId = item.id;
-        if (this.newNotebookRows.delete(item.id)) {
+        if (this.newNotebookRows?.delete(item.id)) {
           link.classList.add('notebook-row-new');
           link.addEventListener('animationend', () => link.classList.remove('notebook-row-new'), { once: true });
         }
