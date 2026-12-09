@@ -2,7 +2,7 @@
 // All adapters below are memory ports; native/browser and durable Core are separate.
 import { escapeDocument, dispatch } from './escape_keeps_1172_dom.mjs';
 import { OneLine, TopicStart, OutcomeStart, NotebookStart } from '../../web/quick-create.mjs';
-import { NotebookCreate } from '../../web/notebook-create.mjs';
+import { notebookDraftKey } from '../../web/notebook-windows.mjs';
 import { NotebookStarts } from '../../web/notebook-start.mjs';
 import { PurposeLine } from '../../web/outcome-purpose.mjs';
 import { TopicStatePanel } from '../../web/topic-state.mjs';
@@ -57,9 +57,14 @@ async function constructField(f) {
     root.append(line.root);return {field:line.input,owner:line,closed:()=>!line.root.isConnected};
   }
   if(id==='notebook-create') {
-    const host=doc.createElement('section'),heading=doc.createElement('h2');heading.className='rail-heading';host.append(heading);root.append(host);
-    const owner=new NotebookCreate({host,scope:{kind:'workspace',id:'w'},api,bootstrap,open:async()=>{}});
-    heading.after(owner.line.root);return {field:owner.line.input,owner,closed:()=>!owner.line.root.isConnected};
+    const field=doc.createElement('textarea');
+    const owner=new NotebookStart({api,bootstrap,scope:{kind:'workspace',id:'w'}});
+    field.addEventListener('keydown',event=>notebookDraftKey(event,async()=>{
+      if(field.value.trim())await owner.create(field.value.trim());
+      field.remove();doc.body.focus();
+    }));
+    root.append(field);
+    return {field,owner,closed:()=>!field.isConnected};
   }
   if(id.startsWith('notebook-start-')) {
     const anchor=doc.createElement('button');root.append(anchor);
