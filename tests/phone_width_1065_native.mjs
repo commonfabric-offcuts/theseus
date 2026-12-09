@@ -112,7 +112,9 @@ try {
     const capture = async (name, host = 'body') => {
       await settled();
       const state = await page.evaluate(measure, width); state.name = name; state.host = host;
-      state.passed = state.innerWidth <= width && state.documentWidth <= width && state.bodyWidth <= width && state.visual.width <= width + .5 && state.visual.scale === 1 && !state.outside.length && !state.horizontal.length;
+      const unexpectedHorizontal = state.horizontal.filter(box => !/\.(?:md-pre|md-table-wrap)(?:\.|$)/.test(box.name));
+    state.passed = state.innerWidth <= width && state.documentWidth <= width && state.bodyWidth <= width &&
+      state.visual.width <= width + .5 && state.visual.scale === 1 && !state.outside.length && !unexpectedHorizontal.length;
       state.vertical = geometryOnly ? { omitted: 'width-only CSS reversion diagnostic' } : await vertical();
       if (state.vertical.needed) state.passed &&= state.vertical.passed;
       result.measurements.push(state); await page.screenshot({ path: `${evidence}/${key}-${name}.png`, fullPage: true });

@@ -875,6 +875,19 @@ export class TopicViews {
       landed();
       return true;
     }
+    if (key.startsWith('answered_in:')) {
+      const id = key.slice('answered_in:'.length);
+      if (!this.messages.has(id)) return true;
+      const answer = await this.named(id, read, current);
+      if (typeof answer === 'boolean') return answer;
+      const item = answer.items?.[0], known = this.messages.get(id);
+      if (!item || !known) return true;
+      if (answer.items.length !== 1 || item.id !== id || item.seq !== known.seq || item.topic_id !== this.topicId)
+        throw invalid('The answer link is for another message.');
+      known.answered_in = item.answered_in;
+      this.paint('answered_in', id);
+      return true;
+    }
     if (key.startsWith('edit:')) {
       // A message edited (an actor-scope change, docs/message-edit.md): one this page
       // shows, or whose words a loaded reply's line or another holder shows, is read

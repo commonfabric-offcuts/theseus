@@ -1,3 +1,4 @@
+import { actorChoice, actorName, opaquePersonId, paintActorChoice } from './actor-names.mjs';
 import { arrange, routeHref, topicTarget, WorkspacePages } from './topic-navigation.mjs';
 import { spokenTime } from './times.mjs';
 import { AGENT_PALETTE, defaultColor } from './author-colors.mjs';
@@ -113,13 +114,13 @@ export function teamSummary(answer) {
   const owner = people.find(item => item.actor_id === answer.owner_id && item.kind === 'person');
   const agents = plural(people.filter(item => item.kind !== 'person').length, 'agent');
   const seats = answer.hosted_seats;
-  return `${agents}${owner ? ` and ${owner.name || owner.actor_id}` : ''} · ${seats.in_use} of ${seats.limit} hosted seats in use`;
+  return `${agents}${owner ? ` and ${actorName(owner)}` : ''} · ${seats.in_use} of ${seats.limit} hosted seats in use`;
 }
 
 export function teamOrder(items, ownerId) {
   const rank = item => item.actor_id === ownerId ? 0 : 1;
   return [...items].sort((a, b) => rank(a) - rank(b) ||
-    names.compare(a.name || a.actor_id, b.name || b.actor_id) || names.compare(a.actor_id, b.actor_id));
+    names.compare(actorName(a), actorName(b)) || names.compare(a.actor_id, b.actor_id));
 }
 
 export function teamFilterRows(rows, filter) {
@@ -251,10 +252,14 @@ function holdRowWords(category, row, ordinal) {
 }
 
 export class TeamPage {
+  identityName(row) {
+    return opaquePersonId(row.actor_id) ? this.personChoice(row, this.answer?.items ?? []) : actorName(row);
+  }
+
   constructor({ host, workspace, member, read, reload, add, send, cards, current = () => true, doc = host.ownerDocument,
     backHost = host, color = defaultColor, agentColors = null, topicAgents = null, undoCurrent = current, createAgent = null,
-    shell = null, reloadAfterUpdate = null }) {
-    Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors, topicAgents, createAgent, shell, reloadAfterUpdate });
+    shell = null, reloadAfterUpdate = null, personChoice = actorChoice }) {
+    Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors, topicAgents, createAgent, shell, reloadAfterUpdate, personChoice });
     this.back = topicAgents ? el(doc, 'button', 'team-back', '‹ Feed') : el(doc, 'a', 'team-back', '← Outcome');
     if (topicAgents) {
       this.back.type = 'button';
@@ -283,6 +288,16 @@ export class TeamPage {
     this.creationFailure = el(doc, 'div');
     this.creationFailure.hidden = true;
     this.grid = el(doc, 'div', 'team-grid');
+    if (topicAgents?.topicId) {
+      const repaintOrder = () => queueMicrotask(() => {
+        if (this.current() && this.waitOrderPending && !this.holdsGridOrder()) this.paint();
+      });
+      this.grid.addEventListener('pointerover', event => {
+        if (event.pointerType !== 'touch') this.pointerInGrid = Boolean(event.target.closest?.('.team-agent-card'));
+      });
+      this.grid.addEventListener('pointerleave', () => { this.pointerInGrid = false; repaintOrder(); });
+      this.grid.addEventListener('focusout', repaintOrder);
+    }
     this.moreRetired = el(doc, 'button', 'quiet team-more-retired', 'More retired agents');
     this.moreRetired.type = 'button';
     this.moreRetired.hidden = true;
@@ -476,9 +491,12 @@ export class TeamPage {
   async load() {
     if (!this.current()) return false;
     try {
-      const answer = await this.read('workspace_team', { workspace_id: this.workspace, directory_count: true, ...(this.cards && { card_locations: true }) });
+      const topicId = this.topicAgents?.topicId;
+      const answer = await this.read('workspace_team', { workspace_id: this.workspace, directory_count: true,
+        ...(this.cards && { card_locations: true }), ...(topicId && { topic_id: topicId }) });
       if (!this.current()) return false;
-      if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items) || !answer.hosted_seats) {
+      if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items) || !answer.hosted_seats ||
+          topicId && answer.topic_id !== topicId) {
         throw Error('Team could not be confirmed.');
       }
       this.answer = answer;
@@ -515,7 +533,7 @@ export class TeamPage {
         if (!row || (category && !row.holds?.[category]?.count)) this.closeSheet();
         else if (category && this.list) {
           this.list.entry = row.holds[category];
-          this.sheetTitle.textContent = `${listTitles[category]} · ${row.name || row.actor_id}`;
+          this.sheetTitle.textContent = `${listTitles[category]} · ${actorName(row)}`;
           return await this.loadList(this.list, true);
         } else if (this.editor) {
           if (!this.canEdit(row)) this.closeSheet();
@@ -597,6 +615,10 @@ export class TeamPage {
     }
   }
 
+  holdsGridOrder() {
+    return this.pointerInGrid || this.grid.contains(this.doc.activeElement);
+  }
+
   paint() {
     const roster = this.answer?.items ?? [];
     const all = this.topicAgents ? roster.filter(topicAgent) : roster;
@@ -610,7 +632,22 @@ export class TeamPage {
     const retired = selected.id === 'retired';
     const page = this.retiredPage;
     const rows = teamOrder(teamFilterRows(retired ? page.items : all, selected.id), this.answer?.owner_id);
-    if (this.topicAgents) rows.sort((a, b) => activityRank(a) - activityRank(b));
+    if (this.topicAgents) {
+      const waits = this.answer?.waiting_on_you ?? {};
+      rows.sort((a, b) => {
+        const first = waits[a.actor_id]?.first?.order, second = waits[b.actor_id]?.first?.order;
+        if (first && second) return first[0] - second[0] || first[1] - second[1];
+        if (first || second) return first ? -1 : 1;
+        return activityRank(a) - activityRank(b);
+      });
+      this.waitOrderPending = false;
+      if (this.topicAgents.topicId && this.holdsGridOrder()) {
+        const oldOrder = new Map([...this.grid.children].map((card, index) => [card.dataset.teamActor, index]));
+        const desired = rows.map(row => row.actor_id);
+        rows.sort((a, b) => (oldOrder.get(a.actor_id) ?? Infinity) - (oldOrder.get(b.actor_id) ?? Infinity));
+        this.waitOrderPending = rows.some((row, index) => row.actor_id !== desired[index]);
+      }
+    }
     const arrived = rows.findIndex(row => row.actor_id === this.arrival?.agent.id);
     if (arrived > 0) rows.unshift(...rows.splice(arrived, 1));
     const active = this.doc.activeElement;
@@ -692,7 +729,7 @@ export class TeamPage {
       if (this.management && remaining > 0) {
         const undo = el(doc, 'button', 'quiet', 'Undo');
         undo.type = 'button';
-        undo.onclick = () => this.management.showUndo(row.name || row.actor_id, row.undo.retirement_id,
+        undo.onclick = () => this.management.showUndo(actorName(row), row.undo.retirement_id,
           Math.max(0, Math.ceil(row.undo.expiresAt - performance.now())), row.actor_id, true);
         setTimeout(() => { undo.hidden = true; }, remaining);
         card.append(undo);
@@ -700,7 +737,7 @@ export class TeamPage {
       return card;
     }
     if (this.cards) return this.cards.render(this, row);
-    const name = row.name || row.actor_id;
+    const name = this.identityName(row);
     const status = teamStatus(row);
     const card = el(doc, 'article', 'team-card');
     card.dataset.teamActor = row.actor_id;
@@ -712,7 +749,8 @@ export class TeamPage {
     dot.dataset.teamIdentityKind = row.kind === 'person' ? 'human' : 'agent';
     const color = this.color(row.actor_id, dot.dataset.teamIdentityKind);
     if (color) dot.classList.add(`agent-${color}`);
-    const title = el(doc, 'h2', 'team-card-name', name);
+    const title = el(doc, 'h2', 'team-card-name');
+    paintActorChoice(title, row.actor_id, name);
     const kind = el(doc, 'span', 'team-kind', labels[row.kind] ?? '');
     const more = this.button(row, 'more', '⋯', () => this.menu(row), 'team-more quiet');
     more.setAttribute('aria-label', `More for ${name}`);
@@ -787,7 +825,7 @@ export class TeamPage {
   }
 
   menu(row) {
-    this.showSheet(row, 'more', row.name || row.actor_id);
+    this.showSheet(row, 'more', actorName(row));
     if (this.canEdit(row)) {
       const edit = el(this.doc, 'button', 'team-sheet-choice', 'Edit role and prompt…');
       edit.type = 'button';
@@ -803,7 +841,7 @@ export class TeamPage {
       this.sheetContent.append(button);
     }
     if (row.can_retire && this.management) {
-      const button = el(this.doc, 'button', 'team-sheet-choice team-retire-choice', `Retire ${row.name || row.actor_id}`);
+      const button = el(this.doc, 'button', 'team-sheet-choice team-retire-choice', `Retire ${actorName(row)}`);
       button.type = 'button';
       button.onclick = () => {
         const opener = this.buttons.get(row.actor_id)?.get('more');
@@ -820,10 +858,10 @@ export class TeamPage {
   }
 
   openEditor(row, action = 'more') {
-    this.showSheet(row, action, `Edit ${row.name || row.actor_id}`);
+    this.showSheet(row, action, `Edit ${actorName(row)}`);
     if (!this.editAttempts.has(row.actor_id)) this.editAttempts.set(row.actor_id, {});
     const editor = new TeamAgentEditor({
-      host: this.sheetContent, actor: row.actor_id, name: row.name || row.actor_id,
+      host: this.sheetContent, actor: row.actor_id, name: actorName(row),
       workspace: this.workspace, hosted: row.kind === 'hosted',
       attempts: this.editAttempts.get(row.actor_id), read: this.read, send: this.send,
       current: () => this.current() && this.sheet.open && this.editor === editor,
@@ -838,7 +876,7 @@ export class TeamPage {
 
   openList(row, category, action) {
     const entry = row.holds[category];
-    this.showSheet(row, action, `${listTitles[category]} · ${row.name || row.actor_id}`, category);
+    this.showSheet(row, action, `${listTitles[category]} · ${actorName(row)}`, category);
     const items = el(this.doc, 'ul', 'team-sheet-list');
     const note = el(this.doc, 'p', 'muted'); note.setAttribute('role', 'status');
     const more = el(this.doc, 'button', 'team-sheet-more', 'More'); more.type = 'button';

@@ -1,3 +1,4 @@
+import { actorName, paintActorChoice } from './actor-names.mjs';
 import { TeamInlineSetup } from './team-inline-setup.js';
 import { arrangeCardFocusRows, cardFocusRow, matchingCardControl } from './team-card-focus.js';
 import { TeamCardCalendar } from './team-agent-calendar.js';
@@ -6,9 +7,13 @@ import { timeNode } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintWork } from './topic-state.mjs';
 import { TeamCardOutputs } from './team-agent-outputs.js';
+import { choiceControls } from './ask-choice-controls.mjs';
+import { coverAnswers } from './cover-answers.mjs';
+import { inlineNodes } from './message-format.mjs';
 
 const MINUTE = 60_000;
 const MAX_BATCH = 8;
+const WAIT_RECEIPT_MS = 3000;
 const seatStates = {
   pending: 'Setting up seat', preparing: 'Setting up seat', refused: 'Setup needs attention',
   ending: 'Ending seat', ended: 'Seat ended',
@@ -114,11 +119,11 @@ export function openInlineAgentSetup(host, page, row, options) {
   return setup;
 }
 
-function cardSignature(row, page) {
+function cardSignature(row, page, name) {
   const { holds, ...member } = row;
   const counts = Object.values(holds ?? {}).map(entry => [entry.count, entry.opening, entry.preview, entry.targets]);
-  return JSON.stringify([member, counts, page.answer.owner_id, page.answer.coordinator_id,
-    page.topicAgents?.waiting?.(row.actor_id)]);
+  return JSON.stringify([member, counts, name, page.answer.owner_id, page.answer.coordinator_id,
+    !page.topicAgents?.topicId && page.topicAgents?.waiting?.(row.actor_id)]);
 }
 
 export class TeamCardViews {
@@ -138,6 +143,7 @@ export class TeamCardViews {
     this.topicCounts = new Map();
     this.openSetups = new Set();
     this.retiring = new Map();
+    this.waitReceipts = new Map();
     this.calendar = new TeamCardCalendar({
       host, workspace, read, visible: this.visible,
       renderTopic: item => topicRow(this.doc, item, this.reader, true),
@@ -162,7 +168,8 @@ export class TeamCardViews {
   }
 
   render(page, row) {
-    const signature = cardSignature(row, page);
+    const name = page.identityName?.(row) ?? actorName(row);
+    const signature = cardSignature(row, page, name);
     const mounted = this.mounts.get(row.actor_id);
     const setupOpen = mounted?.setup && !mounted.setup.closed && !mounted.card.hasAttribute('data-retiring-agent');
     const sameRights = setupOpen && page.canEdit(row) === page.canEdit(mounted.setup.row) &&
@@ -171,12 +178,12 @@ export class TeamCardViews {
     if (mounted?.signature === signature || sameRights || retaining) {
       if (setupOpen) mounted.setup.updateRow(row);
       page.buttons.set(row.actor_id, mounted.buttons);
+      this.paintWait(page, row, mounted);
       return mounted.card;
     }
     const buttons = new Map();
     page.buttons.set(row.actor_id, buttons);
     const { doc } = this;
-    const name = row.name || row.actor_id;
     const card = element(doc, 'article', 'team-card team-agent-card');
     const entry = { card, buttons, signature, setup: null };
     this.mounts.set(row.actor_id, entry);
@@ -195,7 +202,9 @@ export class TeamCardViews {
     const kind = row.kind === 'person'
       ? row.actor_id === page.answer.owner_id ? 'Owner' : 'Person'
       : row.kind === 'mac' ? "On Tony's Mac" : ['Hosted', role].filter(Boolean).join(' · ');
-    identity.append(element(doc, 'h2', 'agent-card-name', name), element(doc, 'p', 'agent-card-kind', kind));
+    const title = element(doc, 'h2', 'agent-card-name');
+    paintActorChoice(title, row.actor_id, name);
+    identity.append(title, element(doc, 'p', 'agent-card-kind', kind));
     const status = element(doc, 'div', 'agent-card-status');
     status.append(element(doc, 'span', 'agent-card-label', activity.since == null && activity.label === 'Last wrote'
       ? 'No recorded writes yet' : activity.label));
@@ -213,11 +222,17 @@ export class TeamCardViews {
         event => page.topicAgents.openAgent ? page.topicAgents.openAgent(row, { opener: event.currentTarget }) : page.menu(row), 'pill-name'));
       const waiting = page.topicAgents.waiting?.(row.actor_id);
       header.append(title);
-      if (waiting?.count) header.append(page.button(row, 'for-you', `${waiting.count} for you`,
+      if (!page.topicAgents.topicId && waiting?.count) header.append(page.button(row, 'for-you', `${waiting.count} for you`,
         event => page.topicAgents.openAgent ? page.topicAgents.openAgent(row, { waiting: waiting.first, opener: event.currentTarget })
           : page.topicAgents.openWaiting(waiting.first), 'agent-card-for-you'));
     } else header.append(avatar, identity, status);
     card.append(header);
+    if (page.topicAgents?.topicId) {
+      entry.waitHost = element(doc, 'section', 'agent-card-waits');
+      entry.waitHost.hidden = true;
+      card.append(entry.waitHost);
+      this.paintWait(page, row, entry);
+    }
     if (row.kind !== 'person' && page.send) {
       const gear = page.button(row, 'more', '⚙', () => {
         if (entry.setup && !entry.setup.closed) return;
@@ -586,6 +601,112 @@ export class TeamCardViews {
     return [...this.mounts.values()].every(({ setup }) => !setup || setup.prepareToLeave());
   }
 
+  paintWait(page, row, entry) {
+    const panel = entry.waitHost;
+    if (!panel) return;
+    const { doc, reader } = this;
+    const { topicId, accept, reply, nameOf, openAgent } = page.topicAgents;
+    const summary = page.answer.waiting_on_you?.[row.actor_id];
+    const first = summary?.first;
+    const source = first?.ask_id ?? first?.message_id;
+    let receipt = this.waitReceipts.get(row.actor_id);
+    if (receipt && receipt.timer === null && receipt.source !== source) {
+      this.waitReceipts.delete(row.actor_id);
+      receipt = null;
+    }
+    const key = JSON.stringify([summary, receipt?.source, receipt?.at, receipt?.timer === null]);
+    if (key === entry.waitKey) return;
+    entry.waitKey = key;
+    const hadFocus = panel.contains(doc.activeElement);
+    panel.replaceChildren();
+    panel.hidden = !first && !receipt;
+    const focus = target => { if (hadFocus) (target ?? entry.buttons.get('agent'))?.focus({ preventScroll: true }); };
+    if (panel.hidden) { focus(); return; }
+
+    const shown = receipt?.timer != null ? receipt.summary : summary;
+    const count = shown?.count ?? 1;
+    const header = element(doc, 'div', 'agent-card-waits-head');
+    const heading = element(doc, 'h3', 'agent-card-waits-title', `Waiting on you · ${count}`);
+    heading.tabIndex = -1;
+    header.append(heading);
+    if (shown?.first) {
+      const label = count === 1 ? 'Agent view ›' : `+${count - 1} more ›`;
+      const button = element(doc, 'button', 'agent-card-wait-link', label);
+      button.type = 'button';
+      button.onclick = () => openAgent(row, { waiting: shown.first.root_id, opener: button });
+      header.append(button);
+    }
+    panel.append(header);
+    if (receipt) {
+      const status = element(doc, 'p', 'agent-card-wait-receipt');
+      status.setAttribute('role', 'status');
+      if (receipt.timer === null) status.textContent = 'Reading the next wait…';
+      else status.append(`✓ ${receipt.words} · You · `, timeNode(receipt.at, doc));
+      panel.append(status);
+      focus(heading);
+      return;
+    }
+
+    const begin = () => {
+      const focused = panel.contains(doc.activeElement);
+      return words => {
+        if (!page.current() || this.disposed) return;
+        const previous = this.waitReceipts.get(row.actor_id);
+        if (previous?.timer != null) this.win.clearTimeout(previous.timer);
+        const result = { source, words, at: Date.now(), summary, timer: null };
+        result.timer = this.win.setTimeout(() => {
+          result.timer = null;
+          if (page.current()) page.paint();
+        }, WAIT_RECEIPT_MS);
+        this.waitReceipts.set(row.actor_id, result);
+        page.paint();
+        if (focused) this.mounts.get(row.actor_id)?.waitHost?.querySelector('h3')?.focus({ preventScroll: true });
+        void page.reload().catch(() => {});
+      };
+    };
+    const text = element(doc, 'p', 'agent-card-wait-question');
+    text.append(...inlineNodes(first.text, { doc }));
+    text.title = text.textContent;
+    panel.append(element(doc, 'span', 'topic-state mine asks-you', 'Waits on you'), text);
+    const current = () => page.current() && panel.isConnected && entry.waitKey === key;
+    const context = { viewer: reader, topicId, current, nameOf, replyAfterEdit: true };
+    if (first.kind === 'preview') {
+      const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');
+      const status = element(doc, 'span', 'cover-answer-status');
+      status.setAttribute('role', 'status');
+      button.type = 'button';
+      button.onclick = async () => {
+        if (!current()) return;
+        const recorded = begin();
+        button.disabled = true;
+        status.textContent = '';
+        try {
+          if (await accept(source, topicId, button)) recorded('Accepted');
+        } catch (error) { status.textContent = error.message; }
+        finally { button.disabled = false; }
+      };
+      panel.append(button, status);
+    } else {
+      const choices = first.go_ahead ? coverAnswers(doc, first, { ...context, answering: () => {
+        const recorded = begin();
+        return (answer, option) => {
+          if (answer?.status === 'committed') recorded(option === 'yes' ? 'Go ahead' : 'Don’t');
+        };
+      } }) : choiceControls(doc, first, { ...context, committing: () => {
+        const recorded = begin();
+        return answer => recorded(answer.result.choice.option);
+      } });
+      if (choices) panel.append(choices);
+      else {
+        const button = element(doc, 'button', 'ask-choice-chip', 'Reply');
+        button.type = 'button';
+        button.onclick = () => { if (current()) reply(source, button); };
+        panel.append(button);
+      }
+    }
+    focus(panel.querySelector('.ask-choice-group button:not(:disabled), button.cover-answer:not(:disabled)') ?? heading);
+  }
+
   holdsRetirement() {
     return [...this.mounts.values()].some(({ setup }) => setup?.holdsRetirement());
   }
@@ -596,6 +717,8 @@ export class TeamCardViews {
 
   dispose() {
     this.disposed = true;
+    for (const receipt of this.waitReceipts.values()) this.win.clearTimeout(receipt.timer);
+    this.waitReceipts.clear();
     this.calendar.dispose();
     this.observer.disconnect();
     this.win.clearInterval(this.tick);

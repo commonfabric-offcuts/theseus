@@ -1,3 +1,4 @@
+import { opaquePersonId } from './actor-names.mjs';
 import { arrange, paintMarks } from './topic-navigation.mjs';
 import { timeNode } from './times.mjs';
 import { revealSelection } from './reveal.mjs';
@@ -105,7 +106,7 @@ export class OutcomeTopicCards {
             line.append(who, this.doc.createTextNode(' ' + latest.opening));
           } else line.hidden = true;
           const footer = this.node('span', 'outcome-topic-footer');
-          const state = this.node('span', 'outcome-topic-state', item.state && item.state !== 'active' || waitsOn(item).length ? stateLabel(item, presentation.reader) : '');
+          const state = this.node('span', 'outcome-topic-state', item.state && item.state !== 'active' || waitsOn(item).length ? stateLabel(item, presentation.reader, id => opaquePersonId(id) ? this.named(id) : id) : '');
           state.classList.toggle('mine', waitsOn(item).includes(presentation.reader));
           footer.append(state);
           if (Number.isSafeInteger(latest?.sent_ms) && latest.sent_ms > 0) footer.append(timeNode(latest.sent_ms, this.doc));

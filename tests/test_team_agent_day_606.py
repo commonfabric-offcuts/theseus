@@ -59,6 +59,14 @@ class TeamAgentDayCase(ReaderCase):
         self.assertIsNone(next_page["next_cursor"])
         self.assertNotIn(other, json.dumps(initial))
 
+    def test_dossier_title_keeps_long_opening_prose_and_prefers_a_saved_name(self):
+        title = ("Release notes and comparison evidence " * 8)[:299] + "."
+        root = self.post(title + "\nKeep the supporting details here.")
+        self.assertEqual(self.view()["working"]["items"][0]["title"], title)
+        self.committed(self.command("stack.name", {"name": "Next release comparison"},
+                                    target={"message_id": root}, expected={"name_revision": 0}, actor="agent-a"))
+        self.assertEqual(self.view()["working"]["items"][0]["title"], "Next release comparison")
+
     def test_large_cover_keeps_the_dossier_link_and_leaves_other_covers_readable(self):
         earlier = self.post("A normal dossier")
         large = self.post("A long cover")

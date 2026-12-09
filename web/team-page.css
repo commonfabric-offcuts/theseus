@@ -44,6 +44,9 @@
 }
 #topic-people .pill-name + .wake-light { margin-inline-start: 0; }
 #topic-people .person-pill { max-inline-size: 100%; }
+@media (max-width: 760px) {
+  #topic-people .person-pill .pill-name { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }
+}
 #topic-people .wake-light { margin-inline-start: 0; overflow-wrap: anywhere; }
 #topic-people .participants > .topic-add-row:not([hidden]) {
   position: static;
@@ -245,6 +248,9 @@
 .team-card-facts dd { margin: 0; }
 .team-hold-links { display: flex; align-items: center; flex-wrap: wrap; column-gap: .65rem; }
 .team-link { border: 0; background: transparent; padding: 0; color: var(--accent); min-height: 2.75rem; }
+@media (max-width: 760px) {
+  .team-hold-links .team-link { min-inline-size: 0; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+}
 .team-link:hover { background: transparent; text-decoration: underline; }
 .team-sheet {
   box-sizing: border-box;
@@ -512,6 +518,7 @@
   --day-accent: var(--agent-tag, var(--accent));
   min-inline-size: 0;
   padding-inline: clamp(0rem, 1.5vw, 1.4rem);
+  overflow-wrap: anywhere;
   color: var(--ink);
 }
 
@@ -523,6 +530,7 @@
   border-block-end: 1px solid var(--day-rule);
   padding-block: .55rem .8rem;
 }
+.agent-day-header > * { min-inline-size: 0; }
 
 .agent-day-pill.person-pill {
   justify-self: start;
@@ -541,6 +549,8 @@
 .agent-day-feedback,
 .agent-day-other { margin: 0; }
 .agent-day-turn, .agent-day-location, .agent-day-cover-topic, .agent-day-other { color: var(--muted); }
+.agent-day-turn { grid-row: 1; grid-column: 3; }
+.agent-day-gear { grid-row: 1; grid-column: 4; }
 .agent-day-turn::before {
   content: '';
   display: inline-block;
@@ -552,10 +562,25 @@
   vertical-align: .03em;
 }
 .agent-day-turn[data-working]::before { background: var(--day-accent); }
-.agent-day-location { grid-column: 2 / -1; font-size: .86rem; }
+.agent-day-location {
+  display: flex;
+  align-items: center;
+  gap: .25em;
+  grid-row: 2;
+  grid-column: 2 / -1;
+  min-inline-size: 0;
+  font-size: .86rem;
+  white-space: nowrap;
+}
+.agent-day-location a { min-inline-size: 0; }
+.agent-day-location-title {
+  display: block;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .agent-day-location a,
 .agent-day-link,
-.agent-day-cover > a,
 .agent-day-other a,
 .agent-day-waits a { color: var(--accent); text-decoration: underline; text-underline-offset: .18em; }
 .agent-day-button,
@@ -618,7 +643,21 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   background: var(--day-fill);
   overflow-wrap: anywhere;
 }
-.agent-day-cover > a { font-weight: 600; }
+.agent-day-cover-heading { margin: 0; font-size: 1rem; font-weight: 600; }
+.agent-day-cover-heading > a {
+  display: inline-grid;
+  max-inline-size: 100%;
+  color: var(--ink);
+  text-decoration: none;
+  text-underline-offset: .18em;
+}
+.agent-day-cover-heading > a:is(:hover, :focus-visible) .agent-day-cover-title { text-decoration: underline; }
+.agent-day-cover-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 .agent-day-cover-topic { display: block; font-size: .8rem; margin-block: .22rem; }
 .agent-day-cover > .dossier-cover { margin-block: .35rem; padding: .55rem; border-radius: .42rem; }
 .agent-day-group > button { margin-block: .4rem; }
@@ -632,17 +671,19 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 @media (max-width: 700px) {
   .agent-day-columns { grid-template-columns: minmax(0, 1fr); }
   .agent-day-header { grid-template-columns: auto minmax(0, 1fr) auto; gap: .35rem .55rem; }
-  .agent-day-turn { grid-row: 2; grid-column: 2 / -1; }
+  .agent-day-turn { grid-row: 3; grid-column: 2 / -1; }
+  .agent-day-location[hidden] + .agent-day-turn { grid-row: 2; }
   .agent-day-gear { grid-row: 1; grid-column: 3; }
-  .agent-day-location { grid-row: 3; grid-column: 2 / -1; }
 }
 @media (pointer: coarse) {
-  .team-agent-day :is(button, .agent-day-other a, .agent-day-location a, .agent-day-cover > a, .agent-day-waits a) {
+  .team-agent-day :is(button, .agent-day-other a, .agent-day-location a, .agent-day-cover-heading > a, .agent-day-waits a) {
     min-block-size: 44px;
   }
-  .team-agent-day :is(.agent-day-other a, .agent-day-location a, .agent-day-cover > a, .agent-day-waits a) {
+  .agent-day-cover-heading > a { min-inline-size: 44px; align-items: center; }
+  .team-agent-day :is(.agent-day-other a, .agent-day-location a, .agent-day-waits a) {
     display: inline-flex;
     align-items: center;
+    max-inline-size: 100%;
   }
 }
 

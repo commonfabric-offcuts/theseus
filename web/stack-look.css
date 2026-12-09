@@ -412,13 +412,10 @@
 /* A fold line over the card before it keeps its words below that card's edge, as a card's padding does, clear of the
    12px it covers (item 430). */
 .reply-stack:not(.only-new *) .stack-replies>.message-fold[data-stack-overlap=true]>.fold-line{padding-top:calc(.3rem + var(--stack-overlap))}
-/* Agent badges protrude; the letters align with the message's words. Only the
-   first fragment moves when an Unread pill holds the final grapheme. A message
-   shown whole keeps its badge in a dossier too (Tony, on item 471); a folded
+/* Agent badges protrude so the letters align with the message's words.
+   A message shown whole keeps its badge in a dossier too (item 471); a folded
    row's name is plain words there, its badge only in a placed message's folder. */
 .reply-stack:not(.only-new *) :is(.agent-card,.person-card) .author-name{padding-inline:var(--stack-name-inset)}
-.reply-stack:not(.only-new *) :is(.agent-card,.person-card) .author-name-start{padding-right:0}
-.reply-stack:not(.only-new *) :is(.agent-card,.person-card) .author-name-end{padding-left:0}
 .reply-stack:not(.only-new *) :is(.agent-card,.person-card)>.message-author>.author-name:first-child{margin-left:calc(-1 * var(--stack-name-inset))}
 .reply-stack[data-single=true]:not(.only-new *) :is(.agent-card,.person-card) .folded-author:not(:has(>.delegated-for)){margin-left:calc(-1 * var(--stack-name-inset));padding-inline:var(--stack-name-inset);border-radius:.3rem;background:var(--agent-tag)}
 .reply-stack[data-single=true]:not(.only-new *) :is(.agent-card,.person-card) .folded-author>.delegated-for{background:var(--agent-tag);border-color:transparent}
@@ -1540,8 +1537,10 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 #message-windows{position:fixed;inset:0;z-index:60;pointer-events:none}
 .message-bar[data-window-controls],html body>.message-menu-list[data-window-controls]{z-index:61}
 .message-window{
-  position:absolute;inset:0 auto auto 0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;
-  max-height:70vh;contain:layout paint;pointer-events:auto;overflow:hidden;
+  position:absolute;inset:0 auto auto 0;display:grid;
+  grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;
+  max-height:calc(100vh - var(--message-window-top, 0px) - 8px);
+  contain:layout paint;pointer-events:auto;overflow:hidden;
   border:1px solid #62676a;border-radius:.72rem;background:#080909;color:#eff2f2;
   box-shadow:0 .65rem 1.5rem #0007
 }
@@ -1577,11 +1576,11 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window[data-folded=true] :is(.message-window-more,.message-window-update,.message-window-resize){display:none}
 .message-window-body{
   min-height:0;overflow:auto;overscroll-behavior:contain;padding:.5rem;
-  display:flex;flex-direction:column;gap:.45rem
+  display:flex;flex-direction:column;gap:.45rem;overflow-wrap:anywhere
 }
 .message-window-body[hidden],.message-window-footer[hidden],.message-window-update[hidden]{display:none}
-.message-window-body>[data-floating-entry]{flex:none;margin:0}
-.message-window-body .message-card{margin:0;max-width:none}
+.message-window-body>[data-floating-entry]{flex:none;margin:0;min-inline-size:0}
+.message-window-body .message-card{margin:0;max-width:none;color:var(--ink)}
 .message-window-body .message-card.own-message{border:1px solid #565b5c}
 [data-floating-entry] :is(.stack-head,.message-folded,.message-earlier),
 .message-window-body>.message-fold>.fold-line{display:none}
@@ -1620,7 +1619,13 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window[data-window-cover] .message-window-preview{display:block}
 .message-window[data-window-cover] .message-window-title{flex-basis:16rem}
 .message-window[data-window-cover] .message-window-actions{margin-inline-start:auto}
-.message-window-body>.dossier-cover{padding:.6rem;max-height:none;overflow:visible}
+.message-window-body>.dossier-cover{padding:.6rem;min-inline-size:0;max-height:none;overflow:visible}
+.message-window-body :is(.cover-heading,.cover-wait,.cover-ask,.cover-wait-peek){min-inline-size:0}
+.message-window-body .cover-wait-peek{white-space:normal}
+.message-window-body .cover-wait-link{
+  display:inline-block;min-inline-size:0;max-inline-size:100%;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle
+}
 .message-window[data-window-cover] .message-window-footer{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;min-width:0}
 .message-window[data-window-cover] .message-window-footer[hidden]{display:none}
 .cover-window-newest{display:flex;flex-wrap:wrap;gap:.18rem;flex:1 1 max-content;min-inline-size:0;align-items:baseline;

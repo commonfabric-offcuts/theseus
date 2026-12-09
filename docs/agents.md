@@ -622,8 +622,11 @@ The agent view reads `workspace_team_agent_dossiers` with `workspace_id`,
 and topic access. It returns the agent’s open public dossiers in that outcome
 and dossiers with its open cover waits on the reader. The current topic’s
 waiting covers come first, in the same order as the pill’s attention count.
-Both groups report their count and a bounded page of live covers. A page names
-each root and its topic, and can be extended by passing back its cursor with
+Both groups report their count and a bounded page of live covers. Their
+headings link to each dossier. The title is its saved name or the opening
+prose from up to 1,024 characters of its first message. The heading shows up
+to two lines and its tooltip holds the supplied title. A page names each root
+and its topic, and can be extended by passing back its cursor with
 the section name. Other topics show recent public activity without one of
 the selected agent’s open dossiers. The side column lists current public
 cover waits from this agent on other participants. Replies keep their

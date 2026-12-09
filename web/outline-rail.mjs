@@ -1,3 +1,4 @@
+import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
 // The outline on the left of a topic (pipeline
@@ -966,7 +967,7 @@ export class OutlineRail {
   // drew them), made the first time they are wanted.
   ownRail(outcome) {
     if (outcome.rail) return outcome.rail;
-    outcome.rail = new TopicRail({ reader: this.bootstrap.actor, pageMax: this.pageMax,
+    outcome.rail = new TopicRail({ reader: this.bootstrap.actor, nameOf: id => this.handles?.displayPerson?.(id) ?? nameForId(id), pageMax: this.pageMax,
       // An outcome's Build topics are the right rail's (item 297): its open list here leaves them out.
       pages: new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true), ...outcome.parts,
       storage: this.storage, area: outcome.own, denied: error => {

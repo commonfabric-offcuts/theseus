@@ -375,8 +375,8 @@ export function revealTopicGroup(group) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, pageMax = PAGE, done = null, archived = null, storage = null, area = host, key = null }) {
-    Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, pageMax, storage, area, key });
+  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, done = null, archived = null, storage = null, area = host, key = null }) {
+    Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key });
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
     this.denied = false; this.loading = null; this.queued = null; this.queuedAsked = false; this.failedMore = false; this.serial = 0;
@@ -496,7 +496,7 @@ export class TopicRail {
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
       link.textContent = item.title;
-      paintMarks(link, item, this.reader);
+      paintMarks(link, item, this.reader, this.nameOf);
       // On hover, the whole title (a one-line row may cut it short), then what was seen there, if anything.
       const seen = link.title;
       link.title = seen ? `${item.title} · ${seen}` : item.title;
@@ -753,15 +753,15 @@ export const UNREAD_TIP = 'Show the oldest unread message';
 // the row's ordinary destination and chooses unread by pressing its count.
 export const landsOnUnread = (target, event = null) => Boolean(target?.closest?.('.unread-count[data-lands]') ||
   event?.detail === 0 && target?.querySelector?.('.unread-count[data-lands]'));
-export function paintMarks(host, item, reader) {
+export function paintMarks(host, item, reader, nameOf) {
   const count = paintUnread(host, item);
   if (count) {
     count.dataset.lands = 'unread'; count.title = UNREAD_TIP;
     const keys = document.createElement('span'); keys.className = 'sr-only';
     keys.textContent = '. Return shows the oldest unread message'; host.append(keys);
   }
-  paintState(host, item, reader);
-  paintWork(host, item, reader);
+  paintState(host, item, reader, nameOf);
+  paintWork(host, item, reader, nameOf);
 }
 // The count, or null when nothing waits unread.
 export function paintUnread(host, item) {

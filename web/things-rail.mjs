@@ -1,3 +1,4 @@
+import { nameForId } from './actor-names.mjs';
 // The right rail of a topic or an outcome's Conversation (docs/rails.md).
 // Open dossiers comes above Notebook on ordinary topic pages. Pull requests, Files,
 // Waiting for…, Previews and
@@ -1143,7 +1144,7 @@ export class ThingsRail {
   linkSection(rows, nowMs, reader, href, note = null) {
     if (!rows.length) return null;
     const doc = this.doc;
-    const from = row => `${row.message.author_id === reader ? 'you' : row.message.author_id} · ${shownTime(row.message.sent_ms, nowMs)}`;
+    const from = row => `${row.message.author_id === reader ? 'you' : this.handles?.displayPerson?.(row.message.author_id) ?? nameForId(row.message.author_id)} · ${shownTime(row.message.sent_ms, nowMs)}`;
     return { sum: String(rows.length), key: JSON.stringify(['link', rows.map(row => [href(row), row.title, from(row)]), note]), node: () => {
       const list = element(doc, 'ul', { className: 'things-list' }, ...rows.slice(0, 12).map(row => {
         const link = element(doc, 'a', { className: 'row', href: href(row), target: '_blank', rel: 'noopener' }, row.title, element(doc, 'span', { className: 'sub', textContent: from(row) }));
@@ -1222,7 +1223,7 @@ export class ThingsRail {
           instanceId: bootstrap.instance_id, current, notice: error => { if (error) this.imageMenus.notice(error.message); } });
         return markFile(link, image);
       }
-      const label = `${attachment.name ?? 'Image'}, from ${image.author_id === reader ? 'you' : image.author_id}, ${datedTime(image.sent_ms)}`;
+      const label = `${attachment.name ?? 'Image'}, from ${image.author_id === reader ? 'you' : handles.displayPerson?.(image.author_id) ?? nameForId(image.author_id)}, ${datedTime(image.sent_ms)}`;
       const link = this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, '');
       link.className = 'thumb'; link.title = label; link.setAttribute('aria-label', label);
       link.dataset.railImage = image.attachment.id; link.railImage = image;

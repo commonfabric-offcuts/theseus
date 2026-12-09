@@ -168,6 +168,10 @@ class Removal:
         if kind == 'unsent':
             affected_waits = self._cover_wait_roots(db, [message['id']])
         db.execute('INSERT INTO message_removals VALUES (?,?,?,?,?)', (message['id'], kind, actor, now, operation_id))
+        for source in db.execute(
+                "SELECT DISTINCT m.id,m.topic_id,m.author_id,m.private_to FROM health_post_answers l "
+                "JOIN messages m ON m.id=l.source_id WHERE l.answer_id=?", (message["id"],)):
+            self._announce_answer_link(db, source, actor)
         joined = [row[0] for row in db.execute(
             "SELECT a.message_id FROM message_acts a INDEXED BY stack_joins "
             "WHERE a.kind='join' AND json_extract(a.value,'$.into')=? "

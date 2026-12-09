@@ -52,7 +52,7 @@ const documentCleanupCode = section('function dropCardDocuments(', 'function pai
 function evaluate(env, code, returned) {
   // Execute the real cleanup dependency used by the extracted removal/head
   // owners. This fixture has no attachment strip unless a case supplies one.
-  const ports = { cardDocumentStates: new Map(), historicalActors: new Map(), rememberActorHistory, URL, dropCardImages, messageEdit: null, ...env };
+  const ports = { displayPerson: id => id, cardDocumentStates: new Map(), historicalActors: new Map(), rememberActorHistory, URL, dropCardImages, messageEdit: null, ...env };
   return new Function(...Object.keys(ports), documentCleanupCode + code + '\nreturn ' + returned + ';')(...Object.values(ports));
 }
 

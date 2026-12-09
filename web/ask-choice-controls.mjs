@@ -19,7 +19,7 @@ export const hasChoiceOptions = row => Boolean(row?.ask_id && Array.isArray(row.
   (row.can_close_stale || row.answer?.kind === 'stale' || row.options.length &&
     (typeof row.can_choose === 'boolean' || row.answer?.kind === 'choice')));
 
-const choiceSurfaces = ['.dossier-cover', '.cover-pills', '.message-card', '.sheet-dossier-ask', '#reader'];
+const choiceSurfaces = ['.dossier-cover', '.cover-pills', '.message-card', '.sheet-dossier-ask', '.agent-card-waits', '#reader'];
 const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 
 // One press and one saved operation belong to the Ask and addressed person,
@@ -56,7 +56,7 @@ export class AskChoices {
       if (this.current()) state.changed();
     }
   }
-  async choose(row, ordinal, changed, group, answered) {
+  async choose(row, ordinal, changed, group, answered, committed) {
     const key = keyOf(row), previous = this.state(row);
     if (!this.current() || row.can_choose !== true || this.staleState(row)?.request || previous?.busy || previous?.reply ||
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
@@ -83,7 +83,10 @@ export class AskChoices {
     } : null;
     if (this.state(row) !== pending) {
       // A fresh read can paint this same answer before its command returns.
-      if (pending.confirmedReply === reply) return afterPaint?.();
+      if (pending.confirmedReply === reply) {
+        if (accepted && this.current()) committed?.(receipt);
+        return afterPaint?.();
+      }
       return;
     }
     const exact = exactOperation(receipt, request) && receipt.kind === request.kind;
@@ -103,6 +106,7 @@ export class AskChoices {
       this.states.set(key, { request, notice: 'Answer unconfirmed. Press the same option again to check.', anchor });
     }
     if (this.current()) {
+      if (accepted) committed?.(receipt);
       changed();
       this.refresh(row.ask_id);
     }
@@ -315,7 +319,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true } = {
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false, answering } = {}) {
+  current = () => true, replyAfterEdit = false, answering, committing } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
@@ -346,7 +350,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       chip.onclick = event => {
         event.stopPropagation();
         if (!current()) return;
-        return owner.choose(row, ordinal, () => showUpdate(doc, key), group, answering?.());
+        return owner.choose(row, ordinal, () => showUpdate(doc, key), group, answering?.(), committing?.());
       };
     } else chip.setAttribute('aria-disabled', 'true');
     lines.append(chip);

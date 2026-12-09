@@ -1,3 +1,4 @@
+import { nameForId, opaquePersonId } from './actor-names.mjs';
 import { paintByline } from './message-attribution.mjs';
 import { checkedView, readFailure, scopedChangesPage } from './freshness.mjs';
 import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
@@ -425,7 +426,7 @@ export class SheetDossier {
       const card = this.document.createElement('article'), downloads = new Set();
       const author = this.document.createElement('p');
       author.className = 'sheet-dossier-author';
-      paintByline(author, item, id => this.actorName?.(id) ?? id);
+      paintByline(author, item, id => this.actorName?.(id) ?? nameForId(id));
       if (Number.isSafeInteger(item.sent_ms)) author.append(' · ', timeNode(item.sent_ms, this.document));
       card.append(author);
       if (item.withheld || item.removal) {
@@ -509,7 +510,7 @@ export class SheetDossier {
     if (!entry || !this.canThumb(entry.item)) return;
     const { item, card } = entry;
     paintReactions(card, item, this.bootstrap.actor, this.bootstrap.actor_kind, this.document,
-      this.reactions.pending.get(item.id) ?? null, { thumbsOnly: true });
+      this.reactions.pending.get(item.id) ?? null, { thumbsOnly: true, nameOf: id => opaquePersonId(id) ? this.actorName?.(id) ?? nameForId(id) : id });
   }
 
   learnThumb(answer) {
@@ -533,7 +534,7 @@ export class SheetDossier {
 
   addDetails(card, item, rootId) {
     const doc = this.document, viewer = this.bootstrap.actor;
-    const context = { viewer, topicId: item.topic_id, rootId, readOnly: true, nameOf: this.actorName ?? (id => id) };
+    const context = { viewer, topicId: item.topic_id, rootId, readOnly: true, nameOf: this.actorName ?? nameForId };
     const cover = item.id === rootId ? coverOf(item) : null;
     if (cover) card.append(coverSheet(doc, cover, {
       ...context, waitActions: wait => this.coverWaitActions(wait, rootId),
