@@ -1718,6 +1718,13 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)
   >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending))){display:none}
 .cover-window-popped-out{border:1px dashed var(--line);border-radius:.35rem}
+.message-window-jump.cover-window-popped-out{
+  padding:.15rem .4rem;border-color:#5f6e72;
+  background:transparent;color:#c4cfd0;font-size:.84rem
+}
+.message-window-jump.cover-window-popped-out:hover{
+  background:color-mix(in srgb,currentColor 9%,transparent);color:#eff2f2;text-decoration:none
+}
 .message-window-body :is(.cover-heading,.cover-wait,.cover-ask,.cover-wait-peek){min-inline-size:0}
 .message-window-body .cover-wait-peek{white-space:normal}
 .message-window-body .cover-wait-link{
