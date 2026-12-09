@@ -22,7 +22,7 @@ async function withDraft(use, route = '?topic=t1', touch = false) {
       await page.goto(origin + '/' + route);
       await page.locator('body[data-ready=true]').waitFor();
       if (route.startsWith('?topic=')) await page.locator('#topic-team-link').click();
-      await page.getByRole('button', { name: '+ New agent', exact: true }).click();
+      await page.getByRole('button', { name: route.startsWith('?topic=') ? 'New agent…' : '+ New agent', exact: true }).click();
       const draft = page.locator('[data-agent-draft]');
       await draft.locator('[data-outcome="health-work"]').waitFor();
       return draft;
