@@ -37,7 +37,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         const order = () => grid.locator(':scope > [data-team-actor]').evaluateAll(nodes => nodes.map(node => node.dataset.teamActor));
         await block.getByText('When should this ship?', { exact: true }).waitFor();
         assert.deepEqual((await order()).slice(0, 2), ['agent-a', 'agent-b'], id);
-        assert.match(await block.locator('h3').textContent(), /Waiting on you · 3/);
+        assert.match(await block.locator('h3').textContent(), /For you · 3/);
         await block.getByRole('button', { name: '+2 more ›', exact: true }).waitFor();
         await grid.locator('[data-team-actor="agent-b"]').getByRole('button', { name: 'Agent view ›', exact: true }).waitFor();
         const headers = await grid.locator('.agent-card-waits-head').evaluateAll(nodes => nodes.map(node => {
@@ -46,9 +46,11 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
             linkAtRight: link.getBoundingClientRect().left >= title.getBoundingClientRect().right };
         }));
         assert.deepEqual(headers, [
-          { title: 'Waiting on you · 3', plain: true, linkAtRight: true },
-          { title: 'Waiting on you · 1', plain: true, linkAtRight: true },
+          { title: 'For you · 3', plain: true, linkAtRight: true },
+          { title: 'For you · 1', plain: true, linkAtRight: true },
         ]);
+        const pill = page.locator('[data-topic-team="agent-a"][data-agent-waiting]');
+        assert.equal(await pill.getAttribute('data-agent-waiting'), '3');
         const choice = block.getByRole('button', { name: /Tonight.*default/ });
         assert.equal(await block.getByRole('button', { name: 'Other…', exact: true }).count(), 1);
         const layout = await choice.evaluate(node => ({
@@ -81,6 +83,39 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
           }
         }
         await block.waitFor({ state: 'hidden' });
+        const followup = await fixture.control({ method: 'agent-card-written-waits' });
+        const reply = block.getByRole('button', { name: '↩ Reply', exact: true });
+        await reply.waitFor();
+        assert.equal(await pill.getAttribute('data-agent-waiting'), '2');
+        await block.getByText('The summary is ready for your reply.', { exact: false }).waitFor();
+        await block.screenshot({ path: join(output, `${id}-written.png`) });
+        await press(reply);
+        const composer = block.locator('.agent-card-wait-reply .card-reply-composer');
+        const field = composer.getByRole('textbox', { name: 'Reply', exact: true });
+        await field.waitFor();
+        const words = 'Thanks!';
+        await field.fill(words);
+        const send = composer.locator('button[id$="-send"]');
+        await send.waitFor({ state: 'visible' });
+        await block.screenshot({ path: join(output, `${id}-inline-reply.png`) });
+        const sent = page.waitForResponse(response => response.request().method() === 'POST' &&
+          response.request().postDataJSON()?.kind === 'message.send');
+        sent.catch(() => {});
+        if (width === 390) await press(send);
+        else await field.press('Meta+Enter');
+        assert.equal((await (await sent).json()).status, 'committed', id);
+        const replies = await fixture.control({ method: 'agent-day-messages' });
+        assert.ok(replies.some(reply => reply.body === words && reply.reply_to === followup.written[0]), id);
+        const read = block.getByRole('button', { name: 'Thumbs up, mark read' });
+        await block.getByText('The notes are ready for your review.', { exact: false }).waitFor();
+        assert.equal(await pill.getAttribute('data-agent-waiting'), '1');
+        const gave = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+          response.request().postDataJSON()?.kind === 'message.thumb' &&
+          response.request().postDataJSON()?.target?.message_id === followup.written[1]);
+        await press(read);
+        assert.equal((await (await gave).json()).status, 'committed', id);
+        await block.waitFor({ state: 'hidden' });
+        assert.equal(await pill.count(), 0);
         await page.mouse.move(1, 1);
         await page.locator('.topic-agents-list .team-back').focus();
         await page.waitForFunction(() => document.querySelector('.topic-agents-list .team-grid > [data-team-actor]')?.dataset.teamActor === 'agent-b');

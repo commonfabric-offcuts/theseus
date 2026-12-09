@@ -24,10 +24,11 @@ from .blocking import ASK_COLUMNS, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
 from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, owners_word, section_written_times, stored_value, written
 from .delivery import _now_ms
-from .message_edit import withheld
+from .message_edit import revision, withheld
 from .prediction_miss import remember_cover
 from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, dossier_unread_by_author, first_public_agent_reply
 from .whispers import STAYS, VISIBLE
+from .removal import ACTIVE
 
 
 COVER_WAIT_SCHEMA = [
@@ -236,31 +237,53 @@ class Covers:
             counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
         return counts
 
-    def _cover_wait_authors(self, db, actor, rows):
-        owners = {}
+    def _topic_waiting_dossiers(self, db, actor, topic_id):
+        """Current waiting dossiers for both the topic pills and the Agents grid."""
+        owner = self._cover_owner(db, topic_id)
+        rows = sorted(self._pending_cover_waits(db, actor, topics=[topic_id]), key=lambda row: row["seq"])
         for row in rows:
-            root, topic_id = row["message_id"], row["topic_id"]
-            if topic_id not in owners:
-                owners[topic_id] = self._cover_owner(db, topic_id)
-            owner = owners[topic_id]
+            root = row["message_id"]
             cover = db.execute("SELECT value,actor_id,EXISTS (SELECT 1 FROM metadata WHERE key=? AND value=?) AS met "
                                "FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' "
                                "ORDER BY revision DESC LIMIT 1", (_MET_OWNER_KEY + root, owner, root)).fetchone()
+            value = stored_value(cover["value"])
+            payload = value["payload"]
+            preview = payload if payload and payload["kind"] == "preview" else None
             authors = {}
-            for wait in stored_value(cover["value"])["waiting"]:
+            for wait in value["waiting"]:
                 if (wait.get("actor_id") or owner) != actor:
                     continue
-                if not cover_wait_open(db, wait) or (cover["met"] and not (wait.get("ask_id") or wait.get("actor_id"))):
+                ask_id, message_id = wait.get("ask_id"), wait.get("message_id")
+                if not cover_wait_open(db, wait) or (cover["met"] and not (ask_id or wait.get("actor_id"))):
                     continue
-                source = wait.get("ask_id") or wait.get("message_id")
-                if not source:
-                    authors.setdefault(cover["actor_id"], root)
+                source_id = ask_id or message_id or root
+                source = db.execute("SELECT m.id,m.author_id,m.seq,m.sent_ms," + revision() + " AS revision "
+                                    "FROM messages m WHERE m.id=:source AND " + VISIBLE + " AND " + ACTIVE,
+                                    {"source": source_id, "actor": actor}).fetchone()
+                if source is None or withheld(source_id):
                     continue
-                ask = db.execute("SELECT m.author_id FROM messages m WHERE m.id=:id AND " + VISIBLE,
-                                 {"id": source, "actor": actor}).fetchone()
-                if ask is not None:
-                    authors.setdefault(ask["author_id"], source)
-            yield row, authors
+                is_preview = actor == owner and not ask_id and preview and preview["message_id"] == source_id
+                if is_preview and preview.get("done"):
+                    continue
+                if message_id and not ask_id and not is_preview and self._cover_message_read(db, actor, source):
+                    continue
+                author = source["author_id"] if ask_id or message_id else cover["actor_id"]
+                author_waits = authors.setdefault(author, {})
+                if source_id not in author_waits:
+                    author_waits[source_id] = (source, wait, preview if is_preview else None)
+            if authors:
+                yield row, authors
+
+    def _cover_message_read(self, db, actor, source):
+        # Reading a linked message settles a read-only prompt. A linked Ask
+        # instead follows its answer record, and a preview follows its payload.
+        return db.execute(
+            "SELECT 1 FROM deliveries INDEXED BY ordinary_message_delivery WHERE message_id=? AND recipient_id=? "
+            "AND revision=? AND answer_id IS NULL AND state='acknowledged' UNION ALL "
+            "SELECT 1 FROM messages m INDEXED BY message_reply_links WHERE m.reply_to=? AND m.author_id=? AND "
+            + ACTIVE + " LIMIT 1",
+            (source["id"], actor, source["revision"], source["id"], actor),
+        ).fetchone() is not None
 
     def _agent_outgoing_cover_waits(self, db, actor, workspace, agent):
         rows = db.execute(
@@ -298,8 +321,7 @@ class Covers:
 
     def _cover_waits_by_author(self, db, actor, topic_id):
         counts = {}
-        rows = sorted(self._pending_cover_waits(db, actor, topics=[topic_id]), key=lambda row: row["seq"])
-        for row, authors in self._cover_wait_authors(db, actor, rows):
+        for row, authors in self._topic_waiting_dossiers(db, actor, topic_id):
             for author in authors:
                 counts.setdefault(author, {"count": 0, "first": row["message_id"]})["count"] += 1
         return counts

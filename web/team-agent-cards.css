@@ -217,15 +217,19 @@ dialog.agent-calendar-dialog {
   font-weight: 650;
   color: var(--ink);
 }
-.agent-card-wait-question {
+.agent-card-wait-receipt { margin: 0; }
+.agent-card-wait-source {
+  margin: 0;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
-  margin: 0;
+  max-inline-size: 100%;
 }
-.agent-card-wait-receipt { margin: 0; }
+.agent-card-wait-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.agent-card-wait-reply { inline-size: 100%; min-inline-size: 0; }
+.agent-card-wait-reply:empty { display: none; }
 .agent-card-wait-link {
   border: 0;
   padding: 0;

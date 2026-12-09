@@ -605,8 +605,8 @@ export class TeamCardViews {
     const panel = entry.waitHost;
     if (!panel) return;
     const { doc, reader } = this;
-    const { topicId, accept, reply, nameOf, openAgent } = page.topicAgents;
-    const summary = page.answer.waiting_on_you?.[row.actor_id];
+    const { topicId, accept, reply, nameOf, openAgent, openWaiting } = page.topicAgents;
+    const summary = page.waitSummary(row.actor_id);
     const first = summary?.first;
     const source = first?.ask_id ?? first?.message_id;
     let receipt = this.waitReceipts.get(row.actor_id);
@@ -617,23 +617,30 @@ export class TeamCardViews {
     const key = JSON.stringify([summary, receipt?.source, receipt?.at, receipt?.timer === null]);
     if (key === entry.waitKey) return;
     entry.waitKey = key;
-    const hadFocus = panel.contains(doc.activeElement);
+    const active = doc.activeElement;
+    const hadFocus = panel.contains(active);
+    const writing = entry.waitReplyHost?.contains(active) && source === entry.waitReplySource ? active : null;
+    const selection = typeof writing?.selectionStart === 'number'
+      ? [writing.selectionStart, writing.selectionEnd, writing.selectionDirection] : null;
     panel.replaceChildren();
-    panel.hidden = !first && !receipt;
+    if (source !== entry.waitReplySource) {
+      entry.waitReplyHost = null;
+      entry.waitReplySource = source;
+    }
+    panel.hidden = !summary?.count && !receipt;
     const focus = target => { if (hadFocus) (target ?? entry.buttons.get('agent'))?.focus({ preventScroll: true }); };
     if (panel.hidden) { focus(); return; }
 
-    const shown = receipt?.timer != null ? receipt.summary : summary;
-    const count = shown?.count ?? 1;
+    const count = summary?.count ?? 0;
     const header = element(doc, 'div', 'agent-card-waits-head');
-    const heading = element(doc, 'h3', 'agent-card-waits-title', `Waiting on you · ${count}`);
+    const heading = element(doc, 'h3', 'agent-card-waits-title', count ? `For you · ${count}` : 'For you');
     heading.tabIndex = -1;
     header.append(heading);
-    if (shown?.first) {
+    if (first) {
       const label = count === 1 ? 'Agent view ›' : `+${count - 1} more ›`;
       const button = element(doc, 'button', 'agent-card-wait-link', label);
       button.type = 'button';
-      button.onclick = () => openAgent(row, { waiting: shown.first.root_id, opener: button });
+      button.onclick = () => openAgent(row, { waiting: first.root_id, opener: button });
       header.append(button);
     }
     panel.append(header);
@@ -647,13 +654,15 @@ export class TeamCardViews {
       return;
     }
 
+    if (!first) { focus(heading); return; }
+
     const begin = () => {
       const focused = panel.contains(doc.activeElement);
       return words => {
         if (!page.current() || this.disposed) return;
         const previous = this.waitReceipts.get(row.actor_id);
         if (previous?.timer != null) this.win.clearTimeout(previous.timer);
-        const result = { source, words, at: Date.now(), summary, timer: null };
+        const result = { source, words, at: Date.now(), timer: null };
         result.timer = this.win.setTimeout(() => {
           result.timer = null;
           if (page.current()) page.paint();
@@ -664,10 +673,16 @@ export class TeamCardViews {
         void page.reload().catch(() => {});
       };
     };
-    const text = element(doc, 'p', 'agent-card-wait-question');
-    text.append(...inlineNodes(first.text, { doc }));
-    text.title = text.textContent;
-    panel.append(element(doc, 'span', 'topic-state mine asks-you', 'Waits on you'), text);
+    const written = first.kind === 'message' || (first.kind === 'ask' && !first.options?.length);
+    const path = written ? element(doc, 'button', 'agent-card-wait-link agent-card-wait-source')
+      : element(doc, 'p', 'agent-card-wait-source');
+    if (written) {
+      path.type = 'button';
+      path.onclick = () => openWaiting(source);
+      path.append(nameOf(first.author_id), ' · ', timeNode(first.sent_ms, doc), ' · ', first.text);
+    } else path.append(...inlineNodes(first.text, { doc }));
+    path.title = path.textContent;
+    panel.append(path);
     const current = () => page.current() && panel.isConnected && entry.waitKey === key;
     const context = { viewer: reader, topicId, current, nameOf, replyAfterEdit: true };
     if (first.kind === 'preview') {
@@ -698,13 +713,44 @@ export class TeamCardViews {
       } });
       if (choices) panel.append(choices);
       else {
-        const button = element(doc, 'button', 'ask-choice-chip', 'Reply');
+        const actions = element(doc, 'div', 'agent-card-wait-actions');
+        const button = element(doc, 'button', 'ask-choice-chip', '↩ Reply');
         button.type = 'button';
-        button.onclick = () => { if (current()) reply(source, button); };
-        panel.append(button);
+        button.onclick = () => { if (current()) reply(source, button, entry.waitReplyHost); };
+        actions.append(button);
+        if (first.can_thumb) {
+          const thumb = element(doc, 'button', 'ask-choice-chip', '👍');
+          thumb.type = 'button';
+          thumb.setAttribute('aria-label', 'Thumbs up, mark read');
+          const status = element(doc, 'span', 'cover-answer-status');
+          status.setAttribute('role', 'status');
+          thumb.onclick = async () => {
+            if (!current()) return;
+            const recorded = begin();
+            thumb.disabled = true;
+            try { if (await accept(source, topicId, thumb)) recorded('Read'); }
+            catch (error) { status.textContent = error.message; }
+            finally { thumb.disabled = false; }
+          };
+          actions.append(thumb, status);
+        }
+        if (!entry.waitReplyHost) {
+          entry.waitReplyHost = element(doc, 'div', 'agent-card-wait-reply');
+          entry.waitReplyHost.tabIndex = -1;
+        }
+        panel.append(actions, entry.waitReplyHost);
       }
     }
-    focus(panel.querySelector('.ask-choice-group button:not(:disabled), button.cover-answer:not(:disabled)') ?? heading);
+    if (first.more_here > 0) {
+      const more = element(doc, 'button', 'agent-card-wait-link', `+${first.more_here} more here ›`);
+      more.type = 'button';
+      more.onclick = () => openWaiting(first.root_id);
+      panel.append(more);
+    }
+    if (writing?.isConnected) {
+      writing.focus({ preventScroll: true });
+      if (selection) writing.setSelectionRange(...selection);
+    } else focus(panel.querySelector('.ask-choice-group button:not(:disabled), button.cover-answer:not(:disabled)') ?? heading);
   }
 
   holdsRetirement() {

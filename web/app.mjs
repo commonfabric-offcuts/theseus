@@ -8498,9 +8498,16 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       { actor_id, present: true }, { workspace_revision }, operation),
     topicAgents: { topicId: topic.id, setup, sourceName, outside, back: () => closeTopicAgents(), startCreation: startAction,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
-      waiting: id => views?.dossierPaging?.agentAttention?.waiting_by_author?.[id],
+      waiting: id => {
+        const counts = views?.dossierPaging?.agentAttention?.waiting_by_author;
+        if (!counts) return undefined;
+        return Object.hasOwn(counts, id) ? counts[id] : null;
+      },
       accept: acceptCoverPayload,
-      reply: (id, anchor) => run(() => replyMessage(id, anchor)),
+      reply: (id, anchor, host) => run(async () => {
+        if (!anchor.isConnected || !coverWritingAvailable(page.topicAgents.topicId)) return;
+        await cardReplies.open(id, host, { inlineHost: true });
+      }),
       nameOf: displayActor,
       reportRetirementReadFailure: () => showing.day?.inlineSetup?.reportRetirementReadFailure(),
       openWaiting: id => {

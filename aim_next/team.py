@@ -11,7 +11,7 @@ from threading import Lock
 
 from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .ask_choice_views import ask_rows
-from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
+from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
 from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .delivery import _now_ms
 from .dossier_feed import public_open_roots
@@ -781,78 +781,46 @@ class Team(TeamOutputs):
                 or self._closed(db, topic["workspace_id"]) is not None
                 or self._actor_kind(db, actor) != "human"):
             return {}
-        params = {"topic": topic["id"], "actor": actor}
-        # Current linked questions are indexed by topic and reader. The topic's
-        # own wait also names a legacy Ask when it has no linked cover row.
-        asks = db.execute(
-            "WITH pending(id) AS (SELECT ask_id FROM ask_cover_links INDEXED BY linked_topic_waits "
-            "WHERE topic_id=:topic AND actor_id=:actor AND active=1 UNION "
-            "SELECT ask_message_id FROM topic_waiting WHERE topic_id=:topic AND actor_id=:actor AND "
-            + WAITS_FROM_AN_ASK + ") "
-            "SELECT " + ASK_COLUMNS + "," + revision() + " AS revision,"
-            + words("m", chars=280, plain=True) + " AS prompt "
-            "FROM pending CROSS JOIN messages m ON m.id=pending.id "
-            "WHERE m.topic_id=:topic AND m.private_to IS NULL AND " + ACTIVE,
-            params)
-        roots = StackRoots(db, actor)
         waiting = {}
-
-        def include(author, seq, sent, item):
-            if author not in members:
-                return
-            summary = waiting.setdefault(author, {"count": 0, "first": None})
-            summary["count"] += 1
-            order = [sent or 0, seq]
-            if summary["first"] is None or order < summary["first"]["order"]:
-                summary["first"] = dict(item, order=order)
-
-        for ask in asks:
-            if (ask["author_id"] not in members or withheld(ask["id"])
-                    or not ask_waits(db, topic, ask, actor)):
-                continue
-            row = next((row for row in ask_rows(db, actor, ask["id"], [actor])
-                        if row["actor_id"] == actor and row["answer"] is None), {})
-            wait = dict(row, ask_id=ask["id"], actor_id=actor,
-                        kind="go-ahead" if ask["go_ahead"] else "ask",
-                        root_id=roots.root(ask["id"]))
-            wait["text"] = row.get("text") or " ".join((ask["prompt"] or "").split()) or "Open the question"
-            if ask["go_ahead"]:
-                reaction = db.execute("SELECT revision FROM message_reactions WHERE message_id=? AND actor_id=? "
-                                      "AND kind='answer'", (ask["id"], actor)).fetchone()
-                wait.update(go_ahead=True, revision=1, go_ahead_changed=ask["revision"] != 1,
-                            answer_revision=reaction[0] if reaction else 0)
-            include(ask["author_id"], ask["seq"], ask["sent_ms"], wait)
-
-        if self._cover_owner(db, topic["id"]) == actor:
-            # Only this topic's current cover acts can contribute previews.
-            # Neither the team's activity history nor whole message bodies are read.
-            previews = db.execute(
-                "WITH current AS (SELECT message_id,max(revision) AS revision "
-                "FROM message_acts INDEXED BY topic_acts WHERE topic_id=:topic AND kind='cover' AND owner='' "
-                "GROUP BY message_id) "
-                "SELECT a.message_id AS root_id,m.id,m.author_id,m.seq,m.sent_ms,"
-                "substr(json_extract(a.value,'$.payload.text'),1,280) AS prompt "
-                "FROM current CROSS JOIN message_acts a ON a.message_id=current.message_id "
-                "AND a.kind='cover' AND a.owner='' AND a.revision=current.revision "
-                "JOIN messages root ON root.id=a.message_id "
-                "JOIN messages m ON m.id=json_extract(a.value,'$.payload.message_id') "
-                "WHERE root.private_to IS NULL AND m.private_to IS NULL AND m.topic_id=:topic "
-                "AND json_extract(a.value,'$.payload.kind')='preview' "
-                "AND json_extract(a.value,'$.payload.done') IS NULL AND "
-                + ACTIVE + " AND " + ACTIVE.replace("m.id", "root.id") +
-                " AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id)",
-                params)
-            shown = set()
-            for preview in previews:
-                source = preview["id"]
-                if (source in shown or withheld(source) or withheld(preview["root_id"])
-                        or roots.root(preview["root_id"]) != preview["root_id"]):
+        for dossier, authors in self._topic_waiting_dossiers(db, actor, topic["id"]):
+            count_here = sum(len(sources) for sources in authors.values())
+            for author, sources in authors.items():
+                if author not in members:
                     continue
-                shown.add(source)
-                include(preview["author_id"], preview["seq"], preview["sent_ms"],
-                        {"kind": "preview", "message_id": source, "root_id": preview["root_id"],
-                         "text": preview["prompt"] or "Preview ready for your OK"})
+                if author not in waiting:
+                    source, wait, preview = min(sources.values(), key=lambda entry: entry[0]["seq"])
+                    first = self._team_wait_row(db, actor, source, wait, preview)
+                    first.update(root_id=dossier["message_id"], order=[dossier["seq"], 0],
+                                 more_here=count_here - 1)
+                    waiting[author] = {"count": 0, "first": first}
+                waiting[author]["count"] += 1
         return waiting
+
+    def _team_wait_row(self, db, actor, source, wait, preview):
+        if preview is not None:
+            return {"kind": "preview", "message_id": source["id"],
+                    "text": preview["text"][:280] or "Preview ready for your OK"}
+        row = {"kind": "message", "message_id": source["id"], "author_id": source["author_id"],
+               "sent_ms": source["sent_ms"], "can_thumb": source["author_id"] != actor}
+        result = db.execute("SELECT " + ASK_COLUMNS + "," + words("m", chars=280, plain=True) + " AS prompt "
+                            "FROM messages m WHERE m.id=?", (source["id"],)).fetchone()
+        prompt = " ".join((result["prompt"] or "").split())
+        row["text"] = wait["text"] or prompt or "Open the message"
+        if wait.get("ask_id"):
+            action = next((answer for answer in ask_rows(db, actor, source["id"], [actor])
+                           if answer["actor_id"] == actor and answer["answer"] is None), {})
+            row.update(action, kind="go-ahead" if result["go_ahead"] else "ask",
+                       ask_id=source["id"], actor_id=actor)
+            if result["go_ahead"]:
+                reaction = db.execute("SELECT revision FROM message_reactions WHERE message_id=? AND actor_id=? "
+                                      "AND kind='answer'", (source["id"], actor)).fetchone()
+                row.update(go_ahead=True, revision=1, go_ahead_changed=source["revision"] != 1,
+                           answer_revision=reaction[0] if reaction else 0)
+            if not row.get("options") and not row.get("go_ahead"):
+                row["text"] = prompt or row["text"]
+        else:
+            row["text"] = prompt or row["text"]
+        return row
 
     def _view_workspace_team(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
