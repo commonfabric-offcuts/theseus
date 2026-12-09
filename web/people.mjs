@@ -10,7 +10,7 @@ import { actorChoice as distinctName, actorId, actorName, nameForId, opaquePerso
 
 const PAGE = 100;
 
-const folded = value => String(value ?? '').toLowerCase();
+const folded = value => String(value ?? '').trim().toLowerCase();
 export function markSeatEnded(node, ended, title = '') {
   if (ended) node.setAttribute('data-seat-ended', '');
   else if (node.hasAttribute?.('data-seat-ended')) node.removeAttribute('data-seat-ended');
@@ -50,12 +50,10 @@ export function fillNames(list, people, choiceName = distinctName) {
     if (seen.has(person.id)) continue;
     seen.add(person.id);
     const option = document.createElement('option');
-    option.value = opaquePersonId(person.id) ? choiceName(person, people) : person.id;
+    option.value = choiceName(person, people);
     option.dataset.actorId = person.id;
-    const name = actorName(person);
-    if (opaquePersonId(person.id)) option.dataset.personName = name;
-    const label = [name !== option.value ? name : '', person.kind ?? ''].filter(Boolean).join(' · ');
-    if (label) option.label = label;
+    option.dataset.personName = actorName(person);
+    if (person.kind) option.label = person.kind;
     options.push(option);
   }
   list.replaceChildren(...options);
@@ -69,9 +67,16 @@ export function bindNameField(field) {
   field.addEventListener('input', () => {
     const words = field.value.trim().replace(/^@/, '');
     const id = nameOption(field, words);
-    if (opaquePersonId(id)) nameSelections.set(field, { words, id });
-    else nameSelections.delete(field);
+    const offered = Array.from(field.list?.options ?? []).some(option => option.dataset.actorId === id);
+    restoreNameSelection(field, offered ? { words, id } : null);
   });
+}
+
+export const nameSelection = field => nameSelections.get(field) ?? null;
+
+export function restoreNameSelection(field, selection) {
+  if (selection) nameSelections.set(field, selection);
+  else nameSelections.delete(field);
 }
 
 export function nameEntered(field, words) {
@@ -82,7 +87,7 @@ export function nameEntered(field, words) {
 
 function nameOption(field, words) {
   const options = Array.from(field.list?.options ?? []);
-  const exactId = options.find(option => option.value === words && option.dataset.actorId === words);
+  const exactId = options.find(option => option.dataset.actorId === words);
   if (exactId) return words;
   const match = options.filter(option => folded(option.value) === folded(words));
   if (match.length > 1 || !match.length && options.some(option =>

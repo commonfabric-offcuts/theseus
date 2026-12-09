@@ -263,6 +263,7 @@ VIEWS = {
     "pipeline_audit_window": {"workspace_id"},
     "pipeline_predictions": {"workspace_id", "piece_ids", "from_ms", "until_ms", "work_class"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
+    "internal_link": {"kind", "id", "revision"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
     "rail_dimming": {"candidate"},
     "hosted_seat": {"workspace_id", "seat_request_id"},
@@ -283,6 +284,7 @@ VIEWS = {
     "topic_dossiers": {"topic_id", "cursor", "through", "limit"}, "topic_dossier_counts": {"topic_id", "window"},
     "topic_open_dossiers": {"topic_id", "cursor", "limit"},
     "dossier_oldest_unread": {"topic_id", "root_id"},
+    "topic_links": {"topic_id", "cursor", "limit"},
     "topic_images": {"topic_id", "limit", "include_pdfs", "include_files"},
     "topic_files_by_tag": {"topic_id", "name", "cursor", "limit"},
     "topic_pages_by_tag": {"topic_id", "name", "cursor", "limit"},
@@ -490,6 +492,9 @@ def _view_arguments(name, args):
                 order_position(cursor)
         elif name in ("topic_dossiers", "topic_open_dossiers", "topic_open_dossiers_by_tag"):
             from .dossier_feed import cursor_key
+            cursor_key(cursor)
+        elif name == "topic_links":
+            from .message_links import cursor_key
             cursor_key(cursor)
         elif name == "topic_files_by_tag":
             from .file_tags import file_cursor

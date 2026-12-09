@@ -15,7 +15,7 @@ test('648 reading an older reply paged into a cover leaves the same card in its 
   const card = doc.createElement('article');
   const moved = new Map();
   const surface = Object.assign(Object.create(MessageWindows.prototype), {
-    topicId: 'topic', windows: new Map([['cover:root', index]]), unrestored: new Map(), moved,
+    topicId: 'topic', windows: new Map([['cover:root', index]]), unrestored: new Map(), moved, coverTearouts: new Map(),
     current: () => true, desktop: { matches: true }, messages: () => messages, entry: () => card,
     unread: item => item.unread, nameOf: id => id, paintThumb() {}, save() {},
     materialize: () => card,

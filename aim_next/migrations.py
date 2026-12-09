@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 import sqlite3
 
-from .dossier_move import MOVE_SCHEMA, MOVE_DOWN, MOVE_OCCUPIED
+from .message_links import MESSAGE_LINK_DOWN, MESSAGE_LINK_SCHEMA, backfill_message_links
+from .dossier_move import IMAGE_EDIT_DOWN, IMAGE_EDIT_UP, MOVE_SCHEMA, MOVE_DOWN, MOVE_OCCUPIED
 from .dossier_tags import (TAG_SCHEMA, TAG_DOWN, TAG_OCCUPIED,
                            RESOURCE_TAG_SCHEMA, RESOURCE_TAG_DOWN, RESOURCE_TAG_OCCUPIED,
                            TAG_COUNTS_UP, TAG_COUNTS_DOWN, TAG_COUNTS_OCCUPIED)
@@ -302,6 +303,8 @@ STEPS = (
     # Item 601. The deadline index is derived; the original acts and notices remain on rollback.
     ("92", "93", WATCHER_UP, WATCHER_DOWN, None),
     ("93", "94", POST_ANSWER_UP, POST_ANSWER_DOWN, POST_ANSWER_OCCUPIED),
+    ("94", "95", IMAGE_EDIT_UP, IMAGE_EDIT_DOWN, None),
+    ("95", "96", MESSAGE_LINK_SCHEMA + [backfill_message_links], MESSAGE_LINK_DOWN, None),
 )
 
 

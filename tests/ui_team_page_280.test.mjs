@@ -243,7 +243,7 @@ test('historical labels preserve exact reply identity across a stale author repa
   assert.equal(item.reply_to, 'm-old');
   authorHistory.set('scribe', {...history, retired: false, revision: 2});
   rememberActorHistory(authorHistory, item);
-  assert.equal(replyLine(item, {authorHistory}), 'Replying to scribe: First draft');
+  assert.equal(replyLine(item, {authorHistory}), 'Replying to Scribe: First draft');
   rememberActorHistory(authorHistory, {...item, reply_to_author_history: {...history, revision: 3}});
   assert.equal(replyLine(item, {authorHistory}), 'Replying to Scribe (retired): First draft');
 });

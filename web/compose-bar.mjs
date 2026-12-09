@@ -1,4 +1,4 @@
-import { bindNameField, nameEntered } from './people.mjs';
+import { bindNameField, nameEntered, nameSelection, restoreNameSelection } from './people.mjs';
 import { nameForId } from './actor-names.mjs';
 // The composer's shape, shared by the Reader's reply and the topic's new
 // message (docs/reader.md): one quiet line while reading, the who chip and
@@ -367,8 +367,11 @@ export class ComposeBar {
   writes(key) {
     const field = this.naming?.field;
     if (field && key !== this.writing) {
-      if (field.value) this.typed.set(this.writing, field.value);
-      field.value = this.typed.get(key) ?? ''; this.typed.delete(key);
+      if (field.value) this.typed.set(this.writing, { value: field.value, selection: nameSelection(field) });
+      const saved = this.typed.get(key);
+      field.value = saved?.value ?? '';
+      restoreNameSelection(field, saved?.selection);
+      this.typed.delete(key);
     }
     this.writing = key;
     this.settle();

@@ -481,6 +481,31 @@ class Media:
             raise Refusal("MEDIA_UNAVAILABLE", "Media bytes are unavailable", recorded=False) from error
         return VerifiedMedia(self._media_descriptor(row), data)
 
+    def _edit_images(self, db, actor, refs, existing):
+        retained = [item["id"] for item in existing]
+        attachments = self._attachment_refs(db, actor, refs, ready=True, retained=retained)
+        if [item["id"] for item in attachments[:len(retained)]] != retained:
+            raise Refusal("INVALID_ARGUMENT", "Images can be added in an edit, not removed or reordered")
+        images = attachments[len(retained):]
+        seen = set(retained)
+        for image in images:
+            if not image["inline"]:
+                raise Refusal("INVALID_ARGUMENT", "An edit can add only a verified image")
+            if image["id"] in seen:
+                raise Refusal("INVALID_ARGUMENT", "An image can be added only once")
+            seen.add(image["id"])
+        return images
+
+    def _append_message_images(self, db, message, existing, images):
+        from .contract import _json
+        message_id, topic_id = message["id"], message["topic_id"]
+        db.execute("UPDATE messages SET attachments=? WHERE id=?", (_json(existing + images), message_id))
+        # The indexes built on message publication also track images added by edit.
+        db.executemany("INSERT OR IGNORE INTO attachment_sources VALUES (?,'message',?)",
+                       [(image["id"], message_id) for image in images])
+        db.executemany("INSERT OR IGNORE INTO message_file_carriers VALUES (?,?,?)",
+                       [(image["id"], topic_id, message_id) for image in images])
+
     def _attachment_refs(self, db, actor, refs, ready=False, retained=(), *, mail=False):
         max_count = mail_delivery.ATTACHMENT_COUNT if mail else LIMITS["attachment_count"]
         if not isinstance(refs, list) or len(refs) > max_count:

@@ -16,7 +16,6 @@ import shlex
 import stat
 import sys
 import time
-import urllib.parse
 import uuid
 
 from .authority import AuthorityError
@@ -24,7 +23,6 @@ from .contract import LIMITS, Refusal, StoreError
 from .effects_watch import NativeWatch, WatchError, WatchStopped
 from .topic_state import STATES
 from .profile import ProfileError, load_profile
-from .query_links import query_link
 from .store import StoreOpenError
 from .health import report_lines
 from . import topic_open_timing
@@ -197,7 +195,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ | --dossier ROOT [--before SEQ]] [--limit N] "
          "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
          "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
-         "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N TEXT|- "
+         "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--attach FILE]... TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
          "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--nature TEXT] [--stands TEXT | --release-chart OUTCOME [--release-chart-since YYYY-MM-DD] [--release-chart-on-change]] [--now TEXT] [--next TEXT] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
@@ -210,7 +208,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| attachment ATTACHMENT (--message MESSAGE | --page PAGE) --out FILE "
          "| notes SCOPE [--topic] | note new SCOPE [--topic] --title TITLE [--attach FILE]... FILE|- "
          "| note revise ITEM --expected N [--title TITLE] [--attach FILE]... FILE|- "
-         "| note read ITEM [--revision N] | note link ITEM [--revision N] [--origin URL] "
+         "| note read ITEM [--revision N] | note link ITEM [--revision N] [--origin URL] [--url-only] | link TARGET [--url-only] "
          "| current-rule OUTCOME [--history JSON] | current-rule-update OUTCOME FILE|- --expected N --notebook-expected N [--operation ID] "
          "| work-context (--outcome OUTCOME | --piece PIECE | --topic TOPIC) "
          "| pipeline OUTCOME [--section S] | item OUTCOME N | item-edit OUTCOME N [--title T] [--size S] [--group G] [--needs N,M] [--words FILE|-] "
@@ -418,6 +416,7 @@ def _parser(verbs_out=None):
     edit = verb("edit")
     edit.add_argument("message")
     edit.add_argument("--expected", type=int, required=True)
+    edit.add_argument("--attach", action="append", default=[])
     edit.add_argument("text")
     whisper = verb("whisper")
     whisper.add_argument("topic")
@@ -514,6 +513,7 @@ def _parser(verbs_out=None):
     link.add_argument("item")
     link.add_argument("--revision", type=int)
     link.add_argument("--origin")
+    link.add_argument("--url-only", action="store_true")
     register_current_rule(verb)
     register_pipeline(verb)
     register_clock(verb)
@@ -1812,25 +1812,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             raise
 
     def note_link(self):
-        """The address that opens a page (docs/links.md, "A Notebook page's link"):
-        its Notebook's topic or outcome, the page, and the revision when one is
-        named. --origin puts the instance's address in front. It records nothing."""
         options = self.options
-        origin = options.origin
-        if origin is not None:
-            parts = urllib.parse.urlsplit(origin)
-            if parts.scheme not in ("http", "https") or not parts.hostname or parts.path not in ("", "/") or parts.query or parts.fragment or "@" in parts.netloc:
-                self.refuse("INVALID_ARGUMENT", "--origin is the instance's address alone, such as https://NAME.ts.net:PORT")
-            origin = "%s://%s" % (parts.scheme, parts.netloc)
-        source = (self.view("memory_current", {"item_id": options.item}) if options.revision is None else
-                  self.view("source", {"source_ref": {"kind": "memory", "id": options.item, "revision": options.revision}}))
-        scope = source["owner_scope"]
-        params = [("topic" if scope["kind"] == "topic" else "workspace", scope["id"]), ("page", source["source_ref"]["id"])]
-        if options.revision is not None:
-            params.append(("revision", str(source["source_ref"]["revision"])))
-        link = (origin + "/" if origin else "") + query_link(params)
-        self.out.raw({"link": link})
-        self.out.plain(link)
+        self.print_internal_link("page", options.item, revision=options.revision, origin=options.origin)
 
     def do_notes(self):
         """A Notebook's pages, oldest first, each marked when it changed since the actor read it."""
@@ -1865,9 +1848,13 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         message = item["message"]
         if item.get("correction"):
             # Its author edited a message this agent was sent: read it again, act on its latest words, then ack this line's id.
+            names = item["correction"].get("added_images", [])
+            preview = message["body"]
+            if names:
+                preview += " · Added image%s: %s" % ("" if len(names) == 1 else "s", ", ".join(names))
             return 'correction "%s" #%s %s edited %s to revision %s: %s  [%s in %s]' % (
                 _one_line(item["topic"]["title"], 60), message["seq"], message["author_id"], message["id"], item["correction"]["revision"],
-                _one_line(message["body"]), item["id"], message["topic_id"])
+                _one_line(preview), item["id"], message["topic_id"])
         return '%s "%s" #%s %s: %s  [%s in %s]%s' % (
             "whisper" if message.get("whisper") else "delivery",
             _one_line(item["topic"]["title"], 60), message["seq"], message["author_id"],
@@ -2213,7 +2200,20 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         handed the old words is sent a correction, and each person who had read them sees them struck through, the
         message unread for them again."""
         options = self.options
-        result = self.command("message.edit", {"message_id": options.message}, {"body": self.text()}, {"message_revision": options.expected})
+        target = {"message_id": options.message}
+        if options.attach:
+            body = self.text()
+            source = self.view("source", {"source_ref": {"kind": "message", "id": options.message}})
+            if source["author"] != self.actor:
+                self.refuse("FORBIDDEN", "Only whoever wrote a message edits it")
+            if source["revision"] != options.expected:
+                self.refuse("REVISION_CONFLICT", "The message is now at revision %d" % source["revision"])
+            kept = source["attachments"]
+            attachments = [{"id": item["id"]} for item in kept] + self.attach(kept)
+            result = self.command("message.edit", target, {"body": body, "attachments": attachments},
+                                  {"message_revision": options.expected})
+        else:
+            result = self.command("message.edit", target, {"body": self.text()}, {"message_revision": options.expected})
         self.out.plain("edited %s to revision %s (corrections: %s; unread again: %s)" % (
             result["message_id"], result["revision"], result["corrections"], result.get("unread_again", 0)))
 
