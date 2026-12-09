@@ -126,7 +126,7 @@
   },
   {
     "name": "safe URL normalization and whitespace boundaries",
-    "body": "http:///a.test/preview/x https://fa\u00df.test/preview/a\u0085https://node.test/preview/^foo\ufeffhttps://node.test/preview/last",
+    "body": "http:///a.test/preview/x https://fa\u00df.test/preview/a\u0085https://node.test/preview/^foo\ufeffhttps://node.test/preview/last https://node.test/preview/%5Efoo",
     "items": [
       {
         "url": "http://a.test/preview/x",
@@ -141,7 +141,7 @@
         "position": 1
       },
       {
-        "url": "https://node.test/preview/^foo",
+        "url": "https://node.test/preview/%5Efoo",
         "title": null,
         "kind": "PREVIEW",
         "position": 2
@@ -156,8 +156,15 @@
   },
   {
     "name": "invalid and invisible host labels are ignored",
-    "body": "https://xn--a.test/preview/a https://xn--.test/preview/a https://fa\u200dss.test/preview/a",
-    "items": []
+    "body": "https://xn--a.test/preview/a https://xn--.test/preview/a https://fa\u200dss.test/preview/a https://xn--fa-hia.test./preview/a",
+    "items": [
+      {
+        "url": "https://xn--fa-hia.test./preview/a",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 0
+      }
+    ]
   },
   {
     "name": "known PR host uses its canonical spelling",

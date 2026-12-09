@@ -106,7 +106,7 @@ def _url_part(value, excluded):
     return quote(value, safe="".join(chr(n) for n in range(33, 127) if chr(n) not in excluded))
 
 
-def canonical_url(value, *, navigation=False, preserve_path_caret=False):
+def canonical_url(value, *, navigation=False):
     if (not isinstance(value, str) or not value or len(value.encode("utf-8")) > LIMITS["link_url_utf8_bytes"]
             or unsafe_text(value) or any(c.isspace() or c == "\\" for c in value)):
         raise Refusal("INVALID_ARGUMENT", "Use a bounded HTTP or HTTPS address without spaces or control characters")
@@ -121,10 +121,7 @@ def canonical_url(value, *, navigation=False, preserve_path_caret=False):
         port = parsed.port
         scheme = parsed.scheme.lower()
         netloc = host + (":" + str(port) if port is not None and (scheme, port) not in (("http", 80), ("https", 443)) else "")
-        path_excluded = '"#<>?`{}'
-        if not preserve_path_caret:
-            path_excluded += "^"
-        result = scheme + "://" + netloc + _url_part(parsed.path or "/", path_excluded)
+        result = scheme + "://" + netloc + _url_part(parsed.path or "/", '\"#<>?^`{}')
         if "?" in value.partition("#")[0]:
             result += "?" + _url_part(parsed.query, '\"#<>\'')
         if "#" in value:
@@ -138,10 +135,10 @@ def canonical_url(value, *, navigation=False, preserve_path_caret=False):
     return result
 
 
-def comparison_url(url, *, preserve_path_caret=False):
+def comparison_url(url):
     """Return the navigation key for a stored URL, including older spellings."""
     try:
-        url = canonical_url(url, navigation=True, preserve_path_caret=preserve_path_caret)
+        url = canonical_url(url, navigation=True)
     except Refusal:
         return None
     parsed = urlsplit(url)

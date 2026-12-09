@@ -144,15 +144,24 @@ export function sharedMessageLinks(body) {
     if (!raw || size.encode(raw).length > 4096 || /[\s\p{Cc}\\\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(raw)) continue;
     const absolute = /^(?:https?:)?\/\//.test(raw);
     if (!absolute && /^[a-z][a-z\d+.-]*:/i.test(raw)) continue;
-    let parsed;
-    try { parsed = absolute ? new URL(raw.startsWith('//') ? 'https:' + raw : raw) : new URL(raw, 'https://relative.invalid/'); }
-    catch { continue; }
     const authority = absolute ? /^(?:https?:)?\/+([^/?#]+)/.exec(raw)?.[1] : null;
+    let parsed, decodedAuthority;
+    try {
+      parsed = absolute ? new URL(raw.startsWith('//') ? 'https:' + raw : raw) : new URL(raw, 'https://relative.invalid/');
+      decodedAuthority = authority ? decodeURIComponent(authority) : '';
+      // The URL parser may retain invalid ASCII A-labels for navigation.
+      // A Unicode suffix makes its IDNA validation reject those labels.
+      if (absolute && /(^|\.)xn--/.test(parsed.hostname)) {
+        new URL(`https://${parsed.hostname.replace(/\.$/, '')}.é/`);
+      }
+    } catch { continue; }
+    if (absolute && parsed.pathname.includes('^')) {
+      parsed.pathname = parsed.pathname.replaceAll('^', '%5E');
+    }
     if (parsed.username || parsed.password || authority?.includes('@') || absolute && size.encode(parsed.href).length > 4096) continue;
     const topic = parsed.searchParams.get('topic'), page = parsed.searchParams.get('page');
     const pr = absolute ? pullRequest(parsed.href) : null;
     let url = absolute ? parsed.href : raw;
-    const decodedAuthority = authority ? decodeURIComponent(authority) : '';
     if (/[\u200c\u200d]/.test(decodedAuthority)) continue;
     if (/[^\x00-\x7f]/.test(decodedAuthority)) {
       url = parsed.protocol + '//' + authority + parsed.href.slice(parsed.origin.length);
