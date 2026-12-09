@@ -1006,6 +1006,7 @@ def main():
                         # in w1, or in the outcome its "workspace_id" names.
                         created = []
                         for item in request["topics"]:
+                            sender = item.get("sender", actor)
                             topic_id, workspace = item["id"], item.get("workspace_id", "w1")
                             prefix = "navigation-" + topic_id
                             draft_id = prefix + "-draft"
@@ -1013,11 +1014,11 @@ def main():
                                 "source_ref": {"kind": "new_topic", "id": prefix, "workspace_id": workspace},
                                 "topic_id": topic_id, "generation": prefix + "-generation", "body": "Fixture conversation " + topic_id,
                                 "opening": {"workspace_id": workspace, "title": item["title"], "participants": item.get("participants", [])}},
-                                {"draft_id": draft_id}, {"draft_revision": 0})
+                                {"draft_id": draft_id}, {"draft_revision": 0}, sender=sender)
                             command("submission.prepare", prefix + "-prepare", {
                                 "draft_id": draft_id, "submission_id": prefix + "-submission", "send_operation_id": prefix + "-send"},
-                                {"topic_id": topic_id}, {"draft_revision": 1})
-                            created.append(command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id}))
+                                {"topic_id": topic_id}, {"draft_revision": 1}, sender=sender)
+                            created.append(command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id}, sender=sender))
                         answer = created
                     elif freshness and request["method"] == "dossier_deep":
                         # Item 613: a topic of the shape a person met (invented words): a dossier whose first message
@@ -1203,6 +1204,22 @@ def main():
                         with edit:
                             answer = command("message.edit", request["operation_id"], {"body": request["body"]}, {"message_id": request["message_id"]},
                                              {"message_revision": request.get("revision", 1)}, sender=request["sender"], refusable=True)
+                    elif freshness and request["method"] == "emoji_reactor":
+                        person = "p-94600f084ee9445bbd3bb383f82399f1"
+                        topic = request["topic_id"]
+                        if request.get("register"):
+                            store().register_actor(person, "human", "Cynthia")
+                        revision = store().view(actor, "topic", {"topic_id": topic})["topic"]["version"]
+                        command("participation.set", topic + "-emoji-person", {"actor_id": person, "present": True},
+                                {"topic_id": topic}, {"topic_revision": revision})
+                        answer = person
+                    elif freshness and request["method"] == "agent_react":
+                        target = {"message_id": request["message_id"]}
+                        reaction = store().view(request["sender"], "reactions", target)["reactions"]
+                        emoji = request["emoji"]
+                        answer = command("message.react", request["operation_id"], {"emoji": emoji, "reacted": True},
+                                         target, {"emoji_revision": reaction.get("emoji_revisions", {}).get(emoji, 0)},
+                                         sender=request["sender"])
                     elif freshness and request["method"] == "agent_thumb":
                         # An agent's thumbs-up on a message, as its CLI's `thumb` gives it (docs/thumbs.md).
                         revision = store().view(request["sender"], "reactions", {"message_id": request["message_id"]})["reactions"]["thumb_revision"]

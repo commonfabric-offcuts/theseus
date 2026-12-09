@@ -22,7 +22,7 @@ import { nameForId } from './actor-names.mjs';
 // read for a topic left behind draws nothing.
 import { DossierSelection, dossierRailRow } from './dossier-selection.mjs';
 import { DossierSetMenu } from './dossier-set-menu.mjs';
-import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget } from './topic-navigation.mjs';
+import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget, TopicPages, hasUnread, findOutcomeUnread } from './topic-navigation.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
 import { readFailure } from './freshness.mjs';
@@ -99,6 +99,29 @@ export function buildRows(pieces, builds, { titles = new Map(), building = null,
     topic: piece.topic?.id ?? null, stage: piece.stage?.name ?? null, since: piece.stage?.entered_ms ?? null, item: rows.get(piece.topic?.id) ?? null })));
   const rest = placed((builds ?? []).filter(item => !shown.has(item.id)).map(item => ({ title: item.title, topic: item.id, item })));
   return { now, review: rest.filter(row => row.item.state === 'review'), other: rest.filter(row => row.item.state !== 'review') };
+}
+
+// The central Outcomes count also covers Build, after the outline's lists.
+export async function readBuildUnread(read, instanceId, workspaceId, current) {
+  const now = await read('pipeline', { workspace_id: workspaceId, section: 'now', limit: 100 });
+  const pages = new TopicPages(instanceId, workspaceId, null, 'build', true);
+  let building = null;
+  const select = () => {
+    if (!pages.started) return { more: true };
+    const { now: active, review, other } = buildRows(now.pieces, pages.items, { building, saved: pages.order?.ids });
+    const firstActive = active.find(row => hasUnread(row.item));
+    if (firstActive && building !== null) return { topic: firstActive.item };
+    if (pages.next !== null) return { more: true };
+    return { topic: (firstActive ?? review.find(row => hasUnread(row.item)) ?? other.find(row => hasUnread(row.item)))?.item };
+  };
+  const load = async () => {
+    const cursor = pages.next;
+    const answer = await read('workspace_topics', { workspace_id: workspaceId, build: true, limit: BUILD_PAGE, cursor: cursor ?? '' });
+    if (!current()) return false;
+    building = Array.isArray(answer.building) ? answer.building : null;
+    return pages.accept(answer, cursor);
+  };
+  return findOutcomeUnread(select, load, current);
 }
 
 // Every web address in a message's words, with the words a Markdown link gave

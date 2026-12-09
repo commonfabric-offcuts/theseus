@@ -43,7 +43,7 @@ import { OutlineMenus } from './outline-menus.mjs';
 // it come from the run of the page that is up, and from nothing before it.
 // Each run's reads and drawing are its own: what a run read lands only while
 // it is still the page, and a run that has gone draws nothing.
-import { readTopicList, revealTopicGroup, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, arrange, PAGE } from './topic-navigation.mjs';
+import { readTopicList, revealTopicGroup, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, arrange, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
@@ -748,20 +748,20 @@ export class OutlineRail {
   }
   async readOutcomeUnread(outcome, rail, choice) {
     const run = this.run, navigationCurrent = this.handles.navigationCurrent?.();
-    let loaded = true;
-    if (!rail.pages.started || rail.denied) {
-      loaded = await (rail.lists[0].reading ? rail.loading : rail.load(false, true));
-    }
-    while (run === this.run && choice === this.badgeChoice && (navigationCurrent?.() ?? true)) {
-      if (!loaded || !rail.pages.started || rail.denied) {
-        this.tree.say('Topics could not be loaded. Press the unread count again to retry.');
-        return;
-      }
-      const { topic, more } = rail.unreadDestination();
-      if (!more) return this.openOutcomeUnread(outcome, topic);
-      loaded = await rail.load(more);
+    const current = () => run === this.run && choice === this.badgeChoice && (navigationCurrent?.() ?? true);
+    try {
+      if ((!rail.pages.started || rail.denied) &&
+          !await (rail.lists[0].reading ? rail.loading : rail.load(false, true))) throw Error(UNREAD_LOOKUP_ERROR);
+      return await findOutcomeUnread(() => {
+        if (!rail.pages.started || rail.denied) throw Error(UNREAD_LOOKUP_ERROR);
+        return rail.unreadDestination();
+      }, more => rail.load(more), current, topic => this.openOutcomeUnread(outcome, topic));
+    } catch (error) {
+      if (current()) this.tree.say(UNREAD_LOOKUP_ERROR);
+      return;
     }
   }
+
   // The phone drawer keeps its question cycle. Desktop uses the waiting pill
   // and topic rows; it carries neither a hidden cycle button nor its handler.
   phoneQuestionControl(outcome) {

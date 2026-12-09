@@ -296,7 +296,7 @@ function freshnessFixture(t, sourceRead, { denyTopic = false } = {}) {
     checkedView, bindingOf, readRemoval, updateStatus: state => states.push(state), live: null,
     document: Object.assign(doc, { visibilityState: 'hidden', addEventListener() {} }), window: { addEventListener() {} },
     listAccessEpoch: 1, shell: { topicChanged() {}, fileChangesGap() { fileGaps++; } }, drawFeed() {}, dropCardImages() {}, settings: null,
-    closeTopicAgents(restore) { assert.equal(restore, false); agentsClosed++; },
+    closeTopicAgents(restore) { assert.equal(restore, false); agentsClosed++; }, closeWindowAgentCard() {},
     paintMarks() {}, changed() {}, $: id => doc.byId(id),
     checkInlineAvailability: async read => checkedView(await read('topic', { topic_id: 'topic' }), identity.instance_id),
     checkSourceAvailability: async () => {},

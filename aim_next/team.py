@@ -555,6 +555,7 @@ class Team(TeamOutputs):
         here = self._topic(db, actor, args.get("topic_id"))
         if here["workspace_id"] != workspace:
             raise Refusal("FORBIDDEN", "Open the agent view from a topic on its Team")
+        focus = _identifier(args["focus_wait"], "focus_wait") if "focus_wait" in args else None
         self._team_card_members(db, actor, workspace, [member])
         section, cursor = args.get("section"), args.get("cursor")
         topic_group = section in ("written_topics", "joined_topics")
@@ -591,8 +592,9 @@ class Team(TeamOutputs):
                 topic = self._topic(db, actor, topic_id)
                 titles[topic_id] = _prefix(topic["title"].encode("utf-8")[:1025])[0]
             covered_topics.add(topic_id)
+            position = (0, -row["seq"]) if row["message_id"] == focus else (int(topic_id != here["id"]), row["seq"])
             waiting.append(dict(root_id=row["message_id"], topic_id=topic_id, reply_to=reply_to,
-                                position=(int(topic_id != here["id"]), row["seq"])))
+                                position=position))
 
         waiting.sort(key=lambda row: row["position"])
         waiting_roots = {row["root_id"] for row in waiting}
@@ -915,6 +917,21 @@ class Team(TeamOutputs):
             row["text"] = prompt or row["text"]
         return row
 
+    def _team_workspace_waits(self, db, actor, workspace, members):
+        if not members or self._closed(db, workspace) is not None or self._actor_kind(db, actor) != "human":
+            return {}
+        waits = {}
+        for dossier, authors in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=True):
+            if withheld(dossier["message_id"]):
+                continue
+            order = [dossier["seq"], 0]
+            for author in authors.keys() & members:
+                summary = waits.setdefault(author, {"count": 0, "first": None})
+                summary["count"] += 1
+                if summary["first"] is None or order < summary["first"]["order"]:
+                    summary["first"] = {"root_id": dossier["message_id"], "order": order}
+        return waits
+
     def _view_workspace_team(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
         topic = self._topic(db, actor, args["topic_id"]) if "topic_id" in args else None
@@ -959,8 +976,11 @@ class Team(TeamOutputs):
         if args.get("directory_count") is True:
             answer["directory_agents"] = db.execute(
                 "SELECT count(*) FROM actors a WHERE kind='agent' AND enabled=1 AND NOT " + ACTOR_SEAT_ENDED).fetchone()[0]
-        if topic is not None:
+        if topic is not None or args.get("workspace_waits"):
             members = {item["actor_id"] for item in items if item["kind"] != "person" and item["seat_state"] != "ended"}
+        if topic is not None:
             answer["topic_id"] = topic["id"]
             answer["waiting_on_you"] = self._team_waits_for_viewer(db, actor, topic, members)
+        elif args.get("workspace_waits"):
+            answer["waiting_on_you"] = self._team_workspace_waits(db, actor, workspace["id"], members)
         return answer

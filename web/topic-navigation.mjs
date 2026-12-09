@@ -24,7 +24,7 @@ const badRoute = () => { throw Error('This destination link is incomplete or amb
 // that it opens at the reader's oldest unread or latest message ('at':
 // 'unread' or 'latest'); a topic or an outcome, a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person'],team:['member','newAgent']};
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person'],team:['member','newAgent'],conversation:['member','wait']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
 export function routeKey(route) {
   const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
@@ -34,6 +34,7 @@ export function routeKey(route) {
   if ('land' in route && !('message' in route)) badRoute();
   if (!menuRouteValid(route)) badRoute();
   if (route.newAgent !== undefined && (route.newAgent !== '1' || route.member)) badRoute();
+  if (route.wait && !route.member) badRoute();
   if (route.person && (route.page || route.act)) badRoute();
   if (route.kind === 'cards' && route.write !== undefined && route.write !== 'new') badRoute();
   if (route.kind === 'cards' && route.view !== undefined && !['text','cards'].includes(route.view)) badRoute();
@@ -49,8 +50,10 @@ export function routeHref(route) {
   if (route.kind === 'work-through') return '?work-through';
   if (route.kind === 'people') return '?people';
   if (route.kind === 'team') return '?' + new URLSearchParams({ team: route.id, ...(route.member ? { member: route.member } : {}), ...(route.newAgent ? { new: 'agent' } : {}) });
+  if (route.kind === 'conversation') return '?' + new URLSearchParams({ conversation: route.id,
+    ...(route.member ? { member: route.member } : {}), ...(route.wait ? { wait: route.wait } : {}) });
   if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
-  const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === true ? 'only' : route.land}:{}),...(route.at?{at:route.at}:{}),...page} : route.kind === 'conversation' ? {conversation:route.id} :
+  const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === true ? 'only' : route.land}:{}),...(route.at?{at:route.at}:{}),...page} :
     route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
     route.kind === 'item' ? {pipeline:route.id,item:route.item} : route.kind === 'phone-check' ? {'phone-check':route.id} : route.kind === 'create' ? {new:'outcome',intent:route.intent} :
       {workspace:route.workspace,opening:route.opening,opening_topic:route.topic,...(route.from?{opening_from:route.from}:{})};
@@ -87,7 +90,9 @@ export function parseRoute(url) {
   }
   else if (keys.length===1 && p.has('workspace')) route={kind:'workspace',id:p.get('workspace')};
   else if (keys.length===2 && p.has('workspace') && p.has('person')) route={kind:'workspace',id:p.get('workspace'),person:p.get('person')};
-  else if (keys.length===1 && p.has('conversation')) route={kind:'conversation',id:p.get('conversation')};
+  else if (p.has('conversation') && keys.every(key => ['conversation', 'member', 'wait'].includes(key)))
+    route={kind:'conversation',id:p.get('conversation'),...(p.has('member')?{member:p.get('member')}:{}),
+      ...(p.has('wait')?{wait:p.get('wait')}:{})};
   // An outcome's pipeline, and one item's record in it (docs/pipeline.md).
   else if (keys.length===1 && p.has('pipeline')) route={kind:'pipeline',id:p.get('pipeline')};
   // An outcome's Measurements: every check's readings by release (docs/targets.md).
@@ -189,7 +194,7 @@ export class TopicPages {
   // apart: the open topics are listed apart from the outcome's Build topics,
   // which the right rail shows (item 297); a Build topic is in neither list here.
   constructor(instanceId, workspaceId, current, list = 'active', apart = false) {
-    if (!Object.hasOwn(TOPIC_LISTS, list)) throw Error('Unknown topic list.');
+    if (!Object.hasOwn(TOPIC_LISTS, list) && !(list === 'build' && apart)) throw Error('Unknown topic list.');
     Object.assign(this, { instanceId, workspaceId, current, list, apart });
     this.loaded = new Map(); this.next = null; this.started = false; this.groups = null;
   }
@@ -241,6 +246,45 @@ export class TopicPages {
 }
 
 export const PAGE = 20;
+
+export const hasUnread = item => Number.isSafeInteger(item?.unread) && item.unread > 0;
+export const UNREAD_LOOKUP_ERROR = 'Topics could not be loaded. Press the unread count again to retry.';
+
+// Walk the same ordered topic lists for a visible outline or for the Outcomes
+// page, where no topic list has been opened yet.
+export async function findOutcomeUnread(select, load, current, found = topic => topic) {
+  while (current()) {
+    const { topic, more } = select();
+    if (!more) return found(topic);
+    if (!await load(more) && current()) throw Error(UNREAD_LOOKUP_ERROR);
+  }
+}
+
+// Look through the outline's regular topics first, including Done. The
+// Outcomes page has no Done disclosure, and its count includes those topics.
+export async function readOutcomeUnread(read, instanceId, workspaceId, current) {
+  const active = new TopicPages(instanceId, workspaceId, null, 'active', true);
+  const done = new TopicPages(instanceId, workspaceId, null, 'done');
+  const select = () => {
+    for (const pages of active.groups?.done === 0 ? [active] : [active, done]) {
+      const items = pages.items, saved = pages.order?.ids;
+      const topic = arrangeItems(items, saved).find(hasUnread);
+      // A placed topic may still be on a later Core page and precede this one.
+      const missingPlace = saved?.some(id => !pages.loaded.has(id) && id !== pages.conversation?.id);
+      if (pages.started && topic && (!missingPlace || pages.next === null)) return { topic };
+      if (!pages.started || pages.next !== null) return { more: pages };
+    }
+    return {};
+  };
+  const load = async pages => {
+    const cursor = pages.next;
+    const args = { workspace_id: workspaceId, ...listArgs(pages.list, pages.apart), limit: PAGE };
+    if (cursor !== null) args.cursor = cursor;
+    const answer = await readTopicList(read, args);
+    return current() && pages.accept(answer, cursor);
+  };
+  return findOutcomeUnread(select, load, current);
+}
 // WorkspacePages also uses reread; publication stays a shared adapter rather
 // than requiring a topic-only method on every paged owner.
 function takePages(pages, fresh) {
@@ -563,7 +607,7 @@ export class TopicRail {
   unreadDestination() {
     for (const list of this.shownLists()) {
       if (list.details && !list.details.open) continue;
-      const row = this.shownRows(list).find(({ item }) => Number.isSafeInteger(item.unread) && item.unread > 0);
+      const row = this.shownRows(list).find(({ item }) => hasUnread(item));
       if (row) return { topic: row.item };
       // Exhaust this list before choosing from a later one or falling back
       // to the outcome. The same bounded pages supply the rail's More rows.
