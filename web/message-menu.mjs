@@ -1,4 +1,4 @@
-import { keepWindowControlsScroll } from './window-scroll.mjs';
+import { keepWindowOverlayScroll } from './window-scroll.mjs';
 import { feedFence } from './feed-fence-copy.mjs';
 import { inlineStops, focusStop } from './message-controls.mjs';
 // The topic page's light and message bar (docs/interaction.md).
@@ -93,7 +93,7 @@ export class MessageMenu {
     // The bar's buttons it has put behind its ⋯ for want of room in the window (fit).
     this.behind = new Set();
     this.bar = this.buildBar();
-    keepWindowControlsScroll(this.bar);
+    keepWindowOverlayScroll(this.bar, () => this.bar.hasAttribute('data-window-controls'));
     this.passages = new FeedPassages({ host, cardLayer, doc, lights: () => this.returns(), entryOf: target => this.entryOf(target) });
     // Scrolling or a repaint can put another card under a stationary pointer
     // and fire pointerover. Only actual pointer movement takes the light from
@@ -894,7 +894,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   (anchor.closest?.('dialog[open]') ?? doc.body).append(root);
   const box = anchor.getBoundingClientRect();
   placeMessageOverlay(root, box, { anchor, at, sheet, win });
-  if (root.hasAttribute('data-window-controls')) keepWindowControlsScroll(root);
+  if (root.hasAttribute('data-window-controls')) keepWindowOverlayScroll(root);
   first?.focus({ preventScroll: true });
   return menu;
 }

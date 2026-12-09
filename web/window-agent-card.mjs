@@ -1,3 +1,4 @@
+import { keepWindowOverlayScroll } from './window-scroll.mjs';
 import { followTeamCommits, loadTeamCardViews, teamStatus, topicAgentWaitSummary } from './team-page.mjs';
 import { readFailure } from './freshness.mjs';
 import { dismissPopoverOnPress } from './dismiss.mjs';
@@ -125,6 +126,7 @@ export class WindowAgentCard {
     const surface = anchor().closest('.message-window');
     if (surface) this.size.observe(surface);
 
+    keepWindowOverlayScroll(panel);
     doc.body.append(panel);
     this.place();
     panel.focus({ preventScroll: true });

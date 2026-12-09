@@ -45,11 +45,10 @@ function keepWithin(event, target, boundary) {
   if ((x || y) && !canScroll(target, boundary, x, y)) event.preventDefault();
 }
 
-// The message toolbar and its menu are positioned beside the window in the
-// page layer. The existing owner mark distinguishes them from feed controls.
-export function keepWindowControlsScroll(control) {
-  control.addEventListener('wheel', event => {
-    if (control.hasAttribute('data-window-controls')) keepWithin(event, wheelTarget(event), control);
+// Some window controls are positioned beside their window in the page layer.
+export function keepWindowOverlayScroll(overlay, active = () => true) {
+  overlay.addEventListener('wheel', event => {
+    if (active()) keepWithin(event, wheelTarget(event), overlay);
   }, { passive: false });
 }
 

@@ -136,6 +136,11 @@ try {
     await wheel(windowMenu, 0, 180, 'floating message menu contains a wheel');
     await page.keyboard.press('Escape');
     await windowMenu.waitFor({ state: 'hidden' });
+    await shortWindow.locator('.author-name').click();
+    const agentCard = page.locator('.window-agent-card');
+    await wheel(agentCard, 0, 150, 'floating message agent card contains a wheel');
+    await page.keyboard.press('Escape');
+    await agentCard.waitFor({ state: 'hidden' });
     await shortWindow.locator('.message-window-close').click();
 
     const cover = page.locator(`#messages [data-dossier="${root}"] > .dossier-cover`);
