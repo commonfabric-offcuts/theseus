@@ -128,6 +128,14 @@ try:
         (OUT/'JUDGED-PREFLIGHT.json').unlink(missing_ok=True)
     assert git('rev-parse','HEAD') == SOURCE and git('rev-parse','HEAD^{tree}') == TREE
     assert not git('status','--porcelain')
+    if KIND == 'ordinary' and not PREFLIGHT and not RECONCILE_GROUP:
+        from viewport_checks import require_receipt
+        if '--attempt' not in sys.argv:
+            raise ValueError('An ordinary landing needs the attempt with its required viewport phase')
+        attempt_dir = Path(sys.argv[sys.argv.index('--attempt') + 1]).resolve()
+        if attempt_dir.parent != (OUT / 'attempts').resolve():
+            raise ValueError('The viewport receipt must belong to this landing’s attempt')
+        require_receipt(attempt_dir, SOURCE, TREE)
     # The review was written of one head; the landing merges exactly that head, or live merged into it.
     if GROUP_ORDINARY:
         assert OUT == group_folder(LANDDIR, SPEC) and PIECE == SPEC['source_piece_ids'][0]

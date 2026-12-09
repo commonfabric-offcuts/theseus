@@ -25,8 +25,51 @@ import cards_add  # noqa: E402
 import config  # noqa: E402
 import decisions  # noqa: E402
 import runner_visible  # noqa: E402
+import viewport_checks  # noqa: E402
 
 A, B, BASE, CARRY = 'a' * 40, 'b' * 40, 'c' * 40, 'd' * 40
+
+
+class ViewportReceipts(unittest.TestCase):
+    def test_receipt_requires_both_full_native_results_on_the_exact_tree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            attempt = Path(directory)
+            with self.assertRaisesRegex(ValueError, 'A passing viewport phase receipt is required'):
+                viewport_checks.require_receipt(attempt, CARRY, BASE)
+            (attempt / 'viewport.exit').write_text('0\n')
+            evidence = attempt / 'viewport'
+            evidence.mkdir()
+            phone = {'dimensions': {'width': 390, 'height': 844}, 'fixtureExit': {'code': 0}, 'results': [
+                {'name': name, 'passed': True, 'unguarded': {'guard': False}}
+                for name in sorted(viewport_checks.PHONE_SURFACES)
+            ]}
+            desktop = [
+                {'kind': kind, 'target': width, 'theme': 'light', 'passed': True}
+                for kind in ('cover', 'message') for width in (288, 400, 900)
+            ]
+            receipt = {'source': CARRY, 'tree': BASE, 'passed': True, 'checks': {}}
+
+            def record(name, result, surfaces):
+                folder = evidence / name
+                folder.mkdir(exist_ok=True)
+                data = json.dumps(result).encode()
+                (folder / 'result.json').write_bytes(data)
+                receipt['checks'][name] = {'script': viewport_checks.SCRIPTS[name], 'exit': 0,
+                                          'sha256': hashlib.sha256(data).hexdigest(),
+                                          'surfaces': surfaces}
+                (evidence / 'receipt.json').write_text(json.dumps(receipt))
+
+            record('phone-pan', phone, [row['name'] for row in phone['results']])
+            with self.assertRaisesRegex(ValueError, 'both native checks are required'):
+                viewport_checks.require_receipt(attempt, CARRY, BASE)
+            record('window-fit', desktop, viewport_checks.window_surfaces(desktop))
+            self.assertEqual(viewport_checks.require_receipt(attempt, CARRY, BASE), receipt)
+            with self.assertRaisesRegex(ValueError, 'does not name this exact carry'):
+                viewport_checks.require_receipt(attempt, CARRY, A)
+            phone['results'].pop()
+            record('phone-pan', phone, [row['name'] for row in phone['results']])
+            with self.assertRaisesRegex(ValueError, 'every required surface with the guard off'):
+                viewport_checks.require_receipt(attempt, CARRY, BASE)
 
 
 class Seat(unittest.TestCase):
@@ -258,6 +301,14 @@ class Inputs(Seat):
         self.assertEqual(out.returncode, 2)
         self.assertIn('the kit changed since the folder was made: decisions.py', out.stdout)
 
+    def test_omitting_the_required_viewport_phase_invalidates_the_attempt(self):
+        folder = self.folder()
+        (folder / 'MERGE-BODY.txt').write_text('Fixture merge body\n')
+        (self.kit / 'viewport_checks.py').unlink()
+        out = self.run_kit('check_inputs.py', folder)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn('the kit changed since the folder was made: viewport_checks.py', out.stdout)
+
     def test_a_second_folder_for_the_same_item_refuses(self):
         self.folder()
         self.assertIn('exists', self.run_kit('new_folder.sh', '1300').stdout)
@@ -301,6 +352,12 @@ class Landing(Seat):
         (self.kit / 'release_group.py').write_text(
             "import sys\nsys.exit(3 if sys.argv[1] == 'publish-recorded' else 0)\n")
         (self.kit / 'compare_ordinary.py').write_text("print('no new node failure')\n")
+        (self.kit / 'viewport_checks.py').write_text(
+            "import os, sys\n"
+            "if os.environ.get('STUB_VIEWPORT_FAIL'):\n"
+            "    print('FAIL Today: #viewport-canary')\n"
+            "    sys.exit(2)\n"
+            "print('Viewport checks passed in 1 second')\n")
         (self.kit / 'land.py').write_text(
             "import json, sys\n"
             "print(json.dumps(sys.argv[1:]))\n"
@@ -338,7 +395,8 @@ class Landing(Seat):
                 publication, = folder.glob('publish-*')
                 land_args = json.loads((attempt / 'land.out').read_text().splitlines()[0])
                 evidence_args = json.loads((publication / 'evidence.out').read_text().splitlines()[0])
-                self.assertEqual(land_args, [str(folder)] + (['--attempt', str(attempt)] if group else []))
+                self.assertEqual(land_args, [str(folder), '--attempt', str(attempt)])
+                self.assertEqual((attempt / 'viewport.exit').read_text().strip(), '0')
                 expected = ['1300', str(dossier), str(attempt)]
                 self.assertEqual(evidence_args, expected)
                 self.assertEqual(json.loads((publication / 'cleanup.out').read_text()), ['1300', '9', str(attempt)])
@@ -351,6 +409,15 @@ class Landing(Seat):
                     publication, = folder.glob('publish-*')
                     evidence_args = json.loads((publication / 'evidence.out').read_text().splitlines()[0])
                     self.assertEqual(evidence_args, expected + ['--verified-group'])
+
+        self.env['STUB_VIEWPORT_FAIL'] = '1'
+        folder = Path(self.settings['work']) / '1300-land'
+        before = set((folder / 'attempts').iterdir())
+        out = self.run_kit('land_ordinary.sh', '1300', worktree)
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        refusal, = set((folder / 'attempts').iterdir()) - before
+        self.assertIn('FAIL Today: #viewport-canary', (refusal / 'viewport.out').read_text())
+        self.assertFalse((refusal / 'land.cmd').exists())
 
     def test_a_carry_whose_review_names_another_head_refuses_before_any_fetch(self):
         folder = self.folder()

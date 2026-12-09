@@ -176,6 +176,16 @@ parts.append('every one of the %s cases that passed on live runs on the carry' %
              % (int(ran.group(1)) - int(ran.group(2)), ran.group(1), ran.group(2)))
 parts.append('no database step (schema %s)' % schema[1])
 line = 'Evidence: ' + '; '.join(parts) + '.'
+if (attempt / 'viewport.exit').exists():
+    from viewport_checks import require_receipt
+    try:
+        viewport = require_receipt(attempt, spec['source'], spec['tree'])
+        phone = len(viewport['checks']['phone-pan']['surfaces'])
+        desktop = len(viewport['checks']['window-fit']['surfaces'])
+        line += (' Viewport checks passed on %d phone surfaces and %d desktop window cases in %.2f seconds.'
+                 % (phone, desktop, viewport['seconds']))
+    except (KeyError, TypeError, ValueError) as error:
+        refuse(str(error))
 lines = dossier.read_text().split('\n')
 start = next((i for i, x in enumerate(lines) if x.startswith('Evidence:')), None)
 if start is None:
