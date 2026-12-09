@@ -2462,7 +2462,7 @@ function paintViews(kind, reactionId = null) {
     messageWindows?.sync();
     // A direct answer settles the Ask before the folded summary is drawn.
     paintCardReading();
-    feedOf().arrived([...views.messages.values()], reading);
+    feedOf().arrived([...views.messages.values()], reading, views.takeArrivals());
   }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);

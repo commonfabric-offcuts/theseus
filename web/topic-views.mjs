@@ -406,7 +406,11 @@ export class TopicViews {
     if (!this.windowOptions && this.starsLoaded && this.starRoots.size && this.olderCursor !== null) {
       this.starredPending = true; this.invalidate('starred', 0); this.paint('starred');
     }
-    if (live) this.arrived(answer.items);
+    if (live) {
+      this.liveArrivals ??= new Set();
+      for (const item of answer.items) this.liveArrivals.add(item.id);
+      this.arrived(answer.items);
+    }
     this.trimWindow(preferred, windowOptions);
     if (draw) this.paintMessages();
     return true;
@@ -466,6 +470,11 @@ export class TopicViews {
   pruneWindowRemovals() {
     for (const id of this.removals.keys()) if (!this.messages.has(id) && !this.windowRoots.has(id) &&
       !this.windowHints.has(id) && this.alone?.id !== id) this.removals.delete(id);
+  }
+  takeArrivals() {
+    const arrivals = this.liveArrivals;
+    this.liveArrivals = null;
+    return arrivals;
   }
   paintMessages() {
     this.paint('messages');
