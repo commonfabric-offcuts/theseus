@@ -55,7 +55,7 @@ export class DeckPage {
   // header: the page's {eyebrow, title, description}. place(scope): {href, title} of the topic or outcome the page is in.
   // askIn(scope): where a card's ask goes, {topicId, agents}, or null when there is nowhere.
   // shortKeys: the lines of keys in their short form, the long form their tooltip.
-  constructor({ host, header, item, read, send, place, askIn, shortKeys = false, interactiveHTML = false, doc = globalThis.document }) {
+  constructor({ host, header, item, read, send, place, askIn, shortKeys = false, interactiveHTML = false, doc = globalThis.document, idSuffix = '' }) {
     Object.assign(this, { host, header, item, read, send, place, askIn, doc, interactiveHTML });
     // The listeners on the document go with the page when it closes (close()).
     this.listening = new AbortController();
@@ -102,8 +102,10 @@ export class DeckPage {
     // alone, and these name nothing AutoFill fills: not card, title or name, which read as a credit card or contact.
     const label = (id, text) => { const node = this.node('span', '', text); node.id = id; node.hidden = true; return node; };
     // The count and the buttons stand above the cards, where a phone's keyboard never covers Done.
+    this.editorLabel = 'deck-editor-label' + idSuffix;
+    this.askLabel = 'deck-ask-label' + idSuffix;
     host.replaceChildren(this.status, this.opening, this.bar, this.keys, this.list,
-      label('deck-editor-label', 'Writing: the first line is the heading, the rest its words'), label('deck-ask-label', 'Ask an agent about this'));
+      label(this.editorLabel, 'Writing: the first line is the heading, the rest its words'), label(this.askLabel, 'Ask an agent about this'));
     // While a key acts, whatever it leaves picked comes into view by the keys' rule (show, reveal.mjs).
     doc.addEventListener('keydown', event => { this.keyed = true; try { this.key(event); } finally { this.keyed = false; } }, { signal });
     // A card under the pointer shows its speech bubble, and the pointer's highlights, only while the pointer is in
@@ -688,7 +690,7 @@ export class DeckPage {
     field.setAttribute('autocomplete', 'off');
     field.value = editing.shown ?? editing.text;
     if (editing.bodyStart != null) field.style.setProperty('--body-start', `${editing.bodyStart}px`);
-    field.setAttribute('aria-labelledby', 'deck-editor-label');
+    field.setAttribute('aria-labelledby', this.editorLabel);
     if (editing.revealAboveKeyboard) field.setAttribute('data-notebook-child-editor', '');
     field.addEventListener('input', () => {
       // Measuring at auto height can briefly clamp the sheet's scroll.
@@ -1041,7 +1043,7 @@ export class DeckPage {
     if (this.editing) this.finish();
     this.selected = new Set(); this.anchor = null;
     const form = this.node('div', 'deck-ask-form'), field = this.node('textarea', 'deck-ask-field'), to = this.node('select', 'deck-ask-to');
-    field.setAttribute('aria-labelledby', 'deck-ask-label');
+    field.setAttribute('aria-labelledby', this.askLabel);
     field.setAttribute('autocomplete', 'off');
     field.placeholder = 'Ask an agent about this…';
     field.value = this.drafts.get(cardText(card)) ?? '';

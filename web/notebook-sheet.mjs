@@ -254,7 +254,7 @@ export class NotebookSheet {
   }
 
   // opener: what takes the focus back on close. write: 'new' opens the first card of an empty page.
-  async open(id, { opener = null, write = null, mode = null, beside = false, card = null, initialSource = null } = {}) {
+  async open(id, { opener = null, write = null, mode = null, beside = false, card = null, initialSource = null, fullScreen = false } = {}) {
     if (!this.dialog) return false;
     this.swipe?.reset();
     const serial = ++this.serial;
@@ -271,8 +271,11 @@ export class NotebookSheet {
     if (this.current && this.current !== page) this.letGo(this.current);
     if (!page.host.isConnected) this.body.append(page.host);
     this.show(page);
+    this.dialog.classList.toggle('notebook-full-screen', fullScreen);
+    this.closer.textContent = fullScreen ? '‹ Back' : '✕';
+    this.closer.setAttribute('aria-label', fullScreen ? 'Back, keeping your writing' : 'Close, keeping your writing');
     this.beside = beside;
-    this.setDocked((this.beside || this.dockWanted) && this.canDock(), false);
+    this.setDocked(!fullScreen && (this.beside || this.dockWanted) && this.canDock(), false);
     if (!this.dialog.open) this.dialog.showModal();
     if (growFrom) openFrom(this.doc, growFrom);
     const kept = first ? take(WRITING + id) : null;
@@ -284,10 +287,30 @@ export class NotebookSheet {
     if (mode === 'cards') { page.picked = 0; page.paint(); }
     if (card && loaded) page.pickCardId(card);
     if (kept && page.reopen?.(kept)) { /* the card box it had open, open again */ }
+    else if (write === 'first' && loaded) page.focusAfterRename();
     else if (write === 'new' && page.base && !page.base.body && !page.readOnly && !page.editing) page.start();
     else this.focus(page, first);
     if (loaded) this.readPage(page, serial);
     return loaded;
+  }
+  async release(id) {
+    const page = this.current?.item === id ? this.current : this.leaving.get(id);
+    if (!page) return;
+    if (page === this.current) {
+      this.close();
+      this.current = null;
+    }
+    this.leaving.delete(id);
+    page.leaving = false;
+    page.host.hidden = true;
+    page.host.remove();
+    page.more.remove();
+    try {
+      await page.openingLoad;
+      page.save(); page.textEdited();
+      await page.writing?.flush();
+    } finally { page.close(); }
+    await page.writing?.serial;
   }
   show(page) {
     if (this.current && this.current !== page) { this.keep(this.current); this.current.more.remove(); }
