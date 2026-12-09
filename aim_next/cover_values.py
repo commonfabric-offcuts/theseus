@@ -87,9 +87,9 @@ def display_cover_nature(value):
 def _link(value):
     if value is None:
         return None
-    if (not isinstance(value, str) or not value.startswith(("https://", "http://")) or len(value) > LINK_CHARS
+    if (not isinstance(value, str) or not value.startswith(("https://", "http://", "?", "/?", "m-", "t-", "n-")) or len(value) > LINK_CHARS
             or any(c.isspace() or ord(c) < 32 for c in value)):
-        raise Refusal("INVALID_ARGUMENT", "A payload's link is one http or https address of at most %d characters" % LINK_CHARS)
+        raise Refusal("INVALID_ARGUMENT", "A payload's link is a Theseus target or an HTTP(S) address of at most %d characters" % LINK_CHARS)
     return value
 
 

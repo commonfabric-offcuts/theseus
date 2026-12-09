@@ -9,6 +9,7 @@ import uuid
 
 from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, organises, _body, _identifier, _json, _page_size, _prefix, _revision
 from .delivery import _now_ms
+from .health import HEALTH_ACTOR
 from .responsibility import responsibility_note
 from .work import OTHER_MESSAGE, work_by_topic
 from . import whispers, root_posts, owner_signal
@@ -582,6 +583,12 @@ class Conversation:
         if len(audience) > LIMITS["recipients"]:
             raise Refusal("TOO_MANY_RECIPIENTS", "Resolved recipients exceed the limit; nobody was sent a partial message")
         self._recipients(db, list(audience))
+        # The disabled system author publishes generated notices without topic membership.
+        if not (internal_notice and actor == HEALTH_ACTOR):
+            protected = len(reply_passages.prefix(basis)) if basis is not None else 0
+            snapshot["body"] = self._checked_message_words(
+                db, writer, (private,) if private else audience, snapshot["body"], topic["workspace_id"],
+                protected=protected)
         # A person's whisper counts as their Tell; an agent's only answers one (whispers.py).
         counts = private is None or self._actor(db, actor)["kind"] == "human"
         message_id, sent_ms = "m-" + uuid.uuid4().hex, _now_ms()
