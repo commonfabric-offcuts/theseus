@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import subprocess
 import time
-from . import work_copies
+from . import audit_copies, work_copies
 from .judgment import source_diff, source_test_bodies
 
 # What an excerpt or line of a held message shows in place of its words (docs/message-edit.md): its author has it open
@@ -42,6 +42,10 @@ def _duration(ms):
 
 
 def register(verb):
+    audit_copy = verb("audit-copy")
+    audit_copy.add_argument("outcome")
+    audit_copy.add_argument("number", type=int)
+    audit_copy.add_argument("--repo", required=True, type=Path)
     pipeline = verb("pipeline")
     pipeline.add_argument("outcome")
     pipeline.add_argument("--section", choices=("now", "next", "later", "candidates", "shipped", "dropped"))
@@ -217,6 +221,27 @@ class PipelineVerbs:
             self.out.plain(section.upper())
             for item in items:
                 self._item_lines(item)
+
+    def do_audit_copy(self):
+        options = self.options
+        if getattr(options, "for_actor", None):
+            self.refuse("INVALID_ARGUMENT", "Only the acting seat can own its Audit copy")
+        answer = self.view("pipeline_item", {"workspace_id": options.outcome, "number": options.number})
+        try:
+            path = audit_copies.create(self.binding["instance_id"], self.actor, answer, options.repo)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            self.refuse("AUDIT_COPY_UNAVAILABLE", str(error))
+        self.out.plain(str(path))
+
+    def sweep_audit_departures(self, piece):
+        instance = self.binding["instance_id"]
+        if not audit_copies.root_for(instance).is_dir():
+            return
+        try:
+            audit_copies.retire(instance, lambda saved: saved["piece"] == piece and
+                                audit_copies.departure(lambda name, args: self.store.view(self.actor, name, args), saved))
+        except (OSError, ValueError) as error:
+            self.out.problem("The pipeline change was recorded. Audit copy cleanup: %s" % error)
 
     def do_item(self):
         answer = self.view("pipeline_item", {"workspace_id": self.options.outcome, "number": self.options.number})
@@ -438,6 +463,7 @@ class PipelineVerbs:
             args["ask_message_id"] = options.ask
         result = self.command("pipeline.stage_enter", {"piece_id": options.piece}, args)
         self.out.plain("%s entered %s, round %d" % (options.piece, result["stage_id"], result["round"]))
+        self.sweep_audit_departures(options.piece)
 
     def do_move_piece(self):
         options = self.options
@@ -473,3 +499,4 @@ class PipelineVerbs:
     def do_finish(self):
         self.command("pipeline.piece_finish", {"piece_id": self.options.piece}, {})
         self.out.plain("%s finished" % self.options.piece)
+        self.sweep_audit_departures(self.options.piece)
