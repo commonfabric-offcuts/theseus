@@ -403,7 +403,11 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
             elif waiting:
                 stage = "Waiting"
             elif payload:
-                stage = "Accepted" if payload.get("done") else "Delivered"
+                done = payload.get("done")
+                if done and done["how"] == "release":
+                    stage = "Live in Release %d" % done["release"]
+                else:
+                    stage = "Accepted" if done else "Delivered"
             else:
                 stage = "Working" if cover.get("sections") else "Open"
         item = {"root_id": root, "title": title or "Untitled dossier", "unread": unread,

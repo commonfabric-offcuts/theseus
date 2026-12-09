@@ -14,7 +14,8 @@ export function coverCredit(doc, row, context) {
     link.textContent = 'Source message';
     return link;
   }
-  link.append(row.author_id === context.viewer ? 'you' : context.nameOf(row.author_id), ' · ', timeNode(row.sent_ms, doc));
+  const author = make(doc, 'span', 'cover-delivery-author', row.author_id === context.viewer ? 'you' : context.nameOf(row.author_id));
+  link.append(author, ' · ', timeNode(row.sent_ms, doc));
   return link;
 }
 

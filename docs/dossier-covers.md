@@ -120,12 +120,11 @@ the payload in the same write.
 
 ## Done
 
-A payload is proposed until the outcome's owner accepts it. Only the owner can
-accept it, in one of two ways: a 👍 on the payload's message, or a reply of
-their own to that message that the cover's writer names as the word that made
-it done (the payload's `done_by`). If both happened, the earlier one counts.
+The outcome’s owner accepts a proposed payload with a 👍 on its message or a reply
+to that message that the cover’s writer names as the word that made it done
+(the payload’s `done_by`). If both happened, the earlier one counts.
 Taking the 👍 back makes the payload proposed again, unless a named reply still
-accepts it. Done always says how it was given, and when.
+accepts it. An acceptance says how it was given, and when.
 
 No reply counts unless it is named, and nothing reads what a reply says: a
 question in reply, or any other word, settles nothing by itself. A named reply
@@ -136,7 +135,7 @@ so a writer never claims Done without the owner's own record. When the owner
 approved something with a 👍 on another message, make that message the payload,
 so their 👍 is the Done it shows.
 
-Nobody writes Done. Core reads it from the owner's own record each time the
+Core reads acceptance from the owner's own record each time the
 cover is written, and again when the owner gives or takes back a 👍 on the
 payload's message. It records each change as a new row of the owner's own. A
 write that names `done`, anywhere in it, is refused with `DONE_BY_OWNER`,
@@ -149,10 +148,23 @@ their word, as a person's whisper counts as their Tell
 ([whispers.md](whispers.md)), by a writer in that whisper. A reader outside it
 sees that the payload is done by the owner's word, but no link to the whisper.
 
-Two more ways to reach Done are not built yet: a promise kept by a time, and
-the record itself showing the work landed (a release, say). Both would set the
-same `done` value with their own `how`, so a page that reads `how` will show
-them when they come.
+### When a preview ships
+
+For the outcome’s owner, an unaccepted preview or page shows **Live in Release N**
+as soon as a verified release lists an item linked to that payload. The item
+must name the payload’s message as a source, or the message must name the item
+as a subject. If neither link exists, Core uses a source in the current dossier
+when its visible sources point to exactly one item. Core uses the earliest
+matching release deployed at or after the revision that first delivered that
+payload. The cover keeps the original preview or page link and uses the
+acceptance row for a link to the release.
+
+On the current cover, `payload.done` has `how: "release"`, the release number
+in `release`, and the shipped item’s `workspace_id` and `item`. A readable
+Live or Measured release message adds `topic_id` and `message_id`. Until there is one,
+the link opens the shipped item record. This read leaves stored cover revisions
+and prior owner acceptances intact. A wait on that payload clears for the owner.
+Linked Asks and waits on other messages still need their own answer.
 
 ## What Core records
 

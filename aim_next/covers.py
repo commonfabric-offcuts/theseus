@@ -22,7 +22,7 @@ import re
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
-from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, owners_word, payload_images, section_written_times, stored_value, written
+from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, owners_word, payload_images, pending_preview, preview_wait, section_written_times, stored_value, written
 from .delivery import _now_ms
 from .message_edit import revision, withheld
 from .prediction_miss import remember_cover
@@ -207,42 +207,61 @@ class Covers:
                     self._change(db, "actor", owner, "source_cover", topic, 1)
         db.execute("INSERT INTO metadata(key,value) VALUES (?,'1')", (_MET_COUNTS_READY,))
 
-    def _pending_cover_waits(self, db, actor, workspace_id=None, topics=None):
-        """Only current candidates of one listed outcome or a bounded topic page, never act history.
-        The owner is read now so handing an outcome on cannot leave another reader's count behind."""
+    def _pending_cover_waits(self, db, actor, workspace_id=None, topics=None, *, roots=None):
+        """Only current candidates of one listed outcome or a bounded topic page, never act history."""
         if topics is not None and not topics:
             return
         scope = "c.workspace_id=:workspace" if topics is None else "c.topic_id IN (SELECT value FROM json_each(:topics))"
         params = {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY}
-        rows = db.execute("SELECT c.message_id,c.topic_id,m.seq,m.private_to FROM cover_waiting c "
+        rows = db.execute("SELECT c.message_id,c.topic_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
+                          "met.key IS NOT NULL AS met FROM cover_waiting c "
                           + ("INDEXED BY outcome_cover_waiting " if topics is None else "INDEXED BY topic_cover_waiting ")
-                          + "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=t.workspace_id "
-                          "JOIN messages m ON m.id=c.message_id WHERE " + scope + " AND t.archived=0 AND EXISTS ("
-                          "SELECT 1 FROM json_each((SELECT a.value FROM message_acts a WHERE a.message_id=c.message_id "
-                          "AND a.kind='cover' AND a.owner='' ORDER BY a.revision DESC LIMIT 1), '$.waiting') wait "
+                          + "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=c.workspace_id "
+                          "JOIN messages m ON m.id=c.message_id JOIN message_acts a ON a.message_id=c.message_id "
+                          "AND a.kind='cover' AND a.owner='' AND a.revision=(SELECT max(b.revision) FROM message_acts b "
+                          "WHERE b.message_id=c.message_id AND b.kind='cover' AND b.owner='') "
+                          "LEFT JOIN metadata met ON met.key=:met_key||c.message_id AND met.value=:actor "
+                          "WHERE " + scope + " AND t.archived=0 AND EXISTS ("
+                          "SELECT 1 FROM json_each(a.value, '$.waiting') wait "
                           "WHERE coalesce(json_extract(wait.value,'$.actor_id'),w.owner_id)=:actor "
                           "AND (json_extract(wait.value,'$.ask_id') IS NOT NULL "
-                          "OR json_extract(wait.value,'$.actor_id') IS NOT NULL OR NOT EXISTS "
-                          "(SELECT 1 FROM metadata h WHERE h.key=:met_key||c.message_id AND h.value=:actor))) "
+                          "OR json_extract(wait.value,'$.actor_id') IS NOT NULL OR met.key IS NULL)) "
                           "AND " + VISIBLE,
                           params)
-        roots = StackRoots(db, actor)
+        roots = roots if roots is not None else StackRoots(db, actor)
         for row in rows:
             if roots.root(row["message_id"]) == row["message_id"]:
                 yield row
 
     def _cover_wait_counts(self, db, actor, workspace_id=None, topics=None):
+        roots = StackRoots(db, actor)
+        rows = [(row, stored_value(row["value"])) for row in self._pending_cover_waits(db, actor, workspace_id, topics, roots=roots)]
+        live = self._live_wait_previews(db, actor, rows, roots)
         counts = {}
-        for row in self._pending_cover_waits(db, actor, workspace_id, topics):
+        for row, value in rows:
+            root, owner = row["message_id"], row["owner_id"]
+            if root in live and not any(
+                    (wait.get("actor_id") or owner) == actor and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
+                    and not preview_wait(wait, value["payload"], root, owner) for wait in value["waiting"]):
+                continue
             counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
         return counts
 
-    def _pending_preview_covers(self, db, actor, workspace_id, topics):
+    def _live_wait_previews(self, db, actor, rows, roots):
+        from .source_item_covers import preview_releases
+        requested = {}
+        for row, value in rows:
+            if row["owner_id"] == actor and pending_preview(value["payload"]):
+                requested.setdefault(row["topic_id"], {})[row["message_id"]] = value["payload"]
+        return preview_releases(db, actor, requested, roots)
+
+    def _pending_preview_covers(self, db, actor, workspace_id, topics, *, roots=None):
         # A preview is actionable even on a cover with no explicit waiting row.
         # Seek by topic and verify the current revision before considering it.
         scope = "t.workspace_id=:workspace" if topics is None else "t.id IN (SELECT value FROM json_each(:topics))"
-        rows = db.execute("SELECT a.message_id,a.topic_id,m.seq,m.private_to FROM topics t "
-                          "JOIN workspaces w ON w.id=t.workspace_id CROSS JOIN message_acts a INDEXED BY topic_acts "
+        rows = db.execute("SELECT a.message_id,a.topic_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
+                          "EXISTS(SELECT 1 FROM metadata met WHERE met.key=:met_key||a.message_id AND met.value=w.owner_id) AS met "
+                          "FROM topics t JOIN workspaces w ON w.id=t.workspace_id CROSS JOIN message_acts a INDEXED BY topic_acts "
                           "JOIN messages m ON m.id=a.message_id "
                           "WHERE " + scope + " AND w.owner_id=:actor AND t.archived=0 AND a.topic_id=t.id "
                           "AND m.private_to IS NULL AND a.kind='cover' AND a.owner='' "
@@ -250,8 +269,8 @@ class Covers:
                           "AND json_extract(a.value,'$.payload.done') IS NULL "
                           "AND a.revision=(SELECT max(b.revision) FROM message_acts b "
                           "WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='') AND " + ACTIVE,
-                          {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics)})
-        roots = StackRoots(db, actor)
+                          {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY})
+        roots = roots if roots is not None else StackRoots(db, actor)
         for row in rows:
             if not withheld(row["message_id"]) and roots.root(row["message_id"]) == row["message_id"]:
                 yield row
@@ -259,34 +278,27 @@ class Covers:
     def _waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, public_only=False):
         """Current waiting dossiers for the topic pills, Agents grid, and agent view."""
         topics = [topic_id] if topic_id is not None else None
+        roots = StackRoots(db, actor)
         rows = {row["message_id"]: row for row in
-                self._pending_cover_waits(db, actor, workspace_id=workspace_id, topics=topics)}
-        for row in self._pending_preview_covers(db, actor, workspace_id, topics):
+                self._pending_cover_waits(db, actor, workspace_id=workspace_id, topics=topics, roots=roots)}
+        for row in self._pending_preview_covers(db, actor, workspace_id, topics, roots=roots):
             rows.setdefault(row["message_id"], row)
-        rows = rows.values()
+        rows = [(row, stored_value(row["value"])) for row in rows.values() if not public_only or row["private_to"] is None]
         if topics is not None:
-            rows = sorted(rows, key=lambda row: row["seq"])
-        owners = {}
-        for row in rows:
-            if public_only and row["private_to"] is not None:
-                continue
-            topic = row["topic_id"]
-            if topic not in owners:
-                owners[topic] = self._cover_owner(db, topic)
-            owner = owners[topic]
-            root = row["message_id"]
-            cover = db.execute("SELECT value,actor_id,EXISTS (SELECT 1 FROM metadata WHERE key=? AND value=?) AS met "
-                               "FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' "
-                               "ORDER BY revision DESC LIMIT 1", (_MET_OWNER_KEY + root, owner, root)).fetchone()
-            value = stored_value(cover["value"])
+            rows.sort(key=lambda entry: entry[0]["seq"])
+        live = self._live_wait_previews(db, actor, rows, roots)
+        for row, value in rows:
+            owner, root = row["owner_id"], row["message_id"]
             payload = value["payload"]
-            preview = payload if payload and payload["kind"] == "preview" and actor == owner else None
+            preview = payload if payload and payload["kind"] == "preview" and actor == owner and root not in live else None
             authors = {}
             for wait in value["waiting"]:
                 if (wait.get("actor_id") or owner) != actor:
                     continue
                 ask_id, message_id = wait.get("ask_id"), wait.get("message_id")
-                if not cover_wait_open(db, wait) or (cover["met"] and not (ask_id or wait.get("actor_id"))):
+                if root in live and preview_wait(wait, payload, root, owner):
+                    continue
+                if not cover_wait_open(db, wait) or (row["met"] and not (ask_id or wait.get("actor_id"))):
                     continue
                 source_id = ask_id or message_id or root
                 source = self._waiting_source(db, actor, source_id)
@@ -297,7 +309,7 @@ class Covers:
                     continue
                 if message_id and not ask_id and not is_preview and self._cover_message_read(db, actor, source):
                     continue
-                author = source["author_id"] if ask_id or message_id else cover["actor_id"]
+                author = source["author_id"] if ask_id or message_id else row["cover_by"]
                 author_waits = authors.setdefault(author, {})
                 if source_id not in author_waits or ask_id:
                     author_waits[source_id] = (source, wait, preview if is_preview else None)
