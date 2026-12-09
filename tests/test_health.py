@@ -1552,6 +1552,31 @@ class ReleaseGapCase(PipelineCase):
                       reply_without_quote='The completed answer.')
             self.assertNotIn('owner_posts', self.store.view('owner', 'health', {}))
 
+    def test_rollout_lists_an_overdue_partial_ask_without_posting_an_old_notice(self):
+        from aim_next.health_watchers import ASK_NOTICE_START
+
+        self.committed(self.on(ships_in_releases=True))
+        topic = self.store.view('owner', 'conversation', {'workspace_id': 'w1'})['conversation']['topic_id']
+        ask = self.post('Can you check both invoices?', actor='owner', topic=topic,
+                        addressees=['agent-a'], intent='ask')
+        sent_at, = self.sql('SELECT sent_ms FROM messages WHERE id=?', (ask,))[0]
+        self.post('I checked the first invoice.', actor='agent-a', topic=topic, reply_to=ask, part=True,
+                  reply_without_quote='A partial answer to the request.')
+        self.assertEqual(self.sql('SELECT closed,noticed FROM health_watches WHERE source_id=?', (ask,)), [(1, 0)])
+        # Present the exact watch an older runtime left before the new timer runs.
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM metadata WHERE key=?", (ASK_NOTICE_START,))
+        for elapsed in (1_800_000, 1_920_000):
+            instant = sent_at + elapsed
+            with mock.patch('aim_next.delivery._now_ms', return_value=instant):
+                self.store.settle_health_due(instant)
+                self.assertEqual(self.store.view('owner', 'health', {})['owner_posts']['items'][0]['message_id'], ask)
+                self.assertIn('owner_posts', self.store.view('owner', 'health_light', {})['red'])
+                self.assertEqual(self.sql("SELECT id FROM messages WHERE author_id='theseus' AND body LIKE ?",
+                                          ('%&message=' + ask + ')%',)), [])
+        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key=?", (ASK_NOTICE_START,)),
+                         [(str(sent_at + 1_800_000),)])
+
     def test_health_answer_link_clears_only_one_watch_and_reopens_on_retraction(self):
         self.committed(self.on(ships_in_releases=True))
         self.participation('agent-b', True)

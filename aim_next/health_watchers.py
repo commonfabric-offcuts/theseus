@@ -10,6 +10,7 @@ POST_DELAY_MS = 5 * 60_000
 POST_NOTICE_GRACE_MS = 10 * 60_000
 REFRESH_DELAY_MS = 10 * 60_000
 NOTICE_BATCH = 8
+ASK_NOTICE_START = "health_ask_notice_start_ms"
 POST_KIND = "owner_post"
 REFRESH_KINDS = ("cover_refresh", "message_refresh")
 
@@ -161,14 +162,21 @@ def owner_asks(db, workspace_id):
         return []
     rows = db.execute(
         "SELECT " + ASK_COLUMNS + ",t.kind AS topic_kind,t.workspace_id,"
-        "health_watches.source_id,health_watches.agent_id,health_watches.deadline_ms,health_watches.noticed "
-        "FROM topic_waiting CROSS JOIN actors recipient ON recipient.id=topic_waiting.actor_id AND recipient.enabled=1 "
+        "health_watches.source_id,health_watches.agent_id,health_watches.deadline_ms,health_watches.noticed,health_watches.closed "
+        "FROM topic_waiting CROSS JOIN actors recipient ON recipient.id=topic_waiting.actor_id "
+        "AND recipient.kind='agent' AND recipient.enabled=1 "
         "CROSS JOIN message_addressees named "
         "ON named.topic_id=topic_waiting.topic_id AND named.actor_id=topic_waiting.actor_id "
         "CROSS JOIN messages m ON m.seq=named.seq CROSS JOIN topics t ON t.id=m.topic_id "
         "CROSS JOIN health_watches ON health_watches.source_id=m.id AND health_watches.agent_id=named.actor_id "
         "WHERE " + WAITS_FROM_AN_ASK + " AND m.author_id=? AND m.intent='ask' AND m.private_to IS NULL "
-        "AND health_watches.kind='owner_post' AND NOT " + _LINKED_ANSWER_PRESENT,
+        "AND health_watches.kind='owner_post' AND NOT " + _LINKED_ANSWER_PRESENT +
+        # A closed delivery can still have an open conversation Ask or a
+        # held record. Skip the rest before consulting Core's Ask state.
+        " AND (health_watches.closed=0 OR EXISTS (SELECT 1 FROM conversation_waits "
+        "WHERE ask_id=m.id AND actor_id=named.actor_id) OR EXISTS (SELECT 1 FROM outcome_target_revisions "
+        "WHERE ask_message_id=m.id AND outcome IS NULL) OR EXISTS (SELECT 1 FROM pipeline_stage_entries "
+        "WHERE ask_message_id=m.id AND left_ms IS NULL))",
         (owner[0],))
     return [row for row in rows if ask_waits(
         db, {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]},
@@ -184,7 +192,25 @@ def red_groups(db, asks, now):
     return red
 
 
-def next_due(db, asks, now):
+def notice_start(db, now):
+    """Record the rollout boundary for Asks the old watcher had closed."""
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (ASK_NOTICE_START,)).fetchone()
+    if row:
+        return int(row[0]), False
+    db.execute("INSERT INTO metadata VALUES (?,?)", (ASK_NOTICE_START, str(now)))
+    return now, True
+
+
+def _post_notice_time(ask, start):
+    deadline = ask["deadline_ms"] + POST_NOTICE_GRACE_MS
+    # A long-overdue partial reply used to close the watch. Report the open
+    # Ask in Health but avoid posting its old threshold on the first run.
+    if ask["noticed"] or (ask["closed"] and deadline <= start):
+        return None
+    return deadline
+
+
+def next_due(db, asks, now, notice_started):
     moments = []
     for kind in REFRESH_KINDS:
         row = db.execute(
@@ -193,19 +219,19 @@ def next_due(db, asks, now):
         if row:
             moments.append(row[0])
     for ask in asks:
-        if not ask["noticed"]:
-            deadline = ask["deadline_ms"]
-            if deadline > now:
-                moments.append(deadline)
-            moments.append(deadline + POST_NOTICE_GRACE_MS)
+        if ask["deadline_ms"] > now:
+            moments.append(ask["deadline_ms"])
+        notice = _post_notice_time(ask, notice_started)
+        if notice is not None:
+            moments.append(notice)
     return min(moments) if moments else None
 
 
-def due(db, asks, now):
+def due(db, asks, now, notice_started):
     sources = {}
     for ask in asks:
-        deadline = ask["deadline_ms"] + POST_NOTICE_GRACE_MS
-        if not ask["noticed"] and deadline <= now:
+        deadline = _post_notice_time(ask, notice_started)
+        if deadline is not None and deadline <= now:
             row = sources.setdefault(ask["source_id"], {
                 "source_id": ask["source_id"], "message_id": ask["id"], "topic_id": ask["topic_id"],
                 "deadline_ms": deadline, "kind": POST_KIND, "agents": []})

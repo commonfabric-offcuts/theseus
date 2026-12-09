@@ -428,8 +428,10 @@ remains. Core records one notice in the source topic after 15 minutes for an
 open Ask and after 10 minutes for a refresh request. Tells stay quiet. The notice's query
 link opens the public source. The alert clears with the underlying
 write or direct reply, even after delivery acknowledgement. Existing overdue
-waits are listed on upgrade. Notices begin when a threshold crosses on the
-new version. Private messages do not go through this notice path.
+waits are listed on upgrade. An Ask that the old watcher closed on a partial
+reply still appears if it is open. If its notice threshold had already passed
+at rollout, Health leaves it in the list without posting a catch-up notice.
+Private messages stay outside this notice path.
 
 The disk row's `machine.disk_history` holds up to 120 successful samples from
 the last two hours, each `[sample_ms, free_bytes]`. The Health trend leaves a

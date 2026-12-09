@@ -788,15 +788,16 @@ class Health:
         clock_posted = self._clock_settle_due(db, now)
         routes = self._health_routes(db)
         release_workspace = release_workspace_id(db)
+        notice_started, initialized = health_watchers.notice_start(db, now)
         asks = health_watchers.owner_asks(db, release_workspace)
-        watcher_posted = self._health_watch_notices(db, now, asks)
+        watcher_posted = self._health_watch_notices(db, now, asks, notice_started)
         if watcher_posted:
             asks = health_watchers.owner_asks(db, release_workspace)
         every = self._health_reds(db, now, routes, asks)
         posted = self._health_tell(db, now, routes, every) or clock_posted or watcher_posted
         if posted:
             every = self._health_reds(db, now, routes, asks)
-        red, due = sorted(every), self._health_due(db, now, every, asks)
+        red, due = sorted(every), self._health_due(db, now, every, asks, notice_started)
         kept = dict(db.execute("SELECT key,value FROM metadata WHERE key IN (?,?)", (LIGHT_KEY, DUE_KEY)))
         previous = {}
         try:
@@ -808,7 +809,7 @@ class Health:
         due_changed = kept.get(DUE_KEY) != (None if due is None else str(due))
         # A timer settlement can move the next deadline or light without another act.
         # Keep the light even if a commit outside this step left it missing or unreadable.
-        if not (always or posted or light_changed or due_changed):
+        if not (always or posted or light_changed or due_changed or initialized):
             return False
         self._advance_commit_seq(db)
         seq = int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])
@@ -892,7 +893,7 @@ class Health:
             db.execute("RELEASE health_notice")
         return True
 
-    def _health_due(self, db, now, reds, asks):
+    def _health_due(self, db, now, reds, asks, notice_started):
         """The next moment what is red, or what is told, changes with no act at all, or None.
 
         The running runner's lease's end (it is red once that passes
@@ -901,7 +902,7 @@ class Health:
         state = self._runner_state(db)
         clock_due = self._clock_next_due(db)
         moments = [] if clock_due is None else [clock_due]
-        watch_due = health_watchers.next_due(db, asks, now)
+        watch_due = health_watchers.next_due(db, asks, now, notice_started)
         if watch_due is not None:
             moments.append(watch_due if watch_due > now else now + 1000)
         if state["state"] == "running" and state["lease_until_ms"] is not None and state["lease_until_ms"] > now:
@@ -911,9 +912,9 @@ class Health:
             moments.append(runner["tell_ms"])
         return min(moments) if moments else None
 
-    def _health_watch_notices(self, db, now, asks):
+    def _health_watch_notices(self, db, now, asks, notice_started):
         """Post each threshold once beside its public source using the existing notice author."""
-        ready = health_watchers.due(db, asks, now)
+        ready = health_watchers.due(db, asks, now, notice_started)
         if not ready:
             return False
         author = self._health_author(db)
