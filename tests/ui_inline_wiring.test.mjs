@@ -2499,9 +2499,9 @@ test('a topic\'s manager adds team members and removes participants, and the com
   pickerApi(f);
   await f.initialize();
   await drain();
-  assert.deepEqual(f.get('directory-names').children.map(option => [option.value, option.label]), [['tony', 'Tony · human']]);
-  assert.deepEqual(f.get('addressable-names').children.map(option => [option.value, option.label ?? null]),
-    [['fixture-person', 'Fixture · human'], ['ally', 'Ally · agent'], ['fable', 'agent']], 'team entries, which carry names, come first');
+  assert.deepEqual(f.get('directory-names').children.map(option => [option.value, option.label, option.dataset.actorId]), [['Tony', 'human', 'tony']]);
+  assert.deepEqual(f.get('addressable-names').children.map(option => [option.value, option.label, option.dataset.actorId]),
+    [['Fixture', 'human', 'fixture-person'], ['Ally', 'agent', 'ally'], ['fable', 'agent', 'fable']], 'team entries, which carry names, come first');
   await addToTopic(f.get('participants'), 'ally');
   assert.equal(walk(f.get('participants')).some(node => node.dataset?.id === 'tony'), false);
   assert.equal(walk(f.get('participants')).some(node => node.tagName === 'INPUT'), false);
@@ -2522,7 +2522,7 @@ test('a conflict that persists is said plainly, and a disabled person is not off
   f.pickers.members.push({ actor_id: 'tony', kind: 'human', name: 'Tony', enabled: true });
   await f.initialize();
   await drain();
-  assert.deepEqual(f.get('addressable-names').children.map(option => option.value), ['fixture-person', 'tony']);
+  assert.deepEqual(f.get('addressable-names').children.map(option => option.dataset.actorId), ['fixture-person', 'tony']);
   const command = f.api.command;
   f.api.command = async envelope => { f.pickers.topic.version += 1; return command(envelope); };
   await addToTopic(f.get('participants'), 'tony');
@@ -2557,7 +2557,7 @@ test('the directory and the team behind the composer are read again when someone
   f.pickers.actors.push({ id: 'newcomer', kind: 'agent', name: 'Newcomer' });
   focusIn(f, 'directory-names');
   await drain();
-  assert.deepEqual(f.get('directory-names').children.map(option => option.value), ['tony', 'newcomer']);
+  assert.deepEqual(f.get('directory-names').children.map(option => option.value), ['Tony', 'Newcomer']);
   f.pickers.actors.push({ id: 'second', kind: 'agent', name: 'Second' });
   focusIn(f, 'directory-names');
   await drain();
@@ -2565,7 +2565,7 @@ test('the directory and the team behind the composer are read again when someone
   f.pickers.members = f.pickers.members.filter(row => row.actor_id !== 'ally');
   focusIn(f, 'addressable-names');
   await drain();
-  assert.deepEqual(f.get('addressable-names').children.map(option => option.value), ['fixture-person', 'fable'], 'someone removed from the team is no longer offered');
+  assert.deepEqual(f.get('addressable-names').children.map(option => option.dataset.actorId), ['fixture-person', 'fable'], 'someone removed from the team is no longer offered');
 });
 
 test('a team read on focus that fails keeps the team the page had; one refused for want of permission drops it', async () => {
@@ -2574,7 +2574,7 @@ test('a team read on focus that fails keeps the team the page had; one refused f
   await f.initialize();
   await drain();
   showComposer(f);
-  const offered = () => f.get('addressable-names').children.map(option => option.value);
+  const offered = () => f.get('addressable-names').children.map(option => option.dataset.actorId);
   const mark = name => {
     nameIn(f, 'inline-recipient-input', name);
     return f.get('inline-recipient-chips').children.find(node => node.dataset.name === name).className;
@@ -2611,12 +2611,12 @@ test('an outcome\'s owner changes its team on the outcome page; the owner cannot
     [[5, { actor_id: 'tony', present: true }], [6, { actor_id: 'ally', present: false }], [7, { actor_id: 'ally', present: false }]]);
   assert.deepEqual(f.pickers.members.map(row => row.actor_id), ['fixture-person', 'tony']);
   const people = () => walk(team).filter(node => node.classList?.contains('person-pill')).map(node => node.children[0].textContent);
-  assert.deepEqual(people(), ['Fixture', 'tony'], 'the shared participant pills show the reread team');
+  assert.deepEqual(people(), ['Fixture', 'Tony'], 'the shared participant pills show the reread team');
 
   // A team that cannot be read keeps the chips it had and says so.
   f.pickers.membersRefused = true;
   await commit(f.live, 2);
-  assert.deepEqual(people(), ['Fixture', 'tony']);
+  assert.deepEqual(people(), ['Fixture', 'Tony']);
   assert.match(walk(team).find(node => node.className === 'notice').textContent, /^The team could not be read/);
 
   // Someone else's commit: the page rereads the outcome, so its revision and team stay current.
@@ -6661,8 +6661,8 @@ test('899 existing commit refresh updates another open outcome page', async () =
 
 test('899 duplicate displayed names use the same distinct team labels', async () => {
   const p = await coordinatorPage899({ prepare(f) { f.pickers.members[1].name = 'Alex'; f.pickers.members[2].name = 'Alex'; } });
-  p.open(); assert.equal(p.row().textContent, 'Coordinator: Alex (ally)');
-  assert.deepEqual(p.choices().filter(node => node.dataset.coordinator === 'ally' || node.dataset.coordinator === 'other899').map(node => node.textContent), ['Alex (ally)', 'Alex (other899)']);
+  p.open(); assert.equal(p.row().textContent, 'Coordinator: Alex · olive');
+  assert.deepEqual(p.choices().filter(node => node.dataset.coordinator === 'ally' || node.dataset.coordinator === 'other899').map(node => node.textContent), ['Alex · olive', 'Alex · 1']);
 });
 
 test('899 late command result cannot repaint or refresh a replacement page choice', async () => {
