@@ -4,6 +4,7 @@ import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { timeNode } from './times.mjs';
 
 const inset = 8;
+const minimumWindowRoom = 220;
 const detailViews = new Set(['workspace_team_cards', 'workspace_team_card_outputs']);
 const detailMaxAge = 60_000;
 
@@ -124,8 +125,17 @@ export class WindowAgentCard {
     }, options);
     doc.addEventListener('scroll', () => this.place(), { ...options, passive: true });
     win.addEventListener('resize', () => this.place(), options);
-    this.size = new win.ResizeObserver(() => this.place());
+    this.placeFrame = 0;
+    this.size = new win.ResizeObserver(() => {
+      if (this.placeFrame) return;
+      this.placeFrame = win.requestAnimationFrame(() => {
+        this.placeFrame = 0;
+        this.place();
+      });
+    });
     this.size.observe(panel);
+    const surface = anchor().closest('.message-window');
+    if (surface) this.size.observe(surface);
 
     doc.body.append(panel);
     this.place();
@@ -284,12 +294,28 @@ export class WindowAgentCard {
 
   place() {
     if (!this.current()) { this.close(false); return; }
-    const { left, top, bottom } = this.anchor().getBoundingClientRect();
-    const { offsetWidth: width, offsetHeight: height } = this.panel;
+    const anchor = this.anchor();
+    const { left, top, bottom } = anchor.getBoundingClientRect();
     const below = bottom + 4;
-    const y = below + height + inset <= this.win.innerHeight ? below : top - height - 4;
-    this.panel.style.left = Math.max(inset, Math.min(left, this.win.innerWidth - width - inset)) + 'px';
-    this.panel.style.top = Math.max(inset, y) + 'px';
+    const viewportBottom = this.win.innerHeight - inset;
+    const { style } = this.panel;
+    const surface = anchor.closest('.message-window');
+    let panelLeft = left, room = 0;
+    if (surface) {
+      const box = surface.getBoundingClientRect();
+      panelLeft = box.left + surface.clientLeft;
+      const windowBottom = box.top + surface.clientTop + surface.clientHeight;
+      room = Math.min(viewportBottom, windowBottom) - Math.max(inset, below);
+      style.width = Math.min(surface.clientWidth, this.win.innerWidth - 2 * inset) + 'px';
+    } else {
+      style.width = '';
+    }
+    const fitsBelow = room >= minimumWindowRoom;
+    style.maxHeight = fitsBelow ? room + 'px' : '';
+    const { offsetWidth: width, offsetHeight: height } = this.panel;
+    const y = fitsBelow || below + height <= viewportBottom ? below : top - height - 4;
+    style.left = Math.max(inset, Math.min(panelLeft, this.win.innerWidth - width - inset)) + 'px';
+    style.top = Math.max(inset, y) + 'px';
   }
 
   close(focus) {
@@ -300,6 +326,7 @@ export class WindowAgentCard {
     this.listeners.abort();
     this.detailRead?.abort();
     this.size.disconnect();
+    this.win.cancelAnimationFrame(this.placeFrame);
     this.stopLive?.();
     this.refresh?.dispose();
     this.waits?.dispose();

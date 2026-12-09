@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { teamCardReader } from '../web/window-agent-card.mjs';
+import { teamCardReader, WindowAgentCard } from '../web/window-agent-card.mjs';
 
 const cards = 'workspace_team_cards';
 const outputs = 'workspace_team_card_outputs';
@@ -49,4 +49,51 @@ test('a disconnected scope reads the current entry and a reconnect has its own c
   assert.equal((await read(outputs, args(['a']), { preferCached: true })).items[0].sends, 2);
   version = 'connection:2';
   assert.equal((await read(outputs, args(['a']), { preferCached: true })).items[0].sends, 3);
+});
+
+function placedCard(surface, viewport = { innerWidth: 1280, innerHeight: 900 }) {
+  const anchor = {
+    closest: selector => selector === '.message-window' ? surface : null,
+    getBoundingClientRect: () => ({ left: 124, top: 110, bottom: 134 }),
+  };
+  const panel = {
+    style: {},
+    get offsetWidth() { return parseFloat(this.style.width) || 340; },
+    get offsetHeight() { return Math.min(330, parseFloat(this.style.maxHeight) || Infinity); },
+  };
+  WindowAgentCard.prototype.place.call({ anchor: () => anchor, panel, win: viewport, current: () => true });
+  return panel.style;
+}
+
+function windowAt(clientWidth, clientHeight, left = 112) {
+  return { clientWidth, clientHeight, clientLeft: 1, clientTop: 1,
+    getBoundingClientRect: () => ({ left, top: 100 }) };
+}
+
+test('the name-pill card follows the open message or cover window edges and height', () => {
+  for (const width of [288, 400, 560]) {
+    const style = placedCard(windowAt(width - 2, 300));
+    assert.equal(style.width, (width - 2) + 'px');
+    assert.equal(style.left, '113px');
+    assert.equal(style.top, '138px');
+    assert.equal(style.maxHeight, '263px');
+  }
+});
+
+test('a short source window uses the viewport height and placement', () => {
+  const style = placedCard(windowAt(286, 160), { innerWidth: 500, innerHeight: 400 });
+  assert.equal(style.width, '286px');
+  assert.equal(style.left, '113px');
+  assert.equal(style.top, '8px');
+  assert.equal(style.maxHeight, '');
+});
+
+test('a windowed card clamps to the viewport and a feed card keeps its placement', () => {
+  const clamped = placedCard(windowAt(558, 300, 420), { innerWidth: 500, innerHeight: 430 });
+  assert.equal(clamped.left, '8px');
+  assert.equal(clamped.width, '484px');
+  const feed = placedCard(null);
+  assert.equal(feed.left, '124px');
+  assert.equal(feed.top, '138px');
+  assert.ok(!feed.width && !feed.maxHeight);
 });
