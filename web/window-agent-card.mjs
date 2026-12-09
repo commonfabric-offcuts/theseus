@@ -1,5 +1,6 @@
 import { followTeamCommits, loadTeamCardViews, teamStatus, topicAgentWaitSummary } from './team-page.mjs';
 import { readFailure } from './freshness.mjs';
+import { dismissPopoverOnPress } from './dismiss.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { timeNode } from './times.mjs';
 
@@ -75,8 +76,8 @@ function replaceDetail(node, key, children, fallback) {
 const refused = error => ['authority', 'forbidden', 'reconnect'].includes(readFailure(error).kind);
 
 export class WindowAgentCard {
-  constructor({ anchor, agent, name, valid, shell, live, read, readSingle, waiting, topicAgents, onClose }) {
-    Object.assign(this, { anchor, agent, valid, readSingle, waiting, topicAgents, onClose });
+  constructor({ anchor, agent, name, valid, shell, live, read, readSingle, waiting, waitingAt, topicAgents, onClose }) {
+    Object.assign(this, { anchor, agent, valid, readSingle, waiting, waitingAt, topicAgents, onClose });
     const doc = this.doc = anchor().ownerDocument;
     const win = this.win = doc.defaultView;
     const panel = this.panel = doc.createElement('section');
@@ -111,20 +112,11 @@ export class WindowAgentCard {
 
     this.listeners = new AbortController();
     const options = { signal: this.listeners.signal, capture: true };
-    doc.addEventListener('click', event => {
-      if (!panel.contains(event.target) && !anchor()?.contains(event.target)) {
-        this.close(false);
-      }
-    }, options);
-    doc.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
-          doc.querySelector('dialog[open], .message-menu-list')) return;
-      const composer = event.target.closest?.('.card-reply-composer');
-      if (composer && panel.contains(composer)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      this.close(true);
-    }, options);
+    this.dismissal = dismissPopoverOnPress(doc, panel, target => panel.contains(target) || anchor()?.contains(target),
+      restore => this.close(restore), event => {
+        const composer = event.target.closest?.('.card-reply-composer');
+        return !doc.querySelector('dialog[open]') && !(composer && panel.contains(composer));
+      });
     doc.addEventListener('scroll', () => this.place(), { ...options, passive: true });
     win.addEventListener('resize', () => this.place(), options);
     this.placeFrame = 0;
@@ -150,6 +142,7 @@ export class WindowAgentCard {
       if (row.now?.since_ms !== this.row?.now?.since_ms || row.now?.state !== this.row?.now?.state) this.working = null;
       this.row = row;
       this.detail = answer.waiting_on_you?.[agent];
+      this.detailAt = answer.commit_seq;
       this.paintStatus();
       this.paintQueue();
       this.link.disabled = false;
@@ -282,7 +275,7 @@ export class WindowAgentCard {
     if (!this.waits) return;
     this.waits.paint({
       current: () => this.current(),
-      waitSummary: agent => topicAgentWaitSummary(this.detail, this.waiting(agent)),
+      waitSummary: agent => topicAgentWaitSummary(this.detail, this.waiting(agent), this.detailAt, this.waitingAt?.()),
       paint: () => this.paint(),
       reload: () => this.refresh.afterAction(),
       topicAgents: { ...this.topicAgents, externalAgentLink: true, openAgent: (row, options) => this.openAgent(row, options) },
@@ -345,6 +338,7 @@ export class WindowAgentCard {
     this.closed = true;
     const anchor = this.anchor();
     anchor?.setAttribute('aria-expanded', 'false');
+    this.dismissal();
     this.listeners.abort();
     this.detailRead?.abort();
     this.size.disconnect();

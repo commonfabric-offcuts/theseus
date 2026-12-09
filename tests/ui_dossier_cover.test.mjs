@@ -31,6 +31,57 @@ const DONE_BY_WORD = { how: 'word', by: 'owner', at_ms: 1_700_000_200_000, messa
 const of = (node, className) => [...node.descendants()].filter(each => each.classList.contains(className));
 const glyphs = node => [...node.descendants()].map(each => each.getAttribute('data-glyph')).filter(Boolean);
 
+test('a linked choice card shows the author’s context and keeps its choices through disclosure', () => {
+  const doc = miniDocument();
+  const create = doc.createElement;
+  doc.createElement = tag => Object.assign(create(tag), { ownerDocument: doc, style: { setProperty() {} } });
+  const text = 'Which folders should move?';
+  const body = [text, '', '**The SSD has room for both.**', '',
+    '| Folder | Size |', '| --- | --- |', '| Build | 1 GB |', '| Simulator | 2 GB |',
+    '', '- The move is reversible.', '- A free-space check follows.', '', 'This line starts the rest.',
+    ...Array.from({ length: 17 }, (_, index) => 'Detail ' + (index + 14))].join('\n');
+  const wait = { actor_id: 'owner', ask_id: 'm-ask', revision: 1, text, can_choose: true,
+    ask_context: { body, revision: 1, truncated: false },
+    options: ['Move both', 'Only the build folder', 'Leave them'], default: 'Leave them' };
+  const sheet = coverSheet(doc, { owner: 'owner', waiting: [wait] }, context());
+  const row = of(sheet, 'cover-wait')[0];
+  const words = of(row, 'cover-choice-message')[0];
+  const button = of(row, 'cover-choice-more')[0];
+  const choices = of(row, 'ask-choice-group')[0];
+  assert.match(words?.text ?? '', /The SSD has room for both/);
+  assert.deepEqual(words.querySelectorAll('td').map(cell => cell.text), ['Build', '1 GB', 'Simulator', '2 GB']);
+  assert.equal(of(words, 'md-item').length, 2);
+  assert.doesNotMatch(words.text, /This line starts the rest/);
+  assert.equal(button.textContent, 'Whole message · 18 more lines ›');
+  assert.equal(row.children.indexOf(button) + 1, row.children.indexOf(choices));
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    button.onclick({ stopPropagation() {} });
+    assert.match(words.text, /This line starts the rest/);
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    assert.equal(of(row, 'ask-choice-group')[0], choices);
+    button.onclick({ stopPropagation() {} });
+    assert.doesNotMatch(words.text, /This line starts the rest/);
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+  }
+});
+
+test('a proposed payload puts its source and disclosure directly before Accept', () => {
+  const body = Array.from({ length: 13 }, (_, index) => 'Draft line ' + (index + 1)).join('\n');
+  const payload = { ...COVER.payload, choice_context: { body, revision: 1, truncated: false } };
+  configureCoverActions({ accept() {} });
+  try {
+    const cover = { ...COVER, waiting: [], payload };
+    const sheet = coverSheet(miniDocument(), cover, context());
+    const disclosure = of(sheet, 'cover-choice-more')[0];
+    const accept = of(sheet, 'cover-accept')[0];
+    assert.equal(disclosure.textContent, 'Whole message · 1 more line ›');
+    assert.equal(disclosure.parent.children.at(-1), accept.parent);
+    assert.equal(of(coverSheet(miniDocument(), cover, context('agent-a')), 'cover-choice-message').length, 0);
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
 test('Ask about pairs the namer with the full fresh decision quote on a decision-only card', () => {
   const option = `🌱 ${'N'.repeat(170)}`, excerpt = `Where should the notes go? → ${option}`;
   const cover = { waiting: [], revision: 3, at_ms: 100, answered_choices: [{
@@ -196,6 +247,37 @@ test('a payload’s title links to the written address; a message on its own tak
   assert.deepEqual(many.children.map(pill => pill.className), ['row-pill pill-waits', 'cover-revision-line']);
   assert.deepEqual(of(many, 'row-pill').map(pill => of(pill, 'pill-words')[0].text), ['2 wait on Ana']);
   assert.equal(coverPills(doc, { ...COVER, payload: null, waiting: [] }, context()), null, 'stands alone gives no pill');
+});
+
+test('a shipped preview replaces Accept with its release link and keeps the preview link', () => {
+  const doc = miniDocument();
+  const preview = { ...COVER, owner_name: 'Ana', waiting: [], payload: {
+    ...COVER.payload, kind: 'preview', link: 'https://example.test/preview',
+  } };
+  configureCoverActions({ accept: () => {} });
+  try {
+    const pending = coverSheet(doc, preview, context());
+    assert.equal(of(pending, 'cover-accept')[0].text, 'Accept');
+    const shipment = { how: 'release', release: 9, workspace_id: 'w1', item: 41 };
+    for (const [done, href] of [
+      [shipment, '?pipeline=w1&item=41'],
+      [{ ...shipment, topic_id: 't-release', message_id: 'm-release' }, '?topic=t-release&message=m-release'],
+    ]) {
+      const cover = { ...preview, payload: { ...preview.payload, done } };
+      const sheet = coverSheet(doc, cover, context(), pending);
+      const live = of(sheet, 'cover-payload-accepted')[0];
+      assert.equal(live.tag, 'a');
+      assert.equal(live.href, href);
+      assert.equal(live.text.trim(), 'Live in Release 9');
+      assert.deepEqual(glyphs(live), ['kept']);
+      assert.equal(of(sheet, 'cover-accept').length, 0);
+      assert.equal(of(sheet, 'cover-delivery-link')[0].href, 'https://example.test/preview');
+      assert.match(payloadPill(doc, cover.payload, { ...context(), ownerName: 'Ana' }).text, /Live in Release 9/);
+      assert.notEqual(coverKey(cover, context()), coverKey(preview, context()));
+    }
+  } finally {
+    configureCoverActions(null);
+  }
 });
 
 test('only a dossier\'s first message carries a cover, and its key changes with what it says and to whom', () => {

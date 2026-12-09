@@ -17,6 +17,7 @@ import { drawSettledEntries, refreshSettledCredit, settledParagraphParts } from 
 import { refreshControl, coverRequestLine } from './cover-refresh.mjs';
 import { answerInConversation, coverAnswers } from './cover-answers.mjs';
 import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
+import { drawChoiceMessage } from './choice-message.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
@@ -28,12 +29,15 @@ import { refreshCoverRowChoices } from './cover-row-choices.mjs';
 import { coverCredit, drawCoverLinks } from './cover-links.mjs';
 import { sharedLinkAnchor, sharedLinkKey } from './topic-shared-links.mjs';
 import { dossierKind } from './dossier-kind.mjs';
+import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node;
 };
 const SECTION_LABELS = { why: 'Why', what: 'What', how: 'How', when: 'When', who: 'Who', where: 'Where', settled: 'Settled', log: 'Log' };
 const PHASES = ['Open', 'Working', 'Delivered', 'Accepted'];
+const liveWords = done => `Live in Release ${done.release}`;
+const phaseWords = (cover, phase) => cover.payload?.done?.how === 'release' ? 'Live' : PHASES[phase];
 const DECISION_RECENCY_MS = 10 * 60 * 1000;
 const sentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'sentence' }) : null;
 let coverActions = null;
@@ -134,7 +138,7 @@ function presentation(cover, sections, doc) {
 
 export function coverStatus(doc, cover) {
   const { label, next, phase } = presentation(cover, writtenSections(cover), doc);
-  return { label, status: next ?? PHASES[phase] };
+  return { label, status: next ?? phaseWords(cover, phase) };
 }
 
 function coverHeader(doc, cover, view, context) {
@@ -149,7 +153,7 @@ function coverHeader(doc, cover, view, context) {
       bar.dataset.step = index < view.phase ? 'past' : index === view.phase ? 'current' : 'future';
       bars.append(bar);
     }
-    status.append(bars, element(doc, 'span', 'cover-phase', PHASES[view.phase]));
+    status.append(bars, element(doc, 'span', 'cover-phase', phaseWords(cover, view.phase)));
     header.append(status);
   }
   if (view.next) header.append(element(doc, 'span', 'cover-next', view.next));
@@ -170,6 +174,7 @@ const whom = (id, { viewer, nameOf }) => (id === viewer ? 'you' : nameOf(id));
 // "done · Ana's word at 9:29 PM"; or "payload proposed" until the owner gives it.
 export function doneWords(done, context) {
   if (!done) return 'payload proposed';
+  if (done.how === 'release') return liveWords(done);
   const who = done.by === context.viewer ? 'your' : `${context.nameOf(done.by)}'s`;
   return `done · ${who} ${done.how === 'thumb' ? '👍' : 'word'}`;
 }
@@ -181,6 +186,10 @@ export function payloadPill(doc, payload, context) {
   const done = payload.done ?? null;
   const pill = element(doc, 'span', 'row-pill pill-payload');
   pill.dataset.state = done ? 'done' : 'proposed';
+  if (done?.how === 'release') {
+    pill.append(glyph('kept', doc, 15), element(doc, 'span', 'pill-words', liveWords(done)));
+    return pill;
+  }
   if (context.ownerName) {
     pill.classList.add('cover-acceptance');
     const name = done ? context.acceptedByName ?? context.ownerName : context.ownerName;
@@ -211,7 +220,7 @@ export function coverPreview(doc, cover, context) {
     snippet.title = lead;
     preview.append(snippet);
   }
-  if (cover.payload && !cover.payload.done && cover.owner_name) {
+  if (cover.payload?.done?.how === 'release' || (cover.payload && !cover.payload.done && cover.owner_name)) {
     preview.append(payloadPill(doc, cover.payload, { ...context, ownerName: cover.owner_name }));
   } else if (next || phase !== null) {
     preview.append(element(doc, 'span', 'stack-cover-status', next ?? PHASES[phase]));
@@ -253,7 +262,7 @@ function refreshSectionTime(row, next) {
 }
 
 function refreshWaitState(row, next) {
-  for (const key of ['dossierAsk', 'askSeq', 'askRevision']) {
+  for (const key of ['dossierAsk', 'askSeq', 'askRevision', 'waitRecorded', 'questionSource']) {
     if (next.dataset[key] !== undefined) row.dataset[key] = next.dataset[key];
     else delete row.dataset[key];
   }
@@ -677,7 +686,8 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   if (placement && !readerWaits.length) area?.remove();
   const strip = sheet.querySelector('.cover-slot-strip');
   const chartInStands = strip && stands?.querySelector('.dev-release-charts');
-  const next = readerWaits.find(({ node }) => node.dataset.waitMet === 'false')?.node;
+  const nextWait = readerWaits.find(({ node }) => node.dataset.waitMet === 'false');
+  const next = nextWait?.node;
   const sections = [];
   if (next && !chartInStands) {
     for (let node = strip?.parentNode ?? strip?.parent; node && node !== sheet; node = node.parentNode ?? node.parent) {
@@ -692,7 +702,7 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   }
   const position = () => {
     const inStrip = next && strip && !chartInStands && sections.every(section => section.open);
-    if (next) {
+    if (next?.dataset.waitMet === 'false') {
       const label = next.children[0];
       label.className = inStrip ? 'cover-slot-label' : 'topic-state mine asks-you';
       const text = inStrip ? 'Waiting on you' : 'Waits on you';
@@ -712,9 +722,14 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   };
   for (const section of sections) {
     const summary = section.children[0];
-    if (!summary.querySelector('.cover-wait-peek')) {
-      summary.append(element(doc, 'span', 'cover-wait-peek', ' · waiting on you'));
+    let peek = summary.querySelector('.cover-wait-peek');
+    if (!peek) {
+      peek = element(doc, 'span', 'cover-wait-peek', ' · waiting on you');
+      summary.append(peek);
     }
+    watchAnswerFeedback(peek, () => {
+      peek.hidden = next.dataset.waitRecorded === 'true' || waitingAnswered(doc, nextWait.wait);
+    });
     section.ontoggle = position;
   }
   position();
@@ -811,6 +826,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     sheet.append(node); return node;
   };
   const payload = cover.payload;
+  const canAccept = payload && !payload.done && !ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner &&
+    payload.message_id && coverActions;
   const drawPayload = () => {
     const row = line('cover-payload', [payload, cover.owner, ctx.ownerName, ctx.acceptedByName]);
 
@@ -824,10 +841,21 @@ export function coverSheet(doc, cover, context, previous = null) {
     row.append(image || kind, anchor || title);
     const credit = coverCredit(doc, payload, ctx);
     if (credit) row.append(credit);
+    const context = payload.choice_context;
+    if (canAccept && context && (context.truncated || context.body.trim() !== payload.text)) {
+      drawChoiceMessage(doc, row, context, ctx.topicId, payload.message_id);
+    }
     const acceptance = element(doc, 'span', 'cover-payload-acceptance');
     const done = payload.done;
-    acceptance.dataset.state = done ? 'done' : 'proposed';
-    if (done) {
+    acceptance.dataset.state = done?.how === 'release' ? 'live' : done ? 'done' : 'proposed';
+    if (done?.how === 'release') {
+      const route = done.message_id ? { kind: 'topic', id: done.topic_id, message: done.message_id }
+        : { kind: 'item', id: done.workspace_id, item: String(done.item) };
+      const live = linkNode(doc, '', { route, written: true });
+      live.classList.add('cover-payload-accepted');
+      live.append(glyph('kept', doc, 15), ' ', liveWords(done));
+      acceptance.append(live);
+    } else if (done) {
       const accepted = done.message_id ? linkNode(doc, '', {
         route: { kind: 'topic', id: ctx.topicId, message: done.message_id }, written: true,
       }) : element(doc, 'span');
@@ -835,7 +863,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       accepted.append(glyph('kept', doc, 15), ' Accepted');
       if (Number.isSafeInteger(done.at_ms)) accepted.append(' · ', timeNode(done.at_ms, doc));
       acceptance.append(accepted);
-    } else if (!ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner && payload.message_id && coverActions) {
+    } else if (canAccept) {
       const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');
       const status = element(doc, 'span', 'cover-answer-status');
       status.setAttribute('role', 'status');
@@ -882,6 +910,9 @@ export function coverSheet(doc, cover, context, previous = null) {
   const waits = cover.waiting ?? [];
   const isReaderWait = wait => ctx.viewer && (wait.actor_id ?? cover.owner) === ctx.viewer;
   const readerWait = waits.some(isReaderWait);
+  const choiceCard = canAccept || waits.some(wait => !wait.met && isReaderWait(wait) &&
+    (wait.ask_id || wait.go_ahead || hasChoiceOptions(wait)));
+  sheet.toggleAttribute('data-cover-choice-card', Boolean(choiceCard));
   const stands = cover.stands ? coverStands(doc, cover.stands, cover, ctx, quote, readerWait) : null;
   if (stands) {
     const row = line('cover-heading', [cover.stands, cover.chart_asks, view?.nature, coverFoldParts.has(stands) && coverWaitPositions.has(stands)]);
@@ -978,7 +1009,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     const destination = wait === newest && choiceLabels?.length
       ? new Intl.ListFormat('en', { type: 'conjunction' }).format(choiceLabels) : null;
     const row = line('cover-wait', [written, cover.owner, quote ? index : null, destination]);
-    row.dataset.waitMet = String(met === true);
+    row.dataset.waitMet = row.dataset.waitRecorded = String(met === true);
+    if (!met && wait.ask_id && wait.actor_id === ctx.viewer) row.dataset.questionSource = wait.ask_id;
     // The cover keeps the author's original question when the linked message is edited.
     if (!met && !ctx.readOnly && wait.actor_id === ctx.viewer && (wait.go_ahead || wait.options?.length) &&
         wait.ask_id && Number.isSafeInteger(wait.ask_seq) && wait.revision === 1 && !wait.go_ahead_changed) {
@@ -986,6 +1018,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.dataset.askSeq = String(wait.ask_seq);
       row.dataset.askRevision = String(wait.revision);
     }
+    const context = wait.ask_context;
+    const ask = !met && isReaderWait(wait) && context && (context.truncated || context.body.trim() !== wait.text)
+      ? context : null;
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
     const links = words.querySelectorAll('a');
@@ -999,8 +1034,32 @@ export function coverSheet(doc, cover, context, previous = null) {
       link.classList.add('ask-choice-chip', 'cover-wait-link');
       link.textContent = linkText + (link.target === '_blank' ? ' ↗' : '');
     }
-    row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx), ' ', quotable(words, `wait.${index}`, wait.text));
-    addWaitFold(doc, row, words);
+    row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx));
+    if (ask) {
+      if (!ask.body.includes(wait.text) && ask.revision === wait.revision) {
+        row.append(' ', quotable(words, `wait.${index}`, wait.text));
+      }
+      drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id);
+    }
+    else {
+      row.append(' ', quotable(words, `wait.${index}`, wait.text));
+      if (!choiceCard || !isReaderWait(wait)) addWaitFold(doc, row, words);
+    }
+    if (wait.ask_id && wait.actor_id === ctx.viewer) {
+      watchAnswerFeedback(row, () => {
+        const settled = row.dataset.waitRecorded === 'true' || waitingAnswered(doc, wait);
+        if (row.dataset.waitMet === String(settled)) return;
+        row.dataset.waitMet = String(settled);
+        const label = row.children[0], replacement = waitsLabel(doc, wait.actor_id, { ...wait, met: settled }, ctx);
+        if (!settled && row.closest('.cover-slot-strip')) {
+          replacement.className = 'cover-slot-label';
+          replacement.textContent = 'Waiting on you';
+        }
+        label.className = replacement.className;
+        if (settled) label.dataset.state = 'done'; else delete label.dataset.state;
+        label.replaceChildren(...replacement.childNodes);
+      });
+    }
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const choices = choiceControls(doc, wait, waitContext);
@@ -1043,7 +1102,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     }
     if (isReaderWait(wait)) {
       row.classList.remove('cover-line');
-      readerWaits.push({ node: row, key: rows.get(row) });
+      readerWaits.push({ node: row, key: rows.get(row), wait });
       rows.delete(row);
       row.remove();
     }
@@ -1132,6 +1191,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     for (const { node } of availableWaits) node.remove();
     const waitSections = placeReaderWaits(doc, previous, readerWaits, waitBox, kept.waitSections);
     previous.dataset.done = sheet.dataset.done;
+    previous.toggleAttribute('data-cover-choice-card', Boolean(choiceCard));
     if (quote) previous.dataset.coverQuoteRevision = sheet.dataset.coverQuoteRevision;
     if (view) previous.dataset.coverLayout = sheet.dataset.coverLayout;
     else delete previous.dataset.coverLayout;
@@ -1177,19 +1237,34 @@ export function coverPills(doc, cover, context) {
     const row = element(doc, 'span', 'cover-item'); row.append(itemRow(doc, item)); pills.append(row);
   }
   const waiting = cover.waiting ?? [];
-  const pending = waiting.filter(wait => wait.met !== true);
-  const met = waiting.filter(wait => wait.met === true);
-  if (pending.length) {
-    const pill = waitLink(doc, '', pending[0], ctx); pill.className = 'row-pill pill-waits'; pill.dataset.state = 'waiting';
-    const count = pending.length;
-    pill.append(glyph('waits', doc, 15), element(doc, 'span', 'pill-words', `${count === 1 ? 'waits' : `${count} wait`} on ${[...new Set(pending.map(wait => whom(wait.actor_id ?? cover.owner, ctx)))].join(', ')}`));
-    pill.title = pending.map(wait => hasChoiceOptions(wait) ? wait.text : `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
-    pills.append(pill);
-  }
-  if (met.length) {
-    const pill = metWaitPill(doc, ctx, met[0], met.length);
-    pill.title = met.map(wait => wait.text).join('\n');
-    pills.append(pill);
+  const waitIndex = pills.children.length;
+  let waitPills = [], lastMet;
+  const paintWaitPills = () => {
+    const met = waiting.filter(wait => wait.met === true || waitingAnswered(doc, wait));
+    if (lastMet?.length === met.length && met.every((wait, index) => wait === lastMet[index])) return;
+    lastMet = met;
+    const pending = waiting.filter(wait => !met.includes(wait));
+    const draws = [];
+    if (pending.length) {
+      const pill = waitLink(doc, '', pending[0], ctx); pill.className = 'row-pill pill-waits'; pill.dataset.state = 'waiting';
+      const count = pending.length;
+      pill.append(glyph('waits', doc, 15), element(doc, 'span', 'pill-words', `${count === 1 ? 'waits' : `${count} wait`} on ${[...new Set(pending.map(wait => whom(wait.actor_id ?? cover.owner, ctx)))].join(', ')}`));
+      pill.title = pending.map(wait => hasChoiceOptions(wait) ? wait.text : `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
+      draws.push(pill);
+    }
+    if (met.length) {
+      const pill = metWaitPill(doc, ctx, met[0], met.length);
+      pill.title = met.map(wait => wait.text).join('\n');
+      draws.push(pill);
+    }
+    for (const pill of waitPills) pill.remove();
+    const next = pills.children[waitIndex] ?? null;
+    for (const pill of draws) pills.insertBefore(pill, next);
+    waitPills = draws;
+  };
+  if (waiting.length) {
+    if (waiting.some(wait => wait.ask_id && wait.actor_id === ctx.viewer)) watchAnswerFeedback(pills, paintWaitPills);
+    else paintWaitPills();
   }
   for (const wait of waiting) {
     const choices = choiceControls(doc, wait, ctx); if (choices) pills.append(choices);

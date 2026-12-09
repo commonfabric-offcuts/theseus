@@ -33,8 +33,8 @@ change:
   another stack (`into`, a message of that stack), or split back out (none).
   The topic's, wiki style, with who did it.
 - `cover` (stack.cover, covers.py): the dossier's cover on its first message:
-  where it stands, what waits on the outcome's owner, and its payload, whose
-  Done only the owner's own 👍 or word gives (item 624). The topic's.
+  where it stands, what waits on the outcome's owner, and its payload. Done
+  follows acceptance or a verified shipment for a preview (items 624 and 704). The topic's.
 - `aside` (stack.aside): the reader moved the dossier this message is the first
   message of below More, as far as a message (`through`), or brought it back
   (none). Theirs alone. A topic keeps starred archives in Open dossiers.
@@ -283,7 +283,7 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
         "SELECT a.* FROM message_acts a WHERE a.message_id IN (%s) AND a.owner IN ('',?) AND a.revision="
         "(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind=a.kind AND b.owner=a.owner)" % marks,
         list(message_ids) + [actor]).fetchall()
-    owners = {}
+    owners, preview_topics, preview_waits = {}, {}, {}
     for row in rows:
         kind = row["kind"]
         acts = found.setdefault(row["message_id"], dict(EMPTY))
@@ -301,6 +301,9 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
             acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
                                                row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
                                                owner_name=owner["owner_name"])
+            if actor == owner["owner_id"] and acts["cover"] and cover_values.pending_preview(acts["cover"]["payload"]):
+                preview_topics.setdefault(row["topic_id"], {})[row["message_id"]] = acts["cover"]["payload"]
+                preview_waits[row["message_id"]] = value["waiting"]
             if acts["cover"] is None and (nature := value.get("birth", {}).get("nature")):
                 acts["cover_nature"] = nature
             if source_items:
@@ -315,13 +318,20 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
             acts[kind] = json.loads(row["value"])
         else:
             acts.update(_shown(kind, row))
+            if kind == "aside":
+                boundary = json.loads(row["value"]).get("archive_boundary")
+                context.setdefault("archive_times", {})[row["message_id"]] = boundary["at_ms"] if boundary else row["at_ms"]
         acts[kind + "_revision"] = row["revision"]
     if source_items:
         from .dossier_tags import shown_tags
         for message_id, tags in shown_tags(db, actor, message_ids).items():
             found.setdefault(message_id, dict(EMPTY))["tags"] = tags
-    from .source_item_covers import bulk_sequence, project, source_sequences_by_root, sources_by_root
+    from .source_item_covers import bulk_sequence, preview_releases, project, release_destination, source_sequences_by_root, sources_by_root
     roots = context.setdefault('roots', StackRoots(db, actor))
+    live_previews = preview_releases(db, actor, preview_topics, roots)
+    for mid, done in live_previews.items():
+        cover = found[mid]["cover"]
+        found[mid]["cover"] = cover_values.shown_live_preview(cover, preview_waits[mid], mid, release_destination(db, actor, done))
     snapshots = context.setdefault('clocks', {})
     bulk = context.setdefault('bulk', {})
     dossiers = context.setdefault('dossiers', {})
@@ -332,18 +342,18 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
             by_topic.setdefault(row['topic_id'], {})[mid] = row['seq']
     for topic, topic_roots in by_topic.items():
         sources = sources_by_root(db, actor, topic, topic_roots, roots)
-        member_sequences = source_sequences_by_root(db, actor, topic, sources, roots)
+        clock_roots = sources.keys() | (topic_roots.keys() & live_previews.keys())
+        member_sequences = source_sequences_by_root(db, actor, topic, clock_roots, roots)
         if topic not in snapshots:
             snapshots[topic] = _seen_acts(db, actor, topic)
         if topic not in bulk:
             bulk[topic] = bulk_sequence(db, actor, topic)
         for mid, latest in topic_roots.items():
             acts = found.setdefault(mid, dict(EMPTY))
-            sequence = bulk[topic]
+            member_sequence = member_sequences.get(mid, 0)
+            sequence = max(bulk[topic], member_sequence)
             if mid in sources:
                 acts['cover'] = project(db, actor, mid, acts['cover'], relations=sources[mid])
-                member_sequence = member_sequences.get(mid, 0)
-                sequence = max(sequence, member_sequence)
                 # An unreadable destination alone leaves exactly the same public
                 # clock as a root with no linked item. A revocation's bulk clock
                 # still overtakes the admitted snapshot even if its rows disappear.
@@ -556,11 +566,13 @@ def dossier_members(seed, *, carried=()):
 MEMBERS = dossier_members("SELECT :root")
 
 
-# With m bound to a visible message, use the same recipient and reply rules as delivery.
-ARCHIVE_RETURN = ("m.seq>:through AND m.author_id<>:actor AND (m.addressees='[]' OR "
-                  "EXISTS (SELECT 1 FROM message_addressees a "
-                  "WHERE a.topic_id=m.topic_id AND a.actor_id=:actor AND a.seq=m.seq) OR "
-                  "EXISTS (SELECT 1 FROM messages parent WHERE parent.id=m.reply_to AND parent.author_id=:actor))")
+# Each predicate is evaluated on a visible dossier member.
+_ARCHIVE_ADDRESSED = ("EXISTS (SELECT 1 FROM message_addressees a "
+                      "WHERE a.topic_id=m.topic_id AND a.actor_id=:actor AND a.seq=m.seq)")
+ARCHIVE_RETURN = "m.seq>:through AND m.author_id<>:actor AND m.intent='ask' AND " + _ARCHIVE_ADDRESSED
+REQUESTED_ARCHIVE_RETURN = ("m.seq>:through AND m.author_id<>:actor AND (m.addressees='[]' OR "
+                            + _ARCHIVE_ADDRESSED + " OR EXISTS (SELECT 1 FROM messages parent "
+                            "WHERE parent.id=m.reply_to AND parent.author_id=:actor))")
 
 
 def human_reader(db, actor, context):
@@ -570,10 +582,11 @@ def human_reader(db, actor, context):
     return context["human_reader"]
 
 
-def _dossier_totals(db, actor, root, *, return_after=None):
+def _dossier_totals(db, actor, root, *, return_after=None, requested=False):
     latest_other = "max(CASE WHEN m.author_id<>:actor THEN m.seq END)"
     if return_after is not None:
-        latest_other = "max(CASE WHEN " + ARCHIVE_RETURN + " THEN m.seq END)"
+        condition = REQUESTED_ARCHIVE_RETURN if requested else ARCHIVE_RETURN
+        latest_other = "max(CASE WHEN " + condition + " THEN m.seq END)"
     return db.execute(MEMBERS + " SELECT max(m.seq), " + latest_other + ", count(*)"
                       " FROM members p CROSS JOIN messages m ON m.id=p.id",
                       {"root": root, "actor": actor, "through": return_after}).fetchone()
@@ -582,7 +595,7 @@ def _dossier_totals(db, actor, root, *, return_after=None):
 def _position_dossier(db, actor, root, acts, roots, context):
     through = acts["aside"]
     if through is not None and not acts.get("trashed") and human_reader(db, actor, context):
-        return _dossier_totals(db, actor, root, return_after=through)[:2]
+        return _dossier_totals(db, actor, root, return_after=through, requested=bool(acts.get("archived_by")))[:2]
     return _dossier(db, actor, root, archive_roots=roots if through is not None else None)
 
 
@@ -835,6 +848,17 @@ def stack_positions(db, actor, items, *, context=None):
     stars, places, positions, result = {}, {}, {}, {}
     root_ids = {item['id']: roots.root(item['id']) for item in items}
     root_acts = current_acts(db, actor, list(dict.fromkeys(root_ids.values())), context=context)
+    from .dossier_archive import archive_signals
+    archive_times = context.get("archive_times", {})
+    archived = {}
+    if archive_times and human_reader(db, actor, context):
+        for item in items:
+            root = root_ids[item["id"]]
+            acts = root_acts.get(root, EMPTY)
+            if acts["aside"] is not None and not (acts.get("archived_by") or acts.get("trashed")):
+                archived.setdefault(item["topic_id"], {})[root] = archive_times[root]
+    for topic, times in archived.items():
+        archive_signals(db, actor, topic, times, context)
     for item in items:
         topic = item["topic_id"]
         if topic not in stars:
@@ -851,6 +875,7 @@ def stack_positions(db, actor, items, *, context=None):
             if through is not None and root not in aggregates:
                 aggregates[root] = _position_dossier(db, actor, root, acts, roots, context)
             latest, others = aggregates[root] if through is not None else (0, None)
+            returned_at, release = context.get("archive_signals", {}).get(root, (None, None))
             # The dossier's name and its cover (items 470, 624) ride with its place, so a page holding only its
             # replies shows them; read as this reader reads its first message, the root they can see.
             from .dossier_move import move_fields
@@ -871,7 +896,8 @@ def stack_positions(db, actor, items, *, context=None):
                                "cover": acts["cover"], "cover_revision": acts["cover_revision"],
                                "cover_read_seq": acts.get("cover_read_seq", 0),
                                "cover_refresh_revision": acts["cover_refresh_revision"],
-                               "below": through is not None and (others is None or others <= through),
+                               "below": through is not None and returned_at is None and (others is None or others <= through),
+                               **({"archive_release": release} if release else {}),
                                "at": {"messages": latest, "acts": acts_at[topic]}}
         result[item["id"]] = positions[root]
     return result
@@ -1128,6 +1154,7 @@ class Stacks:
             prior = dict(prior)
             order_after = prior.pop("order_after", None)
             hide_undo = prior.pop("hide_undo", None)
+            prior.pop("archive_boundary", None)
             if "key" in value:
                 current_order = dossier_order.rank(db, actor, message["topic_id"], message["id"])
                 moved = order_after is not None and current_order != order_after
@@ -1152,6 +1179,11 @@ class Stacks:
             same = same and order["key"] == (order["entry_key"] if value["key"] is None else value["key"])
         if kind == "aside" and "key" in value:
             same = same and dossier_order.rank(db, actor, message["topic_id"], message["id"])["key"] == value["key"]
+        if same and kind == "aside" and through is not None and not prior.get("request") and human_reader(db, actor, {}):
+            # A cover or release can bring the dossier back without sending
+            # any messages. Archiving it again still needs a new boundary.
+            from .dossier_archive import returned_archive
+            same = not returned_archive(db, actor, message, current)
         if same:
             return dict(result, **value, **{expected_name: current, "changed": False}), []
         revision = current + 1
@@ -1162,6 +1194,16 @@ class Stacks:
         update_order = True
         if kind == "aside":
             mid, topic_id = message["id"], message["topic_id"]
+            if through is not None and "key" in value and human_reader(db, actor, {}):
+                # The positional Undo restores the previous archive, including
+                # the boundary at which it was waiting for new activity.
+                from .dossier_archive import archive_boundary
+                previous = db.execute("SELECT value FROM message_acts WHERE message_id=? AND kind='aside'"
+                                      " AND owner=? AND revision=?", (mid, actor, current - 1)).fetchone()
+                if previous:
+                    before = json.loads(previous["value"])
+                    if before["through"] == through and before.get("keep") == value.get("keep"):
+                        recorded = dict(recorded, archive_boundary=dict(archive_boundary(db, actor, mid, current - 1)))
             if through is None and prior.get("keep"):
                 recorded = dict(value, hide_undo={
                     "through": prior["through"], "order": dossier_order.rank(db, actor, topic_id, mid),

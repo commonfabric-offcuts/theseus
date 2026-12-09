@@ -20,9 +20,11 @@ a named reply counts because it is the owner's own reply to that message. Until 
 import json
 from contextlib import closing
 
+from .choice_context import choice_context
 from .contract import READABLE, Refusal, _identifier
 from .health import HEALTH_ACTOR
 from .message_edit import revision, withheld
+from .removal import ACTIVE
 from .whispers import VISIBLE
 
 # What an empty cover stands at: the act's value before anyone wrote one, and after every field is cleared.
@@ -309,6 +311,10 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
     # Only the asked person gets the answer fence. Check the recorded recipients
     # and visibility rather than trusting cover text.
     human = db.execute("SELECT kind FROM actors WHERE id=?", (actor,)).fetchone()[0] == "human"
+    if human and actor == owner and not archived and payload and not payload.get("done") and payload.get("message_id"):
+        context = choice_context(db, actor, payload["message_id"])
+        if context is not None:
+            payload["choice_context"] = context
     for wait in waiting:
         # Both recorded sources are reader-scoped. A hidden first source can
         # fall through to the visible Ask; neither identifier leaks in a link.
@@ -323,6 +329,9 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
                 wait["ask_seq"] = source["seq"]
         if not human or wait.get("actor_id") != actor or not wait.get("ask_id"):
             continue
+        context = choice_context(db, actor, wait["ask_id"], ask=True)
+        if context is not None:
+            wait["ask_context"] = context
         ask = db.execute("SELECT m.addressees," + revision() + " AS message_revision "
                          "FROM messages m WHERE m.id=:id AND m.go_ahead=1 AND " + VISIBLE,
                          {"id": wait["ask_id"], "actor": actor}).fetchone()
@@ -374,12 +383,35 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
         cover["quote_wait_indices"] = quote_wait_indices
     return cover
 
+
+def preview_wait(wait, payload, root, owner):
+    """A linked Ask and a separate wait still need their own answer."""
+    return ((wait.get("actor_id") or owner) == owner and not wait.get("ask_id")
+            and (wait.get("message_id") or root) == payload["message_id"])
+
+
+def pending_preview(payload):
+    return payload is not None and payload["kind"] in ("preview", "page") and not payload.get("done")
+
+
+def shown_live_preview(cover, authored_waits, root, done):
+    payload, owner = cover["payload"], cover["owner"]
+    waiting, indices = [], []
+    positions = cover.get("quote_wait_indices", range(len(cover["waiting"])))
+    for index, wait in zip(positions, cover["waiting"]):
+        if not preview_wait(authored_waits[index], payload, root, owner):
+            waiting.append(wait)
+            indices.append(index)
+    projected = dict(cover, payload=dict(payload, done=done), waiting=waiting)
+    if len(waiting) != len(cover["waiting"]):
+        projected["quote_wait_indices"] = indices
+    return projected
+
+
 def payload_images(db, actor, covers):
     """Project visible payload source credits and verified image descriptors for the page."""
     from .file_tags import FILE_AVAILABLE
     from .media import INLINE_TYPES
-    from .removal import ACTIVE
-
     payloads = [cover["payload"] for cover in covers if cover and cover.get("payload")]
     ids = sorted({payload["message_id"] for payload in payloads
                   if payload.get("message_id") and not withheld(payload["message_id"])})

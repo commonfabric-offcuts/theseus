@@ -1379,7 +1379,7 @@ export class Reader {
     paintRemoval(originText, source, document, true);
     this.sourceBody.classList.toggle('retracted-message', source.removal?.kind === 'retracted');
     this.$('reader-origin').replaceChildren(originText);
-    const question = questionPill(document, source, { nameOf: id => this.callbacks.actorName?.(id) ?? id,
+    const question = questionPill(document, source, { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id,
       resolve: this.callbacks.resolveQuestion, busy: this.callbacks.resolvingQuestion?.(source.source_ref.id) });
     if (question) this.$('reader-origin').append(' ', question);
     paintAnswerLinks(this.$('reader-origin'), source);

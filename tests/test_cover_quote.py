@@ -90,18 +90,20 @@ class CoverQuoteCase(CoverCase):
             return self.post(text, actor=author, reply_to=root, intent="ask", addressees=["owner"], ask_wait=wait)
 
         ask_a = ask("agent-a", "First question")
-        ask("agent-b", "Second question")
+        ask_b = ask("agent-b", "Second question")
         args = {"topic_id": "t1"}
-        expected = {author: {"count": 1, "first": root} for author in ("agent-a", "agent-b")}
+        expected = {author: {"count": 1, "first": root, "first_message_id": message, "first_is_question": True,
+                             "wait_counts": {"questions": 1, "to_accept": 0}}
+                    for author, message in (("agent-a", ask_a), ("agent-b", ask_b))}
         self.assertEqual(self.store.view("owner", "topic_opening", args)["feed"]["counts"]["waiting_by_author"], expected)
         self.assertEqual(self.store.view("owner", "topic_unread", {**args, "agent_attention": True})
                          ["agent_attention"]["waiting_by_author"], expected)
         self.assertEqual(self.store.view("agent-a", "topic_dossier_counts", args)["counts"]["waiting_by_author"], {})
         self.committed(self.command("message.withdraw", target={"message_id": ask_a}, actor="agent-a"))
         self.assertEqual(self.store.view("owner", "topic_dossier_counts", args)["counts"]["waiting_by_author"],
-                         {"agent-b": {"count": 1, "first": root}})
+                         {"agent-b": expected["agent-b"]})
         self.assertEqual(self.store.view("owner", "topic_unread", {**args, "agent_attention": True})
-                         ["agent_attention"]["waiting_by_author"], {"agent-b": {"count": 1, "first": root}})
+                         ["agent_attention"]["waiting_by_author"], {"agent-b": expected["agent-b"]})
 
     def test_structured_quote_keeps_the_exact_field_and_revision(self):
         root, reply, _ = self.dossier()
