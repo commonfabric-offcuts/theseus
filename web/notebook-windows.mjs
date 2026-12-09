@@ -1,6 +1,7 @@
 import { DeckPage } from './deck-page.mjs';
 import { FloatingWindow, raiseWindowGroup } from './floating-window.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
+import { showNotebookChanges } from './notebook-sheet.mjs';
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
 import { routeHref } from './topic-navigation.mjs';
 import { cardText, textCard } from './deck.mjs';
@@ -115,6 +116,9 @@ class NotebookWindow {
     const page = this.page = owner.make(this.id, host, {
       title: this.heading, eyebrow: node(owner.doc, 'span', ''), description: node(owner.doc, 'span', ''),
     }, options.mode ?? 'cards', () => owner.close(this, { deleted: true }));
+    page.changes = node(owner.doc, 'div', 'notebook-sheet-changes');
+    page.changes.hidden = true;
+    host.prepend(page.changes);
     page.keyScope = target => frame.panel.contains(target);
     page.menuCurrent = () => this.current();
     page.menuExtras = place => place === 'afterImage' ? [this.fullPageItem()] : [];
@@ -283,8 +287,8 @@ class NotebookWindow {
 }
 
 export class NotebookWindows {
-  constructor({ layer, api, bootstrap, scope, make, current, openFull, openMobile, readPage, created }) {
-    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, readPage, created });
+  constructor({ layer, api, bootstrap, scope, make, current, openFull, openMobile, readPage, readSource, created }) {
+    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, readPage, readSource, created });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(desktopQuery);
@@ -314,6 +318,9 @@ export class NotebookWindows {
       event.preventDefault(); event.stopPropagation(); open.requestClose();
     }, options);
     this.win.addEventListener('focus', () => this.refresh(), options);
+    this.doc.addEventListener('visibilitychange', () => {
+      for (const entry of this.windows.values()) this.saw(entry);
+    }, options);
   }
 
   href(page) { return routeHref({ kind: 'cards', id: page.item, ...(page.mode === 'text' && { view: 'text' }) }); }
@@ -322,11 +329,11 @@ export class NotebookWindows {
     if (!this.current() || !this.desktop.matches) return false;
     const existing = this.windows.get(id);
     if (existing) {
+      if (!options.saved) existing.focus();
       await existing.loading;
       if (!existing.current()) return false;
       if (options.mode) existing.page.switchView(options.mode);
       if (options.card) existing.page.pickCardId(options.card);
-      if (!options.saved) existing.focus();
       return existing.loading;
     }
     if (this.windows.size >= windowLimit) return false;
@@ -413,16 +420,25 @@ export class NotebookWindows {
       page?.writing?.journalPending || page?.writing?.journalError));
   }
 
-  saw(entry) {
-    const source = entry.page?.writing?.base?.source;
-    if (!entry.current() || entry.frame.state.folded || !source || source === entry.lastRead) return;
+  async saw(entry) {
+    const base = entry.page?.writing?.base, source = base?.source, revision = base?.revision;
+    if (!entry.current() || entry.frame.state.folded || entry.frame.panel.hidden ||
+        !source || revision <= (entry.readAt ?? 0)) return;
     if (this.doc.visibilityState !== 'visible' || !this.doc.hasFocus()) return;
-    entry.lastRead = source;
-    this.readPage(source).catch(error => {
-      if (!entry.current() || entry.lastRead !== source) return;
-      entry.lastRead = null;
-      entry.page.say(error.message, 'attention', () => this.saw(entry));
-    });
+    const opening = entry.readAt === undefined;
+    entry.readAt = revision;
+    if (base.own && !opening) return;
+    const live = () => entry.current() && entry.readAt === revision;
+    const say = words => {
+      if (!live()) return;
+      entry.page.say(words, 'attention', () => { entry.readAt = undefined; return this.saw(entry); });
+    };
+    let since;
+    try { since = await this.readPage(source); }
+    catch (error) { say(error.message); return; }
+    if (!opening || since == null || !live()) return;
+    await showNotebookChanges(entry.page, source, since, this.readSource, live,
+      (tag, name, words) => node(this.doc, tag, name, words), say);
   }
 
   async refresh() {
@@ -463,8 +479,22 @@ export class NotebookWindows {
         await Promise.all(jobs.map(({ id, state, mode }) => this.open(id, { saved: state, mode: mode === 'text' ? 'text' : 'cards' })));
       } finally { this.restoring = false; }
     }
-    if (!this.draft && draft?.scope && (hasTitle(draft.title) || hasTitle(draft.words) || draft.pending || draft.attachments?.length))
-      this.start(draft.scope, { kept: draft });
+    if (!this.draft && this.validDraft(draft)) this.start(draft.scope, { kept: draft });
+  }
+
+  validDraft(draft) {
+    if (!draft || !['topic', 'workspace'].includes(draft.scope?.kind) || typeof draft.scope.id !== 'string' ||
+        typeof draft.title !== 'string' || typeof draft.words !== 'string' ||
+        !Array.isArray(draft.attachments) || !Array.isArray(draft.images)) return false;
+    const request = draft.pending;
+    if (!request) return hasTitle(draft.title) || hasTitle(draft.words) || Boolean(draft.attachments.length);
+    const { authority_id, authority_epoch } = this.bootstrap.authority;
+    const authority = request.expected?.authority, scope = request.target?.owner_scope;
+    return request.v === 1 && request.kind === 'memory.create' && request.instance_id === this.bootstrap.instance_id &&
+      typeof request.operation_id === 'string' && typeof request.target?.item_id === 'string' &&
+      scope?.kind === draft.scope.kind && scope.id === draft.scope.id &&
+      authority?.authority_id === authority_id && authority.authority_epoch === authority_epoch &&
+      typeof request.args?.title === 'string' && typeof request.args.body === 'string' && Array.isArray(request.args.attachments);
   }
 
   dispose() {

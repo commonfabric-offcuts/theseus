@@ -9708,6 +9708,7 @@ function notebookWindowsOf() {
     openFull: page => openDestination({ kind: 'cards', id: page.item, ...(page.mode === 'text' && { view: 'text' }) }, 'the Notebook page'),
     openMobile: (id, options) => notebookSheetOf().open(id, { ...options, mode: 'cards', fullScreen: true }),
     readPage: async source => (pageReads ?? pageHere?.reads)?.opened(source),
+    readSource: ref => pipelineView('source', ref),
     created: (id, scope) => {
       if (scope.kind === 'topic' && scope.id === topic?.id) panes.things?.createdNotebookPage?.(id);
       else if (scope.kind === 'workspace' && scope.id === outcomeReferences?.scope) outcomeReferences.createdNotebookPage(id);

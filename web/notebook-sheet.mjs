@@ -28,6 +28,18 @@ import { panes } from './panes.mjs';
 import { departing, railRowFor, land, rowRect, openFrom } from './paper-flight.mjs';
 import { notebookSheetSwipe } from './notebook-sheet-swipe.mjs';
 
+export async function showNotebookChanges(page, source, since, readSource, live, node, say) {
+  let earlier;
+  try { earlier = await readSource({ ...source.source_ref, revision: since }); }
+  catch (error) { say(`What changed since revision ${since} could not be read. ${error.message}`); return; }
+  if (!live()) return;
+  const changes = node('details', 'source-changes'); changes.open = false;
+  const shown = node('div', 'notebook-sheet-changes-body');
+  changes.append(node('summary', '', `What changed since you read revision ${since}`), shown);
+  paintChanges(shown, earlier.body ?? '', source.body ?? '', page.host.ownerDocument);
+  page.changes.replaceChildren(changes); page.changes.hidden = false;
+}
+
 const RETURN = 'notebook-return';
 // The card box a page had open when it was let go (another page, a move, a reload), opened again with it.
 const WRITING = 'notebook-writing:';
@@ -479,15 +491,7 @@ export class NotebookSheet {
     let since;
     try { since = await reads.opened(source); } catch (error) { say(error.message); return; }
     if (!opening || since === null || !live()) return;
-    let earlier;
-    try { earlier = await this.source({ ...source.source_ref, revision: since }); }
-    catch (error) { say(`What changed since revision ${since} could not be read. ${error.message}`); return; }
-    if (!live()) return;
-    const changes = this.node('details', 'source-changes'); changes.open = false;
-    const shown = this.node('div', 'notebook-sheet-changes-body');
-    changes.append(this.node('summary', '', `What changed since you read revision ${since}`), shown);
-    paintChanges(shown, earlier.body ?? '', source.body ?? '', this.doc);
-    page.changes.replaceChildren(changes); page.changes.hidden = false;
+    await showNotebookChanges(page, source, since, this.source, live, this.node, say);
   }
   dismissBySwipe() {
     const page = this.current;

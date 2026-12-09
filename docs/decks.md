@@ -677,16 +677,17 @@ bubble without a count.
 
 ## Where it opens
 
-A page opens in its own Notebook dialog (871, `web/notebook-sheet.mjs`),
-beside a topic feed by default at 1280px or wider, or over the page otherwise.
-An explicit Wide choice persists for the session. This applies wherever a page is
-opened as it stands: a card of the topic's own Notebook, a row of the right
-rail's Notebook (the topic's, or the outcome's), a row on the
-outcome's own page, a link to a page as it stands, the pencil that starts a
-page (its first card ready to write), and Edit page in the ⋯ of the Reader
-showing a page at a revision. Over the outcome's own page, which has no feed,
-it comes up over that page. A link to a page at a revision still opens it in
-the Reader, or in place on its outcome's page, to read.
+A live Notebook link opens the existing editor in a floating window on a
+desktop with a fine pointer (item 711). A second press of the same link raises
+that window. The title edits in place, and a still press on the clear part of
+the header folds it. The footer gives the editor's current keys and a link to
+the full page. At 760 px or below, and on a coarse pointer, the same editor
+opens in full-screen Cards with ‹ Back and 44 px controls. Links to specific
+revisions still open those revisions for reading.
+
+An explicit Side by side opening can still dock the Notebook dialog
+(871, `web/notebook-sheet.mjs`) beside a topic feed at 1280 px or wider.
+Its Wide choice persists for the session.
 
 The sheet's fixed header (887) shows the title, save dot and last confirmation
 time, Rename (✎), then a stateful Star (☆/★). Rename is absent for a reader who

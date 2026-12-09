@@ -29,6 +29,13 @@ try {
     divergence_reason: 'A picture for the shared stack check.', body: 'The garden picture.',
     attachments: [{ name: 'Garden.png', png: [800, 540] }] });
   assert.equal(image.status, 'committed', JSON.stringify(image));
+  const cover = await control({ method: 'stack_act', kind: 'stack.cover',
+    sender: agent, message_id: image.result.message_id, operation_id: '711-cover',
+    args: { nature: 'Build', stands: 'The live garden notebook.', payload: {
+      kind: 'page', text: 'Open the garden note', message_id: image.result.message_id,
+      link: origin + '/?topic=t1&page=' + one,
+    } } });
+  assert.equal(cover.status, 'committed', JSON.stringify(cover));
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   for (const layout of ['paper', 'bookends', 'phone', 'coarse']) {
     const phone = layout === 'phone', touch = phone || layout === 'coarse';
@@ -36,7 +43,7 @@ try {
       colorScheme: layout === 'paper' ? 'light' : 'dark', hasTouch: touch, isMobile: phone, reducedMotion: 'reduce' });
     const runtimeErrors = [];
     page = await context.newPage();
-    page.on('pageerror', error => runtimeErrors.push(error.message));
+    page.on('pageerror', error => runtimeErrors.push(error.stack));
     page.setDefaultTimeout(9_000);
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
@@ -51,7 +58,8 @@ try {
     };
     const section = await openRail();
     const row = id => section.locator('a[data-page-id="' + id + '"]');
-    await row(one).click();
+    if (layout === 'paper') await page.getByRole('link', { name: 'Open the garden note', exact: true }).click();
+    else await row(one).click();
     const garden = touch ? page.locator('#notebook-sheet-dialog[open]') : page.locator(panels + '[data-notebook-page="' + one + '"]');
     await garden.locator(firstCard).first().waitFor();
     assert.equal(await page.locator(panels).count(), touch ? 0 : 1);
@@ -67,15 +75,18 @@ try {
       await garden.waitFor({ state: 'hidden' });
     } else {
       const words = garden.locator(firstCard).first();
+      await garden.getByRole('button', { name: 'This page', exact: true }).waitFor();
+      await page.evaluate(() => document.fonts.ready.then(() => true));
       const point = await words.evaluate(element => {
         const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
         const range = document.createRange();
         range.setStart(text, 3);
         range.setEnd(text, 4);
         const { x, y, width, height } = range.getBoundingClientRect();
-        return { x: x + width / 4, y: y + height / 2 };
+        const box = element.getBoundingClientRect();
+        return { x: x - box.x + width / 4, y: y - box.y + height / 2 };
       });
-      await page.mouse.click(point.x, point.y);
+      await words.click({ position: point });
       const field = garden.locator('textarea.deck-editor');
       await field.waitFor();
       assert.equal(await field.evaluate(el => el.selectionStart), 'Watering\n'.length + 3);
@@ -95,12 +106,30 @@ try {
       await garden.locator('.floating-window-title').click();
       assert.equal(await garden.getAttribute('data-folded'), 'false');
       await garden.locator(firstCard).first().waitFor();
+
+      await garden.locator('.deck-card').first().focus();
+      await page.keyboard.press('Enter');
+      await field.fill('A card below');
+      await page.keyboard.press('Escape');
+      await garden.getByText('A card below', { exact: true }).waitFor();
+      await garden.locator('.deck-card').filter({ hasText: 'A card below' }).focus();
+      await page.keyboard.press('Alt+Enter');
+      await field.fill('A card above');
+      await page.keyboard.press('Escape');
+      assert.deepEqual(await garden.locator('.deck-title').allTextContents(),
+        ['Watering', 'A card above', 'A card below', 'Soil']);
+      await garden.getByText('A card below', { exact: true }).click();
+      await field.fill('A card below\n\nWords to split');
+      await field.evaluate(el => el.setSelectionRange(el.value.indexOf('Words'), el.value.length));
+      await page.keyboard.press('Meta+Enter');
+      assert.equal((await field.inputValue()).trim(), 'Words to split');
+      await page.keyboard.press('Escape');
+      await garden.getByText('Words to split', { exact: true }).waitFor();
       await row(two).click();
       const second = page.locator(panels + '[data-notebook-page="' + two + '"]');
       await second.locator(firstCard).first().waitFor();
-      const thumb = page.locator('.message-card[data-id="' + image.result.message_id + '"] .card-image img');
-      await thumb.focus();
-      await page.keyboard.press('Enter');
+      const thumb = page.locator('#things [data-rail-image] img').first();
+      await thumb.click();
       const picture = page.locator('.image-window');
       await picture.locator('.floating-window-body img').waitFor();
       assert.equal(await page.locator('#message-windows>.floating-window').count(), 3);
@@ -112,6 +141,22 @@ try {
       await garden.getByRole('button', { name: 'Close, keeping your writing' }).click();
       await second.getByRole('button', { name: 'Close, keeping your writing' }).click();
       await picture.getByRole('button', { name: 'Close window' }).click();
+      if (layout === 'paper') {
+        await row(one).click();
+        await garden.locator(firstCard).first().waitFor();
+        const drag = await band.boundingBox();
+        await page.mouse.move(drag.x + 315, drag.y + 20);
+        await page.mouse.down();
+        await page.mouse.move(drag.x + 260, drag.y - 20, { steps: 8 });
+        await page.mouse.up();
+        const moved = await garden.boundingBox();
+        assert.ok(moved.x < drag.x - 35 && moved.y < drag.y - 20);
+        assert.equal(await garden.getAttribute('data-folded'), 'false');
+        await page.reload();
+        await garden.locator(firstCard).first().waitFor();
+        assert.deepEqual(await garden.boundingBox(), moved);
+        await garden.getByRole('button', { name: 'Close, keeping your writing' }).click();
+      }
       // Keep the fixture title and body predictable for the next layout.
       const reset = await control({ method: 'agent_view', sender: agent, name: 'memory_current', args: { item_id: one } });
       if (reset.source_ref?.revision) {
@@ -150,6 +195,36 @@ try {
     await made.getByRole('button', { name: touch ? 'Back, keeping your writing' : 'Close, keeping your writing' }).click();
     const after = await openRail();
     await after.locator('.things-list a.row').first().filter({ hasText: 'New ' + layout }).waitFor();
+    if (await page.locator('#things-open').isVisible() &&
+        await page.locator('#things-open').getAttribute('aria-expanded') === 'true')
+      await page.keyboard.press('Escape');
+    const compose = async () => {
+      await page.locator('#new-message').click();
+      const composer = page.locator('#new-message-sheet[open]');
+      await composer.getByRole('tab', { name: 'Note' }).click();
+      await composer.locator('#inline-note-page').selectOption('');
+      return composer;
+    };
+    let composer = await compose();
+    await composer.getByRole('button', { name: 'Start page' }).click();
+    await first.waitFor();
+    assert.equal(await first.inputValue(), '');
+    await page.keyboard.press('Escape');
+    await draft.waitFor({ state: 'hidden' });
+    composer = await compose();
+    await composer.locator('#inline-writing-body').fill('From composer ' + layout + '\n\nKept from the composer');
+    await composer.getByRole('button', { name: 'Start page' }).click();
+    assert.equal(await first.inputValue(), 'From composer ' + layout + '\n\nKept from the composer');
+    await draft.getByRole('textbox', { name: 'Page title' }).fill('Titled ' + layout);
+    await page.keyboard.press('Enter');
+    await made.getByRole('button', { name: 'Edit page title: Titled ' + layout }).waitFor();
+    const editing = made.locator('.deck-editor');
+    await editing.waitFor();
+    assert.match(await editing.inputValue(), /Kept from the composer/);
+    await page.keyboard.press('Escape');
+    await made.getByRole('button', { name: touch ? 'Back, keeping your writing' : 'Close, keeping your writing' }).click();
+    composer = await compose();
+    assert.equal(await composer.locator('#inline-writing-body').inputValue(), '');
     assert.deepEqual(runtimeErrors, []);
     report.push({ layout, passed: true });
     await context.close();
