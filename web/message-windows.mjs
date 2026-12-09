@@ -33,6 +33,7 @@ export class MessageWindows {
     this.desktop = this.win.matchMedia(DESKTOP);
     this.windows = new Map();
     this.moved = new Map();
+    this.coverTearouts = new Map();
     this.coverSheets = new WeakMap();
     this.unrestored = new Map();
     this.sequence = 0;
@@ -101,9 +102,11 @@ export class MessageWindows {
       Array.isArray(records) && records.some(record => record?.seen > recent))
       .map(([topic, records]) => [topic, records.filter(record => record?.seen > recent).slice(0, LIMIT)]));
     if (this.windows.size || this.unrestored.size) saved[this.topicId] = [
-      ...Array.from(this.windows.values(), ({ id, dossier, cover, x, y, width, height, folded, foldedThrough, seen, openedThrough, priorUnread }) =>
+      ...Array.from(this.windows.values(), ({ id, dossier, cover, x, y, width, height, folded, foldedThrough, seen, openedThrough, priorUnread, tornFromCover }) =>
         ({ id, dossier, x, y, width, height, folded, foldedThrough, seen,
-          ...(cover && { cover: true, openedThrough, priorUnread: [...priorUnread] }) })),
+          ...(tornFromCover && { tornFromCover }),
+          ...(cover && { cover: true, openedThrough, priorUnread: [...priorUnread],
+            tornOut: [...this.coverTearouts].filter(([, root]) => root === id).map(([message]) => message) }) })),
       ...this.unrestored.values(),
     ].slice(0, LIMIT);
     else delete saved[this.topicId];
@@ -165,7 +168,9 @@ export class MessageWindows {
   }
 
   canPop(item) {
-    return this.desktop.matches && this.eligible(item) && !this.moved.has(item.id);
+    if (!this.desktop.matches || !this.eligible(item)) return false;
+    const moved = this.moved.get(item.id);
+    return !moved || Boolean(moved.window.cover);
   }
 
   popOut(id) {
@@ -219,12 +224,17 @@ export class MessageWindows {
     const item = this.messages().get(id);
     if (!this.desktop.matches || !this.eligible(item)) return null;
     const existing = this.moved.get(id);
-    if (existing) { this.raise(id, focus); return existing.window; }
+    if (existing && !existing.window.cover) { this.raise(id, focus); return existing.window; }
     if (!this.canOpen()) return null;
-    const entry = this.materialize(item);
-    if (!entry?.isConnected) return null;
+    const entry = existing?.entry ?? this.materialize(item);
+    if (!entry?.isConnected || existing && this.entry(id) !== entry) return null;
     const dossier = item.stack_position?.root_id ?? item.id;
     const index = this.panel(id, dossier, saved);
+    const tornFromCover = saved ? saved.tornFromCover : existing?.window.id;
+    if (tornFromCover === dossier) {
+      index.tornFromCover = dossier;
+      this.coverTearouts.set(id, dossier);
+    }
     const { actions, footer } = index;
     index.update = element(this.doc, 'button', 'message-window-update');
     actions.prepend(index.update, this.moreButton(id, index));
@@ -235,7 +245,7 @@ export class MessageWindows {
     index.thumbs = thumbs;
     history.onclick = () => void this.loadHistory(index, this.earlier(index.dossier));
     this.add(index);
-    this.move(index, item, entry, true);
+    this.move(index, item, entry, true, existing);
     this.paint(index);
     this.place(index, { rect, point, saved, focus });
     if (load) void this.loadHistory(index);
@@ -361,8 +371,14 @@ export class MessageWindows {
 
   place(index, { rect, point, saved, focus }) {
     const box = index.panel.getBoundingClientRect();
-    const place = saved ?? (point ? { x: point.x - clamp(point.grabX, 12, box.width - 12), y: point.y - point.grabY }
-      : this.beside(rect ?? this.list.getBoundingClientRect(), box, index));
+    let place = saved;
+    if (!place && point) {
+      const header = point.headerGrab && (index.cardHeader ?? index.header).getBoundingClientRect();
+      const grabX = point.grabX + (header ? header.left - box.left : 0);
+      const grabY = point.grabY + (header ? header.top - box.top : 0);
+      place = { x: point.x - clamp(grabX, 12, box.width - 12), y: point.y - grabY };
+    }
+    place ??= this.beside(rect ?? this.list.getBoundingClientRect(), box, index);
     this.position(index, place.x, place.y, true);
     this.sync();
     this.layout();
@@ -410,6 +426,9 @@ export class MessageWindows {
     if (existing) { this.raiseCover(existing, focus); return existing; }
     if (!this.canOpen()) return null;
     const index = this.panel(rootId, rootId, saved, data);
+    if (Array.isArray(saved?.tornOut)) {
+      for (const id of saved.tornOut) if (typeof id === 'string' && id !== rootId) this.coverTearouts.set(id, rootId);
+    }
     const { actions, body, footer } = index, doc = this.doc;
     index.more = this.moreButton(rootId, index);
     actions.prepend(index.more);
@@ -560,13 +579,15 @@ export class MessageWindows {
     return { x, y };
   }
 
-  move(index, item, entry, root = false) {
-    const doc = this.doc, line = element(doc, 'div', 'message-window-reference');
+  move(index, item, entry, root = false, previous = null) {
+    const doc = this.doc, line = previous?.line ?? element(doc, 'div', 'message-window-reference');
     Object.assign(line.dataset, { id: item.id, seq: String(item.seq), exchangePlaceholder: '',
       windowReference: root ? 'message' : 'reply' });
-    const jump = element(doc, 'button', 'message-window-jump');
-    jump.onclick = () => this.raise(item.id, true);
-    line.append(jump);
+    const jump = previous?.jump ?? element(doc, 'button', 'message-window-jump');
+    if (!previous) {
+      jump.onclick = () => this.raise(item.id, true);
+      line.append(jump);
+    }
     if (root) {
       const back = element(doc, 'button', 'message-window-return choice-chip', 'Bring back');
       back.onclick = () => this.close(item.id, true);
@@ -575,10 +596,11 @@ export class MessageWindows {
     const card = opened(entry);
     const focus = entry.contains(doc.activeElement) ? doc.activeElement : null;
     const selection = typeof focus?.selectionStart === 'number' ? [focus.selectionStart, focus.selectionEnd, focus.selectionDirection] : null;
-    const feedHeight = card.getBoundingClientRect().height;
-    const feedScroll = card.scrollTop, feedRevision = revisionOf(item);
+    const feedHeight = previous?.feedHeight ?? card.getBoundingClientRect().height;
+    const feedScroll = previous?.feedScroll ?? card.scrollTop, feedRevision = previous?.feedRevision ?? revisionOf(item);
     this.moving(entry);
-    entry.replaceWith(line);
+    if (previous) this.detachCard(item.id);
+    else entry.replaceWith(line);
     entry.hidden = false;
     entry.dataset.floatingEntry = '';
     if (root) entry.dataset.floatingRoot = '';
@@ -610,7 +632,7 @@ export class MessageWindows {
     this.paintAuthor?.(card, item);
   }
 
-  returnCard(id) {
+  detachCard(id) {
     const moved = this.moved.get(id);
     if (!moved) return;
     this.closeAgentCard?.(moved.entry);
@@ -630,6 +652,12 @@ export class MessageWindows {
     delete moved.entry.dataset.coverWindowEntry;
     delete moved.entry.dataset.coverWindowNew;
     delete moved.entry.dataset.coverWindowReply;
+    return moved;
+  }
+
+  returnCard(id) {
+    const moved = this.detachCard(id);
+    if (!moved) return;
     if (moved.line.isConnected && this.entry(id) === moved.entry) {
       moved.line.replaceWith(moved.entry);
       const item = this.messages().get(id);
@@ -718,7 +746,7 @@ export class MessageWindows {
       for (const item of thread) {
         if (item.id !== index.id && item.author_id !== this.viewer) continue;
         for (const child of replies.get(item.id) ?? []) {
-          if (this.windows.has(child.id) || wanted.has(child.id)) continue;
+          if (this.windows.has(child.id) || wanted.has(child.id) || this.coverTearouts.has(child.id)) continue;
           thread.push(child); wanted.set(child.id, index);
         }
       }
@@ -728,6 +756,7 @@ export class MessageWindows {
     for (const index of coverWindows) {
       index.coverReplies = this.coverReplies(index.id, messages.values());
       index.thread = index.coverReplies.filter(item => {
+        if (this.coverTearouts.get(item.id) === index.id) return this.windows.get(item.id)?.tornFromCover === index.id;
         if (item.seq > index.openedThrough || index.priorUnread.has(item.id)) return true;
         if (!this.unread(item)) return false;
         // An earlier page can supply unread replies after the cover opens.
@@ -792,7 +821,10 @@ export class MessageWindows {
       } else if (this.moved.has(item.id)) {
         row = index.references.get(item.id) ?? element(this.doc, 'button', 'message-window-jump cover-window-popped-out');
         row.onclick = () => this.raise(item.id, true);
-        row.textContent = `↗ ${name} · ${shownTime(item.sent_ms)} · Popped out`;
+        const tornOut = this.windows.get(item.id)?.tornFromCover === index.id;
+        row.textContent = tornOut ? '↗ open' : `↗ ${name} · ${shownTime(item.sent_ms)} · Popped out`;
+        if (tornOut) row.setAttribute('aria-label', `Open window for ${name} · ${shownTime(item.sent_ms)}`);
+        else row.removeAttribute('aria-label');
         references.set(item.id, row);
       }
       if (!row) continue;
@@ -933,6 +965,17 @@ export class MessageWindows {
     const panel = event.target.closest('.message-window');
     const index = this.windows.get(panel?.dataset.windowKey);
     if (index) this.front(index);
+    const coverEntry = index?.cover && event.target.closest('[data-cover-window-entry]');
+    const torn = coverEntry && this.moved.get(coverEntry.dataset.id);
+    if (torn && torn.window === index) {
+      const author = event.target.closest('.message-card > .message-author');
+      const control = event.target.closest('a, button, input, textarea, [contenteditable], [role=button]:not(.author-name, .delegated-for)');
+      if (!author || !coverEntry.contains(author) || control && author.contains(control)) return;
+      const box = author.getBoundingClientRect();
+      this.gesture = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY, id: coverEntry.dataset.id, torn,
+        grabX: event.clientX - box.left, grabY: event.clientY - box.top };
+      return;
+    }
     const resize = Boolean(event.target.closest('.message-window-resize'));
     const header = event.target.closest(index
       ? '.message-window-header, .message-author > .author-name, .message-author > .delegated-for'
@@ -956,8 +999,9 @@ export class MessageWindows {
     if (!gesture.active) {
       if (Math.hypot(dx, dy) <= 6) return;
       if (!gesture.index) {
+        if (gesture.torn && this.moved.get(gesture.id) !== gesture.torn) { this.gesture = null; return; }
         const options = { point: { x: event.clientX, y: event.clientY,
-          grabX: gesture.grabX, grabY: gesture.grabY }, focus: false };
+          grabX: gesture.grabX, grabY: gesture.grabY, headerGrab: Boolean(gesture.torn) }, focus: false };
         gesture.index = gesture.sheet ? this.openCover(gesture.sheet, options) : this.open(gesture.id, options);
         if (!gesture.index) { this.gesture = null; return; }
         gesture.x = gesture.index.x - dx; gesture.y = gesture.index.y - dy;
