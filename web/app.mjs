@@ -2655,7 +2655,7 @@ function paintViews(kind, reactionId = null) {
   }
   if (kind === 'messages') {
     syncDossierHeads();
-    messageWindows?.sync();
+    messageWindows?.sync(arrivalsForFeed);
     // A direct answer settles the Ask before the folded summary is drawn.
     paintCardReading();
     const arrivals = arrivalsForFeed;
@@ -7295,6 +7295,7 @@ async function initialize() {
         return entry && messageCards.setShown(entry, item, true, feedMessages());
       },
       layout: () => keepListAnchor(() => feedOf().arrange()), nameOf: displayActor, unread: dossierForYou,
+      writing: id => Boolean(cardReplies.shown(id) || messageEdit?.id === id || stackState($('messages')).on?.writingSource?.(id)),
       more: (id, button, floating) => { const item = feedMessages().get(id); if (current() && item) openMessageMore(item, button, floating); },
       update: item => {
         if (!current() || topic.archived || outcomeReached) return null;

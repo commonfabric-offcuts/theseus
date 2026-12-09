@@ -154,25 +154,29 @@ export function quietDossierMotion(list, change, { leaving = [], returning = [],
 }
 
 // Snapshot before the live paint moves any cards into the Record.
-export function captureRecordFolds(list, cards, candidates, roots) {
+export function captureRecordFolds(list, cards, candidates, roots, {
+  scroller = null, rootOf = node => node.closest('.reply-stack')?.dataset.stack, motion = true,
+} = {}) {
   const doc = list.ownerDocument, view = doc.defaultView;
   if (!view?.requestAnimationFrame || !roots.size) return null;
-  const inView = rect => rect && rect.bottom > 0 && rect.top < view.innerHeight;
-  const inDossier = node => roots.has(node.closest('.reply-stack')?.dataset.stack);
+  const viewport = scroller?.getBoundingClientRect();
+  const top = Math.max(0, viewport?.top ?? 0), bottom = Math.min(view.innerHeight, viewport?.bottom ?? view.innerHeight);
+  const inView = rect => rect && rect.bottom > top && rect.top < bottom;
+  const inDossier = node => roots.has(rootOf(node));
   const reduced = view.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const latest = new Map();
   for (const node of cards) if (inDossier(node)) {
-    const root = node.closest('.reply-stack').dataset.stack;
+    const root = rootOf(node);
     const previous = latest.get(root);
     if (!previous || Number(node.dataset.seq) > Number(previous.dataset.seq)) latest.set(root, node);
   }
   const newest = new Set(latest.values());
   const anchors = candidates.flatMap(node => {
     const rect = box(node);
-    return inView(rect) ? [{ node, top: rect.top, seq: rect.top >= 0 && newest.has(node) ? Number(node.dataset.seq) : 0 }] : [];
+    return inView(rect) ? [{ node, top: rect.top, seq: rect.top >= top && newest.has(node) ? Number(node.dataset.seq) : 0 }] : [];
   });
   const parents = new Map(), rows = new Map();
-  if (!reduced) for (const node of cards) {
+  if (!reduced && motion) for (const node of cards) {
     if (!inDossier(node) || node.dataset.windowReference !== undefined) continue;
     const rect = box(node);
     if (!rect?.height) continue;
@@ -183,13 +187,28 @@ export function captureRecordFolds(list, cards, candidates, roots) {
   return { list, doc, view, anchors, parents, rows, reduced };
 }
 
+export function recordFoldAnchor({ list, anchors }, folded = new Set()) {
+  const stays = anchors.filter(({ node }) => !folded.has(node.dataset.id) && list.contains(node) && box(node)?.height > 0);
+  return stays.reduce((newest, saved) => saved.seq > (newest?.seq ?? 0) ? saved : newest, null) ?? stays[0];
+}
+
+export function recordToggle(doc) {
+  const button = doc.createElement('button'), label = doc.createElement('span');
+  button.type = 'button';
+  button.className = 'stack-earlier stack-record-toggle';
+  button.setAttribute('aria-label', 'Record');
+  label.className = 'stack-record-label';
+  label.textContent = 'Record';
+  button.append(label);
+  return button;
+}
+
 // The canonical cards are already in the Record. Temporary, inert copies
 // fade in their previous slots, then their space closes over 260 ms.
 export function animateRecordFolds(before, folded, adjust, current, interrupted, settled) {
   if (!before || !folded.size) return null;
-  const { list, doc, view, anchors, parents, rows, reduced } = before;
-  const stays = anchors.filter(({ node }) => !folded.has(node.dataset.id) && list.contains(node) && box(node)?.height > 0);
-  const anchor = stays.reduce((newest, saved) => saved.seq > (newest?.seq ?? 0) ? saved : newest, null) ?? stays[0];
+  const { list, doc, view, parents, rows, reduced } = before;
+  const anchor = recordFoldAnchor(before, folded);
   const keep = (top = anchor?.top) => { if (anchor && current() && box(anchor.node)?.height > 0) adjust(anchor.node, top); };
   if (reduced || !list.animate) { keep(); return null; }
   const slots = [];

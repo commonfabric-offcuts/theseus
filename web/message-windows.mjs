@@ -1,3 +1,4 @@
+import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
 import { glyph } from './glyphs.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
@@ -24,8 +25,8 @@ function element(doc, tag, className, words = '') {
 // lives in the window. No card, editor or message bytes are copied.
 export class MessageWindows {
   constructor({ layer, list, instanceId, viewer, topicId, current, messages, entry, materialize,
-    layout, nameOf, unread, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, closeAgentCard }) {
-    Object.assign(this, { layer, list, topicId, viewer, current, messages, entry, materialize, layout, nameOf, unread,
+    layout, nameOf, unread, writing = () => false, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, closeAgentCard }) {
+    Object.assign(this, { layer, list, topicId, viewer, current, messages, entry, materialize, layout, nameOf, unread, writing,
       more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, closeAgentCard });
     this.storageKey = 'theseus-message-windows:' + JSON.stringify([instanceId, viewer]);
     this.doc = layer.ownerDocument;
@@ -157,6 +158,7 @@ export class MessageWindows {
     this.readSizes?.disconnect();
     for (const index of this.windows.values()) {
       this.win.clearTimeout(index.updateTimer);
+      index.record?.finish?.();
       this.clearHeader(index);
     }
     this.windows.clear(); this.moved.clear();
@@ -462,6 +464,11 @@ export class MessageWindows {
     this.add(index);
     sheet.replaceWith(line);
     body.append(sheet, index.since, index.stream);
+    index.record = new DossierWindowRecord({
+      id: rootId, body, stream: index.stream, viewer: this.viewer, unread: this.unread, writing: this.writing,
+      current: () => this.current() && this.windows.get(key) === index && !index.folded,
+      reading: () => this.scheduleReading(),
+    });
     this.paint(index);
     this.place(index, { rect: anchor, point, saved, focus });
     return index;
@@ -679,6 +686,7 @@ export class MessageWindows {
     const index = this.windows.get(id);
     if (!index) return;
     this.windows.delete(id);
+    index.record?.finish?.();
     this.win.clearTimeout(index.updateTimer);
     this.clearHeader(index);
     if (index.cover) {
@@ -714,12 +722,13 @@ export class MessageWindows {
       else this.paint(index);
       this.save();
     }
+    if (index.record?.ids.has(id)) index.record.show(true);
     if (!root) entry.scrollIntoView({ block: 'nearest' });
     if (focus) (root ? index.title : cardIn(entry)).focus({ preventScroll: true });
     return true;
   }
 
-  sync() {
+  sync(arrivals = null) {
     if (!this.windows.size && !this.unrestored.size) return;
     if (this.current() && this.desktop.matches && !this.restoring && this.windows.size < LIMIT) {
       for (const saved of this.unrestored.values()) if (saved.cover) {
@@ -790,11 +799,11 @@ export class MessageWindows {
       }
       this.paint(index);
     }
-    for (const index of coverWindows) this.paintCoverThread(index, wanted);
+    for (const index of coverWindows) this.paintCoverThread(index, wanted, arrivals);
     if (rememberedUnread) this.save();
   }
 
-  paintCoverThread(index, wanted) {
+  paintCoverThread(index, wanted, arrivals) {
     const children = new Map(index.thread.map(item => [item.id, []])), roots = [];
     for (const item of index.thread) {
       const group = children.get(item.reply_to);
@@ -802,7 +811,7 @@ export class MessageWindows {
       else roots.push(item);
     }
     const pending = roots.map(item => [item, false]).reverse(), references = new Map();
-    let next = index.stream.firstElementChild;
+    const rows = [];
     while (pending.length) {
       const [item, reply] = pending.pop();
       const replies = children.get(item.id);
@@ -832,11 +841,11 @@ export class MessageWindows {
       }
       if (!row) continue;
       row.toggleAttribute('data-cover-window-reply', reply);
-      if (row !== next) index.stream.insertBefore(row, next);
-      next = row.nextElementSibling;
+      rows.push({ item, entry: row });
     }
     for (const [id, row] of index.references) if (!references.has(id)) row.remove();
     index.references = references;
+    index.record.paint(rows, arrivals);
     this.paint(index);
   }
 
