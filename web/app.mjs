@@ -3115,6 +3115,7 @@ function feedOf() {
       ? { choose: chooseRailTag, picked: () => railTag, learnCount: learnRailTagCount } : null,
     dossierNotice: topic?.kind === 'topic' ? showOpenDossierUndo : null,
     focusOpenHeading: topic?.kind === 'topic' ? () => openDossiers?.focusHeading() : null,
+    keptDossierRow: root => openDossiers?.visibleRailRow(root),
     currentDossier: topic?.kind === 'topic' ? root => openDossiers?.setCurrent(root) : null,
     unsent: id => views?.removals.get(id)?.kind === 'unsent',
     starsChanged: () => {
@@ -3169,6 +3170,7 @@ function drawFeed(on, ...parts) {
   const sheet = $('new-message-sheet'), inFeed = $('messages').contains(sheet);
   if (stackFeed) {
     stackFeed.archiveAvailable = on;
+    if (!on) stackFeed.cancelArchiveFlights();
     stackFeed.shelf?.setAvailable(on);
   }
   for (const id of ['messages', 'topic-people', ...parts]) $(id).hidden = !on;
@@ -3350,7 +3352,7 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
 }
 
 async function landOnMessage(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
-  waiting = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false } = {}) {
+  waiting = false, question = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false } = {}) {
   const landingTopic = topic.id, landingViews = views;
   const accessEpoch = listAccessEpoch, generation = registry.generation, windowRequest = ++windowReadSerial, windowReadStart = views.windowKnowledge;
   const mine = () => !retired && !registry.disposed && !topicUnavailable &&
@@ -3374,7 +3376,16 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   if (exact && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact());
   const card = landOn(id, { full: true });
   if (!card) return Boolean(await openExact());
-  if (waiting) lightWaitingCard(card);
+  if (question) {
+    const stack = card.closest('.reply-stack') ?? card;
+    const row = stack.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
+    const target = row ?? card;
+    if (target === card && card.dataset.id !== id) return Boolean(await openExact());
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'nearest' });
+    lightWaitingCard(target);
+  } else if (waiting) lightWaitingCard(card);
   else {
     card.focus({ preventScroll: true });
     if (highlight) lightWaitingCard(card);
@@ -3520,7 +3531,7 @@ function participantName(person, label = actorName(person)) {
   name.className = 'pill-name';
   return name;
 }
-const topicTeamNames = new Map();
+const topicTeamNames = new Map(), topicTeamBadges = new Map();
 function topicTeamName(person, label) {
   // Topic participants can belong to another outcome. Use the members the
   // page already reads for addressing before offering a Team destination.
@@ -3536,6 +3547,16 @@ function topicTeamName(person, label) {
   if (name.textContent !== label) name.textContent = label;
   if (person.kind === 'agent') {
     name.dataset.topicAgent = '';
+    if (!topicTeamBadges.has(person.actor_id)) {
+      const badge = node('button', '', 'pill-wait-count');
+      badge.type = 'button';
+      badge.onclick = () => run(() => {
+        const target = topicAgentWaiting(person.actor_id)?.first_message_id;
+        if (!target || !closeTopicAgents(false)) return;
+        return landOnMessage(target, { question: true, exact: true });
+      });
+      topicTeamBadges.set(person.actor_id, badge);
+    }
     paintTopicAgentAttention(name, views?.dossierPaging?.agentAttention);
     name.oncontextmenu = event => {
       event.preventDefault();
@@ -3548,16 +3569,30 @@ function topicTeamName(person, label) {
 function paintTopicAgentAttention(name, counts) {
   const id = name.dataset.topicTeam;
   const unread = Object.hasOwn(counts?.unread_by_author ?? {}, id) ? counts.unread_by_author[id] : 0;
-  const waiting = Object.hasOwn(counts?.waiting_by_author ?? {}, id) ? counts.waiting_by_author[id] : null;
+  const wait = Object.hasOwn(counts?.waiting_by_author ?? {}, id) ? counts.waiting_by_author[id] : null;
+  const badge = topicTeamBadges.get(id);
   const words = [];
   name.toggleAttribute('data-agent-unread', Number.isSafeInteger(unread) && unread > 0);
   if (name.hasAttribute('data-agent-unread')) words.push(`${unread} unread`);
-  if (Number.isSafeInteger(waiting?.count) && waiting.count > 0) {
-    name.dataset.agentWaiting = String(waiting.count);
-    words.push(`${waiting.count} for you`);
-    const split = waitWords(waiting.wait_counts);
-    if (split) words.push(split);
-  } else delete name.dataset.agentWaiting;
+  if (badge) {
+    const visible = Boolean(wait?.first_message_id && Number.isSafeInteger(wait.count) && wait.count > 0);
+    badge.hidden = !visible;
+    if (visible) {
+      const count = String(wait.count);
+      const oldest = wait.first_is_question ? 'question' : 'wait';
+      const tip = `Go to ${name.textContent}’s oldest ${oldest} to you`;
+      if (badge.textContent !== count) badge.textContent = count;
+      name.dataset.agentWaiting = count;
+      words.push(`${count} for you`);
+      const split = waitWords(wait.wait_counts);
+      if (split) words.push(split);
+      badge.title = tip;
+      badge.setAttribute('aria-label', `${tip} (${count} waiting)`);
+    } else {
+      delete name.dataset.agentWaiting;
+      if (document.activeElement === badge) name.focus({ preventScroll: true });
+    }
+  }
   if (name.title !== 'seat ended') name.title = [`Open ${name.textContent} in Agents`, ...words].join(' · ');
   if (words.length) name.setAttribute('aria-label', [name.textContent, ...words].join(', '));
   else name.removeAttribute('aria-label');
@@ -4253,20 +4288,32 @@ function coverActionAvailable(topicId) {
     !registry?.disposed && !freshness?.stopped && topic?.id === topicId;
 }
 
-async function acceptCoverPayload(id, topicId, button) {
-  if (!reactions || !button.isConnected || !coverActionAvailable(topicId)) return false;
-  let item = feedMessages().get(id);
+async function acceptCoverPayload(id, topicId, button, agentDay = null) {
+  const current = () => button.isConnected && coverActionAvailable(agentDay?.topicId ?? topicId) &&
+    (!agentDay || agentDay.current());
+  if (!reactions || !current()) return false;
+  const elsewhere = topicId !== topic.id;
+  let item = elsewhere ? null : feedMessages().get(id);
   if (!item?.reactions) {
-    const source = checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass: 'foreground' }), bootstrap.instance_id);
+    const read = async (view, args) => checkedView(await api.view(view, args, {
+      readClass: 'foreground', whileBusy: current,
+    }), bootstrap.instance_id);
+    const [source, place] = await Promise.all([
+      read('source', { source_ref: { kind: 'message', id } }),
+      elsewhere ? read('topic', { topic_id: topicId }) : null,
+    ]);
+    if (!current()) return false;
+    if (elsewhere && (place?.topic?.id !== topicId || place.topic.workspace_id !== agentDay.workspaceId ||
+        place.topic.archived || place.topic.replaced_by)) throw Error('The payload topic is no longer available.');
     if (source.source_ref?.kind !== 'message' || source.source_ref.id !== id ||
         source.topic_id !== topicId || source.withheld || source.removal || source.withdrawal) {
       throw Error('The payload message is no longer available.');
     }
-    item = { id, topic_id: source.topic_id, revision: revisionOf(source), reactions: source.reactions };
+    item = { id, topic_id: source.topic_id, revision: revisionOf(source), edited_ms: source.edited_ms,
+      reactions: source.reactions };
   }
-  if (!button.isConnected || !coverActionAvailable(topicId) || item.topic_id !== topicId ||
-      item.withheld || item.removal || item.withdrawal) return false;
-  const receipt = await thumbMessage(item, true);
+  if (!current() || item.topic_id !== topicId || item.withheld || item.removal || item.withdrawal) return false;
+  const receipt = elsewhere ? await reactions.thumb(item, true) : await thumbMessage(item, true);
   return receipt?.status === 'committed';
 }
 
@@ -6085,6 +6132,7 @@ function updateStatus(state) {
   if (state.kind === 'authority') {
     imageWindows?.clear();
     closeWindowAgentCard();
+    stackFeed?.cancelArchiveFlights();
     if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
     ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear();
   }
@@ -7069,7 +7117,7 @@ async function initialize() {
     candidates: () => (outcomeMembers ?? []).filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })),
     topicAdd: { title: () => $('workspace-name').textContent, showAll: opener => run(() => showTopicAgents({ opener, outside: true })) },
     opened: () => refreshMembers(),
-    add: id => setParticipation(id, true), remove: id => setParticipation(id, false), named: topicTeamName, light: wakeLight, pill: participantPill,
+    add: id => setParticipation(id, true), remove: id => setParticipation(id, false), named: topicTeamName, badge: name => topicTeamBadges.get(name?.dataset.topicTeam), light: wakeLight, pill: participantPill,
     read: async () => (await readTopic()).participants });
   teamLink.replaceChildren(glyph('agents', document, 16), node('span', 'Agents'));
   teamLink.onclick = () => {
@@ -7882,7 +7930,8 @@ async function initialize() {
     if (anchored && anchoredLand) {
       run(async () => {
         const arrival = menuArrival && consumeMenuRoute(menuArrival);
-        if (!await landOnMessage(anchored, { dossier: anchoredDossier, waiting: anchoredLand === 'waiting' })) return;
+        if (!await landOnMessage(anchored, { dossier: anchoredDossier, waiting: anchoredLand === 'waiting',
+          question: anchoredLand === 'question', exact: anchoredLand === 'question' })) return;
         if (retired || topicUnavailable) return;
         if (arrival) openDossierMenuRoute(anchored, menuArrival);
         else if (notebookReturning()) notebookSheetOf().resume();
@@ -8351,9 +8400,9 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   // A link to a message in the open topic opens it in the Reader, here.
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
     if (target.land) return run(async () => {
-      if (target.land === 'waiting' && reader?.dialog.open) await reader.close('parent');
+      if (['waiting', 'question'].includes(target.land) && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
-        waiting: target.land === 'waiting', drawnStarredDossier: target.drawnStarredDossier })) return false;
+        waiting: target.land === 'waiting', question: target.land === 'question', exact: target.land === 'question', drawnStarredDossier: target.drawnStarredDossier })) return false;
       if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target);
     });
     // Ordinary message links keep their Reader-opening behavior.
@@ -8951,6 +9000,10 @@ function topicAgentWaiting(actor) {
   return Object.hasOwn(counts, actor) ? counts[actor] : null;
 }
 
+function topicAgentWaitingAt() {
+  return views?.dossierPaging?.agentAttentionAt;
+}
+
 function agentHasWindowCard(item) {
   return item.author_kind === 'agent' && !actorSeatEnded(item.author_id) &&
     outcomeMembers?.some(member => member.actor_id === item.author_id);
@@ -8993,7 +9046,7 @@ function openWindowAgentCard(item, author) {
     },
     readSingle: (name, args, options) => readTopicAgentCard(name,
       { workspace_id: workspace, actor_ids: [item.author_id], allow_missing: true, ...args }, options),
-    waiting: topicAgentWaiting,
+    waiting: topicAgentWaiting, waitingAt: topicAgentWaitingAt,
     onClose: () => { windowAgentCard = null; },
     topicAgents: {
       reader: bootstrap.actor, topicId, nameOf: displayActor, accept: acceptCoverPayload,
@@ -9090,7 +9143,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
 
 async function loadTopicAgents(showing, options, current, undoCurrent) {
   if (!current()) return;
-  const { host } = showing, workspace = topic.workspace_id;
+  const { host } = showing, topicId = topic.id, workspace = topic.workspace_id;
   const { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting } = options;
   const reopenTeam = () => openDestination({ kind: 'team', id: workspace, member }, 'Team');
   const openingNote = node('p', 'Opening Agents…', 'team-note');
@@ -9146,7 +9199,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         page.back.focus();
       } : null,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
-      waiting: topicAgentWaiting,
+      waiting: topicAgentWaiting, waitingAt: topicAgentWaitingAt,
       accept: acceptCoverPayload,
       reply: (id, anchor, host) => run(async () => {
         if (!anchor.isConnected || !coverWritingAvailable(page.topicAgents.topicId)) return;
@@ -9217,17 +9270,17 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       const focus = fromList.isConnected ? fromList : page.back;
       focus.focus({ preventScroll: true });
     };
-    const openDayDossier = (targetTopic, root, anchor) => run(() => {
+    const openDayDossier = (targetTopic, message, anchor, land = 'dossier') => run(() => {
       if (targetTopic !== topic.id) {
         if (!mayLeave()) return;
         page.management?.pinUndoBefore(list);
-        return openDestination({ ...topicTarget(targetTopic, root), land: 'dossier' }, anchor.textContent, anchor);
+        return openDestination({ ...topicTarget(targetTopic, message), land }, anchor.textContent, anchor);
       }
       if (!closeTopicAgents(false)) return;
-      return landOnMessage(root, { dossier: true, highlight: true });
+      return landOnMessage(message, { dossier: land === 'dossier', question: land === 'question', exact: true, highlight: true });
     });
     const day = showing.day = new TeamAgentDay({
-      host, actor: id, current: still, nameOf: displayActor, colorOf: colorShown,
+      host, actor: id, viewer: bootstrap.actor, current: still, nameOf: displayActor, colorOf: colorShown,
       back: goBack, backLabel: fromList ? '‹ Agents' : returnToTeam ? '‹ Team' : '‹ Feed',
       onFirstRead: waiting ? () => {
         const card = day.landWaiting(waiting, { exact: returnToTeam });
@@ -9235,7 +9288,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       } : null,
       read: async (section, cursor) => {
         const answer = checkedView(await api.view('workspace_team_agent_dossiers', {
-          workspace_id: workspace, topic_id: topic.id, actor_id: id, ...(section && { section, cursor }),
+          workspace_id: workspace, topic_id: topic.id, actor_id: id, wait_cards: true, ...(section && { section, cursor }),
           ...(returnToTeam && waiting && { focus_wait: waiting }),
         }, { readClass: 'foreground', whileBusy: still }), bootstrap.instance_id);
         if (answer.workspace_id !== workspace || answer.topic_id !== topic.id || answer.actor_id !== id)
@@ -9253,6 +9306,12 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       },
       reply: (targetTopic, message, anchor) => run(() => replyMessage(message, anchor, null, targetTopic)),
       cover: {
+        accept: async (message, targetTopic, button) => {
+          const accepted = await acceptCoverPayload(message, targetTopic, button, {
+            topicId, workspaceId: workspace, current: still,
+          });
+          if (accepted && still()) void showing.refresh?.refresh().catch(() => {});
+        },
         title: item => item.title || coverOf(item)?.stands?.split('\n')[0] || 'Untitled dossier',
         replyTarget: item => item.reply_to ?? item.root_id,
         draw: (item, previous) => {

@@ -115,7 +115,7 @@ class TeamAgentCardWaitsCase(ReaderCase):
             return self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]["waiting_by_author"]
 
         before = self.team(topic_id="t1")["waiting_on_you"]["agent-a"]
-        self.assertEqual(counts()["agent-a"], {"count": 1, "first": preview, "wait_counts": {"questions": 0, "to_accept": 1}})
+        self.assertEqual(counts()["agent-a"], {"count": 1, "first": preview, "first_message_id": preview, "first_is_question": False, "wait_counts": {"questions": 0, "to_accept": 1}})
         self.assertEqual((before["count"], before["first"]["kind"], before["first"]["message_id"]), (1, "preview", preview))
         day = self.store.view("owner", "workspace_team_agent_dossiers",
                               {"workspace_id": "w1", "topic_id": "t1", "actor_id": "agent-a"})
@@ -152,7 +152,9 @@ class TeamAgentCardWaitsCase(ReaderCase):
             counts = self.store.view("owner", "topic_dossier_counts", args)["counts"]["waiting_by_author"]
             rows = self.team(**args)["waiting_on_you"]
             self.assertEqual(counts, {agent: {"count": row["count"], "first": row["first"]["root_id"],
-                                              "wait_counts": row["wait_counts"]}
+                                              "wait_counts": row["wait_counts"],
+                                              "first_message_id": row["first"]["message_id"],
+                                              "first_is_question": bool(row["first"].get("ask_id"))}
                                       for agent, row in rows.items()})
             return rows
 
@@ -212,7 +214,8 @@ class TeamAgentCardWaitsCase(ReaderCase):
             self.assertEqual(self.team(**args)["waiting_on_you"]["agent-a"]["wait_counts"], split)
             question_only = {"questions": 1, "to_accept": 0}
             self.assertEqual(counts["waiting_by_author"]["agent-b"],
-                             {"count": 1, "first": first, "wait_counts": question_only})
+                             {"count": 1, "first": first, "first_message_id": mixed_preview,
+                              "first_is_question": False, "wait_counts": question_only})
             card = self.team(**args)["waiting_on_you"]["agent-b"]
             self.assertEqual((card["wait_counts"], card["first"]["message_id"]), (question_only, mixed_preview))
             outcome_waits = self.team(workspace_waits=True)["waiting_on_you"]

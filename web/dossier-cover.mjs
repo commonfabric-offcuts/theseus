@@ -17,10 +17,11 @@ import { drawSettledEntries, refreshSettledCredit, settledParagraphParts } from 
 import { refreshControl, coverRequestLine } from './cover-refresh.mjs';
 import { answerInConversation, coverAnswers } from './cover-answers.mjs';
 import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
+import { drawChoiceMessage } from './choice-message.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
-import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sliceFormattedText, sourcePosition, splitInlineAt, splitInlineSentence } from './message-format.mjs';
+import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
@@ -261,7 +262,7 @@ function refreshSectionTime(row, next) {
 }
 
 function refreshWaitState(row, next) {
-  for (const key of ['dossierAsk', 'askSeq', 'askRevision', 'waitRecorded']) {
+  for (const key of ['dossierAsk', 'askSeq', 'askRevision', 'waitRecorded', 'questionSource']) {
     if (next.dataset[key] !== undefined) row.dataset[key] = next.dataset[key];
     else delete row.dataset[key];
   }
@@ -601,70 +602,6 @@ function addWaitFold(doc, row, words) {
     const hidden = context.scrollHeight <= 4 * lineHeight + 1;
     if (button.hidden !== hidden) button.hidden = hidden;
   }));
-}
-
-const CHOICE_LINES = 12;
-
-function choiceMessageNodes(doc, text) {
-  const nodes = formatNodes(text, { doc });
-  for (const node of nodes) {
-    const tables = node.classList?.contains('md-table-wrap') ? [node] : node.querySelectorAll?.('.md-table-wrap') ?? [];
-    for (const table of tables) for (const code of table.querySelectorAll('.md-code')) {
-      const words = code.firstChild;
-      if (!words?.data) continue;
-      const parts = [];
-      let start = 0;
-      for (const match of words.data.matchAll(/[/-](?=.)/gu)) {
-        const end = match.index + 1;
-        parts.push(sliceFormattedText(doc, words, start, end),
-          markSourceDecoration(element(doc, 'wbr'), sourcePosition(words, end, false, false)));
-        start = end;
-      }
-      if (parts.length) code.replaceChildren(...parts, sliceFormattedText(doc, words, start, words.data.length));
-    }
-  }
-  return nodes;
-}
-
-function drawChoiceMessage(doc, row, { body, truncated }, topicId, messageId) {
-  const words = element(doc, 'div', 'cover-words cover-choice-message');
-  const lines = body.trimEnd().split('\n');
-  let visible = Math.min(CHOICE_LINES, lines.length);
-  // Keep a table header with its delimiter when the fold falls between them.
-  if (lines.length > visible && lines[visible].includes('|')) {
-    const preview = lines.slice(0, visible + 1).join('\n');
-    const boundary = preview.lastIndexOf('\n');
-    if (parseBlocks(preview).some(block => block.kind === 'table' &&
-        block.head.start < boundary && block.head.end === boundary)) visible -= 1;
-  }
-  const more = lines.length - visible;
-  const preview = () => choiceMessageNodes(doc, lines.slice(0, visible).join('\n'));
-  words.append(...preview());
-  row.append(words);
-  if (!more && !truncated) return;
-
-  const extra = `${more}${truncated ? '+' : ''} more ${more === 1 && !truncated ? 'line' : 'lines'}`;
-  const label = more ? `Whole message · ${extra} ›` : 'Whole message ›';
-  const button = element(doc, 'button', 'cover-stands-more cover-choice-more', label);
-  words.id = `cover-choice-words-${++coverFoldSerial}`;
-  button.type = 'button';
-  button.setAttribute('aria-controls', words.id);
-  button.setAttribute('aria-expanded', 'false');
-  let expanded = false;
-  button.onclick = event => {
-    event.stopPropagation();
-    expanded = !expanded;
-    words.replaceChildren(...(expanded ? choiceMessageNodes(doc, body) : preview()));
-    if (expanded && truncated) {
-      words.append(linkNode(doc, 'Open the whole message', {
-        route: { kind: 'topic', id: topicId, message: messageId }, written: true,
-      }));
-    }
-    button.setAttribute('aria-expanded', String(expanded));
-    button.textContent = expanded ? 'Show less ‹' : label;
-  };
-  button.onkeydown = event => event.stopPropagation();
-  row.append(button);
 }
 
 // Render the Markdown between chart fences with its original source offsets.
@@ -1073,6 +1010,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       ? new Intl.ListFormat('en', { type: 'conjunction' }).format(choiceLabels) : null;
     const row = line('cover-wait', [written, cover.owner, quote ? index : null, destination]);
     row.dataset.waitMet = row.dataset.waitRecorded = String(met === true);
+    if (!met && wait.ask_id && wait.actor_id === ctx.viewer) row.dataset.questionSource = wait.ask_id;
     // The cover keeps the author's original question when the linked message is edited.
     if (!met && !ctx.readOnly && wait.actor_id === ctx.viewer && (wait.go_ahead || wait.options?.length) &&
         wait.ask_id && Number.isSafeInteger(wait.ask_seq) && wait.revision === 1 && !wait.go_ahead_changed) {

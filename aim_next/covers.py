@@ -444,15 +444,22 @@ class Covers:
         return found
 
     def _topic_agent_attention(self, db, actor, topic_id):
-        by_author = {}
+        by_author, first_seqs = {}, {}
         counts = {"questions": 0, "to_accept": 0}
         for row, authors, kind in self._waiting_dossiers(db, actor, topic_id=topic_id):
             counts[kind] += 1
-            for author in authors:
+            for author, sources in authors.items():
                 summary = by_author.setdefault(author, {"count": 0, "first": row["message_id"],
                                                          "wait_counts": {"questions": 0, "to_accept": 0}})
                 summary["count"] += 1
                 summary["wait_counts"][kind] += 1
+                first, wait, _ = min(sources.values(), key=lambda entry: entry[0]["seq"])
+                if author not in first_seqs or first["seq"] < first_seqs[author]:
+                    # The card uses the oldest dossier; the badge jumps to the oldest source.
+                    if author in first_seqs:
+                        summary.setdefault("first_dossier_source_id", summary["first_message_id"])
+                    first_seqs[author] = first["seq"]
+                    summary.update(first_message_id=first["id"], first_is_question=bool(wait.get("ask_id")))
         return {"unread_by_author": dossier_unread_by_author(db, actor, topic_id),
                 "waiting_by_author": by_author, "wait_counts": counts}
 

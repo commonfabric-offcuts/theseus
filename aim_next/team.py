@@ -13,6 +13,7 @@ from threading import Lock
 from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .ask_choice_views import ask_rows
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
+from .choice_context import choice_context
 from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .covers import dossier_question_ids
 from .delivery import _now_ms
@@ -512,28 +513,34 @@ class Team(TeamOutputs):
             " AND last_seq IS NOT NULL ORDER BY last_seq DESC",
             {"actor": actor, "workspace": workspace, "member": member})}
 
+    def _team_agent_titles(self, db, actor, roots):
+        return {row["id"]: row for row in db.execute(
+            "SELECT m.id," + revision("m") + " AS revision,"
+            + words("m", chars=AGENT_DOSSIER_OPENING_CHARS, plain=True) + " AS body,"
+            "(SELECT json_extract(a.value,'$.name') FROM message_acts a "
+            "WHERE a.message_id=m.id AND a.kind='name' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) AS name "
+            "FROM messages m WHERE m.id IN (SELECT value FROM json_each(:roots)) AND " + VISIBLE,
+            {"actor": actor, "roots": _json(roots)})}
+
+    def _team_agent_title(self, source):
+        if source["name"]:
+            return source["name"]
+        opening_text, _ = card_first_line(source["body"], limit=AGENT_DOSSIER_OPENING_CHARS)
+        return mark(source["id"], source["revision"], opening_text)
+
     def _team_agent_cover_page(self, db, actor, topics, rows, cursor):
         count = len(rows)
         candidates = [row for row in rows if cursor is None or row["position"] > cursor][:7]
         roots = [row["root_id"] for row in candidates[:6]]
         acts = current_acts(db, actor, roots)
-        sources = {row["id"]: row for row in db.execute(
-            "SELECT m.id," + revision("m") + " AS revision,"
-            + words("m", chars=AGENT_DOSSIER_OPENING_CHARS, plain=True) + " AS body "
-            "FROM messages m WHERE m.id IN (SELECT value FROM json_each(:roots)) AND " + VISIBLE,
-            {"actor": actor, "roots": _json(roots)})}
+        sources = self._team_agent_titles(db, actor, roots)
         budget = LIMITS["summary_utf8_bytes"] // 3
         items = []
         for row in candidates[:6]:
             root, topic_id = row["root_id"], row["topic_id"]
             value = acts.get(root, {})
-            title = (value.get("name") or {}).get("text")
-            if not title:
-                source = sources[root]
-                opening_text, _ = card_first_line(source["body"], limit=AGENT_DOSSIER_OPENING_CHARS)
-                title = mark(root, source["revision"], opening_text)
             item = {"root_id": root, "topic_id": topic_id, "topic_title": topics[topic_id],
-                    "title": title,
+                    "title": self._team_agent_title(sources[root]),
                     "acts": {key: value[key] for key in ("cover", "cover_revision", "cover_nature",
                                                          "answered_choices", "answered_choices_at_ms") if key in value}}
             if row.get("reply_to"):
@@ -548,6 +555,34 @@ class Team(TeamOutputs):
             items.append(item)
             budget -= size + 1
         return {"items": items, "count": count, "next_cursor": list(candidates[len(items) - 1]["position"])
+                if items and len(items) < len(candidates) else None}
+
+    def _team_agent_wait_page(self, db, actor, rows, cursor):
+        candidates = [row for row in rows if cursor is None or row["position"] > cursor][:7]
+        roots = self._team_agent_titles(db, actor, list(dict.fromkeys(row["root_id"] for row in candidates[:6])))
+        budget = LIMITS["summary_utf8_bytes"] // 3
+        items = []
+        for row in candidates[:6]:
+            source, prompt, preview = row["source"]
+            wait = self._team_wait_row(db, actor, source, prompt, preview)
+            if wait.get("ask_id"):
+                wait["text"] = prompt.get("text") or wait["text"]
+                context = choice_context(db, actor, source["id"], ask=True)
+                if context:
+                    wait["ask_context"] = context
+            root = row["root_id"]
+            item = {"root_id": root, "topic_id": row["topic_id"], "title": self._team_agent_title(roots[root]),
+                    "wait": wait}
+            size = len(_json(plain(item)).encode("utf-8")) + 1
+            if size > budget and items:
+                break
+            if size > budget:
+                wait.pop("ask_context", None)
+                size = len(_json(plain(item)).encode("utf-8")) + 1
+            items.append(item)
+            budget -= size
+        return {"items": items, "count": len({row["root_id"] for row in rows}),
+                "next_cursor": list(candidates[len(items) - 1]["position"])
                 if items and len(items) < len(candidates) else None}
 
     def _view_workspace_team_agent_dossiers(self, db, actor, args):
@@ -583,21 +618,32 @@ class Team(TeamOutputs):
 
         waiting = []
         wait_counts = {"questions": 0, "to_accept": 0}
-        for row, authors, kind in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=True):
+        wait_cards = args.get("wait_cards", False)
+        for row, authors, kind in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=not wait_cards):
             sources = authors.get(member)
             if not sources or withheld(row["message_id"]):
                 continue
-            wait_counts[kind] += 1
-            reply_to = min(sources.values(), key=lambda entry: entry[0]["seq"])[0]["id"]
             topic_id = row["topic_id"]
             if topic_id not in titles:
                 # An agent can write a cover without sending a message in its topic.
-                topic = self._topic(db, actor, topic_id)
+                try:
+                    topic = self._topic(db, actor, topic_id)
+                except Refusal as error:
+                    if error.code == "FORBIDDEN":
+                        continue
+                    raise
                 titles[topic_id] = _prefix(topic["title"].encode("utf-8")[:1025])[0]
             covered_topics.add(topic_id)
-            position = (0, -row["seq"]) if row["message_id"] == focus else (int(topic_id != here["id"]), row["seq"])
-            waiting.append(dict(root_id=row["message_id"], topic_id=topic_id, reply_to=reply_to,
-                                position=position))
+            wait_counts[kind] += 1
+            root = row["message_id"]
+            if wait_cards:
+                priority = 0 if root == focus else 1 + int(topic_id != here["id"])
+                waiting.extend(dict(root_id=root, topic_id=topic_id, source=entry,
+                                    position=(priority, entry[0]["seq"])) for entry in sources.values())
+            else:
+                reply_to = min(sources.values(), key=lambda entry: entry[0]["seq"])[0]["id"]
+                position = (0, -row["seq"]) if root == focus else (int(topic_id != here["id"]), row["seq"])
+                waiting.append(dict(root_id=root, topic_id=topic_id, reply_to=reply_to, position=position))
 
         waiting.sort(key=lambda row: row["position"])
         waiting_roots = {row["root_id"] for row in waiting}
@@ -638,7 +684,9 @@ class Team(TeamOutputs):
                           other_topics_more_by_group={"written": written_remaining, "joined": joined_remaining})
         for kind, rows in (("waiting", waiting), ("working", working)):
             if section is None or section == kind:
-                answer[kind] = self._team_agent_cover_page(db, actor, titles, rows, cursor)
+                answer[kind] = (self._team_agent_wait_page(db, actor, rows, cursor)
+                                if kind == "waiting" and wait_cards
+                                else self._team_agent_cover_page(db, actor, titles, rows, cursor))
                 if kind == "waiting":
                     answer[kind]["wait_counts"] = wait_counts
         return answer

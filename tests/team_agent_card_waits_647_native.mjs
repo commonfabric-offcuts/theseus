@@ -122,7 +122,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
             choose(response.request().postDataJSON()));
           await press(choice);
           assert.equal((await (await saved).json()).status, 'committed');
-          await block.getByRole('status').filter({ hasText: '✓ Tonight' }).waitFor();
+          await block.getByText('Review the mock in this dossier', { exact: true }).waitFor();
           assert.equal(await heading.textContent(), 'For you · 1 question · 2 to accept');
           assert.equal(await pill.getAttribute('data-agent-waiting'), '3');
           report.push({ id, mixedHeld: true, restored: true, retried: true });
