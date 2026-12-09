@@ -303,6 +303,59 @@ def main():
                     current = case.store.view("owner", "workspace", scope)["workspace"]
                     answer = case.committed(case.command("workspace.member_set", {"actor_id": "watcher", "present": False},
                         scope, {"workspace_revision": current["version"]}))
+                elif request["method"] in ("agent-questions", "agent-questions-more"):
+                    now = int(time.time() * 1000)
+                    root, = case.sql("SELECT id FROM messages WHERE topic_id='t1' ORDER BY seq LIMIT 1")[0]
+
+                    def ask(parent, question, body, author, offset, recipients=("owner",)):
+                        cover = case.store.view(author, "dossier_cover", {"message_id": parent})
+                        return case.post(body, ms=now + offset, actor=author, reply_to=parent,
+                            addressees=list(recipients), intent="ask", reply_without_quote="This asks about the whole dossier.",
+                            ask_wait={"root_id": parent, "cover_revision": cover["cover_revision"], "questions": [{
+                                "actor_id": "owner", "text": question, "options": ["Keep", "Change"],
+                                "default": "Keep", "reason": None,
+                            }]})
+
+                    if request["method"] == "agent-questions":
+                        cover = case.store.view("agent-a", "dossier_cover", {"message_id": root})
+                        chart = {"version": 1, "kind": "dev_releases", "gap_cap_minutes": 60, "lead_cap_minutes": 120,
+                                 "releases": [{"release": 1, "deployed_ms": now, "gap_minutes": 15,
+                                               "median_10_minutes": 16, "lead_minutes": 25, "items": []}]}
+                        case.committed(case.command("stack.cover",
+                            {"nature": "Tracking", "stands": "Host chart context\n\n```theseus-chart\n" + json.dumps(chart) + "\n```"},
+                            {"message_id": root}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                        table = "| Order | Result |\n| --- | --- |\n| First | Ready |\n\n"
+                        body = table + "\n".join("Context line %d" % index for index in range(1, 12))
+                        first = ask(root, "Keep the release order?", body, "agent-a", 0)
+                        ask(root, "Reviewer’s separate question", "Other agent’s context.", "agent-b", 1)
+                        answer = {"root": root, "first": first}
+                    else:
+                        other = case.post("The follow-up dossier", ms=now, divergence_reason="A separate follow-up.")
+                        second = ask(other, "Keep the new title?", "Look at the title in the sidebar.", "agent-a", 1)
+                        third = ask(other, "Keep the timing?", "Check the timing in both themes.", "agent-a", 2, ("owner", "agent-b"))
+                        answer = {"root": other, "second": second, "third": third}
+                elif request["method"] == "agent-question-distant-preview":
+                    now = int(time.time() * 1000)
+                    topic = "t-agent-preview"
+                    case.topic(topic, "Preview review")
+                    source = case.post("A revised preview", ms=now, topic=topic, actor="agent-a",
+                                       divergence_reason="A separate review.")
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": source})
+                    case.committed(case.command("stack.cover",
+                        {"payload": {"text": "Review the revised preview", "kind": "preview", "message_id": source}},
+                        {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                    answer = {"source": source, "topic": topic}
+                elif request["method"] == "agent-question-private-wait":
+                    now = int(time.time() * 1000)
+                    root = case.post("Private planning", ms=now, addressees=["agent-a"], whisper=True)
+                    source = case.post("Please check the private plan.", ms=now + 1, actor="agent-a", reply_to=root,
+                        addressees=["owner"], whisper=True, reply_without_quote="This replies to the private plan.")
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": root})
+                    case.committed(case.command("stack.cover", {
+                        "nature": "Tracking",
+                        "waiting": [{"text": "Read this", "default": "Leave open", "message_id": source}],
+                    }, {"message_id": root}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                    answer = {"source": source}
                 elif request["method"] in ("agent-card-waits", "dossier-wait-counts"):
                     split = request["method"] == "dossier-wait-counts"
                     now = int(time.time() * 1000)

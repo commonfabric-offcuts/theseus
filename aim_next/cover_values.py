@@ -20,10 +20,10 @@ a named reply counts because it is the owner's own reply to that message. Until 
 import json
 from contextlib import closing
 
-from . import reply_passages
+from .choice_context import choice_context
 from .contract import READABLE, Refusal, _identifier
 from .health import HEALTH_ACTOR
-from .message_edit import revision, withheld, words
+from .message_edit import revision, withheld
 from .removal import ACTIVE
 from .whispers import VISIBLE
 
@@ -279,36 +279,6 @@ def cover_wait_open(db, wait):
     ).fetchone() is None
 
 
-_CHOICE_CONTEXT_CHARS = 8192
-
-
-def _choice_context(db, actor, message_id, *, ask=False):
-    if withheld(message_id):
-        return None
-    source = db.execute(
-        "SELECT " + words(chars=_CHOICE_CONTEXT_CHARS + 1) + " AS body," + revision() + " AS revision,m.addressees,"
-        "json_extract(o.outcome,'$.result.reply_basis') AS basis "
-        "FROM messages m JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
-        "LEFT JOIN operations o ON o.actor_id=m.author_id AND o.id=m.operation_id "
-        "WHERE m.id=:id AND m.private_to IS NULL AND (NOT :ask OR m.intent='ask') AND "
-        + READABLE + " AND " + VISIBLE + " AND " + ACTIVE +
-        " AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=m.id)",
-        {"id": message_id, "actor": actor, "ask": ask},
-    ).fetchone()
-    if source is None or (ask and actor not in json.loads(source["addressees"])):
-        return None
-    body = source["body"]
-    truncated = len(body) > _CHOICE_CONTEXT_CHARS
-    body = body[:_CHOICE_CONTEXT_CHARS]
-    if source["basis"]:
-        prefix = reply_passages.prefix(json.loads(source["basis"]))
-        if prefix.startswith(body) and truncated:
-            body = ""
-        else:
-            body = body.removeprefix(prefix)
-    return {"body": body, "revision": source["revision"], "truncated": truncated}
-
-
 def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None):
     """The cover as actor reads it, or None when every field is clear: its fields, who wrote it last and when, and the
     outcome's owner (whose 👍 or word gives Done). A word given in a whisper actor is outside shows as given, with no
@@ -342,7 +312,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
     # and visibility rather than trusting cover text.
     human = db.execute("SELECT kind FROM actors WHERE id=?", (actor,)).fetchone()[0] == "human"
     if human and actor == owner and not archived and payload and not payload.get("done") and payload.get("message_id"):
-        context = _choice_context(db, actor, payload["message_id"])
+        context = choice_context(db, actor, payload["message_id"])
         if context is not None:
             payload["choice_context"] = context
     for wait in waiting:
@@ -359,7 +329,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
                 wait["ask_seq"] = source["seq"]
         if not human or wait.get("actor_id") != actor or not wait.get("ask_id"):
             continue
-        context = _choice_context(db, actor, wait["ask_id"], ask=True)
+        context = choice_context(db, actor, wait["ask_id"], ask=True)
         if context is not None:
             wait["ask_context"] = context
         ask = db.execute("SELECT m.addressees," + revision() + " AS message_revision "
