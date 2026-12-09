@@ -2661,7 +2661,7 @@ function paintViews(kind, reactionId = null) {
   }
   if (kind === 'messages') {
     syncDossierHeads();
-    messageWindows?.sync();
+    messageWindows?.sync(arrivalsForFeed);
     // A direct answer settles the Ask before the folded summary is drawn.
     paintCardReading();
     const arrivals = arrivalsForFeed;
@@ -7286,7 +7286,12 @@ async function initialize() {
       else timingCall(timing, 'finish', 'incomplete', 'retired');
     }); if (inline.editor === editor) inline.published(item); cardReplies?.published(editor, item); mentionNotices?.published(editor, item); },
     activity: () => { inline.paintStatus(); reader.paintStatus(); cardReplies?.paint(); },
-    closed: presentation => { if (reader.presentation === presentation) { reader.finishClose?.(); revokeMedia(); views.retain(null, null); } cardReplies?.readerClosed(presentation); cardReplies?.paint(); noteRead(); } });
+    closed: presentation => {
+      if (reader.presentation === presentation) { reader.finishClose?.(); revokeMedia(); views.retain(null, null); }
+      cardReplies?.readerClosed(presentation); cardReplies?.paint();
+      messageWindows?.writingChanged(presentation?.source?.source_ref?.id);
+      noteRead();
+    } });
   mentionNotices = new MentionNotices({ personChoice, host: $('page-notices'), api, instanceId: bootstrap.instance_id,
     authority: () => registry.runtime.current, current: () => !retired && !registry.disposed && !authorityReviewPending() });
   cardReplies = new CardReplies({ template: $('inline-composer'), registry, topic: () => topic,
@@ -7296,6 +7301,7 @@ async function initialize() {
     callbacks: { ...inline.callbacks, notebook: null, recipientsPainted: null, retry: retryCard,
       captureDossierSend, sent: focusPendingSend }, offer: offerAuthor, discover, say: status,
     changed: id => {
+      messageWindows?.writingChanged(id);
       const feed = stackFeed;
       // The Fold action arranges immediately after keeping its draft. Other
       // composer closes reapply the saved fold before the next paint.
@@ -7399,6 +7405,7 @@ async function initialize() {
         return entry && messageCards.setShown(entry, item, true, feedMessages());
       },
       layout: () => keepListAnchor(() => feedOf().arrange()), nameOf: displayActor, unread: dossierForYou,
+      writing: id => Boolean(cardReplies.shown(id) || messageEdit?.id === id || stackState($('messages')).on?.writingSource?.(id)),
       more: (id, button, floating) => { const item = feedMessages().get(id); if (current() && item) openMessageMore(item, button, floating); },
       update: item => {
         if (!current() || topic.archived || outcomeReached) return null;

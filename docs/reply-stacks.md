@@ -333,6 +333,10 @@ eligible for folding on the next arrival. Focus, selection, writing and
 window references protect cards during the fold. Opening the Record still
 groups folded messages by exchange where the dossier has named exchanges.
 The fold is a page presentation choice and writes no Core message acts.
+A floating dossier window applies the same rule to the replies it holds.
+Its Record opens in the window, groups named exchanges and keeps a visible
+reading anchor in the window's scroller. A popped-out message window keeps
+its own Earlier replies control.
 
 The visible reading position holds as those earlier cards fade for 140 ms
 and their space closes over 260 ms. The newest visible card in the dossier
