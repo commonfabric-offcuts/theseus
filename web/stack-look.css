@@ -1593,6 +1593,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 }
 .message-window[data-window-message]>.message-window-body{padding-inline:.45rem}
 .message-window-body .message-card{margin:0;max-width:none;color:var(--ink)}
+.message-window-body .message-card.own-message{border:1px solid #565b5c}
 .message-window-body .message-card.scroll-in-place{
   max-height:none!important;overflow:visible;scrollbar-gutter:auto
 }
