@@ -127,6 +127,8 @@ try {
     await reader.waitFor({ state: 'hidden' });
     reports.push({ look, name: 'Reader right swipe folds its own message', id: imageMessage });
     await image.getByRole('button', { name: 'Close window' }).click();
+    await commit({ method: 'stack_act', sender: actor, kind: 'message.fold', message_id: imageMessage,
+      operation_id: '725-unfold-' + look, args: { folded: false } });
 
     const card = page.locator(`#messages .message-card[data-id="${short}"]`);
     await card.locator(':scope > .message-author').hover();
@@ -217,7 +219,10 @@ try {
       reports.push({ look, name: 'Notebook title native wheel result', start, after: titleWheel });
       assert.equal(titleWheel.trusted, true);
       assert.equal(titleWheel.prevented, false);
+      assert.ok(titleWheel.left > start.left, 'the title text pans within its box');
       await draft.getByRole('button', { name: 'Close, keeping your writing' }).click();
+      await draft.getByRole('button', { name: 'Discard', exact: true }).click();
+      await draft.waitFor({ state: 'hidden' });
     }
 
     // Use a shorter desktop to exercise the pencil's real scrollable rail.
