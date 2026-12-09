@@ -33,7 +33,7 @@ import { writeTopicOnArrival } from './topic-writing.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
-import { clearAnswerFeedbackReply } from './answer-feedback.mjs';
+import { clearAnswerFeedbackReply, topicWaitFeedback, waitingAnswered } from './answer-feedback.mjs';
 import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, coverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, windowUpdateState } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
@@ -3562,11 +3562,16 @@ function participantPill(person) {
 }
 // The top of the open topic: its title, its note as the subtitle, and the
 // gear, except on a conversation, which refuses every change Topic settings makes.
+function askRevision(id) {
+  const loaded = views?.messages.get(id) ?? (views && feedMessages().get(id));
+  return loaded?.revision;
+}
+
 function paintHeader(current) {
   // ✅ Done on a topic Ready for review, for a reader who may say where it stands: the Done chip's tap.
   paintTopicHeader({ title: $('topic-title'), subtitle: $('topic-description'), gear: $('settings-open'), pencil: $('topic-title-rename') }, current, bootstrap.actor,
     { settings: current.kind !== 'conversation', nameOf: displayActor, done: current.kind !== 'conversation' && topicState?.says ? () => topicState.markDone() : null,
-      question: id => run(() => openDestination(topicTarget(current.id, id), current.title)) });
+      revisionOfAsk: askRevision, question: id => run(() => openDestination(topicTarget(current.id, id), current.title)) });
   const menu = $('topic-menu');
   menu.hidden = current.kind === 'conversation' || topicUnavailable; menu.dataset.topicId = current.id;
   menu.onclick = () => {
@@ -5741,6 +5746,24 @@ function learnRailTagCount({ key, count, count_more: more }) {
   shell.tagChanged();
 }
 
+function projectOpenDossierWait(row) {
+  if (!row.waits) return row;
+  const cover = stackFeed?.dossierCover(row.root_id, { alone: true })?.cover;
+  const waits = (cover?.waiting ?? []).filter(wait => !wait.met);
+  const own = waits.filter(wait => (wait.actor_id ?? cover.owner) === bootstrap.actor);
+  const open = topic?.asks?.filter(ask => ask.actor_id === bootstrap.actor) ?? [];
+  const pending = topicWaitFeedback(document, topic, bootstrap.actor, askRevision)?.asks ?? [];
+  const root = ask => feedMessages().get(ask.message_id)?.stack_position?.root_id ??
+    (ask.message_id === row.root_id ? row.root_id : null);
+  const answered = own.some(wait => waitingAnswered(document, wait)) ||
+    open.some(ask => root(ask) === row.root_id && !pending.includes(ask));
+  if (!answered || own.some(wait => !waitingAnswered(document, wait)) ||
+      pending.some(ask => ask.actor_id === bootstrap.actor && (!root(ask) || root(ask) === row.root_id))) return row;
+  const stage = waits.some(wait => (wait.actor_id ?? cover.owner) !== bootstrap.actor) ? 'Waiting'
+    : cover?.payload ? (cover.payload.done ? 'Accepted' : 'Delivered') : cover?.sections ? 'Working' : 'Open';
+  return { ...row, waits: false, stage: row.stage === 'Waiting on you' ? stage : row.stage };
+}
+
 async function readOpenDossiers(args, current, tag) {
   const topicId = topic.id;
   const answer = checkedView(await registry.cleanup.list(options =>
@@ -6867,7 +6890,7 @@ async function initialize() {
   } : null;
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
-    openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers,
+    openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierWait,
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       trash: (root, row) => keptDossierAct(root, row, 'trash'),
       focusKept: root => {
@@ -7717,7 +7740,7 @@ async function initialize() {
     deferOutlineStars: true,
     // A second move may already be owed while recovery still owns this run.
     starContinuationCurrent: () => !retired && !topicUnavailable && !shell.owed && !shell.leaving && !shell.restoringHistory && !shell.peopleFenced,
-    topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,
+    topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic, askRevision,
     fileChangesCovered: () => shell.fileChangesCovered(actorCheckpoint),
     fileChangesTracked: () => Boolean(actorCheckpoint && shell.fileCheckpoint), awaitFileChanges: () => freshness?.request(),
     addFilesAllowed: () => !retired && !authorityReviewPending() && registry?.inline?.destinationAvailable &&

@@ -1,3 +1,4 @@
+import { watchAnswerFeedback } from './answer-feedback.mjs';
 import { makeDossierListRow, paintDossierListRow } from './dossier-list-row.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { writing } from './pane-keys.mjs';
@@ -72,7 +73,7 @@ function dossierPage(tag = null) {
 // The popup and rail share the unfiltered page. A selected tag gives only the
 // rail its own page. Exposed rows are metadata until an explicit jump or menu.
 export class OpenDossiers {
-  constructor({ title, read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed,
+  constructor({ title, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
     focusKept, doc = title.ownerDocument, win = doc.defaultView }) {
     Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, doc, win });
     this.unfiltered = dossierPage();
@@ -85,6 +86,7 @@ export class OpenDossiers {
     this.countAt = -1;
     this.epoch = 0;
     this.media = win.matchMedia('(max-width: 760px)');
+    this.projectWait = projectWait;
     this.button = element(doc, 'button', 'open-dossiers-count');
     this.button.id = 'open-dossiers-count';
     this.button.type = 'button';
@@ -820,7 +822,10 @@ export class OpenDossiers {
       const controls = rows.get(id);
       controls.item.hidden = this.archiveFolds.has(id);
       controls.button.toggleAttribute('data-kept', row.kept === true);
-      paintDossierListRow(controls, row, this.current === row.root_id, { starInTitle: true, nameFeedState: Boolean(this.hideDossiers) });
+      const paint = () => paintDossierListRow(controls, this.projectWait?.(row) ?? row, this.current === row.root_id,
+        { starInTitle: true, nameFeedState: Boolean(this.hideDossiers) });
+      if (this.projectWait) watchAnswerFeedback(controls.mark, paint);
+      else paint();
       if (view === this.rail?.list || this.hideDossiers) {
         if (row.unread) controls.unread.dataset.lands = 'unread';
         else delete controls.unread.dataset.lands;

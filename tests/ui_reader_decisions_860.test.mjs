@@ -16,7 +16,7 @@ test('860 Reader offers actual decision buttons with the same selected and other
   paintReactions(card, item, 'reader', 'human', doc);
   assert.equal(line.hidden, false);
   assert.deepEqual(choices(line).map(button => [button.tagName, button.type, button.text, button.getAttribute('aria-pressed')]),
-    [['BUTTON', 'button', '✅ Go ahead', 'false'], ['BUTTON', 'button', "🚫 Don't", 'true']]);
+    [['BUTTON', 'button', '✅ Go ahead', 'false'], ['BUTTON', 'button', '✓ Don’t', 'true']]);
   assert.deepEqual(choices(line).map(button => [button.dataset.react, button.classList.contains('mine')]),
     choices(card.querySelector(':scope > .message-reactions')).map(part => [part.dataset.react, part.classList.contains('mine')]));
   assert.equal(said(line), '✅ another'); choices(line)[0].onclick(); assert.deepEqual(calls, [['ask860', 'yes']]);

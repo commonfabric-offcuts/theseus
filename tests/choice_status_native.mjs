@@ -120,7 +120,7 @@ try {
       assert.ok(result.failedReads.every(read => !JSON.stringify(read.args).includes(unrelated)));
       await page.screenshot({ path: join(output, key + '-choice-status.png') });
 
-      let retryStatus = uncertain, retrySurface = reader;
+      let retryStatus = uncertain, retrySurface = reader, buttonArea = reader.locator('#reader-ask-choices');
       let confirmed = card.locator('.message-ask-choices [data-result="chosen"]');
       if (!committedFirst) {
         await press(reader.getByRole('button', { name: 'Close reader' }));
@@ -135,6 +135,7 @@ try {
         if (!mobile) assert.equal(cardChoicesInView, true, 'The focused card choices should be in the viewport');
         // On a phone, closing the modal can restore scroll with the card choices below the viewport.
         retrySurface = cardChoicesInView ? card.locator('.message-ask-choices') : cover;
+        buttonArea = retrySurface;
         retryStatus = retrySurface.locator('.ask-choice-status').filter({ hasText: /^Answer unconfirmed/ });
         confirmed = retrySurface.locator('[data-result="chosen"]');
         assert.equal(await page.locator('#page-notices #updates-status').count(), 1);
@@ -149,7 +150,7 @@ try {
           destination: cardChoicesInView ? 'card' : 'cover', statusOnScreen: onScreen };
         await page.screenshot({ path: join(output, key + '-focus-return.png') });
       }
-      const retryChoice = retrySurface.locator('button.ask-choice-chip[data-result=chosen]').first();
+      const retryChoice = buttonArea.locator('button.ask-choice-chip[data-result=chosen]');
       await press(retryChoice);
       assert.equal(await retryChoice.isDisabled(), true);
       assert.equal(await notices.count(), 1);

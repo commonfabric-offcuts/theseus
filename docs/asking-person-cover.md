@@ -128,6 +128,7 @@ first paint. The local selection also marks that person's wait as met while
 Core settles the command. The control shows Saving… after one second.
 A matching recorded receipt settles the selection immediately. Background
 reads still reconcile the Ask and any later changes, including Unsend.
+The topic title, Reader, Open dossiers and waiting count clear the corresponding wait on that paint too.
 A definite refusal restores the previous choices and its own words, with
 Try again. When a receipt is unconfirmed, the selected option stays pending
 and pressing the same option checks the original operation.

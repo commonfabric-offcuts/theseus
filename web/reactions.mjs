@@ -357,7 +357,12 @@ export class Reactions {
     if (!current() || this.busy.has(item.id) || prior?.phase === 'sending' ||
         prior?.phase === 'saved' && expected.answer_revision < prior.answerRevision) return null;
     const uncertain = prior?.phase === 'uncertain';
-    if (uncertain && (prior.selection !== answer || !samePin(prior.request.expected.authority, authority))) return null;
+    if (uncertain && !samePin(prior.request.expected.authority, authority)) {
+      finishAnswerFeedback(prior, 'clear');
+      void this.read(item.id).then(value => { if (current()) this.learned(value, 'message.answer'); }, () => {});
+      return null;
+    }
+    if (uncertain && prior.selection !== answer) return null;
     const request = uncertain ? prior.request : {
       v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(), kind: 'message.answer',
       target: { message_id: item.id }, expected: { ...expected, authority }, args: { answer },

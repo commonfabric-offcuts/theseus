@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AttemptError } from '../web/api.mjs';
 import { AskChoices } from '../web/ask-choice-controls.mjs';
-import { answerFeedback, waitingAnswered } from '../web/answer-feedback.mjs';
+import { answerFeedback, topicWaitFeedback, waitingAnswered } from '../web/answer-feedback.mjs';
 import { Reactions } from '../web/reactions.mjs';
 
 const authority = () => ({ authority_id: 'bound', authority_epoch: 1 });
@@ -26,11 +26,12 @@ function fixture() {
     command(request) { const gate = deferred(); commands.push({ request, ...gate }); return gate.promise; },
     view(name, args) { const gate = deferred(); reads.push({ name, args, ...gate }); return gate.promise; },
   };
-  const ports = { api, instanceId: 'fixture', authority };
+  let pin = authority();
+  const ports = { api, instanceId: 'fixture', authority: () => pin };
   const choices = new AskChoices(ports);
   const reactions = new Reactions({ ...ports, viewer: 'tony', doc, recorded: answer => notices.push(answer) });
   const state = () => answerFeedback(doc, row.ask_id, row.actor_id, row.revision);
-  return { doc, group, choices, reactions, state, commands, reads, notices };
+  return { doc, group, choices, reactions, state, commands, reads, notices, setAuthority: next => { pin = next; } };
 }
 
 test('an option settles from its exact receipt even if the cover has not reread the answer', async () => {
@@ -93,4 +94,51 @@ test('an exact refusal restores the wait and keeps the reason on the same revisi
   assert.equal(waitingAnswered(f.doc, row), false);
   assert.equal(answerFeedback(f.doc, row.ask_id, row.actor_id, 2), null);
   f.reads[0].reject(Error('Fixture held this read'));
+});
+
+test('an option refusal applies only to the revision that was pressed', async () => {
+  const f = fixture();
+  const pending = f.choices.choose(row, 0, () => {}, f.group);
+  const first = f.commands[0];
+  first.resolve({ ...receipt(first.request, null), status: 'rejected',
+    error: { code: 'CHOICE_REVISION_STALE', message: 'Review the edited Ask.' } });
+  await pending;
+  assert.equal(f.choices.state(row).refused, 0);
+  f.choices.learn({ ...row, revision: 2, can_choose: false, can_reply_after_edit: true });
+  assert.equal(f.choices.state(row).refused, undefined);
+  assert.equal(f.choices.state(row).notice, 'Review the edited Ask.');
+});
+
+test('authority recovery retires an uncertain option and the next press gets a new operation', async () => {
+  const f = fixture();
+  const pending = f.choices.choose(row, 0, () => {}, f.group);
+  f.commands[0].reject(new AttemptError('Fixture lost the connection'));
+  await pending;
+  assert.equal(f.state().phase, 'uncertain');
+  f.setAuthority({ authority_id: 'other', authority_epoch: 2 });
+  await f.choices.choose(row, 0, () => {}, f.group);
+  assert.equal(f.state(), null);
+  assert.equal(f.commands.length, 1);
+  const retried = f.choices.choose(row, 0, () => {}, f.group);
+  const second = f.commands[1];
+  assert.notEqual(second.request.operation_id, f.commands[0].request.operation_id);
+  assert.equal(second.request.expected.authority.authority_id, 'other');
+  second.resolve(receipt(second.request, { message_id: 'ask', choice: { ordinal: 0, option: 'Ship', reply_id: 'reply' } }));
+  await retried;
+});
+
+test('a topic takes only the confirmed revision’s local wait out of its subtitle and count', async () => {
+  const f = fixture();
+  const sent = f.choices.choose(row, 0, () => {}, f.group);
+  const first = f.commands[0];
+  const chosen = { message_id: 'ask', actor_id: 'tony' };
+  const otherAsk = { message_id: 'another-ask', actor_id: 'tony' };
+  const otherPerson = { message_id: 'ask', actor_id: 'another-person' };
+  const topic = { asks: [chosen, otherAsk, otherPerson], waiting_on: ['tony'] };
+  assert.deepEqual(topicWaitFeedback(f.doc, topic, 'tony', () => 1).asks, [otherAsk, otherPerson]);
+  assert.equal(topicWaitFeedback(f.doc, topic, 'tony', () => 2), topic);
+  first.resolve({ ...receipt(first.request, null), status: 'rejected',
+    error: { code: 'QUESTION_CHANGED', message: 'Review the edited Ask.' } });
+  await sent;
+  assert.equal(topicWaitFeedback(f.doc, topic, 'tony', () => 1), topic);
 });

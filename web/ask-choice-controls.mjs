@@ -37,7 +37,12 @@ export class AskChoices {
     return state?.replyId === (row.answer?.reply_id ?? null) && state.generation === row.stale_generation ? state : null;
   }
   learn(row) {
-    const state = this.state(row);
+    let state = this.state(row);
+    if (state?.refused !== undefined && row.revision > state.revision) {
+      this.states.delete(keyOf(row));
+      state = row.can_reply_after_edit ? { notice: state.notice, anchor: state.anchor } : null;
+      if (state) this.states.set(keyOf(row), state);
+    }
     const confirmed = row.answer?.reply_id && !this.removed(row.answer.reply_id);
     const stale = this.staleStates.get(keyOf(row));
     if (stale && (row.stale_generation > stale.generation || stale.done && !this.staleState(row))) {
@@ -46,6 +51,7 @@ export class AskChoices {
     }
     if (state && (confirmed || state.request && row.revision > state.request.expected.message_revision)) {
       if (confirmed && state.busy) state.confirmedReply = row.answer.reply_id;
+      if (!confirmed && row.can_reply_after_edit && state.busy) state.edited = true;
       if (state.feedback) {
         if (confirmed && row.answer.kind === 'choice' && row.answer.ordinal === state.feedback.selection)
           finishAnswerFeedback(state.feedback, 'saved', row.answer.reply_id);
@@ -70,10 +76,18 @@ export class AskChoices {
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
     const uncertain = previous?.request ?? (shared?.phase === 'uncertain' ? shared.request : null);
     let request = uncertain;
+    if (request && !samePin(request.expected.authority, this.authority())) {
+      this.states.delete(key);
+      finishAnswerFeedback(previous?.feedback ?? shared, 'clear');
+      changed();
+      this.refresh(row.ask_id);
+      return;
+    }
     if (request && (request.kind !== 'message.choose' || request.args.ordinal !== ordinal ||
-        request.expected.message_revision !== row.revision || !samePin(request.expected.authority, this.authority()))) return;
+        request.expected.message_revision !== row.revision)) return;
     const retry = previous?.retry;
-    if (!request && retry?.args.ordinal === ordinal && retry.expected.message_revision === row.revision) request = retry;
+    if (!request && retry?.args.ordinal === ordinal && retry.expected.message_revision === row.revision &&
+        samePin(retry.expected.authority, this.authority())) request = retry;
     if (!request) {
       const { authority_id, authority_epoch } = this.authority();
       request = { v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(), kind: 'message.choose',
@@ -101,6 +115,7 @@ export class AskChoices {
     const afterPaint = accepted && answered ? () => {
       if (this.current() && !this.removed(reply)) return answered(receipt);
     } : null;
+    const exact = exactOperation(receipt, request) && receipt.kind === request.kind;
     if (this.state(row) !== pending) {
       // A fresh read can paint this same answer before its command returns.
       if (pending.confirmedReply && pending.confirmedReply === reply) {
@@ -109,9 +124,12 @@ export class AskChoices {
         return afterPaint?.();
       }
       if (!pending.confirmedReply) finishAnswerFeedback(pending.feedback, 'clear');
+      if (pending.edited && !this.state(row) && exact && receipt.status === 'rejected' && receipt.error?.message) {
+        this.states.set(key, { notice: receipt.error.message, anchor });
+        changed();
+      }
       return;
     }
-    const exact = exactOperation(receipt, request) && receipt.kind === request.kind;
     const recorded = exact && receipt.recorded === true;
     const refused = exact && ['rejected', 'retryable'].includes(receipt.status);
     const missed = refused ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
@@ -122,7 +140,7 @@ export class AskChoices {
       finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
     } else if (refused && recorded || !uncertain && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
       const notice = (refused && receipt.error?.message) || missed?.why || NOT_TAKEN[missed?.kind] || 'The answer was refused.';
-      this.states.set(key, { notice, refused: ordinal, anchor, ...(missed.kind === 'busy' ? { retry: request } : {}) });
+      this.states.set(key, { notice, refused: ordinal, revision: row.revision, anchor, ...(missed.kind === 'busy' ? { retry: request } : {}) });
       finishAnswerFeedback(pending.feedback, 'clear');
     } else {
       // An unrecorded reply describes this attempt alone. An earlier attempt
@@ -449,7 +467,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     retry.onclick = event => {
       event.stopPropagation();
       const index = owner.state(row)?.refused;
-      if (current() && index !== undefined) buttons[index]?.chip.click();
+      if (current() && actionable && !retry.hidden && index !== undefined) buttons[index]?.chip.click();
     };
     group.append(retry);
     const words = () => {
@@ -485,8 +503,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
         other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : 'Other…';
         other.disabled = Boolean(stalePending || busy || saved || unresolved && !check);
       }
-      retry.hidden = !active || state?.refused === undefined;
-      if (close) close.disabled = Boolean(staleAct?.busy || staleAct?.done || state?.busy || state?.request || state?.reply);
+      retry.hidden = !active || !actionable || state?.revision !== row.revision || state?.refused === undefined;
+      if (close) close.disabled = Boolean(staleAct?.busy || staleAct?.done || busy || saved || unresolved);
       if (reopen) reopen.disabled = Boolean(staleAct?.busy || staleAct?.done);
       const notice = active ? words() : '';
       if (status.textContent !== notice) status.textContent = notice;

@@ -16,7 +16,8 @@ export function answerFeedback(doc, id, actor, revision) {
 }
 
 export function waitingAnswered(doc, row) {
-  const record = answerFeedback(doc, row.ask_id, row.actor_id, row.revision);
+  const record = documents.get(doc)?.get(keyOf(row.ask_id, row.actor_id));
+  if (row.revision != null && record?.revision !== row.revision) return false;
   return Boolean(record && record.phase !== 'refused');
 }
 
@@ -64,4 +65,15 @@ export function clearAnswerFeedbackReply(doc, replyId) {
   for (const record of documents.get(doc)?.values() ?? []) {
     if (record.replyId === replyId) finishAnswerFeedback(record, 'clear');
   }
+}
+
+// Topic summaries identify an Ask by message id. Where the page has read
+// that message, use its revision too so an edit can put the wait back.
+export function topicWaitFeedback(doc, topic, reader, revisionOfAsk = () => undefined) {
+  const asks = topic?.asks;
+  if (!Array.isArray(asks)) return topic;
+  const pending = asks.filter(ask => ask.actor_id !== reader || !waitingAnswered(doc, {
+    ask_id: ask.message_id, actor_id: reader, revision: revisionOfAsk(ask.message_id),
+  }));
+  return pending.length === asks.length ? topic : { ...topic, asks: pending };
 }

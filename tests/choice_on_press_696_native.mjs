@@ -15,8 +15,10 @@ try {
   const facts = await control({ method: 'ready' });
   await mkdir(output, { recursive: true });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  const cases = ['baseline', 'immediate', 'surfaces'].includes(mode) ? [[1280, 'light']] : [[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']];
-  for (const [width, theme] of cases) for (const goAhead of [false, true]) {
+  const cases = ['baseline', 'immediate', 'surfaces', 'windows'].includes(mode) ? [[1280, 'light']]
+    : mode === 'edit' ? [[390, 'light']] : mode === 'waits' ? [[390, 'dark'], [1280, 'light']]
+    : [[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']];
+  for (const [width, theme] of cases) for (const goAhead of mode === 'edit' ? [false] : [false, true]) {
     const phone = width === 390, form = goAhead ? 'go-ahead' : 'option';
     const topic = `choice-press-${width}-${theme}-${form}`;
     const question = goAhead ? 'Send the plan?' : 'Which plan should we send?';
@@ -25,7 +27,7 @@ try {
     const kind = goAhead ? 'message.answer' : 'message.choose';
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop plan' }] });
     const receipt = await control({ method: 'agent_message', operation_id: topic + '-question', topic_id: topic, join: true,
-      whole_topic: true, read: true, body: question, post_args: { intent: 'ask', addressees: [facts.actor],
+      whole_topic: true, sender: facts.agent, read: true, body: question, post_args: { intent: 'ask', addressees: [facts.actor],
         go_ahead: goAhead, divergence_reason: 'The workshop decision belongs on its own cover.',
         ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: facts.actor, text: question,
           options: goAhead ? [] : ['Ship', 'Wait'], default: goAhead ? null : 'Wait', reason: goAhead ? 'The organizer must approve sending.' : null }] } } });
@@ -40,10 +42,10 @@ try {
       const note = (name, detail = '') => events.push({ name, detail, ms: performance.now() - start });
       let active = false;
       document.addEventListener('click', event => {
-        if (active || !event.target.closest('button.ask-choice-chip, button.cover-answer, button.reaction-choice')) return;
+        if (active || !event.target.closest('button.ask-choice-chip, button.cover-answer, .reaction-choice')) return;
         active = true; note('press');
         requestAnimationFrame(() => {
-          const cover = document.querySelector('#messages .dossier-cover');
+          const cover = document.querySelector('#messages .dossier-cover, [data-window-cover] .dossier-cover');
           const chosen = cover?.querySelector('[data-result="chosen"], .cover-answer.mine');
           note('first-frame', { chosen: chosen?.textContent.trim() ?? null,
             met: !!cover?.querySelector('.cover-wait-met'), saving: cover?.textContent.includes('Saving…') ?? false });
@@ -60,17 +62,18 @@ try {
         if (view) note('read-start', message?.name);
         const result = await fetchSource(input, options);
         if (command) {
-          await result.clone().json();
+          const receipt = await result.clone().json();
           note('receipt', message.kind);
+          if (receipt.error?.message) note('refused', receipt.error.message);
         }
         if (view) note('read-finish', message?.name);
         return result;
       };
       new MutationObserver(() => {
         if (!active) return;
-        const cover = document.querySelector('#messages .dossier-cover');
+        const cover = document.querySelector('#messages .dossier-cover, [data-window-cover] .dossier-cover');
         const chosen = cover?.querySelector('[data-result="chosen"], .cover-answer.mine') ??
-          document.querySelector('#messages .message-card .reaction-choice.mine');
+          document.querySelector('.message-card .reaction-choice.mine');
         if (chosen && !events.some(e => e.name === 'chosen')) note('chosen', chosen.textContent.trim());
         if (cover?.querySelector('.cover-wait-met') && !events.some(e => e.name === 'met')) note('met');
         if (cover?.textContent.includes('Saving…') && !events.some(e => e.name === 'saving')) note('saving');
@@ -81,9 +84,19 @@ try {
     page.on('pageerror', error => faults.push(error.message));
     page.setDefaultTimeout(9000);
     await page.goto(facts.origin + '/?topic=' + topic);
-    const cover = page.locator('#messages .dossier-cover').filter({ hasText: question }).first();
+    let cover = page.locator('#messages .dossier-cover').filter({ hasText: question }).first();
+    if (mode === 'windows' && !goAhead) {
+      await cover.getByRole('button', { name: 'Pop out cover' }).press('Enter');
+      cover = page.locator(`[data-window-cover="${id}"] .dossier-cover`);
+    }
     const group = cover.getByRole('group', { name: question, exact: true });
-    const button = group.getByRole('button', { name: label, exact: true });
+    let button = group.getByRole('button', { name: label, exact: true });
+    if (mode === 'windows' && goAhead) {
+      const card = page.locator(`#messages .message-card[data-id="${id}"]`);
+      await card.locator('.message-author').hover();
+      await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+      button = page.locator(`[data-window-message="${id}"]`).getByRole('button', { name: label, exact: true });
+    }
     await button.waitFor();
     let trigger = button, feed, reader;
     if (mode === 'surfaces') {
@@ -95,6 +108,21 @@ try {
       reader = page.locator('#reader:modal').locator(goAhead ? '#reader-reactions' : '#reader-ask-choices');
       trigger = reader.getByRole('button', { name: label, exact: true });
       await trigger.waitFor();
+    }
+    const titleState = page.locator('#topic-description .topic-state');
+    const waitCount = page.locator('#outline-only-waiting .n');
+    const dossierCount = page.locator('#open-dossiers-count');
+    const dossierPopup = page.locator('#open-dossiers-popup');
+    const dossierRow = dossierPopup.locator(`[data-open-dossier="${id}"]`);
+    let originalCount;
+    if (mode === 'waits') {
+      await titleState.filter({ hasText: 'Waiting on you' }).waitFor();
+      await page.waitForFunction(() => Number(document.querySelector('#outline-only-waiting .n')?.textContent) > 0);
+      originalCount = Number(await waitCount.textContent());
+      await dossierCount.click();
+      await dossierRow.filter({ hasText: 'Waiting on you' }).waitFor();
+      await page.keyboard.press('Escape');
+      await dossierPopup.waitFor({ state: 'hidden' });
     }
     let release, releaseReads, pendingRead = false, commandCount = 0;
     const held = new Promise(resolve => { release = resolve; });
@@ -111,15 +139,21 @@ try {
       const command = route.request().postDataJSON();
       if (command?.kind !== kind || command.target?.message_id !== id) return route.continue();
       commandCount++;
-      if (mode === 'refusal' && commandCount === 1) {
-        await new Promise(resolve => setTimeout(resolve, 110));
+      if ((mode === 'refusal' || mode === 'waits') && commandCount === 1) {
+        if (mode === 'waits') await Promise.all([held, new Promise(resolve => setTimeout(resolve, 2000))]);
+        else await new Promise(resolve => setTimeout(resolve, 110));
         return route.fulfill({ status: 409, json: { instance_id: command.instance_id, operation_id: command.operation_id,
           kind, status: 'rejected', recorded: phone, result: null, affected: [], error: {
             code: 'QUESTION_CHANGED', message: changed, retryable: false,
           } } });
       }
+      if (mode === 'edit') {
+        const edited = await control({ method: 'agent_edit', sender: facts.agent, operation_id: topic + '-edit',
+          message_id: id, legacy_ask_revision: true, body: 'Which of these plans should we send tomorrow?' });
+        assert.equal(edited.status, 'committed', JSON.stringify(edited));
+      }
       if (mode === 'candidate') await Promise.all([held, new Promise(resolve => setTimeout(resolve, 2000))]);
-      if (mode === 'surfaces') await held;
+      if (mode === 'surfaces' || mode === 'windows') await held;
       return route.continue();
     });
     const press = async target => {
@@ -131,19 +165,42 @@ try {
     try {
       await press(trigger);
       await page.waitForFunction(() => window.choiceTiming.some(event => event.name === 'first-frame'));
-      if (mode !== 'baseline') {
+      if (!['baseline', 'edit'].includes(mode)) {
         const first = await page.evaluate(() => window.choiceTiming.find(event => event.name === 'first-frame'));
         assert.equal(first.detail.chosen, chosenWords);
         assert.equal(first.detail.met, true);
         assert.equal(first.detail.saving, false);
       }
+      if (mode === 'waits') {
+        assert.equal(await titleState.count(), 0);
+        assert.equal(Number(await waitCount.textContent()), originalCount - 1);
+        await group.getByText('Saving…', { exact: true }).waitFor();
+        await page.screenshot({ path: join(output, `${width}-${theme}-${form}-header.png`) });
+        if (phone) await page.locator('#rail-open').tap();
+        await page.locator('#outline-only-waiting').waitFor();
+        await page.screenshot({ path: join(output, `${width}-${theme}-${form}-rail.png`) });
+        if (phone) await page.keyboard.press('Escape');
+        await dossierCount.click();
+        await dossierRow.waitFor();
+        assert.equal(await dossierRow.getByText('Waiting on you', { exact: false }).count(), 0);
+        assert.doesNotMatch(await dossierRow.getAttribute('aria-label'), /waits on you/);
+        await page.screenshot({ path: join(output, `${width}-${theme}-${form}-dossiers.png`) });
+        await page.keyboard.press('Escape');
+        await dossierPopup.waitFor({ state: 'hidden' });
+      }
       if (mode === 'surfaces') {
+        assert.equal(await page.locator('#reader-origin .question-state:visible').count(), 0);
         for (const copy of [feed, reader, group]) {
           const selection = copy.locator('[data-result="chosen"]');
           assert.equal(await selection.textContent(), chosenWords);
           assert.ok(await copy.locator('[data-result="other"]').count());
         }
         await page.screenshot({ path: join(output, `${width}-${theme}-${form}-shared.png`) });
+      }
+      if (mode === 'windows') {
+        const window = page.locator(goAhead ? `[data-window-message="${id}"]` : `[data-window-cover="${id}"]`);
+        assert.equal(await window.getByText(chosenWords, { exact: true }).isVisible(), true);
+        await page.screenshot({ path: join(output, `${width}-${theme}-${form}-window.png`) });
       }
       if (mode === 'candidate') {
         await group.getByText('Saving…', { exact: true }).waitFor();
@@ -170,6 +227,21 @@ try {
           event.ms > window.choiceTiming.find(item => item.name === 'receipt').ms));
         assert.deepEqual(readGate, []);
         await page.screenshot({ path: join(output, `${width}-${theme}-${form}-receipt.png`) });
+      } else if (mode === 'waits') {
+        await group.getByText(changed, { exact: true }).waitFor();
+        await titleState.filter({ hasText: 'Waiting on you' }).waitFor();
+        assert.equal(Number(await waitCount.textContent()), originalCount);
+        await dossierCount.click();
+        await dossierRow.filter({ hasText: 'Waiting on you' }).waitFor();
+        await page.keyboard.press('Escape');
+      } else if (mode === 'edit') {
+        const reason = await page.evaluate(() => window.choiceTiming.find(event => event.name === 'refused')?.detail);
+        assert.ok(reason);
+        await cover.getByText(reason, { exact: true }).waitFor();
+        await page.screenshot({ path: join(output, `${width}-${theme}-edit-refused.png`) });
+        await page.waitForFunction(() => !document.querySelector('#messages button.ask-choice-chip[title="Ship"]'));
+        assert.equal(await page.getByRole('button', { name: 'Try again', exact: true }).count(), 0);
+        await cover.getByText(reason, { exact: true }).waitFor();
       } else if (mode === 'refusal') {
         await group.getByText(changed, { exact: true }).waitFor();
         await button.waitFor();
@@ -184,6 +256,11 @@ try {
         await page.waitForFunction(name => window.choiceTiming.some(event => event.name === 'read-finish' &&
           event.ms > window.choiceTiming.find(item => item.name === 'receipt')?.ms && event.detail === name), name);
       }
+    } catch (error) {
+      await page.screenshot({ path: join(output, `${width}-${theme}-${form}-failure.png`) });
+      console.error(JSON.stringify((await page.evaluate(() => window.choiceTiming)).filter(event =>
+        ['command-sent', 'receipt', 'refused', 'first-frame', 'chosen'].includes(event.name))));
+      throw error;
     } finally { releaseReads(); }
     if (mode === 'surfaces') await page.locator('#reader:modal').waitFor({ state: 'hidden' });
     if (mode === 'candidate') await page.waitForFunction(() => window.choiceTiming.some(event =>
