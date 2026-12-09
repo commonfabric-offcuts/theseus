@@ -28652,7 +28652,7 @@
   },
   {
    "item": 651,
-   "act": "Clicking or tapping an available thumbnail opens its exact displayed image in a new tab",
+   "act": "Clicking or tapping a Notebook image thumbnail opens its exact displayed image in a new tab",
    "break": [
     [
      "web/image-pick.mjs",
@@ -28662,7 +28662,7 @@
    ],
    "check": {
     "native": "compose",
-    "case": "item 651 phone-320 light: topic and dossier"
+    "case": "item 651 phone-320 light: Notebook cards"
    }
   },
   {

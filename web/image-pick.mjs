@@ -76,6 +76,7 @@ function keep(key, blob) {
 // person's gesture. Nothing is read or written and no parent act also runs.
 export function openThumbnail(image, event) {
   if (!image?.src || image.hidden || !image.isConnected) return false;
+  if (event && presentImage(event, image, image.parentElement?.imageWindowSource)) return true;
   event?.preventDefault(); event?.stopPropagation();
   window.open(image.src, '_blank', 'noopener');
   return true;
@@ -170,8 +171,7 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
   image = node(row.ownerDocument, 'img', undefined, 'image-thumb'); image.alt = ''; image.dataset.key = key; image.hidden = true;
   if (cardControl) image.dataset.cardImageControl = '';
   image.onclick = event => {
-    if (presentImage(event, image, row.imageWindowSource)) return;
-    if (linkModifiers && (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)) return;
+    if (linkModifiers && !row.imageWindowSource && (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)) return;
     openThumbnail(image, event);
   };
   image.onauxclick = event => { if (event.button === 1) presentImage(event, image, row.imageWindowSource); };
@@ -181,9 +181,8 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
     if (event.ctrlKey && event.button === 0) presentImage(event, image, row.imageWindowSource);
   };
   image.onkeydown = event => {
-    if (event.key === 'Enter' || cardControl && event.key === ' ') {
-      if (!presentImage(event, image, row.imageWindowSource)) openThumbnail(image, event);
-    }
+    if (event.key === 'Enter') openThumbnail(image, event);
+    else if (cardControl && event.key === ' ') openThumbnail(image, event);
   };
   place(image);
   if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName, alt); return; }

@@ -2478,7 +2478,7 @@ const messageCards = {
       paintReleaseCard(card, item);
       // Its images as thumbnails after its words, each read through the message (card-images.mjs, item 474).
       if (adoption) adoptCardImages(card, item, cardImageBytes(item.id));
-      paintCardImages(card, item, cardImageBytes(item.id), true);
+      paintCardImages(card, item, cardImageBytes(item.id));
       bindCardImageMenus(card, item);
       // A message between others is one quiet line that opens its card.
       const entry = betweenOthers(item, bootstrap.actor, bootstrap.actor_kind) ? foldCard(card, item, document) : card;
@@ -5384,7 +5384,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
       else if (cue && !item.preview) cue.remove();
       else if (cue) { cue.textContent = CUE; cue.hidden = false; }
     }
-    paintCardImages(card, item, cardImageBytes(id), true);
+    paintCardImages(card, item, cardImageBytes(id));
     bindCardImageMenus(card, item);
     paintCardDocuments(card, item);
     paintReleaseCard(card, item);
@@ -9280,7 +9280,7 @@ async function openImageWindow(ref, opener) {
   const dialog = opener.closest('dialog[open]');
   let returnTo = opener;
   if (dialog && dialog === reader?.dialog) {
-    await reader.close('parent');
+    await reader.close();
     if (dialog.open || !imageWindowsCurrent()) return;
     returnTo = document.activeElement;
   } else if (dialog?.classList.contains('agent-card-output-sheet')) {

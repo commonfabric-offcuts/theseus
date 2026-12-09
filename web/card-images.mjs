@@ -48,7 +48,7 @@ export const cardImages = item => (item?.attachments ?? []).filter(file => !file
 // the message, once the square is drawn near the window. Painted again (an
 // edit, a hold lifted), a thumbnail kept stays the same element and is not
 // read again.
-export function paintCardImages(card, item, read, persisted = false) {
+export function paintCardImages(card, item, read, persisted = true) {
   const images = cardImages(item), doc = card.ownerDocument;
   let strip = card.querySelector(':scope > .card-images');
   if (!images.length) { strip?.remove(); return; }
@@ -67,7 +67,7 @@ export function paintCardImages(card, item, read, persisted = false) {
       host.append(words); host.dataset.coming = '';
       whenNear(host, () => { delete host.dataset.coming; paintThumb(host, key, () => read(attachment), undefined, { later: true, alt: name, cardControl: true }); });
     }
-    if (persisted) {
+    if (persisted && item.topic_id) {
       host.imageWindowSource = { attachment, source_ref: { kind: 'message', id: item.id }, topic_id: item.topic_id };
       const shown = host.querySelector('img');
       if (shown) shown.title = 'Open image';

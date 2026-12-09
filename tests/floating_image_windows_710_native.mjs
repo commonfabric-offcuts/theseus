@@ -140,9 +140,18 @@ try {
       assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),
         ['Open in new tab ↗ (⌘-click)', 'Open message ›', 'Bring all windows to front']);
       await page.keyboard.press('Escape');
-      await window.getByRole('link', { name: 'Open message ›' }).click();
-      await page.locator('#reader[open]').waitFor();
-      await page.locator('#reader-close').click();
+      const sourceLink = window.getByRole('link', { name: 'Open message ›' });
+      await sourceLink.click();
+      const reader = page.locator('#reader[open]');
+      await reader.waitFor();
+      const readerImage = reader.locator('.reader-picture img[alt="Detail.png"]').first();
+      await readerImage.click();
+      await reader.waitFor({ state: 'hidden' });
+      const readerWindow = page.locator('.image-window').filter({ has: page.getByText('Detail.png', { exact: true }) });
+      await readerWindow.locator('.floating-window-body img').waitFor();
+      await page.keyboard.press('Escape');
+      await readerWindow.waitFor({ state: 'detached' });
+      assert.equal(await sourceLink.evaluate(node => node === document.activeElement), true, 'image close returns to the Reader’s opener');
       await window.getByRole('button', { name: 'Close window' }).click();
 
       const file = page.locator('#things a[data-rail-image="710-image-media-0"] img');
