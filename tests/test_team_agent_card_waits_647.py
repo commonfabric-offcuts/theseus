@@ -151,6 +151,34 @@ class TeamAgentCardWaitsCase(ReaderCase):
                                     expected={"thumb_revision": 0}))
         check(0)
 
+    def test_trashed_dossier_keeps_its_payload_and_quiets_only_its_readers_wait(self):
+        root, preview = self.deliver_preview("A preview for acceptance")
+        self.committed(self.command("stack.cover", {
+            "nature": "Design",
+            "payload": {"text": "Review the preview", "kind": "preview", "message_id": preview},
+            "waiting": [{"text": "Review the preview", "default": "Wait", "message_id": preview}],
+        }, target={"message_id": root}, expected={"cover_revision": 0}, actor="agent-a"))
+
+        def counts():
+            topics = self.store.view("owner", "workspace_topics", {"workspace_id": "w1"})["items"]
+            topic = next(row for row in topics if row["id"] == "t1")
+            agents = self.team(topic_id="t1").get("waiting_on_you", {})
+            return topic["wait_counts"]["to_accept"], topic["cover_waiting"], agents.get("agent-a", {}).get("count", 0)
+
+        def trash(trashed, revision, actor="owner"):
+            self.committed(self.command("stack.trash", {"trashed": trashed},
+                target={"message_id": root}, expected={"trash_revision": revision}, actor=actor))
+
+        self.assertEqual(counts(), (1, 1, 1))
+        trash(True, 0, actor="agent-b")
+        self.assertEqual(counts(), (1, 1, 1))
+        trash(True, 0)
+        self.assertEqual(counts(), (0, 0, 0))
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+        self.assertEqual((cover["payload"]["message_id"], cover["payload"]["done"]), (preview, None))
+        trash(False, 1)
+        self.assertEqual(counts(), (1, 1, 1))
+
     def test_payload_only_preview_counts_on_both_surfaces_and_clears_on_accept(self):
         root, preview = self.deliver_preview("A preview without a separate wait")
         cover = self.store.view("agent-a", "dossier_cover", {"message_id": preview})

@@ -255,7 +255,7 @@ class Covers:
                     and not any((wait.get("actor_id") or owner) == actor
                                 and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
                                 and not preview_wait(wait, payload, root, owner) for wait in value["waiting"])
-                    and (root in live or self._payload_archived(db, actor, root, payload.get("seq")))):
+                    and (root in live or self._payload_wait_hidden(db, actor, root, payload.get("seq")))):
                 continue
             counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
         return counts
@@ -352,8 +352,10 @@ class Covers:
         for row, authors in sorted(groups.values(), key=lambda group: group[0]["seq"]):
             yield row, authors, dossier_wait_kind(authors)
 
-    def _payload_archived(self, db, actor, root, source_seq):
-        """Use this reader's archive boundary, even if a different reply has returned the dossier."""
+    def _payload_wait_hidden(self, db, actor, root, source_seq):
+        """Use this reader's Trash state and, otherwise, the delivery's archive boundary."""
+        if (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
+            return True
         if source_seq is None:
             return False
         aside = self._act_value(db, root, "aside", actor) or {}
@@ -386,7 +388,7 @@ class Covers:
         if payload and not live and not payload.get("done") and row["private_to"] is None:
             source = self._waiting_source(db, actor, payload["message_id"])
             if (source is not None and source["private_to"] is None
-                    and not self._payload_archived(db, actor, root, source["seq"])
+                    and not self._payload_wait_hidden(db, actor, root, source["seq"])
                     and db.execute("SELECT 1 FROM message_withdrawals WHERE message_id=?",
                                    (source["id"],)).fetchone() is None):
                 authors.setdefault(source["author_id"], {}).setdefault(source["id"], (source, {}, payload))

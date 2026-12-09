@@ -466,6 +466,11 @@ def main():
                     through = None if bringing_back else cover["payload"]["seq"]
                     answer = case.committed(case.command("stack.aside", {"through": through},
                         {"message_id": root}, {"aside_revision": int(bringing_back)}))
+                elif request["method"] == "trash-dossier-preview":
+                    root = request["root"]
+                    trashed = request["trashed"]
+                    answer = case.committed(case.command("stack.trash", {"trashed": trashed},
+                        {"message_id": root}, {"trash_revision": int(not trashed)}))
                 elif request["method"] == "record-dossier-preview-release":
                     answer = case.store.record_release({"release": 9, "commit": "%040x" % 9,
                         "items": [request["item"]], "deployed_at": (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat(), "source": "deploy"})

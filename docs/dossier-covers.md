@@ -405,10 +405,11 @@ The agent pill, For you card, Waiting on you list, topic title, outline
 and Open dossiers count distinct dossiers. An open question or authored Ask
 wait makes a dossier a question. A dossier whose only wait is an unaccepted
 payload counts as one to accept. Archiving a dossier through the payload's
-message drops that acceptance from the reader's count. The cover retains the
-payload. Bringing the dossier back restores the wait for an unaccepted payload.
-When both kinds occur, the reader sees the
-split, for example “2 questions · 3 to accept”. The headings in For you and
+message drops that acceptance from the reader's count. Moving the dossier to
+Trash also drops the acceptance for that reader. The cover retains the payload.
+Restoring the dossier shows the wait again if the payload still needs
+acceptance and the reader's archive boundary allows it. When both kinds occur,
+the reader sees the split, for example “2 questions · 3 to accept”. The headings in For you and
 Waiting on you show the split. Compact chips give its wording in their tips.
 Open dossiers keeps the category in each waiting row's accessible label.
 An agent's count includes each dossier where that agent has an open wait.
