@@ -5,8 +5,8 @@ import unittest
 from unittest.mock import patch
 
 from aim_next import store as store_module
-from aim_next.message_links import message_links
-from aim_next.migrations import migrate
+from aim_next.message_links import backfill_message_links, message_links
+from aim_next.migrations import STEPS, migrate
 from reader_fixture import ReaderCase
 import test_topic_images
 from tools.ci_known_reds import read_json
@@ -14,6 +14,7 @@ from tools.ci_known_reds import read_json
 
 ARTIFACT = "https://claude.ai/artifact/sketch"
 PREVIEW = "https://fixture.test/preview/one"
+BEFORE_LINKS = next(step[0] for step in STEPS if backfill_message_links in step[2])
 
 
 class ParserCase(unittest.TestCase):
@@ -48,9 +49,9 @@ class MessageLinkCase(ReaderCase):
         self.assertEqual(self.sql("SELECT url,title,kind FROM message_links"), [(PREVIEW, "After edit", "PREVIEW")])
         old = self.post(ARTIFACT)
         for _ in range(2):
-            self.assertEqual(migrate(self.path, "test-instance", self.binding, "95")["schema_version"], "95")
+            self.assertEqual(migrate(self.path, "test-instance", self.binding, BEFORE_LINKS)["schema_version"], BEFORE_LINKS)
             self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='message_links'"), [])
-            self.assertEqual(migrate(self.path, "test-instance", self.binding)["from_version"], "95")
+            self.assertEqual(migrate(self.path, "test-instance", self.binding)["from_version"], BEFORE_LINKS)
             rows = self.links()["items"]
             self.assertEqual([(r["message_id"], r["url"]) for r in rows], [(old, ARTIFACT), (changed, PREVIEW)])
         self.assertEqual(self.source({"kind": "message", "id": changed})["revision"], 2)
