@@ -154,7 +154,7 @@ try {
         else await new Promise(resolve => setTimeout(resolve, 110));
         return route.fulfill({ status: 409, json: { instance_id: command.instance_id, operation_id: command.operation_id,
           kind, status: 'rejected', recorded: phone, result: null, affected: [], error: {
-            code: mode === 'refusal' ? 'AUTHORITY_BUSY' : 'QUESTION_CHANGED', message: diagnostic, retryable: false,
+            code: mode === 'refusal' ? 'REVISION_CONFLICT' : 'QUESTION_CHANGED', message: diagnostic, retryable: false,
           } } });
       }
       if (mode === 'edit') {
