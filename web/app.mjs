@@ -7702,6 +7702,8 @@ async function refreshDirectory(fresh = false) {
       if (item) {
         paintCardAuthor(card.querySelector('.message-author'), item);
         if (item.reply_to) paintReplyContext(card, item);
+        if (item.about) paintAbout(card, item, bootstrap.actor, openLinked, document, displayActor);
+        if (item.reactions) menu?.paintMessage(item.id, entry);
       }
     }
     if (onTopic && views) {
@@ -7715,7 +7717,10 @@ async function refreshDirectory(fresh = false) {
     if (waitingHost && attention?.last) {
       paintWaiting(waitingHost, attention.last, (id, title) => openDestination({ kind: 'topic', id }, title), displayActor);
     }
-    if (reader?.source && !registry?.current?.sourceUnavailable) reader.paintOrigin(reader.source);
+    if (reader?.source && !registry?.current?.sourceUnavailable) {
+      reader.paintOrigin(reader.source);
+      if (reactions && reader.source.source_ref.kind === 'message') paintReaderThumb$();
+    }
     if (reader?.sessions) { if (!hasParticipants) reader.paintRecipients(); reader.paintChoice(); }
     if (inline?.editor) { if (!hasParticipants) inline.paintRecipients(); inline.paintChoice(); }
   })

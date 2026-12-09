@@ -21,6 +21,11 @@ try {
   await control({ method: 'actor_name', actor_id: actor, name: 'Alex' });
   await control({ method: 'actor_name', actor_id: agent, name: 'Bartholomew Alexander Catherine Montclair' });
   await control({ method: 'actor_name', actor_id: 'fixture-reviewing-agent', name: 'Reviewer' });
+  const outsider = 'fixture-outside-agent', outsiderName = 'Workshop coordinator';
+  await control({ method: 'actor_name', actor_id: outsider, name: outsiderName });
+  await control({ method: 'agent_message', sender: outsider, operation_id: '664-outside-member', topic_id: 't1',
+    member: true, whole_topic: true, body: 'I’m on the workshop team.',
+    post_args: { divergence_reason: 'A separate team note.' } }).then(committed);
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop schedule' }] });
   const sent = (sender, operation_id, body, post_args = {}, join = false) =>
     control({ method: 'agent_message', sender, operation_id, topic_id: topic, whole_topic: true, body, post_args, join }).then(committed);
@@ -75,6 +80,41 @@ try {
       await context.close();
     }
   }
+  // This agent is on the team, so holding just the directory would still
+  // admit its name from the team read. Hold both reads
+  // until the reaction line has already been painted.
+  await control({ method: 'agent_thumb', sender: outsider, message_id: reply, operation_id: '664-outside-thumb' }).then(committed);
+  const late = await browser.newPage();
+  late.setDefaultTimeout(10_000);
+  let releaseReactor;
+  const reactorHeld = new Promise(resolve => { releaseReactor = resolve; });
+  try {
+    await late.route('**/api/view', async route => {
+      if (['actors', 'workspace_members'].includes(route.request().postDataJSON()?.name)) await reactorHeld;
+      await route.continue();
+    });
+    await late.goto(origin + '/?topic=' + topic);
+    const names = late.locator('#messages .message-card[data-id="' + reply + '"] .reaction-who');
+    await names.waitFor({ state: 'attached' });
+    assert.equal(await names.textContent(), 'Someone');
+    releaseReactor();
+    await names.filter({ hasText: outsiderName }).waitFor({ state: 'attached' });
+  } finally {
+    releaseReactor();
+    await late.close();
+  }
+
+  await control({ method: 'disable_actor_664', actor_id: outsider });
+  const historical = await browser.newPage();
+  try {
+    await historical.goto(origin + '/?topic=' + topic);
+    const names = historical.locator('#messages .message-card[data-id="' + reply + '"] .reaction-who');
+    await names.filter({ hasText: outsiderName }).waitFor({ state: 'attached' });
+    console.log('A late directory read and a disabled actor both leave the registered name on the reaction.');
+  } finally {
+    await historical.close();
+  }
+
   const outcome = await browser.newPage({ viewport: { width: 1280, height: 850 } });
   let releaseNames;
   const namesHeld = new Promise(resolve => { releaseNames = resolve; });
