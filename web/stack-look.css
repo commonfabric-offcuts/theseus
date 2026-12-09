@@ -1716,6 +1716,16 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   padding-inline:.25rem;font-size:.72rem
 }
 .message-window-fold .message-window-controls{display:grid;grid-template-columns:minmax(0,1fr) auto}
+.message-window-fold .message-window-controls:has(>.message-window-fold-agent:not([hidden])){
+  grid-template-columns:auto minmax(0,auto) minmax(0,1fr) auto
+}
+.message-window-fold .message-window-controls:has(>.message-window-fold-agent:not([hidden]))
+  .message-window-title :is(.message-window-cue,.message-window-byline){display:none}
+.message-window-header .message-window-fold-agent{
+  max-inline-size:clamp(5.5rem,22cqi,9rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-weight:650;cursor:pointer;padding-inline:.18rem
+}
+.message-window-fold :is(.message-window-fold-agent,.message-window-fold-cue)[hidden]{display:none}
 .message-window-fold :is(.message-window-cue,.message-window-byline,.message-window-preview,.message-window-new:not(:empty)){display:block}
 .message-window[data-folded=true] .message-window-resize{display:none}
 .message-window-body{
@@ -1846,13 +1856,14 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window [data-floating-entry] [data-window-agent-trigger]:hover{
   box-shadow:inset 0 0 0 100vmax color-mix(in srgb,currentColor 12%,transparent);text-decoration:none
 }
+.message-window [data-window-agent-trigger]{cursor:pointer}
 [data-window-agent-trigger]:focus-visible{
   outline:2px solid var(--focus);outline-offset:-1px
 }
 .window-agent-card{
   position:fixed;z-index:61;box-sizing:border-box;
-  width:min(340px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;
-  display:grid;gap:.4rem;padding:.8rem .95rem;border:1px solid var(--line);border-radius:.72rem;
+  width:min(340px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow-x:hidden;overflow-y:auto;
+  display:grid;grid-template-columns:minmax(0,1fr);gap:.4rem;padding:.8rem .95rem;border:1px solid var(--line);border-radius:.72rem;
   background:var(--panel);color:var(--ink);box-shadow:0 .65rem 1.5rem #0006;
 }
 .window-agent-card:focus{outline:none}
@@ -1869,6 +1880,13 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   margin:0;color:var(--muted);font-size:.68rem;font-weight:650;line-height:1.15rem
 }
 .window-agent-card .window-agent-link{color:inherit;min-width:0;outline-offset:1px}
+.window-agent-card .agent-card-waits{grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.window-agent-card .agent-card-waits :is(.agent-card-wait-source,.agent-card-wait-link){white-space:normal;overflow-wrap:anywhere}
+.window-agent-card .agent-card-wait-source{display:block}
+.window-agent-card :is(.agent-card-status,.window-agent-output-row>.window-agent-link){min-width:0;overflow:hidden}
+.window-agent-card .window-agent-output-row>.window-agent-link{flex:1 1 auto}
+.window-agent-card .window-agent-output-title{min-width:0}
+.window-agent-card .window-agent-queue-line>.window-agent-link{display:inline}
 .window-agent-card :is(.agent-card-status .window-agent-link,.window-agent-queue-line,.window-agent-output-title){
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap
 }

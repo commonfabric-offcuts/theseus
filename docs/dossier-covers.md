@@ -574,8 +574,13 @@ On desktop, the cover's ⧉ control opens the same sheet in a movable window.
 Dragging its header also opens the window. The dossier keeps a reference to
 the window and a Bring back control in the cover's original place. The usual
 cover controls, selection, and refresh request follow the live sheet. The
-header ends with Ask for update (↻), ⋯, and Close (✕). A header click folds
-the window and moves Ask for update into ⋯. A cover with only standing
+header ends with Ask for update (↻), ⋯, and Close (✕). Pressing an agent's
+name opens their card in expanded and folded message or cover windows. In a
+delegated message the writer's pill opens the writer's card. The card scrolls
+vertically and wraps long links in questions. A still press elsewhere on the
+header folds or unfolds the window and clears an older selection. A drag
+keeps its selection or moves the window. Folding moves Ask for update into
+⋯. A cover with only standing
 words has a separate window header so its sentence can still be selected
 and quoted. Its feed card opens with ⧉.
 
