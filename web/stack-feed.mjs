@@ -1848,6 +1848,7 @@ export class StackFeed {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
+    const wasBelow = position.below ?? (position.through !== null);
     const kept = below && this.keepArchivedStarred && this.state.starred.has(root);
     const active = focus ? this.doc?.activeElement : null;
     const activeDossier = active?.closest?.('.reply-stack')?.dataset.dossier;
@@ -1876,7 +1877,7 @@ export class StackFeed {
     const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || messagePreview(item) || 'Dossier');
     const restore = (at, report) => {
       dismiss?.();
-      if (!report) return this.setAside(stack, position.below, {
+      if (!report) return this.setAside(stack, wasBelow, {
         undoable: false, restoreThrough: position.through, restoreKey: position.order_key, at, undoRevision: asideRevision,
       });
       const saved = { ...item, acts: { ...item.acts, aside_revision: asideRevision } };
@@ -1884,7 +1885,7 @@ export class StackFeed {
         ...(typeof position.order_key === 'number' && { key: position.order_key }) };
       this.confirmedAct('stack.aside', saved, placement, result => {
         if (!this.gone && result.changed) {
-          if (!position.below) {
+          if (!wasBelow) {
             this.shelf?.broughtBack(stack.id);
           } else {
             this.shelf?.putAway(stack.id);
