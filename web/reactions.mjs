@@ -98,7 +98,7 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
       count.dataset.thumbNames = names;
       if (current.length < 3) {
         count.dataset.thumbFew = '';
-        count.querySelector('.reaction-who').textContent = current.map(t => t.actor_id === viewer ? 'You' : nameOf(t.actor_id)).join(', ');
+        count.querySelector('.reaction-who').textContent = current.map(t => t.actor_id === viewer ? 'You' : reactionName(t, nameOf)).join(', ');
       }
     } else count.append(ungivenThumb(doc));
     const words = names ? `Thumbs-up: ${names}.` : 'Thumbs-up: none yet.';

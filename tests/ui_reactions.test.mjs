@@ -103,6 +103,22 @@ test('a card with nothing to say carries no line, and a line already showing wha
   assert.equal(c.children.length, 0, 'an own message with no thumbs carries no offer or line');
 });
 
+test('small thumb chips use the name Core supplies for a reactor absent from the roster', () => {
+  const { doc, card: c } = card();
+  const history = { actor_id: 'retired-agent', actor_name: 'Archive reviewer' };
+  const nameOf = () => 'Someone';
+  const item = { id: 'm', author_id: 'aim-core', reactions: reactions({ thumbs: [history] }) };
+  paintReactions(c, item, 'tony', 'human', doc, null, { nameOf });
+  const single = line(c).children[0];
+  assert.equal(single.querySelector('.reaction-who').textContent, 'Archive reviewer');
+  assert.match(single.title, /^Thumbs-up: Archive reviewer[.]/);
+
+  const withOwn = { ...item, reactions: reactions({ version: 4, thumbs: [history, { actor_id: 'tony' }] }) };
+  paintReactions(c, withOwn, 'tony', 'human', doc, null, { nameOf });
+  const pair = line(c).children[0];
+  assert.equal(pair.querySelector('.reaction-who').textContent, 'Archive reviewer, You');
+  assert.match(pair.title, /^Thumbs-up: Archive reviewer, you[.]/);
+});
 test('an edit splits the thumbs using loaded timestamps and marks the reader’s earlier chip unpressed', () => {
   const { doc, card: c } = card();
   const item = { id: 'm', author_id: 'aim-core', reactions: reactions({
