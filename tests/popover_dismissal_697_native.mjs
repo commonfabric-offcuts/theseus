@@ -16,7 +16,7 @@ const pageBody = `<!doctype html><meta name="viewport" content="width=device-wid
     <p>Another card</p><button type="button" id="under">Reply</button>
   </article>
 </main>
-<dialog aria-label="Guide">
+<dialog aria-label="Guide" style="position:fixed;top:220px;left:20px;margin:0">
   <button type="button" id="guide-action">Guide action</button>
   <button type="button" id="guide-menu">Guide More</button>
 </dialog>
@@ -117,9 +117,9 @@ try {
       assert.ok(await guideMore.evaluate(node => node === document.activeElement), 'the menu in a modal restores its opener');
       await page.keyboard.press('Escape');
       await guide.waitFor({ state: 'hidden' });
+      await page.locator('dialog').evaluate(node => node.show());
       await press(message);
       await menu.waitFor();
-      await page.locator('dialog').evaluate(node => node.show());
       await press(guideAction);
       await menu.waitFor({ state: 'detached' });
       assert.equal(await page.evaluate(() => window.guideClicks), 1, 'the dismissing press stops before the nonmodal button');
