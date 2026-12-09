@@ -100,7 +100,8 @@ from .passkey_setup import PasskeySetup
 from .passkey_sign_in import PasskeySessions, require_person_session, session_refusal
 from .passkey_end import PasskeyEnd
 from .people_admin import PeopleAdmin
-SCHEMA_VERSION = "95"
+from .message_links import MESSAGE_LINK_SCHEMA
+SCHEMA_VERSION = "96"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -198,7 +199,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               OPERATION_TIME_UP + RESOURCE_TAG_SCHEMA + OPERATION_ACTOR_TIME_UP +
                               PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP +
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
-                              WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP):
+                              WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))

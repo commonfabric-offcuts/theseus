@@ -104,12 +104,21 @@ export function buildRows(pieces, builds, { titles = new Map(), building = null,
 // Every web address in a message's words, with the words a Markdown link gave
 // it, without the punctuation that ends a sentence after it.
 const LINK = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`]+)/g;
+const SHARED_LINK = /\[([^\]\n]{1,200})\]\(((?:https?:\/\/|[^\s)#]*\?)[^\s)]+)\)|(https?:\/\/[^\s<>"'`]+|(?<![^\s(<])[^\s<>"'`()?#]*\?[^\s<>"'`]+)/g;
+
+function* rawLinksIn(body, pattern) {
+  for (const match of String(body ?? '').matchAll(pattern)) {
+    let url = match[2] ?? match[3];
+    url = url.replace(/[.,;:!?…]+$/, '');
+    const excess = (url.match(/\)/g)?.length ?? 0) - (url.match(/\(/g)?.length ?? 0);
+    const trim = Math.min(excess, url.match(/\)+$/)?.[0].length ?? 0);
+    if (trim > 0) url = url.slice(0, -trim);
+    yield { url, text: match[1] ?? null };
+  }
+}
 export function linksIn(body) {
   const found = [];
-  for (const match of String(body ?? '').matchAll(LINK)) {
-    let url = match[2] ?? match[3], text = match[1] ?? null;
-    url = url.replace(/[.,;:!?…]+$/, '');
-    while (url.endsWith(')') && (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0)) url = url.slice(0, -1);
+  for (const { url, text } of rawLinksIn(body, LINK)) {
     try { found.push({ url: new URL(url).href, text }); } catch { /* not an address */ }
   }
   return found;
@@ -126,6 +135,36 @@ export function isPreview(url) {
   try { parsed = new URL(url); } catch { return false; }
   if (pullRequest(url) || parsed.hostname === 'github.com') return false;
   return parsed.hostname.endsWith('.ts.net') || ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname) || /\/(previews?|mockups?)(\/|$)/i.test(parsed.pathname);
+}
+// The shared-link kinds Core indexes, kept in agreement by the cross-runtime fixture.
+export function sharedMessageLinks(body) {
+  const entries = new Map();
+  const size = new TextEncoder();
+  for (const { url: raw, text } of rawLinksIn(body, SHARED_LINK)) {
+    if (!raw || size.encode(raw).length > 4096 || /[\s\p{Cc}\\\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(raw)) continue;
+    const absolute = /^(?:https?:)?\/\//.test(raw);
+    if (!absolute && /^[a-z][a-z\d+.-]*:/i.test(raw)) continue;
+    let parsed;
+    try { parsed = absolute ? new URL(raw.startsWith('//') ? 'https:' + raw : raw) : new URL(raw, 'https://relative.invalid/'); }
+    catch { continue; }
+    if (parsed.username || parsed.password || absolute && size.encode(parsed.href).length > 4096) continue;
+    const topic = parsed.searchParams.get('topic'), page = parsed.searchParams.get('page');
+    const pr = absolute ? pullRequest(parsed.href) : null;
+    let url = absolute ? parsed.href : raw;
+    let kind;
+    if (/^t-[0-9a-f]{32}$/.test(topic ?? '')) {
+      if (/^n-[0-9a-f]{32}$/.test(page ?? '')) kind = 'PAGE';
+    } else if (pr) {
+      kind = 'PR'; url = pr.href;
+    } else if (absolute && parsed.hostname === 'claude.ai' && /^\/(?:code\/)?artifact\/[^/]/.test(parsed.pathname)) {
+      kind = 'ARTIFACT';
+    } else if (absolute && isPreview(url)) kind = 'PREVIEW';
+    if (!kind) continue;
+    const title = text?.trim() || null;
+    if (!entries.has(url)) entries.set(url, { url, title, kind, position: entries.size });
+    else if (title && entries.get(url).title === null) entries.get(url).title = title;
+  }
+  return [...entries.values()];
 }
 const shortAddress = url => { try { const u = new URL(url); return (u.host + u.pathname).replace(/\/$/, ''); } catch { return url; } };
 function setWords(node, words) {

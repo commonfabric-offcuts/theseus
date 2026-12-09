@@ -335,6 +335,26 @@ the same menu on each surface.
   topic), each opening its page; one linked to a topic whose record is gone
   is named, with no page ([skills-and-tools.md](skills-and-tools.md)).
 
+Core's `topic_links` view takes a `topic_id`, an optional `cursor` from the
+previous response, and a bounded `limit`. It returns `items` in descending
+source sequence and in the order each message carries its links, with
+`next_cursor` when another page follows. Items include `message_id`, `root_id`,
+`seq`, `author_id`, `sent_ms`, `title`, `url`, `kind` and whether the source
+is a `whisper`. Each URL appears once per reader-visible dossier.
+`topic_first` marks its newest appearance in the topic, with `topic_title`
+as the title for that scope. A bare repeat keeps the most recent explicit
+link words in its scope. Moves and joins resolve the root as it stands for
+the reader. Whispers, withdrawn or removed messages, and messages agents
+cannot read during an edit follow the source's access rules.
+
+The derived schema 96 index updates on publication and on each saved edit.
+The step up backfills the latest revision of each message. The step down
+drops the index and leaves the messages and their revisions in place.
+Kinds are `ARTIFACT` for Claude artifacts, `PR` for GitHub pull requests,
+`PREVIEW` for local, tailnet and explicit preview or mockup routes, and
+`PAGE` for a Theseus topic query naming a Notebook page. A Theseus topic
+or message link never counts as a preview, regardless of its host.
+
 On the phone rail sheet, hold a selectable dossier, Notebook page, file or
 link and choose Select. Taps then add or remove rows from one section. Hold a
 selected row to open its set menu. Done ends selection and leaves the rail

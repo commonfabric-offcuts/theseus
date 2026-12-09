@@ -590,6 +590,8 @@ class Conversation:
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        from .message_links import write_message_links
+        write_message_links(db, topic_id, message_id, snapshot["body"])
         if ambiguous:
             db.execute("INSERT INTO metadata VALUES (?, '1')", (AMBIGUOUS + message_id,))
         if snapshot["attachments"]:
@@ -865,6 +867,8 @@ class Conversation:
             choice = reply_choice(db, actor, source["source_ref"]["id"], source["reply_to"], source["author"])
             if choice is not None:
                 source["ask_choice"] = choice
+        from .cover_values import payload_images
+        payload_images(db, actor, [(source.get("acts") or {}).get("cover")])
         return source
 
     def _view_reply_destination(self, db, actor, args):
@@ -1214,6 +1218,9 @@ class Conversation:
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
         act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
+        from .cover_values import payload_images
+        payload_images(db, actor, (fields.get("cover") for item in items
+                                   for fields in (item["acts"], item["stack_position"])))
         dossier_exchanges.add_labels(db, items)
         if exchanges is not None and args.get("exchange_layout"):
             dossier_exchanges.add_layout_fields(db, items, exchanges)
@@ -1275,6 +1282,12 @@ class Conversation:
             if row["topic_id"] != topic["id"]:
                 raise Refusal("INVALID_ARGUMENT", "Messages must be in the named topic")
         return ids
+
+    def _view_topic_links(self, db, actor, args):
+        from .message_links import link_page
+
+        topic = self._topic(db, actor, args.get("topic_id"))
+        return link_page(db, actor, self.instance_id, topic["id"], _page_size(args), args.get("cursor"))
 
     def _view_topic_images(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))

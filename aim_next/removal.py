@@ -85,6 +85,9 @@ def content_ids(answer, pairs, args=None):
                 # ids also accompany body/attachments, but are not messages.
                 if 'id' in item and 'name' in item and 'body' in item and 'attachments' in item:
                     ids.add(item['id'])
+            if item.get("message_id") and (item.get("image") or
+                    item.get("url") and type(item.get("topic_first")) is bool):
+                ids.add(item["message_id"])
             if isinstance(item.get('first'), dict) and not item['first'].get('withheld') and (item['first'].get('body') or item['first'].get('attachments')):
                 ids.add(item.get('root_id'))
             for child in item.values():
