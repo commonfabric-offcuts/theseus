@@ -374,6 +374,7 @@ export class MessageMenu {
     // The shared menu owns whether Edit exists. Borrow its pencil only when
     // offered; the bar and activation do not maintain a second permissions rule.
     this.buttons.edit.hidden = !this.editChoice?.(item, card);
+    this.buttons.reply.hidden = !this.buttons.edit.hidden;
     if (!this.buttons.edit.hidden) showGlyph(this.buttons.edit, 'pencil', this.doc);
     const { thumb, yes, no } = this.buttons;
     thumb.hidden = !mayThumb(item, this.viewer);
@@ -543,7 +544,12 @@ export class MessageMenu {
     else if (item) {
       this.acted(item.id);
       const card = cardIn(entry), chosen = this.passages.chosen(entry);
-      if (chosen) this.quote(item.id, card, chosen); else this.inlineReply(item.id, card);
+      if (chosen) this.quote(item.id, card, chosen);
+      else {
+        const edit = this.editChoice?.(item, card);
+        if (edit) edit.act();
+        else this.inlineReply(item.id, card);
+      }
     }
     return true;
   }

@@ -201,6 +201,26 @@ try {
         await page.getByRole('menuitem', { name: 'Edit', exact: true }).tap();
       };
       const press = width === 390 ? throughMore : dbl;
+      const ownWords = card(standalone).locator('.message-preview');
+      const ownPoint = await pointAt(ownWords, word, 4);
+      if (width === 1280) {
+        await page.mouse.click(ownPoint.x, ownPoint.y);
+        await page.waitForTimeout(550);
+        assert.equal(await card(standalone).locator('.card-reply-composer:visible').count(), 0,
+          'a single click on your own words doesn’t start a reply');
+        assert.equal(await page.locator('#reader[open], .message-edit-in-card:visible').count(), 0);
+      } else {
+        await page.touchscreen.tap(ownPoint.x, ownPoint.y);
+        const field = card(standalone).locator('textarea.message-edit-field');
+        await field.waitFor();
+        assert.deepEqual(await field.evaluate(node => [node.selectionStart, node.selectionEnd]), [plain.length, plain.length]);
+        assert.equal(await card(standalone).locator('.card-reply-composer:visible').count(), 0);
+        assert.equal(await page.locator('#reader[open]').count(), 0);
+        await page.screenshot({ path: join(output, key + '-tap-editing.png') });
+        await card(standalone).getByRole('button', { name: 'Cancel', exact: true }).tap();
+        await field.waitFor({ state: 'hidden' });
+        await go();
+      }
       await check(page, card(standalone), plain, key + '-feed', press, { mobile: width === 390 });
       await check(page, card(formatted), marked, key + '-formatted', press, { mobile: width === 390 });
       if (width === 1280) {
@@ -210,10 +230,13 @@ try {
         for (const clickCount of [1, 2, 3]) {
           await page.mouse.down({ clickCount });
           await page.mouse.up({ clickCount });
+          if (clickCount < 3) await page.waitForTimeout(120);
         }
         await page.waitForTimeout(550);
         assert.match(await page.evaluate(() => getSelection().toString()), /calibration note/);
         assert.equal(await card(standalone).locator('textarea.message-edit-field').count(), 0);
+        assert.ok(await words.evaluate(node => node.contains(getSelection().anchorNode)),
+          'the third click selects the original message words for quoting');
         await page.evaluate(() => getSelection().removeAllRanges());
 
         const firstLetter = await pointAt(words, word, 0), lastLetter = await pointAt(words, word, word.length);
@@ -227,12 +250,21 @@ try {
 
         await card(formatted).hover();
         const toolbar = page.getByRole('toolbar', { name: 'This message' });
+        assert.equal(await toolbar.getByRole('button', { name: 'Reply', exact: true }).count(), 0);
         await toolbar.getByRole('button', { name: 'Edit', exact: true }).click();
         const pencilField = card(formatted).locator('textarea.message-edit-field');
         await pencilField.waitFor();
         assert.equal(await pencilField.evaluate(node => node.selectionStart), marked.length);
         await pencilField.press('Escape');
         await pencilField.waitFor({ state: 'hidden' });
+        await card(formatted).locator('.message-preview').click({ button: 'right' });
+        await page.getByRole('menuitem', { name: 'Open in Reader', exact: true }).click();
+        await page.locator('#reader[open] #source-body').waitFor();
+        await go();
+        await card(formatted).locator('.message-preview').click({ button: 'right' });
+        await page.getByRole('menuitem', { name: 'Reply', exact: true }).click();
+        await card(formatted).locator('.card-reply-composer:visible').waitFor();
+        await go();
 
         const otherWords = card(other).locator('.message-preview');
         const otherPoint = await pointAt(otherWords, 'workbook', 3);
@@ -240,6 +272,11 @@ try {
         assert.equal(await page.evaluate(() => getSelection().toString()), 'workbook');
         assert.equal(await otherWords.locator('textarea').count(), 0);
         await page.evaluate(() => getSelection().removeAllRanges());
+        await card(other).hover();
+        await toolbar.getByRole('button', { name: 'Reply', exact: true }).waitFor();
+        assert.equal(await toolbar.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
+        await page.mouse.click(otherPoint.x, otherPoint.y);
+        await card(other).locator('.card-reply-composer:visible').waitFor();
 
         await go('&message=' + reply + '&land=dossier');
         await check(page, card(reply), plain, key + '-dossier', dbl);
@@ -271,6 +308,8 @@ try {
         await page.mouse.move(grip.x + 8 + 288 - original.width, grip.y + 108, { steps: 8 });
         await page.mouse.up();
         assert.equal(Math.round((await floating.boundingBox()).width), 288);
+        assert.equal(await floating.getByRole('button', { name: 'Reply', exact: true }).count(), 0);
+        assert.equal(await floating.locator('.message-window-footer:visible').count(), 0);
         await check(page, floating.locator(`.message-card[data-id="${standalone}"]`), plain, key + '-window-288', dbl, { popout: true });
       }
       await go('&message=' + standalone);

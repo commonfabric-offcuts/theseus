@@ -20,18 +20,33 @@
 import { ENDED } from './message-edit-writing.mjs';
 import { drawnText, sourcePosition } from './message-format.mjs';
 
-export function messageEditPoint(words, x, y) {
+function messageCaret(words, x, y) {
   const doc = words.ownerDocument;
   const caret = doc.caretPositionFromPoint?.(x, y);
   const range = caret ? null : doc.caretRangeFromPoint?.(x, y);
   const node = caret?.offsetNode ?? range?.startContainer;
   const offset = caret?.offset ?? range?.startOffset;
-  if (node?.nodeType !== 3 || !words.contains(node)) return null;
+  return node?.nodeType === 3 && words.contains(node) ? { node, offset } : null;
+}
+
+export function messageEditPoint(words, x, y) {
+  const caret = messageCaret(words, x, y);
+  if (!caret) return null;
+  const { node, offset } = caret, doc = words.ownerDocument;
   const line = doc.createRange();
   line.selectNodeContents(node);
   if (![...line.getClientRects()].some(rect => rect.width && x >= rect.left - 1 && x <= rect.right + 1 &&
       y >= rect.top && y <= rect.bottom)) return null;
   return { text: drawnText(words), offset: sourcePosition(node, offset, false, false) };
+}
+
+export function selectMessageParagraph(words, x, y) {
+  const caret = messageCaret(words, x, y);
+  const selection = words.ownerDocument.getSelection();
+  if (!caret || !selection) return;
+  selection.collapse(caret.node, caret.offset);
+  selection.modify('move', 'backward', 'paragraphboundary');
+  selection.modify('extend', 'forward', 'paragraphboundary');
 }
 
 export function focusMessageEdit(field, point = null) {

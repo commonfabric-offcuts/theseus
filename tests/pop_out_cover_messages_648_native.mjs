@@ -109,6 +109,8 @@ try {
       const sentId = sent.result.message_id;
       await row(sentId).getByText(replyWords, { exact: true }).waitFor();
       assert.equal(await row(sentId).locator('.message-reply-to').isVisible(), true);
+      assert.equal(await row(sentId).getByRole('button', { name: 'Reply', exact: true }).count(), 0);
+      assert.equal(await row(sentId).locator('.cover-window-message-footer:visible').count(), 0);
       assert.deepEqual(await stream.locator(':scope > [data-floating-entry]').evaluateAll(rows =>
         rows.map(node => node.dataset.id)), [firstId, sentId, secondId]);
       await page.mouse.move(8, 8);
