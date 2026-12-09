@@ -89,13 +89,17 @@ export class MessageEditWriting {
   // The device copy, one write after another. It stays while the edit is unended, so a reload rejoins its session.
   persist(row = null) {
     const snapshot = copy(row ?? this.snapshot());
-    const next = this.serial.catch(() => {}).then(() => this.store.put(snapshot))
+    // A close with only its receipt left has finished the local writing.
+    // Retire its selections in the same write that keeps the close request.
+    const closingOnly = this.images && row?.closing && !Object.hasOwn(row, 'value');
+    const next = this.serial.catch(() => {}).then(() =>
+      closingOnly ? this.store.images.end(snapshot) : this.store.put(snapshot))
       .then(() => { this.journalError = null; }, error => { this.journalError = error.message; throw error; });
     this.serial = next.catch(() => {});
     return next;
   }
   clearDevice() {
-    const next = this.serial.catch(() => {}).then(() => this.store.delete());
+    const next = this.serial.catch(() => {}).then(() => this.images ? this.store.images.end(null) : this.store.delete());
     this.serial = next.catch(() => {});
     return next;
   }
@@ -173,8 +177,8 @@ export class MessageEditWriting {
     // their base; otherwise the field opens on Core's draft and its base.
     const deviceWords = this.fromDevice && (this.pending || this.images?.hasImages || this.value !== this.kept || this.value !== this.base.body);
     if (!deviceWords) {
-      this.base = { revision: r.base_revision, body: r.base_words, ...(this.images ? { attachments: this.message.attachments ?? [] } : {}) };
-      this.value = r.draft; this.kept = r.draft;
+      this.base = { revision: r.base_revision, body: r.base_words }; this.value = r.draft; this.kept = r.draft;
+      if (this.images) this.base.attachments = this.message.attachments ?? [];
       if (!this.conflict) this.state = 'editing';
     } else if (this.value === r.draft) this.kept = r.draft;
     await this.persist().catch(() => {});
@@ -322,7 +326,8 @@ export class MessageEditWriting {
   async save() {
     if (this.closed || this.over || this.sending || this.readOnly || this.conflict) return null;
     if (this.pending) return this.retry();
-    if (this.empty || this.images?.block) return null;
+    if (this.empty) return null;
+    if (this.images?.block) return null;
     if (!this.dirty) { await this.end('unchanged'); return null; }
     // A Save never waits on the debounce.
     this.cancelDraft();
@@ -420,8 +425,8 @@ export class MessageEditWriting {
     if (this.state !== 'conflict' || !this.conflict || this.sending) return null;
     if (!Number.isSafeInteger(this.conflict.revision) ||
         (mine && this.images?.hasImages && !Array.isArray(this.conflict.attachments))) return null;
-    this.base = { revision: this.conflict.revision, body: this.conflict.body ?? this.base.body,
-      ...(this.images && this.conflict.attachments ? { attachments: this.conflict.attachments } : {}) };
+    this.base = { revision: this.conflict.revision, body: this.conflict.body ?? this.base.body };
+    if (this.images && this.conflict.attachments) this.base.attachments = this.conflict.attachments;
     this.conflict = null;
     if (!mine) { this.value = this.base.body; await this.end('discarded'); return null; }
     this.state = 'editing';
@@ -440,7 +445,8 @@ export class MessageEditWriting {
   // close's operation, which the next Edit of this message sends again first.
   async end(state, { close = !this.elsewhere } = {}) {
     // Save and Cancel go off at once: the close may be slow to answer.
-    this.over = true; this.cancelDraft(); this.images?.stop(); this.notify();
+    this.over = true; this.cancelDraft(); this.notify();
+    this.images?.stop();
     const value = state === 'saved' || state === 'unchanged' ? this.value : this.base.body;
     this.pending = null; this.conflict = null;
     let row = null;
@@ -448,10 +454,7 @@ export class MessageEditWriting {
       const operation = crypto.randomUUID();
       if ((await this.sendClose(operation)).outcome === 'unanswered') row = { v: 1, binding: this.binding, holder: this.holder, closing: operation };
     }
-    try {
-      if (this.images) { await this.serial; await this.store.images.end(row); }
-      else await (row ? this.persist(row) : this.clearDevice());
-    } catch (error) { this.journalError = error.message; }
+    try { await (row ? this.persist(row) : this.clearDevice()); } catch (error) { this.journalError = error.message; }
     this.value = value; this.state = state; this.error = null;
     this.notify();
   }
@@ -460,8 +463,8 @@ export class MessageEditWriting {
   async abandon({ keepDraft = false } = {}) {
     if (this.over) return;
     this.over = true; this.cancelDraft(); this.images?.stop();
-    const keep = Boolean(this.pending || this.images?.hasImages) || (this.dirty && this.value !== this.kept);
-    let row = keep || (keepDraft && this.dirty) ? { ...this.snapshot(), holder: null, session_revision: null, kept: null } : null;
+    const keep = Boolean(this.pending) || (this.dirty && this.value !== this.kept);
+    let row = keep || this.images?.hasImages || (keepDraft && this.dirty) ? { ...this.snapshot(), holder: null, session_revision: null, kept: null } : null;
     if (this.started && typeof this.holder === 'string' && !this.elsewhere) {
       const operation = crypto.randomUUID();
       if ((await this.sendClose(operation)).outcome === 'unanswered') row = { ...(row ?? { v: 1, binding: this.binding }), holder: this.holder, closing: operation };

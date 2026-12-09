@@ -178,7 +178,8 @@ export class MessageEdit {
     // Save is the one way to send: off while sending, while the words are
     // blank, in a conflict (its own choices stand in), after a refusal that
     // will not change, and while a send waits for Try again.
-    this.save.disabled = Boolean(state === 'saving' || state === 'conflict' || pendingAgain || w.readOnly || w.empty || w.over || w.images?.block);
+    this.save.disabled = state === 'saving' || state === 'conflict' || pendingAgain || w.readOnly || w.empty || w.over;
+    if (w.images?.block) this.save.disabled = true;
     if (this.chips && w.images.uploads) this.paintImages();
     this.cancel.disabled = state === 'saving' || w.over;
     this.host.dataset.state = this.status.dataset.state;
