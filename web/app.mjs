@@ -9707,6 +9707,7 @@ function notebookWindowsOf() {
     }),
     openFull: page => openDestination({ kind: 'cards', id: page.item, ...(page.mode === 'text' && { view: 'text' }) }, 'the Notebook page'),
     openMobile: (id, options) => notebookSheetOf().open(id, { ...options, mode: 'cards', fullScreen: true }),
+    open: (route, opener) => openNotebook(route.id, { write: route.write, opener }),
     readPage: async source => (pageReads ?? pageHere?.reads)?.opened(source),
     readSource: ref => pipelineView('source', ref),
     created: (id, scope) => {

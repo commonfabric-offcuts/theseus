@@ -28,7 +28,7 @@ import { panes } from './panes.mjs';
 import { departing, railRowFor, land, rowRect, openFrom } from './paper-flight.mjs';
 import { notebookSheetSwipe } from './notebook-sheet-swipe.mjs';
 
-export async function showNotebookChanges(page, source, since, readSource, live, node, say) {
+export async function readNotebookChanges(page, source, since, readSource, live, node, say) {
   let earlier;
   try { earlier = await readSource({ ...source.source_ref, revision: since }); }
   catch (error) { say(`What changed since revision ${since} could not be read. ${error.message}`); return; }
@@ -37,7 +37,7 @@ export async function showNotebookChanges(page, source, since, readSource, live,
   const shown = node('div', 'notebook-sheet-changes-body');
   changes.append(node('summary', '', `What changed since you read revision ${since}`), shown);
   paintChanges(shown, earlier.body ?? '', source.body ?? '', page.host.ownerDocument);
-  page.changes.replaceChildren(changes); page.changes.hidden = false;
+  return changes;
 }
 
 const RETURN = 'notebook-return';
@@ -491,7 +491,9 @@ export class NotebookSheet {
     let since;
     try { since = await reads.opened(source); } catch (error) { say(error.message); return; }
     if (!opening || since === null || !live()) return;
-    await showNotebookChanges(page, source, since, this.source, live, this.node, say);
+    const changes = await readNotebookChanges(page, source, since, this.source, live, this.node, say);
+    if (!changes || !live()) return;
+    page.changes.replaceChildren(changes); page.changes.hidden = false;
   }
   dismissBySwipe() {
     const page = this.current;

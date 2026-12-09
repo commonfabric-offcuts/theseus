@@ -1,7 +1,7 @@
 import { DeckPage } from './deck-page.mjs';
 import { FloatingWindow, raiseWindowGroup } from './floating-window.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
-import { showNotebookChanges } from './notebook-sheet.mjs';
+import { readNotebookChanges } from './notebook-sheet.mjs';
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
 import { routeHref } from './topic-navigation.mjs';
 import { cardText, textCard } from './deck.mjs';
@@ -137,7 +137,8 @@ class NotebookWindow {
       this.paint();
       if (loaded && options.card) page.pickCardId(options.card);
       if (!options.saved && !frame.state.folded) {
-        if (loaded && options.write === 'new' && !page.base.body && !page.readOnly) page.start();
+        if (loaded && options.write === 'first' && !page.readOnly) page.focusAfterRename();
+        else if (loaded && options.write === 'new' && !page.base.body && !page.readOnly) page.start();
         else this.focus();
       }
       if (loaded) owner.saw(this);
@@ -287,8 +288,8 @@ class NotebookWindow {
 }
 
 export class NotebookWindows {
-  constructor({ layer, api, bootstrap, scope, make, current, openFull, openMobile, readPage, readSource, created }) {
-    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, readPage, readSource, created });
+  constructor({ layer, api, bootstrap, scope, make, current, openFull, openMobile, open: openCreated, readPage, readSource, created }) {
+    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, open: openCreated, readPage, readSource, created });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(desktopQuery);
@@ -369,16 +370,14 @@ export class NotebookWindows {
       entry.dialog?.remove();
       entry.frame.panel.remove();
       entry.closed = true;
-      return this.openMobile(id, { opener, write: focusCard ? 'first' : null });
+      return this.openCreated({ id, write: focusCard ? 'first' : null }, opener);
     }
     entry.frame.body.replaceChildren();
     entry.frame.footer.replaceChildren(entry.link);
     this.windows.set(id, entry);
-    entry.loading = entry.load({ write: focusCard ? 'new' : null });
+    entry.loading = entry.load({ write: focusCard ? 'first' : null });
     this.changed();
-    const loaded = await entry.loading;
-    if (loaded && focusCard && entry.page.deck.cards.length) entry.page.focusAfterRename();
-    return loaded;
+    return entry.loading;
   }
 
   keepDraft(value) {
@@ -437,8 +436,11 @@ export class NotebookWindows {
     try { since = await this.readPage(source); }
     catch (error) { say(error.message); return; }
     if (!opening || since == null || !live()) return;
-    await showNotebookChanges(entry.page, source, since, this.readSource, live,
+    const changes = await readNotebookChanges(entry.page, source, since, this.readSource, live,
       (tag, name, words) => node(this.doc, tag, name, words), say);
+    if (!changes || !live()) return;
+    entry.page.changes.replaceChildren(changes);
+    entry.page.changes.hidden = false;
   }
 
   async refresh() {
