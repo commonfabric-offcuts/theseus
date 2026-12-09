@@ -4255,20 +4255,32 @@ function coverActionAvailable(topicId) {
     !registry?.disposed && !freshness?.stopped && topic?.id === topicId;
 }
 
-async function acceptCoverPayload(id, topicId, button) {
-  if (!reactions || !button.isConnected || !coverActionAvailable(topicId)) return false;
-  let item = feedMessages().get(id);
+async function acceptCoverPayload(id, topicId, button, agentDay = null) {
+  const current = () => button.isConnected && coverActionAvailable(agentDay?.topicId ?? topicId) &&
+    (!agentDay || agentDay.current());
+  if (!reactions || !current()) return false;
+  const elsewhere = topicId !== topic.id;
+  let item = elsewhere ? null : feedMessages().get(id);
   if (!item?.reactions) {
-    const source = checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass: 'foreground' }), bootstrap.instance_id);
+    const read = async (view, args) => checkedView(await api.view(view, args, {
+      readClass: 'foreground', whileBusy: current,
+    }), bootstrap.instance_id);
+    const [source, place] = await Promise.all([
+      read('source', { source_ref: { kind: 'message', id } }),
+      elsewhere ? read('topic', { topic_id: topicId }) : null,
+    ]);
+    if (!current()) return false;
+    if (elsewhere && (place?.topic?.id !== topicId || place.topic.workspace_id !== agentDay.workspaceId ||
+        place.topic.archived || place.topic.replaced_by)) throw Error('The payload topic is no longer available.');
     if (source.source_ref?.kind !== 'message' || source.source_ref.id !== id ||
         source.topic_id !== topicId || source.withheld || source.removal || source.withdrawal) {
       throw Error('The payload message is no longer available.');
     }
-    item = { id, topic_id: source.topic_id, revision: revisionOf(source), reactions: source.reactions };
+    item = { id, topic_id: source.topic_id, revision: revisionOf(source), edited_ms: source.edited_ms,
+      reactions: source.reactions };
   }
-  if (!button.isConnected || !coverActionAvailable(topicId) || item.topic_id !== topicId ||
-      item.withheld || item.removal || item.withdrawal) return false;
-  const receipt = await thumbMessage(item, true);
+  if (!current() || item.topic_id !== topicId || item.withheld || item.removal || item.withdrawal) return false;
+  const receipt = elsewhere ? await reactions.thumb(item, true) : await thumbMessage(item, true);
   return receipt?.status === 'committed';
 }
 
@@ -9055,7 +9067,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
 
 async function loadTopicAgents(showing, options, current, undoCurrent) {
   if (!current()) return;
-  const { host } = showing, workspace = topic.workspace_id;
+  const { host } = showing, topicId = topic.id, workspace = topic.workspace_id;
   const { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting } = options;
   const reopenTeam = () => openDestination({ kind: 'team', id: workspace, member }, 'Team');
   const openingNote = node('p', 'Opening Agents…', 'team-note');
@@ -9216,8 +9228,12 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       },
       reply: (targetTopic, message, anchor) => run(() => replyMessage(message, anchor, null, targetTopic)),
       cover: {
-        accept: (message, targetTopic) => targetTopic === topic.id
-          ? button => acceptCoverPayload(message, targetTopic, button) : null,
+        accept: async (message, targetTopic, button) => {
+          const accepted = await acceptCoverPayload(message, targetTopic, button, {
+            topicId, workspaceId: workspace, current: still,
+          });
+          if (accepted && still()) void showing.refresh?.refresh().catch(() => {});
+        },
         title: item => item.title || coverOf(item)?.stands?.split('\n')[0] || 'Untitled dossier',
         replyTarget: item => item.reply_to ?? item.root_id,
         draw: (item, previous) => {

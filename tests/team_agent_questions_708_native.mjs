@@ -90,6 +90,23 @@ try {
       await card(third).waitFor({ state: 'detached' });
       await count(0);
 
+      const { source: preview, topic: previewTopic } = await fixture.control({ method: 'agent-question-distant-preview' });
+      await waiting.getByRole('heading', { name: 'Waiting on you · 1', exact: true }).waitFor();
+      await badge.waitFor({ state: 'hidden' });
+      const accepted = page.waitForResponse(response => {
+        if (!response.url().endsWith('/api/command')) return false;
+        const request = response.request().postDataJSON();
+        return request?.kind === 'message.thumb' && request.target?.message_id === preview;
+      });
+      await press(card(preview).getByRole('button', { name: 'Accept', exact: true }));
+      const receipt = await (await accepted).json();
+      assert.equal(receipt.status, 'committed');
+      assert.equal(receipt.result.topic_id, previewTopic);
+      assert.equal(receipt.result.message_id, preview);
+      await card(preview).waitFor({ state: 'detached' });
+      await count(0);
+      assert.equal(new URL(page.url()).searchParams.get('topic'), 't1');
+
       const { source: privateWait } = await fixture.control({ method: 'agent-question-private-wait' });
       await count(1);
       assert.equal(await badge.getAttribute('title'), 'Go to Builder’s oldest wait to you');

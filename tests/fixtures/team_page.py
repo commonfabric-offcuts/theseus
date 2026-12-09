@@ -329,6 +329,17 @@ def main():
                         second = ask(other, "Keep the new title?", "Look at the title in the sidebar.", "agent-a", 1)
                         third = ask(other, "Keep the timing?", "Check the timing in both themes.", "agent-a", 2, ("owner", "agent-b"))
                         answer = {"root": other, "second": second, "third": third}
+                elif request["method"] == "agent-question-distant-preview":
+                    now = int(time.time() * 1000)
+                    topic = "t-agent-preview"
+                    case.topic(topic, "Preview review")
+                    source = case.post("A revised preview", ms=now, topic=topic, actor="agent-a",
+                                       divergence_reason="A separate review.")
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": source})
+                    case.committed(case.command("stack.cover",
+                        {"payload": {"text": "Review the revised preview", "kind": "preview", "message_id": source}},
+                        {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                    answer = {"source": source, "topic": topic}
                 elif request["method"] == "agent-question-private-wait":
                     now = int(time.time() * 1000)
                     root = case.post("Private planning", ms=now, addressees=["agent-a"], whisper=True)

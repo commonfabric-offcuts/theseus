@@ -219,19 +219,18 @@ export class TeamAgentDay {
       this.navigate(topic, source, destination, 'question');
     };
     const footer = element(this.doc, 'div', 'agent-day-question-footer');
-    const accept = wait.kind === 'preview' && this.cover.accept(source, topic);
-    if (accept) {
+    if (wait.kind === 'preview') {
       const status = element(this.doc, 'span', 'cover-answer-status');
       status.setAttribute('role', 'status');
       const button = this.control('Accept', async () => {
         button.disabled = true;
         status.textContent = '';
-        try { await accept(button); }
+        try { await this.cover.accept(source, topic, button); }
         catch (error) { status.textContent = error.message; }
         finally { button.disabled = false; }
       }, 'cover-answer cover-accept');
       footer.append(button, status);
-    } else if (!choices && !answers && wait.kind !== 'preview') {
+    } else if (!choices && !answers) {
       footer.append(this.control('Reply', event => this.reply(topic, source, event.currentTarget)));
     }
     footer.append(destination);
