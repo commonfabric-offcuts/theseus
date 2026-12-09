@@ -159,7 +159,7 @@ class CoverRefreshCase(ReaderCase):
         target = self.store.path, self.store.instance_id, self.store.binding
         self.assertEqual(migrate(*target, "92")["schema_version"], "92")
         self.assertEqual(self.sql("SELECT * FROM refresh_requests"), before)
-        self.assertEqual(migrate(*target)["schema_version"], "93")
+        self.assertEqual(migrate(*target)["schema_version"], SCHEMA_VERSION)
         self.assertEqual(self.sql("SELECT * FROM refresh_requests"), before)
         self.assertEqual(self.sql("SELECT source_id,closed,noticed FROM health_watches"),
                          [(request["request_id"], 0, 1)])

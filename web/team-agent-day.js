@@ -197,7 +197,11 @@ export class TeamAgentDay {
         event.preventDefault();
         this.navigate(item.topic_id, root, titleLink);
       };
-      card.append(titleLink);
+      titleLink.title = title;
+      titleLink.replaceChildren(element(this.doc, 'span', 'agent-day-cover-title', title));
+      const heading = element(this.doc, 'h4', 'agent-day-cover-heading');
+      heading.append(titleLink);
+      card.append(heading);
       if (item.topic_title) card.append(element(this.doc, 'span', 'agent-day-cover-topic', item.topic_title));
       const drawing = this.cover.draw(item, prior?.drawing);
       if (drawing) card.append(drawing);

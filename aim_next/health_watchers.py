@@ -2,6 +2,10 @@ from __future__ import annotations
 
 """Indexed outstanding Health watches, derived from recorded posts and refresh acts."""
 
+import json
+
+from .contract import READABLE
+
 POST_DELAY_MS = 5 * 60_000
 REFRESH_DELAY_MS = 10 * 60_000
 NOTICE_BATCH = 8
@@ -20,6 +24,16 @@ _NOT_REMOVED = "NOT EXISTS (SELECT 1 FROM message_removals removed WHERE removed
 # Existing waits appear in Health. Notices start with thresholds that elapse on
 # the new code, so deployment does not post into old threads in bulk.
 _BACKFILL_AT = "CAST(strftime('%s','now') AS INTEGER)*1000"
+
+_SOURCE_REMOVED = (
+    "CREATE TRIGGER health_watch_source_removed AFTER INSERT ON message_removals BEGIN "
+    "UPDATE health_watches SET closed=1 WHERE message_id=NEW.message_id AND closed=0; "
+    "UPDATE health_watches SET closed=0 WHERE kind='owner_post' "
+    "AND (message_id,agent_id)=(SELECT reply_to,author_id FROM messages WHERE id=NEW.message_id AND private_to IS NULL) "
+    "AND EXISTS (SELECT 1 FROM messages m JOIN actors a ON a.id=health_watches.agent_id "
+    "WHERE m.id=health_watches.message_id AND {present} AND NOT {answered}); "
+    "END".format(present=_NOT_REMOVED, answered=_ANSWERED)
+)
 
 WATCHER_UP = [
     "CREATE TABLE health_watches (source_id TEXT NOT NULL, agent_id TEXT NOT NULL REFERENCES actors(id), "
@@ -61,17 +75,75 @@ WATCHER_UP = [
     "WHEN NEW.kind IN ('cover_refresh','message_refresh') AND json_extract(NEW.value,'$.state')='completed' "
     "BEGIN UPDATE health_watches SET closed=1 WHERE source_id=json_extract(NEW.value,'$.request_id') "
     "AND closed=0; END",
-    "CREATE TRIGGER health_watch_source_removed AFTER INSERT ON message_removals BEGIN "
-    "UPDATE health_watches SET closed=1 WHERE message_id=NEW.message_id AND closed=0; "
-    "UPDATE health_watches SET closed=0 WHERE kind='owner_post' "
-    "AND (message_id,agent_id)=(SELECT reply_to,author_id FROM messages WHERE id=NEW.message_id AND private_to IS NULL) "
-    "AND EXISTS (SELECT 1 FROM messages m JOIN actors a ON a.id=health_watches.agent_id "
-    "WHERE m.id=health_watches.message_id AND {present} AND NOT {answered}); "
-    "END".format(present=_NOT_REMOVED, answered=_ANSWERED),
+    _SOURCE_REMOVED,
 ]
 WATCHER_DOWN = tuple("DROP TRIGGER " + trigger for trigger in (
     "health_watch_written", "health_watch_refreshed", "health_watch_refresh_done", "health_watch_source_removed",
 )) + ("DROP TABLE health_watches",)
+
+
+_LINKED_ANSWER_PRESENT = (
+    "EXISTS (SELECT 1 FROM health_post_answers linked "
+    "WHERE linked.source_id=health_watches.source_id AND linked.agent_id=health_watches.agent_id "
+    "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=linked.answer_id))"
+)
+POST_ANSWER_UP = (
+    "CREATE TABLE health_post_answers (source_id TEXT NOT NULL, agent_id TEXT NOT NULL, "
+    "answer_id TEXT NOT NULL REFERENCES messages(id), PRIMARY KEY(source_id,agent_id), "
+    "FOREIGN KEY(source_id,agent_id) REFERENCES health_watches(source_id,agent_id))",
+    "CREATE INDEX health_post_answer_target ON health_post_answers(answer_id)",
+    "DROP TRIGGER health_watch_source_removed",
+    "CREATE TRIGGER health_watch_source_removed AFTER INSERT ON message_removals BEGIN "
+    "UPDATE health_watches SET closed=1 WHERE message_id=NEW.message_id AND closed=0; "
+    "UPDATE health_watches SET closed=0 WHERE kind='owner_post' AND closed=1 "
+    "AND (source_id,agent_id) IN (SELECT reply_to,author_id FROM messages "
+    "WHERE id=NEW.message_id AND private_to IS NULL "
+    "UNION ALL SELECT source_id,agent_id FROM health_post_answers WHERE answer_id=NEW.message_id) "
+    "AND EXISTS (SELECT 1 FROM messages m JOIN actors a ON a.id=health_watches.agent_id "
+    "WHERE m.id=health_watches.message_id AND {present} AND NOT {answered}) "
+    "AND NOT {linked}; END".format(present=_NOT_REMOVED, answered=_ANSWERED, linked=_LINKED_ANSWER_PRESENT),
+)
+POST_ANSWER_DOWN = ("DROP TRIGGER health_watch_source_removed", "DROP TABLE health_post_answers", _SOURCE_REMOVED)
+POST_ANSWER_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM health_post_answers)"
+
+
+def answer_links(db, actor, source_ids):
+    """Read linked answers by source, with a single neutral fallback for hidden destinations."""
+    if not source_ids:
+        return {}
+    from .stacks import StackRoots
+
+    rows = db.execute(
+        "SELECT DISTINCT l.source_id,m.id,m.topic_id,m.seq,m.sent_ms,a.name AS author,t.title, "
+        + READABLE + " AS readable FROM json_each(:sources) wanted "
+        "CROSS JOIN health_post_answers l ON l.source_id=wanted.value "
+        "JOIN messages m ON m.id=l.answer_id JOIN topics t ON t.id=m.topic_id "
+        "JOIN workspaces w ON w.id=t.workspace_id JOIN actors a ON a.id=m.author_id "
+        "WHERE m.private_to IS NULL AND " + _NOT_REMOVED + " ORDER BY m.seq",
+        {"sources": json.dumps(source_ids), "actor": actor},
+    ).fetchall()
+    if not rows:
+        return {}
+    roots = StackRoots(db, actor)
+    roots.prefetch([row["id"] for row in rows if row["readable"]])
+    answer_roots = {row["id"]: roots.root(row["id"]) for row in rows if row["readable"]}
+    names = dict(db.execute(
+        "SELECT wanted.value, (SELECT json_extract(a.value,'$.name') FROM message_acts a "
+        "WHERE a.message_id=wanted.value AND a.kind='name' AND a.owner='' "
+        "ORDER BY a.revision DESC LIMIT 1) FROM json_each(?) wanted",
+        (json.dumps(list(set(answer_roots.values()))),),
+    ))
+    found = {}
+    hidden = set()
+    for row in rows:
+        links = found.setdefault(row["source_id"], [])
+        if row["readable"]:
+            links.append({"message_id": row["id"], "topic_id": row["topic_id"], "author": row["author"],
+                          "dossier": names[answer_roots[row["id"]]] or row["title"], "sent_ms": row["sent_ms"]})
+        elif row["source_id"] not in hidden:
+            links.append({"withheld": True})
+            hidden.add(row["source_id"])
+    return found
 
 
 def scope(db, workspace_id):

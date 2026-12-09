@@ -288,6 +288,16 @@ export class TeamPage {
     this.creationFailure = el(doc, 'div');
     this.creationFailure.hidden = true;
     this.grid = el(doc, 'div', 'team-grid');
+    if (topicAgents?.topicId) {
+      const repaintOrder = () => queueMicrotask(() => {
+        if (this.current() && this.waitOrderPending && !this.holdsGridOrder()) this.paint();
+      });
+      this.grid.addEventListener('pointerover', event => {
+        if (event.pointerType !== 'touch') this.pointerInGrid = Boolean(event.target.closest?.('.team-agent-card'));
+      });
+      this.grid.addEventListener('pointerleave', () => { this.pointerInGrid = false; repaintOrder(); });
+      this.grid.addEventListener('focusout', repaintOrder);
+    }
     this.moreRetired = el(doc, 'button', 'quiet team-more-retired', 'More retired agents');
     this.moreRetired.type = 'button';
     this.moreRetired.hidden = true;
@@ -481,9 +491,12 @@ export class TeamPage {
   async load() {
     if (!this.current()) return false;
     try {
-      const answer = await this.read('workspace_team', { workspace_id: this.workspace, directory_count: true, ...(this.cards && { card_locations: true }) });
+      const topicId = this.topicAgents?.topicId;
+      const answer = await this.read('workspace_team', { workspace_id: this.workspace, directory_count: true,
+        ...(this.cards && { card_locations: true }), ...(topicId && { topic_id: topicId }) });
       if (!this.current()) return false;
-      if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items) || !answer.hosted_seats) {
+      if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items) || !answer.hosted_seats ||
+          topicId && answer.topic_id !== topicId) {
         throw Error('Team could not be confirmed.');
       }
       this.answer = answer;
@@ -602,6 +615,10 @@ export class TeamPage {
     }
   }
 
+  holdsGridOrder() {
+    return this.pointerInGrid || this.grid.contains(this.doc.activeElement);
+  }
+
   paint() {
     const roster = this.answer?.items ?? [];
     const all = this.topicAgents ? roster.filter(topicAgent) : roster;
@@ -615,7 +632,22 @@ export class TeamPage {
     const retired = selected.id === 'retired';
     const page = this.retiredPage;
     const rows = teamOrder(teamFilterRows(retired ? page.items : all, selected.id), this.answer?.owner_id);
-    if (this.topicAgents) rows.sort((a, b) => activityRank(a) - activityRank(b));
+    if (this.topicAgents) {
+      const waits = this.answer?.waiting_on_you ?? {};
+      rows.sort((a, b) => {
+        const first = waits[a.actor_id]?.first?.order, second = waits[b.actor_id]?.first?.order;
+        if (first && second) return first[0] - second[0] || first[1] - second[1];
+        if (first || second) return first ? -1 : 1;
+        return activityRank(a) - activityRank(b);
+      });
+      this.waitOrderPending = false;
+      if (this.topicAgents.topicId && this.holdsGridOrder()) {
+        const oldOrder = new Map([...this.grid.children].map((card, index) => [card.dataset.teamActor, index]));
+        const desired = rows.map(row => row.actor_id);
+        rows.sort((a, b) => (oldOrder.get(a.actor_id) ?? Infinity) - (oldOrder.get(b.actor_id) ?? Infinity));
+        this.waitOrderPending = rows.some((row, index) => row.actor_id !== desired[index]);
+      }
+    }
     const arrived = rows.findIndex(row => row.actor_id === this.arrival?.agent.id);
     if (arrived > 0) rows.unshift(...rows.splice(arrived, 1));
     const active = this.doc.activeElement;

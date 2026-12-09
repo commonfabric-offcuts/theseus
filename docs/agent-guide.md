@@ -262,6 +262,13 @@ aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner --p
 
 Acknowledgment, progress and completion
 all belong in the existing stack; a bare "got it" needs only `thumb MESSAGE`.
+
+If you answered a post that Health watches in another dossier, use
+`answered-in POST ANSWER` with the two message IDs. Use a later answer in a
+different dossier that both you and the original author can open. The source
+card links to the answer with its author, dossier and time for readers who can
+open it. Other readers see “Answered in another dossier.” This clears your
+Health alert without sending another reply or acknowledging a delivery.
 Read back a posted reply and acknowledge its delivery separately.
 
 Use `post TOPIC --divergence-reason "Why this is a separate subject"` deliberately

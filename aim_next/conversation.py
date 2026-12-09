@@ -785,11 +785,24 @@ class Conversation:
         if echo is not None:
             result["edit_echo"] = echo
         self._removal_fields(db, actor, [result])
+        self._answered_in_fields(db, actor, [result])
         if row["author_id"] == mail_delivery.WATCHER:
             mail_delivery.add_to_read(db, actor, message_id, result)
         from .release_cards import enrich
         enrich(db, [result])
         return result
+
+
+    def _answered_in_fields(self, db, actor, items):
+        from .health_watchers import answer_links
+
+        posts = [item for item in items if item.get("author_kind") == "human"
+                 and not (item.get("whisper") or item.get("removal") or item.get("withheld"))]
+        ids = [item["id"] if "id" in item else item["source_ref"]["id"] for item in posts]
+        links = answer_links(db, actor, ids)
+        for message_id, item in zip(ids, posts):
+            if message_id in links:
+                item["answered_in"] = links[message_id]
 
     def _source_acts(self, db, actor, row):
         try:
@@ -1183,6 +1196,7 @@ class Conversation:
         self._block_fields(db, items)
         self._withdrawal_fields(db, items)
         self._removal_fields(db, actor, items)
+        self._answered_in_fields(db, actor, items)
         self._mark_message_files(db, actor, topic["id"], items, human=human)
         self._question_fields(db, actor, items)
         from .ask_choice_views import reply_choice
