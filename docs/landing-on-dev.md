@@ -63,7 +63,8 @@
    Otherwise the search checks absolute PATH entries in order and skips
    other majors. Install the requested major from the Node.js download site
    before comparing. An unavailable match stops the comparison before the
-   suites start. The receipt and reuse key retain the executable's resolved
+   suites start, as does an ambiguous or conditional hosted setup step.
+   The receipt and reuse key retain the executable's resolved
    path and full version. The comparison omits the current Codex home's
    per-session macOS shim directory from the suite PATH. The remaining PATH
    entries stay in order and still bind the result. A diagnostic invocation of

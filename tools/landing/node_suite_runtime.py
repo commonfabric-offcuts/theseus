@@ -9,6 +9,8 @@ import sys
 
 WORKFLOW = '.github/workflows/checks.yml'
 VERSION = re.compile(r'v([1-9][0-9]*)\.[0-9]+\.[0-9]+')
+KEY = r'[A-Za-z_][A-Za-z0-9_-]*'
+MAPPING = re.compile(rf""" *(?:({KEY})|'({KEY})'|"({KEY})") *:(.*)""")
 
 
 def blocks(lines):
@@ -20,22 +22,24 @@ def blocks(lines):
     return [lines[first:last] for first, last in zip(starts, starts[1:] + [len(lines)])]
 
 
-def field(lines, key):
-    prefix = key + ':'
-    rows = [row for row in blocks(lines) if row[0].lstrip().startswith(prefix)]
-    if len(rows) > 1:
-        raise ValueError(f'{key} occurs more than once')
-    if not rows:
-        return '', []
-    head, *body = rows[0]
-    scalar = re.split(r'\s+#', head.lstrip()[len(prefix):], maxsplit=1)[0].strip()
-    if scalar[:1] in ("'", '"') and scalar[-1:] == scalar[:1]:
-        scalar = scalar[1:-1]
-    return scalar, body
+def fields(lines):
+    entries = {}
+    for head, *body in blocks(lines):
+        match = MAPPING.fullmatch(head)
+        if not match:
+            raise ValueError('expected literal YAML mapping keys')
+        key = match[1] or match[2] or match[3]
+        if key in entries:
+            raise ValueError(f'{key} occurs more than once')
+        scalar = re.split(r'\s+#', match[4], maxsplit=1)[0].strip()
+        if scalar[:1] in ("'", '"') and scalar[-1:] == scalar[:1]:
+            scalar = scalar[1:-1]
+        entries[key] = scalar, body
+    return entries
 
 
-def section(lines, key):
-    scalar, body = field(lines, key)
+def section(entries, key):
+    scalar, body = entries.get(key, ('', []))
     if scalar or not body:
         raise ValueError(f'expected a {key}: block')
     return body
@@ -45,16 +49,22 @@ def hosted_major(workflow):
     # This is the checked-in producer's block form, with a literal major.
     # Refuse an expression, range, or ambiguous setup step before using Node.
     lines = [line for line in workflow.splitlines() if line.strip() and not line.lstrip().startswith('#')]
-    steps = section(section(section(lines, 'jobs'), 'check'), 'steps')
+    jobs = fields(section(fields(lines), 'jobs'))
+    job = fields(section(jobs, 'check'))
+    steps = section(job, 'steps')
     versions = []
     for head, *body in blocks(steps):
         start = len(head) - len(head.lstrip(' '))
         if head[start:start + 2] != '- ':
-            continue
-        step = [' ' * (start + 2) + head[start + 2:]] + body
-        action, _ = field(step, 'uses')
+            raise ValueError('expected block steps in jobs.check')
+        step = fields([' ' * (start + 2) + head[start + 2:]] + body)
+        action, _ = step.get('uses', ('', []))
+        if 'uses' in step and not re.fullmatch(r'[a-zA-Z0-9_.@:/+-]+', action):
+            raise ValueError('expected a literal action reference in jobs.check')
         if re.fullmatch(r'actions/setup-node@[^\s]+', action):
-            major, _ = field(section(step, 'with'), 'node-version')
+            if 'if' in step:
+                raise ValueError('the actions/setup-node step in jobs.check must be unconditional')
+            major, _ = fields(section(step, 'with')).get('node-version', ('', []))
             versions.append(major)
     if len(versions) != 1 or not re.fullmatch(r'[1-9][0-9]*', versions[0]):
         raise ValueError('expected one actions/setup-node step with a literal node-version major in jobs.check')

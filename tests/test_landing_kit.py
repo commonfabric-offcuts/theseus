@@ -1218,6 +1218,29 @@ class NodeSuite(Seat):
         self.assertIn(f'comparison_node={matching}', wrong.stderr)
         self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
 
+    def test_ambiguous_or_conditional_hosted_setup_refuses_before_either_suite(self):
+        carry, live = self.trees('true')
+        self.watch_node()
+        workflow = carry / '.github/workflows/checks.yml'
+        before = workflow.read_text()
+        cases = {
+            'duplicate': (before + '      - "uses": actions/setup-node@v4\n'
+                          "        with:\n          node-version: '28'\n"),
+            'conditional': before.replace('      - name: Set up Node\n',
+                                          '      - name: Set up Node\n        "if": false\n'),
+            'alias': (before.replace('      - uses: actions/setup-node@v4\n',
+                                     '      - &plan_node\n        uses: actions/setup-node@v4\n')
+                      + '      - *plan_node\n'),
+        }
+        for name, candidate in cases.items():
+            with self.subTest(name=name):
+                workflow.write_text(candidate)
+                git(carry, 'commit', '-q', '-am', name)
+                out = self.check(carry, live)
+                self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+                self.assertIn('.github/workflows/checks.yml', out.stderr)
+                self.assertFalse(self.calls.exists())
+
     def test_reuses_by_tree_and_runs_only_the_side_with_a_changed_tree(self):
         carry, live = self.trees('true')
         self.watch_node()
