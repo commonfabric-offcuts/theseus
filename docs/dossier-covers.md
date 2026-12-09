@@ -521,6 +521,9 @@ the window and moves Ask for update into ⋯. A cover with only standing
 words has a separate window header so its sentence can still be selected
 and quoted. Its feed card opens with ⧉.
 
+Message and cover window headers stay at the top as their content scrolls.
+A thin divider appears beneath the row while content passes under it.
+
 The window shows the newest reply already loaded in the dossier and offers
 Open dossier. When new replies arrive, the window shows their count while the
 full cards stay in the dossier. Message and cover windows share the floating

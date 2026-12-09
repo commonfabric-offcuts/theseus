@@ -1559,7 +1559,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 }
 .message-card>.message-author.message-window-header{
   display:flex;flex-wrap:nowrap;align-items:center;column-gap:.3rem;min-height:28px;
-  position:sticky;top:0;z-index:1;background:inherit
+  position:relative;inset-block-start:var(--message-window-scroll,0px);z-index:1;background:inherit
 }
 .message-author.message-window-header>:is(.author-name,.delegated-for){
   flex:1 0 2ch;min-width:0;max-inline-size:max-content;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
@@ -1575,7 +1575,14 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 }
 .cover-header-content.message-window-header>.cover-status{flex:none;white-space:nowrap}
 .message-window-body>.dossier-cover>.cover-header:has(.message-window-header){
-  position:sticky;top:0;z-index:1;background:inherit
+  position:relative;inset-block-start:var(--message-window-scroll,0px);z-index:1;background:inherit;
+  border-block-end-color:transparent
+}
+.message-window[data-window-scrolled] :is(.message-card>.message-author.message-window-header,
+  .dossier-cover>.cover-header:has(.message-window-header)){box-shadow:0 1px var(--line)}
+.message-window[data-window-scrolled] :is(.message-card>.message-author.message-window-header,
+  .dossier-cover>.cover-header:has(.message-window-header))::before{
+  content:'';position:absolute;inset:auto -1.75rem 100%;block-size:1.75rem;background:inherit
 }
 .message-window-cover-credit{display:none}
 .message-window-legacy-open{
@@ -1584,8 +1591,9 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 }
 .message-window-legacy-open::after{
   content:'';position:absolute;inset:auto .6rem 0;border-block-end:1px solid var(--window-cover-line);
-  pointer-events:none
+  pointer-events:none;visibility:hidden
 }
+.message-window[data-window-scrolled]>.message-window-legacy-open::after{visibility:visible}
 .message-window-legacy-open>.message-window-cover-credit{display:flex;align-items:center;gap:.3rem;min-width:0}
 .message-window-cover-credit>.cover-nature{flex:none}
 .message-window-cover-credit>.cover-keeper{

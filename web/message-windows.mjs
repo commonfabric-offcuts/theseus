@@ -52,7 +52,13 @@ export class MessageWindows {
       }
     }, { ...options, capture: true });
     this.layer.addEventListener('scroll', event => {
-      if (event.target.classList?.contains('message-window-body')) this.scheduleReading();
+      const body = event.target;
+      if (!body.classList?.contains('message-window-body')) return;
+      // Keep the live row inside its card while compensating for the outer scroll.
+      const offset = Math.max(0, body.scrollTop);
+      body.style.setProperty('--message-window-scroll', offset + 'px');
+      body.parentElement.toggleAttribute('data-window-scrolled', offset > 0);
+      this.scheduleReading();
     }, { ...options, capture: true, passive: true });
     this.layer.addEventListener('focusin', event => {
       const index = this.moved.get(event.target.closest('[data-floating-entry]')?.dataset.id)?.window
