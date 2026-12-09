@@ -3000,7 +3000,6 @@ function paintThumbMessage(id, pendingOnly = true, timing = null, endpoint = nul
       stackFeed?.paintFoldedThumb(cardIn(entry), item);
     }
     menu?.paintMessage(id, entry);
-    messageWindows?.paintReaction(id);
   };
   if (pendingOnly) paint(); else keepListAnchor(paint, entry ? { id, anchor: cardIn(entry) } : null);
   if (readerItem()?.id === id) paintReaderThumb$();
@@ -6996,6 +6995,7 @@ async function initialize() {
     pending: id => reactions?.pending.get(id) ?? null,
     canPopOut: item => messageWindows?.canPop(item),
     popOut: id => messageWindows?.popOut(id),
+    paintWindowReaction: id => messageWindows?.paintReaction(id),
     editChoice: (item, card) => {
       const edit = messageEditChoice(item, card);
       if (edit) return cardMenuActs(item, [edit], card)[0];

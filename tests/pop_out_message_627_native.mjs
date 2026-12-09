@@ -81,6 +81,12 @@ try {
         };
         await words.hover();
         const toolbar = page.getByRole('toolbar', { name: 'This message' });
+        const barBox = await toolbar.boundingBox(), cardBox = await card.boundingBox();
+        assert.ok(barBox.y + barBox.height <= cardBox.y + 2, 'the toolbar sits above the floating card');
+        const barX = barBox.x + barBox.width / 2, barY = barBox.y + barBox.height / 2;
+        await page.mouse.move(barX, cardBox.y + 8);
+        await page.mouse.move(barX, barY, { steps: Math.ceil(cardBox.y + 8 - barY) });
+        assert.equal(await toolbar.isVisible(), true, 'the toolbar stays lit while the pointer crosses to it');
         await openEdit(toolbar.getByRole('button', { name: 'Edit', exact: true }));
         await window.getByRole('button', { name: 'More for this message', exact: true }).click();
         await openEdit(menu.getByRole('menuitem', { name: 'Edit', exact: true }));

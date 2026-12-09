@@ -84,8 +84,8 @@ export class MessageMenu {
   // Show full message does. foldState(item): 'fold', 'unfold' or null (none); fold(item): folds or unfolds it.
   // navigate(): materialize waiting arrivals at a confirmed feed-key destination.
   constructor({ host, cardLayer = null, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, expand = () => {}, copy = () => {},
-    clipped = () => false, showFull = async () => {}, foldState = () => null, fold = () => {}, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut = () => false, popOut = () => {}, nameOf, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
-    Object.assign(this, { host, cardLayer, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, canPopOut, popOut, nameOf, write, mac, doc });
+    clipped = () => false, showFull = async () => {}, foldState = () => null, fold = () => {}, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut = () => false, popOut = () => {}, paintWindowReaction = () => {}, nameOf, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
+    Object.assign(this, { host, cardLayer, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, write, mac, doc });
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     // The bar's buttons it has put behind its ⋯ for want of room in the window (fit).
     this.behind = new Set();
@@ -453,11 +453,11 @@ export class MessageMenu {
     const windowControls = card.querySelector(':scope > .message-author.message-window-header > .message-window-controls');
     if (windowControls) {
       const panel = body.closest('.message-window').getBoundingClientRect();
-      // The floating card already has header controls. Give its hover bar
-      // space outside the card so it cannot take a press on them or its words.
-      if (panel.top - height - 2 >= 4) top = panel.top - height - 2;
-      else if (panel.left - width - 4 >= 8) left = panel.left - width - 4;
-      else if (panel.right + width + 12 <= view) left = panel.right + 4;
+      // Meet the card edge so a pointer can travel from the card to its
+      // toolbar without crossing the feed or covering the card's controls.
+      if (panel.top - height >= 4) top = panel.top - height + 1;
+      else if (box.left - width >= 8) left = box.left - width + 1;
+      else if (box.right + width + 8 <= view) left = box.right - 1;
       else avoid(windowControls);
     }
     this.bar.style.left = `${left}px`;
@@ -489,6 +489,7 @@ export class MessageMenu {
   paintMessage(id, entry) {
     const item = this.item(id);
     if (item && entry?.dataset.id === id) paintReactions(cardIn(entry), item, this.viewer, this.kind, this.doc, this.pending?.(id) ?? null, { nameOf: this.nameOf });
+    this.paintWindowReaction(id);
     if (this.lit?.dataset.id === id) this.paintBar();
   }
   act(name, entry = this.lit) {
