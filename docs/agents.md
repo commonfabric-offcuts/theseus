@@ -623,8 +623,12 @@ that the agent is working.
 Press an agent’s pill in the topic header or an Agents card to see that
 agent’s work in place of the feed. The header and activity panels reuse the
 Team status, queue, recent outputs and calendar. The message box sends a new
-dossier in the current topic with the selected agent addressed. The setup
-control shows the existing setup actions beside the covers and Done restores
+dossier in the current topic with the selected agent addressed. A confirmed
+send names the agent and topic and says the reply comes back in that dossier.
+Open goes to the sent message. Command-click and Option-click can open the
+same destination separately. The notice clears when the reader writes again
+or leaves. It expires after ten seconds, pausing while hovered or focused.
+The setup control shows the existing setup actions beside the covers and Done restores
 the activity panels.
 
 The outcome’s Team page shows the same agent cards. A name there opens the
