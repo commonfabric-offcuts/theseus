@@ -2878,8 +2878,9 @@ function feedOf() {
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     popMessage: (tools, item) => messageWindows?.paintButton(tools, item),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
-    writingSource: id => reader?.dialog.open && reader.mode === 'reply' &&
-      [reader.source?.source_ref, reader.editor?.sourceRef].some(source => source?.kind === 'message' && source.id === id),
+    writingSource: id => reader?.dialog.open && (reader.mode === 'reply' || reader.editing) &&
+      [reader.source?.source_ref, reader.mode === 'reply' ? reader.editor?.sourceRef : null]
+        .some(source => source?.kind === 'message' && source.id === id),
     exchangeHref: summary => routeHref(exchangeDestination(summary)),
     continueExchange: (event, summary) => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

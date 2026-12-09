@@ -216,6 +216,30 @@ try {
         await leaveCard();
         await advance('A new message after closing the phone reply sheet');
         await card(id).waitFor({ state: 'hidden' });
+
+        const edited = await advance('Keep this card while its Reader message is edited');
+        await preview(edited).click({ button: 'right' });
+        await press(page.getByRole('menuitem', { name: 'Open in Reader', exact: true }));
+        await sheet.locator('#writing-body').waitFor();
+        await press(sheet.locator('#plus-button'));
+        await press(sheet.getByRole('button', { name: 'Add note', exact: true }));
+        await sheet.locator('#note-chip').waitFor();
+        await press(sheet.locator('#reader-menu'));
+        await press(page.getByRole('menuitem', { name: 'Edit', exact: true }));
+        const field = sheet.locator('#message-edit-field');
+        await field.waitFor();
+        await page.waitForFunction(() => document.activeElement?.id === 'message-edit-field');
+        const whileEditing = await post(other, 'A new reply arrives while the Reader edit has focus', { parent: root });
+        await card(whileEditing).waitFor({ state: 'attached' });
+        assert.equal(await card(edited).isVisible(), true, 'the focus in the Reader edit keeps its source outside the closed Record');
+        if (output) await page.screenshot({ path: join(output, `${label}-reader-edit.png`) });
+        await press(sheet.locator('#message-edit [data-act="cancel"]'));
+        await field.waitFor({ state: 'hidden' });
+        await press(sheet.locator('#reader-close'));
+        await card(edited).waitFor();
+        await leaveCard();
+        await advance('A new message after closing the Reader edit');
+        await card(edited).waitFor({ state: 'hidden' });
       } else {
         const coverReceipt = await control({ method: 'stack_act', kind: 'stack.cover', message_id: root,
           sender: actor, operation_id: topic + '-cover', args: { nature: 'Build', stands: 'The workshop is ready.' } });
