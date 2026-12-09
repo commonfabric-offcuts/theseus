@@ -2333,7 +2333,7 @@ function paintMessageEntry(entry, item, messages) {
 }
 
 
-function paintViews(kind, reactionId = null, initial = false) {
+function paintViews(kind, reactionId = null) {
   if (kind === 'reactions' && reactionId !== null) { paintThumbMessage(reactionId, false); return; }
   if (questionStates) for (const item of feedMessages().values()) questionStates.of(item);
   // Notebook pages remain admitted in TopicViews for reads and links. Their
@@ -2433,8 +2433,8 @@ function paintViews(kind, reactionId = null, initial = false) {
   const list = $('messages');
   // The first dossier page can build its new stacks offscreen. A feed with
   // existing cards or local sends still uses the ordinary connected repaint.
-  const firstEntries = initial && stackFeed?.newestSeen == null && !messageEntries.size &&
-    !hasPendingSendCards(list) ? [] : null;
+  const firstEntries = kind === 'messages' && dossierPaging && stackFeed?.newestSeen == null &&
+    !messageEntries.size && !hasPendingSendCards(list) ? [] : null;
   let following = list.firstElementChild;
   const messages = renderedMessages;
   for (const item of messages ? [...messages.values()].sort((a, b) => b.seq - a.seq) : []) {
@@ -5336,7 +5336,7 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
   }
   if (!recovering) paging.cursor = cursor;
   paintDossierCounts(page, paging);
-  paintViews('messages', null, initial);
+  paintViews('messages');
   if (paging.hasEvicted) refreshDossierCounts(true);
   return true;
 }
