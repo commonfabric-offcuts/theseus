@@ -2769,7 +2769,7 @@ async function refreshHistoricalActors(read, current) {
 function personChoice(person, people) {
   const roster = [...directoryPeople, ...people.filter(member => !directoryNames.has(actorId(member)))];
   const known = roster.find(member => actorId(member) === actorId(person));
-  return actorChoice(known ?? person, [...roster, person]);
+  return actorChoice(known ?? person, roster, colorShown);
 }
 
 // Where someone chooses a recipient, equal display names must remain distinguishable.
@@ -3278,7 +3278,9 @@ function paintAgentColors() {
   // A dossier's folder wears its first poster's colour (item 477).
   paintFolderColors($('messages'));
   if (reader?.source && !registry?.current?.sourceUnavailable) reader.paintTone(reader.source);
-  participantsPanel?.paint();
+  if (topic && views?.participants) paintParticipants(topic, views.participants);
+  else participantsPanel?.paint();
+  if (directoryPeople.length) fillNames($('directory-names'), directoryPeople, personChoice);
   topicAgents?.page?.paintIdentityColors();
 }
 // A person's or agent's color picker opens under their name. Closing it gives
@@ -3502,7 +3504,7 @@ function whisperPeople() {
     .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor)
     .map(person => ({
       id: person.actor_id, name: person.name ?? null,
-      ...(opaquePersonId(person.actor_id) ? { choiceLabel: () => actorLabel(person.actor_id) } : {}),
+      ...(person.kind === 'agent' || opaquePersonId(person.actor_id) ? { choiceLabel: () => actorLabel(person.actor_id) } : {}),
       preferName: person.kind === 'human' && !person.name_truncated && rosterIsCurrent(),
       ...(actorSeatEnded(person.actor_id) ? { seat_ended: true } : {}),
     }));

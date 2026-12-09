@@ -8,7 +8,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const output = process.argv[2];
 await mkdir(output, { recursive: true });
 const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--agent-colors']);
 const { control, exit, errors } = fixtureControl(fixture);
 const committed = receipt => {
   assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
@@ -128,7 +128,7 @@ try {
   }
 
   const duplicateTopic = 'duplicate-display-names-664';
-  const firstAgent = 'fixture-planning-agent', secondAgent = 'fixture-writing-agent';
+  const firstAgent = 'aim-ux', secondAgent = 'fable';
   await control({ method: 'actor_name', actor_id: firstAgent, name: 'Coder 2' });
   await control({ method: 'actor_name', actor_id: secondAgent, name: 'coder 2' });
   await control({ method: 'navigation_topics', topics: [{ id: duplicateTopic, title: 'Workshop handover' }] });
@@ -145,17 +145,31 @@ try {
     const chips = participants.locator('.pill-name').filter({ hasText: /coder 2/i });
     const labels = await chips.allTextContents();
     console.log('Duplicate participant labels: ' + JSON.stringify(labels));
+    await participants.scrollIntoViewIfNeeded();
     await duplicates.screenshot({ path: join(output, 'duplicate-participants-1280.png') });
-    assert.deepEqual(labels, ['Coder 2 · 1', 'coder 2 · 2']);
+    assert.deepEqual(labels, ['Coder 2 · violet', 'coder 2 · green']);
     const suggested = await duplicates.locator('#addressable-names option').evaluateAll(options =>
       options.map(option => option.value).filter(name => /^coder 2/i.test(name)).sort());
     assert.deepEqual(suggested, labels);
+    const writing = duplicates.locator('#inline-writing-body');
+    await writing.fill('@Coder');
+    const mentions = duplicates.getByRole('listbox', { name: 'People to mention' });
+    const mentor = mentions.getByRole('option', { name: '@Coder 2 · violet', exact: true });
+    assert.equal(await mentor.getAttribute('data-token'), firstAgent);
+    assert.equal(await mentions.getByRole('option', { name: '@coder 2 · green', exact: true }).getAttribute('data-token'), secondAgent);
+    await writing.fill('The handover is ready.');
+    await duplicates.locator('#inline-who-chip').click();
+    const to = duplicates.locator('#inline-recipient-chips');
+    assert.equal(await to.locator('button[data-name="' + firstAgent + '"]').textContent(), labels[0]);
+    assert.equal(await to.locator('button[data-name="' + secondAgent + '"]').textContent(), labels[1]);
+    await duplicates.screenshot({ path: join(output, 'duplicate-to-1280.png') });
+    await duplicates.locator('#inline-who-done').click();
     await participants.getByRole('button', { name: '+ Add', exact: true }).click();
     const removed = duplicates.waitForRequest(request => request.postDataJSON()?.kind === 'participation.set');
-    await participants.getByRole('button', { name: 'Remove Coder 2 · 1', exact: true }).click();
+    await participants.getByRole('button', { name: 'Remove Coder 2 · violet', exact: true }).click();
     const changed = (await removed).postDataJSON();
     assert.deepEqual(changed.args, { actor_id: firstAgent, present: false });
-    await participants.locator('.pill-name').filter({ hasText: 'coder 2 · 2' }).waitFor();
+    await participants.locator('.pill-name').filter({ hasText: 'coder 2 · green' }).waitFor();
     console.log('Participant removal used the selected agent’s original ID.');
   } finally {
     await duplicates.close();

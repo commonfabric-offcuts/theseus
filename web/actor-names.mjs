@@ -1,4 +1,4 @@
-import { AGENT_PALETTE } from './author-colors.mjs';
+import { AGENT_PALETTE, defaultColor } from './author-colors.mjs';
 
 export const actorId = person => person.actor_id ?? person.id;
 export const opaquePersonId = id => /^p-[0-9a-f]{32}$/i.test(id);
@@ -9,14 +9,25 @@ export function actorName(person) {
   return person.name && !opaquePersonId(person.name) ? person.name : nameForId(id);
 }
 
-// Distinguish matching names with a readable suffix. Opaque person IDs use
-// their existing colors. Other actors use a number from the same sorted roster.
-export function actorChoice(person, people) {
-  const name = actorName(person), id = actorId(person);
-  const peers = [...new Set([id, ...people.filter(other => other && actorName(other).toLowerCase() === name.toLowerCase()).map(actorId)])].sort();
-  if (peers.length < 2) return name;
-  if (!opaquePersonId(id)) return `${name} · ${peers.indexOf(id) + 1}`;
-  let index = peers.filter(opaquePersonId).indexOf(id) + 1;
+// Use the same colour as the agent's pill. When matching names share a
+// colour, their IDs order the choices without appearing in the label.
+export function actorChoice(person, people, colorOf = defaultColor) {
+  const name = actorName(person), id = actorId(person), folded = name.toLowerCase();
+  const peers = new Map([[id, person]]);
+  for (const other of people) {
+    const key = other && actorId(other);
+    if (!key || peers.has(key)) continue;
+    if (actorName(other).toLowerCase() === folded || key.toLowerCase() === folded) peers.set(key, other);
+  }
+  if (peers.size < 2) return name;
+  const order = [...peers.keys()].sort();
+  if (!opaquePersonId(id)) {
+    const color = colorOf(id, person.kind);
+    const group = order.filter(key => !opaquePersonId(key) && colorOf(key, peers.get(key).kind) === color);
+    const suffix = color && group.length === 1 ? color : [color, group.indexOf(id) + 1].filter(Boolean).join(' ');
+    return `${name} · ${suffix}`;
+  }
+  let index = order.filter(opaquePersonId).indexOf(id) + 1;
   const colors = [];
   while (index > 0) {
     index -= 1;

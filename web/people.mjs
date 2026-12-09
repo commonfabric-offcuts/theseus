@@ -67,9 +67,16 @@ export function bindNameField(field) {
   field.addEventListener('input', () => {
     const words = field.value.trim().replace(/^@/, '');
     const id = nameOption(field, words);
-    if (id && (id !== words || opaquePersonId(id))) nameSelections.set(field, { words, id });
-    else nameSelections.delete(field);
+    const offered = Array.from(field.list?.options ?? []).some(option => option.dataset.actorId === id);
+    restoreNameSelection(field, offered ? { words, id } : null);
   });
+}
+
+export const nameSelection = field => nameSelections.get(field) ?? null;
+
+export function restoreNameSelection(field, selection) {
+  if (selection) nameSelections.set(field, selection);
+  else nameSelections.delete(field);
 }
 
 export function nameEntered(field, words) {
@@ -80,7 +87,7 @@ export function nameEntered(field, words) {
 
 function nameOption(field, words) {
   const options = Array.from(field.list?.options ?? []);
-  const exactId = options.find(option => option.value === words && option.dataset.actorId === words);
+  const exactId = options.find(option => option.dataset.actorId === words);
   if (exactId) return words;
   const match = options.filter(option => folded(option.value) === folded(words));
   if (match.length > 1 || !match.length && options.some(option =>
