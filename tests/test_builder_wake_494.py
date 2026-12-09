@@ -4,7 +4,7 @@ import datetime
 import json
 import subprocess
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from aim_next import hosted_notice
 from aim_next.codex_host import Dispatch, Host, HostedThread
@@ -20,6 +20,9 @@ QUIET = 4 * 60 * 1000
 class BuilderWakeCase(QueueWakeFixture):
     def setUp(self):
         super().setUp()
+        clock = patch("aim_next.topic_state._now_ms", side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.assign(BUILDER, ["build"])
         self.assign("auditor", ["audit"])
         self.assign("designer", ["preview"])
@@ -112,6 +115,44 @@ class BuilderWakeCase(QueueWakeFixture):
         topic = self.store.view(BUILDER, "topic", target)["topic"]
         self.committed(self.command("topic.update", dict(fields, state=state), target,
                                     {"topic_revision": topic["version"]}, actor=BUILDER))
+
+    def return_to_build(self):
+        target = {"piece_id": self.piece}
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
+                                    target))
+        self.now += 1
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "build", "left_outcome": "sent back"},
+                                    target))
+
+    def test_a_manual_wait_from_the_previous_build_does_not_hold_a_revived_piece(self):
+        self.state("waiting", note="Waiting for the queued render fix before remeasuring.")
+        self.return_to_build()
+        self.end("original")
+
+        self.assertEqual(self.schedule(), self.now + QUIET)
+        self.assertEqual(self.claims(QUIET - 1), [])
+        claim, = self.claims(1)
+        self.assertEqual(claim["builder_wake"], {
+            "kind": "idle", "item": self.next, "topic": "t-queue", "release": None, "with_deliveries": False,
+        })
+        topic = self.store.view(BUILDER, "topic", {"topic_id": "t-queue"})["topic"]
+        self.assertEqual(topic["state"], "waiting")
+
+    def test_a_manual_wait_during_the_revived_build_still_holds(self):
+        self.return_to_build()
+        self.now += 1
+        self.state("waiting", note="Waiting for a new test slot.")
+        self.end("original")
+        self.assertIsNone(self.schedule())
+        self.assertEqual(self.claims(QUIET), [])
+
+    def test_a_message_linked_review_wait_from_the_previous_build_still_holds(self):
+        self.state("waiting")
+        self.ask("auditor")
+        self.return_to_build()
+        self.end("original")
+        self.assertIsNone(self.schedule())
+        self.assertEqual(self.claims(QUIET), [])
 
     def test_auditor_ask_prevents_a_wake_in_the_bound_piece(self):
         self.ask("auditor")

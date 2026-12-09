@@ -67,7 +67,7 @@ def _work(db, routed, release_workspace, fallback_builder):
     work = {}
     rows = db.execute(
         "SELECT p.id,p.workspace_id,p.topic_id,e.stage_id,e.entered_by,e.entered_ms,t.state,t.state_by,"
-        "t.state_message_id,"
+        "t.state_ms,t.state_message_id,"
         "CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END AS lane,"
         "CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lanes[#-1].recorded_ms') END AS bound_ms,"
         "(SELECT m.number FROM pipeline_piece_members m WHERE m.piece_id=p.id AND m.left_ms IS NULL ORDER BY m.rowid LIMIT 1) AS number "
@@ -92,8 +92,10 @@ def _work(db, routed, release_workspace, fallback_builder):
 
 
 def _held(store, db, actor, work):
+    # A manual hold only expires for this reminder when it predates this Build.
     if (work["state"] == "waiting" and work["state_by"] == actor and
-            work["state_message_id"] is None):
+            work["state_message_id"] is None and
+            (work["state_ms"] is None or work["state_ms"] >= work["entered_ms"])):
         return True
     workspace = work["workspace_id"]
     reviewers = {person for role in ("audit", "preview") for person in role_holders(db, workspace, role)}
