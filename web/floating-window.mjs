@@ -10,6 +10,13 @@ export function raiseWindow(layer, panel) {
   return true;
 }
 
+export function raiseWindowGroup(layer, front) {
+  const panels = [...layer.children].sort((a, b) => order(a) - order(b));
+  for (const panel of panels) if (panel !== front && panel.classList.contains('message-window'))
+    panel.style.zIndex = String(order(panel) + panels.length);
+  raiseWindow(layer, front);
+}
+
 function node(doc, tag, className, text = '') {
   const element = doc.createElement(tag);
   element.className = className;
@@ -47,7 +54,7 @@ export function windowDrag(handle, allowed, { start, move, end }) {
 }
 
 export class FloatingWindow {
-  constructor({ layer, label, saved, onClose, onMore, changed }) {
+  constructor({ layer, label, saved, onClose, onMore, changed, wholeHeader = false, escape = true, moveable = true }) {
     Object.assign(this, { layer, changed, onClose });
     const doc = layer.ownerDocument;
     this.win = doc.defaultView;
@@ -65,6 +72,7 @@ export class FloatingWindow {
     this.more.setAttribute('aria-label', 'Window actions');
     this.more.setAttribute('aria-haspopup', 'menu');
     const close = node(doc, 'button', 'floating-window-action', '✕');
+    this.closeButton = close;
     close.setAttribute('aria-label', 'Close window');
     header.append(this.title, this.more, close);
     this.body = node(doc, 'div', 'floating-window-body');
@@ -73,26 +81,33 @@ export class FloatingWindow {
     this.grip.setAttribute('aria-hidden', 'true');
     this.panel.append(header, this.body, this.footer, this.grip);
     this.setName(label);
-    this.panel.addEventListener('pointerdown', () => this.raise());
-    this.panel.addEventListener('focusin', () => this.raise());
+    if (moveable) {
+      this.panel.addEventListener('pointerdown', () => this.raise());
+      this.panel.addEventListener('focusin', () => this.raise());
+    }
     this.panel.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || event.defaultPrevented || doc.querySelector('.message-menu-list')) return;
+      if (!escape || event.key !== 'Escape' || event.defaultPrevented || doc.querySelector('.message-menu-list')) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
     });
     this.more.onclick = () => onMore(this.more);
     close.onclick = onClose;
+    if (!moveable) return;
     let moved = false, initial;
-    this.title.onpointerdown = () => { moved = false; };
-    this.title.onclick = event => {
+    const handle = wholeHeader ? header : this.title;
+    const canDrag = event => !wholeHeader || this.title.contains(event.target) ||
+      !event.target.closest('a, button, input, textarea, select, [role=button], [contenteditable]');
+    handle.addEventListener('pointerdown', event => { if (canDrag(event)) moved = false; });
+    handle.addEventListener('click', event => {
+      if (!canDrag(event)) return;
       if (moved && event.detail > 0) return;
       this.win.getSelection()?.removeAllRanges();
       this.state.folded = !this.state.folded;
       this.place();
       changed();
-    };
-    windowDrag(this.title, () => true, {
+    });
+    windowDrag(handle, canDrag, {
       start: () => {
         moved = true;
         initial = { ...this.state };
