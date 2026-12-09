@@ -381,10 +381,11 @@ nobody). The names are read from the start: each is "@" and a word of
 letters, digits, `_`, `.` and `-`, ended by a space, the end, or one of
 `, : ; ! ?` (a `.` ending it is not part of it). The first word that names no
 member ends them. The composer warns before Send when a leading @word
-matches nobody or matches more than one member. The writer can use To to
-choose between people with the same name. If an ambiguous mention follows
-resolved leading names, the warning explains how to switch to To. The
-warning does not block sending. With no resolved leading name, the
+matches nobody or matches more than one member. Choose opens To with the
+matching people first, so the writer can name one. If an ambiguous mention
+follows resolved leading names, the warning explains that those names
+must be removed before using Choose. The warning does not block sending.
+With no resolved leading name, the
 composer uses the names chosen in To or its default audience. The words
 stay in the message as written. Whether it whispers, tells or asks follows
 the composer's own rule (docs/whispers.md): a Tell unless the person presses

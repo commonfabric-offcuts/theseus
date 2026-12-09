@@ -29,12 +29,13 @@ test('the members a message goes to replace the default, and anything else keeps
 });
 
 test('the first unresolved leading mention is reported without changing the audience', () => {
+  const matches = ['x1', 'x2', 'p-22222222222222222222222222222222'];
   for (const [body, names, problem] of [
     ['@cYNTHIA please read this', ['p-11111111111111111111111111111111'], null],
     ['@fable exact handle', ['fable'], null],
-    ['@TwIn. choose the recipient', ['auditor'], { token: '@TwIn', kind: 'ambiguous', leading: false }],
-    ['@nobody can you?', ['auditor'], { token: '@nobody', kind: 'unmatched', leading: false }],
-    ['@fable @TwIn @auditor', ['fable'], { token: '@TwIn', kind: 'ambiguous', leading: true }],
+    ['@TwIn. choose the recipient', ['auditor'], { token: '@TwIn', kind: 'ambiguous', leading: false, matches }],
+    ['@nobody can you?', ['auditor'], { token: '@nobody', kind: 'unmatched', leading: false, matches: [] }],
+    ['@fable @TwIn @auditor', ['fable'], { token: '@TwIn', kind: 'ambiguous', leading: true, matches }],
     ['Mentioned @nobody as plain text', ['auditor'], null],
     ['@... a rhetorical pause', ['auditor'], null],
   ]) {

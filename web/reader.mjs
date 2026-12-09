@@ -1083,15 +1083,18 @@ export class Reader {
 
   paintRecipients() {
     const editor = this.sessions.reply, presentation = this.presentation;
+    const mentionMatches = this.compose?.mentionMatches ?? [];
     // The author a reply answers is offered first, lit with whoever the
     // writing names. Taking someone off declines any offer of them, and writes
     // only when the writing already names them: typing takes the offer without
     // redrawing these chips, so the press, not the drawing, decides which.
     const named = recipientChoices(this.own(editor)).map(({ name }) => name);
     const off = name => this.removeName(name, editor, presentation);
-    paintAddress(this.$('recipient-chips'), this.$('recipient-input'), { people: this.callbacks.addressable?.() ?? [], named: [...new Set(named)],
+    const offered = this.callbacks.addressable?.() ?? [];
+    const people = mentionMatches.length ? [...mentionMatches, ...offered] : offered;
+    paintAddress(this.$('recipient-chips'), this.$('recipient-input'), { people, named: [...new Set(named)],
       nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded,
-      reach: this.callbacks.reach, remove: off, toggle: (name, on) => on ? this.addName(name) : off(name),
+      reach: this.callbacks.reach, remove: off, toggle: (name, on) => mentionMatches.includes(name) ? this.addName(name, true) : on ? this.addName(name) : off(name),
       summary: this.naming && { host: this.naming.named, opener: this.naming.opener } });
     this.callbacks.recipientsPainted?.(this.own(editor), editor.context.topicId);
     // Who is named may have changed: what Send said goes if no longer true.
@@ -1100,11 +1103,14 @@ export class Reader {
 
   // Names someone in the reply (a name typed in the name field, compose-bar.mjs
   // takeName, or tapped once); false when the reply cannot change now.
-  addName(name) {
+  addName(name, fromMention = false) {
     const editor = this.sessions?.reply;
     if (!editor || !this.writes(editor) || editor.adopting) return false;
-    if (!editor.draft.addressees.includes(name) && !(editor.offeredAddressees ?? []).includes(name)) {
-      editor.edit({ addressees: [...editor.draft.addressees, name], ...naming(editor.draft, this.own(editor), this.kindOf, this.answering()) });
+    const matches = fromMention ? this.input.chooseMention(name) : null;
+    if (fromMention && !matches) return false;
+    if (matches || !editor.draft.addressees.includes(name) && !(editor.offeredAddressees ?? []).includes(name)) {
+      const addressees = matches ? editor.draft.addressees.filter(id => !matches.includes(id)) : editor.draft.addressees;
+      editor.edit({ addressees: [...addressees, name], ...naming(editor.draft, this.own(editor), this.kindOf, this.answering()) });
       this.callbacks.edit(editor); this.paintRecipients(); this.paintChoice();
     }
     return true;
@@ -1160,7 +1166,8 @@ export class Reader {
       this.paintLine();
       return;
     }
-    const names = this.names(editor, problem => this.input?.paintMentionProblem(this.field?.readOnly ? null : problem));
+    const names = this.names(editor, problem => this.input?.paintMentionProblem(this.field?.readOnly ? null : problem,
+      matches => this.compose.openMentionChoices(matches, () => { if (this.sessions?.reply) this.paintRecipients(); })));
     paintChoice(row, { draft: editor.draft, names, kindOf: this.kindOf, everyone: this.callbacks.people?.().everyone ?? [],
       nameOf: this.callbacks.actorLabel,
       send: this.$('send-reply'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: Boolean(this.field?.readOnly), ...this.answering(),

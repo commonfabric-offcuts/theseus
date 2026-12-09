@@ -12,10 +12,14 @@ const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME }
 const cynthia = 'p-' + '1'.repeat(32);
 const other = 'p-' + '2'.repeat(32);
 try {
-  for (const theme of only ? [only] : ['light', 'dark']) {
+  for (const theme of only ? [only] : ['light', 'dark', 'touch']) {
     const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--opaque-people-637']);
     const fixture = fixtureControl(child);
-    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: theme });
+    const touch = theme === 'touch';
+    const context = await browser.newContext({
+      viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 900 },
+      colorScheme: theme === 'dark' ? 'dark' : 'light', hasTouch: touch, isMobile: touch,
+    });
     try {
       if (theme === 'light') await context.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
       const { origin, actor, agent } = await fixture.control({ method: 'ready' });
@@ -78,7 +82,7 @@ try {
 
       await fixture.control({ method: 'actor_name', actor_id: other, name: 'cYnThIa' });
       await open();
-      const ambiguous = 'More than one person matches @cynthia. Choose in To.';
+      const ambiguous = 'More than one person matches @cynthia.';
       await field.fill('@cynthia Please check the first set.');
       await issue.getByText(ambiguous, { exact: true }).waitFor();
       await page.screenshot({ path: join(output, theme + '-ambiguous.png') });
@@ -88,11 +92,28 @@ try {
 
       await field.fill('@cynthia Please check the second set.');
       await issue.getByText(ambiguous, { exact: true }).waitFor();
-      await page.locator('#inline-who-chip').click();
-      await page.locator(`#inline-recipient-chips button[data-name="${cynthia}"]`).click();
+      const choose = issue.getByRole('button', { name: 'Choose…' });
+      if (touch) {
+        const { width, height } = await choose.boundingBox();
+        assert.ok(width >= 44 && height >= 44, 'Choose has a 44px touch target');
+        await choose.tap();
+        await page.locator('#inline-recipient-sheet[open]').waitFor();
+      } else {
+        await choose.focus();
+        await choose.press('Enter');
+      }
+      const choices = page.locator('#inline-recipient-chips button.choice-chip');
+      const firstTwo = await choices.evaluateAll(rows => rows.slice(0, 2).map(row => row.dataset.name));
+      assert.deepEqual(new Set(firstTwo), new Set([cynthia, other]));
+      const picked = page.locator(`#inline-recipient-chips button[data-name="${cynthia}"]`);
+      if (touch) await picked.tap();
+      else await picked.click();
+      await issue.waitFor({ state: 'hidden' });
+      if (touch) await page.locator('#inline-recipient-done').tap();
       await page.locator('#inline-who-done').click();
       assert.equal(await addressed(cynthia, await send(field, submit, [cynthia])), true, 'To resolves the ambiguity');
 
+      if (touch) { console.log('PASS touch Choose opens the picker and addresses the selected person'); continue; }
       const words = page.locator(`.message-card[data-id="${parent}"] > .message-preview`);
       await words.click();
       const inline = page.locator(`[id="reply-${parent}-writing-body"]`);
@@ -104,6 +125,12 @@ try {
       const reply = reader.locator('#writing-body');
       await reply.fill('@cynthia This is a reply in the reader.');
       await reader.getByText(ambiguous, { exact: true }).waitFor();
+      await reader.getByRole('button', { name: 'Choose…' }).click();
+      await reader.locator(`#recipient-chips button[data-name="${other}"]`).click();
+      await reader.locator('.mention-issue').waitFor({ state: 'hidden' });
+      await reader.locator('#who-done').click();
+      await reply.fill('@cynthi This name is missing a letter.');
+      await reader.getByText('@cynthi isn’t anyone in this topic.', { exact: true }).waitFor();
       await reply.fill('Please check the third proof.');
       await reader.locator('.mention-issue').waitFor({ state: 'hidden' });
 

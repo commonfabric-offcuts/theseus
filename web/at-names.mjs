@@ -43,6 +43,7 @@ export function leadingNames(body, members, report) {
         token: '@' + word[1].replace(/\.+$/, ''),
         kind: shared?.size > 1 ? 'ambiguous' : 'unmatched',
         leading: named.length > 0,
+        matches: [...shared ?? []],
       };
       break;
     }

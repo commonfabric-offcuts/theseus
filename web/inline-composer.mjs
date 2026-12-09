@@ -648,11 +648,15 @@ export class InlineComposer {
   // The topic's people are names tapped once; the small field beside them names anyone else.
   paintRecipients() {
     const p = this.presentation, editor = this.editor;
+    const mentionMatches = this.bar?.mentionMatches ?? [];
     const off = name => this.removeName(name, p, editor);
-    paintAddress(this.$('recipient-chips'), this.$('recipient-input'), { people: this.callbacks.addressable?.() ?? [],
+    const offered = this.callbacks.addressable?.() ?? [];
+    const people = mentionMatches.length ? [...mentionMatches, ...offered] : offered;
+    paintAddress(this.$('recipient-chips'), this.$('recipient-input'), { people,
       nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded,
       named: recipientChoices(editor.draft.addressees).map(({ name }) => name), reach: this.callbacks.reach, remove: off,
-      toggle: (name, on) => on ? this.addName(name) : off(name), summary: { host: this.naming.named, opener: this.naming.opener } });
+      toggle: (name, on) => mentionMatches.includes(name) ? this.addName(name, true) : on ? this.addName(name) : off(name),
+      summary: { host: this.naming.named, opener: this.naming.opener } });
     this.callbacks.recipientsPainted?.(editor.draft.addressees);
     // Who is named may have changed: what Send said goes if no longer true.
     this.bar.settle();
@@ -675,7 +679,8 @@ export class InlineComposer {
       return;
     }
     const day = this.agentDay;
-    const report = problem => this.input?.paintMentionProblem(readOnly ? null : problem);
+    const report = problem => this.input?.paintMentionProblem(readOnly ? null : problem,
+      matches => this.bar.openMentionChoices(matches, () => { if (this.editor) this.paintRecipients(); }));
     if (day) report(null);
     const names = day ? [day.id] : this.names(editor, report);
     paintChoice(this.$('intent-row'), { draft: day ? { ...editor.draft, intent: 'tell', whisper: false } : editor.draft,
@@ -693,12 +698,15 @@ export class InlineComposer {
   // Names someone in the message (a name typed in the name field, compose-bar.mjs
   // takeName, or tapped once);
   // false when the writing cannot change now.
-  addName(name) {
+  addName(name, fromMention = false) {
     const p = this.presentation, editor = this.editor;
     if (this.agentDay || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) return false;
-    if (!editor.draft.addressees.includes(name)) {
+    const matches = fromMention ? this.input.chooseMention(name) : null;
+    if (fromMention && !matches) return false;
+    if (matches || !editor.draft.addressees.includes(name)) {
       // Named writing defaults to Ask; adding names holds no private choice (whisper-choice.mjs).
-      editor.edit({ addressees: [...editor.draft.addressees, name], ...(this.cardReply ?
+      const addressees = matches ? editor.draft.addressees.filter(id => !matches.includes(id)) : editor.draft.addressees;
+      editor.edit({ addressees: [...addressees, name], ...(this.cardReply ?
         naming(editor.draft, this.names(editor), this.kindOf, { answeringWhisper: Boolean(p.source?.whisper) }) : {}) });
       this.callbacks.edit(editor, p); this.paintRecipients(); this.paintChoice();
     }
