@@ -215,6 +215,12 @@ cover. The `dossier_cover` view, given any
 message of the dossier, answers with its first message (`root_id`), the cover,
 `cover_revision` and `owner`, for an agent about to write it.
 
+A payload whose source carries an available image includes `payload.image`
+with the same attachment descriptor as the feed. Use the payload message ID
+and the normal image reader to open its verified bytes. Core checks the
+reader's access and picks the first available image in attachment order,
+using one lookup for the covers projected together.
+
 A cover with chart links returns `chart_asks` only for the reader's
 own open Asks in topics they can read. Each projected link gives the item
 number, topic ID and message ID. The saved chart words stay quotable when an
