@@ -1000,7 +1000,10 @@ function noteRead() {
       report.then(receipt => {
         if (views !== sourceViews || epoch !== listAccessEpoch || retired || registry?.disposed || topicUnavailable) return;
         const ids = sourceViews.confirmDossierReading(captured, receipt);
-        if (ids.length) feedOf().updateReading(ids);
+        if (ids.length) {
+          feedOf().updateReading(ids);
+          messageWindows?.paintReading();
+        }
       });
     }
     return report;
@@ -2989,6 +2992,7 @@ function paintReadChanges(ids) {
     for (const id of ids) paintCardReading(id, messages);
     feedOf().updateReading(ids);
     paintMessageUpdates(ids);
+    messageWindows?.paintReading();
   });
 }
 function clearVisitNew(id) {
