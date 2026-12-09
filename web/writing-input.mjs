@@ -51,6 +51,21 @@ export class WritingInput {
     });
     if(members)this.mentions=new MentionPick({field,members,admits:()=>!this.readOnly()&&mentions(),insert:text=>this.insertText(text)});
   }
+  paintMentionProblem(problem) {
+    let status = this.mentionStatus;
+    if (!status && !problem) return;
+    if (!status) {
+      status = this.mentionStatus = this.field.ownerDocument.createElement('p');
+      status.className = 'mention-issue';
+      status.setAttribute('role', 'status');
+      this.field.after(status);
+    }
+    const words = !problem ? '' : problem.kind === 'ambiguous'
+      ? `More than one person matches ${problem.token}. ${problem.leading ? 'Remove the leading names to choose in To.' : 'Choose in To.'}`
+      : `${problem.token} isn’t anyone in this topic.`;
+    if (status.textContent !== words) status.textContent = words;
+    status.hidden = !words;
+  }
   caret() { return {start:this.field.selectionStart,end:this.field.selectionEnd}; }
   readOnly() {
     const editor=this.currentEditor();

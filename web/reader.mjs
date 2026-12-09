@@ -1128,7 +1128,7 @@ export class Reader {
   own(editor = this.sessions?.reply) { return editor ? [...(editor.offeredAddressees ?? []), ...editor.draft.addressees] : []; }
   // Who the reply goes to: the members its leading @names name, else whom its
   // chips name (at-names.mjs, the rule Core records it by).
-  names(editor = this.sessions?.reply) { return editor ? addressedTo(editor.draft.body, this.members(editor), this.own(editor)) : []; }
+  names(editor = this.sessions?.reply, report) { return editor ? addressedTo(editor.draft.body, this.members(editor), this.own(editor), report) : []; }
   // Who the writing's destination can be sent to by name (app.mjs whisperPeople).
   members(editor = this.sessions?.reply) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }
   get kindOf() { return name => this.callbacks.people?.().kindOf(name); }
@@ -1151,8 +1151,14 @@ export class Reader {
   paintChoice() {
     const editor = this.sessions?.reply, row = this.$('intent-row'), place = this.mode === 'note' ? null : this.place(editor), note = this.$('destination-note');
     note.textContent = place?.note ?? ''; note.hidden = !place?.note;
-    if (!editor || this.mode === 'note') { clearChoice(row, this.field, this.$('send-reply'), this.$('who-sentence'), this.$('writing-to')); this.paintLine(); return; }
-    paintChoice(row, { draft: editor.draft, names: this.names(editor), kindOf: this.kindOf, everyone: this.callbacks.people?.().everyone ?? [],
+    if (!editor || this.mode === 'note') {
+      this.input?.paintMentionProblem(null);
+      clearChoice(row, this.field, this.$('send-reply'), this.$('who-sentence'), this.$('writing-to'));
+      this.paintLine();
+      return;
+    }
+    const names = this.names(editor, problem => this.input?.paintMentionProblem(this.field?.readOnly ? null : problem));
+    paintChoice(row, { draft: editor.draft, names, kindOf: this.kindOf, everyone: this.callbacks.people?.().everyone ?? [],
       nameOf: this.callbacks.actorLabel,
       send: this.$('send-reply'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: Boolean(this.field?.readOnly), ...this.answering(),
       place: place?.name ?? null, to: this.$('writing-to'), onChoose: choice => this.choose(choice) });

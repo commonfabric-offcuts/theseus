@@ -662,15 +662,21 @@ export class InlineComposer {
   members(editor = this.editor) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }
   // Who the message goes to: the members its leading @names name, else whom its
   // chips name (at-names.mjs, the rule Core records it by).
-  names(editor = this.editor) { return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees) : []; }
+  names(editor = this.editor, report) { return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees, report) : []; }
   // Whisper, Tell or Ask (whisper-choice.mjs), and who will see it, above the writing.
   paintChoice(readOnly = this.state().readOnly) {
     const editor = this.editor;
-    if (!editor) return;
-    if (this.mode === 'conversation' || this.kind && this.kind !== 'message') { this.paintKind(); return; }
+    if (!editor || this.mode === 'conversation' || this.kind && this.kind !== 'message') {
+      this.input?.paintMentionProblem(null);
+      if (editor) this.paintKind();
+      return;
+    }
     const day = this.agentDay;
+    const report = problem => this.input?.paintMentionProblem(readOnly ? null : problem);
+    if (day) report(null);
+    const names = day ? [day.id] : this.names(editor, report);
     paintChoice(this.$('intent-row'), { draft: day ? { ...editor.draft, intent: 'tell', whisper: false } : editor.draft,
-      names: day ? [day.id] : this.names(editor), kindOf: this.kindOf,
+      names, kindOf: this.kindOf,
       nameOf: this.callbacks.actorLabel,
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply, editor, this.presentation?.source),

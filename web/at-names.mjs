@@ -16,31 +16,46 @@ const SPACE = ' \\t\\n\\r\\f\\v\\u00a0';
 const LEAD = new RegExp(`[${SPACE}]*`, 'y');
 const WORD = new RegExp(`@([A-Za-z0-9_.\\-]+)(?=[${SPACE},:;!?]|$)[${SPACE},:;]*`, 'y');
 
-// members: [{ id, name? }]. The ids the writing's leading @names name, in order, each once.
-export function leadingNames(body, members) {
+// members: [{ id, name? }]. Return the leading addressees once each, in order.
+// A composer can also report the first leading mention that has no recipient.
+export function leadingNames(body, members, report) {
+  LEAD.lastIndex = 0; LEAD.exec(body);
+  let at = LEAD.lastIndex;
+  if (body?.[at] !== '@') {
+    report?.(null);
+    return [];
+  }
   const byId = new Map(), byName = new Map();
   for (const { id, name } of members) {
     if (!byId.has(id.toLowerCase())) byId.set(id.toLowerCase(), id);
     if (name) byName.set(name.toLowerCase(), new Set([...byName.get(name.toLowerCase()) ?? [], id]));
   }
   const named = [];
-  LEAD.lastIndex = 0; LEAD.exec(body);
-  let at = LEAD.lastIndex;
+  let problem = null;
   for (;;) {
     WORD.lastIndex = at;
     const word = WORD.exec(body);
-    if (!word) return named;
+    if (!word) break;
     const key = word[1].replace(/\.+$/, '').toLowerCase(), shared = byName.get(key);
     const member = byId.get(key) ?? (shared?.size === 1 ? [...shared][0] : undefined);
-    if (member === undefined) return named;
+    if (member === undefined) {
+      if (key && report) problem = {
+        token: '@' + word[1].replace(/\.+$/, ''),
+        kind: shared?.size > 1 ? 'ambiguous' : 'unmatched',
+        leading: named.length > 0,
+      };
+      break;
+    }
     if (!named.includes(member)) named.push(member);
     at = WORD.lastIndex;
   }
+  report?.(problem);
+  return named;
 }
 
 // Who the writing goes to: the members its leading @names name, else names
 // (whoever the composer offers or the person named).
-export function addressedTo(body, members, names) {
-  const named = leadingNames(body ?? '', members ?? []);
+export function addressedTo(body, members, names, report) {
+  const named = leadingNames(body ?? '', members ?? [], report);
   return named.length ? named : names;
 }

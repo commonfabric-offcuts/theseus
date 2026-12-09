@@ -140,6 +140,19 @@ class OwnerSignalCase(ReaderCase):
         self.assertCountEqual(self.sql("SELECT key FROM metadata WHERE key GLOB 'owner_signal.notice.*'"),
                               [(NOTICE + f"mention:{message}:{person}",) for person in ("tony", "other-reader")])
 
+    def test_prepared_person_display_name_queues_a_signal_in_each_case(self):
+        self.configure_second_wait_recipient()
+        self.sql("UPDATE actors SET name='Cynthia' WHERE id='other-reader'")
+        for spelling in ("cynthia", "Cynthia", "CYNTHIA"):
+            with self.subTest(spelling=spelling):
+                words = f"@{spelling} Here is the revised note."
+                message = self.send(words, addressees=["agent-a"], intent="tell")["id"]
+                recorded, recipients = self.sql("SELECT body,addressees FROM messages WHERE id=?", (message,))[0]
+                self.assertEqual((recorded, json.loads(recipients)), (words, ["other-reader"]))
+                self.assertEqual(self.sql(
+                    "SELECT key FROM metadata WHERE key GLOB ?", (NOTICE + f"mention:{message}:*",)),
+                    [(NOTICE + f"mention:{message}:other-reader",)])
+
     def test_go_ahead_answer_queues_the_published_reply_for_its_human_asker(self):
         self.configure_second_wait_recipient()
         ask = self.committed(self.command("message.post", {
