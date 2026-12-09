@@ -78,6 +78,7 @@ COMMANDS = {
     "opening.discard": "_command_opening_discard",
     "message.mark": "_command_message_mark",
     "message.thumb": "_command_message_thumb", "message.answer": "_command_message_answer",
+    "message.react": "_command_message_react",
     "message.choose": "_command_message_choose",
     "message.close_stale": "_command_message_close_stale",
     "message.reopen_stale": "_command_message_reopen_stale",
@@ -149,6 +150,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "workspace.update": {"workspace_revision"}, "opening.save": {"opening_revision"},
             "opening.publish": {"opening_revision"}, "opening.discard": {"opening_revision"},
             "message.mark": {"mark_revision"}, "color.set": {"color_revision"}, "outcome.color_set": {"color_revision"},
+            "message.react": {"emoji_revision"},
             "message.thumb": {"thumb_revision", "message_revision"}, "message.answer": {"answer_revision", "message_revision"},
             "message.choose": {"message_revision"}, "message.close_stale": {"message_revision"}, "message.reopen_stale": set(),
             "message.answered_in": set(),
@@ -210,7 +212,7 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "opening.publish": "opening_revision", "opening.discard": "opening_revision",
                      "message.mark": "mark_revision", "color.set": "color_revision", "outcome.color_set": "color_revision", "message.edit": "message_revision", "message.refresh": "message_revision",
                      "message.edit_draft": "session_revision",
-                     "message.thumb": "thumb_revision", "message.answer": "answer_revision",
+                     "message.react": "emoji_revision", "message.thumb": "thumb_revision", "message.answer": "answer_revision",
                      "message.choose": "message_revision", "message.close_stale": "message_revision", "stack.archive_for": "request_revision",
                      "responsibility.set": "responsibility_revision", "workspace.coordinator_set": "workspace_revision",
                      "outline.order_set": "order_revision",
@@ -263,6 +265,7 @@ VIEWS = {
     "pipeline_audit_window": {"workspace_id"},
     "pipeline_predictions": {"workspace_id", "piece_ids", "from_ms", "until_ms", "work_class"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
+    "internal_link": {"kind", "id", "revision"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
     "rail_dimming": {"candidate"},
     "hosted_seat": {"workspace_id", "seat_request_id"},
@@ -283,6 +286,7 @@ VIEWS = {
     "topic_dossiers": {"topic_id", "cursor", "through", "limit"}, "topic_dossier_counts": {"topic_id", "window"},
     "topic_open_dossiers": {"topic_id", "cursor", "limit"},
     "dossier_oldest_unread": {"topic_id", "root_id"},
+    "topic_links": {"topic_id", "cursor", "limit"},
     "topic_images": {"topic_id", "limit", "include_pdfs", "include_files"},
     "topic_files_by_tag": {"topic_id", "name", "cursor", "limit"},
     "topic_pages_by_tag": {"topic_id", "name", "cursor", "limit"},
@@ -299,10 +303,10 @@ VIEWS = {
     "opening": {"opening_id"}, "openings": {"workspace_id", "cursor", "limit"},
     "retirement": {"retirement_id"},
     "workspace_members": {"workspace_id", "cursor", "limit"},
-    "workspace_team": {"workspace_id", "card_locations", "directory_count", "topic_id"},
+    "workspace_team": {"workspace_id", "card_locations", "directory_count", "topic_id", "workspace_waits"},
     "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
-    "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor"},
+    "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
     "workspace_team_card_outputs": {"workspace_id", "actor_ids", "time_zone", "allow_missing"},
@@ -313,7 +317,7 @@ VIEWS = {
     "topic_author_history": {"topic_id", "message_ids"},
     "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind", "with_runtime"},
     "marks": {"topic_id", "cursor", "limit"}, "topic_unread": {"topic_id", "agent_attention"},
-    "reactions": {"message_id"},
+    "reactions": {"message_id"}, "emoji_suggestions": set(),
     "colors": {"cursor", "limit"},
     "source_topics": {"message_id", "cursor", "limit"},
     "wakes": set(),
@@ -434,6 +438,8 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "card_locations is true or false")
     if name == "workspace_team" and type(args.get("directory_count", False)) is not bool:
         raise Refusal("INVALID_ARGUMENT", "directory_count is true or false")
+    if name == "workspace_team" and type(args.get("workspace_waits", False)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "workspace_waits is true or false")
     if name == "actors" and type(args.get("with_runtime", False)) is not bool:
         raise Refusal("INVALID_ARGUMENT", "with_runtime is true or false")
     if name == "topic_messages" and "exchanges" in args and ("dossier_id" not in args or type(args["exchanges"]) is not bool):
@@ -466,7 +472,8 @@ def _view_arguments(name, args):
             if not isinstance(cursor, dict):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
         elif name == "workspace_team_agent_dossiers":
-            if (not isinstance(cursor, list) or len(cursor) != 2
+            if args.get("section") not in ("written_topics", "joined_topics") and (
+                    not isinstance(cursor, list) or len(cursor) != 2
                     or any(type(part) is not int for part in cursor) or cursor[0] not in (0, 1)
                     or not -(2**63) < cursor[1] < 2**63):
                 raise Refusal("INVALID_ARGUMENT", "Invalid agent dossiers cursor")
@@ -490,6 +497,9 @@ def _view_arguments(name, args):
                 order_position(cursor)
         elif name in ("topic_dossiers", "topic_open_dossiers", "topic_open_dossiers_by_tag"):
             from .dossier_feed import cursor_key
+            cursor_key(cursor)
+        elif name == "topic_links":
+            from .message_links import cursor_key
             cursor_key(cursor)
         elif name == "topic_files_by_tag":
             from .file_tags import file_cursor

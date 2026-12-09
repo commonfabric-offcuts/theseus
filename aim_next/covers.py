@@ -551,6 +551,9 @@ class Covers:
             payload = value["payload"]
             if "payload" in fields:
                 payload = dict(payload, seq=self._cover_payload(db, actor, message, payload["message_id"])["seq"])
+                if payload["link"] is not None:
+                    workspace = self._topic(db, actor, message["topic_id"])["workspace_id"]
+                    payload["link"] = self._payload_link(db, actor, payload["link"], workspace)
                 self._cover_done_by(db, actor, owner, payload)
             # Done is the owner's record, read now, whoever writes: never what the writer says.
             value["payload"] = dict(payload, done=done_of(db, owner, payload["message_id"], payload.get("done_by")))
@@ -606,6 +609,8 @@ class Covers:
         message, _ = self._acted_message(db, actor, {"message_id": args.get("message_id")})
         root = StackRoots(db, actor).root(message["id"])
         acts = current_acts(db, actor, [root]).get(root, EMPTY)
+        from .cover_values import payload_images
+        payload_images(db, actor, [acts["cover"]])
         return {"instance_id": self.instance_id, "message_id": message["id"], "topic_id": message["topic_id"], "root_id": root,
                 **{field: acts[field] for field in ("answered_choices", "answered_choices_at_ms") if field in acts},
                 **({"nature": acts["cover_nature"]} if "cover_nature" in acts else {}),

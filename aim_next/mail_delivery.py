@@ -11,6 +11,10 @@ WATCHER = "mail"
 PREFIX = "mail_delivery.v1:"
 REQUEST_NOTE_LIMIT = 4096
 REQUEST_SUBJECT_LIMIT = 512
+ATTACHMENT_BYTES = 25 * 1024 * 1024
+EMAIL_ATTACHMENT_BYTES = 100 * 1024 * 1024
+# Compact refs for this many files fit the mailbox cursor with its preview.
+ATTACHMENT_COUNT = 1024
 DOT_ATOM = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
 DOMAIN_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 ADDRESS = re.compile(rf"({DOT_ATOM}(?:\.{DOT_ATOM})*)@({DOMAIN_LABEL}(?:\.{DOMAIN_LABEL})*)")
@@ -32,7 +36,7 @@ def validate(actor, actor_kind, args):
         raise Refusal("FORBIDDEN", "Only the bound mail watcher records delivery metadata")
     recipients = args.get("addressees")
     if (args.get("intent") != "tell" or not isinstance(recipients, list) or len(recipients) != 1
-            or set(args) - {"body", "intent", "addressees", "divergence_reason", "mail_delivery"}):
+            or set(args) - {"body", "intent", "addressees", "divergence_reason", "mail_delivery", "attachments"}):
         raise Refusal("INVALID_ARGUMENT", "Mail delivery metadata belongs to an addressed watcher Tell")
     delivery = args["mail_delivery"]
     if not isinstance(delivery, dict) or set(delivery) - {"request"} != {"admission_path", "approved_from"}:

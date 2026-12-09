@@ -1,6 +1,6 @@
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
 import { paintAddress } from './people.mjs';
-import { recipientChoices, writingState, pasteImageError, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
+import { recipientChoices, writingState, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { paintChoice, chosen, unnamed, sending, naming } from './whisper-choice.mjs';
@@ -763,10 +763,7 @@ export class InlineComposer {
     if (editor.peopleSignedOut) this.$('send').querySelector('.send-word').textContent = 'Sign in to send';
   }
   async paste(event) {
-    const items = [...(event.clipboardData?.items ?? [])].filter(item => item.type.startsWith('image/'));
-    if (!items.length) return;
-    event.preventDefault();
-    return this.addImages(items.map(item => item.getAsFile()));
+    return pasteImages(event, files => this.addImages(files));
   }
   // Whether the image button can say Paste image: asked when the writing or
   // the window takes focus, never by prompting (image-pick.mjs).

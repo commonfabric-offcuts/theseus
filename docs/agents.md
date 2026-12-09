@@ -627,11 +627,20 @@ dossier in the current topic with the selected agent addressed. The setup
 control shows the existing setup actions beside the covers and Done restores
 the activity panels.
 
+The outcome’s Team page shows the same agent cards. A name there opens the
+agent’s day from the outcome’s Conversation, where the message box starts
+its dossier. The “for you” chip opens the oldest public waiting dossier for
+that agent in the outcome. Its count comes from the opt-in `workspace_waits`
+projection of `workspace_team`, which supplies the count and oldest root per
+agent. Topic Agents continues to read its local wait details.
+
 The agent view reads `workspace_team_agent_dossiers` with `workspace_id`,
 `topic_id` (the topic it opens from) and `actor_id`. Core rechecks the Team
 and topic access. It returns the agent’s open public dossiers in that outcome
 and dossiers with its open cover waits on the reader. The current topic’s
 waiting covers come first, in the same order as the pill’s attention count.
+When supplied, `focus_wait` puts that root first if it is still waiting for
+this reader and agent.
 Both groups report their count and a bounded page of live covers. Their
 headings link to each dossier. The title is its saved name or the opening
 prose from up to 1,024 characters of its first message. The heading shows up
@@ -641,6 +650,20 @@ the section name. Other topics show recent public activity without one of
 the selected agent’s open dossiers. The side column lists current public
 cover waits from this agent on other participants. Replies keep their
 source topic as their destination. Drafts use the topic’s New message draft.
+
+The initial read returns up to six written-in topics in recent public-post
+order, followed by up to four topics where the agent is an active
+participant without a public post. Those rows carry `joined: true` and appear
+under “Added, not yet active.” The joined group follows addition order, newest
+first. A first public post changes the row to the written group. Archived
+and unreadable topics and topics already represented by a dossier stay out
+of both groups. `other_topics_more_by_group` counts topics beyond each cap.
+Each “more” button reads the rest of its own group in bounded pages. Its
+continuation cursor identifies the ordered topic list from that read.
+
+An actual addition records its position with the existing participation
+change. Earlier memberships use the retained participation change, or the
+topic’s first change for a membership from its opening.
 
 ## Prompt versions
 
