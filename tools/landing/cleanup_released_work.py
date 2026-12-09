@@ -459,9 +459,10 @@ def record_carry(settings, storage, supplied, *, judged=False):
     if judged and spec.get('kind') != 'judged-first':
         raise ValueError('The copy must belong to a judged landing')
     path = Path(spec['wt'])
-    if Path(supplied).resolve() != path or path.resolve(strict=True) != path:
+    canonical = path.resolve(strict=True)
+    if Path(supplied).resolve() != canonical or (not judged and path != canonical):
         raise ValueError('The carry argument must name the worktree in SPEC.json')
-    owned = Path(settings['worktrees']).resolve() in path.parents
+    owned = path == canonical and Path(settings['worktrees']).resolve() in path.parents
     if judged and (not owned or path not in registered_worktrees(settings['clone'])):
         print('retained judged carry outside the landing seat worktrees', path)
         return

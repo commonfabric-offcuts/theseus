@@ -331,11 +331,15 @@ class ReleasedWork(unittest.TestCase):
         spec = {'kind': 'judged-first', 'wt': str(carry), 'source': self.head, 'release': 15, 'items': [35]}
         (folder / 'SPEC.json').write_text(json.dumps(spec))
         self.settings['worktrees'] = str(self.root / 'registered-carries')
-        with redirect_stdout(io.StringIO()) as report:
-            cleanup.record_carry(self.settings, folder, str(carry), judged=True)
-        self.assertIn('retained judged carry', report.getvalue())
-        self.assertFalse((folder / 'CARRY-WORK-COPY.json').exists())
-        self.assertTrue(carry.is_dir())
+        alias = self.parent / 'carry-alias'
+        alias.symlink_to(carry, target_is_directory=True)
+        for path in (carry, alias):
+            with self.subTest(path=path), redirect_stdout(io.StringIO()) as report:
+                (folder / 'SPEC.json').write_text(json.dumps(dict(spec, wt=str(path))))
+                cleanup.record_carry(self.settings, folder, str(path), judged=True)
+                self.assertIn('retained judged carry', report.getvalue())
+                self.assertFalse((folder / 'CARRY-WORK-COPY.json').exists())
+                self.assertTrue(carry.is_dir())
 
     def test_judged_publication_keeps_an_unshipped_claim_when_cleanup_roots_are_unset(self):
         folder, carry, _ = self.item(35, 15)
