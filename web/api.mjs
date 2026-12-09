@@ -317,6 +317,10 @@ export async function repeatBusyRead(read, current, cancelled = () => new DOMExc
   throw cancelled();
 }
 
+const openingBackgroundViews = new Set([
+  'health_light', 'attention', 'conversation', 'memory_items', 'changes', 'actors', 'pipeline_row', 'marks',
+]);
+
 export class Api {
   constructor(token, fetcher = globalThis.fetch.bind(globalThis), pause = busyPause) {
     this.token = token;
@@ -490,7 +494,22 @@ export class Api {
   // sent before a write or before the page heard about a relevant commit.
   invalidateViews() { this.viewsInFlight.clear(); }
 
+  holdOpeningReads() {
+    const holds = this.openingReadHolds ??= new Set();
+    let resolve;
+    const waiting = new Promise(done => { resolve = done; });
+    holds.add(waiting);
+    return { waiting, finish: allowed => { holds.delete(waiting); resolve(allowed); } };
+  }
+
   view(name, args = {}, options) {
+    const holds = this.openingReadHolds;
+    if (holds?.size && openingBackgroundViews.has(name)) return Promise.all(holds).then(results => {
+      const { signal, whileBusy } = options ?? {};
+      if (results.includes(false) || signal?.aborted || whileBusy && !whileBusy())
+        throw signal?.reason ?? new DOMException('The read was cancelled.', 'AbortError');
+      return this.view(name, args, options);
+    });
     const positions = name === 'topic_messages' || name === 'stack_positions';
     const query = positions && this.positionFormat === POSITION_FORMAT && !Object.prototype.hasOwnProperty.call(args, 'position_format')
       ? { ...args, position_format: POSITION_FORMAT } : args;

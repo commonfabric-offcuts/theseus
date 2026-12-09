@@ -524,6 +524,7 @@ export class Shell {
   pausePeopleMoves() {
     this.outline?.clearSnapshot?.();
     this.peopleMoveEpoch++;
+    this.confirming?.abort();
     this.dropOpening();
     const owed = this.owed;
     this.owed = null;
@@ -542,7 +543,8 @@ export class Shell {
     const from = this.route(), popped = this.popping;
     this.popping = null;
     if (this.peopleFenced) return true;
-    if (!this.installed || !this.page || !movesInPlace(from, target) || (this.moving && !this.checkingBuild)) return false;
+    if (!this.installed || !this.page || !movesInPlace(from, target) ||
+        (this.moving && !this.checkingBuild) || (noteOpening?.confirm && !this.build)) return false;
     if (this.checkingBuild || this.restoringHistory || this.deferredNavigation || !this.handles) { this.owe({ go: target, still, title, started, noteOpening }); return true; }
     // Return on a row (the keys, in a rail) keeps the keys there, and so does
     // a click or a tap on a row of the outline, which selected it as the keys
@@ -576,17 +578,53 @@ export class Shell {
   async checkMove(way) {
     const epoch = this.peopleMoveEpoch;
     this.checkingBuild = true;
-    this.prepareOpening(way);
-    const build = await this.waitForBuild(() => { this.dropOpening(); this.reconnectingTo(this.owed ?? way); }, way.timing);
-    this.checkingBuild = false;
-    if (this.peopleFenced || epoch !== this.peopleMoveEpoch) { this.stay(way); return; }
-    // The latest choice takes its own guard before any module or document
-    // load. A newer history entry already owns the address.
-    if (this.owed) {
-      this.stay({ ready: way.ready });
-      return;
+    const confirm = way.noteOpening?.confirm;
+    const current = () => !this.peopleFenced && epoch === this.peopleMoveEpoch && !this.owed;
+    const controller = this.confirming = confirm ? new AbortController() : null;
+    const page = this.page;
+    let build, allowed, failure, sourceReads;
+    try {
+      allowed = !confirm || this.mayLeave(way);
+      if (allowed) {
+        sourceReads = way.noteOpening?.holdSourceReads?.();
+        const snapshot = this.prepareOpening(way);
+        const opening = this.opening;
+        build = await this.waitForBuild(() => { this.dropOpening(); this.reconnectingTo(this.owed ?? way); }, way.timing);
+        if (confirm && current()) {
+          const prepared = snapshot && opening === this.opening;
+          let confirmed = false;
+          const checked = prepared ? async () => {
+            const answer = await snapshot;
+            if (!answer) return null;
+            const fresh = await opening.bootstrap;
+            confirmed = build === this.build && fresh?.build === this.build &&
+              Object.entries(bindingOf(fresh)).every(([key, value]) => value === opening.binding[key]);
+            return confirmed ? answer : null;
+          } : null;
+          allowed = await confirm(checked, current, controller.signal);
+          if (allowed && prepared) {
+            opening.authored = true;
+            opening.confirmed = confirmed;
+          }
+        }
+      }
+    } catch (error) {
+      failure = error;
+    } finally {
+      this.confirming = null;
+      this.checkingBuild = false;
     }
-    this.decide(way, build);
+    // The newest choice takes its own guard. A newer history entry owns the address.
+    try {
+      if (this.owed) this.stay({ ready: way.ready });
+      else if (!current() || !allowed || failure) {
+        this.stay(way);
+        if (failure && current()) this.page?.refused?.(failure);
+      } else this.decide(way, build);
+    } finally {
+      if (this.page !== page || this.leaving || this.peopleFenced) sourceReads?.cancel();
+      else sourceReads?.release();
+    }
   }
   prepareOpening(way) {
     const topicId = openingTopic(way.target), previous = this.handles?.bootstrap;
@@ -595,12 +633,14 @@ export class Shell {
     const api = new Api(token), cancel = new AbortController();
     api.openingTiming = way.timing;
     const options = { signal: cancel.signal };
+    const bootstrap = api.bootstrap(options).catch(() => null);
+    const snapshot = readTopicOpening(api, previous, topicId, options);
     this.opening = {
       route: routeKey(way.target), token, cancel, binding: bindingOf(previous), claimed: false,
       noteOpening: way.noteOpening,
-      bootstrap: api.bootstrap(options).catch(() => null),
-      snapshot: readTopicOpening(api, previous, topicId, options).catch(() => null),
+      bootstrap, snapshot: snapshot.catch(() => null),
     };
+    return snapshot;
   }
   dropOpening() {
     this.opening?.cancel.abort();
@@ -623,13 +663,14 @@ export class Shell {
       Object.entries(bindingOf(fresh)).every(([key, value]) => value === binding[key]);
     return {
       bootstrap: opening.bootstrap.then(answer => current() ? answer : null),
+      authored: fresh => opening.confirmed && matches(fresh),
       // Pass the authorized content only into the matching in-place run.
       note: fresh => opening.noteOpening?.token === token && matches(fresh, opening.noteOpening.binding)
         ? opening.noteOpening.source : null,
       snapshot: async fresh => {
-        if (!matches(fresh)) return null;
+        if (!matches(fresh)) return undefined;
         const answer = await opening.snapshot;
-        return current() ? answer : null;
+        return current() && (answer || opening.authored) ? answer : undefined;
       },
     };
   }
@@ -682,15 +723,19 @@ export class Shell {
     if (this.peopleFenced) { this.stay(way); return; }
     let why = null;
     try {
-      if (!way.still()) { this.stay(way); return; }
-      // Notebook writing also registers here, including on outcome/root pages
-      // without an editor registry. An in-place move must respect its unload guard.
-      if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
+      if (!this.mayLeave(way)) { this.stay(way); return; }
     } catch (error) { why = error; }
+    if (!why) way.noteOpening?.depart?.();
     if (build !== null && build !== this.build) { this.updated(way, why, build); return; }
     if (!why) { this.proceed(way, build !== null); return; }
     this.stay(way);
     this.page?.refused?.(why);
+  }
+  mayLeave(way) {
+    if (!way.still()) return false;
+    // Notebook writing also registers here when there is no editor registry.
+    if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
+    return true;
   }
   // The move in place, on this document's own build.
   proceed({ target, popped, landing, writing, timing }, cached) {
@@ -769,6 +814,7 @@ export class Shell {
   // The newest ask while no run is up stands for every one before it.
   owe(ask) {
     this.dropOpening();
+    this.confirming?.abort();
     this.owed?.resolve?.(false);
     this.owed = ask;
     if (this.checkingBuild && this.doc?.getElementById?.('topic-reconnecting')?.hidden === false) {
