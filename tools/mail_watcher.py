@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 from email import policy
 from email.errors import InvalidBase64CharactersDefect, InvalidBase64LengthDefect, MultipartInvariantViolationDefect
-from email.message import Message
+from email.message import EmailMessage, Message
 from email.parser import BytesHeaderParser, BytesParser
 import fcntl
 import hashlib
@@ -49,6 +49,9 @@ INLINE_IMAGE_LIMIT = 20 * 1024
 CID_REFERENCE = re.compile(r"""cid:([^"'<>\s)]+)""", re.I)
 MEDIA_TYPE = re.compile(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+")
 ATTACHED_MAIL_POLICY = policy.SMTP.clone(refold_source='none')
+INTERNATIONAL_MAIL_POLICY = policy.SMTPUTF8.clone(refold_source='none')
+ATTACHED_EMAIL_TYPES = {'message/rfc822', 'message/global'}
+ENCODED_GLOBAL_TRANSFERS = {'base64', 'quoted-printable'}
 IDLE_SECONDS = 12
 BINDING_RETRY_MAX_SECONDS = 30
 RETRY_SECONDS = 3
@@ -432,10 +435,25 @@ class MailAttachment(NamedTuple):
     data: bytes
 
 
+class WatchedEmail(EmailMessage):
+    def get_content_maintype(self):
+        maintype, subtype = self.get_content_type().split('/', 1)
+        if maintype == 'message' and subtype == 'global':
+            encoding = str(self.get('Content-Transfer-Encoding', '')).strip().lower()
+            if encoding in ENCODED_GLOBAL_TRANSFERS:
+                # Keep the encoded bytes in a leaf for the MIME transfer decoder.
+                # The default parser tries to read them as nested message headers.
+                return 'application'
+        return maintype
+
+
+WATCHED_MAIL_POLICY = policy.default.clone(message_factory=WatchedEmail)
+
+
 def attachment_parts(part):
     name = part.get_filename()
     content_type = part.get_content_type()
-    attached_email = content_type == 'message/rfc822'
+    attached_email = content_type in ATTACHED_EMAIL_TYPES
     inline_image = content_type.startswith('image/') and part.get('Content-ID') is not None
     if attached_email or name or part.get_content_disposition() == 'attachment' or inline_image:
         # A display name is data. It never becomes a filesystem path.
@@ -450,17 +468,20 @@ def attachment_parts(part):
 
 
 def attachment_data(part, content_type):
-    if content_type != 'message/rfc822':
+    if content_type not in ATTACHED_EMAIL_TYPES:
         return part.get_payload(decode=True)
-    # The email parser represents this type as one nested Message.
-    payload = part.get_payload()
     encoding = str(part.get('Content-Transfer-Encoding', '7bit')).strip().lower()
+    if content_type == 'message/global' and encoding in ENCODED_GLOBAL_TRANSFERS:
+        return part.get_payload(decode=True)
     if encoding not in {'7bit', '8bit', 'binary'}:
         return None
+    # The parser represents a directly embedded email as one nested Message.
+    payload = part.get_payload()
     if not isinstance(payload, list) or len(payload) != 1 or not isinstance(payload[0], Message):
         return None
     try:
-        return payload[0].as_bytes(policy=ATTACHED_MAIL_POLICY)
+        output_policy = INTERNATIONAL_MAIL_POLICY if content_type == 'message/global' else ATTACHED_MAIL_POLICY
+        return payload[0].as_bytes(policy=output_policy)
     except (ValueError, TypeError):
         return None
 
@@ -528,7 +549,7 @@ def mail_fence(content):
 def held_attachment_notice(sender, raw):
     body = held_notice(sender)
     try:
-        message = BytesParser(policy=policy.default).parsebytes(raw)
+        message = BytesParser(policy=WATCHED_MAIL_POLICY).parsebytes(raw)
         names, _ = collect_attachments(message, truncated=False, approved=False)
     except Exception:
         # The held message has no other text on display, even on malformed mail.
@@ -537,7 +558,7 @@ def held_attachment_notice(sender, raw):
 
 
 def message_preview(raw, *, permit_request=False, permit_attachments=True):
-    message = BytesParser(policy=policy.default).parsebytes(raw)
+    message = BytesParser(policy=WATCHED_MAIL_POLICY).parsebytes(raw)
     lines = [f'{header}: {bounded_header(str(message.get(header, "")), 512)}' for header in ('From', 'Subject', 'Date')]
     truncated = len(raw) >= MESSAGE_LIMIT
     attachment_names, attachments = collect_attachments(message, truncated=truncated, approved=permit_attachments)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from email import policy
 from email.message import EmailMessage
 import fcntl
@@ -8,6 +9,7 @@ import imaplib
 import json
 from pathlib import Path
 import plistlib
+import quopri
 import socketserver
 import subprocess
 import sys
@@ -402,6 +404,36 @@ class MailWatcherTest(unittest.TestCase):
                 self.assertEqual(attachments, [])
                 self.assertIn('forwarded email.eml (Not attached: sender not approved)', preview)
                 self.assertNotIn('inner.pdf', preview)
+
+    def test_internationalized_forward_keeps_utf8_headers(self):
+        original = EmailMessage(policy=policy.SMTPUTF8)
+        original['From'] = 'Équipe <équipe@example.test>'
+        original['Subject'] = 'État du projet'
+        original.set_content('The original message.')
+        original.add_attachment(b'%PDF-1.7', maintype='application', subtype='pdf', filename='inner.pdf')
+        expected = original.as_bytes()
+        variants = (
+            (b'8bit', b'', expected),
+            (b'base64', b'Content-Disposition: inline\r\n', base64.encodebytes(expected)),
+            (b'quoted-printable', b'Content-Disposition: attachment; filename="original.u8msg"\r\n',
+             quopri.encodestring(expected)),
+        )
+        for encoding, disposition, body in variants:
+            with self.subTest(encoding=encoding):
+                raw = (b'Content-Type: multipart/mixed; boundary=forward-fixture\r\n\r\n'
+                       b'--forward-fixture\r\nContent-Type: text/plain\r\n\r\nForwarding email.\r\n'
+                       b'--forward-fixture\r\nContent-Type: message/global\r\n'
+                       b'Content-Transfer-Encoding: ' + encoding + b'\r\n' + disposition
+                       + b'\r\n' + body + b'\r\n--forward-fixture--\r\n')
+                preview, _, attachments = watcher.message_preview(raw)
+                name = 'original.u8msg' if encoding == b'quoted-printable' else 'forwarded email.eml'
+                self.assertEqual(attachments, [watcher.MailAttachment(name, 'message/global', expected)])
+                self.assertIn('Attachments: ' + name, preview)
+                self.assertNotIn('inner.pdf', preview)
+                preview, _, attachments = watcher.message_preview(raw, permit_attachments=False)
+                self.assertEqual(attachments, [])
+                self.assertIn(name + ' (Not attached: sender not approved)', preview)
+                self.assertNotIn('État du projet', preview)
 
     def test_attached_email_counts_against_both_size_limits(self):
         original = EmailMessage(policy=policy.SMTP)
