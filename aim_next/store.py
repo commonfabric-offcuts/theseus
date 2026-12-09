@@ -415,6 +415,13 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                     db.rollback()
                 db.close()
 
+    def register_archive_return_rollout(self, started_ms):
+        from .dossier_archive import record_rollout_start
+
+        return self._operator_write(
+            lambda db: record_rollout_start(db, started_ms, self.path.parent),
+            "recorded", "archive return rollout")
+
     def _passkey_read(self, read):
         with self._authority.shared() as fence:
             db, _ = _connect(self.path)
