@@ -49,7 +49,7 @@ def _kind(raw):
             authority = urlsplit(authored).netloc
             if any(joiner in unquote(authority) for joiner in ("\u200c", "\u200d")):
                 return None
-            url = comparison_url(canonical_url(authored, preserve_path_caret=True), preserve_path_caret=True)
+            url = comparison_url(canonical_url(authored))
         except (Refusal, ValueError):
             return None
     if url is None or len(url.encode("utf-8")) > LIMITS["link_url_utf8_bytes"]:
