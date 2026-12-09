@@ -1,4 +1,4 @@
-import { WorkspacePages, routeHref, paintUnread, reread, PAGE } from './topic-navigation.mjs';
+import { WorkspacePages, routeHref, paintUnread, reread, PAGE, landsOnUnread, topicTarget, UNREAD_TIP, UNREAD_LOOKUP_ERROR } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { BRING_BACK, BRING_BACK_BUSY, BRING_BACK_TITLE, bringBackName, endedRowWords, wordButton } from './outcome-end.mjs';
 
@@ -8,8 +8,9 @@ export class OutcomeRail {
   // agrees, and null when they could not be read, so it shows no stale rows.
   // reader and bringBack(item): on the Outcomes home, the owner of an archived or completed outcome brings it back from
   // its row under "Archived (N)" (item 404); bringBack resolves once Core has taken it, or throws its words.
-  constructor({instanceId,current,host,more,retry,message,empty,read,open,denied,pageMax=PAGE,peek=null,painted=()=>{},reader=null,bringBack=null}) {
-    Object.assign(this,{current,host,more,retry,message,empty,open,isDenied:denied,pageMax,peek,painted,reader,bringBack});
+  constructor({instanceId,current,host,more,retry,message,empty,read,open,denied,pageMax=PAGE,peek=null,painted=()=>{},reader=null,bringBack=null,readUnread=null,navigationCurrent=()=>()=>true}) {
+    Object.assign(this,{current,host,more,retry,message,empty,open,isDenied:denied,pageMax,peek,painted,reader,bringBack,readUnread,navigationCurrent});
+    this.unreadChoice=0;
     // Reached outcomes fold into one "Reached (N)" line at the end of the list, which opens them (D42); archived and
     // completed ones into one "Archived (N)" line directly above it (item 404).
     this.reachedCount=0;this.endedCount=0;
@@ -98,6 +99,8 @@ export class OutcomeRail {
           if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
           event.preventDefault();
           const loaded=this.pages.loaded.get(item.id)??item;
+          const choice=++this.unreadChoice;
+          if(this.readUnread&&landsOnUnread(event.target,event))return this.openUnread(loaded,choice);
           return this.open(this.target(loaded),loaded.title||item.id);
         };
         link.append(document.createElement('span'),document.createElement('small'));
@@ -108,7 +111,12 @@ export class OutcomeRail {
       paintRowLight(link.children[1],item.light);
       if(item.title_truncated)link.children[1].append(' · title shortened');
       this.peek?.attach(link,item);
-      paintUnread(link.children[0],item);
+      const badge=paintUnread(link.children[0],item);
+      if(badge&&this.readUnread){
+        badge.dataset.lands='unread';badge.title=UNREAD_TIP;
+        const keys=document.createElement('span');keys.className='sr-only';
+        keys.textContent='. Return opens the oldest unread message';link.children[0].append(keys);
+      }
       if(item.id===this.current)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
       if(this.host.children[index]!==link)this.host.insertBefore(link,this.host.children[index]??null);
     });
@@ -119,6 +127,20 @@ export class OutcomeRail {
     if(this.ended.open&&!this.ended.hidden&&this.pages.started)this.readEnded();
     this.empty.hidden=this.denied||!this.pages.started||items.length>0;
     this.peek?.refresh();
+  }
+  async openUnread(item,choice) {
+    const navigationCurrent=this.navigationCurrent();
+    const current=()=>choice===this.unreadChoice&&navigationCurrent();
+    if(this.message.textContent===UNREAD_LOOKUP_ERROR)this.message.hidden=true;
+    let topic;
+    try {topic=await this.readUnread(item.id,current);}
+    catch(error){
+      if(current()){this.message.textContent=UNREAD_LOOKUP_ERROR;this.message.hidden=false;}
+      return;
+    }
+    if(!current())return;
+    if(topic)return this.open(topicTarget(topic.id,null,'unread'),topic.title);
+    return this.open(this.target(item),item.title||item.id);
   }
   // As TopicRail.load: a More shares a running read, a reload runs once more
   // after it, and a reload reads again every page the reader has loaded.
