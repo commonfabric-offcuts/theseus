@@ -1128,7 +1128,10 @@ export class Reader {
   own(editor = this.sessions?.reply) { return editor ? [...(editor.offeredAddressees ?? []), ...editor.draft.addressees] : []; }
   // Who the reply goes to: the members its leading @names name, else whom its
   // chips name (at-names.mjs, the rule Core records it by).
-  names(editor = this.sessions?.reply, report) { return editor ? addressedTo(editor.draft.body, this.members(editor), this.own(editor), report) : []; }
+  names(editor = this.sessions?.reply, report) {
+    if (editor && report) return addressedTo(editor.draft.body, this.members(editor), this.own(editor), report);
+    return editor ? addressedTo(editor.draft.body, this.members(editor), this.own(editor)) : [];
+  }
   // Who the writing's destination can be sent to by name (app.mjs whisperPeople).
   members(editor = this.sessions?.reply) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }
   get kindOf() { return name => this.callbacks.people?.().kindOf(name); }

@@ -662,7 +662,10 @@ export class InlineComposer {
   members(editor = this.editor) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }
   // Who the message goes to: the members its leading @names name, else whom its
   // chips name (at-names.mjs, the rule Core records it by).
-  names(editor = this.editor, report) { return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees, report) : []; }
+  names(editor = this.editor, report) {
+    if (editor && report) return addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees, report);
+    return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees) : [];
+  }
   // Whisper, Tell or Ask (whisper-choice.mjs), and who will see it, above the writing.
   paintChoice(readOnly = this.state().readOnly) {
     const editor = this.editor;

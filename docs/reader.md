@@ -386,9 +386,9 @@ choose between people with the same name. If an ambiguous mention follows
 resolved leading names, the warning explains how to switch to To. The
 warning does not block sending. With no resolved leading name, the
 composer uses the names chosen in To or its default audience. The words
-stay in the message as written. Whether it whispers, tells or asks follows the composer's own rule
-(docs/whispers.md): a Tell unless the person presses Whisper or Ask, and a
-reply to a whisper, to its one agent, a whisper.
+stay in the message as written. Whether it whispers, tells or asks follows
+the composer's own rule (docs/whispers.md): a Tell unless the person presses
+Whisper or Ask, and a reply to a whisper, to its one agent, a whisper.
 
 Choosing a person in the @ picker inserts their registered one-word name
 when it uniquely names them and the team and topic membership are current.
