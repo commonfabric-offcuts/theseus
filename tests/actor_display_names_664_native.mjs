@@ -86,11 +86,14 @@ try {
   await control({ method: 'agent_thumb', sender: outsider, message_id: reply, operation_id: '664-outside-thumb' }).then(committed);
   const late = await browser.newPage();
   late.setDefaultTimeout(10_000);
-  let releaseReactor;
+  let releaseReactor, releaseTeam;
   const reactorHeld = new Promise(resolve => { releaseReactor = resolve; });
+  const teamHeld = new Promise(resolve => { releaseTeam = resolve; });
   try {
     await late.route('**/api/view', async route => {
-      if (['actors', 'workspace_members'].includes(route.request().postDataJSON()?.name)) await reactorHeld;
+      const name = route.request().postDataJSON()?.name;
+      if (name === 'actors') await reactorHeld;
+      if (name === 'workspace_members') await teamHeld;
       await route.continue();
     });
     await late.goto(origin + '/?topic=' + topic);
@@ -101,17 +104,26 @@ try {
     await names.filter({ hasText: outsiderName }).waitFor({ state: 'attached' });
   } finally {
     releaseReactor();
+    releaseTeam();
     await late.close();
   }
 
   await control({ method: 'disable_actor_664', actor_id: outsider });
   const historical = await browser.newPage();
+  historical.setDefaultTimeout(10_000);
+  let releaseHistoricalTeam;
+  const historicalTeamHeld = new Promise(resolve => { releaseHistoricalTeam = resolve; });
   try {
+    await historical.route('**/api/view', async route => {
+      if (route.request().postDataJSON()?.name === 'workspace_members') await historicalTeamHeld;
+      await route.continue();
+    });
     await historical.goto(origin + '/?topic=' + topic);
     const names = historical.locator('#messages .message-card[data-id="' + reply + '"] .reaction-who');
     await names.filter({ hasText: outsiderName }).waitFor({ state: 'attached' });
     console.log('A late directory read and a disabled actor both leave the registered name on the reaction.');
   } finally {
+    releaseHistoricalTeam();
     await historical.close();
   }
 

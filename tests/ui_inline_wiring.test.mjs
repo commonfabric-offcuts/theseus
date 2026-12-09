@@ -2432,7 +2432,7 @@ const pickerApi = (f, { topic = {}, workspace = {} } = {}) => {
   const state = f.pickers = {
     topic: { ...f.topic, version: 3, owner_id: 'fixture-person', creator_id: 'other', ...topic },
     workspace: { id: 'w1', title: 'Outcome', owner_id: 'fixture-person', version: 5, ...workspace },
-    participants: [{ actor_id: 'fixture-person', kind: 'human', enabled: true }, { actor_id: 'fable', kind: 'agent', enabled: true }],
+    participants: [{ actor_id: 'fixture-person', kind: 'human', name: 'Fixture', enabled: true }, { actor_id: 'fable', kind: 'agent', name: 'fable', enabled: true }],
     members: [{ actor_id: 'fixture-person', kind: 'human', name: 'Fixture', enabled: true }, { actor_id: 'ally', kind: 'agent', name: 'Ally', enabled: true }],
     actors: [{ id: 'tony', kind: 'human', name: 'Tony' }], membersRefused: false,
   };
@@ -2842,9 +2842,17 @@ test('a reader who cannot change the participants is told who could, and a team 
   assert.equal(hidden.get('inline-recipient-chips').children.find(node => node.dataset.name === 'stranger').className, 'chip');
 });
 
+function fixtureActorNames(f, people) {
+  const view = f.api.view;
+  f.api.view = async (name, args, options) => name === 'actors'
+    ? { instance_id: 'fixture', items: people.map(([id, kind]) => ({ id, kind, name: id })), next_cursor: null }
+    : view(name, args, options);
+}
+
 test('a card in the topic log says when its message was sent, and a message from before times were kept says nothing', async () => {
   const f = fixture();
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
+  fixtureActorNames(f, [['tony', 'human'], ['fable', 'agent']]);
   await f.initialize();
   const sent = new Date(2026, 10, 5, 5, 44).getTime();
   f.views.messages.set('m1', { id: 'm1', seq: 1, author_id: 'tony', body: 'Timed', topic_id: 't1', sent_ms: sent });
@@ -2891,6 +2899,7 @@ test('the page watches the viewer\'s day once, and at a new day repaints every s
 test('a reply card says quietly which message it answers, and a message answering none says nothing', async () => {
   const f = fixture();
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
+  fixtureActorNames(f, [['tony', 'human'], ['fable', 'agent']]);
   await f.initialize();
   f.views.messages.set('m1', { id: 'm1', seq: 1, author_id: 'fable', body: 'Ship the table', topic_id: 't1', sent_ms: null, reply_to: null });
   f.views.messages.set('m2', { id: 'm2', seq: 2, author_id: 'tony', body: 'Yes', topic_id: 't1', sent_ms: null,
@@ -3469,6 +3478,7 @@ test('clicking an agent\'s name on its card opens Agents and setup color changes
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
+  fixtureActorNames(f, [['fable', 'agent'], ['fixture-person', 'human'], ['dan', 'human']]);
   await f.initialize(); await settle();
   const add = (seq, author_id, author_kind) => f.views.messages.set('m' + seq, { id: 'm' + seq, seq, author_id, author_kind, body: 'Body', topic_id: 't1' });
   add(1, 'fable', 'agent'); add(2, 'fixture-person', 'human'); add(3, 'fable', 'agent'); add(4, 'dan', 'human');
@@ -7428,9 +7438,9 @@ test('905 conversation refresh repaints the real Reader Answered by default', as
 
 test('905 conversation refresh repaints the real Reader answers there note', async () => {
   const p = await conversationReader905();
-  assert.equal(p.f.get('destination-note').textContent, "Goes to the outcome's conversation with a link to this message. ally answers there; nobody in this topic is woken.");
+  assert.equal(p.f.get('destination-note').textContent, "Goes to the outcome's conversation with a link to this message. Ally answers there; nobody in this topic is woken.");
   await p.refresh();
-  assert.equal(p.f.get('destination-note').textContent, "Goes to the outcome's conversation with a link to this message. other905 answers there; nobody in this topic is woken.");
+  assert.equal(p.f.get('destination-note').textContent, "Goes to the outcome's conversation with a link to this message. Other agent answers there; nobody in this topic is woken.");
   assert.equal(p.f.get('destination-note').hidden, false);
 });
 
@@ -7682,6 +7692,7 @@ const reply891 = (id = 'r891', seq = 2, more = {}) => ({ id, seq, author_id: 'da
   intent: 'tell', body: 'Authored reply survives', reply_to: 'q891', reply_to_author: 'fixture-person', reply_to_excerpt: 'WITHDRAWN QUESTION WORDS', ...more });
 async function questionPage891(items, { viewer = 'fixture-person', heads = [], href = 'https://fixture/?topic=t1' } = {}) {
   const f = fixture(href, { history: { state: null, replaceState() {} } }), reads = [], opens = [];
+  fixtureActorNames(f, [['fixture-person', 'human'], ['dan', 'human'], ['agent-a', 'agent']]);
   // The generic inline fake maps named page lookups by id. These message
   // checks need real descendant class lookups, including a genuinely absent
   // withdrawal marker; no product painter or eligibility decision is mocked.
