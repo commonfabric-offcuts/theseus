@@ -657,6 +657,7 @@ class Landing(Seat):
         self.assertEqual(launch.returncode, 0, launch.stdout + launch.stderr)
         log, = folder.glob('landing-*.log')
         self.assertEqual(self.wait_for_landing_file(log.with_suffix('.exit')).strip(), '0', log.read_text())
+        self.assertFalse((folder / 'CARRY-WORK-COPY.json').exists())
         policy_at_deploy = json.loads((folder / 'fixture-deploy.json').read_text())
         self.assertEqual(policy_at_deploy['kind'], 'restart')
         receipt = json.loads((folder / 'SCALE-REHEARSAL.json').read_text())
