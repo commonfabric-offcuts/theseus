@@ -17,8 +17,15 @@ from reader_fixture import ReaderCase
 
 
 class MediaCase(ReaderCase):
+    def png_fixture(self):
+        return (Path(__file__).parent / "fixtures" / "media" / "one.png").read_bytes()
+
+    def shared_attachment_bytes(self, source):
+        with self.open({"media_id": "media-one", "source_ref": source}, actor="outsider") as resource:
+            return self.read_all(resource)
+
     def test_verified_png_receipt_status_and_snapshot_describe_the_same_inline_bytes(self):
-        data = (Path(__file__).parent / "fixtures" / "media" / "one.png").read_bytes()
+        data = self.png_fixture()
         _, receipt = self.ready(data=data, content_type="image/png")
         self.assertTrue(receipt["result"]["inline"], receipt)
         self.assertTrue(self.status()["inline"])
@@ -203,16 +210,15 @@ class MediaCase(ReaderCase):
             with self.assertRaises(Refusal) as error:
                 self.open(args, actor="outsider")
             self.assertEqual(error.exception.code, "FORBIDDEN")
-        with self.open({"media_id": "media-one", "source_ref": source}, actor="outsider") as resource:
-            self.assertEqual(self.read_all(resource), b"original bytes")
+        self.assertEqual(self.shared_attachment_bytes(source), b"original bytes")
         # A shared attachment is readable without granting its uploader's
         # private status or allowing a new independent attachment by ID.
         self.rejected(self.status(actor="outsider"), "FORBIDDEN")
 
     def test_edit_can_append_ready_png_without_changing_the_words(self):
-        data = (Path(__file__).parent / "fixtures" / "media" / "one.png").read_bytes()
+        data = self.png_fixture()
         self.ready("old-image", data, content_type="image/png")
-        self.ready("new-image", data, content_type="image/png")
+        self.ready("media-one", data, content_type="image/png")
         self.participation("outsider", True)
         sent = self.send("Keep these words", ["outsider"], attachments=[{"id": "old-image"}])
         source = {"kind": "message", "id": sent["id"]}
@@ -220,27 +226,26 @@ class MediaCase(ReaderCase):
         self.source(source, actor="outsider")
 
         result = self.committed(self.command(
-            "message.edit", {"body": "Keep these words", "attachments": [{"id": "old-image"}, {"id": "new-image"}]},
+            "message.edit", {"body": "Keep these words", "attachments": [{"id": "old-image"}, {"id": "media-one"}]},
             target={"message_id": sent["id"]}, expected={"message_revision": 1},
         ))
         self.assertEqual(result["revision"], 2)
         revised = self.source(source, actor="outsider")
         self.assertEqual(revised["body"], "Keep these words")
-        self.assertEqual([image["id"] for image in revised["attachments"]], ["old-image", "new-image"])
+        self.assertEqual([image["id"] for image in revised["attachments"]], ["old-image", "media-one"])
         self.assertEqual(revised["attachments"][0], old_attachment)
-        with self.open({"media_id": "new-image", "source_ref": source}, actor="outsider") as resource:
-            self.assertEqual(self.read_all(resource), data)
+        self.assertEqual(self.shared_attachment_bytes(source), data)
 
         deliveries = self.store.view("outsider", "deliveries", {})["items"]
         correction = next(item["correction"] for item in deliveries if item.get("correction"))
         self.assertEqual(correction, {"revision": 2, "added_images": ["fixture.txt"]})
         self.assertEqual(self.sql("SELECT media_id FROM message_file_carriers WHERE message_id=? ORDER BY media_id",
-                                  (sent["id"],)), [("new-image",), ("old-image",)])
+                                  (sent["id"],)), [("media-one",), ("old-image",)])
         self.assertEqual(self.sql("SELECT media_id FROM attachment_sources WHERE source_id=? ORDER BY media_id",
-                                  (sent["id"],)), [("new-image",), ("old-image",)])
+                                  (sent["id"],)), [("media-one",), ("old-image",)])
 
     def test_edit_images_retain_original_order_and_use_post_limits(self):
-        data = (Path(__file__).parent / "fixtures" / "media" / "one.png").read_bytes()
+        data = self.png_fixture()
         for image in ("first-image", "second-image", "new-image"):
             self.ready(image, data, content_type="image/png")
         self.participation("outsider", True)
@@ -276,7 +281,7 @@ class MediaCase(ReaderCase):
         self.assertEqual([image["id"] for image in current["attachments"]], [ref["id"] for ref in old])
 
     def test_image_append_trigger_round_trip_keeps_rows_and_move_guard(self):
-        data = (Path(__file__).parent / "fixtures" / "media" / "one.png").read_bytes()
+        data = self.png_fixture()
         self.ready("initial-a", data, content_type="image/png")
         self.ready("initial-b", data, content_type="image/png")
         self.ready("appended", data, content_type="image/png")
