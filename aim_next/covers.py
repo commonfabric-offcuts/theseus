@@ -363,10 +363,15 @@ class Covers:
         return found
 
     def _cover_waits_by_author(self, db, actor, topic_id):
-        counts = {}
+        counts, positions = {}, {}
         for row, authors in self._waiting_dossiers(db, actor, topic_id=topic_id):
-            for author in authors:
-                counts.setdefault(author, {"count": 0, "first": row["message_id"]})["count"] += 1
+            for author, entries in authors.items():
+                summary = counts.setdefault(author, {"count": 0, "first": row["message_id"]})
+                summary["count"] += 1
+                oldest = min(entries.values(), key=lambda entry: entry[0]["seq"])[0]
+                if author not in positions or oldest["seq"] < positions[author]:
+                    positions[author] = oldest["seq"]
+                    summary["first_message_id"] = oldest["id"]
         return counts
 
     def _topic_agent_attention(self, db, actor, topic_id):

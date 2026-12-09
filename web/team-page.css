@@ -383,15 +383,19 @@
 .team-prompt-compare pre { margin: .3rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 30rem) { .team-prompt-compare:not(:empty) { grid-template-columns: minmax(0, 1fr); } }
 
-.pill-name[data-agent-waiting]::before {
-  content: attr(data-agent-waiting);
-  order: 1;
-  margin-inline-start: .28rem;
-  padding: .12rem .3rem;
+#messages [data-question-source]:is(.waiting-landing,:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pill-wait-count {
+  min-inline-size: 1.65rem;
+  min-block-size: 1.65rem;
+  padding: 0 .3rem;
+  border: 0;
   border-radius: .35rem;
   color: var(--accent);
   background: var(--soft);
-  font-size: .68rem;
+  font-size: .72rem;
+}
+@media (pointer: coarse) {
+  .pill-wait-count { min-inline-size: 44px; min-block-size: 44px; }
 }
 [data-topic-agents] :is(#messages, #topic-pending, #starred-status, .feed-filters, .dossier-window-gap, .new-above) {
   display: none;
@@ -656,6 +660,11 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   background: var(--day-fill);
   overflow-wrap: anywhere;
 }
+.agent-day-question .cover-choice-message { margin-block: .35rem; min-inline-size: 0; }
+.agent-day-question .cover-choice-message .md-block + .md-block { margin-block-start: .45rem; }
+.agent-day-question .md-table-wrap { max-inline-size: 100%; overflow-x: auto; }
+.agent-day-question-footer { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-block-start: .35rem; }
+.agent-day-question-link { display: inline-flex; align-items: center; min-inline-size: 0; color: var(--muted); }
 .agent-day-cover-heading { margin: 0; font-size: 1rem; font-weight: 600; }
 .agent-day-cover-heading > a {
   display: inline-grid;
@@ -689,7 +698,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   .agent-day-gear { grid-row: 1; grid-column: 3; }
 }
 @media (pointer: coarse) {
-  .team-agent-day :is(button, .agent-day-other a, .agent-day-location a, .agent-day-cover-heading > a, .agent-day-waits a) {
+  .team-agent-day :is(button, .agent-day-other a, .agent-day-location a, .agent-day-cover-heading > a, .agent-day-question-link, .agent-day-waits a) {
     min-block-size: 44px;
   }
   .agent-day-cover-heading > a { min-inline-size: 44px; align-items: center; }

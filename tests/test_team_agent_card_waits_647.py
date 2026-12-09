@@ -110,7 +110,7 @@ class TeamAgentCardWaitsCase(ReaderCase):
             return self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]["waiting_by_author"]
 
         before = self.team(topic_id="t1")["waiting_on_you"]["agent-a"]
-        self.assertEqual(counts()["agent-a"], {"count": 1, "first": preview})
+        self.assertEqual(counts()["agent-a"], {"count": 1, "first": preview, "first_message_id": preview})
         self.assertEqual((before["count"], before["first"]["kind"], before["first"]["message_id"]), (1, "preview", preview))
         day = self.store.view("owner", "workspace_team_agent_dossiers",
                               {"workspace_id": "w1", "topic_id": "t1", "actor_id": "agent-a"})
@@ -146,7 +146,8 @@ class TeamAgentCardWaitsCase(ReaderCase):
             args = {"topic_id": "t1"}
             counts = self.store.view("owner", "topic_dossier_counts", args)["counts"]["waiting_by_author"]
             rows = self.team(**args)["waiting_on_you"]
-            self.assertEqual(counts, {agent: {"count": row["count"], "first": row["first"]["root_id"]}
+            self.assertEqual(counts, {agent: {"count": row["count"], "first": row["first"]["root_id"],
+                                                     "first_message_id": row["first"]["message_id"]}
                                       for agent, row in rows.items()})
             return rows
 

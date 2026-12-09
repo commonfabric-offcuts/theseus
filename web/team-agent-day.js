@@ -1,3 +1,7 @@
+import { choiceControls } from './ask-choice-controls.mjs';
+import { drawChoiceMessage } from './choice-message.mjs';
+import { coverAnswers } from './cover-answers.mjs';
+import { inlineNodes } from './message-format.mjs';
 import { cardActivity, cardDuration } from './team-agent-cards.js';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 
@@ -26,8 +30,8 @@ function turnWords(row, now) {
 }
 
 export class TeamAgentDay {
-  constructor({ host, actor, current, read, navigate, back, backLabel, composer, reply, cover, nameOf, colorOf, side, onFirstRead }) {
-    Object.assign(this, { actor, current, read, navigate, composer, reply, cover, nameOf, colorOf, side, onFirstRead });
+  constructor({ host, actor, current, read, navigate, back, backLabel, composer, reply, cover, viewer, nameOf, colorOf, side, onFirstRead }) {
+    Object.assign(this, { actor, current, read, navigate, composer, reply, cover, viewer, nameOf, colorOf, side, onFirstRead });
     this.doc = host.ownerDocument;
     this.host = element(this.doc, 'article', 'team-agent-day');
     this.host.dataset.agentView = actor;
@@ -185,13 +189,68 @@ export class TeamAgentDay {
     });
   }
 
+  waitCard(item) {
+    const { wait, root_id: root, topic_id: topic } = item;
+    const source = wait.ask_id ?? wait.message_id;
+    const card = element(this.doc, 'article', 'agent-day-cover agent-day-question');
+    card.dataset.dossier = root;
+    card.dataset.waitSource = source;
+    const heading = element(this.doc, 'h4', 'agent-day-cover-heading');
+    heading.append(...inlineNodes(wait.text, { doc: this.doc }));
+    card.append(heading);
+    if (wait.ask_context?.body && wait.ask_context.body.trim() !== wait.text)
+      drawChoiceMessage(this.doc, card, wait.ask_context, topic, source);
+
+    const context = { viewer: this.viewer, topicId: topic, nameOf: this.nameOf, replyAfterEdit: true,
+      current: () => this.current() && card.isConnected };
+    const choices = choiceControls(this.doc, wait, context);
+    const answers = coverAnswers(this.doc, wait, context);
+    if (choices) card.append(choices);
+    if (answers) card.append(answers);
+
+    const title = this.cover.title(item);
+    const destination = link(this.doc, `in ${title} ›`, topic, source);
+    destination.href = routeHref({ ...topicTarget(topic, source), land: 'question' });
+    destination.className = 'agent-day-question-link';
+    destination.title = title;
+    destination.onclick = event => {
+      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      this.navigate(topic, source, destination, 'question');
+    };
+    const footer = element(this.doc, 'div', 'agent-day-question-footer');
+    const accept = wait.kind === 'preview' && this.cover.accept(source, topic);
+    if (accept) {
+      const status = element(this.doc, 'span', 'cover-answer-status');
+      status.setAttribute('role', 'status');
+      const button = this.control('Accept', async () => {
+        button.disabled = true;
+        status.textContent = '';
+        try { await accept(button); }
+        catch (error) { status.textContent = error.message; }
+        finally { button.disabled = false; }
+      }, 'cover-answer cover-accept');
+      footer.append(button, status);
+    } else if (!choices && !answers && wait.kind !== 'preview') {
+      footer.append(this.control('Reply', event => this.reply(topic, source, event.currentTarget)));
+    }
+    footer.append(destination);
+    card.append(footer);
+    return card;
+  }
+
   paintGroup(section, page, append = false) {
     const group = this[section], previous = group.rows, rows = append ? new Map(previous) : new Map();
-    for (const item of page.items) rows.set(item.root_id, item);
+    for (const item of page.items) rows.set(item.wait?.message_id ?? item.root_id, item);
     const seen = new Map();
-    for (const [root, item] of rows) {
-      const prior = group.cards.get(root), key = JSON.stringify(item);
-      if (prior?.key === key) { seen.set(root, prior); continue; }
+    for (const [id, item] of rows) {
+      const prior = group.cards.get(id), key = JSON.stringify(item);
+      if (prior?.key === key) { seen.set(id, prior); continue; }
+      if (item.wait) {
+        seen.set(id, { card: this.waitCard(item), key });
+        continue;
+      }
+      const root = item.root_id;
       const card = element(this.doc, 'article', 'agent-day-cover');
       card.dataset.dossier = root;
       const title = this.cover.title(item);
@@ -214,10 +273,13 @@ export class TeamAgentDay {
         const target = this.cover.replyTarget(item, this.actor);
         card.append(this.control('Reply', event => this.reply(item.topic_id, target, event.currentTarget), 'agent-day-button'));
       }
-      seen.set(root, { card, key, drawing });
+      seen.set(id, { card, key, drawing });
     }
-    for (const old of group.cards.values()) if (!seen.has(old.card.dataset.dossier) ||
-        old !== seen.get(old.card.dataset.dossier)) old.card.remove();
+    let lostFocus = false;
+    for (const [id, old] of group.cards) if (old !== seen.get(id)) {
+      lostFocus ||= old.card.contains(this.doc.activeElement);
+      old.card.remove();
+    }
     let after = group.items.firstChild;
     for (const { card } of seen.values()) {
       if (card !== after) group.items.insertBefore(card, after);
@@ -231,6 +293,7 @@ export class TeamAgentDay {
     group.empty.hidden = Boolean(page.count);
     group.more.hidden = page.next_cursor == null;
     group.more.disabled = false;
+    if (lostFocus) group.heading.focus({ preventScroll: true });
   }
 
   topicGroup(name, label) {
@@ -482,7 +545,7 @@ export class TeamAgentDay {
   }
 
   landWaiting(rootId, { exact = false } = {}) {
-    let card = this.waiting.cards.get(rootId)?.card;
+    let card = [...this.waiting.cards.values()].find(({ card }) => card.dataset.dossier === rootId)?.card;
     if (!card && exact) this.feedback.textContent = 'This dossier is no longer waiting for you.';
     if (!card && !exact) card = this.waiting.cards.values().next().value?.card;
     const target = card ?? this.waiting.heading;

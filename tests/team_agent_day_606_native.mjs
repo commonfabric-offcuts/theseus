@@ -109,7 +109,7 @@ try {
       assert.equal(await gear.evaluate(node => node === document.activeElement), true);
 
       if (strength === 'quiet') {
-        await press(waiting.getByRole('button', { name: 'Reply', exact: true }));
+        await press(waiting.getByRole('button', { name: 'Other…', exact: true }));
         const reader = page.locator('#reader');
         await reader.waitFor();
         assert.equal(await day.isVisible(), true);

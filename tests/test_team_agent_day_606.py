@@ -40,12 +40,52 @@ class TeamAgentDayCase(ReaderCase):
         self.assertEqual(shown["ask_id"], ask)
         self.assertEqual(answer["waiting"]["items"][0]["reply_to"], ask)
         pill = self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})
-        self.assertEqual(pill["counts"]["waiting_by_author"]["agent-a"], {"count": 1, "first": root})
+        self.assertEqual(pill["counts"]["waiting_by_author"]["agent-a"], {"count": 1, "first": root, "first_message_id": ask})
         self.assertEqual([row["root_id"] for row in answer["working"]["items"]], [work])
         self.assertEqual(answer["working"]["items"][0]["acts"]["cover"]["stands"], "The current work")
         self.assertNotIn(secret, json.dumps(answer))
         self.committed(self.command("message.withdraw", target={"message_id": ask}, actor="agent-a"))
         self.assertEqual(self.view()["waiting"]["count"], 0)
+
+    def test_wait_cards_scope_each_question_and_count_distinct_dossiers(self):
+        root = self.opening["id"]
+        second_root = self.post("A separate dossier", actor="owner")
+        self.cover(root, nature="Tracking", stands="Whole cover text is omitted")
+
+        def ask(parent, question, body, author="agent-a", recipients=("owner",)):
+            cover = self.store.view(author, "dossier_cover", {"message_id": parent})
+            return self.post(body, actor=author, reply_to=parent, intent="ask", addressees=list(recipients),
+                             ask_wait={"root_id": parent, "cover_revision": cover["cover_revision"], "questions": [
+                                 {"actor_id": "owner", "text": question, "options": ["Keep", "Change"],
+                                  "default": "Keep", "reason": None}
+                             ]})
+
+        context = "| Option | Result |\n| --- | --- |\n| Keep | Ready |"
+        first = ask(second_root, "Keep the new ordering?", context)
+        other = ask(root, "Other agent's question", "Other agent's private choice of words", "agent-b")
+        next_ask = ask(root, "Keep the title?", "The title is in the header.")
+        last = ask(root, "Keep the timing?", "The timing includes setup.", recipients=("owner", "agent-b"))
+        counts = lambda: self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]["waiting_by_author"]
+        self.assertEqual(counts()["agent-a"], {"count": 2, "first": root, "first_message_id": first})
+
+        waiting = self.view(wait_cards=True)["waiting"]
+        self.assertEqual(waiting["count"], 2)
+        self.assertEqual([item["wait"]["ask_id"] for item in waiting["items"]], [first, next_ask, last])
+        self.assertTrue(all("acts" not in item for item in waiting["items"]))
+        self.assertNotIn(other, json.dumps(waiting))
+        first_card = waiting["items"][0]["wait"]
+        self.assertEqual(first_card["text"], "Keep the new ordering?")
+        self.assertEqual(first_card["ask_context"]["body"], context)
+        self.assertTrue(first_card["can_choose"])
+
+        self.committed(self.command("message.choose", {"ordinal": 0}, target={"message_id": next_ask},
+                                    expected={"message_revision": 1}))
+        self.assertEqual(counts()["agent-a"]["count"], 2)
+        self.assertEqual([item["wait"]["ask_id"] for item in self.view(wait_cards=True)["waiting"]["items"]], [first, last])
+        self.committed(self.command("message.choose", {"ordinal": 0}, target={"message_id": first},
+                                    expected={"message_revision": 1}))
+        self.assertEqual(counts()["agent-a"]["first_message_id"], last)
+        self.assertEqual(counts()["agent-a"]["count"], 1)
 
     def test_working_is_paged_and_only_contains_the_selected_authors_roots(self):
         other = self.post("Another author's work", actor="owner")
