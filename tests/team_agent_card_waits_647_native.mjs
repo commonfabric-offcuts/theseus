@@ -38,7 +38,8 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         await block.getByText('When should this ship?', { exact: true }).waitFor();
         assert.deepEqual((await order()).slice(0, 2), ['agent-a', 'agent-b'], id);
         assert.match(await block.locator('h3').textContent(), /For you · 3/);
-        await block.getByRole('button', { name: '+2 more ›', exact: true }).waitFor();
+        const more = block.getByRole('button', { name: '+2 more ›', exact: true });
+        await more.waitFor();
         await grid.locator('[data-team-actor="agent-b"]').getByRole('button', { name: 'Agent view ›', exact: true }).waitFor();
         const headers = await grid.locator('.agent-card-waits-head').evaluateAll(nodes => nodes.map(node => {
           const title = node.querySelector('h3'), link = node.querySelector('button');
@@ -60,6 +61,10 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         assert.equal(layout.overflow, false, id);
         if (width === 390) assert.ok(layout.chipHeight >= 44, id);
         await page.screenshot({ path: join(output, `${id}-waiting.png`), fullPage: true });
+        await press(more);
+        const day = page.locator('[data-agent-view="agent-a"]');
+        await day.locator(`[data-dossier="${sources.first}"]`).getByText('When should this ship?', { exact: true }).first().waitFor();
+        await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
         if (width !== 390) await choice.hover();
         for (const [kind, message, button, receipt] of [
           ['message.choose', sources.first, choice, '✓ Tonight'],

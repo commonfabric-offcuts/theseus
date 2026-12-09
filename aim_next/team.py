@@ -512,17 +512,18 @@ class Team(TeamOutputs):
                     covered_topics.add(topic_id)
 
         waiting = []
-        waits = self._pending_cover_waits(db, actor, workspace_id=workspace)
-        for row, authors in self._cover_wait_authors(db, actor, (row for row in waits if row["private_to"] is None)):
-            if member not in authors or withheld(row["message_id"]) or withheld(authors[member]):
+        for row, authors in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=True):
+            sources = authors.get(member)
+            if not sources or withheld(row["message_id"]):
                 continue
+            reply_to = min(sources.values(), key=lambda entry: entry[0]["seq"])[0]["id"]
             topic_id = row["topic_id"]
             if topic_id not in titles:
                 # An agent can write a cover without sending a message in its topic.
                 topic = self._topic(db, actor, topic_id)
                 titles[topic_id] = _prefix(topic["title"].encode("utf-8")[:1025])[0]
             covered_topics.add(topic_id)
-            waiting.append(dict(root_id=row["message_id"], topic_id=topic_id, reply_to=authors[member],
+            waiting.append(dict(root_id=row["message_id"], topic_id=topic_id, reply_to=reply_to,
                                 position=(int(topic_id != here["id"]), row["seq"])))
 
         waiting.sort(key=lambda row: row["position"])
@@ -782,7 +783,7 @@ class Team(TeamOutputs):
                 or self._actor_kind(db, actor) != "human"):
             return {}
         waiting = {}
-        for dossier, authors in self._topic_waiting_dossiers(db, actor, topic["id"]):
+        for dossier, authors in self._waiting_dossiers(db, actor, topic_id=topic["id"]):
             count_here = sum(len(sources) for sources in authors.values())
             for author, sources in authors.items():
                 if author not in members:

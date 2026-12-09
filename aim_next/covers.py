@@ -237,11 +237,20 @@ class Covers:
             counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
         return counts
 
-    def _topic_waiting_dossiers(self, db, actor, topic_id):
-        """Current waiting dossiers for both the topic pills and the Agents grid."""
-        owner = self._cover_owner(db, topic_id)
-        rows = sorted(self._pending_cover_waits(db, actor, topics=[topic_id]), key=lambda row: row["seq"])
+    def _waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, public_only=False):
+        """Current waiting dossiers for the topic pills, Agents grid, and agent view."""
+        topics = [topic_id] if topic_id is not None else None
+        rows = self._pending_cover_waits(db, actor, workspace_id=workspace_id, topics=topics)
+        if topics is not None:
+            rows = sorted(rows, key=lambda row: row["seq"])
+        owners = {}
         for row in rows:
+            if public_only and row["private_to"] is not None:
+                continue
+            topic = row["topic_id"]
+            if topic not in owners:
+                owners[topic] = self._cover_owner(db, topic)
+            owner = owners[topic]
             root = row["message_id"]
             cover = db.execute("SELECT value,actor_id,EXISTS (SELECT 1 FROM metadata WHERE key=? AND value=?) AS met "
                                "FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' "
@@ -321,7 +330,7 @@ class Covers:
 
     def _cover_waits_by_author(self, db, actor, topic_id):
         counts = {}
-        for row, authors in self._topic_waiting_dossiers(db, actor, topic_id):
+        for row, authors in self._waiting_dossiers(db, actor, topic_id=topic_id):
             for author in authors:
                 counts.setdefault(author, {"count": 0, "first": row["message_id"]})["count"] += 1
         return counts
