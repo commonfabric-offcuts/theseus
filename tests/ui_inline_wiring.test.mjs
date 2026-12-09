@@ -8612,6 +8612,54 @@ test('909 controls, Reader whitespace, outside text and modified clicks keep the
   await settle(); assert.equal(x.edits.length, 0);
 });
 
+test('744 an interrupted Reader click keeps its confirmed edit draft', async () => {
+  const x = await editFinish890(), { f } = x;
+  await openReader909(x);
+  const reader = readerText909(x), pending = defer(), requested = defer();
+  const command = f.api.command;
+  const draft = 'The confirmed edit draft';
+  f.api.command = async sent => {
+    const receipt = await command(sent);
+    if (sent.kind === 'message.edit_open') {
+      requested.resolve();
+      await pending.promise;
+      receipt.result.draft = draft;
+    }
+    return receipt;
+  };
+  reader.emit('click');
+  await requested.promise;
+  const opening = f.runObservation('openingWordEdit.work');
+  x.emit('wheel', reader.words);
+  pending.resolve();
+  await opening;
+  assert.equal(f.runObservation('messageEdit'), null);
+  assert.equal(f.reader.editing, undefined);
+  assert.deepEqual(x.commands.map(sent => sent.kind), ['message.edit_open', 'message.edit_close']);
+  assert.equal(f.runObservation('device890.held.value'), draft);
+});
+
+test('744 a pending own edit preserves another author’s selection interval', async () => {
+  const x = await editClick890({ author: 'another-person' });
+  x.click();
+  await settle();
+  x.f.runObservation(`globalThis.delayed744 = null; messageEdit = { id: 'own-pending' };
+    window.matchMedia = () => ({ matches: true });
+    messageEditPoint = () => ({ text: 'Exact', offset: 0 });
+    window.setTimeout = fn => { delayed744 = fn; };`);
+  x.click(x.words, { pointerType: 'mouse' });
+  assert.equal(x.opened(), 0, 'the first click still waits for native word selection');
+  x.click(x.words, { pointerType: 'mouse', detail: 2 });
+  x.f.runObservation('delayed744()');
+  await settle();
+  assert.equal(x.opened(), 0);
+  x.click(x.words, { pointerType: 'mouse' });
+  x.f.runObservation('delayed744()');
+  await settle();
+  assert.equal(x.opened(), 1, 'a single click keeps the existing Reader action');
+});
+
+
 async function openReader909(x) {
   await x.f.owners().marks.open(x.f.registry, { kind: 'message', id: x.item.id }, { opener: x.card });
   await settle();

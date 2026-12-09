@@ -1650,10 +1650,12 @@ const cardEditWords = target => {
   const words = target?.closest?.('.message-preview');
   return words?.parentElement?.classList.contains('message-card') && !editClickControl(target) ? words : null;
 };
+const messageEditShowing = () => Boolean(messageEdit?.host || reader?.editing);
+
 function editOwnWords(event, cardWords) {
   const previous = openingWordEdit;
   if (retired || !reader || !bootstrap || event.defaultPrevented || event.detail < 1 ||
-      messageEdit && (!previous || messageEdit.host || reader.editing)) return false;
+      messageEdit && (!previous || messageEditShowing())) return false;
   const presentation = reader.dialog.open ? readerTextEdit(event) : null;
   const words = presentation ? reader.sourceBody : cardWords;
   if (!words) return false;
@@ -1695,7 +1697,7 @@ function finishSecondEditPress(accept) {
 function editAfterClicks(runEdit, words, abandoned) {
   const gesture = readingGesture;
   window.setTimeout(() => {
-    if (readingGesture === gesture && words.isConnected && !retired && !messageEdit) runEdit();
+    if (readingGesture === gesture && words.isConnected && !retired && !messageEditShowing()) runEdit();
     else abandoned?.();
   }, editClickDelay);
 }
@@ -1766,7 +1768,7 @@ document.addEventListener('click', event => {
     const card = words.parentElement;
     const readyReply = cardReplies?.shown(card.dataset.id);
     const defer = readyReply && !mayEdit(feedMessages().get(card.dataset.id), editRights()) &&
-      !messageEdit && messageEditPoint(words, event.clientX, event.clientY);
+      !messageEditShowing() && messageEditPoint(words, event.clientX, event.clientY);
     if (defer || event.detail > 1) {
       event.stopImmediatePropagation();
       if (defer && event.detail === 1) {
@@ -5352,11 +5354,25 @@ async function editMessage(id, opener, point = null) {
   if (!ownsOpening() || messageEdit) { store.close(); return; }
   const writing = makeMessageEditWriting(id, p.source, store);
   const session = messageEdit = { id, writing, opener, opened, presentation: p };
-  // The edit mode shows only once the words kept on this device are read, and Core opened the session.
-  try { await writing.load(); await writing.start(); } catch (error) { messageEdit = null; writing.close(); reader.notice(error); return; }
-  if (point?.release) await point.release;
-  // A newer gesture or a moved Reader releases the acquired session once.
-  if (!ownsOpening()) { messageEdit = null; await writing.abandon(); writing.close(); return; }
+  const stillOpening = () => messageEdit === session && ownsOpening();
+  // The edit mode shows only once the device draft is read and Core opened the session.
+  try {
+    await writing.load();
+    if (stillOpening()) await writing.start();
+    if (point?.release) await point.release;
+  } catch (error) {
+    if (stillOpening()) reader.notice(error);
+    if (messageEdit === session) messageEdit = null;
+    writing.close();
+    return;
+  }
+  // A newer gesture or moved Reader releases the acquired session but keeps its draft.
+  if (!stillOpening()) {
+    if (messageEdit === session) messageEdit = null;
+    if (writing.started) await writing.abandon({ keepDraft: true });
+    writing.close();
+    return;
+  }
   const view = new MessageEdit({ host: $('message-edit'), writing, words: reader.sourceBody, doc: document,
     done: state => run(() => finishEdit(session, state)) });
   reader.notice('');

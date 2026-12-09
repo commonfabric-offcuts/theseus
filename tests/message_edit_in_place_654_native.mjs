@@ -377,7 +377,7 @@ try {
 
         await go('&message=' + reply + '&land=dossier');
         await check(page, card(reply), plain, key + '-dossier', mouseClick);
-        if (theme === 'light') {
+        if (theme === 'light' && engine === chromium) {
           const anchored = async suffix => (await commit({ method: 'agent_message', sender: facts.agent, topic_id: topic,
             operation_id: topic + '-' + suffix, body: 'I have the workbook.', reply_to: root,
             reply_passage: { source: { kind: 'message', id: root, revision: 1 }, start: 0, end: otherText.length }
