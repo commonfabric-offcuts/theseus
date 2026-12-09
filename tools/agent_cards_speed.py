@@ -56,7 +56,7 @@ def summary(side, quick):
             if "store_ms" in read:
                 store_ms.setdefault(view, []).append(read["store_ms"])
         readings[name] = dict(
-            topic=dict(zip(speed_checks.SOURCES, release_speed.sample_values(sample))),
+            topic=dict(zip(speed_checks.TOPIC_SOURCES, release_speed.sample_values(sample))),
             team_reads_per_minute=len(team) * 60000 / duration,
             roster_reads_per_minute=counts.get("workspace_team", 0) * 60000 / duration,
             team_http_errors=sum(read.get("status", 0) >= 400 for read in team),

@@ -119,7 +119,7 @@ def readings(checks, steps, started_ms=None, finished_ms=None):
             values = (step or {}).get("values", {}).get(source)
             if not values:
                 continue
-            value = median(values)
+            value = max(values) if source in speed_checks.HARD_LIMITS else median(values)
             detail = {"runs": values}
             words = "%g %s" % (value, check["unit"])
             if "speed_gate" in step:
