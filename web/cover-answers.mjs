@@ -30,7 +30,7 @@ export function paintCoverAnswerState(host, state) {
   const words = state?.slow ? 'Saving…' : state?.words ?? '';
   if (status.textContent !== words) status.textContent = words;
   const retry = host.querySelector('.cover-answer-retry');
-  if (retry) retry.hidden = state?.phase !== 'refused';
+  if (retry) retry.hidden = state?.phase !== 'refused' || !state.canRetry;
 }
 
 export function coverAnswers(doc, wait, context) {
@@ -91,7 +91,7 @@ export function coverAnswers(doc, wait, context) {
     const feedback = () => answerFeedback(doc, wait.ask_id, context.viewer, wait.revision);
     retry.onclick = event => {
       event.stopPropagation();
-      buttons.find(button => button.dataset.answer === feedback()?.selection)?.click();
+      if (!retry.hidden) buttons.find(button => button.dataset.answer === feedback()?.selection)?.click();
     };
     host.append(status, retry);
     watchAnswerFeedback(host, () => paintCoverAnswerState(host, feedback() ?? context.answerState));

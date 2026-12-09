@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AttemptError } from '../web/api.mjs';
 import { AskChoices } from '../web/ask-choice-controls.mjs';
-import { answerFeedback, answerRefusalWords, topicWaitFeedback, waitingAnswered } from '../web/answer-feedback.mjs';
+import { answerFeedback, answerRefusal, topicWaitFeedback, waitingAnswered } from '../web/answer-feedback.mjs';
 import { Reactions } from '../web/reactions.mjs';
 
 const authority = () => ({ authority_id: 'bound', authority_epoch: 1 });
@@ -144,11 +144,16 @@ test('a topic takes only the confirmed revision’s local wait out of its subtit
 });
 
 test('the answer refusal names the situation without displaying Core internals', () => {
-  assert.equal(answerRefusalWords({ code: 'REVISION_CONFLICT', current_versions: { message_revision: 2 } }),
-    'The question changed while you chose. Read it again, then choose.');
-  assert.equal(answerRefusalWords({ code: 'QUESTION_NOT_WAITING' }), 'This was already answered.');
-  assert.equal(answerRefusalWords({ code: 'AUTHORITY_CHANGED' }), "That didn't save. Try again.");
-  assert.equal(answerRefusalWords({ code: 'OTHER', message: 'Internal fixture detail' }), "That didn't save.");
+  assert.deepEqual(answerRefusal({ code: 'REVISION_CONFLICT', current_versions: { message_revision: 2 } }),
+    { words: 'The question changed while you chose. Read it again, then choose.', canRetry: false });
+  assert.deepEqual(answerRefusal({ code: 'QUESTION_NOT_WAITING' }),
+    { words: "This question isn't waiting anymore.", canRetry: false });
+  assert.deepEqual(answerRefusal({ code: 'QUESTION_NOT_WAITING', message: 'Reopen the stale Ask before answering' }),
+    { words: 'This question was closed as stale.', canRetry: false });
+  assert.deepEqual(answerRefusal({ code: 'AUTHORITY_CHANGED' }),
+    { words: "That didn't save. Try again.", canRetry: true });
+  assert.deepEqual(answerRefusal({ code: 'OTHER', message: 'Internal fixture detail' }),
+    { words: "That didn't save.", canRetry: false });
 });
 
 test('a confirming read retires the local choice so a later wait can show', async () => {

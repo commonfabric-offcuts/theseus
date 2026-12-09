@@ -1,7 +1,7 @@
 import { attemptOf, notTaken, NOT_TAKEN } from './api.mjs';
 import { timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
-import { answerFeedback, startAnswerFeedback, finishAnswerFeedback, answerRefusalWords } from './answer-feedback.mjs';
+import { answerFeedback, startAnswerFeedback, finishAnswerFeedback, answerRefusal } from './answer-feedback.mjs';
 
 const keyOf = row => JSON.stringify([row.ask_id, row.actor_id]);
 const exactOperation = (receipt, request) => receipt?.instance_id === request.instance_id &&
@@ -121,7 +121,7 @@ export class AskChoices {
       }
       if (!pending.confirmedReply) finishAnswerFeedback(pending.feedback, 'clear');
       if (pending.edited && !this.state(row) && exact && receipt.status === 'rejected' && receipt.error?.message) {
-        this.states.set(key, { notice: answerRefusalWords(receipt.error), anchor });
+        this.states.set(key, { notice: answerRefusal(receipt.error).words, anchor });
         changed();
       }
       return;
@@ -135,8 +135,8 @@ export class AskChoices {
       else this.states.delete(key);
       finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
     } else if (refused && recorded || !uncertain && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
-      const notice = answerRefusalWords(receipt?.error, { kind: missed?.kind, busy: missed?.kind === 'busy' });
-      this.states.set(key, { notice, refused: ordinal, revision: row.revision, anchor, ...(missed.kind === 'busy' ? { retry: request } : {}) });
+      const { words: notice, canRetry } = answerRefusal(receipt?.error, missed?.kind);
+      this.states.set(key, { notice, canRetry, refused: ordinal, revision: row.revision, anchor, ...(missed.kind === 'busy' ? { retry: request } : {}) });
       finishAnswerFeedback(pending.feedback, 'clear');
     } else {
       // An unrecorded reply describes this attempt alone. An earlier attempt
@@ -499,7 +499,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
         other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : 'Other…';
         other.disabled = Boolean(stalePending || busy || saved || unresolved && !check);
       }
-      retry.hidden = !active || !actionable || state?.revision !== row.revision || state?.refused === undefined;
+      retry.hidden = !active || !actionable || state?.revision !== row.revision || !state?.canRetry;
       if (close) close.disabled = Boolean(staleAct?.busy || staleAct?.done || busy || saved || unresolved);
       if (reopen) reopen.disabled = Boolean(staleAct?.busy || staleAct?.done);
       const notice = active ? words() : '';

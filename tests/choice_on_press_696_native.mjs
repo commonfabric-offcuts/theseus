@@ -136,7 +136,8 @@ try {
     const held = new Promise(resolve => { release = resolve; });
     const heldReads = new Promise(resolve => { releaseReads = resolve; });
     const changed = 'The question changed while you chose. Read it again, then choose.';
-    const diagnostic = 'Writing changed; preserve this attempt and reconcile';
+    const interrupted = "That didn't save. Try again.";
+    const diagnostic = 'Internal fixture diagnostic';
     await page.route('**/api/view', async route => {
       if (mode === 'candidate' && commandCount && ['message_acts', 'reactions', 'topic_messages'].includes(route.request().postDataJSON()?.name)) {
         pendingRead = true;
@@ -153,7 +154,7 @@ try {
         else await new Promise(resolve => setTimeout(resolve, 110));
         return route.fulfill({ status: 409, json: { instance_id: command.instance_id, operation_id: command.operation_id,
           kind, status: 'rejected', recorded: phone, result: null, affected: [], error: {
-            code: 'QUESTION_CHANGED', message: diagnostic, retryable: false,
+            code: mode === 'refusal' ? 'AUTHORITY_BUSY' : 'QUESTION_CHANGED', message: diagnostic, retryable: false,
           } } });
       }
       if (mode === 'edit') {
@@ -248,13 +249,14 @@ try {
         assert.ok(reason);
         await cover.getByText(changed, { exact: true }).waitFor();
         assert.equal(await cover.getByText(reason, { exact: true }).count(), 0);
+        assert.equal(await cover.getByRole('button', { name: 'Try again', exact: true }).count(), 0);
         await page.screenshot({ path: join(output, `${width}-${theme}-edit-refused.png`) });
         await page.waitForFunction(() => !document.querySelector('#messages button.ask-choice-chip[title="Ship"]'));
         assert.equal(await page.getByRole('button', { name: 'Try again', exact: true }).count(), 0);
         await cover.getByText(changed, { exact: true }).waitFor();
         assert.equal(await cover.getByText(reason, { exact: true }).count(), 0);
       } else if (mode === 'refusal') {
-        await group.getByText(changed, { exact: true }).waitFor();
+        await group.getByText(interrupted, { exact: true }).waitFor();
         await button.waitFor();
         assert.equal(await cover.locator('.cover-wait-met').count(), 0);
         if (!phone) assert.equal(await button.evaluate(node => node === document.activeElement), true);

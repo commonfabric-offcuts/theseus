@@ -10,7 +10,7 @@ import { revisionOf } from './message-edit-writing.mjs';
 // module keeps what the page has read of them, sends the person's own, and
 // paints the small line each card carries.
 import { attemptOf, notTaken, NOT_TAKEN } from './api.mjs';
-import { answerFeedback, startAnswerFeedback, finishAnswerFeedback, watchAnswerFeedback, answerRefusalWords } from './answer-feedback.mjs';
+import { answerFeedback, startAnswerFeedback, finishAnswerFeedback, watchAnswerFeedback, answerRefusal } from './answer-feedback.mjs';
 import { samePin } from './upload-state.mjs';
 
 const EMPTY = Object.freeze({ version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: 0 });
@@ -194,7 +194,7 @@ export function answerParts(doc, item, viewer, kind, { buttons = false, busy = f
       retry.type = 'button';
       retry.onclick = () => {
         const feedback = answerFeedback(doc, item.id, viewer, revisionOf(item));
-        if (feedback?.phase === 'refused') answer(item.id, feedback.selection);
+        if (feedback?.phase === 'refused' && feedback.canRetry) answer(item.id, feedback.selection);
       };
     } else cardAnswerControl(retry);
     watchAnswerFeedback(status, () => {
@@ -202,7 +202,7 @@ export function answerParts(doc, item, viewer, kind, { buttons = false, busy = f
       const words = feedback?.slow ? 'Saving…' : feedback?.words ?? '';
       if (status.textContent !== words) status.textContent = words;
       status.hidden = !words;
-      retry.hidden = feedback?.phase !== 'refused';
+      retry.hidden = feedback?.phase !== 'refused' || !feedback.canRetry;
       if (!buttons && !retry.hidden) retry.dataset.react = feedback.selection;
     });
     parts.push(status, retry);
@@ -373,8 +373,11 @@ export class Reactions {
     try {
       if (authorize && !uncertain) {
         try { await authorize(); } catch (error) {
-          if (current()) finishAnswerFeedback(feedback, 'refused', null, answerRefusalWords(error));
-          else finishAnswerFeedback(feedback, 'clear');
+          if (current()) {
+            const refusal = answerRefusal(error);
+            feedback.canRetry = refusal.canRetry;
+            finishAnswerFeedback(feedback, 'refused', null, refusal.words);
+          } else finishAnswerFeedback(feedback, 'clear');
           return null;
         }
         if (!current()) { finishAnswerFeedback(feedback, 'clear'); return null; }
@@ -410,7 +413,9 @@ export class Reactions {
       const missed = refused ? notTaken({ receipt }) : error && !receipt?.operation_id ? notTaken({ error }) : null;
       if (refused && receipt.recorded === true ||
           !uncertain && ['busy', 'restarted', 'conflict', 'refused'].includes(missed?.kind)) {
-        finishAnswerFeedback(feedback, 'refused', null, answerRefusalWords(receipt?.error, { kind: missed?.kind, busy: missed?.kind === 'busy' }));
+        const refusal = answerRefusal(receipt?.error, missed?.kind);
+        feedback.canRetry = refusal.canRetry;
+        finishAnswerFeedback(feedback, 'refused', null, refusal.words);
       } else {
         finishAnswerFeedback(feedback, 'uncertain', null, 'Connection interrupted, so whether that was saved is unknown. Press the same option again to check.');
       }

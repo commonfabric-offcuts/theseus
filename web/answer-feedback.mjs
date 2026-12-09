@@ -78,14 +78,20 @@ export function topicWaitFeedback(doc, topic, reader, revisionOfAsk = () => unde
   return pending.length === asks.length ? topic : { ...topic, asks: pending };
 }
 
-export function answerRefusalWords(error, { kind, busy } = {}) {
+export function answerRefusal(error, kind) {
   const { code, current_versions } = error ?? {};
   if (code === 'QUESTION_CHANGED' || code === 'CHOICE_REVISION_STALE' ||
       code === 'REVISION_CONFLICT' && Number.isSafeInteger(current_versions?.message_revision))
-    return 'The question changed while you chose. Read it again, then choose.';
-  if (code === 'QUESTION_NOT_WAITING' || code === 'ALREADY_ANSWERED') return 'This was already answered.';
-  if (busy || kind === 'restarted' || kind === 'conflict' ||
+    return { words: 'The question changed while you chose. Read it again, then choose.', canRetry: false };
+  if (code === 'QUESTION_NOT_WAITING') {
+    // This receipt's existing reason distinguishes a stale close from the
+    // other outcomes of QUESTION_NOT_WAITING. Core's Reopen control remains.
+    const stale = error.message === 'Reopen the stale Ask before answering';
+    const words = stale ? 'This question was closed as stale.' : "This question isn't waiting anymore.";
+    return { words, canRetry: false };
+  }
+  if (['busy', 'restarted', 'conflict'].includes(kind) ||
       ['AUTHORITY_CHANGED', 'AUTHORITY_BUSY', 'AUTHORITY_MISMATCH', 'REVISION_CONFLICT'].includes(code))
-    return "That didn't save. Try again.";
-  return "That didn't save.";
+    return { words: "That didn't save. Try again.", canRetry: true };
+  return { words: "That didn't save.", canRetry: false };
 }

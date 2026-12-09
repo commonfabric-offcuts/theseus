@@ -132,7 +132,8 @@ A matching recorded receipt settles the selection immediately. Background
 reads retire the local choice once they confirm the Ask’s answer and still
 reconcile later changes, including Unsend. A definite refusal restores the
 previous choices and explains what happened in the reader’s words. Try again
-is available while the pressed chip can still answer the same revision. When a receipt is unconfirmed, the selected option stays pending
+is available for a retryable refusal while the pressed chip can still answer
+the same revision. When a receipt is unconfirmed, the selected option stays pending
 and pressing the same option checks the original operation.
 
 ## Close a stale choice
