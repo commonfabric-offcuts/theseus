@@ -120,8 +120,10 @@ try {
       await press(reader.locator('#reader-close'));
       await reader.waitFor({ state: 'hidden' });
       if (!phone) {
-        await card.getByRole('button', { name: 'Pop out message' }).click();
-        const window = page.locator(`[data-floating-entry][data-id="${message}"]`);
+        await card.locator(':scope > .message-author').hover();
+        const toolbar = page.getByRole('toolbar', { name: 'This message' });
+        await toolbar.getByRole('button', { name: 'Pop out message' }).click();
+        const window = page.locator(`[data-window-message="${message}"]`);
         await window.locator('[data-emoji="🚀"][aria-pressed="true"]').waitFor();
         await window.locator('[data-emoji="🚀"]').click();
         await window.locator('[data-emoji="🚀"][aria-pressed="false"]').waitFor();
