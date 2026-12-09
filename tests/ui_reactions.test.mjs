@@ -65,6 +65,22 @@ test('a card\'s line counts its thumbs-up, names who, and offers the reader\'s o
   assert.equal(line(own).children[0].tagName, 'SPAN');
 });
 
+test('compact thumb chips use registered names for reactors missing from the page roster', () => {
+  const { doc, card: c } = card();
+  const archived = { actor_id: 'archived-reviewer', actor_name: 'Archive reviewer' };
+  const item = { id: 'm', author_id: 'aim-core', reactions: reactions({ thumbs: [archived] }) };
+  const options = { nameOf: () => 'Someone' };
+  paintReactions(c, item, 'tony', 'human', doc, null, options);
+  assert.equal(line(c).children[0].querySelector('.reaction-who').textContent, 'Archive reviewer');
+  assert.equal(line(c).children[0].title, 'Thumbs-up: Archive reviewer. Press to add yours.');
+
+  const theirThumb = { actor_id: 'tony' };
+  const updated = { ...item, reactions: reactions({ version: 4, thumbs: [archived, theirThumb] }) };
+  paintReactions(c, updated, 'tony', 'human', doc, null, options);
+  assert.equal(line(c).children[0].querySelector('.reaction-who').textContent, 'Archive reviewer, You');
+  assert.equal(line(c).children[0].title, 'Thumbs-up: Archive reviewer, you. Press to take yours off.');
+});
+
 test('a go-ahead ask offers the person it asks ✅ and 🚫, marks their answer, and says what others answered', () => {
   const ask = more => ({ id: 'a', author_id: 'aim-core', go_ahead: true, addressees: ['tony', 'dan'], reactions: reactions(more) });
   const paint = (item, viewer, kind = 'human') => {
