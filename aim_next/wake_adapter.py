@@ -14,7 +14,7 @@ import subprocess
 import time
 
 from .authority import AuthorityError, RunnerGuard
-from .contract import StoreError
+from .contract import PIPELINE_ITEM_TITLE_BYTES, StoreError
 from .profile import ProfileError, load_profile
 
 
@@ -644,6 +644,14 @@ def _claim(value):
             fields.add("source")
         if type(wake) is dict and wake.get("kind") in ("ship", "handoff"):
             fields.add("workspace")
+            if "next_item" in wake:
+                item = wake["next_item"]
+                if (not isinstance(item, dict) or set(item) != {"number", "title"}
+                        or type(item["number"]) is not int or item["number"] < 1
+                        or not isinstance(item["title"], str)
+                        or not 0 < len(item["title"].encode("utf-8")) <= PIPELINE_ITEM_TITLE_BYTES):
+                    raise RouteUnavailable("invalid_claim")
+                fields.add("next_item")
         if ("queue_item" in value or type(wake) is not dict
                 or set(wake) != fields
                 or wake["kind"] not in ("idle", "restart", "ship", "handoff") or type(wake["with_deliveries"]) is not bool

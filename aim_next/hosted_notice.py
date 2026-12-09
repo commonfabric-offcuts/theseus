@@ -60,6 +60,11 @@ def builder_notice(wake, announced_seq, deliveries=None, *, lane=None):
         task = (f"Read the current Next order in {name}. Take the first eligible item with {command}, "
                 "using your own lane in the clock file. If a sized pipeline's item has no size, set it with --size. "
                 "If Next changed, read the queue again.")
+        if wake.get("next_item"):
+            item = wake["next_item"]
+            title = " ".join(item["title"].split())
+            task += (f" Item {item['number']} ({title}) was first eligible when this offer was sent."
+                     " The take-next command decides which lane gets it.")
     elif wake["kind"] == "restart":
         why = "The Theseus runner restarted and the previous turn was interrupted."
         if wake["release"] is not None:

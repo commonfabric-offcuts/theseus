@@ -24,6 +24,9 @@ SUPERSEDED = "builder_wake_superseded.v1:"
 SHIP = "builder_wake_ship.v1:"
 SHIP_HANDED = "builder_wake_ship_handed.v1:"
 HANDOFF_HANDED = "builder_wake_handoff_handed.v1:"
+NEXT_HANDED = "builder_wake_next_handed.v1:"
+LEGACY_OFFER = "builder_wake_legacy_offer.v1:"
+NEXT_SOURCE = "next:"
 
 
 def record_turn_end(db, rows, now, status, error_code, observed, runner_token):
@@ -157,6 +160,12 @@ def record_ship(db, workspace, release, pieces):
 
 def lane_taken(db, workspace, lane):
     _clear_handoff_offer(db, lane, workspace)
+    legacy = _legacy_offer(db, lane)
+    if legacy and legacy["workspace"] == workspace:
+        queue_wake._save(db, LEGACY_OFFER + lane, dict(legacy, open=False))
+    handed = queue_wake._record(db, NEXT_HANDED + lane) or {}
+    if handed.pop(workspace, None) is not None:
+        queue_wake._save(db, NEXT_HANDED + lane, handed)
     pending = queue_wake._record(db, SHIP + lane)
     if not pending:
         return
@@ -182,10 +191,53 @@ def _clear_handoff_offer(db, actor, workspace):
         queue_wake._save(db, key, pending)
 
 
+def _next_identity(source):
+    if isinstance(source, str) and source.startswith(NEXT_SOURCE):
+        scope, _, number = source[len(NEXT_SOURCE):].rpartition(":")
+        workspace, _, event = scope.rpartition(":")
+        if workspace and event and number.isascii() and number.isdecimal():
+            return workspace, event, int(number)
+    return None
+
+
+def _legacy_offer(db, actor):
+    saved = queue_wake._record(db, LEGACY_OFFER + actor)
+    if saved:
+        return saved if saved["open"] else None
+    claim = queue_wake._record(db, CLAIM + actor)
+    if not claim or claim["notice"]["kind"] not in ("handoff", "ship"):
+        return None
+    source = claim["source"]
+    if _next_identity(source) is not None or not was_delivered(db, actor, source):
+        return None
+    # Older runners removed the offer on delivery. The retained claim still
+    # identifies the outcome and the verified event that made this lane free.
+    return dict(workspace=claim["notice"]["workspace"], event=source,
+                at_ms=claim["at_ms"], release=claim["notice"]["release"], open=True)
+
+
+def _lane_offer(db, actor, schedule, previous, workspace, item, event, at_ms, handed, release=None):
+    number = item["number"]
+    if number == handed.get("number") and event in handed.get("events", ()):
+        return None
+    source = f"{NEXT_SOURCE}{workspace}:{event}:{number}"
+    due = max(at_ms, schedule["claim_until_ms"] or 0)
+    if previous and previous["source"] == source:
+        finished = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
+                              (previous["attempt"],)).fetchone()
+        if finished is not None:
+            due = max(due, finished["finished_ms"] + delivery.REWAKE_MS)
+    return dict(actor=actor, due=due, record_due=0, source=source, piece=None,
+                notice=dict(kind="ship" if release is not None else "handoff", item=None, topic=None,
+                            workspace=workspace, release=release, next_item={"number": number, "title": item["title"]},
+                            with_deliveries=bool(schedule["pending_count"])))
+
+
 def _next_offer(store, db, actor):
     pending = queue_wake._record(db, SHIP + actor) or {}
     handoffs = queue_wake._record(db, HANDOFF_OFFER + actor) or {}
-    if not pending and not handoffs:
+    legacy = _legacy_offer(db, actor)
+    if not pending and not handoffs and not legacy:
         return None
     try:
         thread = store._hosted_thread(db, actor)
@@ -195,7 +247,10 @@ def _next_offer(store, db, actor):
     if schedule is None:
         return None
     workspaces = {workspace for ship in pending.values() for workspace in ship["workspaces"]} | handoffs.keys()
-    ready = set()
+    if legacy:
+        workspaces.add(legacy["workspace"])
+    ready = {}
+    handed = queue_wake._record(db, NEXT_HANDED + actor) or {}
     for workspace in sorted(workspaces):
         try:
             scope = store._workspace(db, actor, workspace)
@@ -214,42 +269,31 @@ def _next_offer(store, db, actor):
         releases = queue_wake._shipped(store, db) if pipeline["ships_in_releases"] else {}
         item, _ = store._next_startable(db, pipeline, releases)
         if item is not None:
-            ready.add(workspace)
+            ready[workspace] = item
     previous = queue_wake._record(db, CLAIM + actor)
-    for workspace in sorted(ready.intersection(handoffs)):
+    for workspace in sorted(ready.keys() & handoffs.keys()):
+        # The recorded handoff belongs to the lane. Its source piece can
+        # finish while the lane stays free, so only taking work clears it.
         handoff = handoffs[workspace]
-        row = db.execute(
-            "SELECT p.topic_id FROM pipeline_pieces p JOIN topics t ON t.id=p.topic_id "
-            "JOIN pipeline_stage_entries e ON e.piece_id=p.id AND e.left_ms IS NULL "
-            "WHERE p.id=? AND p.workspace_id=? AND t.archived=0 AND t.state<>'done' "
-            "AND (e.stage_id<>'build' OR e.seq=?)",
-            (handoff["piece"], workspace, handoff["entry"])).fetchone()
-        if row is None or store._clock_state(db, handoff["piece"])["lane"] != actor:
-            continue
-        source = f"handoff-{handoff['entry']}"
-        due = max(handoff["at_ms"], schedule["claim_until_ms"] or 0)
-        if previous and previous["source"] == source:
-            finished = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
-                                  (previous["attempt"],)).fetchone()
-            if finished is not None:
-                due = max(due, finished["finished_ms"] + delivery.REWAKE_MS)
-        return dict(actor=actor, due=due, record_due=0, source=source, piece=None,
-                    notice=dict(kind="handoff", item=None, topic=None, workspace=workspace,
-                                release=None, with_deliveries=bool(schedule["pending_count"])))
+        event = f"handoff-{handoff['entry']}"
+        offer = _lane_offer(db, actor, schedule, previous, workspace, ready[workspace],
+                            event, handoff["at_ms"], handed.get(workspace, {}))
+        if offer is not None:
+            return offer
     for number, ship in sorted(pending.items(), key=lambda entry: (entry[1]["at_ms"], int(entry[0]))):
-        eligible = sorted(ready.intersection(ship["workspaces"]))
-        if not eligible:
-            continue
-        source = _ship_source(number)
-        due = max(ship["at_ms"], schedule["claim_until_ms"] or 0)
-        if previous and previous["source"] == source:
-            finished = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
-                                  (previous["attempt"],)).fetchone()
-            if finished is not None:
-                due = max(due, finished["finished_ms"] + delivery.REWAKE_MS)
-        return dict(actor=actor, due=due, record_due=0, source=source, piece=None,
-                    notice=dict(kind="ship", item=None, topic=None, workspace=eligible[0],
-                                release=int(number), with_deliveries=bool(schedule["pending_count"])))
+        eligible = sorted(ready.keys() & set(ship["workspaces"]))
+        for workspace in eligible:
+            offer = _lane_offer(db, actor, schedule, previous, workspace, ready[workspace],
+                                _ship_source(number), ship["at_ms"], handed.get(workspace, {}), int(number))
+            if offer is not None:
+                return offer
+    if legacy and legacy["workspace"] in ready:
+        workspace = legacy["workspace"]
+        offer = _lane_offer(db, actor, schedule, previous, workspace, ready[workspace],
+                            legacy["event"], legacy["at_ms"], handed.get(workspace, {}), legacy["release"])
+        if offer is not None:
+            offer["legacy_offer"] = legacy
+            return offer
     return None
 
 
@@ -364,6 +408,8 @@ def routes_ready_for_release(routed, offers, now):
 
 
 def record_claim(db, offer, attempt, token, now):
+    if "legacy_offer" in offer:
+        queue_wake._save(db, LEGACY_OFFER + offer["actor"], offer["legacy_offer"])
     queue_wake._save(db, CLAIM + offer["actor"], dict(offer, attempt=attempt, token=token, at_ms=now))
 
 
@@ -386,9 +432,9 @@ def start_status(store, db, actor, token, now):
     current = offers(store, db, state, (actor,), now)
     # A verified release can arrive while native start is being prepared.
     # Its number is notice copy, so it cannot invalidate this continuation.
-    # New inbox traffic still has its own due delivery. It cannot invalidate
-    # a ship wake that already captured the current release and queue scope.
-    work_fields = (("kind", "workspace") if claim["notice"]["kind"] in ("ship", "handoff")
+    # New inbox traffic has its own due delivery. A free-lane offer stays
+    # current only while it names the same eligible item in the same outcome.
+    work_fields = (("kind", "workspace", "next_item") if claim["notice"]["kind"] in ("ship", "handoff")
                    else ("kind", "item", "topic", "with_deliveries"))
     matches = any(offer["source"] == claim["source"] and offer["piece"] == claim["piece"] and
                   all(offer["notice"].get(key) == claim["notice"].get(key) for key in work_fields) for offer in current)
@@ -396,6 +442,11 @@ def start_status(store, db, actor, token, now):
 
 
 def was_delivered(db, actor, source):
+    next_item = _next_identity(source)
+    if next_item is not None:
+        workspace, event, number = next_item
+        handed = (queue_wake._record(db, NEXT_HANDED + actor) or {}).get(workspace, {})
+        return handed.get("number") == number and event in handed.get("events", ())
     number = _ship_number(source)
     if number is not None:
         return queue_wake._record(db, SHIP_HANDED + actor) == number
@@ -418,23 +469,40 @@ def consume_superseded(db, actor, token):
 
 
 def record_delivery(db, actor, source, attempt, kind=None):
+    next_item = _next_identity(source)
+    if next_item is not None:
+        workspace, event, number = next_item
+        legacy = _legacy_offer(db, actor) or {}
+        restored = (workspace, event) == (legacy.get("workspace"), legacy.get("event"))
+        release = _ship_number(event)
+        if release is None:
+            handoff = (queue_wake._record(db, HANDOFF_OFFER + actor) or {}).get(workspace)
+            if not restored and (not handoff or event != f"handoff-{handoff['entry']}"):
+                return
+        else:
+            ship = (queue_wake._record(db, SHIP + actor) or {}).get(str(release), {})
+            if not restored and workspace not in ship.get("workspaces", ()):
+                return
+        key = NEXT_HANDED + actor
+        handed = queue_wake._record(db, key) or {}
+        prior = handed.get(workspace, {})
+        events = sorted(set(prior.get("events", ())) | {event})
+        current = db.execute("SELECT id FROM wake_attempts WHERE id IN (?,?) ORDER BY rowid DESC LIMIT 1",
+                             (attempt, prior.get("attempt"))).fetchone()
+        if current and current["id"] == prior.get("attempt") and prior["attempt"] != attempt:
+            handed[workspace] = dict(prior, events=events)
+        else:
+            handed[workspace] = dict(number=number, attempt=attempt, events=events)
+        queue_wake._save(db, key, handed)
+        return
     if isinstance(source, str) and source.startswith("handoff-"):
         queue_wake._save(db, HANDOFF_HANDED + actor, source)
-        pending = queue_wake._record(db, HANDOFF_OFFER + actor) or {}
-        for workspace, handoff in pending.items():
-            if source == f"handoff-{handoff['entry']}":
-                _clear_handoff_offer(db, actor, workspace)
-                break
         return
     number = _ship_number(source)
     if number is not None:
-        # Only the newest hand is needed for the current claim or native
-        # reservation. A hand removes that exact release from pending, and
-        # the immutable release write can never enqueue it again.
+        # A native reservation from an older runner names only the release.
+        # Keep its exact hand for reconciliation and leave the lane offer open.
         queue_wake._save(db, SHIP_HANDED + actor, number)
-        pending = queue_wake._record(db, SHIP + actor)
-        if pending and pending.pop(str(number), None) is not None:
-            queue_wake._save(db, SHIP + actor, pending)
         return
     previous = queue_wake._record(db, CLAIM + actor)
     if previous and previous["source"] == source:

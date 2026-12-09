@@ -471,6 +471,10 @@ Recording the exact freeze also frees the bound lane while the frozen piece
 waits to enter Review. Once the builder's current turn ends, the runner can
 offer that hosted seat a turn if the lane is still free and Next has an
 eligible item. The seat reads Next and uses the same atomic take-next command.
+A free lane's offer stays open until the lane binds work. When a different
+item becomes first eligible, the runner can offer that item even if the
+lane already received the earlier offer. The wake names the item and its
+title. The take-next command decides which lane takes it.
 A piece sent back to the lane for Build takes priority over the queue.
 
 ### Audit handoffs
