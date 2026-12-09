@@ -146,7 +146,7 @@ try {
         assert.equal(await message.inputValue(), words);
         if (width === 390) await press(send);
         else await message.press('Meta+Enter');
-        await day.getByText('Sent.', { exact: true }).waitFor();
+        await day.getByText('The reply comes back in that dossier.', { exact: false }).waitFor();
         const records = await fixture.control({ method: 'agent-day-messages' });
         assert.deepEqual(records.filter(record => record.body === words),
                          [{ body: words, to: ['agent-a'], reply_to: null, topic: 't1' }]);

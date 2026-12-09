@@ -1,3 +1,4 @@
+import { mixedWaitWords, waitWords } from './dossier-waits.mjs';
 import { actorName, paintActorChoice } from './actor-names.mjs';
 import { TeamInlineSetup } from './team-inline-setup.js';
 import { arrangeCardFocusRows, cardFocusRow, matchingCardControl } from './team-card-focus.js';
@@ -234,7 +235,7 @@ export class TeamCardViews {
       const waiting = page.waitSummary?.(row.actor_id);
       header.append(title);
       if (!page.topicAgents?.topicId && waiting?.count && waiting.first?.root_id)
-        header.append(page.button(row, 'for-you', `${waiting.count} for you`,
+        header.append(page.button(row, 'for-you', mixedWaitWords(waiting.wait_counts) || `${waiting.count} for you`,
           event => openAgent?.(row, { waiting: waiting.first.root_id, opener: event.currentTarget }), 'agent-card-for-you'));
     } else header.append(avatar, identity, status);
     card.append(header);
@@ -673,7 +674,9 @@ export class AgentCardWaits {
 
     const count = summary?.count ?? 0;
     const header = element(doc, 'div', 'agent-card-waits-head');
-    const heading = element(doc, 'h3', 'agent-card-waits-title', count ? `For you · ${count}` : 'For you');
+    const split = mixedWaitWords(summary?.wait_counts);
+    const heading = element(doc, 'h3', 'agent-card-waits-title', count ? `For you · ${split || count}` : 'For you');
+    heading.title = waitWords(summary?.wait_counts);
     heading.tabIndex = -1;
     header.append(heading);
     if (first && (count > 1 || !externalAgentLink)) {

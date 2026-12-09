@@ -40,7 +40,8 @@ class TeamAgentDayCase(ReaderCase):
         self.assertEqual(shown["ask_id"], ask)
         self.assertEqual(answer["waiting"]["items"][0]["reply_to"], ask)
         pill = self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})
-        self.assertEqual(pill["counts"]["waiting_by_author"]["agent-a"], {"count": 1, "first": root, "first_message_id": ask, "first_is_question": True})
+        self.assertEqual(pill["counts"]["waiting_by_author"]["agent-a"], {"count": 1, "first": root, "first_message_id": ask, "first_is_question": True,
+                          "wait_counts": {"questions": 1, "to_accept": 0}})
         self.assertEqual([row["root_id"] for row in answer["working"]["items"]], [work])
         self.assertEqual(answer["working"]["items"][0]["acts"]["cover"]["stands"], "The current work")
         self.assertNotIn(secret, json.dumps(answer))
@@ -66,7 +67,8 @@ class TeamAgentDayCase(ReaderCase):
         next_ask = ask(root, "Keep the title?", "The title is in the header.")
         last = ask(root, "Keep the timing?", "The timing includes setup.", recipients=("owner", "agent-b"))
         counts = lambda: self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]["waiting_by_author"]
-        self.assertEqual(counts()["agent-a"], {"count": 2, "first": root, "first_message_id": first, "first_is_question": True})
+        self.assertEqual(counts()["agent-a"], {"count": 2, "first": root, "first_message_id": first, "first_is_question": True,
+                           "wait_counts": {"questions": 2, "to_accept": 0}})
 
         waiting = self.view(wait_cards=True)["waiting"]
         self.assertEqual(waiting["count"], 2)

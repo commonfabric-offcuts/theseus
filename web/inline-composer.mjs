@@ -7,6 +7,7 @@ import { paintChoice, chosen, unnamed, sending, naming } from './whisper-choice.
 import { addressedTo } from './at-names.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { showLine } from './lines.mjs';
+import { showAgentSendReceipt } from './agent-send-receipt.mjs';
 import { ComposeBar } from './compose-bar.mjs';
 import { holdPlace } from './sheet-holder.mjs';
 import { currentImages, imageBarrier } from './upload-state.mjs';
@@ -176,7 +177,15 @@ export class InlineComposer {
     if (!cardReply) this.pencilInput = new PencilInput(this);
     this.input=new WritingInput({field:this.field,editor:()=>this.editor,admits:()=>this.admits(),readOnly:()=>this.state().readOnly,
       members:()=>this.members(),mentions:()=>this.kind==='message',
-      changed:editor=>{this.addressAgentDay(editor);this.callbacks.edit(editor,this.presentation);this.paintStatus();this.paintChoice();this.images?.update();}});
+      changed: editor => {
+        this.clearAgentSendReceipt?.();
+        this.addressAgentDay(editor);
+        this.callbacks.edit(editor, this.presentation);
+        this.paintStatus();
+        this.paintChoice();
+        this.images?.update();
+      },
+    });
     // #img lists the topic's recent images under the writing (image-pick.mjs).
     this.images = new ImagePick({ field: this.field, host: this.field,
       admits: () => this.admits() && !this.state().readOnly && Boolean(this.callbacks.images),
@@ -248,6 +257,7 @@ export class InlineComposer {
   $(name) { return this.root.querySelector(`#${this.prefix ?? 'inline-'}${name}`); }
   get editor() { return this.presentation?.editors.reply; }
   dispose() {
+    this.clearAgentSendReceipt?.();
     this.disposed = true; this.sendOpening = null; window.removeEventListener('focus', this.windowFocus);
     if (this.pencilKey) this.root.ownerDocument.removeEventListener('keydown', this.pencilKey, true);
     this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.setActive(false);
@@ -586,6 +596,7 @@ export class InlineComposer {
     this.useLayout(p.editors.reply.context.instanceId);
     // A name typed in To stays with the new message of the topic it was typed in.
     this.bar.writes(this.cardReply ? this.editor.key : p.topic.id);
+    this.clearAgentSendReceipt?.();
     this.field.disabled = false; showLine(this.$('notice'), '');
     this.$('destination').textContent = `To ${p.topic.title}`;
     if (keepOpen && this.mode === 'conversation') this.recoverConversationWriting();
@@ -594,6 +605,7 @@ export class InlineComposer {
   }
   // The composer could not load: it says why until Retry composer loads it.
   fail(error) {
+    this.clearAgentSendReceipt?.();
     this.root.hidden = false;
     this.field.disabled = true;
     for (const name of ['recipient-input', 'add-image', 'choose-image', 'send']) this.$(name).disabled = true;
@@ -614,7 +626,10 @@ export class InlineComposer {
     const next = `${body}${gap}${block}${source}\n\n`;
     editor.edit({ body: next, ...(coverLink ? {} : { quotes: [...editor.draft.quotes, quote] }),
       caret: { start: next.length, end: next.length, direction: 'none' } });
-    if (this.agentDay) this.addressAgentDay(editor);
+    if (this.agentDay) {
+      this.clearAgentSendReceipt?.();
+      this.addressAgentDay(editor);
+    }
     this.callbacks.edit(editor, p);
     this.drawEditor(); this.bar.fit();
     this.field.focus({ preventScroll: true });
@@ -638,6 +653,7 @@ export class InlineComposer {
   // A failure goes to the notice as the error itself (lines.mjs).
   notice(what, p = this.presentation, editor = this.editor) {
     if (this.presentation !== p || this.editor !== editor || !this.admits(p, editor)) return;
+    this.clearAgentSendReceipt?.();
     this.noticeVersion = (this.noticeVersion ?? 0) + 1;
     showLine(this.$('notice'), what);
   }
@@ -822,7 +838,7 @@ export class InlineComposer {
     return addressedToAgentDay(draft, id) || agentDayWritingIsEmpty(editor);
   }
 
-  showAgentDay(host, { id, name, current, leave }) {
+  showAgentDay(host, { id, name, current, leave, openSent }) {
     const editor = this.editor;
     const fits = editor && this.agentDayDraftFits(editor, id);
     if (this.agentDay?.host === host && this.agentDay.editor === editor && fits) {
@@ -837,7 +853,7 @@ export class InlineComposer {
     if (this.agentDay || this.sheet?.open || this.naming.sheet.open || this.bar.typedName ||
         !this.admits() || this.pageBusy() || this.root.hidden) return false;
     if (!fits || editor.submissions?.some(item => !item.detached && ['preparing', 'prepared'].includes(item.status))) return false;
-    this.agentDay = { id, name, current, leave, host, editor, placeholder: this.field.placeholder };
+    this.agentDay = { id, name, current, leave, openSent, host, editor, placeholder: this.field.placeholder };
     this.root.dataset.agentDayComposer = '';
     this.bar.fold();
     this.mode = this.kind = 'message';
@@ -852,6 +868,7 @@ export class InlineComposer {
   hideAgentDay(host) {
     const day = this.agentDay;
     if (day?.host !== host) return;
+    this.clearAgentSendReceipt?.();
     this.agentDay = null;
     delete this.root.dataset.agentDayComposer;
     this.bar.fold(); this.images?.close(); this.input?.mentions?.close();
@@ -878,7 +895,10 @@ export class InlineComposer {
       this.notice('Start with the message text. This form already addresses the agent.', p, editor);
       return;
     }
-    if (this.agentDay) this.addressAgentDay(editor);
+    if (this.agentDay) {
+      this.clearAgentSendReceipt?.();
+      this.addressAgentDay(editor);
+    }
     const dossierSend = this.cardReply && this.callbacks.captureSend?.(p);
     // The writing goes as the choice shows: a whisper, or a tell or ask that says so, to
     // whom the line said; Core records a leading @name's members itself (addressing.py).
@@ -958,7 +978,15 @@ export class InlineComposer {
       !editor.authorityRecovery && !result.detached && this.noticeVersion === noticeVersion;
     if (!current()) return;
     if (this.cardReply) return this.callbacks.sent?.(p, result);
-    if (this.agentDay) { this.notice('Sent.', p, editor); return; }
+    if (this.agentDay) {
+      const day = this.agentDay, message = result.receipt?.result?.message_id;
+      if (!message || !day.current()) return;
+      this.clearAgentSendReceipt?.();
+      this.clearAgentSendReceipt = showAgentSendReceipt(this.$('notice'), {
+        agent: day.name, topic: p.topic, message, open: day.openSent,
+      });
+      return;
+    }
     const doc = this.root.ownerDocument, focused = this.root.contains(doc.activeElement), popped = this.popped, opener = this.popOpener;
     this.bar.fold();
     if (this.sheet?.open) {

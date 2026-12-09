@@ -616,8 +616,9 @@ class Team(TeamOutputs):
                     covered_topics.add(topic_id)
 
         waiting = []
+        wait_counts = {"questions": 0, "to_accept": 0}
         wait_cards = args.get("wait_cards", False)
-        for row, authors in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=not wait_cards):
+        for row, authors, kind in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=not wait_cards):
             sources = authors.get(member)
             if not sources or withheld(row["message_id"]):
                 continue
@@ -632,6 +633,7 @@ class Team(TeamOutputs):
                     raise
                 titles[topic_id] = _prefix(topic["title"].encode("utf-8")[:1025])[0]
             covered_topics.add(topic_id)
+            wait_counts[kind] += 1
             root = row["message_id"]
             if wait_cards:
                 priority = 0 if root == focus else 1 + int(topic_id != here["id"])
@@ -684,6 +686,8 @@ class Team(TeamOutputs):
                 answer[kind] = (self._team_agent_wait_page(db, actor, rows, cursor)
                                 if kind == "waiting" and wait_cards
                                 else self._team_agent_cover_page(db, actor, titles, rows, cursor))
+                if kind == "waiting":
+                    answer[kind]["wait_counts"] = wait_counts
         return answer
 
     def _view_workspace_team_cards(self, db, actor, args):
@@ -925,7 +929,7 @@ class Team(TeamOutputs):
                 or self._actor_kind(db, actor) != "human"):
             return {}
         waiting = {}
-        for dossier, authors in self._waiting_dossiers(db, actor, topic_id=topic["id"]):
+        for dossier, authors, kind in self._waiting_dossiers(db, actor, topic_id=topic["id"]):
             count_here = sum(len(sources) for sources in authors.values())
             for author, sources in authors.items():
                 if author not in members:
@@ -935,8 +939,9 @@ class Team(TeamOutputs):
                     first = self._team_wait_row(db, actor, source, wait, preview)
                     first.update(root_id=dossier["message_id"], order=[dossier["seq"], 0],
                                  more_here=count_here - 1)
-                    waiting[author] = {"count": 0, "first": first}
+                    waiting[author] = {"count": 0, "first": first, "wait_counts": {"questions": 0, "to_accept": 0}}
                 waiting[author]["count"] += 1
+                waiting[author]["wait_counts"][kind] += 1
         return waiting
 
     def _team_wait_row(self, db, actor, source, wait, preview):
@@ -948,7 +953,7 @@ class Team(TeamOutputs):
         result = db.execute("SELECT " + ASK_COLUMNS + "," + words("m", chars=280, plain=True) + " AS prompt "
                             "FROM messages m WHERE m.id=?", (source["id"],)).fetchone()
         prompt = " ".join((result["prompt"] or "").split())
-        row["text"] = wait["text"] or prompt or "Open the message"
+        row["text"] = wait.get("text") or prompt or "Open the message"
         if wait.get("ask_id"):
             action = next((answer for answer in ask_rows(db, actor, source["id"], [actor])
                            if answer["actor_id"] == actor and answer["answer"] is None), {})
@@ -969,13 +974,15 @@ class Team(TeamOutputs):
         if not members or self._closed(db, workspace) is not None or self._actor_kind(db, actor) != "human":
             return {}
         waits = {}
-        for dossier, authors in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=True):
+        for dossier, authors, kind in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=True):
             if withheld(dossier["message_id"]):
                 continue
             order = [dossier["seq"], 0]
             for author in authors.keys() & members:
-                summary = waits.setdefault(author, {"count": 0, "first": None})
+                summary = waits.setdefault(author, {"count": 0, "first": None,
+                                                    "wait_counts": {"questions": 0, "to_accept": 0}})
                 summary["count"] += 1
+                summary["wait_counts"][kind] += 1
                 if summary["first"] is None or order < summary["first"]["order"]:
                     summary["first"] = {"root_id": dossier["message_id"], "order": order}
         return waits

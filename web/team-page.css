@@ -621,6 +621,39 @@
 }
 dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 [data-agent-day-composer] .sheet-close { display: none; }
+#inline-notice:has(.agent-send-receipt) {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  background: var(--soft);
+  color: var(--ink);
+  border-color: var(--line);
+}
+.agent-send-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 .35em;
+}
+.agent-send-destination {
+  display: flex;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: nowrap;
+}
+.agent-send-destination > span {
+  min-inline-size: 0;
+  max-inline-size: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-send-destination > span:first-child {
+  flex-shrink: 0;
+  max-inline-size: min(40%, 24ch);
+}
+.agent-send-receipt a {
+  color: var(--accent);
+  white-space: nowrap;
+}
 .agent-day-feedback { color: var(--muted); font-size: .85rem; }
 .agent-day-feedback:empty { display: none; }
 .agent-day-columns {

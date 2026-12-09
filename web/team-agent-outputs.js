@@ -1,5 +1,7 @@
 import { arrangeCardFocusRows, cardFocusRow } from './team-card-focus.js';
 import { paintFileTile } from './file-tile.mjs';
+import { bindImageTile } from './image-window-links.mjs';
+import { isPictureAttachment } from './api.mjs';
 import { datedTime } from './times.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 
@@ -58,6 +60,7 @@ export function renderAgentOutputTiles(doc, outputs, { openPdf, onError = () => 
     const href = outputHref(row, doc.baseURI);
     const tile = doc.createElement(href ? 'a' : 'span');
     if (href) tile.href = href;
+    if (href && row.kind === 'file' && isPictureAttachment(row.attachment)) bindImageTile(tile, row);
     paintFileTile(doc, tile, {
       name: compact && row.kind === 'release' ? String(row.release) : row.title,
       kind: outputLabel(row), time: outputDate(doc, row.recorded_ms, compact && row.kind === 'release'),

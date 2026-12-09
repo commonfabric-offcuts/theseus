@@ -1,3 +1,4 @@
+import { mixedWaitWords, waitWords } from './dossier-waits.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { drawChoiceMessage } from './choice-message.mjs';
 import { coverAnswers } from './cover-answers.mjs';
@@ -288,7 +289,9 @@ export class TeamAgentDay {
     group.cards = seen;
     group.count = page.count;
     group.cursor = page.next_cursor;
-    group.heading.textContent = `${sections[section]} · ${page.count}`;
+    const split = section === 'waiting' && mixedWaitWords(page.wait_counts);
+    group.heading.textContent = `${sections[section]} · ${split || page.count}`;
+    group.heading.title = section === 'waiting' ? waitWords(page.wait_counts) : '';
     group.empty.hidden = Boolean(page.count);
     group.more.hidden = page.next_cursor == null;
     group.more.disabled = false;

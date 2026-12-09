@@ -43,6 +43,7 @@ try {
       ask_wait: { root_id: root, cover_revision: initial.cover_revision,
         questions: [{ actor_id: actor, text: ask, options: ['Use Room A', 'Use Room B'], default: 'Use Room A', reason: null }] },
     } });
+    const { message_id: other } = await post('-other', 'Leave this message alone.');
     const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme,
       hasTouch: width === 390, reducedMotion: 'reduce' });
     try {
@@ -93,6 +94,22 @@ try {
       assert.deepEqual(sizes[1], sizes[2], 'Bring back and More use matching glyphs');
       assert.equal(await toggle.locator('.message-window-preview').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
       assert.equal(reads.slice(startReads).filter(read => read?.args?.dossier_id === root || read?.name === 'dossier_cover').length, 0);
+
+      const more = popup.locator('.message-window-actions > .message-window-more');
+      const coverMenu = page.getByRole('menu', { name: 'This cover' });
+      const otherCard = page.locator(`#messages .message-card[data-id="${other}"]`);
+      await more.click();
+      await coverMenu.waitFor();
+      await otherCard.locator('.message-preview').click();
+      await coverMenu.waitFor({ state: 'hidden' });
+      assert.equal(await otherCard.locator('.card-reply-composer').count(), 0, 'dismissing cover More leaves the message idle');
+      assert.equal(await page.locator('#reader').evaluate(node => node.open), false);
+      await page.screenshot({ path: join(output, variant + '-cover-more-dismissed.png') });
+      await more.click();
+      await coverMenu.waitFor();
+      await page.keyboard.press('Escape');
+      await coverMenu.waitFor({ state: 'hidden' });
+      assert.ok(await more.evaluate(node => node === node.ownerDocument.activeElement));
 
       const answer = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'message.choose');
       await inside.getByRole('button', { name: 'Use Room B' }).click();

@@ -1,3 +1,4 @@
+import { waitTotal, validWaitCounts } from './dossier-waits.mjs';
 import { closingTopics, projectClosingTopics } from './topic-close-projection.mjs';
 import { validCardId } from './card-details.mjs';
 import { currentImages, imageBarrier, uploadWork } from './upload-state.mjs';
@@ -557,7 +558,7 @@ export class TopicRail {
     // pointer's hover and a click under way stay on what they were on.
     const standing = waitsOn(item).length || item.asks?.length ? stateTitle(item, this.reader, this.nameOf) : null;
     const worker = item.work?.by ? this.nameOf?.(item.work.by) : null;
-    const shows = JSON.stringify([item.title, item.unread, item.addressed, item.state, item.waiting_on, item.asks, item.state_note, item.work, standing, worker]);
+    const shows = JSON.stringify([item.title, item.unread, item.addressed, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts, standing, worker]);
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
       link.textContent = item.title;
@@ -566,7 +567,8 @@ export class TopicRail {
       const seen = link.title;
       link.title = seen ? `${item.title} · ${seen}` : item.title;
     }
-    if (Number.isSafeInteger(item.cover_waiting) && item.cover_waiting > 0) link.setAttribute('data-cover-waiting', '');
+    const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
+    if (Number.isSafeInteger(waiting) && waiting > 0) link.setAttribute('data-cover-waiting', '');
     else link.removeAttribute('data-cover-waiting');
     link.href = routeHref(Number.isSafeInteger(item.unread) && item.unread > 0
       ? topicTarget(item.id, null, 'unread') : topicTarget(item.id, this.question(item.id), 'waiting'));
