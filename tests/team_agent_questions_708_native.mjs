@@ -89,6 +89,18 @@ try {
       await press(card(third).getByRole('button', { name: 'Change', exact: true }));
       await card(third).waitFor({ state: 'detached' });
       await count(0);
+
+      const { source: privateWait } = await fixture.control({ method: 'agent-question-private-wait' });
+      await count(1);
+      assert.equal(await badge.getAttribute('title'), 'Go to Builder’s oldest wait to you');
+      await card(privateWait).getByRole('heading', { name: /Please check the private plan\./ }).waitFor();
+      await press(card(privateWait).getByRole('button', { name: 'Reply', exact: true }));
+      const reader = page.locator('#reader:modal');
+      await reader.waitFor();
+      await reader.locator('#writing-body').waitFor();
+      await reader.locator('#intent-row [data-intent=whisper][aria-pressed=true]').waitFor({ state: 'attached' });
+      await page.keyboard.press('Escape');
+      await reader.waitFor({ state: 'hidden' });
       assert.deepEqual(errors, []);
       results.push({ width, theme, touch, one: first, multi: [first, second, third], badgeBox });
     } catch (error) {

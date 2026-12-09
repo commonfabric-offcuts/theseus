@@ -642,7 +642,8 @@ and its open waits on the reader in that outcome. The page sends
 dossier count. A card shows the original question, the asking message’s
 context, and the answer controls. Its dossier link opens at the exact
 message. The topic pill’s separate number uses the same count within that
-topic and opens the oldest waiting message.
+topic and opens the oldest waiting message. A private dossier wait is
+visible only to its own readers and replies keep their private audience.
 The current topic’s waits come first. When supplied, `focus_wait` puts
 the waits in that dossier first if they are still open for this reader and
 agent. The working group shows live covers. Both groups report their count

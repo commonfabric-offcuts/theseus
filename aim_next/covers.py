@@ -368,10 +368,10 @@ class Covers:
             for author, entries in authors.items():
                 summary = counts.setdefault(author, {"count": 0, "first": row["message_id"]})
                 summary["count"] += 1
-                oldest = min(entries.values(), key=lambda entry: entry[0]["seq"])[0]
+                oldest, wait, _ = min(entries.values(), key=lambda entry: entry[0]["seq"])
                 if author not in positions or oldest["seq"] < positions[author]:
                     positions[author] = oldest["seq"]
-                    summary["first_message_id"] = oldest["id"]
+                    summary.update(first_message_id=oldest["id"], first_is_question=bool(wait.get("ask_id")))
         return counts
 
     def _topic_agent_attention(self, db, actor, topic_id):

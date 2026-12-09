@@ -329,6 +329,17 @@ def main():
                         second = ask(other, "Keep the new title?", "Look at the title in the sidebar.", "agent-a", 1)
                         third = ask(other, "Keep the timing?", "Check the timing in both themes.", "agent-a", 2, ("owner", "agent-b"))
                         answer = {"root": other, "second": second, "third": third}
+                elif request["method"] == "agent-question-private-wait":
+                    now = int(time.time() * 1000)
+                    root = case.post("Private planning", ms=now, addressees=["agent-a"], whisper=True)
+                    source = case.post("Please check the private plan.", ms=now + 1, actor="agent-a", reply_to=root,
+                        addressees=["owner"], whisper=True, reply_without_quote="This replies to the private plan.")
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": root})
+                    case.committed(case.command("stack.cover", {
+                        "nature": "Tracking",
+                        "waiting": [{"text": "Read this", "default": "Leave open", "message_id": source}],
+                    }, {"message_id": root}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                    answer = {"source": source}
                 elif request["method"] == "agent-card-waits":
                     now = int(time.time() * 1000)
 

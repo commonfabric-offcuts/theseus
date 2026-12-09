@@ -3570,7 +3570,8 @@ function paintTopicAgentAttention(name, counts) {
     badge.hidden = !visible;
     if (visible) {
       const count = String(wait.count);
-      const tip = `Go to ${name.textContent}’s oldest question to you`;
+      const oldest = wait.first_is_question ? 'question' : 'wait';
+      const tip = `Go to ${name.textContent}’s oldest ${oldest} to you`;
       if (badge.textContent !== count) badge.textContent = count;
       name.dataset.agentWaiting = count;
       badge.title = tip;

@@ -92,7 +92,7 @@ class CoverQuoteCase(CoverCase):
         ask_a = ask("agent-a", "First question")
         ask_b = ask("agent-b", "Second question")
         args = {"topic_id": "t1"}
-        expected = {author: {"count": 1, "first": root, "first_message_id": message}
+        expected = {author: {"count": 1, "first": root, "first_message_id": message, "first_is_question": True}
                     for author, message in (("agent-a", ask_a), ("agent-b", ask_b))}
         self.assertEqual(self.store.view("owner", "topic_opening", args)["feed"]["counts"]["waiting_by_author"], expected)
         self.assertEqual(self.store.view("owner", "topic_unread", {**args, "agent_attention": True})

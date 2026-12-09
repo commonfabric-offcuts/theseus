@@ -617,23 +617,28 @@ class Team(TeamOutputs):
 
         waiting = []
         wait_cards = args.get("wait_cards", False)
-        for row, authors in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=True):
-            sources = [entry for entry in authors.get(member, {}).values() if entry[0]["private_to"] is None]
+        for row, authors in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=not wait_cards):
+            sources = authors.get(member)
             if not sources or withheld(row["message_id"]):
                 continue
             topic_id = row["topic_id"]
             if topic_id not in titles:
                 # An agent can write a cover without sending a message in its topic.
-                topic = self._topic(db, actor, topic_id)
+                try:
+                    topic = self._topic(db, actor, topic_id)
+                except Refusal as error:
+                    if error.code == "FORBIDDEN":
+                        continue
+                    raise
                 titles[topic_id] = _prefix(topic["title"].encode("utf-8")[:1025])[0]
             covered_topics.add(topic_id)
             root = row["message_id"]
             if wait_cards:
                 priority = 0 if root == focus else 1 + int(topic_id != here["id"])
                 waiting.extend(dict(root_id=root, topic_id=topic_id, source=entry,
-                                    position=(priority, entry[0]["seq"])) for entry in sources)
+                                    position=(priority, entry[0]["seq"])) for entry in sources.values())
             else:
-                reply_to = min(sources, key=lambda entry: entry[0]["seq"])[0]["id"]
+                reply_to = min(sources.values(), key=lambda entry: entry[0]["seq"])[0]["id"]
                 position = (0, -row["seq"]) if root == focus else (int(topic_id != here["id"]), row["seq"])
                 waiting.append(dict(root_id=root, topic_id=topic_id, reply_to=reply_to, position=position))
 
