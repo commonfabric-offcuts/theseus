@@ -148,6 +148,18 @@ export async function sample(browser, server, delayed = false) {
   } finally { await context.close(); }
 }
 
+export async function archiveOpen(browser, server) {
+  const { origin, actor, instance, archive_topic } = server;
+  const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
+  try {
+    await context.addInitScript(instrument, { actor, instance });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    await page.goto(origin + '/?topic=' + archive_topic);
+    return await openTrace(page, archive_topic, 'cold');
+  } finally { await context.close(); }
+}
+
 export async function samplePage(page, server, delayed, { keyboardJump = false } = {}) {
   await page.goto(server.origin + '/?topic=' + server.target_topic);
   const cold = await openTrace(page, server.target_topic, 'cold');
