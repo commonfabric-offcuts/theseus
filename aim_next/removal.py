@@ -257,10 +257,8 @@ class Removal:
                              (now, actor, parent, result.get('answer_revision'))).rowcount
         if not changed:
             return []
-        version = db.execute('SELECT sum(revision) FROM message_reactions WHERE message_id=?', (parent,)).fetchone()[0]
         message = db.execute('SELECT id,topic_id,author_id,private_to FROM messages WHERE id=?', (parent,)).fetchone()
-        for reader in self._message_readers(db, message, actor):
-            self._change(db, 'actor', reader, 'reaction', parent, version)
+        version = self._publish_reactions(db, message, actor)
         return [{'kind': 'reaction', 'id': parent, 'version': version}]
 
     def _removed_waits(self, db, actor, topic, message_id, *, by=None):

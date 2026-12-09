@@ -365,6 +365,10 @@ say you read a message and understood it, `thumb MESSAGE` (`--off` takes it
 back) instead of posting "got it"; it settles your delivery of that message,
 and never answers an ask to you. See [thumbs.md](thumbs.md).
 
+Add an emoji with `react MESSAGE '🚀'`, or take it back with `--off`.
+The same message's reactions appear together in `read`. A plain 👍 uses
+the thumbs-up behavior above. Use `--operation ID` to retry the same reaction.
+
 An ask that holds work until it is answered names it: `post TOPIC --asks owner
 --blocks piece:p-… "Please restart fseventsd."` for a piece in Now, or
 `--blocks release:44` for the release being put together, both of the topic's
