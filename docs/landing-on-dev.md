@@ -181,20 +181,32 @@ ref and directory identity; a detached checkout has a null ref. Keep this
 initial record when retrying a landing. Entries from older specifications
 with only a path and head stay in the retained-work list when the copy is
 still present. List separate evidence directories in `cleanup.evidence`.
-The ordinary landing attempt records the carry checkout’s path, head, ref
-and directory identity before running its checks. Publication removes that
+The ordinary attempt and judged landing folder record the carry checkout’s
+path, head, ref and directory identity. Publication removes that
 copy after verification, including on a publication retry, while the
 recorded checkout still matches. Both removal paths retain a checkout when
 another unshipped landing has a legacy declaration at its path or a carry
 receipt that identifies the same checkout.
 
-The final publication step verifies the item’s release record through the
-bound CLI. It removes the declared clean checkouts, records their removal and
-prunes the registrations in live. The newest two deployments keep their
-evidence. Older evidence and disposable landing attempts are removed only
-after that release’s own dossier and card publication is recorded. The
-currently publishing release’s receipts and attempt stay available through
-that run. Publication records, backups and landing specifications are retained.
+The final publication step matches the saved verification to the bound
+release record. It removes declared clean checkouts and compacts the verified
+release's attempt and rehearsal directories to small receipts. It keeps files
+still needed by a publication retry and records any active evidence it could
+not retire. Legacy evidence without the stronger verification receipt still
+follows the older-deployment archive window.
+
+The same pass removes the pre-merge bundle named by the verified landing.
+It keeps the newest receipt-backed pre-deploy bundle whose database and
+media match the backup manifest. Superseded verified bundles go under
+`release-backups/` on `archive_root`, where their checksummed copies expire
+after 24 hours. If a configured drive is unavailable, the local originals
+stay in place. Without an overflow setting, the pass removes superseded
+verified bundles locally. Unverified and in-use bundles stay available.
+
+Both backup entry points estimate space for the snapshot before writing it.
+Below 50 GB projected free they retire eligible released work, then measure
+again. Below 47 GB projected free they refuse and report space used by the
+largest known release directories on that volume.
 
 After a source freeze is accepted, the CLI records the hosted checkout and
 Git ref for that piece. Pass `--work-copy PATH` to register
