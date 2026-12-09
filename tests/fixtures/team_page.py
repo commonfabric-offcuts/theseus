@@ -15,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
+from aim_next import delegation
 from aim_next.hosted_seats import ACTIVE_LIMIT
 from aim_next.hosted_prompts import _write as write_applied_prompt
 from aim_next.profile import write_profile
@@ -411,6 +412,37 @@ def main():
                             case.committed(case.command("stack.cover",
                                 {"payload": {"text": text, "kind": "page", "message_id": pending}},
                                 {"message_id": pending}, {"cover_revision": pending_cover["cover_revision"]}, actor="agent-a"))
+                elif request["method"] == "window-header-case":
+                    now = int(time.time() * 1000)
+                    url = "https://example.test/" + ("long-" * 20)[:99]
+                    words = "Could you review " + url
+                    message = case.post(words, ms=now, actor="agent-a", intent="ask", addressees=["owner"],
+                                        divergence_reason="The link is a separate fixture Ask.",
+                                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [
+                                            {"actor_id": "owner", "text": words, "options": ["Ready", "Later"],
+                                             "default": "Later", "reason": None}]})
+                    root = case.post("A cover with some selectable body text.", ms=now + 1, actor="agent-a",
+                                     divergence_reason="A separate window header fixture.")
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": root})
+                    state = "| Slot | Work |\n| --- | --- |\n| Now | Check the header |"
+                    case.committed(case.command("stack.cover", {"nature": "Check", "stands":
+                        "Next: 2 items can start. This is selectable cover text.", "sections": {"how": state}},
+                        {"message_id": root}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                    with patch.object(delegation, "ENABLED", True):
+                        case.committed(case.command("workspace.delegation_set", {"writer_id": "agent-a", "present": True},
+                            {"workspace_id": "w1"}))
+                        credited = case.committed(case.store.command("agent-a", {
+                            "v": 1, "instance_id": case.store.instance_id, "operation_id": "window-header-delegated",
+                            "kind": "message.post", "for_actor": "owner", "for_workspace": "w1",
+                            "target": {"topic_id": "t1"}, "expected": {"authority": case.pin},
+                            "args": {"body": "The writer opens their own agent card.",
+                                     "divergence_reason": "A separate delegated header fixture."},
+                        }))["message_id"]
+                    answer = {"message": message, "cover": root, "credited": credited, "url": url}
+                elif request["method"] == "window-header-reply":
+                    now = int(time.time() * 1000)
+                    answer = case.post("A newer note in this window.", ms=now, actor="agent-a",
+                                       reply_to=request["root"], reply_without_quote="Exercise a live window repaint.")
                 elif request["method"] == "record-dossier-preview-release":
                     answer = case.store.record_release({"release": 9, "commit": "%040x" % 9,
                         "items": [request["item"]], "deployed_at": (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat(), "source": "deploy"})

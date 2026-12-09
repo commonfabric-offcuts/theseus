@@ -2452,7 +2452,6 @@ const messageCards = {
         const name = event?.target?.closest?.(item.writer_id ? '.delegated-for' : '.author-name');
         if (card.closest('[data-floating-entry]') && event?.target?.closest?.('.author-name, .delegated-for')) {
           event.stopPropagation();
-          if (name?.hasAttribute('data-window-agent-trigger')) openWindowAgentCard(item, name.parentElement);
           return;
         }
         if (name && item.author_kind === 'agent') return run(() => showMessageAuthorInAgents(item, card));
@@ -3708,25 +3707,14 @@ function paintCardAuthor(author, item) {
     agentName?.setAttribute('data-open-agent', '');
   }
   const floating = Boolean(author.closest('[data-floating-entry]'));
-  const pill = item.writer_id ? principal : author.querySelector('.author-name');
-  if (floating && pill?.matches('[data-open-agent]') && agentHasWindowCard(item)) {
-    pill.dataset.windowAgentTrigger = '';
-    pill.tabIndex = 0;
-    pill.setAttribute('role', 'button');
-    pill.setAttribute('aria-haspopup', 'dialog');
-    pill.setAttribute('aria-label', `Open ${displayActor(item.author_id)}’s agent card`);
-    pill.setAttribute('aria-expanded', String(windowAgentCard?.anchor() === pill));
-    pill.onkeydown = event => {
-      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
-          event.repeat || event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      event.stopPropagation();
-      openWindowAgentCard(item, author);
-    };
-  } else if (pill?.dataset?.windowAgentTrigger !== undefined || floating && principal) {
-    for (const attribute of ['data-window-agent-trigger', 'role', 'tabindex', 'aria-haspopup', 'aria-expanded', 'aria-label'])
-      pill.removeAttribute(attribute);
-    pill.onkeydown = null;
+  const writer = author.querySelector('.author-name');
+  if (floating) {
+    wireWindowAgentPill(writer, messageWriter(item));
+    if (principal && !wireWindowAgentPill(principal, item.author_kind === 'agent' ? item.author_id : null))
+      unwireWindowAgentPill(principal);
+  } else {
+    for (const pill of [writer, principal])
+      if (pill?.dataset?.windowAgentTrigger !== undefined) unwireWindowAgentPill(pill);
   }
   if (!floating && principal && item.author_id !== bootstrap.actor) {
     principal.tabIndex = 0;
@@ -7439,6 +7427,7 @@ async function initialize() {
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
       coverUpdate: cover => refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowHeader: true }),
       paintAuthor: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item),
+      paintAgentPill: wireWindowAgentPill,
       closeAgentCard: closeWindowAgentCard,
     });
     layer.addEventListener('contextmenu', messageContextMenu);
@@ -9004,9 +8993,49 @@ function topicAgentWaitingAt() {
   return views?.dossierPaging?.agentAttentionAt;
 }
 
-function agentHasWindowCard(item) {
-  return item.author_kind === 'agent' && !actorSeatEnded(item.author_id) &&
-    outcomeMembers?.some(member => member.actor_id === item.author_id);
+function agentHasWindowCard(actor) {
+  return Boolean(actor && !actorSeatEnded(actor) &&
+    outcomeMembers?.some(member => member.actor_id === actor && member.kind === 'agent'));
+}
+
+function unwireWindowAgentPill(pill) {
+  for (const attribute of ['data-window-agent-trigger', 'data-window-agent-actor', 'role', 'tabindex',
+    'aria-haspopup', 'aria-expanded', 'aria-label']) pill.removeAttribute(attribute);
+  pill.onclick = pill.onkeydown = pill.onpointerdown = null;
+}
+
+function wireWindowAgentPill(pill, actor, anchor = () => pill) {
+  if (!pill) return false;
+  if (!agentHasWindowCard(actor)) {
+    if (pill.hasAttribute('data-window-agent-trigger')) unwireWindowAgentPill(pill);
+    return false;
+  }
+  pill.dataset.windowAgentTrigger = '';
+  pill.dataset.windowAgentActor = actor;
+  const currentAnchor = () => {
+    const target = anchor();
+    return target?.dataset.windowAgentActor === actor ? target : null;
+  };
+  pill.tabIndex = 0;
+  if (pill.localName !== 'button') pill.setAttribute('role', 'button');
+  pill.setAttribute('aria-haspopup', 'dialog');
+  pill.setAttribute('aria-label', `Open ${displayActor(actor)}’s agent card`);
+  pill.setAttribute('aria-expanded', String(windowAgentCard?.anchor() === pill));
+  pill.onpointerdown = event => {
+    if (event.button === 0 && event.pointerType === 'mouse') pill.setPointerCapture(event.pointerId);
+  };
+  pill.onclick = event => {
+    event.stopPropagation();
+    openWindowAgentCard(actor, currentAnchor);
+  };
+  if (pill.localName !== 'button') pill.onkeydown = event => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+        event.repeat || event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    event.stopPropagation();
+    openWindowAgentCard(actor, currentAnchor);
+  };
+  return true;
 }
 
 function closeWindowAgentCard(surface) {
@@ -9024,19 +9053,18 @@ function readTopicAgentCard(name, args, options) {
   return readAgentDetails(name, args, options);
 }
 
-function openWindowAgentCard(item, author) {
+function openWindowAgentCard(actor, anchor) {
   const topicId = topic?.id, workspace = topic?.workspace_id, access = listAccessEpoch;
-  const anchor = () => author.querySelector('[data-window-agent-trigger]');
   if (windowAgentCard && windowAgentCard.anchor() === anchor()) {
     windowAgentCard.close(true);
     return;
   }
   const valid = () => topic?.id === topicId && access === listAccessEpoch && !topicAgents && !retired && !topicUnavailable &&
-    !shell.peopleFenced && !api.signedOut && !authorityReviewPending() && agentHasWindowCard(item);
+    !shell.peopleFenced && !api.signedOut && !authorityReviewPending() && agentHasWindowCard(actor);
   if (!valid() || !anchor()?.getClientRects().length) return;
   closeWindowAgentCard();
   windowAgentCard = new WindowAgentCard({
-    anchor, agent: item.author_id, name: displayActor(item.author_id), valid, shell, live,
+    anchor, agent: actor, name: displayActor(actor), valid, shell, live,
     read: async (foreground, signal) => {
       const answer = checkedView(await api.view('workspace_team', { workspace_id: workspace, topic_id: topicId, card_locations: true },
         { readClass: foreground ? 'foreground' : 'background', signal }), bootstrap.instance_id);
@@ -9045,7 +9073,7 @@ function openWindowAgentCard(item, author) {
       return answer;
     },
     readSingle: (name, args, options) => readTopicAgentCard(name,
-      { workspace_id: workspace, actor_ids: [item.author_id], allow_missing: true, ...args }, options),
+      { workspace_id: workspace, actor_ids: [actor], allow_missing: true, ...args }, options),
     waiting: topicAgentWaiting, waitingAt: topicAgentWaitingAt,
     onClose: () => { windowAgentCard = null; },
     topicAgents: {
