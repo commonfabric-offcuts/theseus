@@ -1,6 +1,7 @@
 // Images while writing (item 121): the #img list that picks one of the
 // topic's recent images, the thumbnail on each image row, and whether the
 // image button can say "Paste image".
+import { presentImage } from './image-window-links.mjs';
 import { shownTime } from './times.mjs';
 import { keepTop, revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
@@ -75,6 +76,7 @@ function keep(key, blob) {
 // person's gesture. Nothing is read or written and no parent act also runs.
 export function openThumbnail(image, event) {
   if (!image?.src || image.hidden || !image.isConnected) return false;
+  if (event && presentImage(event, image, image.parentElement?.imageWindowSource)) return true;
   event?.preventDefault(); event?.stopPropagation();
   window.open(image.src, '_blank', 'noopener');
   return true;
@@ -143,7 +145,7 @@ const show = (image, picture, row, inlineName, alt) => {
   picture.images.add(image); image.src = picture.url; image.hidden = false;
   image.tabIndex = 0; image.setAttribute('role', 'link');
   image.alt = alt ?? 'Open image in a new tab';
-  image.title = 'Open image in a new tab';
+  image.title = row.imageWindowSource ? 'Open image' : 'Open image in a new tab';
   if (inlineName) inlineCardImage(row, image, inlineName);
 };
 // A thumbnail in the row, at its start unless place(image) puts it elsewhere:
@@ -155,9 +157,10 @@ const show = (image, picture, row, inlineName, alt) => {
 // later, behind every read that is not (readInTurn). One that brings none
 // leaves its row, so the row's next paint reads the picture again.
 export function paintThumb(row, key, load, place = image => row.prepend(image), {
-  later = false, inlineName = null, alt, linkModifiers = false, cardControl = false,
+  later = false, inlineName = null, alt, linkModifiers = false, cardControl = false, imageSource,
 } = {}) {
   letGo();
+  if (imageSource?.source_ref?.kind === 'message') row.imageWindowSource = imageSource;
   let image = row.querySelector(':scope > img.image-thumb');
   if (image?.dataset.key === key) { if (!inlineName) place(image); return; }
   if (image?.dataset.cardImageControl !== undefined) {
@@ -168,8 +171,14 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
   image = node(row.ownerDocument, 'img', undefined, 'image-thumb'); image.alt = ''; image.dataset.key = key; image.hidden = true;
   if (cardControl) image.dataset.cardImageControl = '';
   image.onclick = event => {
-    if (linkModifiers && (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)) return;
+    if (linkModifiers && !row.imageWindowSource && (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)) return;
     openThumbnail(image, event);
+  };
+  image.onauxclick = event => { if (event.button === 1) presentImage(event, image, row.imageWindowSource); };
+  // On macOS the browser can turn a primary Ctrl-click into a contextmenu
+  // event. A secondary press still opens the image's context menu.
+  image.oncontextmenu = event => {
+    if (event.ctrlKey && event.button === 0) presentImage(event, image, row.imageWindowSource);
   };
   image.onkeydown = event => {
     if (event.key === 'Enter') openThumbnail(image, event);

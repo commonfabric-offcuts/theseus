@@ -18,6 +18,17 @@ test('998 reads the exact authorized source and delegates byte verification; rej
  const read=h.view;h.view=async()=>({instance_id:'i1',source_ref:image.source_ref,attachments:[]});await assert.rejects(verifiedImage(h,image,()=>true));
  h.view=read;let current=true;h.api.media=async()=>{current=false;return{blob:new Blob(['x'])};};await assert.rejects(verifiedImage(h,image,()=>current),/changed/);
 });
+test('710 opens raster attachments from before the inline flag was introduced',async()=>{
+ const {h}=setup();const legacy={...image.attachment,inline:false};
+ h.view=async()=>({instance_id:'i1',source_ref:image.source_ref,topic_id:'t1',attachments:[legacy]});
+ const reads=[];
+ h.api.media=async(...args)=>{reads.push(args);return{blob:new Blob(['png'],{type:'image/png'}),inline:true};};
+ await verifiedImage(h,image,()=>true);
+ assert.deepEqual(reads,[['i1',legacy,image.source_ref,{messagePicture:true}]]);
+ legacy.removal={kind:'retracted'};
+ await assert.rejects(verifiedImage(h,image,()=>true));
+ assert.equal(reads.length,1);
+});
 test('998 clipboard write begins in the gesture with a promised PNG; refusal is an error',async()=>{
  let resolve,called=false;const blob=new Promise(r=>resolve=r), nav={clipboard:{write:items=>{called=true;return items[0].data['image/png'];}}};
  class Item{constructor(data){this.data=data;}}
