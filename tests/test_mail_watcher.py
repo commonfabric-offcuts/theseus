@@ -337,11 +337,13 @@ class MailWatcherTest(unittest.TestCase):
             ('too-large.pdf', 30), ('first.pdf', 25), ('second.pdf', 24),
             ('third.pdf', 24), ('fourth.pdf', 24), ('over-total.pdf', 4), ('after-total.pdf', 1),
         ]
+        message.add_attachment(b'not an image', maintype='image', subtype='png', filename='bad-image.png')
         for name, size in files:
             message.add_attachment(b'x' * size, maintype='application', subtype='pdf', filename=name)
         with patch.object(watcher, 'ATTACHMENT_BYTES', 25), patch.object(watcher, 'EMAIL_ATTACHMENT_BYTES', 100):
             preview, _, attachments = watcher.message_preview(message.as_bytes())
         self.assertNotIn('logo.png', preview)
+        self.assertIn('bad-image.png (Not attached: unreadable attachment)', preview)
         self.assertIn('too-large.pdf (Not attached: over 25 MB)', preview)
         self.assertIn('over-total.pdf (Not attached: over 100 MB total)', preview)
         self.assertIn('after-total.pdf (Not attached: over 100 MB total)', preview)

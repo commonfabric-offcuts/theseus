@@ -32,10 +32,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
-from aim_next.contract import StoreError
+from aim_next.contract import Refusal, StoreError
 from aim_next.mail_delivery import (
     ATTACHMENT_BYTES, EMAIL_ATTACHMENT_BYTES, REQUEST_NOTE_LIMIT, REQUEST_SUBJECT_LIMIT, WATCHER, normalized_address,
 )
+from aim_next.media import _verified_inline
 from aim_next.profile import ProfileError, load_profile
 
 
@@ -461,6 +462,8 @@ def collect_attachments(message, *, truncated):
         reason = None
         if truncated:
             reason = 'email exceeded the preview limit'
+        elif message.defects:
+            reason = 'unreadable attachment'
         else:
             data = part.get_payload(decode=True)
             cid = str(part.get('Content-ID', '')).strip().removeprefix('<').removesuffix('>')
@@ -478,8 +481,14 @@ def collect_attachments(message, *, truncated):
             else:
                 if len(content_type) > 127 or not MEDIA_TYPE.fullmatch(content_type):
                     content_type = 'application/octet-stream'
-                files.append(MailAttachment(name, content_type, data))
-                total += len(data)
+                try:
+                    _verified_inline(content_type, data)
+                except Refusal:
+                    # A bad declared image must not block every later UID.
+                    reason = 'unreadable attachment'
+                else:
+                    files.append(MailAttachment(name, content_type, data))
+                    total += len(data)
         labels.append(name if reason is None else f'{name} (Not attached: {reason})')
     return labels, files
 
