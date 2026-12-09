@@ -134,13 +134,16 @@ def retire_locked(root, overflow, overflow_configured, namespace, specs, release
             continue
         try:
             if verified_publication(folder, row, instance_id):
-                records.append((folder, *recorded_bundles(folder, row, root)))
+                records.append((row["release"], folder, *recorded_bundles(folder, row, root)))
         except (OSError, ValueError, KeyError, TypeError) as error:
             result['retained'].append({'path': str(folder), 'reason': str(error)})
 
-    candidates = sorted({entry for _, entry, _ in records}, reverse=True)
+    # The release number is assigned by the bound board. Local backup
+    # filenames can move backwards after a clock correction.
+    candidates = sorted(((number, *bundle) for number, _, bundle, _ in records),
+                        key=lambda entry: entry[0], reverse=True)
     with ExitStack() as retained:
-        for path, digest in candidates:
+        for number, path, digest in candidates:
             if not path.exists() and not path.is_symlink():
                 continue
             try:
@@ -153,12 +156,13 @@ def retire_locked(root, overflow, overflow_configured, namespace, specs, release
                 continue
             result['rollback'] = str(path)
             rollback = path
+            rollback_release = number
             break
         else:
             return result
 
-        for folder, replacement, premerge in records:
-            if premerge is None or replacement[0] > rollback:
+        for number, folder, _, premerge in records:
+            if premerge is None or number > rollback_release:
                 continue
             path, digest = premerge
             if not path.exists() and not path.is_symlink():
@@ -183,8 +187,8 @@ def retire_locked(root, overflow, overflow_configured, namespace, specs, release
                 result['removed'].append(str(path))
             except (backup.RecoveryError, OSError, ValueError) as error:
                 result['retained'].append({'path': str(path), 'reason': str(error)})
-        for path, digest in candidates:
-            if path >= rollback or (not path.exists() and not path.is_symlink()):
+        for number, path, digest in candidates:
+            if number >= rollback_release or path == rollback or (not path.exists() and not path.is_symlink()):
                 continue
             if overflow_configured and overflow is None:
                 result['retained'].append({'path': str(path), 'reason': 'Backup overflow is unavailable'})
@@ -200,7 +204,7 @@ def retire_locked(root, overflow, overflow_configured, namespace, specs, release
             except (backup.RecoveryError, OSError, ValueError) as error:
                 result['retained'].append({'path': str(path), 'reason': str(error)})
         if overflow is not None:
-            expire_archived(root, overflow / namespace, {path.name for path, _ in candidates}, result)
+            expire_archived(root, overflow / namespace, {path.name for _, path, _ in candidates}, result)
     return result
 
 

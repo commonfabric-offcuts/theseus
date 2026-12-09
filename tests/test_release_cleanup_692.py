@@ -30,7 +30,7 @@ class ReleasedBackups(unittest.TestCase):
         self.specs, self.releases = [], {}
         self.instance = fixture.store.instance_id
 
-    def released(self, item, release, day, *, verified=True):
+    def released(self, item, release, day, *, verified=True, backup_time='121000'):
         folder = self.work / f'{item}-land'
         (folder / 'deploy').mkdir(parents=True)
         (folder / 'publish-run').mkdir()
@@ -41,7 +41,7 @@ class ReleasedBackups(unittest.TestCase):
         self.specs.append((folder, {'release': release, 'items': [item]}))
         self.releases[release] = dict(proof, source='deploy', evidence=str(folder / 'deploy'))
         premerge = self.fixture.backup(name=self.root / f'pre-merge-{item}-202612{day:02}T120000')
-        deploy = self.fixture.backup(name=self.root / f'pre-deploy-202612{day:02}T121000')
+        deploy = self.fixture.backup(name=self.root / f'pre-deploy-202612{day:02}T{backup_time}')
         (folder / 'BACKUP-VERIFIED.json').write_text(json.dumps(dict(premerge, verified=True)))
         (folder / 'deploy' / '04-backup.json').write_text(json.dumps({
             'exit': 0, 'path': deploy['bundle_path'], 'stdout': json.dumps(deploy)}))
@@ -64,6 +64,15 @@ class ReleasedBackups(unittest.TestCase):
         request = self.fixture.request(backup=current)
         self.fixture.api().activate(request)
         self.assertEqual(self.fixture.records(request['candidate_path']), self.fixture.records(self.fixture.path))
+
+    def test_verified_release_order_wins_when_the_local_clock_moves_back(self):
+        first_pre, first = self.released(691, 583, 8, backup_time='015500')
+        second_pre, second = self.released(692, 584, 8, backup_time='011000')
+        result = self.clean()
+        self.assertEqual(result['rollback'], second['bundle_path'])
+        self.assertEqual(set(result['removed']), {str(first_pre), str(second_pre), first['bundle_path']})
+        self.assertTrue(Path(second['bundle_path']).is_dir())
+        self.assertEqual(self.clean()['removed'], [])
 
     def test_an_unavailable_drive_and_a_held_bundle_keep_the_local_original(self):
         _old_pre, old = self.released(691, 583, 7)
@@ -90,8 +99,8 @@ class ReleasedBackups(unittest.TestCase):
         self.assertFalse(destination.exists())
 
     def test_a_damaged_newer_rollback_cannot_displace_the_previous_point(self):
-        _older_pre, older = self.released(691, 583, 7)
-        newer_pre, newer = self.released(692, 584, 8)
+        _older_pre, older = self.released(691, 583, 8, backup_time='015500')
+        newer_pre, newer = self.released(692, 584, 8, backup_time='011000')
         (Path(newer['bundle_path']) / 'data.sqlite3').write_bytes(b'broken')
         result = self.clean()
         self.assertEqual(result['rollback'], older['bundle_path'])

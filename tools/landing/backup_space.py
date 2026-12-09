@@ -37,8 +37,8 @@ def allocated(path):
         return None
 
 
-def largest_folders(instance, settings, volume):
-    paths = [instance / 'backups', instance / 'data.sqlite3.media', instance / 'data.sqlite3',
+def largest_folders(instance, settings, volume, database):
+    paths = [instance / 'backups', database.with_name(database.name + '.media'), database,
              host_work.temp_scope(instance)[0], Path('/private/tmp')]
     if settings:
         paths.append(Path(settings.get('cleanup_root') or settings['work']))
@@ -100,7 +100,8 @@ def guard(instance, *, settings=None, database=None):
     if folder.is_symlink():
         raise ValueError('The backup directory must not be a symlink')
     volume = folder if folder.is_dir() else instance
-    cost = expected_bytes(database or instance / 'data.sqlite3', volume)
+    database = database or instance / 'data.sqlite3'
+    cost = expected_bytes(database, volume)
     first = shutil.disk_usage(volume).free
     result = {'free_before': first, 'estimated_backup_bytes': cost, 'projected_free': first - cost}
     if result['projected_free'] >= TARGET:
@@ -118,7 +119,7 @@ def guard(instance, *, settings=None, database=None):
     free = shutil.disk_usage(volume).free
     result.update(free_after=free, projected_free=free - cost)
     if result['projected_free'] < MINIMUM:
-        result['largest_folders_bytes'] = largest_folders(instance, settings, volume)
+        result['largest_folders_bytes'] = largest_folders(instance, settings, volume, database)
         raise InsufficientSpace(result)
     return result
 

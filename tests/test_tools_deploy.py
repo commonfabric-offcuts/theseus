@@ -16,10 +16,12 @@ import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
 import itertools
 import random
+from types import SimpleNamespace
 from unittest import mock
 
 from aim_next import admin, cli, outcome_rules, pipeline_state, speed_checks, supervisor as runner_supervisor
 from aim_next.contract import Refusal
+from aim_next.profile import profile_bytes
 from tools import deploy, known_reds, release_check, releases
 import test_agent_cli
 from test_pipeline_steering import PipelineCase
@@ -42,7 +44,7 @@ class DeployCase(unittest.TestCase):
             (self.instance / name / "pid.json").write_text(json.dumps({"pid": pid}))
             if last:
                 (self.instance / name / "stdout.log").write_text('{"event": "acquired"}\n' + last + "\n")
-        (self.instance / "tony.profile.json").write_text(json.dumps({"instance_id": "i-1"}))
+        self.server_database(self.instance / "data.sqlite3")
         self.raw = {"live": str(base / "live"), "instance": str(self.instance), "server_profile": "tony.profile.json",
                     "port": 5192, "runner_profile": "agent.profile.json",
                     "runner_id": "runner-01", "routes": "routes.json",
@@ -55,6 +57,13 @@ class DeployCase(unittest.TestCase):
         self.kills = []
         self.summary = base / "summary.json"
         self.summary.write_text(json.dumps(summary()))
+
+    def server_database(self, database):
+        path = self.instance / "tony.profile.json"
+        binding = {"authority_path": str((self.instance / "authority.json").resolve()),
+                   "authority_id": "fixture-authority", "authority_epoch": "fixture-epoch"}
+        path.write_bytes(profile_bytes(database.resolve(), "i-1", "fixture-server", binding))
+        path.chmod(0o600)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -789,6 +798,38 @@ class Restarting(DeployCase):
 
 
 class FullDeploy(Restarting):
+    def test_predeploy_refuses_when_the_profile_database_exceeds_the_space_floor(self):
+        database = self.instance / "workspace.sqlite3"
+        with database.open("wb") as stream:
+            stream.truncate(3_000_000_000)
+        self.assertFalse((self.instance / "data.sqlite3").exists())
+        self.server_database(database)
+        with mock.patch.object(deploy.backup_space.shutil, "disk_usage",
+                               return_value=SimpleNamespace(free=49_000_000_000)), \
+                mock.patch.object(deploy.backup_space, "landing_settings", return_value=None), \
+                mock.patch.object(deploy.backup_space.host_work, "sweep_test_temp", return_value={}) as prune, \
+                mock.patch.object(deploy, "take_backup", side_effect=AssertionError("must refuse before the backup")):
+            with self.assertRaisesRegex(deploy.Refused, "Backup disk guard"):
+                self.run_deploy(FakeHost(self.config))
+        receipt = json.loads((self.evidence / "04-backup-admission.json").read_text())
+        self.assertEqual(receipt["projected_free"], 46_000_000_000)
+        self.assertIn(str(database.resolve()), receipt["largest_folders_bytes"])
+        self.assertEqual(self.kills, [])
+        prune.assert_called_once_with(self.instance.resolve())
+
+    def test_schema_change_rechecks_the_admitted_database_before_stopping(self):
+        def fallback(_config, _destination, _verify, *, candidate, database):
+            self.assertEqual(candidate, SHA)
+            self.assertEqual(database, self.instance.resolve() / "data.sqlite3")
+            self.server_database(self.instance / "moved.sqlite3")
+            return subprocess.CompletedProcess([], 0, stdout='{"skip":"schema_change"}', stderr='')
+
+        with mock.patch.object(deploy, "take_backup", side_effect=fallback) as copy:
+            with self.assertRaisesRegex(deploy.Refused, "database changed after backup admission"):
+                self.run_deploy(FakeHost(self.config))
+        copy.assert_called_once()
+        self.assertEqual(self.kills, [])
+
     def test_a_deploy_restarts_both_from_the_config_and_verifies_the_new_server(self):
         host = FakeHost(self.config)
         try:
@@ -802,6 +843,7 @@ class FullDeploy(Restarting):
         # The backup reads the server's profile, the one bound to the database.
         backup = host.ran("-c")[0][-1]
         self.assertIn(repr(str(self.config.server_profile)), backup)
+        self.assertIn("if str(p.db_path) != %r:" % str(self.instance.resolve() / "data.sqlite3"), backup)
         self.assertNotIn(str(self.config.runner_profile), backup)
         server, runner = self.started
         self.assertEqual(self.first_line("run-server-04")["argv"], deploy.server_argv(self.config)[3:])
