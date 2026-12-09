@@ -4,6 +4,7 @@ import concurrent.futures
 import fcntl
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -11,7 +12,7 @@ import unittest
 from unittest import mock
 
 from aim_next.contract import Refusal
-from aim_next import media as media_module
+from aim_next import media as media_module, migrations
 from reader_fixture import ReaderCase
 
 
@@ -207,6 +208,110 @@ class MediaCase(ReaderCase):
         # A shared attachment is readable without granting its uploader's
         # private status or allowing a new independent attachment by ID.
         self.rejected(self.status(actor="outsider"), "FORBIDDEN")
+
+    def test_edit_can_append_ready_png_without_changing_the_words(self):
+        data = (Path(__file__).parent / "fixtures" / "media" / "one.png").read_bytes()
+        self.ready("old-image", data, content_type="image/png")
+        self.ready("new-image", data, content_type="image/png")
+        self.participation("outsider", True)
+        sent = self.send("Keep these words", ["outsider"], attachments=[{"id": "old-image"}])
+        source = {"kind": "message", "id": sent["id"]}
+        old_attachment = self.source(source)["attachments"][0]
+        self.source(source, actor="outsider")
+
+        result = self.committed(self.command(
+            "message.edit", {"body": "Keep these words", "attachments": [{"id": "old-image"}, {"id": "new-image"}]},
+            target={"message_id": sent["id"]}, expected={"message_revision": 1},
+        ))
+        self.assertEqual(result["revision"], 2)
+        revised = self.source(source, actor="outsider")
+        self.assertEqual(revised["body"], "Keep these words")
+        self.assertEqual([image["id"] for image in revised["attachments"]], ["old-image", "new-image"])
+        self.assertEqual(revised["attachments"][0], old_attachment)
+        with self.open({"media_id": "new-image", "source_ref": source}, actor="outsider") as resource:
+            self.assertEqual(self.read_all(resource), data)
+
+        deliveries = self.store.view("outsider", "deliveries", {})["items"]
+        correction = next(item["correction"] for item in deliveries if item.get("correction"))
+        self.assertEqual(correction, {"revision": 2, "added_images": ["fixture.txt"]})
+        self.assertEqual(self.sql("SELECT media_id FROM message_file_carriers WHERE message_id=? ORDER BY media_id",
+                                  (sent["id"],)), [("new-image",), ("old-image",)])
+        self.assertEqual(self.sql("SELECT media_id FROM attachment_sources WHERE source_id=? ORDER BY media_id",
+                                  (sent["id"],)), [("new-image",), ("old-image",)])
+
+    def test_edit_images_retain_original_order_and_use_post_limits(self):
+        data = (Path(__file__).parent / "fixtures" / "media" / "one.png").read_bytes()
+        for image in ("first-image", "second-image", "new-image"):
+            self.ready(image, data, content_type="image/png")
+        self.participation("outsider", True)
+        self.ready("foreign-image", data, actor="outsider", content_type="image/png")
+        self.begin("pending-image", data, content_type="image/png")
+        self.ready("plain-file")
+        old = [{"id": "first-image"}, {"id": "second-image"}]
+        sent = self.send("Original words", ["outsider"], attachments=old)
+        target = {"message_id": sent["id"]}
+        expected = {"message_revision": 1}
+
+        for refs, actor, error in (
+            ([], "owner", "INVALID_ARGUMENT"),
+            (old[::-1], "owner", "INVALID_ARGUMENT"),
+            (old + old[:1], "owner", "INVALID_ARGUMENT"),
+            (old + [{"id": "plain-file"}], "owner", "INVALID_ARGUMENT"),
+            (old + [{"id": "pending-image"}], "owner", "ATTACHMENT_NOT_READY"),
+            (old + [{"id": "foreign-image"}], "owner", "FORBIDDEN"),
+            (old + [{"id": "foreign-image"}], "outsider", "FORBIDDEN"),
+        ):
+            with self.subTest(refs=refs, actor=actor):
+                self.rejected(self.command("message.edit", {"body": "New words", "attachments": refs},
+                                           target=target, expected=expected, actor=actor), error)
+        for limits in ({"attachment_count": 2}, {"attachment_bytes": 2 * len(data)}):
+            with mock.patch.dict(media_module.LIMITS, limits):
+                self.rejected(self.command(
+                    "message.edit", {"body": "New words", "attachments": old + [{"id": "new-image"}]},
+                    target=target, expected=expected,
+                ), "TOO_MANY_ATTACHMENTS")
+        current = self.source({"kind": "message", "id": sent["id"]})
+        self.assertEqual(current["body"], "Original words")
+        self.assertEqual(current["revision"], 1)
+        self.assertEqual([image["id"] for image in current["attachments"]], [ref["id"] for ref in old])
+
+    def test_image_append_trigger_round_trip_keeps_rows_and_move_guard(self):
+        data = (Path(__file__).parent / "fixtures" / "media" / "one.png").read_bytes()
+        self.ready("initial-a", data, content_type="image/png")
+        self.ready("initial-b", data, content_type="image/png")
+        self.ready("appended", data, content_type="image/png")
+        sent = self.send("Original", attachments=[{"id": "initial-a"}, {"id": "initial-b"}])
+        message_id = sent["id"]
+        original = self.source({"kind": "message", "id": message_id})["attachments"]
+        appended = dict(original[0], id="appended")
+        update = "UPDATE messages SET attachments=? WHERE id=?"
+
+        migrations.migrate(self.path, "test-instance", self.binding, "94")
+        with sqlite3.connect(str(self.path)) as db:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable content"):
+                db.execute(update, (json.dumps(original + [appended]), message_id))
+        migrations.migrate(self.path, "test-instance", self.binding, "95")
+        with sqlite3.connect(str(self.path)) as db:
+            expanded = original + [appended]
+            db.execute(update, (json.dumps(expanded), message_id))
+            for replacement in (
+                original,
+                [dict(original[0], id="replacement"), original[1], appended, appended],
+                [dict(original[0], name="Changed"), original[1], appended, appended],
+                original[::-1] + [appended, appended],
+            ):
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable content"):
+                    db.execute(update, (json.dumps(replacement), message_id))
+            for column, value in (("body", "Other"), ("topic_id", "unrecorded-topic"), ("writer_id", "agent-a")):
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable content"):
+                    db.execute("UPDATE messages SET " + column + "=? WHERE id=?", (value, message_id))
+        migrations.migrate(self.path, "test-instance", self.binding, "94")
+        with sqlite3.connect(str(self.path)) as db:
+            stored = json.loads(db.execute("SELECT attachments FROM messages WHERE id=?", (message_id,)).fetchone()[0])
+            self.assertEqual(stored, expanded)
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable content"):
+                db.execute(update, (json.dumps(expanded + [appended]), message_id))
+        self.assertTrue(migrations.migrate(self.path, "test-instance", self.binding, "95")["migrated"])
 
     def test_short_actual_length_is_refused_even_when_its_digest_matches(self):
         data = b"short with correct hash"
