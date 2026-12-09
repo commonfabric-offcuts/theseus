@@ -254,6 +254,14 @@ closed by ⌘⇧Return, the topic page giving way to another view) puts the
 panel away, naming no one, and a composer no one sees hears no keys, so
 Escape is always what is shown now's (`unseen`).
 
+Wheel and trackpad gestures over the Reader or a floating window stay in
+that surface (item 725). Its content scrolls while there is room. A gesture
+over the header, footer, fit image, short content or the end of a scroller
+leaves the feed in place. At actual size, a wheel or trackpad pans the image
+within its edges. The Reader's fold swipe still acts on its own message.
+The pencil sheet and scrolling messages in the feed keep their existing
+scroll behavior.
+
 ## Size
 
 The Reader and New message sheet start at their existing widths. Dragging
