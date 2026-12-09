@@ -1,4 +1,4 @@
-import { actorName, nameForId, opaquePersonId } from './actor-names.mjs';
+import { actorName, nameForId } from './actor-names.mjs';
 import { keepOnEscape } from './keep-on-escape.mjs';
 // Where a topic stands, as its participants say: a row mark in topic lists,
 // its chips and lines in Topic settings, set in place, and the topics that
@@ -157,7 +157,7 @@ export function responsibilities(participants, reader) {
   const said = (Array.isArray(participants) ? participants : [])
     .filter(person => typeof person?.actor_id === 'string' && typeof person.responsibility === 'string' && person.responsibility.trim());
   return [...said.filter(person => person.actor_id === reader), ...said.filter(person => person.actor_id !== reader)]
-    .map(person => ({ who: person.actor_id === reader ? 'you' : opaquePersonId(person.actor_id) ? actorName(person) : person.actor_id, note: person.responsibility + (person.responsibility_truncated ? '…' : '') }));
+    .map(person => ({ who: person.actor_id === reader ? 'you' : actorName(person), note: person.responsibility + (person.responsibility_truncated ? '…' : '') }));
 }
 
 // A chip that is tapped once: aria-pressed says whether it is lit.
@@ -673,7 +673,7 @@ export class TopicStatePanel {
   // "Waiting on tony · Needs a call on the deck — fable, 5:33 PM Thu Nov 5"
   standing(topic) {
     return [stateLabel(topic, this.reader, this.nameOf), ...(topic.state_note ? [' · ', topic.state_note] : []),
-      ...(topic.state_by ? [` — ${named(topic.state_by, this.reader)}`, ...at(', ', topic.state_ms)] : [])];
+      ...(topic.state_by ? [` — ${named(topic.state_by, this.reader, this.nameOf)}`, ...at(', ', topic.state_ms)] : [])];
   }
 
   // Core's answer to a committed change is what the topic says as it now

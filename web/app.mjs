@@ -90,7 +90,7 @@ import { OneLine, OutcomeStart, TopicStart, lineFromButton, firstSentence } from
 import { PurposeLine } from './outcome-purpose.mjs';
 import { HeadlessSeatControl } from './headless-seat.mjs';
 import { Marks, paintMarkButton, paintAuthor, marksWords, carriesOf, paintNoteCorner } from './marks.mjs';
-import { replyLine, paintReplyLine } from './replies.mjs';
+import { paintReplyLine } from './replies.mjs';
 import { placeNewLine } from './unanswered.mjs';
 import { betweenOthers, foldCard, cardIn, foldedWordsRevision, paintFold, paintFoldWords, paintOwnNoteFold, opened } from './fold.mjs';
 import { MessageEditWriting, messageEditStore, mayEdit, revisionOf, wasEdited } from './message-edit-writing.mjs';
@@ -2721,12 +2721,15 @@ const colorShown = (id, kind = 'agent') => id === bootstrap.actor ? null : color
 // Only the label changes; all record lookup, color and routing keep the ID.
 const historicalActors = new Map();
 let paintedRetiredRevision = 0;
-const displayPerson = id => opaquePersonId(id) ? displayActor(id) : id;
 function displayActor(id) {
+  if (!id) return id;
   const historical = historicalActors.get(id);
   if (historical?.retired) return retiredName(historical);
-  const known = [...views?.participants ?? [], ...outcomeMembers ?? [], ...directoryPeople];
-  return actorName({ id, name: known.find(person => actorId(person) === id && person.name)?.name || historical?.name });
+  const name = directoryNames.get(id) || views?.participants?.find(person => actorId(person) === id && person.name)?.name
+    || outcomeMembers?.find(person => actorId(person) === id && person.name)?.name || historical?.name;
+  // A background name read can finish after the first paint. Use readable
+  // words for an identity whose name has yet to arrive.
+  return actorName({ id, name: name || (opaquePersonId(id) ? 'Person' : 'Someone') });
 }
 
 async function refreshHistoricalActors(read, current) {
@@ -3355,7 +3358,7 @@ function participantPill(person) {
 function paintHeader(current) {
   // ✅ Done on a topic Ready for review, for a reader who may say where it stands: the Done chip's tap.
   paintTopicHeader({ title: $('topic-title'), subtitle: $('topic-description'), gear: $('settings-open'), pencil: $('topic-title-rename') }, current, bootstrap.actor,
-    { settings: current.kind !== 'conversation', nameOf: displayPerson, done: current.kind !== 'conversation' && topicState?.says ? () => topicState.markDone() : null,
+    { settings: current.kind !== 'conversation', nameOf: displayActor, done: current.kind !== 'conversation' && topicState?.says ? () => topicState.markDone() : null,
       question: id => run(() => openDestination(topicTarget(current.id, id), current.title)) });
   const menu = $('topic-menu');
   menu.hidden = current.kind === 'conversation' || topicUnavailable; menu.dataset.topicId = current.id;
@@ -3394,10 +3397,9 @@ function paintMessageUpdates(ids = null) {
 // reply. Authored words stay unchanged; only this line reads the projection.
 function paintReplyContext(card, item, messages = feedMessages()) {
   if (Object.hasOwn(card.dataset, 'exchangePlaceholder')) return;
-  const context = { parent: messages.get(item.reply_to), viewer: bootstrap.actor, nameOf: displayPerson };
-  const answers = replyLine(item, context);
+  const context = { parent: messages.get(item.reply_to), viewer: bootstrap.actor, nameOf: displayActor };
   let line = card.querySelector(':scope > .message-reply-to');
-  if (!answers) { line?.remove(); return; }
+  if (!item.reply_to) { line?.remove(); return; }
   if (!line) { line = node('span', undefined, 'message-reply-to'); card.insertBefore(line, card.querySelector(':scope > .message-preview')); }
   // The excerpt is cut, so an address at its end remains words.
   paintReplyLine(line, item, { ...context, authorHistory: historicalActors });
@@ -3473,7 +3475,7 @@ function paintCardAuthor(author, item) {
   paintWithdrawal(author, item, document);
   paintRemoval(author, item, document);
   author.parentElement?.classList.toggle('retracted-message', item.removal?.kind === 'retracted');
-  if (item.whisper) paintWhisperAuthor(author, item, bootstrap.actor, document, displayPerson);
+  if (item.whisper) paintWhisperAuthor(author, item, bootstrap.actor, document, displayActor);
   if (here?.conversation && !item.withdrawal && !item.removal) paintAsksYou(author, item, here.view?.waits, bootstrap.actor);
   else author.querySelector(':scope > .asks-you')?.remove();
   // The star in its header, put back as the line is painted again (StackFeed.paintStar).
@@ -3877,7 +3879,7 @@ function paintReaderThumb$() {
   const item = readerItem();
   paintReaderThumb($('thumb-source'), reactions && item, bootstrap.actor, Boolean(item && reactions?.busy.has(item.id)), item ? reactions?.pending.get(item.id) ?? null : null);
   paintReaderReactions($('reader-reactions'), reactions && item, bootstrap.actor, bootstrap.actor_kind, {
-    nameOf: displayPerson, busy: Boolean(item && reactions?.busy.has(item.id)), answer: (_id, choice) => run(() => answerFromReader(item, choice)),
+    nameOf: displayActor, busy: Boolean(item && reactions?.busy.has(item.id)), answer: (_id, choice) => run(() => answerFromReader(item, choice)),
     repeat: () => thumbFromReader(false, item) });
 }
 function thumbFromReader(closeOnGive = true, expected = null) {
@@ -4807,7 +4809,7 @@ function learnQuestionState({ message_id, question }) {
   if (author && item) {
     paintCardAuthor(author, item);
     paintCardChoiceRows(card, item);
-    paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayPerson });
+    paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayActor });
   }
   paintReaderThumb$();
 }
@@ -4831,7 +4833,7 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
   const messages = feedMessages(), item = messages.get(message_id);
   learnWithdrawal(item, withdrawal);
   const card = cardIn(messageEntries.get(message_id)), author = card?.querySelector('.message-author');
-  if (author && item) { paintCardAuthor(author, item); paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayPerson }); }
+  if (author && item) { paintCardAuthor(author, item); paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayActor }); }
   if (card && item) paintCardChoiceRows(card, item);
   if (learnWithdrawnReplyContext(message_id, messages) || item) stackMessages();
   menu?.paint();
@@ -4856,7 +4858,7 @@ function learnMessageRemoval({ message_id, removal }) {
   if (entry) dropCardDocuments(entry);
   if (messageEdit?.id === message_id && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true });
   if (removal.kind === 'unsent') { if (entry) dropCardImages(entry); entry?.remove(); messageEntries.delete(message_id); clearVisitNew(message_id); }
-  else if (card && item) { paintCardAuthor(card.querySelector('.message-author'), item); paintFoldWords(entry, item); paintAwaiting(card, item); paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayPerson }); }
+  else if (card && item) { paintCardAuthor(card.querySelector('.message-author'), item); paintFoldWords(entry, item); paintAwaiting(card, item); paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document, null, { nameOf: displayActor }); }
   card?.querySelector(':scope > .message-ask-choices')?.remove();
   const presentation = registry.current, source = presentation?.source;
   if (source?.source_ref?.kind === 'message' && source.source_ref.id === message_id) {
@@ -6402,12 +6404,12 @@ async function initialize() {
   follow(live);
   if (!attention) {
     attention = new Attention({ api: { view: (...args) => api.view(...args) }, instanceId: bootstrap.instance_id, after: bootstrap.attention?.after,
-      doc: document, open: openSent, nameOf: displayPerson, current: () => !retired && !shell.peopleFenced });
+      doc: document, open: openSent, nameOf: displayActor, current: () => !retired && !shell.peopleFenced });
     const ask = $('notify'), offer = () => { ask.hidden = !attention.canAsk; };
     ask.onclick = () => run(async () => { await attention.ask(); offer(); });
     offer();
     live?.listen(event => { if (refreshesContent(event) || refreshesReading(event)) attention.refresh(); });
-    attention.listen(answer => { if (waitingHost) paintWaiting(waitingHost, answer, (id, title) => openDestination({ kind: 'topic', id }, title), displayPerson); });
+    attention.listen(answer => { if (waitingHost) paintWaiting(waitingHost, answer, (id, title) => openDestination({ kind: 'topic', id }, title), displayActor); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') attention.refresh(); });
     attention.refresh();
   }
@@ -6426,7 +6428,7 @@ async function initialize() {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') run(() => healthLight.load()); });
     run(() => healthLight.load());
   }
-  $('instance-label').textContent = `${opaquePersonId(bootstrap.actor) ? displayActor(bootstrap.actor) : bootstrap.actor} · ${bootstrap.instance_id}`;
+  $('instance-label').textContent = `${displayActor(bootstrap.actor)} · ${bootstrap.instance_id}`;
   personAccount($('instance-label'), bootstrap.person, async () => {
     await peopleWriting('keepPeopleWriting');
     await changePeopleSession(window, signal => endPeopleSession(api, undefined, signal));
@@ -6741,7 +6743,7 @@ async function initialize() {
   paintParticipants(topic, result.participants);
   // The topic as the topic view gives it, read once after a change that was not confirmed.
   const readTopic = async () => validate(await registry.cleanup.list(options => api.view('topic', { topic_id: topicId }, options)));
-  topicState = new TopicStatePanel({ host: $('topic-state'), reader: bootstrap.actor, nameOf: displayPerson, refresh: () => freshness?.request(), painted: paintHeader, read: readTopic,
+  topicState = new TopicStatePanel({ host: $('topic-state'), reader: bootstrap.actor, nameOf: displayActor, refresh: () => freshness?.request(), painted: paintHeader, read: readTopic,
     titleSurface: { host: $('topic-title-edit'), title: $('topic-title'), pencil: $('topic-title-rename') },
     // Words not saved are shown, in Topic settings, even when leaving it was what saved them.
     attention: () => { if (!$('topic-settings').open) settings.open(); },
@@ -7027,7 +7029,7 @@ async function initialize() {
       reply: (id, card) => { if (current()) run(() => replyInCard(id, card)); },
       expand: (card, item, current, height) => cardScroll.inWindow(card, item, current, height),
       paintThumb: (host, item) => paintReactions(host, item, bootstrap.actor, bootstrap.actor_kind, document,
-        reactions?.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayPerson }),
+        reactions?.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayActor }),
       thumb: entry => menu?.act('thumb', entry),
       placeReply: id => cardReplies.place(id), moving: forgetReadEntry, returned: id => {
         const entry = messageEntries.get(id);
@@ -7109,7 +7111,7 @@ async function initialize() {
     eligible: (id, entry) => !retired && !topicUnavailable && !authorityReviewPending() && !registry.disposed &&
       !freshness?.stopped && views.messages.has(id) && messageEntries.get(id) === entry && drawn($('messages'), id),
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
-  menu = new MessageMenu({ host: $('messages'), nameOf: displayPerson, cardLayer: messageWindows?.layer, acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
+  menu = new MessageMenu({ host: $('messages'), nameOf: displayActor, cardLayer: messageWindows?.layer, acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
     canPopOut: item => messageWindows?.canPop(item),
     popOut: id => messageWindows?.popOut(id),
@@ -7272,7 +7274,7 @@ async function initialize() {
   // Every ordinary topic row, including the conversation; Build topics stay
   // in the right rail (item 297).
   // A followed outline is the shared owner; without one, this page owns its list.
-  topicRail = shell.outline?.topicsFor(bootstrap, topic, pageMax()) ?? new TopicRail({ reader: bootstrap.actor, nameOf: displayPerson, pageMax: pageMax(), pages: new TopicPages(bootstrap.instance_id, topic.workspace_id, topic, 'active', true),
+  topicRail = shell.outline?.topicsFor(bootstrap, topic, pageMax()) ?? new TopicRail({ reader: bootstrap.actor, nameOf: displayActor, pageMax: pageMax(), pages: new TopicPages(bootstrap.instance_id, topic.workspace_id, topic, 'active', true),
     host: $('topics'), more: $('more-topics'), retry: $('retry-topics'), message: $('topics-status'), key: $('topics-key'), ...topicFolds(),
     denied: error => readFailure(error).kind === 'forbidden',
     read: async args => {
@@ -7563,7 +7565,7 @@ function readyRails(workspaceId, handles = {}, options = {}) {
   shell.ready({ api, bootstrap, live, railReadOrder, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
-    displayPerson, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
+    displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
     view: async (name, args, readClass = 'background') => checkedView(await api.view(name, args, { readClass }), bootstrap.instance_id),
     open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
     dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
@@ -7680,14 +7682,15 @@ async function refreshSeatPeople() {
 }
 // The directory feeds every field that adds someone to a team or topic; it is
 // read at start and again whenever such a field is focused.
-let directoryRead = null, directoryPeople = [];
+let directoryRead = null, directoryPeople = [], directoryNames = new Map();
 async function refreshDirectory(fresh = false) {
   // A pre-existing lookup may have started before the change we are applying.
   while (fresh && directoryRead) await directoryRead.catch(() => {});
   directoryRead ??= readDirectory(api, bootstrap.instance_id, { readClass: fresh ? 'foreground' : 'background' }).then(({ items }) => {
     directoryPeople = items;
+    directoryNames = new Map(items.map(person => [actorId(person), person.name]));
     fillNames($('directory-names'), items, personChoice);
-    if (opaquePersonId(bootstrap.actor)) $('instance-label').textContent = `${displayActor(bootstrap.actor)} · ${bootstrap.instance_id}`;
+    $('instance-label').textContent = `${displayActor(bootstrap.actor)} · ${bootstrap.instance_id}`;
     teamPanel?.paintPeople(); teamPanel?.paintChoices();
     const onTopic = topic && shell.handles?.topic?.id === topic.id;
     const hasParticipants = onTopic && views?.participants;
@@ -7698,12 +7701,19 @@ async function refreshDirectory(fresh = false) {
       const card = cardIn(entry), item = views.messages.get(card.dataset.id);
       if (item) {
         paintCardAuthor(card.querySelector('.message-author'), item);
-        if (opaquePersonId(item.reply_to_author)) paintReplyContext(card, item);
+        if (item.reply_to) paintReplyContext(card, item);
       }
     }
-    if (onTopic && views) paintHeader(topic);
+    if (onTopic && views) {
+      if (topicState) topicState.paint(topic, views.participants);
+      else paintHeader(topic);
+    }
+    if ($('messages').querySelector('[data-pending-send]')) paintSubmittedWriting();
+    if (shell.outline) shell.outline.paintActorNames();
+    else topicRail?.paintActorNames();
+    if (shell.handles?.outcomeTopics) shell.handles.centerPane?.repaint();
     if (waitingHost && attention?.last) {
-      paintWaiting(waitingHost, attention.last, (id, title) => openDestination({ kind: 'topic', id }, title), displayPerson);
+      paintWaiting(waitingHost, attention.last, (id, title) => openDestination({ kind: 'topic', id }, title), displayActor);
     }
     if (reader?.source && !registry?.current?.sourceUnavailable) reader.paintOrigin(reader.source);
     if (reader?.sessions) { if (!hasParticipants) reader.paintRecipients(); reader.paintChoice(); }
@@ -7800,7 +7810,7 @@ function paintMessageContext() {
   for (const entry of messageEntries.values()) {
     const card = cardIn(entry), item = card && views?.messages?.get(card.dataset.id);
     if (!item) continue;
-    paintAbout(card, item, bootstrap.actor, openLinked, document, displayPerson);
+    paintAbout(card, item, bootstrap.actor, openLinked, document, displayActor);
     const author = card.querySelector('.message-author');
     if (author && here?.conversation) paintAsksYou(author, item, here.view?.waits, bootstrap.actor);
   }
@@ -7847,7 +7857,7 @@ function offerConversation(host, source, topicId) {
 // where the reply goes, and the line saying what going there means. The
 // Reader says them wherever writing goes there from another topic.
 function conversationPlace(topicId) {
-  return here?.view && topicId === here.view.topic_id ? { name: CONVERSATION_PLACE, note: CONVERSATION_NOTE(displayPerson(here.view.coordinator?.actor_id)) } : null;
+  return here?.view && topicId === here.view.topic_id ? { name: CONVERSATION_PLACE, note: CONVERSATION_NOTE(displayActor(here.view.coordinator?.actor_id)) } : null;
 }
 function paintReaderAudience(topicId, names = null) {
   const on = Boolean(here?.view && !here.conversation && topicId === here.view.topic_id);
@@ -8061,7 +8071,7 @@ async function initializeOutcomePage(route) {
     // What waits on the reader, every outcome's, heads the Outcomes home only (item 86):
     // an outcome's own page says its questions once, in "Where it stands".
     waitingHost=$('waiting-on-you');
-    if(attention?.last)paintWaiting(waitingHost,attention.last,(id,title)=>openDestination({kind:'topic',id},title),displayPerson);
+    if(attention?.last)paintWaiting(waitingHost,attention.last,(id,title)=>openDestination({kind:'topic',id},title),displayActor);
     // The home has no heading of its own: the list of outcomes is the page, and a press on one opens its home (item 835).
     document.querySelector('#main > .topic-header').hidden=true;
     $('outcomes-heading').textContent='Your outcomes';
@@ -8286,7 +8296,7 @@ async function initializePipelinePage(route) {
   const page=new PipelinePage({host:$('pipeline-page'),header:{eyebrow:$('workspace-name'),title:$('topic-title'),description:$('topic-description')},
     reader:bootstrap.actor,instanceId:bootstrap.instance_id,workspace:route.id,item:route.kind==='item'?Number(route.item):null,read:pipelineView,send:pipelineSend});
   enableNewTopic(route.id);
-  topicRail=new TopicRail({reader:bootstrap.actor,nameOf:displayPerson,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.id,null),host:$('topics'),more:$('more-topics'),
+  topicRail=new TopicRail({reader:bootstrap.actor,nameOf:displayActor,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.id,null),host:$('topics'),more:$('more-topics'),
     retry:$('retry-topics'),message:$('topics-status'),...topicFolds(),key:$('topics-key'),denied:error=>readFailure(error).kind==='forbidden',
     read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground',whileBusy:railReadCurrent}),args),bootstrap.instance_id),
     open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title)});
@@ -8889,7 +8899,7 @@ async function initializeMeasurementsPage(route) {
   topicNavigation=new TopicNavigation({current:route,navigateTarget:target=>shell.leave(routeHref(target))});
   const page=new MeasurementsPage({host:$('measurements-page'),header:{eyebrow:$('workspace-name'),title:$('topic-title'),description:$('topic-description')},workspace:route.id,read:pipelineView});
   enableNewTopic(route.id);
-  topicRail=new TopicRail({reader:bootstrap.actor,nameOf:displayPerson,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.id,null),host:$('topics'),more:$('more-topics'),
+  topicRail=new TopicRail({reader:bootstrap.actor,nameOf:displayActor,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.id,null),host:$('topics'),more:$('more-topics'),
     retry:$('retry-topics'),message:$('topics-status'),...topicFolds(),key:$('topics-key'),denied:error=>readFailure(error).kind==='forbidden',
     read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground',whileBusy:railReadCurrent}),args),bootstrap.instance_id),
     open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title)});
@@ -8913,7 +8923,7 @@ async function initializeToolPage(route) {
   const homeReadable=page.answer?.tool.home.readable===true&&page.answer.tool.home.workspace_id===route.id;
   if(homeReadable) {
     enableNewTopic(route.id);
-    topicRail=new TopicRail({reader:bootstrap.actor,nameOf:displayPerson,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.id,null),host:$('topics'),more:$('more-topics'),
+    topicRail=new TopicRail({reader:bootstrap.actor,nameOf:displayActor,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.id,null),host:$('topics'),more:$('more-topics'),
       retry:$('retry-topics'),message:$('topics-status'),...topicFolds(),key:$('topics-key'),denied:error=>readFailure(error).kind==='forbidden',
       read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground',whileBusy:railReadCurrent}),args),bootstrap.instance_id),
       open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title)});
@@ -9278,7 +9288,7 @@ async function initializeOpeningPage(route) {
   // reads the opening once; the draft takes a change from another device or
   // tab only while it holds no unsaved writing.
   enableNewTopic(route.workspace);
-  topicRail=new TopicRail({reader:bootstrap.actor,nameOf:displayPerson,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.workspace,null),host:$('topics'),more:$('more-topics'),
+  topicRail=new TopicRail({reader:bootstrap.actor,nameOf:displayActor,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.workspace,null),host:$('topics'),more:$('more-topics'),
     retry:$('retry-topics'),message:$('topics-status'),...topicFolds(),key:$('topics-key'),denied:error=>readFailure(error).kind==='forbidden',
     read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground',whileBusy:railReadCurrent}),args),bootstrap.instance_id),
     open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title)});

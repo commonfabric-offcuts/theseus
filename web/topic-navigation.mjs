@@ -1,7 +1,7 @@
 import { closingTopics, projectClosingTopics } from './topic-close-projection.mjs';
 import { validCardId } from './card-details.mjs';
 import { currentImages } from './upload-state.mjs';
-import { paintState, paintWork, waitingQuestion } from './topic-state.mjs';
+import { paintState, paintWork, stateTitle, waitingQuestion, waitsOn } from './topic-state.mjs';
 import { book, scopeOf, arrangeItems, orderOf } from './outline-order.mjs';
 import { menuRouteHash, menuRouteRead, menuRouteValid } from './menu-route.mjs';
 import { oldestFirst, presses } from './waiting-questions.mjs';
@@ -492,7 +492,9 @@ export class TopicRail {
     }
     // A row drawn again with what it already shows is left alone, so the
     // pointer's hover and a click under way stay on what they were on.
-    const shows = JSON.stringify([item.title, item.unread, item.addressed, item.state, item.waiting_on, item.asks, item.state_note, item.work]);
+    const standing = waitsOn(item).length || item.asks?.length ? stateTitle(item, this.reader, this.nameOf) : null;
+    const worker = item.work?.by ? this.nameOf?.(item.work.by) : null;
+    const shows = JSON.stringify([item.title, item.unread, item.addressed, item.state, item.waiting_on, item.asks, item.state_note, item.work, standing, worker]);
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
       link.textContent = item.title;
@@ -510,6 +512,13 @@ export class TopicRail {
     this.rowItems.set(link, item);
     return link;
   }
+  paintActorNames() {
+    for (const link of this.links.values()) {
+      const item = this.rowItems.get(link);
+      if (item) this.row(item);
+    }
+  }
+
   activate(id, event) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
