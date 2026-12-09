@@ -434,7 +434,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
                 prediction_miss.record_release(self, db, workspace_id, release)
             from .source_item_covers import notify
             for number in release["items"] if ships else ():
-                notify(self, db, workspace_id, number)
+                notify(self, db, workspace_id, number, release_subjects=True)
 
     def _settle(self, db, workspace_id, *, ship_release=None):
         """THE DERIVED STATE, written (docs/pipeline.md, "The derived state"). Every write that appends a fact then calls
@@ -592,12 +592,12 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
 
     # ---- writing --------------------------------------------------------------
 
-    def _bump(self, db, workspace_id, record, source_messages=None):
+    def _bump(self, db, workspace_id, record, source_messages=None, *, release_subjects=False):
         db.execute("UPDATE pipelines SET version=version+1 WHERE workspace_id=?", (workspace_id,))
         version = db.execute("SELECT version FROM pipelines WHERE workspace_id=?", (workspace_id,)).fetchone()[0]
         self._change(db, "workspace", workspace_id, "pipeline", str(record), version)
         from .source_item_covers import notify
-        notify(self, db, workspace_id, record, source_messages=source_messages)
+        notify(self, db, workspace_id, record, source_messages=source_messages, release_subjects=release_subjects)
         return version
 
     def _event(self, db, workspace_id, number, kind, actor, payload, ms=None):
@@ -767,14 +767,15 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         if bool(current and current["enabled"]) != settings["enabled"]:
             # On or off, every topic a piece was built in becomes a Build topic or stops being one (item 297).
             self._build_moved(db, {row[0] for row in db.execute("SELECT topic_id FROM pipeline_pieces WHERE workspace_id=?", (workspace["id"],))})
-        if bool(current and current["ships_in_releases"]) != settings["ships_in_releases"]:
+        shipping_changed = bool(current and current["ships_in_releases"]) != settings["ships_in_releases"]
+        if shipping_changed:
             # Whether the records name this outcome's items is what shipping in releases means. Turned on, every record
             # written so far is the outcome's, and ships what it names wherever it is still being built (no release is
             # open: combine needs releases on, and configure keeps them on while one is).
             self._fact(db, workspace["id"], "ships", _now_ms(), actor, {"on": settings["ships_in_releases"]})
             self._settle(db, workspace["id"])
         self._event(db, workspace["id"], None, "configured", actor, {"before": before, "after": dict(settings, section_words=words)})
-        version = self._bump(db, workspace["id"], "configured")
+        version = self._bump(db, workspace["id"], "configured", release_subjects=shipping_changed)
         return {"workspace_id": workspace["id"], "pipeline_revision": version, "enabled": settings["enabled"]}, [
             {"kind": "pipeline", "id": workspace["id"], "version": version}]
 

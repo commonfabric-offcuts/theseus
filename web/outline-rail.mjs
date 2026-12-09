@@ -1,3 +1,4 @@
+import { validWaitCounts, waitTotal, waitWords } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
@@ -66,8 +67,9 @@ import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshot
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
 // The questions waiting on the reader in one outcome, as its light counts them.
 export const asksIn = item => item?.light?.light === 'waiting' && item.light.short?.kind === 'asks' ? count(item.light.short.count) : 0;
-// Covers are separate from the light's said/ask topics; neither replaces the other.
-export const waitingIn = item => asksIn(item) + count(item?.cover_waiting);
+// Older retained outline snapshots predate the reader's shared dossier count.
+export const waitingIn = item => validWaitCounts(item?.wait_counts)
+  ? waitTotal(item.wait_counts) : asksIn(item) + count(item?.cover_waiting);
 // Folded, the outcome's unread total and the part sent by name. Expanded,
 // no outcome-level unread badge: the topics keep their own counts, including
 // the Build topics in the right rail (items 1164 and 297).
@@ -609,7 +611,7 @@ export class OutlineRail {
     const max = handles.bootstrap.limits?.page_max ?? PAGE;
     const validCount = value => Number.isSafeInteger(value) && value >= 0;
     const fields = ['id', 'unread', 'addressed', 'build', 'cover_waiting', 'light'];
-    const allowed = new Set([...fields, 'color', 'color_revision']);
+    const allowed = new Set([...fields, 'wait_counts', 'color', 'color_revision']);
     const fail = () => { throw Error('The outcome counts could not be confirmed. Retry outcomes.'); };
     for (let start = 0; start < ids.length; start += max) {
       const wanted = new Set(ids.slice(start, start + max));
@@ -619,6 +621,7 @@ export class OutlineRail {
       for (const item of answer.items) {
         if (!item || !Object.keys(item).every(key => allowed.has(key)) || !fields.every(key => Object.hasOwn(item, key)) || !wanted.delete(item.id) ||
           ![item.unread, item.addressed, item.cover_waiting, item.build?.unread, item.build?.addressed].every(validCount) ||
+          (Object.hasOwn(item, 'wait_counts') && !validWaitCounts(item.wait_counts)) ||
           !(item.light === null || typeof item.light === 'object' && typeof item.light.light === 'string')) fail();
         // Never pair an incomplete color with an older row's revision.
         const color = validOutcomeColor(item);
@@ -1147,6 +1150,14 @@ export class OutlineRail {
     arrange(this.list, items.map(item => this.outcomes.get(item.id).li), focused);
     const sum = totals(this.pages?.items ?? []);
     this.newCount.textContent = String(sum.fresh); this.waitingCount.textContent = String(sum.waiting);
+    const split = { questions: 0, to_accept: 0 };
+    for (const item of this.pages?.items ?? []) {
+      if (!validWaitCounts(item.wait_counts)) continue;
+      split.questions += item.wait_counts.questions;
+      split.to_accept += item.wait_counts.to_accept;
+    }
+    const detail = waitTotal(split) === sum.waiting ? waitWords(split) : '';
+    if (this.onlyWaiting.title !== detail) this.onlyWaiting.title = detail;
     this.onlyNew.setAttribute('aria-pressed', String(this.filter === 'new'));
     this.onlyWaiting.setAttribute('aria-pressed', String(this.filter === 'waiting'));
     this.onlyNew.disabled = !sum.fresh && this.filter !== 'new';

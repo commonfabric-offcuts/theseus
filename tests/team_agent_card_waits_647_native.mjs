@@ -37,7 +37,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         const order = () => grid.locator(':scope > [data-team-actor]').evaluateAll(nodes => nodes.map(node => node.dataset.teamActor));
         await block.getByText('When should this ship?', { exact: true }).waitFor();
         assert.deepEqual((await order()).slice(0, 2), ['agent-a', 'agent-b'], id);
-        assert.match(await block.locator('h3').textContent(), /For you · 3/);
+        assert.match(await block.locator('h3').textContent(), /For you · 2 questions · 1 to accept/);
         const more = block.getByRole('button', { name: '+2 more ›', exact: true });
         await more.waitFor();
         await grid.locator('[data-team-actor="agent-b"]').getByRole('button', { name: 'Agent view ›', exact: true }).waitFor();
@@ -47,7 +47,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
             linkAtRight: link.getBoundingClientRect().left >= title.getBoundingClientRect().right };
         }));
         assert.deepEqual(headers, [
-          { title: 'For you · 3', plain: true, linkAtRight: true },
+          { title: 'For you · 2 questions · 1 to accept', plain: true, linkAtRight: true },
           { title: 'For you · 1', plain: true, linkAtRight: true },
         ]);
         const pill = page.locator('[data-topic-team="agent-a"][data-agent-waiting]');

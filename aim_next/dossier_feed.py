@@ -328,7 +328,7 @@ def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=Non
     # fact then probes that member's own delivery, mark, star or addressee key.
     returns = ARCHIVE_RETURN if return_after is not None else "m.author_id<>:actor"
     return db.execute(MEMBERS + """
-        SELECT m.id,m.seq,m.topic_id,m.author_id,m.sent_ms,m.intent,m.addressees,m.private_to,m.go_ahead,
+        SELECT m.seq,
           (""" + returns + """) AS returns,
           CASE WHEN m.author_id<>:actor THEN (
             SELECT count(*) FROM deliveries d INDEXED BY ordinary_message_delivery
@@ -345,17 +345,14 @@ def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=Non
             SELECT json_extract(s.value,'$.starred') FROM message_acts s
             WHERE s.message_id=m.id AND s.kind='star' AND s.owner=:actor AND s.topic_id=:topic
             ORDER BY s.revision DESC LIMIT 1
-          ),0) ELSE 0 END AS starred,
-          m.intent='ask' AND EXISTS (
-            SELECT 1 FROM message_addressees a WHERE a.topic_id=:topic AND a.actor_id=:actor AND a.seq=m.seq
-          ) AS asked
+          ),0) ELSE 0 END AS starred
         FROM members p CROSS JOIN messages m ON m.id=p.id
         WHERE m.topic_id=:topic AND """ + VISIBLE,
         {"root": root, "actor": actor, "topic": topic["id"], "groups": groups, "read_stars": read_stars,
          "through": return_after})
 
 
-def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=False, stars=None):
+def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state=False, stars=None):
     ids = [row["id"] for row in rows]
     if not ids:
         return []
@@ -382,20 +379,18 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
         through = current.get("aside")
         return_after = through if human and not current.get("trashed") else None
         unread = newest_other = 0
-        waits = False
+        wait_kind = wait_kinds.get(root)
+        waits = wait_kind is not None
         starred = stars is not None and root in stars
         for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None, return_after=return_after):
             unread += member["pending"] + member["marked"]
             starred = starred or bool(member["starred"])
-            if not waits and member["asked"] and not withheld(member["id"]):
-                waits = ask_waits(db, topic, member, actor)
             if include_archive_state and member["returns"]:
                 newest_other = max(newest_other, member["seq"])
         kind = display_cover_nature(current.get("cover_nature")) if not hidden else None
-        stage = None
+        stage = "Waiting on you" if waits else None
         if cover and not hidden:
             waiting = cover.get("waiting", [])
-            waits = waits or _cover_waits_on(cover, actor)
             kind = display_cover_nature((cover.get("birth") or {}).get("nature", kind))
             payload = cover.get("payload")
             if waits:
@@ -403,11 +398,17 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
             elif waiting:
                 stage = "Waiting"
             elif payload:
-                stage = "Accepted" if payload.get("done") else "Delivered"
+                done = payload.get("done")
+                if done and done["how"] == "release":
+                    stage = "Live in Release %d" % done["release"]
+                else:
+                    stage = "Accepted" if done else "Delivered"
             else:
                 stage = "Working" if cover.get("sections") else "Open"
         item = {"root_id": root, "title": title or "Untitled dossier", "unread": unread,
                 "waits": waits, "starred": starred, "kind": kind, "stage": stage}
+        if waits:
+            item["wait_counts"] = {"questions": int(wait_kind == "questions"), "to_accept": int(wait_kind == "to_accept")}
         if include_archive_state:
             below = through is not None and newest_other <= through
             kept = below and topic["kind"] == "topic" and (starred or current.get("aside_keep", False))
