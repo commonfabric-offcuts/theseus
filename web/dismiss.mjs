@@ -49,3 +49,97 @@ export function closeOnOutsidePress({ doc, inside, isOpen, close }) {
   for (const [name, handler] of Object.entries(listeners)) doc.addEventListener(name, handler, true);
   return () => { for (const [name, handler] of Object.entries(listeners)) doc.removeEventListener(name, handler, true); };
 }
+
+// Menus and cards that own a dismissal consume the press and its native click.
+// Keep the click guard after removal, since the browser may target the page
+// that was underneath the popover. A new press starts a new interaction.
+const popovers = new WeakMap();
+
+// Prevent the browser from counting a consumed click toward a double-click
+// on the page. The next physical click can still activate the control once.
+function consumeDoubleClick(target) {
+  const nextClick = event => {
+    if (event.detail === 0) return;
+    if (event.detail !== 2) clear();
+    else {
+      target.removeEventListener('click', nextClick, true);
+      target.addEventListener('pointerdown', clear, true);
+    }
+  };
+  const doubleClick = event => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    clear();
+  };
+  function clear() {
+    target.removeEventListener('click', nextClick, true);
+    target.removeEventListener('pointerdown', clear, true);
+    target.removeEventListener('dblclick', doubleClick, true);
+  }
+  target.addEventListener('click', nextClick, true);
+  target.addEventListener('dblclick', doubleClick, true);
+}
+
+function consumeClick(doc, press) {
+  const target = doc.defaultView?.addEventListener ? doc.defaultView : doc;
+  const samePointer = event => event.pointerId == null || event.pointerId === press.pointerId;
+  let context = false;
+  const click = event => {
+    if (!samePointer(event)) return;
+    if (event.type === 'contextmenu') context = true;
+    else {
+      // WebKit can follow a context menu with a primary click from the same press.
+      const followsContext = context && event.type === 'click' && event.button === 0;
+      if (event.detail === 0 || event.button !== press.button && !followsContext) return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type === 'click') {
+      clear();
+      if (event.button === 0) consumeDoubleClick(target);
+    }
+  };
+  const canceled = event => { if (samePointer(event)) clear(); };
+  const nextPress = event => { if (event.isPrimary !== false) clear(); };
+  const blurred = event => { if (event.target === target) clear(); };
+  const listeners = { click, auxclick: click, contextmenu: click, pointercancel: canceled, pointerdown: nextPress, blur: blurred };
+  function clear() {
+    for (const [name, handler] of Object.entries(listeners)) target.removeEventListener(name, handler, true);
+  }
+  for (const [name, handler] of Object.entries(listeners)) target.addEventListener(name, handler, true);
+}
+
+export function dismissPopoverOnPress(doc, root, inside, close, canEscape = () => true) {
+  let stack = popovers.get(doc);
+  if (!stack) popovers.set(doc, stack = []);
+  const canDismiss = target => {
+    if (stack.at(-1) !== outside) return false;
+    const dialog = target?.closest?.('dialog[open]');
+    if (dialog && !dialog.contains(root)) return false;
+    // Native dialogs can intercept the interaction even when focus fell back
+    // to the document. A popover behind one must leave that dialog in control.
+    return Array.from(doc.querySelectorAll('dialog:modal')).every(modal => modal.contains(root));
+  };
+  const outside = event => {
+    if (event.isPrimary === false || inside(event.target) || !canDismiss(event.target)) return;
+    consumeClick(doc, event);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    close(false);
+  };
+  const escape = event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !canDismiss(event.target) || !canEscape(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    close(true);
+  };
+  stack.push(outside);
+  doc.addEventListener('pointerdown', outside, true);
+  doc.addEventListener('keydown', escape, true);
+  return () => {
+    doc.removeEventListener('pointerdown', outside, true);
+    doc.removeEventListener('keydown', escape, true);
+    const index = stack.indexOf(outside);
+    if (index !== -1) stack.splice(index, 1);
+  };
+}
