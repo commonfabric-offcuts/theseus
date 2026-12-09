@@ -340,11 +340,11 @@ export class StackFeed {
       return { message_id: id, placed: acts.placed ?? null, place_revision: acts.place_revision ?? 0, at_ms: latest + making.length - index };
     }), ...listed];
   }
-  arrange(reading, quietMotion) {
+  arrange(reading, quietMotion, firstEntries) {
     const before = this.arrangeMessages;
     this.arrangeMessages = this.messages();
     try {
-      const paint = () => this.paintArrangement(reading);
+      const paint = () => this.paintArrangement(reading, firstEntries);
       const motion = this.quietDossierChanges();
       return quietMotion || motion ? quietDossierMotion(this.list, paint, quietMotion ?? motion) : paint();
     } finally { this.arrangeMessages = before; }
@@ -386,7 +386,7 @@ export class StackFeed {
 
   // Only the synchronous pass shares this map. Nested passes take their own,
   // and deferred gestures use the ordinary current provider after it returns.
-  paintArrangement(reading) {
+  paintArrangement(reading, firstEntries) {
     const messages = this.arrangeMessages ?? this.messages();
     const active = this.doc.activeElement;
     const keyboardFocus = active?.matches?.(':focus-visible');
@@ -394,7 +394,7 @@ export class StackFeed {
       this.entryFor(active?.closest?.('.reply-stack')?.dataset.stack));
     const previousStacks = this.state.stacks;
     const focusedStack = focusedEntry && this.focusOpenHeading ? this.stackFor(focusedEntry.dataset.id) : null;
-    this.hold(() => arrangeStacks(this.list, this.shownMessages(), { keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, on: {
+    this.hold(() => arrangeStacks(this.list, this.shownMessages(), { keep: this.keep, unread: this.unread, headerUnread: this.headerUnread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, reading, firstEntries, on: {
       arrange: () => this.arrange(),
       navigate: () => this.navigate(), more: () => this.moreChanged(), rename: stack => this.startRename(stack), renamed: (stack, text, how) => this.rename(stack, text, how), renameFinished: stack => { this.arrange(); this.focusOn(stack.id); }, cancelled: stack => { this.arrange(); this.focusOn(stack.id); },
       coordinationCount: (count, news) => this.paintCoordination(count, news),
@@ -1055,8 +1055,13 @@ export class StackFeed {
   // Such a reply also stays in view beside what answers it (it is never
   // unread, so nothing else keeps it), from the first draw it is in, until a
   // change of the stack's state or coming back lets go of it.
-  arrived(items, reading) {
+  arrived(items, reading, firstEntries) {
     const newest = items.reduce((most, item) => Math.max(most, item.seq), 0);
+    if (firstEntries) {
+      this.arrange(reading, null, firstEntries);
+      this.newestSeen = newest;
+      return;
+    }
     const mine = this.newestSeen === null ? []
       : items.filter(item => item.seq > this.newestSeen && item.author_id === this.viewer && (item.reply_to || this.actsOf(item.id).joined));
     for (const item of mine) this.state.kept.add(item.id);

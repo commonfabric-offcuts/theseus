@@ -15,6 +15,7 @@ from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, organises, 
 from .database_contention import WriteHold
 from .schedule_definitions import ScheduleDefinitions, SCHEDULE_UP
 from .drafts import Drafts, DRAFT_SCHEMA
+from .query_links import InternalLinks
 from .openings import Openings, OPENING_SCHEMA
 from .conversation import Conversation, CONVERSATION_SCHEMA, MESSAGE_INTENT_SCHEMA, MESSAGE_TIME_SCHEMA, WRITTEN_SCHEMA
 from .validation import COMMANDS, PEOPLE_COMMANDS, _command_envelope, _view_arguments
@@ -245,7 +246,7 @@ from .team_calendar import TeamCalendar
 from .team import Team
 
 
-class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
+class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, InternalLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
             OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, TeamCalendar, AgentRoles, AgentPrompts, HostedPrompts, Retirements):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()

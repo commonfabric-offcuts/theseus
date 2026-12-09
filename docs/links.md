@@ -72,6 +72,20 @@ path.
 
 ## Written query links and topic names
 
+Use `aim-next link MESSAGE`, `aim-next link TOPIC` or `aim-next note link PAGE`
+to copy Markdown with the destination's name. The read-only
+`internal_link` view takes `{kind, id, revision?}` and returns `{link, title}`.
+The kinds are `topic`, `message` and `page`. A revision applies to a page.
+It uses the same access rules as opening the destination.
+
+On send and edit, Core checks named links and bare web addresses to internal
+places for the writer and recipients. It stores a root query written as `/?…` in the
+portable `?…` form. An invalid or unreadable destination refuses the write
+with `LINK_UNOPENABLE`. A refusal names a recipient who cannot open a
+destination the writer can read. Core recognizes the configured listener
+origins in the browser and CLI. Outside URLs are kept as written without a
+network request. Use portable queries when linking within the instance.
+
 An explicit link such as `[The smoke checks](?topic=Landing&page=n-…)`
 opens here. Targets starting with `?` or `/?` use the same in-place navigation
 and must name a complete, unambiguous route this page already supports. Other relative paths, protocol-relative

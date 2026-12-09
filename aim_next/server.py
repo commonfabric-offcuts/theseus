@@ -718,6 +718,10 @@ class Handler(BaseHTTPRequestHandler):
         store = None
         try:
             store = self.server.store_factory()
+            if command:
+                from .query_links import link_origins
+                with link_origins(self.server.link_origins):
+                    return self._session_answer(callback(self._scope_store(store)))
             return self._session_answer(callback(self._scope_store(store, read=not command)))
         finally:
             try:
@@ -1384,6 +1388,7 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.keep_alive_timeout = 2.0
     server.authority = "%s:%s" % server.server_address
     server.origin = "http://" + server.authority
+    server.link_origins = (server.origin,)
     server.origins_by_authority = {server.authority: server.origin}
     if live is not None:
         server.passkey_health = HealthProbe(live[0])
@@ -1543,6 +1548,7 @@ def create_people_listener(local, people_port, origin):
         raise ValueError('Choose a separate people port and configured HTTPS tailnet origin')
     people = AIMHTTPServer(("127.0.0.1", people_port), PeopleHandler)
     people.origin = origin
+    local.link_origins = people.link_origins = (local.origin, origin)
     people.authority = authority
     people.origins_by_authority = {authority: origin}
     people.actor = people.session_token = None
