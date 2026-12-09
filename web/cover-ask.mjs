@@ -82,7 +82,12 @@ export function drawCoverAsk(doc, row) {
   field.className = 'cover-ask-field'; field.rows = 1; field.disabled = true;
   const mirror = doc.createElement('span');
   mirror.className = 'cover-ask-size'; mirror.setAttribute('aria-hidden', 'true');
-  fieldBox.append(mirror, field);
+  const hint = doc.createElement('span');
+  hint.className = 'cover-ask-placeholder'; hint.setAttribute('aria-hidden', 'true');
+  const hintName = doc.createElement('span');
+  hintName.className = 'cover-ask-placeholder-name';
+  hint.append('Ask ', hintName, ' about this…');
+  fieldBox.append(mirror, field, hint);
   const ask = doc.createElement('button');
   ask.type = 'button'; ask.className = 'cover-answer'; ask.disabled = true; ask.textContent = 'Ask';
   const shortcut = doc.createElement('span');
@@ -105,7 +110,7 @@ export function drawCoverAsk(doc, row) {
   row.append(fieldBox, ask, extras.panel, extras.chips, composer, recoveryBox, status, reply);
   row.onclick = event => event.stopPropagation();
   row.onkeydown = event => event.stopPropagation();
-  return { row, fieldBox, field, mirror, ask, composer, recoveryBox, recovery, status, reply, ...extras };
+  return { row, fieldBox, field, mirror, hintName, ask, composer, recoveryBox, recovery, status, reply, ...extras };
 }
 
 // The cover owns its own draft and uploaded selections until the normal
@@ -358,17 +363,19 @@ export class CoverAsks {
     const text = entry.writing?.body ?? '', typed = this.hasWriting(entry);
     const blocked = attachmentBlock(entry);
     for (const controls of entry.controls) {
-      const { fieldBox, field, mirror, ask, composer, status, reply } = controls;
+      const { fieldBox, field, mirror, hintName, ask, composer, status, reply } = controls;
       const keeper = this.target(entry, controls)?.keeper;
       const hasTarget = Boolean(keeper);
       const mayReply = this.available(entry.topicId);
       const available = entry.ready && mayReply && hasTarget;
       fieldBox.hidden = ask.hidden = !hasTarget;
       reply.hidden = hasTarget || !mayReply;
-      const prompt = keeper ? `Ask ${this.nameOf(keeper)} about this…` : 'Ask about this…';
+      const name = keeper ? this.nameOf(keeper) : '';
+      const prompt = name ? `Ask ${name} about this…` : 'Ask about this…';
       if (field.placeholder !== prompt) {
         field.placeholder = prompt;
         field.setAttribute('aria-label', prompt);
+        hintName.textContent = name;
       }
       if (field.value !== text) field.value = text;
       mirror.textContent = text + '\u200b';
