@@ -51,18 +51,22 @@ test('a disconnected scope reads the current entry and a reconnect has its own c
   assert.equal((await read(outputs, args(['a']), { preferCached: true })).items[0].sends, 3);
 });
 
-function placedCard(surface, viewport = { innerWidth: 1280, innerHeight: 900 }) {
+function placedCard(surface, viewport = { innerWidth: 1280, innerHeight: 900 },
+  position = { left: 124, top: 110, bottom: 134 }) {
   const anchor = {
     closest: selector => selector === '.message-window' ? surface : null,
-    getBoundingClientRect: () => ({ left: 124, top: 110, bottom: 134 }),
+    getBoundingClientRect: () => position,
   };
   const panel = {
     style: {},
     get offsetWidth() { return parseFloat(this.style.width) || 340; },
+    scrollHeight: 328,
     get offsetHeight() { return Math.min(330, parseFloat(this.style.maxHeight) || Infinity); },
+    get clientHeight() { return this.offsetHeight - 2; },
+    toggleAttribute(name, enabled) { if (name === 'data-window-agent-capped') this.capped = enabled; },
   };
   WindowAgentCard.prototype.place.call({ anchor: () => anchor, panel, win: viewport, current: () => true });
-  return panel.style;
+  return { ...panel.style, capped: panel.capped };
 }
 
 function windowAt(clientWidth, clientHeight, left = 112) {
@@ -77,6 +81,7 @@ test('the name-pill card follows the open message or cover window edges and heig
     assert.equal(style.left, '113px');
     assert.equal(style.top, '138px');
     assert.equal(style.maxHeight, '263px');
+    assert.equal(style.capped, true);
   }
 });
 
@@ -96,4 +101,19 @@ test('a windowed card clamps to the viewport and a feed card keeps its placement
   assert.equal(feed.left, '124px');
   assert.equal(feed.top, '138px');
   assert.ok(!feed.width && !feed.maxHeight);
+});
+
+test('a low pill opens the whole card above when it fits inside the window', () => {
+  const style = placedCard(windowAt(286, 500), undefined, { left: 124, top: 480, bottom: 504 });
+  assert.equal(style.left, '113px');
+  assert.equal(style.top, '146px');
+  assert.equal(style.maxHeight, '');
+  assert.equal(style.capped, false);
+});
+
+test('a card that fits below stays under the pill with no sticky action', () => {
+  const style = placedCard(windowAt(286, 520));
+  assert.equal(style.top, '138px');
+  assert.equal(style.maxHeight, '');
+  assert.equal(style.capped, false);
 });

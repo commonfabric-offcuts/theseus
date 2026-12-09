@@ -1832,7 +1832,10 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   display:flex;align-items:baseline;gap:.24rem;min-width:0;min-height:1.3rem;margin:0;
   font-size:.82rem;line-height:1.3rem;color:var(--muted);max-width:none;text-align:start;white-space:nowrap
 }
-.window-agent-card>.agent-card-wait-link{justify-self:start}
+.window-agent-card>.window-agent-action{display:flex;justify-content:flex-start}
+.window-agent-card[data-window-agent-capped]>.window-agent-action{
+  position:sticky;inset-block-end:0;z-index:1;background:var(--panel);box-shadow:0 .8rem 0 var(--panel)
+}
 .window-agent-card .window-agent-label{
   margin:0;color:var(--muted);font-size:.68rem;font-weight:650;line-height:1.15rem
 }
@@ -1861,5 +1864,5 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   .window-agent-card .window-agent-queue-line .window-agent-link{display:inline-block}
   .window-agent-card .window-agent-output-row{height:44px}
   .window-agent-card .window-agent-link{min-width:44px;line-height:44px}
-  .window-agent-card>.agent-card-wait-link{min-width:44px;min-height:44px}
+  .window-agent-action>.agent-card-wait-link{min-width:44px;min-height:44px}
 }

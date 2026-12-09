@@ -104,7 +104,9 @@ export class WindowAgentCard {
     link.type = 'button';
     link.disabled = true;
     link.onclick = () => this.openAgent(this.row);
-    panel.append(title, status, waitHost, queue, outputs, link);
+    const action = element(doc, 'footer', 'window-agent-action');
+    action.append(link);
+    panel.append(title, status, waitHost, queue, outputs, action);
     this.entry = { waitHost, waitFallback: link };
 
     this.listeners = new AbortController();
@@ -300,20 +302,34 @@ export class WindowAgentCard {
     const viewportBottom = this.win.innerHeight - inset;
     const { style } = this.panel;
     const surface = anchor.closest('.message-window');
-    let panelLeft = left, room = 0;
+    let panelLeft = left, belowRoom = 0, aboveRoom = 0;
     if (surface) {
       const box = surface.getBoundingClientRect();
       panelLeft = box.left + surface.clientLeft;
-      const windowBottom = box.top + surface.clientTop + surface.clientHeight;
-      room = Math.min(viewportBottom, windowBottom) - Math.max(inset, below);
+      const windowTop = box.top + surface.clientTop;
+      const windowBottom = windowTop + surface.clientHeight;
+      belowRoom = Math.min(viewportBottom, windowBottom) - Math.max(inset, below);
+      aboveRoom = top - 4 - Math.max(inset, windowTop);
       style.width = Math.min(surface.clientWidth, this.win.innerWidth - 2 * inset) + 'px';
     } else {
       style.width = '';
     }
-    const fitsBelow = room >= minimumWindowRoom;
-    style.maxHeight = fitsBelow ? room + 'px' : '';
-    const { offsetWidth: width, offsetHeight: height } = this.panel;
-    const y = fitsBelow || below + height <= viewportBottom ? below : top - height - 4;
+    const { offsetWidth: width, offsetHeight, scrollHeight, clientHeight } = this.panel;
+    // Measure content without clearing the existing cap and losing its scroll position.
+    const height = Math.min(scrollHeight + offsetHeight - clientHeight, viewportBottom - inset);
+    let y = below + height <= viewportBottom ? below : top - height - 4;
+    let cap = 0;
+    if (height <= belowRoom) y = below;
+    else if (height <= aboveRoom) y = top - height - 4;
+    else if (belowRoom >= minimumWindowRoom) {
+      y = below;
+      cap = belowRoom;
+    } else if (aboveRoom >= minimumWindowRoom) {
+      y = top - aboveRoom - 4;
+      cap = aboveRoom;
+    }
+    style.maxHeight = cap ? cap + 'px' : '';
+    this.panel.toggleAttribute('data-window-agent-capped', Boolean(cap));
     style.left = Math.max(inset, Math.min(panelLeft, this.win.innerWidth - width - inset)) + 'px';
     style.top = Math.max(inset, y) + 'px';
   }
