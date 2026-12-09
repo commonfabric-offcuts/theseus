@@ -1,0 +1,55 @@
+// Wheel gestures belong to the surface under them. The browser still scrolls
+// its own scrollers, including nested tables and text fields.
+const chrome = '.message-window-header, .message-window-footer, .floating-window-header, .floating-window-footer';
+const scrollable = /^(auto|scroll|overlay)$/;
+
+export function wheelDeltas(event, box) {
+  const mode = event.deltaMode;
+  const dx = event.deltaX, dy = event.deltaY;
+  const sideways = event.shiftKey && !dx;
+  return {
+    x: (sideways ? dy : dx) * (mode === 1 ? 16 : mode === 2 ? box.clientWidth : 1),
+    y: (sideways ? 0 : dy) * (mode === 1 ? 16 : mode === 2 ? box.clientHeight : 1),
+  };
+}
+
+function canScroll(target, boundary, x, y) {
+  const win = boundary.ownerDocument.defaultView;
+  let horizontal = x !== 0, vertical = y !== 0;
+  for (let box = target; box && (horizontal || vertical); box = box.parentElement) {
+    const style = win.getComputedStyle(box);
+    const width = box.scrollWidth - box.clientWidth, height = box.scrollHeight - box.clientHeight;
+    if (horizontal && width > 1 && scrollable.test(style.overflowX)) {
+      // ScrollLeft starts at zero and becomes negative in a right-to-left box.
+      const left = style.direction === 'rtl' ? width + box.scrollLeft : box.scrollLeft;
+      if (x < 0 ? left > 0 : left < width - 1) return true;
+      horizontal = false;
+    }
+    if (vertical && height > 1 && scrollable.test(style.overflowY)) {
+      if (y < 0 ? box.scrollTop > 0 : box.scrollTop < height - 1) return true;
+      vertical = false;
+    }
+    if (box === boundary) break;
+  }
+  return false;
+}
+
+export function keepWindowScroll(layer, reader) {
+  const keep = event => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey) return;
+    const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
+    if (!target) return;
+    const surface = event.currentTarget === layer ? target.closest('#message-windows > *') : reader;
+    if (!surface || !event.currentTarget.contains(surface)) return;
+    if (target === reader) {
+      // A native dialog receives the backdrop's events too.
+      const box = reader.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX >= box.right || event.clientY < box.top || event.clientY >= box.bottom) return;
+    }
+    const boundary = target.closest(chrome) ?? surface;
+    const { x, y } = wheelDeltas(event, boundary);
+    if ((x || y) && !canScroll(target, boundary, x, y)) event.preventDefault();
+  };
+  layer?.addEventListener('wheel', keep, { passive: false });
+  reader?.addEventListener('wheel', keep, { passive: false });
+}

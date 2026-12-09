@@ -2024,7 +2024,7 @@ export class StackFeed {
   // the surface and target where the gesture began.
   wheeled(event) {
     wheelSwipe(this.list, event, target => {
-      if (!target || target.closest?.('#reader') || scrollsSideways(target, this.list)) return null;
+      if (!target || target.closest?.('#reader, #message-windows') || scrollsSideways(target, this.list)) return null;
       const gesture = this.gestureTarget(target);
       const aboveMore = gesture?.whole && positionOf(gesture.found.stack)?.below === false;
       const archive = aboveMore ? this.preparePhoneArchive(gesture) : null;

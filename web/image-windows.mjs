@@ -1,4 +1,5 @@
 import { FloatingWindow, clamp, windowDrag } from './floating-window.mjs';
+import { wheelDeltas } from './window-scroll.mjs';
 import { imageWindowHref } from './image-window-links.mjs';
 import { verifiedImage } from './image-rail-menu.mjs';
 import { messageWriter } from './message-attribution.mjs';
@@ -58,6 +59,13 @@ class ImageWindow {
       const box = frame.body.getBoundingClientRect();
       this.zoom(event.clientX - box.left, event.clientY - box.top);
     };
+    frame.body.addEventListener('wheel', event => {
+      if (!this.actual || this.image.hidden || event.defaultPrevented || event.ctrlKey || event.metaKey) return;
+      const { x, y } = wheelDeltas(event, frame.body);
+      this.x -= x;
+      this.y -= y;
+      this.layout();
+    }, { passive: true });
     let panX, panY;
     windowDrag(frame.body, () => this.actual && this.image.naturalWidth > 0, {
       start: () => {

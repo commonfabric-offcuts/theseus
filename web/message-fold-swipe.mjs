@@ -197,5 +197,4 @@ export function messageFoldSwipe(surface, prepare) {
   const start = target => target?.closest?.(CONTROL) || sideways(target, surface) ||
     surface.ownerDocument.getSelection()?.isCollapsed === false ? null : prepare();
   touchSwipe(surface, start, across => across > 0);
-  surface.addEventListener('wheel', event => wheelSwipe(surface, event, start, across => across < 0), { passive: false });
 }
