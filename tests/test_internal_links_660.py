@@ -103,6 +103,46 @@ class InternalLinkCase(test_agent_verbs.AgentVerbCase):
         code, _, err = self.post("[Working](https://ours.example/?topic=t1)")
         self.assertEqual(code, 0, err)
 
+    def test_image_routes_require_a_verified_inline_image_on_send_and_edit(self):
+        pdf = Path(self.temp.name) / "report.pdf"
+        pdf.write_bytes(b"%PDF-1.7\nTest report\n%%EOF\n")
+        png = Path(__file__).parent / "fixtures" / "media" / "one.png"
+        code, _, err = self.post("A screenshot and a report.", "--attach", str(pdf), "--attach", str(png))
+        self.assertEqual(code, 0, err)
+        message = self.latest()[0]
+        attachments = {item["name"]: item for item in self.source({"kind": "message", "id": message})["attachments"]}
+        self.assertFalse(attachments["report.pdf"]["inline"])
+        self.assertTrue(attachments["one.png"]["inline"])
+        pdf_id, png_id = attachments["report.pdf"]["id"], attachments["one.png"]["id"]
+        invalid = f"[Report image](?image={pdf_id}&message={message})"
+        valid = f"[Screenshot](?image={png_id}&message={message})"
+
+        before = self.public_state()
+        code, _, err = self.post(invalid)
+        self.assertEqual(code, 2, err)
+        self.assertIn("LINK_UNOPENABLE", err)
+        self.assertEqual(self.public_state(), before)
+        code, _, err = self.post(valid)
+        self.assertEqual(code, 0, err)
+        sent = self.latest()[0]
+        self.assertEqual(self.latest()[3], valid)
+        code, _, err = self.run_cli("edit", sent, "--expected", "1", invalid)
+        self.assertEqual(code, 2, err)
+        self.assertIn("LINK_UNOPENABLE", err)
+        self.assertEqual(self.source({"kind": "message", "id": sent})["body"], valid)
+
+        root = self.opening["id"]
+        cover = ("cover", root, "--nature", "Fix", "--payload", "Screenshot", "--from", root, "--link")
+        invalid_target = f"?image={pdf_id}&message={message}"
+        code, _, err = self.run_cli(*cover, invalid_target)
+        self.assertEqual(code, 2, err)
+        self.assertIn("LINK_UNOPENABLE", err)
+        valid_target = f"?image={png_id}&message={message}"
+        code, _, err = self.run_cli(*cover, valid_target)
+        self.assertEqual(code, 0, err)
+        saved = self.store.view("agent-a", "dossier_cover", {"message_id": root})["cover"]
+        self.assertEqual(saved["payload"]["link"], valid_target)
+
     def test_prepared_send_checks_links_and_keeps_literal_agent_quotes(self):
         sent = self.send("[Open](/?topic=t1)")
         self.assertEqual(self.source({"kind": "message", "id": sent["id"]})["body"], "[Open](?topic=t1)")

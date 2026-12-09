@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from .contract import READABLE, Refusal, _identifier
 from .cover_echo import _fence_end, _fence_open
+from .media import INLINE_TYPES
 
 
 def query_link(params):
@@ -325,7 +326,7 @@ class InternalLinks:
                 raise _unopenable("That message is not in the named topic.")
             if kind == "image":
                 media = self._view_media(db, reader, {"media_id": revision, "source_ref": {"kind": "message", "id": ident}})
-                if media["state"] != "ready":
+                if media["state"] != "ready" or not media["inline"] or media["content_type"] not in INLINE_TYPES:
                     raise Refusal("FORBIDDEN", "No readable image")
             name = self._act_value(db, ident, "name", "") or {}
             return query_link({"topic": topic["id"], "message": ident}), name.get("name") or "Message in " + topic["title"]
