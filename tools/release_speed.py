@@ -165,6 +165,7 @@ def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, no
         test_env["AIM_SPEED_TEMP_LEASE"] = str(lease[0])
         cleanup = True
         try:
+            (scratch / host_work.SPEED_SCRATCH).touch(mode=0o600, exist_ok=False)
             live, next_ = scratch / "live", scratch / "candidate"
             archives = {"live": archive(repo, base, live, scratch / "live.tar"),
                         "candidate": archive(repo, candidate, next_, scratch / "candidate.tar")}
@@ -179,10 +180,15 @@ def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, no
                     cleanup = False
                     run = subprocess.run([node, str(NATIVE), chrome, playwright, str(browser_evidence), str(live), str(next_)],
                                          stdout=log, stderr=subprocess.STDOUT, timeout=600, env=test_env, pass_fds=lease)
+            except (FileNotFoundError, PermissionError):
+                # There is no native runner when opening its log or starting
+                # its executable fails.
+                cleanup = True
+                raise
             finally:
-                # A killed Node process can leave a fixture seeding. Clean
-                # only once the native runner confirms its children closed.
-                cleanup = (browser_evidence / "closed").is_file()
+                # An interrupted runner can leave a fixture seeding. Its
+                # inherited lease defers removal until a later temp sweep.
+                cleanup = cleanup or (browser_evidence / "closed").is_file()
                 if receipt.is_file():
                     shutil.copyfile(receipt, evidence / "speed.json")
             if run.returncode:

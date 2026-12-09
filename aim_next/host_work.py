@@ -22,6 +22,7 @@ DEFAULT_LOCK_DIR = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local" / "share" /
 TEST_TEMP = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".theseus-test-tmp"
 TEMP_MAX_AGE = 24 * 60 * 60
 OWNER_FILE = ".theseus-test-temp-v1"
+SPEED_SCRATCH = ".theseus-speed-scratch"
 
 
 def lock_dir():
@@ -163,9 +164,15 @@ def sweep_test_temp(instance=None):
                     initial = entry.lstat()
                     directory = stat.S_ISDIR(initial.st_mode)
                     regular = stat.S_ISREG(initial.st_mode) and initial.st_nlink == 1
-                    old = initial.st_mtime < cutoff and (
-                        regular or (directory and old_tree(entry, cutoff, root.stat().st_dev)))
-                    if not old or has_open_files(entry):
+                    # Speed fixtures are disposable when every inherited lease
+                    # has closed, even if Node was interrupted before its finally.
+                    marker = entry / SPEED_SCRATCH
+                    speed = (directory and entry.name.startswith("release-speed-")
+                             and marker.is_file() and not marker.is_symlink())
+                    deadline = time.time() if speed else cutoff
+                    eligible = initial.st_mtime < deadline and (
+                        regular or (directory and old_tree(entry, deadline, root.stat().st_dev)))
+                    if not eligible or has_open_files(entry):
                         result["retained"].append(str(entry))
                         continue
                     current = entry.lstat()
