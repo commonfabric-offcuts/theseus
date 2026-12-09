@@ -424,9 +424,9 @@ returns:
 For either watcher report, `more` means additional matching rows are waiting.
 Health links to the source and shows the reader's current authorized view.
 Both supply a red key to the committed Health light while an overdue wait
-remains. Core's existing Health deadline settles the first threshold crossing
-and records one notice in the source topic. The notice links to the public
-source and leaves topic work state alone. The alert clears with the underlying
+remains. Core records one notice in the source topic after 15 minutes for an
+unanswered post and after 10 minutes for a refresh request. The notice's query
+link opens the public source. The alert clears with the underlying
 write or direct reply, even after delivery acknowledgement. Existing overdue
 waits are listed on upgrade. Notices begin when a threshold crosses on the
 new version. Private messages do not go through this notice path.
