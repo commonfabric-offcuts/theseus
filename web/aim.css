@@ -82,8 +82,9 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 @supports (left:anchor(--message-column center)){.new-above{left:anchor(--message-column center)!important;transform:translateX(-50%);}}
 .new-above:hover{background:var(--accent)}
 @media(pointer:coarse){.new-above{min-height:44px}}
-.new-below{position:fixed;bottom:max(calc(env(safe-area-inset-bottom) + 3.25rem),var(--composer-clearance,0px));z-index:20;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;margin:0;min-height:44px;padding:.35rem .9rem;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:.875rem;font-weight:650;white-space:nowrap}
+.new-below{position:fixed;bottom:max(calc(env(safe-area-inset-bottom) + 3.25rem),var(--composer-clearance,0px));z-index:61;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;margin:0;min-height:36px;padding:.35rem .9rem;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:.875rem;font-weight:650;line-height:1.4;white-space:nowrap;box-shadow:0 4px 16px rgb(0 0 0 / .18)}
 .new-below:hover{background:var(--accent);color:var(--on-accent)}
+@media(pointer:coarse){.new-below{min-height:44px}}
 .record-fold-space{display:flow-root;flex:none;overflow:hidden;pointer-events:none}
 
 /* A topic's unread count leads to its oldest unread message (item 613): a press on it lands there, and on a phone it answers a finger 44px each way, reaching back over the title's end and never past the row's right. */.unread-count[data-lands]{cursor:pointer}@media(pointer:coarse),(max-width:760px){.unread-count[data-lands]{position:relative}.unread-count[data-lands]::after{content:'';position:absolute;top:50%;right:0;width:max(100%,44px);height:44px;transform:translateY(-50%)}}

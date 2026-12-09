@@ -185,12 +185,12 @@ export function captureRecordFolds(list, cards, candidates, roots) {
 
 // The canonical cards are already in the Record. Temporary, inert copies
 // fade in their previous slots, then their space closes over 260 ms.
-export function animateRecordFolds(before, folded, adjust, current, settled) {
+export function animateRecordFolds(before, folded, adjust, current, interrupted, settled) {
   if (!before || !folded.size) return null;
   const { list, doc, view, anchors, parents, rows, reduced } = before;
   const stays = anchors.filter(({ node }) => !folded.has(node.dataset.id) && list.contains(node) && box(node)?.height > 0);
   const anchor = stays.reduce((newest, saved) => saved.seq > (newest?.seq ?? 0) ? saved : newest, null) ?? stays[0];
-  const keep = () => { if (anchor && current() && box(anchor.node)?.height > 0) adjust(anchor.node, anchor.top); };
+  const keep = (top = anchor?.top) => { if (anchor && current() && box(anchor.node)?.height > 0) adjust(anchor.node, top); };
   if (reduced || !list.animate) { keep(); return null; }
   const slots = [];
   for (const [parent, children] of parents) {
@@ -228,15 +228,20 @@ export function animateRecordFolds(before, folded, adjust, current, settled) {
     if (finished) return;
     finished = true;
     view.cancelAnimationFrame(frame);
+    const actualTop = interrupted() && box(anchor?.node)?.top;
     for (const { slot } of slots) slot.remove();
-    keep();
+    keep(typeof actualTop === 'number' ? actualTop : anchor?.top);
     settled?.(completed);
   };
   const step = now => {
     start ??= now;
     const elapsed = now - start;
-    if (!list.isConnected || elapsed >= CLOSE_HOLD + CLOSE_SLIDE) {
-      finish(list.isConnected);
+    if (!current() || interrupted()) {
+      finish();
+      return;
+    }
+    if (elapsed >= CLOSE_HOLD + CLOSE_SLIDE) {
+      finish(true);
       return;
     }
     if (elapsed > CLOSE_HOLD) {

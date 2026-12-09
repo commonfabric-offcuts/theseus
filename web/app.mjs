@@ -1076,7 +1076,9 @@ function noteRead() {
 // since a layout that moved since (a fill above the messages) is observed a
 // frame late.
 function onScreen(node, panels = messageWindows?.hasWindows ? messageWindows.readingPanels() : null) {
-  const box = node.getBoundingClientRect(), body = node.closest?.('.message-window-body');
+  return screenExposes(node.getBoundingClientRect(), node.closest?.('.message-window-body'), panels);
+}
+function screenExposes(box, body, panels) {
   const bounds = body?.getBoundingClientRect();
   const top = bounds ? Math.max(0, bounds.top + body.clientTop) : 0;
   const bottom = bounds ? Math.min(innerHeight, bounds.top + body.clientTop + body.clientHeight) : innerHeight;
@@ -2104,19 +2106,22 @@ function paintNewAbove() {
     newAboveButton.style.left = `${list.getBoundingClientRect().left}px`;
   }
 }
-const newBelow = new Set();
+const newBelow = new Map();
 let newBelowButton = null, recordFoldEnd = null;
 const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - innerHeight - window.scrollY);
 const canFollowRecord = () => document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
-  !messageWindows?.hasWindows && !typingField(document.activeElement);
+  !typingField(document.activeElement);
 const smoothRecord = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 
-function paintNewBelow() {
+function paintNewBelow(reachedEnd = false) {
   if (!newBelowButton && !newBelow.size) return;
   const list = $('messages'), available = !retired && !topicUnavailable && !authorityReviewPending() &&
     list.isConnected && !list.hidden && document.scrollingElement;
-  if (available && newBelow.size && feedDistance() <= 1) newBelow.clear();
-  for (const id of newBelow) if (!messageEntries.get(id)?.isConnected || !views.messages.has(id)) newBelow.delete(id);
+  const atEnd = available && newBelow.size && feedDistance() <= 1;
+  for (const [id, coveredAt] of newBelow) {
+    if (!messageEntries.get(id)?.isConnected || !views.messages.has(id) ||
+        atEnd && (coveredAt === null || reachedEnd && readingGesture !== coveredAt)) newBelow.delete(id);
+  }
   if (!newBelowButton && newBelow.size) {
     newBelowButton = button('', () => {
       if (list.hidden || retired || topicUnavailable || authorityReviewPending()) return;
@@ -2125,6 +2130,7 @@ function paintNewBelow() {
       releaseTopArrivals();
       anchorHold = null;
       window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' });
+      newBelow.clear();
       paintNewBelow();
     });
     newBelowButton.className = 'new-below';
@@ -2150,18 +2156,33 @@ function paintNewBelow() {
   }
 }
 
-function followRecordArrival(entry, current) {
-  let destination, began, landed;
+function followRecordArrival(entry, current, covered) {
+  let destination, began, landed, previousY, movedAt;
   const follow = now => {
     if (!current() || !entry.isConnected || !canFollowRecord()) return;
     began ??= now;
-    const bottom = entry.getBoundingClientRect().bottom;
-    if (bottom > 0 && bottom <= innerHeight + 1) landed ??= now;
+    const box = entry.getBoundingClientRect(), y = window.scrollY;
+    if (y !== previousY) { previousY = y; movedAt = now; }
+    const delta = Math.min(box.bottom - innerHeight, box.top - 12);
+    const limit = document.scrollingElement.scrollHeight - innerHeight;
+    const target = Math.max(0, Math.min(limit, Math.round(y + delta)));
+    const tall = box.height > innerHeight;
+    const visible = box.top >= -1 && (tall ? box.top <= 13 : box.bottom <= innerHeight + 1);
+    if (messageWindows?.hasWindows) {
+      const offset = visible ? 0 : y - target;
+      const projected = { left: box.left, right: box.right, height: box.height, top: box.top + offset, bottom: box.bottom + offset };
+      if (!screenExposes(projected, null, messageWindows.readingPanels())) {
+        if (destination !== undefined) window.scrollTo({ top: y, behavior: 'instant' });
+        covered();
+        return;
+      }
+    }
+    if (visible) landed ??= now;
     else {
       landed = undefined;
-      const target = Math.max(0, Math.round(window.scrollY + bottom - innerHeight));
-      if (target !== destination) {
+      if (target !== Math.round(y) && (target !== destination || now - movedAt > 100)) {
         destination = target;
+        movedAt = now;
         window.scrollTo({ top: target, behavior: smoothRecord() });
       }
     }
@@ -2190,7 +2211,9 @@ function beforeRecordArrival(ids) {
 
 function afterRecordArrival(saved) {
   const list = $('messages'), state = stackState(list), folded = new Set();
-  const current = () => !retired && !list.hidden && !topicUnavailable && views === saved.source && readingGesture === saved.gesture;
+  const current = () => !retired && !list.hidden && !topicUnavailable && views === saved.source;
+  const interrupted = () => readingGesture !== saved.gesture;
+  const untouched = () => current() && !interrupted();
   for (const root of saved.roots) for (const id of state.arrivalFolds.get(root)?.ids ?? []) {
     if (!saved.prior.has(id)) folded.add(id);
   }
@@ -2200,16 +2223,21 @@ function afterRecordArrival(saved) {
       !messageWindows?.isMoved(id) && drawn(list, id) ? [entry] : [];
   });
   const newest = arrivals.sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
-  const follow = Boolean(saved.nearBottom && current() && newest && canFollowRecord());
+  const follow = Boolean(saved.nearBottom && untouched() && newest && canFollowRecord());
   const finishArrival = completed => {
-    if (follow && completed && current() && newest.isConnected && canFollowRecord()) {
+    if (follow && completed && untouched() && newest.isConnected && canFollowRecord()) {
       anchorHold = listEndHold = null;
       roomy?.();
       roomy = null;
-      followRecordArrival(newest, current);
-    } else if (saved.source === views && !list.hidden && !retired) {
+      followRecordArrival(newest, untouched, () => {
+        for (const entry of arrivals) if (entry === newest || entry.getBoundingClientRect().bottom > innerHeight) {
+          newBelow.set(entry.dataset.id, saved.gesture);
+        }
+        paintNewBelow();
+      });
+    } else if (current()) {
       for (const entry of arrivals) {
-        if (entry.getBoundingClientRect().bottom > innerHeight) newBelow.add(entry.dataset.id);
+        if (entry.getBoundingClientRect().bottom > innerHeight) newBelow.set(entry.dataset.id, null);
       }
     }
     paintNewBelow();
@@ -2219,7 +2247,10 @@ function afterRecordArrival(saved) {
     recordFoldEnd = animateRecordFolds(saved.before, folded, (node, top) => {
       const delta = holdRoom(list, node, top);
       if (Math.abs(delta) >= .5) window.scrollBy({ top: Math.round(delta), behavior: 'instant' });
-    }, current, follow ? finishArrival : null);
+    }, current, interrupted, completed => {
+      recordFoldEnd = null;
+      if (follow) finishArrival(completed);
+    });
   }
   if (!recordFoldEnd || !follow) finishArrival(true);
 }
@@ -2254,7 +2285,7 @@ function watchListAnchor() {
     if (listEndHold?.y !== window.scrollY || nested) listEndHold = null;
     if (stackState(list).waiting?.size && list.getBoundingClientRect().top < 0) releaseTopArrivals(true);
     rememberListAnchor();
-    paintNewBelow();
+    paintNewBelow(!nested);
   };
   // Capture before handlers and accept their final layout before paint.
   // A frame callback also covers handlers that stop the event's bubbling.

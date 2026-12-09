@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const [output, only] = process.argv.slice(2);
+const [output, only, gesture] = process.argv.slice(2);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 let browser;
@@ -40,6 +40,8 @@ try {
     };
     const details = title => Array.from({ length: 16 }, (_, i) =>
       `${title} ${i + 1}. Confirm where the workshop team will set up the room and check supplies.`).join('\n\n');
+    const extra = !phone && theme === 'light';
+    const windowSource = extra ? await post('person', details('Notes in the other window')) : null;
     const root = await post('person', 'Plans for the workshop');
     const other = 'fixture-outside-agent';
     await post(agent, 'Initial room plan', { parent: root, read: true });
@@ -103,7 +105,12 @@ try {
     await card(earlier.at(-1)).waitFor({ state: 'hidden' });
     const pill = page.locator('.new-below');
     await page.getByRole('button', { name: 'Read 1 new message below', exact: true }).waitFor();
-    if (!reduced) await page.waitForFunction(() => window.recordSamples.some(sample => sample.slot));
+    if (!reduced) {
+      await page.waitForFunction(() => document.querySelector('.record-fold-space'));
+      if (output && extra && !gesture) await page.screenshot({ path: join(output, '1280-light-mid-fold.png') });
+      if (gesture === 'key') await page.keyboard.press('Shift');
+      if (gesture === 'wheel') await page.evaluate(() => document.dispatchEvent(new WheelEvent('wheel')));
+    }
     await page.waitForFunction(() => !document.querySelector('.record-fold-space'));
     const samples = await page.evaluate(() => {
       window.stopRecordSampling = true;
@@ -113,6 +120,13 @@ try {
     if (output) await writeFile(join(output, `${label}-frames.json`), JSON.stringify({initial,samples}, null, 2));
     assert.ok(samples.every(sample => sample.delta !== null && sample.delta <= 1),
       `${label}: anchor moved ${Math.max(...samples.map(sample => sample.delta))} px beginning at ${initial.top}`);
+    if (gesture) {
+      assert.ok(active.length > 0 && active.at(-1).height > 0, 'the gesture finished an active fold in place');
+      results.push({ width, theme, gesture, animationFrames: active.length,
+        maxAnchorMovement: Math.max(...samples.map(sample => sample.delta)) });
+      await context.close();
+      continue;
+    }
     if (reduced) assert.equal(active.length, 0);
     else assert.ok(active.length > 2 && active[0].height > active.at(-1).height, `${label}: the temporary space collapses`);
 
@@ -120,33 +134,40 @@ try {
     await card(two).waitFor();
     await page.getByRole('button', { name: 'Read 2 new messages below', exact: true }).waitFor();
     assert.equal(await pill.textContent(), '↓ 2 new');
+    assert.equal(await pill.evaluate(node => node.getBoundingClientRect().height >= (matchMedia('(pointer:coarse)').matches ? 44 : 36)), true);
     if (output) await page.screenshot({ path: join(output, `${label}-catch-up.png`) });
     await (phone ? pill.tap() : pill.click());
     await page.waitForFunction(() => document.scrollingElement.scrollHeight - innerHeight - scrollY <= 1);
     await pill.waitFor({ state: 'hidden' });
-    await page.evaluate(() => window.scrollBy({ top: -78, behavior: 'instant' }));
+    const followTall = phone && theme === 'light';
+    await page.evaluate(() => window.scrollTo({ top: document.scrollingElement.scrollHeight - innerHeight - 78, behavior: 'instant' }));
     const three = await post(agent, details('Followed arrival'), { parent: root });
     await card(three).waitFor();
     try {
-      await card(three).evaluate(node => new Promise((resolve, reject) => {
+      await card(three).evaluate((node, expectTall) => new Promise((resolve, reject) => {
         const by = performance.now() + 2500;
         const first = scrollY;
         let landed;
         const check = now => {
-          const last = scrollY, bottom = node.getBoundingClientRect().bottom;
-          if (bottom > 0 && bottom <= innerHeight + 1) landed ??= now;
+          const last = scrollY, box = node.getBoundingClientRect();
+          const visible = box.top >= -1 && (!expectTall || box.height >= innerHeight * 1.5) &&
+            (box.height > innerHeight ? box.top <= 13 : box.bottom <= innerHeight + 1);
+          if (visible) landed ??= now;
           else landed = undefined;
           if (landed !== undefined && now - landed >= 180) resolve();
-          else if (performance.now() > by) reject(new Error(JSON.stringify({ bottom, first, last,
+          else if (performance.now() > by) reject(new Error(JSON.stringify({ top: box.top, bottom: box.bottom, height: box.height, first, last,
             distance: document.scrollingElement.scrollHeight - innerHeight - scrollY })));
           else requestAnimationFrame(check);
         };
         requestAnimationFrame(check);
-      }));
+      }), followTall);
     } catch (error) {
       throw new Error(`${label}: the arrival within 120 pixels should scroll into view`, { cause: error });
     }
     assert.equal(await pill.isVisible(), false);
+    if (followTall) {
+      if (output) await page.screenshot({ path: join(output, '390-light-tall-arrival.png') });
+    }
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     const four = await post(other, details('Manual catch-up'), { parent: root });
     await card(four).waitFor();
@@ -155,10 +176,66 @@ try {
     await page.evaluate(() => window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' }));
     await page.waitForFunction(() => document.scrollingElement.scrollHeight - innerHeight - scrollY <= 1);
     await pill.waitFor({ state: 'hidden' });
+    if (extra) {
+      const source = page.locator(`#messages .message-card[data-id="${windowSource}"]`);
+      await source.hover();
+      await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+      const panel = page.locator(`.message-window[data-window-message="${windowSource}"]`);
+      await panel.waitFor();
+      const drag = async (target, x, y) => {
+        const handle = await target.boundingBox();
+        await page.mouse.move(handle.x + 54, handle.y + handle.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x + 54, y + handle.height / 2, { steps: 8 });
+        await page.mouse.up();
+      };
+      const header = panel.locator('.message-window-header');
+      const nearBottom = () => page.evaluate(() => window.scrollTo({
+        top: document.scrollingElement.scrollHeight - innerHeight - 78, behavior: 'instant',
+      }));
+      await drag(header, 8, 18);
+      await nearBottom();
+      const beside = await post(agent, 'Follow while the workshop notes are open beside the feed.', { parent: root });
+      await card(beside).waitFor();
+      await page.waitForFunction(id => {
+        const box = document.querySelector(`#messages .message-card[data-id="${id}"]`).getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= innerHeight + 1;
+      }, beside);
+      assert.equal(await pill.isVisible(), false);
+      if (output) await page.screenshot({ path: join(output, '1280-light-window-beside.png') });
+
+      const center = await card(beside).evaluate(node => { const box = node.getBoundingClientRect(); return box.left + box.width / 2; });
+      await drag(header, center - 130, 10);
+      const panelBox = await panel.boundingBox();
+      const grip = await panel.locator('.message-window-resize').boundingBox();
+      await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 + 870 - panelBox.height, { steps: 8 });
+      await page.mouse.up();
+      const blocking = await panel.boundingBox();
+      assert.ok(blocking.x < center && center < blocking.x + blocking.width && blocking.height > 750);
+      await nearBottom();
+      const sightings = [];
+      page.on('request', request => {
+        if (request.method() !== 'POST' || !request.url().endsWith('/api/command')) return;
+        const command = request.postDataJSON();
+        if (command.kind === 'topic.read_through') sightings.push(command.args.seen_revisions);
+      });
+      const covered = await post(other, 'This arrival would land behind the pop-out.', { parent: root });
+      await card(covered).waitFor();
+      await page.getByRole('button', { name: 'Read 1 new message below', exact: true }).waitFor();
+      assert.ok(await pill.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      }), 'the catch-up button is reachable above the overlapping window');
+      assert.ok(!sightings.some(seen => seen?.[covered]), 'the window prevents a reading receipt behind it');
+      if (output) await page.screenshot({ path: join(output, '1280-light-window-covered.png') });
+      await panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+    }
     assert.deepEqual(failures, []);
     const result = { width, theme, reduced, samples: samples.length, animationFrames: active.length,
       maxAnchorMovement: Math.max(...samples.map(sample => sample.delta)), count: 2, clearedBy: ['press', 'scroll'],
-      followedFrom: 78 };
+      followedFrom: 78, ...(followTall && { tallCardTop: 'in view' }) };
     results.push(result);
     console.log(JSON.stringify(result));
     await context.close();
