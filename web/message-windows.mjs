@@ -226,8 +226,7 @@ export class MessageWindows {
     const index = this.panel(id, dossier, saved);
     const { actions, footer } = index;
     index.update = element(this.doc, 'button', 'message-window-update');
-    actions.prepend(index.update);
-    actions.append(this.moreButton(id));
+    actions.prepend(index.update, this.moreButton(id, index));
     const reply = element(this.doc, 'button', 'message-window-reply');
     reply.title = 'Reply';
     reply.setAttribute('aria-label', reply.title);
@@ -261,11 +260,14 @@ export class MessageWindows {
     return false;
   }
 
-  moreButton(id) {
+  moreButton(id, index = null) {
     const more = element(this.doc, 'button', 'message-window-more', '⋯');
     more.setAttribute('aria-label', 'More for this message');
     more.setAttribute('aria-haspopup', 'menu');
-    more.onclick = () => this.more(id, more);
+    more.onclick = () => this.more(id, more, index && {
+      folded: index.folded,
+      cover: index.cover?.cover,
+    });
     return more;
   }
 
@@ -278,17 +280,17 @@ export class MessageWindows {
     panel.tabIndex = -1;
     const header = element(doc, 'header', 'message-window-fold');
     const title = element(doc, 'button', 'message-window-title');
-    const cue = glyph('chevron', doc, 18);
-    cue.classList.add('message-window-cue');
+    const cue = element(doc, 'span', 'message-window-cue', '›');
+    cue.setAttribute('aria-hidden', 'true');
     const byline = element(doc, 'span', 'message-window-byline');
     const preview = element(doc, 'span', 'message-window-preview');
     const fresh = element(doc, 'span', 'message-window-new');
     title.append(cue, byline, preview, fresh);
     const actions = element(doc, 'div', 'message-window-actions');
-    const back = element(doc, 'button', 'message-window-back', '↙');
-    back.title = 'Bring back (Esc)';
-    back.setAttribute('aria-label', back.title);
-    actions.append(back);
+    const close = element(doc, 'button', 'message-window-close', '✕');
+    close.title = 'Close (Esc)';
+    close.setAttribute('aria-label', close.title);
+    actions.append(close);
     const controls = element(doc, 'div', 'message-window-controls');
     controls.onclick = event => event.stopPropagation();
     controls.append(title, actions);
@@ -325,7 +327,8 @@ export class MessageWindows {
       index.toggle();
       title.focus({ preventScroll: true });
     };
-    back.onclick = event => { event.stopPropagation(); this.close(key, true); };
+    header.addEventListener('click', index.headerClick);
+    close.onclick = event => { event.stopPropagation(); this.close(key, true); };
     return index;
   }
 
@@ -389,8 +392,8 @@ export class MessageWindows {
     if (!this.canOpen()) return null;
     const index = this.panel(rootId, rootId, saved, data);
     const { actions, body, footer } = index, doc = this.doc;
-    index.more = this.moreButton(rootId);
-    actions.append(index.more);
+    index.more = this.moreButton(rootId, index);
+    actions.prepend(index.more);
     index.newest = element(doc, 'div', 'cover-window-newest');
     const dossier = element(doc, 'button', 'cover-window-open', 'Open dossier ›');
     dossier.onclick = () => {
@@ -449,10 +452,10 @@ export class MessageWindows {
     index.foldedThrough ??= latest?.seq ?? 0;
     index.cover.latest = latest;
     index.panel.setAttribute('aria-label', `Cover for ${name}`);
-    index.byline.textContent = 'Cover';
-    index.preview.textContent = name;
+    index.byline.textContent = (cover.writer ?? cover.by) ? this.nameOf(cover.writer ?? cover.by) : 'Cover';
+    index.preview.textContent = '· ' + name;
     index.title.setAttribute('aria-label', index.folded ? 'Expand cover window' : 'Fold cover window');
-    index.fresh.textContent = fresh ? `↩ ${fresh} new` : '';
+    index.fresh.textContent = fresh ? `↩ ${fresh}` : '';
     const newest = latest ? [latest.id, latest.sent_ms, this.nameOf(messageWriter(latest)), messagePreview(latest)] : null;
     const key = JSON.stringify(newest);
     if (key !== index.newestKey) {
@@ -477,6 +480,7 @@ export class MessageWindows {
       if (index.refresh) index.actions.prepend(index.refresh);
       index.refreshKey = refreshKey;
     }
+    if (index.refresh) index.refresh.hidden = index.folded;
   }
 
   async loadHistory(index, cursor) {
@@ -667,11 +671,11 @@ export class MessageWindows {
       if (!item) return;
       const name = this.nameOf(messageWriter(item));
       index.panel.setAttribute('aria-label', `Message from ${name} · ${shownTime(item.sent_ms)}`);
-      index.byline.textContent = Number.isSafeInteger(item.sent_ms) ? name + ' · ' + shownTime(item.sent_ms) : name;
-      index.preview.textContent = messagePreview(item);
+      index.byline.textContent = name;
+      index.preview.textContent = '· ' + messagePreview(item);
       index.title.setAttribute('aria-label', index.folded ? 'Expand message window' : 'Fold message window');
       const newest = (index.thread ?? []).filter(reply => reply.id !== index.id && reply.seq > index.foldedThrough && this.unread(reply)).length;
-      index.fresh.textContent = newest && index.folded ? `↩ ${newest} new` : '';
+      index.fresh.textContent = newest && index.folded ? `↩ ${newest}` : '';
       this.paintHistory(index);
       this.paintThumb(index.thumbs, item);
       this.paintUpdate(index, item);
@@ -749,9 +753,11 @@ export class MessageWindows {
       index.updateUntil = update?.until;
       if (update?.until > Date.now()) index.updateTimer = this.win.setTimeout(() => this.paintUpdates(), update.until - Date.now() + 1);
     }
-    index.update.hidden = !update;
+    index.update.hidden = !update || index.folded;
     if (update) {
-      index.update.textContent = `↻ ${update.label}`;
+      index.update.textContent = update.words || '↻';
+      index.update.title = update.label;
+      index.update.setAttribute('aria-label', update.label);
       index.update.disabled = Boolean(update.disabled);
       index.update.onclick = () => update.act?.();
     }

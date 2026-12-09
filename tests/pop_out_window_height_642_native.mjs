@@ -86,7 +86,7 @@ try {
         if (mode === 'control') {
           assert.ok(before.height <= height * 0.7 + 1, `${variant} ${kind} old unresized cap`);
           rows.push({ variant, kind, unresized: before.height });
-          await panel.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
+          await panel.getByRole('button', { name: /^(Close|Bring back) \(Esc\)$/ }).click();
           continue;
         }
         assert.ok(Math.abs(before.y + before.height - (height - 8)) <= 1,
@@ -110,9 +110,9 @@ try {
           return el.scrollTop > 0;
         }), `${variant} ${kind} tall content still scrolls inside`);
         await capture(panel, kind);
-        await title.click();
+        await title.press('Enter');
         assert.ok((await panel.boundingBox()).height < 80);
-        await title.click();
+        await title.press('Enter');
         assert.ok(Math.abs((await panel.boundingBox()).height - target) <= 2);
 
         await page.reload();
@@ -130,7 +130,7 @@ try {
         assert.ok(Math.abs((await panel.boundingBox()).height - target) <= 2);
         rows.push({ variant, kind, unresized: before.height, dragged: sized.height, clamped: clamped.height,
           width: sized.width, railWidth });
-        await panel.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
+        await panel.getByRole('button', { name: /^(Close|Bring back) \(Esc\)$/ }).click();
       }
       assert.deepEqual(pageErrors, []);
       await page.close();

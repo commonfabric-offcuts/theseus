@@ -286,8 +286,10 @@ the pointer. Pop out (⧉) opens beside the feed and sits alongside ⋯ in the
 message toolbar, dossier title bar, and cover action row. Moving or pulling
 out a window uses 85% opacity and a deeper shadow until release, with the
 same treatment under reduced motion. The card's own header moves or folds
-the window and carries Ask for update where offered, Bring back (↙), and ⋯.
-Bring back or Escape returns the cards to the dossier.
+the window. The author and time can shorten to fit beside the star, Ask for
+update (↻) where offered, ⋯, and Close (✕). Close or Escape returns the
+cards to the dossier. A folded window shows the author, first words and
+new-reply count, and offers Ask for update in ⋯.
 
 The window holds the original card, replies to that card, and replies to
 the reader's own messages already in the window. Other replies stay as

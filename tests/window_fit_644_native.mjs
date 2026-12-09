@@ -113,7 +113,7 @@ try {
       console.log(`${passed ? 'PASS' : 'FAIL'} ${kind} ${target}px: ${JSON.stringify(geometry)}`);
       await panel.screenshot({ path: join(output, `${kind}-${Math.round(target)}-${theme}.png`) });
     }
-    await panel.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
+    await panel.getByRole('button', { name: /^(Close|Bring back) \(Esc\)$/ }).click();
   }
   assert.deepEqual(pageErrors, []);
   assert.ok(rows.every(row => row.passed), 'A pop-out window did not fit its long content.');

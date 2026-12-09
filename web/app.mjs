@@ -34,7 +34,7 @@ import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
 import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
-import { configureCoverRefresh, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
+import { configureCoverRefresh, coverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, windowUpdateState } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
@@ -4259,10 +4259,22 @@ async function toggleMark() {
 // A message's ⋯ menu, from the ⋯ on its bar (message-menu.mjs) or a
 // right-click (docs/links.md, "A message's menu").
 // On a phone it opens as a sheet from the bottom, as a long press does.
-function openMessageMore(item, more) {
+function openMessageMore(item, more, floating = null) {
   clearVisitNew(item.id);
   const copy = menu?.copyChoice?.(item, { say: more });
-  openMessageMenu({ anchor: more, items: messageMenuItems(item, more, more, copy ? [copy] : []), label: 'This message', sheet: true });
+  let items = messageMenuItems(item, more, more, copy ? [copy] : []);
+  if (floating) {
+    items = items.filter(choice => choice.key !== 'Ask for update');
+    if (floating.folded && !topic.archived && !outcomeReached) {
+      const choice = floating.cover ? coverUpdateMenuItem(document, floating.cover)
+        : updateMenuItem(document, item, updateContext(item.topic_id));
+      if (choice) {
+        const { pending, busy } = choice.state();
+        items.unshift({ ...choice, awaiting: pending || busy, tooltip: pending ? 'Update requested' : undefined });
+      }
+    }
+  }
+  openMessageMenu({ anchor: more, items, label: floating?.cover ? 'This cover' : 'This message', sheet: true });
 }
 // Capture before any menu callback mutates pending acts, folds or content.
 // Include the title bar's phone-only items and the second Move or join sheet.
@@ -6897,16 +6909,11 @@ async function initialize() {
         return entry && messageCards.setShown(entry, item, true, feedMessages());
       },
       layout: () => keepListAnchor(() => feedOf().arrange()), nameOf: displayActor, unread: dossierForYou,
-      more: (id, button) => { const item = feedMessages().get(id); if (current() && item) openMessageMore(item, button); },
+      more: (id, button, floating) => { const item = feedMessages().get(id); if (current() && item) openMessageMore(item, button, floating); },
       update: item => {
         if (!current() || topic.archived || outcomeReached) return null;
         const choice = updateMenuItem(document, item, updateContext(item.topic_id));
-        const activity = choice?.state();
-        if (activity?.busy) return { label: 'Requesting update', disabled: true };
-        if (activity?.pending) return { label: 'Asked just now', disabled: true };
-        const completed = activity?.refresh?.completed_ms;
-        if (completed > Date.now() - 6000) return { label: 'Updated', disabled: true, until: completed + 6000 };
-        return choice;
+        return choice && { ...choice, ...windowUpdateState(choice.state()) };
       },
       reply: (id, card) => { if (current()) run(() => replyInCard(id, card)); },
       expand: (card, item, current, height) => cardScroll.inWindow(card, item, current, height),

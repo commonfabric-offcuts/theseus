@@ -47,7 +47,6 @@ try {
       hasTouch: width === 390, reducedMotion: 'reduce' });
     try {
       const page = await context.newPage(), pageErrors = [], reads = [];
-      await page.clock.setFixedTime(new Date(Date.now() + 3 * 86_400_000));
       page.setDefaultTimeout(10_000);
       page.on('pageerror', error => pageErrors.push(error.message));
       page.on('request', req => { if (req.url().endsWith('/api/view')) reads.push(req.postDataJSON()); });
@@ -86,7 +85,7 @@ try {
       assert.match(await popup.locator('.cover-window-newest').textContent(), /Newest: .+Which room/);
       assert.equal(Math.round((await popup.boundingBox()).width), 400);
       const sizes = await popup.evaluate(panel => {
-        const controls = panel.querySelectorAll('.message-window-actions :is(.message-window-more,.message-window-back,.cover-refresh button), .cover-window-open');
+        const controls = panel.querySelectorAll('.message-window-actions :is(.message-window-more,.message-window-close,.cover-refresh button), .cover-window-open');
         return [...controls].map(node => [getComputedStyle(node).fontSize, node.getBoundingClientRect().height]);
       });
       assert.equal(sizes.length, 4);
@@ -105,31 +104,38 @@ try {
       await popup.locator('.message-window-actions>.cover-refresh button').click();
       const refreshReceipt = await (await request).json();
       assert.equal(refreshReceipt.status, 'committed', JSON.stringify(refreshReceipt));
-      await popup.getByText('↻ Asked just now', { exact: true }).waitFor();
+      await popup.getByText('Asked just now', { exact: true }).waitFor();
       await write('-refreshed', { stands: quote + ' The room is booked.' });
       await inside.getByText('The room is booked.', { exact: false }).first().waitFor();
-      await popup.getByText('↻ Ask for update', { exact: true }).waitFor();
+      await popup.locator('.message-window-actions [title="Ask for update"]').first().waitFor();
       assert.equal(await inside.evaluate(node => node === window.originalCover), true);
 
+      await page.clock.setFixedTime(new Date(Date.now() + 3 * 86_400_000));
       await post('-own-reply', 'My own workshop note.', { sender: 'person', reply_to: root,
         reply_without_quote: 'Adding a note to the workshop plan.' });
       await popup.getByText(/Newest: .*My own workshop note/).waitFor();
       assert.equal(await popup.locator('.message-window-new').textContent(), '');
 
-      await toggle.click();
+      await toggle.press('Enter');
+      const foldedMore = popup.getByRole('button', { name: 'More for this cover' });
+      await foldedMore.click();
+      const askForUpdate = page.locator('.message-menu-list').getByRole('menuitem', { name: 'Ask for update', exact: true });
+      const foldedRequest = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'stack.cover_refresh');
+      await askForUpdate.click();
+      assert.equal((await (await foldedRequest).json()).status, 'committed');
       const arriving = await post('-later', 'Bring the updated agenda.', {
         reply_to: root, reply_without_quote: 'The new agenda is part of this dossier.', addressees: [actor], intent: 'tell',
       });
-      try { await popup.getByText('↩ 1 new', { exact: true }).waitFor(); }
+      try { await popup.getByText('↩ 1', { exact: true }).waitFor(); }
       catch (error) {
         console.error(await popup.textContent(), await section.locator(`[data-id="${arriving.message_id}"]`).count(), pageErrors);
         throw error;
       }
       assert.equal(await popup.locator('[data-floating-entry]').count(), 0);
       await page.screenshot({ path: join(output, variant + '-folded.png') });
-      await toggle.click();
+      await toggle.press('Enter');
       await popup.getByText(/Newest: .*Bring the updated agenda/).waitFor();
-      assert.equal(await popup.locator('.message-window-new').textContent(), '↩ 1 new');
+      assert.equal(await popup.locator('.message-window-new').textContent(), '↩ 1');
       await popup.getByRole('button', { name: 'Open dossier ›' }).click();
       await section.locator(`[data-id="${arriving.message_id}"]`).first().waitFor({ state: 'attached' });
       assert.equal(await popup.count(), 1);
@@ -204,7 +210,7 @@ try {
       await resizeTo(454, 50);
       const saved = await popup.boundingBox();
       assert.ok(saved.width > 400);
-      await toggle.click();
+      await toggle.press('Enter');
       await page.reload();
       await popup.waitFor();
       assert.equal(await popup.getAttribute('data-folded'), 'true');
@@ -228,7 +234,7 @@ try {
       await page.mouse.move(header.x + 60, header.y + 35, { steps: 6 });
       await page.mouse.up();
       await popup.waitFor();
-      await popup.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
+      await popup.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
       await inline.waitFor();
       assert.deepEqual(pageErrors, []);
       console.log(variant + ' passed');

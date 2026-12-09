@@ -62,14 +62,15 @@ try {
         assert.equal(Math.round((await window.boundingBox()).width), 400);
         assert.equal(await feedCard.count(), 0);
         assert.equal(await title.locator('.message-window-byline').isVisible(), false);
-        assert.equal(await title.locator('svg.message-window-cue').isVisible(), true);
+        assert.equal(await title.locator('.message-window-cue').isVisible(), false);
         const returnChip = page.locator(`#messages [data-id="${id}"][data-window-reference] .choice-chip`);
         assert.equal((await returnChip.boundingBox()).height, 28);
-        await title.click();
+        await title.press('Enter');
         const name = title.locator('.message-window-byline');
         assert.equal(await name.isVisible(), true);
+        assert.equal(await title.locator('.message-window-cue').isVisible(), true);
         assert.equal(await name.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
-        await title.click();
+        await title.press('Enter');
         const menu = page.locator('.message-menu-list');
         const edit = card.getByRole('group', { name: 'Edit your message' }).locator('textarea');
         const words = card.locator(':scope > .message-preview');
@@ -150,7 +151,7 @@ try {
           await window.waitFor();
           const popped = await window.boundingBox();
           assert.ok(endX >= popped.x && endX <= popped.x + popped.width, 'the pointer remains over the window');
-          if (side === 'left') await window.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
+          if (side === 'left') await window.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
         }
         const resize = await window.locator('.message-window-resize').boundingBox();
         await page.mouse.move(resize.x + 10, resize.y + 10);
@@ -177,7 +178,7 @@ try {
         await page.waitForURL(url => url.searchParams.get('topic') === topic);
         await window.waitFor();
         assert.equal(Math.round((await window.boundingBox()).width), Math.round(before.width));
-        await window.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
+        await window.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
         await feedCard.waitFor();
         const reported = await control({ method: 'agent_message', sender: agent, join: true, topic_id: topic,
           whole_topic: true, operation_id: topic + '-report', body: 'Registration is open.',
@@ -193,14 +194,14 @@ try {
         const reportWindow = page.locator(`.message-window[data-window-message="${reportId}"]`);
         const request = page.waitForResponse(response => response.request().method() === 'POST' &&
           response.request().postDataJSON()?.kind === 'message.refresh');
-        await reportWindow.locator('.message-window-update').filter({ hasText: 'Ask for update' }).click();
+        await reportWindow.locator('.message-window-update[title="Ask for update"]').click();
         assert.equal((await (await request).json()).status, 'committed');
-        await reportWindow.locator('.message-window-update').filter({ hasText: 'Asked just now' }).waitFor();
+        await reportWindow.locator('.message-window-update[title="Asked just now"]').waitFor();
         const revision = await control({ method: 'agent_edit', sender: agent, message_id: reportId,
           operation_id: topic + '-updated', revision: 1, body: 'Registration opens at noon.' });
         assert.equal(revision.status, 'committed', JSON.stringify(revision));
         await reportWindow.locator('.message-preview').filter({ hasText: /opens at noon/ }).waitFor();
-        await reportWindow.locator('.message-window-update').filter({ hasText: 'Updated' }).waitFor();
+        await reportWindow.locator('.message-window-update[title="Updated"]').waitFor();
       }
       assert.deepEqual(failures, []);
       console.log(variant + ' passed');

@@ -12,8 +12,11 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit, errors } = fixtureControl(fixture);
 let browser;
 try {
-  const { origin, agent } = await control({ method: 'ready' });
+  const { origin, actor, agent } = await control({ method: 'ready' });
   const topic = 'frameless-workshop';
+  const longName = 'Bartholomew Alexander Montgomery Sinclair';
+  assert.equal(longName.length, 41);
+  await control({ method: 'actor_name', actor_id: agent, name: longName });
   const themes = ['light', 'dark'];
   const notesTopics = themes.map(theme => 'frameless-long-workshop-' + theme);
   await control({ method: 'navigation_topics', topics: [
@@ -23,12 +26,12 @@ try {
   const joined = new Set();
   let serial = 0;
   const committed = receipt => (assert.equal(receipt.status, 'committed', JSON.stringify(receipt)), receipt.result);
-  async function post(sender, body, parent, destination = topic) {
+  async function post(sender, body, parent, destination = topic, postArgs = {}) {
     const join = !joined.has(destination);
     joined.add(destination);
     const receipt = await control({ method: 'agent_message', topic_id: destination, sender, join,
       operation_id: 'frameless-' + ++serial, whole_topic: true, body, post_args: parent ? {
-        reply_to: parent, ...(sender === agent && { reply_without_quote: 'The reply concerns the workshop.' }),
+        reply_to: parent, ...postArgs, ...(sender === agent && { reply_without_quote: 'The reply concerns the workshop.' }),
       } : { divergence_reason: 'A separate fixture dossier.' } });
     return committed(receipt).message_id;
   }
@@ -102,7 +105,7 @@ try {
       }));
       const [left, right] = insets[0];
       assert.ok(left > 0 && Math.abs(left - right) <= 1, JSON.stringify(insets));
-      assert.deepEqual(insets, [insets[0], insets[0], insets[0]]);
+      assert.ok(insets.every(([a, b]) => a === left && b === right), JSON.stringify(insets));
       const footer = panel.locator('.message-window-footer');
       const thumb = footer.getByRole('button', { name: /Thumbs-up/ });
       const reply = footer.getByRole('button', { name: 'Reply', exact: true });
@@ -111,6 +114,56 @@ try {
         assert.equal(box.width, 32);
         assert.equal(box.height, 32);
       }
+      async function captureHeaders(window, kind, rootId) {
+        for (const width of [400, 288]) {
+          const before = await window.boundingBox();
+          const resize = await window.locator('.message-window-resize').boundingBox();
+          if (Math.round(before.width) !== width) {
+            await page.mouse.move(resize.x + 8, resize.y + 8);
+            await page.mouse.down();
+            await page.mouse.move(resize.x + 8 + width - before.width, resize.y + 8, { steps: 8 });
+            await page.mouse.up();
+          }
+          assert.equal(Math.round((await window.boundingBox()).width), width);
+          const row = window.locator('.message-window-header');
+          const actions = row.locator('.message-window-actions');
+          const glyphs = () => actions.locator(':scope > button:visible, :scope > span:not([hidden]) > button:visible')
+            .allTextContents();
+          assert.deepEqual(await glyphs(), ['↻', '⋯', '✕'], kind + ' open action order');
+          const close = row.getByRole('button', { name: 'Close (Esc)' });
+          const closeBox = await close.boundingBox();
+          const moreBox = await row.locator('.message-window-more').boundingBox();
+          assert.equal(moreBox.y, closeBox.y, 'More and Close share a row');
+          const writer = row.locator(kind === 'message' ? '.author-name' : '.cover-keeper');
+          assert.equal(await writer.textContent(), longName);
+          if (width === 288) {
+            assert.ok(await writer.evaluate(node => node.scrollWidth > node.clientWidth));
+            if (kind === 'message') {
+              const time = row.locator('.message-time');
+              assert.ok(await time.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+              assert.ok(await row.getByRole('button', { name: 'Star for me' }).isVisible());
+              assert.equal(await row.locator('.message-window-cue:visible, .replied-mark:visible').count(), 0);
+            }
+          }
+          await window.screenshot({ path: join(output, theme + '-' + kind + '-' + width + '-open.png') });
+          const fold = row.locator(kind === 'message' ? 'time' : '.cover-keeper');
+          await fold.click();
+          await window.getByRole('button', { name: /Expand .* window/ }).waitFor();
+          assert.deepEqual(await glyphs(), ['⋯', '✕'], kind + ' folded action order');
+          assert.ok((await close.boundingBox()).x > (await window.boundingBox()).x + width * .8, 'Close stays at the right when folded');
+          await post(agent, 'There is a new detail about the workshop.', rootId, topic, { intent: 'tell', addressees: [actor] });
+          await window.locator('.message-window-new').filter({ hasText: /^↩ 1$/ }).waitFor();
+          await window.screenshot({ path: join(output, theme + '-' + kind + '-' + width + '-folded.png') });
+          const more = row.locator('.message-window-more');
+          await more.click();
+          const menu = page.locator('.message-menu-list');
+          await menu.getByRole('menuitem', { name: 'Ask for update', exact: true }).waitFor();
+          await page.keyboard.press('Escape');
+          await menu.waitFor({ state: 'hidden' });
+          await window.getByRole('button', { name: /Expand .* window/ }).click();
+        }
+      }
+      await captureHeaders(panel, 'message', message);
       await page.screenshot({ path: join(output, theme + '-message.png') });
       await header.locator('time').click();
       assert.equal(await panel.getAttribute('data-folded'), 'true');
@@ -121,9 +174,9 @@ try {
       await page.screenshot({ path: join(output, theme + '-folded.png') });
       const expand = panel.getByRole('button', { name: 'Expand message window', exact: true });
       assert.equal(await expand.evaluate(node => document.activeElement === node), true);
-      const back = panel.getByRole('button', { name: 'Bring back (Esc)', exact: true });
-      assert.equal(await back.textContent(), '↙');
-      assert.equal(await back.getAttribute('title'), 'Bring back (Esc)');
+      const back = panel.getByRole('button', { name: 'Close (Esc)', exact: true });
+      assert.equal(await back.textContent(), '✕');
+      assert.equal(await back.getAttribute('title'), 'Close (Esc)');
       if (theme === 'dark') {
         await expand.click();
         const posted = kind => page.waitForResponse(response => response.request().method() === 'POST' &&
@@ -157,13 +210,14 @@ try {
         await panel.getByText('I added the welcome signs.', { exact: true }).waitFor();
       }
       await back.click();
+      await panel.waitFor({ state: 'detached' });
 
       const cover = page.locator(`[data-cover-window-source="${root}"]`);
       await cover.hover();
       const coverPop = cover.getByRole('button', { name: 'Pop out cover', exact: true });
       assert.equal(await coverPop.evaluate(node => node.nextElementSibling.textContent), '⋯');
       await page.screenshot({ path: join(output, theme + '-cover-toolbar.png') });
-      await coverPop.click();
+      await coverPop.press('Enter');
       const coverPanel = page.locator(`[data-window-cover="${root}"]`);
       const coverHeader = coverPanel.locator('.dossier-cover .message-window-header');
       await coverHeader.waitFor();
@@ -175,6 +229,7 @@ try {
       assert.equal(await coverPanel.evaluate(node => getComputedStyle(node).opacity), '0.85');
       await page.mouse.up();
       assert.equal(await coverPanel.evaluate(node => getComputedStyle(node).opacity), '1');
+      await captureHeaders(coverPanel, 'cover', root);
       await page.screenshot({ path: join(output, theme + '-cover.png') });
 
       const longTopic = 'frameless-long-workshop-' + theme;
@@ -205,7 +260,7 @@ try {
       const longHeader = longPanel.locator('.message-window-header');
       assert.ok((await longHeader.boundingBox()).y >= viewportBox.y - 1, 'the long card keeps its header above the words');
       await page.screenshot({ path: join(output, theme + '-long.png') });
-      await longPanel.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
+      await longPanel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
       assert.deepEqual(await longCard.evaluate(card => ({ height: card.style.maxHeight, overflow: getComputedStyle(card).overflowY })), feedCap);
       assert.deepEqual(problems, []);
     } finally { await context.close(); }

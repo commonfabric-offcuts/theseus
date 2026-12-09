@@ -1548,9 +1548,22 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   cursor:grab;touch-action:none;user-select:none
 }
 .message-card>.message-author.message-window-header{
-  display:flex;flex-wrap:wrap;align-items:baseline;column-gap:.3rem;
+  display:flex;flex-wrap:nowrap;align-items:center;column-gap:.3rem;min-height:28px;
   position:sticky;top:0;z-index:1;background:inherit
 }
+.message-author.message-window-header>:is(.author-name,.delegated-for){
+  flex:1 0 2ch;min-width:0;max-inline-size:max-content;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+.message-window-header>.message-header-tail{display:flex;align-items:center;min-width:0}
+.message-window-header .message-time{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.message-window-header .card-star{flex:none;visibility:visible}
+.message-window-header :is(.replied-mark,.message-update){display:none}
+.cover-header-content.message-window-header{flex-wrap:nowrap;column-gap:.3rem;min-height:28px}
+.cover-header-content.message-window-header>.cover-nature{flex:none;white-space:nowrap}
+.cover-header-content.message-window-header>:is(.cover-next,.cover-keeper){
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+.cover-header-content.message-window-header>.cover-status{flex:none;white-space:nowrap}
 .message-window-body>.dossier-cover>.cover-heading:has(.message-window-header){
   position:sticky;top:0;z-index:1;background:inherit
 }
@@ -1563,24 +1576,36 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window-header button:focus-visible,.message-window-footer>button:focus-visible{
   outline:2px solid var(--focus);outline-offset:1px
 }
-.message-window-controls{display:flex;align-items:center;gap:.2rem;margin-inline-start:auto;min-width:0}
+.message-window-controls{display:flex;align-items:center;gap:.2rem;margin-inline-start:auto;flex:none;min-width:0}
+.message-window-header:not(.message-window-fold) .message-window-title{
+  position:absolute;inline-size:1px;block-size:1px;min-height:0;padding:0;overflow:hidden;clip-path:inset(50%)
+}
+.message-window-header:not(.message-window-fold):has(.message-window-title:focus-visible){
+  outline:2px solid var(--focus);outline-offset:-2px
+}
 .message-window-controls>.message-window-title{
   display:flex;min-width:0;align-items:center;gap:.3rem;
   text-align:left;cursor:grab
 }
-.message-window-cue{flex:none;transform:rotate(90deg)}
-.message-window-byline{display:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650}
+.message-window-cue{display:none;flex:none}
+.message-window-byline{
+  display:none;flex:0 1 auto;max-inline-size:48%;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650
+}
 .message-window-preview{
-  display:none;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+  display:none;flex:1 1 4ch;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
 }
 .message-window-new{display:none;flex:none;margin-inline-start:auto;color:var(--alert)}
 .message-window-actions{display:flex;gap:.15rem;white-space:nowrap}
-.message-window-header :is(.message-window-back,.message-window-more){
-  inline-size:28px;padding:0;font-size:1rem
+.message-window-header :is(.message-window-close,.message-window-more,.message-window-update,.cover-refresh-glyph){
+  min-inline-size:28px;padding:0;font-size:1rem;flex:none
+}
+.message-window-header :is(.message-window-close,.message-window-more){inline-size:28px}
+.message-window-header :is(.message-window-update,.cover-refresh-glyph)[title="Asked just now"]{
+  padding-inline:.25rem;font-size:.72rem
 }
 .message-window-fold .message-window-controls{display:grid;grid-template-columns:minmax(0,1fr) auto}
-.message-window-fold :is(.message-window-byline,.message-window-preview,.message-window-new:not(:empty)){display:block}
-.message-window-fold .message-window-cue{transform:none}
+.message-window-fold :is(.message-window-cue,.message-window-byline,.message-window-preview,.message-window-new:not(:empty)){display:block}
 .message-window[data-folded=true] .message-window-resize{display:none}
 .message-window-body{
   grid-row:2;min-height:0;overflow:auto;overscroll-behavior:contain;
@@ -1663,4 +1688,11 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 /* The preview uses any spare space without affecting when the footer wraps. */
 .cover-window-excerpt{flex:1 1 0;contain:inline-size}
 .cover-window-open{flex:none;margin-inline-start:auto;white-space:nowrap}
-.message-window-actions .cover-refresh-glyph{width:auto;min-width:0;min-height:28px;padding:0 .4rem;font-size:.8rem;white-space:nowrap}
+.message-window-actions>.cover-refresh[hidden]{display:none}
+.message-window-actions .cover-refresh-glyph{
+  display:inline-grid;place-items:center;box-sizing:border-box;width:auto;height:28px;min-height:28px;white-space:nowrap
+}
+.message-window-actions .cover-refresh-status:not(:empty){
+  position:absolute;inset:100% 0 auto auto;max-inline-size:100%;white-space:normal;
+  padding:.25rem;background:var(--stack-sheet);z-index:1
+}

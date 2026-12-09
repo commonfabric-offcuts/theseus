@@ -76,16 +76,16 @@ try {
     assert.ok((await floating.boundingBox()).y + 230 < 450, 'the short window stays above the page midpoint');
 
     const title = floating.locator('.message-window-title');
-    await title.click();
+    await title.press('Enter');
     const longBody = Array.from({ length: 40 }, (_, i) =>
       `Registration details ${i + 1}. The sign-in desk is beside the workshop entrance.`).join('\n\n');
     const reply = await send({ operation_id: topic + '-reply', sender: agent, join: true, reply_to: root,
       addressees: [actor], reply_without_quote: 'This is a reply to the whole workshop plan.', body: longBody });
     const replyCard = floating.locator(`[data-floating-entry][data-id="${reply}"]`);
-    await floating.locator('.message-window-new').filter({ hasText: /1 new/ }).waitFor();
+    await floating.locator('.message-window-new').filter({ hasText: /↩ 1/ }).waitFor();
     assert.equal(await replyCard.isVisible(), false);
     assert.ok(!sightings.some(seen => seen?.[reply]), 'folded replies remain unread');
-    await title.click();
+    await title.press('Enter');
     await replyCard.waitFor();
     const box = await viewport.boundingBox(), card = await replyCard.boundingBox();
     assert.ok(card.height > box.height * 2, 'the entire short viewport cannot show half this reply');
@@ -96,7 +96,7 @@ try {
       const position = await floating.boundingBox();
       const middle = box.y + box.height / 2;
       await drag(cover, position.x + 46, scenario === 'covered-folded' ? middle - 14 : position.y);
-      if (scenario === 'covered-folded') await cover.locator('.message-window-title').click();
+      if (scenario === 'covered-folded') await cover.locator('.message-window-title').press('Enter');
       const overlapping = await cover.boundingBox();
       assert.ok(overlapping.x < box.x + box.width / 2 && overlapping.y <= middle && middle < overlapping.y + overlapping.height,
         'the second window covers the first window’s body midpoint');
@@ -107,7 +107,7 @@ try {
     });
     let reading = cover ? null : acknowledged();
     if (scenario === 'covered-dragging') {
-      const handle = cover.locator('.message-window-title');
+      const handle = cover.locator('.message-window-header .message-time');
       await handle.hover();
       const header = await handle.boundingBox();
       const y = header.y + header.height / 2;
@@ -126,7 +126,7 @@ try {
       assert.ok(!sightings.some(seen => seen?.[reply]), 'the covered reply remains unread while its body scrolls');
       if (scenario === 'covered-dragging') await page.mouse.up();
       reading = acknowledged();
-      await cover.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
+      await cover.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
     }
     const receipt = await (await reading).json();
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
