@@ -422,6 +422,61 @@ test('an opening can hold optional views while the feed proceeds and drop them o
   assert.deepEqual(started, ['topic_opening', 'marks', 'topic_opening']);
 });
 
+test('689 the topic opening goes ahead of the outcome, team and pipeline refreshes', async () => {
+  const starts = [], refreshes = ['outcome_light', 'workspace_members', 'pipeline'];
+  const api = new Api('fixture', async (_path, options) => {
+    const { name } = JSON.parse(options.body);
+    starts.push(name);
+    return { ok: true, json: async () => name };
+  });
+
+  // These are the three already-owed reads on a returning topic. Preserve
+  // their normal read classes while the authored link's new opening starts.
+  for (const arrived of [true, false]) {
+    const before = starts.length, hold = api.holdOpeningReads();
+    const results = refreshes.map((name, index) => {
+      const read = api.view(name, { workspace_id: 'fixture-workspace' }, {
+        readClass: index < 2 ? 'background' : 'foreground',
+      });
+      return arrived ? read : read.then(() => null, error => error.name);
+    });
+    try {
+      assert.equal(await api.view('topic_opening', { topic_id: 'next' }), 'topic_opening');
+      assert.deepEqual(starts.slice(before), ['topic_opening']);
+    } finally {
+      hold.finish(arrived);
+    }
+    assert.deepEqual(await Promise.all(results), arrived ? refreshes : refreshes.map(() => 'AbortError'));
+    assert.deepEqual(starts.slice(before), ['topic_opening', ...(arrived ? refreshes : [])]);
+  }
+});
+
+test('689 a waiting outcome refresh follows the newer opening after a superseded press', async () => {
+  const starts = [];
+  const api = new Api('fixture', async (_path, options) => {
+    const { name, args } = JSON.parse(options.body);
+    starts.push(args.topic_id ?? name);
+    return { ok: true, json: async () => name };
+  });
+  const older = api.holdOpeningReads();
+  const refresh = api.view('pipeline', { workspace_id: 'fixture-workspace' });
+  try {
+    assert.equal(await api.view('topic_opening', { topic_id: 'old' }), 'topic_opening');
+    const newer = api.holdOpeningReads();
+    older.finish(true);
+    try {
+      assert.equal(await api.view('topic_opening', { topic_id: 'new' }), 'topic_opening');
+      assert.deepEqual(starts, ['old', 'new']);
+    } finally {
+      newer.finish(true);
+    }
+    await refresh;
+    assert.deepEqual(starts, ['old', 'new', 'pipeline']);
+  } finally {
+    older.finish(true);
+  }
+});
+
 test('cancelling a deferred opening view rejects it before the hold releases', async () => {
   const api = new Api('fixture', () => assert.fail('the held view must not dispatch'));
   const hold = api.holdOpeningReads(), controller = new AbortController();

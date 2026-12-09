@@ -331,6 +331,7 @@ export function waitForRead(wait, signal) {
 
 const openingBackgroundViews = new Set([
   'health_light', 'attention', 'conversation', 'memory_items', 'changes', 'actors', 'pipeline_row', 'marks',
+  'outcome_light', 'workspace_members', 'pipeline',
 ]);
 
 export class Api {
