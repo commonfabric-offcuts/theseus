@@ -5355,23 +5355,30 @@ async function editMessage(id, opener, point = null) {
   const writing = makeMessageEditWriting(id, p.source, store);
   const session = messageEdit = { id, writing, opener, opened, presentation: p };
   const stillOpening = () => messageEdit === session && ownsOpening();
-  // The edit mode shows only once the device draft is read and Core opened the session.
-  try {
-    await writing.load();
-    if (stillOpening()) await writing.start();
-    if (point?.release) await point.release;
-  } catch (error) {
+  const failedOpening = error => {
     if (stillOpening()) reader.notice(error);
     if (messageEdit === session) messageEdit = null;
     writing.close();
-    return;
-  }
-  // A newer gesture or moved Reader releases the acquired session but keeps its draft.
-  if (!stillOpening()) {
-    if (messageEdit === session) messageEdit = null;
-    if (writing.started) await writing.abandon({ keepDraft: true });
-    writing.close();
-    return;
+  };
+  // The edit mode shows only once the device draft is read and Core opened the session.
+  if (point) {
+    try {
+      await writing.load();
+      if (stillOpening()) await writing.start();
+      if (point.release) await point.release;
+    } catch (error) { failedOpening(error); return; }
+    // A new gesture supersedes this click, and any draft it found stays kept.
+    if (!stillOpening()) {
+      if (messageEdit === session) messageEdit = null;
+      if (writing.started) await writing.abandon({ keepDraft: true });
+      writing.close();
+      return;
+    }
+  } else {
+    try { await writing.load(); await writing.start(); }
+    catch (error) { failedOpening(error); return; }
+    // The explicit Edit action keeps its existing Reader-close behavior.
+    if (!shown() || !registry.isSourceCurrent(p)) { messageEdit = null; await writing.abandon(); writing.close(); return; }
   }
   const view = new MessageEdit({ host: $('message-edit'), writing, words: reader.sourceBody, doc: document,
     done: state => run(() => finishEdit(session, state)) });
