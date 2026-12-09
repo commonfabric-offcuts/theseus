@@ -432,6 +432,17 @@ export class ComposeBar {
     this.changed(this.state, this.panel);
   }
 
+  openMentionChoices(matches, paintRecipients) {
+    if (this.panel && this.panel !== 'who') this.close();
+    this.mentionMatches = matches;
+    this.restoreMentionChoices = paintRecipients;
+    paintRecipients();
+    this.open('who');
+    if (this.onPhone) this.naming.opener.click();
+    const choices = this.naming.sheet.querySelectorAll('button.choice-chip');
+    [...choices].find(button => matches.includes(button.dataset.name))?.focus({ preventScroll: true });
+  }
+
   // focus: 'field' (Done), 'opener' (Escape) or nothing (a press elsewhere).
   // Closing names no one (takeName).
   close({ focus = null } = {}) {
@@ -446,6 +457,10 @@ export class ComposeBar {
     this.panels[name].hidden = true;
     this.openers[name].setAttribute('aria-expanded', 'false');
     delete this.root.dataset.panel;
+    const restore = this.restoreMentionChoices;
+    this.restoreMentionChoices = null;
+    this.mentionMatches = null;
+    restore?.();
     if (focus === 'field') this.field.focus({ preventScroll: true });
     else if (focus === 'opener') this.openers[name].focus({ preventScroll: true });
     this.changed(this.state, this.panel);
