@@ -7987,10 +7987,10 @@ async function openDestination(target, title, from = null, writtenQuery = false,
         if (!current()) return null;
         const refused = ['TOPIC_NAME_UNKNOWN', 'TOPIC_NAME_AMBIGUOUS', 'LINK_DESTINATION_UNAVAILABLE', 'LINK_DESTINATION_UNCONFIRMED'].includes(error.code);
         if (!authored && !refused) return original;
-        const words = refused ? error.message : 'The destination could not be confirmed. Retry the link.';
-        if (notebookSheet?.showing && notebookSheet.current) notebookSheet.current.say(words, 'attention');
-        else if (linkNotice) linkNotice(words);
-        else stayedWhy(words);
+        const notice = refused ? error : Error('The destination could not be confirmed. Retry the link.', { cause: error });
+        if (notebookSheet?.showing && notebookSheet.current) notebookSheet.current.say(notice.message, 'attention');
+        else if (linkNotice) linkNotice(notice.message);
+        else stayedWhy(notice);
         return null;
       }
     };
