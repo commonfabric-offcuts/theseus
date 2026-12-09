@@ -25,6 +25,7 @@ SHIP = "builder_wake_ship.v1:"
 SHIP_HANDED = "builder_wake_ship_handed.v1:"
 HANDOFF_HANDED = "builder_wake_handoff_handed.v1:"
 NEXT_HANDED = "builder_wake_next_handed.v1:"
+LEGACY_OFFER = "builder_wake_legacy_offer.v1:"
 NEXT_SOURCE = "next:"
 
 
@@ -159,6 +160,9 @@ def record_ship(db, workspace, release, pieces):
 
 def lane_taken(db, workspace, lane):
     _clear_handoff_offer(db, lane, workspace)
+    legacy = _legacy_offer(db, lane)
+    if legacy and legacy["workspace"] == workspace:
+        queue_wake._save(db, LEGACY_OFFER + lane, dict(legacy, open=False))
     handed = queue_wake._record(db, NEXT_HANDED + lane) or {}
     if handed.pop(workspace, None) is not None:
         queue_wake._save(db, NEXT_HANDED + lane, handed)
@@ -196,6 +200,22 @@ def _next_identity(source):
     return None
 
 
+def _legacy_offer(db, actor):
+    saved = queue_wake._record(db, LEGACY_OFFER + actor)
+    if saved:
+        return saved if saved["open"] else None
+    claim = queue_wake._record(db, CLAIM + actor)
+    if not claim or claim["notice"]["kind"] not in ("handoff", "ship"):
+        return None
+    source = claim["source"]
+    if _next_identity(source) is not None or not was_delivered(db, actor, source):
+        return None
+    # Older runners removed the offer on delivery. The retained claim still
+    # identifies the outcome and the verified event that made this lane free.
+    return dict(workspace=claim["notice"]["workspace"], event=source,
+                at_ms=claim["at_ms"], release=claim["notice"]["release"], open=True)
+
+
 def _lane_offer(db, actor, schedule, previous, workspace, item, event, at_ms, handed, release=None):
     number = item["number"]
     if number == handed.get("number") and event in handed.get("events", ()):
@@ -216,7 +236,8 @@ def _lane_offer(db, actor, schedule, previous, workspace, item, event, at_ms, ha
 def _next_offer(store, db, actor):
     pending = queue_wake._record(db, SHIP + actor) or {}
     handoffs = queue_wake._record(db, HANDOFF_OFFER + actor) or {}
-    if not pending and not handoffs:
+    legacy = _legacy_offer(db, actor)
+    if not pending and not handoffs and not legacy:
         return None
     try:
         thread = store._hosted_thread(db, actor)
@@ -226,6 +247,8 @@ def _next_offer(store, db, actor):
     if schedule is None:
         return None
     workspaces = {workspace for ship in pending.values() for workspace in ship["workspaces"]} | handoffs.keys()
+    if legacy:
+        workspaces.add(legacy["workspace"])
     ready = {}
     handed = queue_wake._record(db, NEXT_HANDED + actor) or {}
     for workspace in sorted(workspaces):
@@ -270,6 +293,13 @@ def _next_offer(store, db, actor):
                                 _ship_source(number), ship["at_ms"], handed.get(workspace, {}), int(number))
             if offer is not None:
                 return offer
+    if legacy and legacy["workspace"] in ready:
+        workspace = legacy["workspace"]
+        offer = _lane_offer(db, actor, schedule, previous, workspace, ready[workspace],
+                            legacy["event"], legacy["at_ms"], handed.get(workspace, {}), legacy["release"])
+        if offer is not None:
+            offer["legacy_offer"] = legacy
+            return offer
     return None
 
 
@@ -384,6 +414,8 @@ def routes_ready_for_release(routed, offers, now):
 
 
 def record_claim(db, offer, attempt, token, now):
+    if "legacy_offer" in offer:
+        queue_wake._save(db, LEGACY_OFFER + offer["actor"], offer["legacy_offer"])
     queue_wake._save(db, CLAIM + offer["actor"], dict(offer, attempt=attempt, token=token, at_ms=now))
 
 
@@ -446,14 +478,16 @@ def record_delivery(db, actor, source, attempt, kind=None):
     next_item = _next_identity(source)
     if next_item is not None:
         workspace, event, number = next_item
+        legacy = _legacy_offer(db, actor) or {}
+        restored = (workspace, event) == (legacy.get("workspace"), legacy.get("event"))
         release = _ship_number(event)
         if release is None:
             handoff = (queue_wake._record(db, HANDOFF_OFFER + actor) or {}).get(workspace)
-            if not handoff or event != f"handoff-{handoff['entry']}":
+            if not restored and (not handoff or event != f"handoff-{handoff['entry']}"):
                 return
         else:
             ship = (queue_wake._record(db, SHIP + actor) or {}).get(str(release), {})
-            if workspace not in ship.get("workspaces", ()):
+            if not restored and workspace not in ship.get("workspaces", ()):
                 return
         key = NEXT_HANDED + actor
         handed = queue_wake._record(db, key) or {}

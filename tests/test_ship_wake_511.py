@@ -4,10 +4,11 @@ from concurrent.futures import ThreadPoolExecutor
 import datetime
 import io
 import json
+import sqlite3
 from pathlib import Path
 from unittest import mock
 
-from aim_next import hosted_notice, wake_adapter
+from aim_next import builder_wake, hosted_notice, queue_wake, wake_adapter
 from aim_next.cli import main
 from aim_next.profile import write_profile
 import test_codex_host as native
@@ -257,6 +258,36 @@ class ShipWakeCase(QueueWakeFixture):
         new_item = self.add_next("Newly filed item")
         changed, = self.claims()
         self.assertEqual(changed["builder_wake"]["next_item"]["number"], new_item)
+
+    def test_older_delivered_offer_can_wake_a_lane_for_a_changed_next(self):
+        ready = self.add_next("Offered by the old runner")
+        source = self.topic("legacy-offer-next", BUILDER)
+        self.clear(BUILDER)
+        self.record(self.next)
+        claim, = self.claims()
+        self.hand(claim, "old-offer")
+        self.end("old-offer")
+        with sqlite3.connect(self.path) as db:
+            # The old runner saved the accepted claim but removed its offer.
+            key = builder_wake.CLAIM + BUILDER
+            saved = queue_wake._record(db, key)
+            saved["source"] = "ship-1"
+            saved["notice"].pop("next_item")
+            queue_wake._save(db, key, saved)
+            queue_wake._save(db, builder_wake.SHIP_HANDED + BUILDER, 1)
+            db.execute("DELETE FROM metadata WHERE key IN (?,?)",
+                       (builder_wake.SHIP + BUILDER, builder_wake.NEXT_HANDED + BUILDER))
+        self.move_item(ready, section="later")
+        next_item = self.add_next("Eligible after upgrade")
+        changed, = self.claims()
+        self.assertEqual(changed["builder_wake"]["next_item"]["number"], next_item)
+        self.hand(changed, "restored-offer")
+        self.end("restored-offer")
+        self.assertEqual(self.claims(), [])
+        self.committed(self.start(next_item, BUILDER, "legacy-offer-next",
+                                  actor=BUILDER, source=source, take=True))
+        self.add_next("Wait while the lane builds")
+        self.assertEqual(self.claims(), [])
 
     def test_open_turn_defers_ship_wake_across_restart_and_rechecks_next(self):
         self.clear(BUILDER)
