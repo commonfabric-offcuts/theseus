@@ -111,3 +111,28 @@ test('864 incomplete or interrupted lookup never reports an unknown name or uses
   const f = fixture([scope('w1', [topic('a', 'Landing'), topic('b', 'LANDING', 'w1', { list_position: 1 })])]);
   await assert.rejects(f.resolve(route(), { limit: 1 }), /Two or more topics/);
 });
+
+test('an authored canonical link uses the checked opening and falls back only when it is absent', async () => {
+  const canonical = route('t-' + 'b'.repeat(32));
+  const f = fixture([scope('w1', [topic(canonical.id, 'Destination')])]);
+  assert.deepEqual(await f.resolve(canonical, { confirm: true, confirmOpening: async () => ({ header: {} }) }), canonical);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(await f.resolve(canonical, { confirm: true, confirmOpening: async () => null }), canonical);
+  assert.deepEqual(f.calls, [{ name: 'topic', args: { topic_id: canonical.id } }]);
+});
+
+test('an opening refusal or supersession never confirms an authored canonical link', async () => {
+  const canonical = route('t-' + 'b'.repeat(32));
+  const f = fixture([scope('w1', [topic(canonical.id, 'Destination')])]);
+  for (const code of ['FORBIDDEN', 'NOT_FOUND']) {
+    await assert.rejects(f.resolve(canonical, { confirm: true, confirmOpening: async () => {
+      throw Object.assign(Error('Unavailable'), { code });
+    } }), { code: 'LINK_DESTINATION_UNAVAILABLE' });
+  }
+  let current = true;
+  assert.equal(await f.resolve(canonical, {
+    confirm: true, current: () => current,
+    confirmOpening: async () => { current = false; return { header: {} }; },
+  }), null);
+  assert.deepEqual(f.calls, []);
+});
