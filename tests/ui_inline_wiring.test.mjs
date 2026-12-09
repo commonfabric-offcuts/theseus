@@ -6327,8 +6327,9 @@ async function editClick890(options = {}) {
     f.registry.current = p; f.reader.presentation = p; f.reader.source = p.source; overlay.open = true;
     return p;
   };
-  f.runObservation('globalThis.edits890 = [];');
-  if (!options.realEdit) f.runObservation('editMessage = async (id, opener) => edits890.push([id, opener]);');
+  f.runObservation('globalThis.edits890 = []; globalThis.cardEdits663 = [];');
+  if (!options.realEdit) f.runObservation(`editMessage = async (id, opener) => edits890.push([id, opener]);
+    editMessageInCard = async id => cardEdits663.push(id);`);
   edits = f.runObservation('edits890');
   const emit = (type, target = words, props = {}) => {
     const event = { type, target, button: 0, pointerType: 'touch', pointerId: 1, detail: 1, clientX: 20, clientY: 30, timeStamp: 1000,
@@ -6341,23 +6342,24 @@ async function editClick890(options = {}) {
   };
   const click = (target = words, props = {}) => { emit('pointerdown', target, props); emit('mousedown', target, props); emit('pointerup', target, props); return emit('click', target, props); };
   const control = (tag, host = words, id = '') => { const node = id ? f.get(id) : f.document.createElement(tag); node.tagName = tag.toUpperCase(); node.closest = closest; host.append(node); return node; };
-  return { f, card, words, overlay, item, edits, emit, click, control, opened: () => opened, inlineOpens: () => inlineOpens, hold() { pending = defer(); return pending; } };
+  return { f, card, words, overlay, item, edits, emit, click, control, opened: () => opened, inlineOpens: () => inlineOpens,
+    cardEdits: f.runObservation('cardEdits663'), hold() { pending = defer(); return pending; } };
 }
 
 test('907 R2 a failed card source read falls back to the Reader without starting Edit', async () => {
-  const x=await editClick890();
+  const x=await editClick890({ author: 'another-person' });
   x.f.runObservation('cardReplies').open=async()=>{throw Error('This message is not available to you.');};
   x.click();await settle();assert.equal(x.opened(),1);assert.equal(x.overlay.open,true);assert.equal(x.edits.length,0);
 });
 test('654 first touch opens its reply and a second opens Reader without Edit', async () => {
-  const x = await editClick890(); x.click();
+  const x = await editClick890({ author: 'another-person' }); x.click();
   assert.equal(x.inlineOpens(), 1); assert.equal(x.opened(), 0); await settle();
   const second = x.click(x.words, { timeStamp: 1400, clientX: 26 }); await settle();
   assert.equal(second.defaultPrevented, true); assert.equal(x.opened(), 1);
   assert.equal(x.edits.length, 0);
 });
 test('907 double click while the reply read waits opens Reader only after that reply arrives', async () => {
-  const x = await editClick890(), held = x.hold(); x.click();
+  const x = await editClick890({ author: 'another-person' }), held = x.hold(); x.click();
   const second = x.click(x.words, { timeStamp: 1100, detail: 2 });
   assert.equal(second.defaultPrevented, true); assert.equal(x.opened(), 0);
   held.resolve(); await settle(); assert.equal(x.opened(), 1); assert.equal(x.edits.length, 0);
@@ -6365,18 +6367,30 @@ test('907 double click while the reply read waits opens Reader only after that r
 test('907 double-click timing and travel boundaries apply while the first reply read waits', async () => {
   for (const [props, accepted] of [[{ timeStamp: 1400, clientX: 26 }, true], [{ timeStamp: 1401 }, false],
     [{ timeStamp: 1800, detail: 2 }, true], [{ clientX: 26.01 }, false]]) {
-    const x = await editClick890(), held = x.hold(); x.click(); const second = x.click(x.words, props);
+    const x = await editClick890({ author: 'another-person' }), held = x.hold(); x.click(); const second = x.click(x.words, props);
     assert.equal(Boolean(second.defaultPrevented), accepted); held.resolve(); await settle();
     assert.equal(x.opened(), accepted ? 1 : 0);
   }
 });
 test('907 another author opens Reader without Edit; touch uses the same click model', async () => {
-  for (const own of [true, false]) {
-    const x = await editClick890(own ? {} : { author: 'another-person' });
+  for (const author of ['fixture-person', 'another-person']) {
+    const x = await editClick890({ author });
+    if (author === 'fixture-person') x.item.withdrawal = { withdrawn: true };
     x.click(x.words, { pointerType: 'touch' }); await settle();
     x.click(x.words, { pointerType: 'touch', timeStamp: 1100 }); await settle();
     assert.equal(x.opened(), 1); assert.equal(x.edits.length, 0);
+    assert.equal(x.cardEdits.length, 0);
   }
+});
+test('663 own desktop single click leaves the words and touch opens only Edit', async () => {
+  const x = await editClick890();
+  x.click(x.words, { pointerType: 'mouse' });
+  await settle();
+  assert.equal(x.cardEdits.length, 0);
+  x.click();
+  await settle();
+  assert.deepEqual(Array.from(x.cardEdits), [x.item.id]);
+  assert.equal(x.inlineOpens(), 0); assert.equal(x.opened(), 0);
 });
 test('907 controls retain their actions and a drag never becomes a body click', async () => {
   for (const tag of ['a', 'button', 'img', 'input', 'textarea', 'select']) {
@@ -6390,7 +6404,7 @@ test('907 controls retain their actions and a drag never becomes a body click', 
 });
 test('907 R2 a refused first reply tries Reader; retired or superseded opens cannot open a later Reader', async () => {
   for (const mode of ['failed', 'retired', 'superseded']) {
-    const x = await editClick890(), held = x.hold(); x.click(); x.click(x.words, { timeStamp: 1100 });
+    const x = await editClick890({ author: 'another-person' }), held = x.hold(); x.click(); x.click(x.words, { timeStamp: 1100 });
     if (mode === 'failed') held.reject(Error('source refused'));
     else if(mode==='retired'){ x.f.runObservation('retired = new Set()'); held.reject(Error('late source refusal')); }
     else { x.f.runObservation('opening++'); held.reject(Error('superseded source refusal')); }
@@ -8592,7 +8606,7 @@ for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('909 ' + en
 
 test('929 modified second clicks do not become a pending double-click or replace selection', async () => {
   for (const key of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey']) {
-    const x = await editClick890(), held = x.hold(); x.click();
+    const x = await editClick890({ author: 'another-person' }), held = x.hold(); x.click();
     const second = x.click(x.words, { [key]: true, detail: 2, timeStamp: 1100 });
     assert.notEqual(second.defaultPrevented, true, key); held.resolve(); await settle();
     assert.equal(x.opened(), 0, key); assert.equal(x.edits.length, 0, key);
@@ -8600,14 +8614,14 @@ test('929 modified second clicks do not become a pending double-click or replace
   }
 });
 test('929 a key between presses cancels the pending double-click', async () => {
-  const x = await editClick890(), held = x.hold(); x.click();
+  const x = await editClick890({ author: 'another-person' }), held = x.hold(); x.click();
   x.emit('keydown', x.words, { key: 'Escape' });
   const second = x.click(x.words, { detail: 2, timeStamp: 1100 });
   assert.notEqual(second.defaultPrevented, true); held.resolve(); await settle();
   assert.equal(x.opened(), 0); assert.equal(x.edits.length, 0); assert.equal(x.f.runObservation('selectionClears890'), 0);
 });
 test('929 Space uses the card action once; repeat, modifiers and nested fields keep their keys', async () => {
-  const x = await editClick890(); x.card.click = () => x.emit('click', x.card, { detail: 0 });
+  const x = await editClick890({ author: 'another-person' }); x.card.click = () => x.emit('click', x.card, { detail: 0 });
   for (const props of [{ repeat: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }, { target: x.words }])
     x.card.handlers.keydown({ target: x.card, key: ' ', preventDefault() {}, ...props });
   await settle(); assert.equal(x.inlineOpens(), 0); assert.equal(x.opened(), 0);
@@ -8615,6 +8629,12 @@ test('929 Space uses the card action once; repeat, modifiers and nested fields k
   assert.equal(x.inlineOpens(), 1); assert.equal(x.opened(), 0);
   x.card.handlers.keydown({ target: x.card, key: ' ', preventDefault() {} }); await settle();
   assert.equal(x.opened(), 1); assert.equal(x.edits.length, 0);
+  const own = await editClick890();
+  own.card.click = () => own.emit('click', own.card, { detail: 0 });
+  own.card.handlers.keydown({ target: own.card, key: ' ', preventDefault() {} });
+  await settle();
+  assert.deepEqual(Array.from(own.cardEdits), [own.item.id]);
+  assert.equal(own.inlineOpens(), 0); assert.equal(own.opened(), 0);
 });
 
 // 933: actual app/OutlineRail/OutcomeChanges. Read-port answers only; no
