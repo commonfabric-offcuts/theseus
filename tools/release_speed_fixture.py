@@ -15,7 +15,7 @@ import sys
 from tempfile import TemporaryDirectory
 import threading
 import time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 HARNESS = Path(__file__).resolve().parents[1]
 STARS = (890, 2752)
@@ -384,12 +384,31 @@ def run_fixture(checkout, root, args):
 
     instance, binding = ledger["instance_id"], ledger["binding"]
     factory = lambda: Store(store.path, instance, expected_binding=binding, tools=root / "empty-tools")
+    roots = [row["id"] for row in ledger["messages"]
+             if row["topic_id"] == fixture["target_topic"] and row["reply_to"] is None]
+    window_roots = roots[:1] + roots[-2:]
     server = create_server(factory, instance, "reader", checkout / "web", token="isolated-release-speed")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        print(json.dumps({"origin": server.origin, "actor": "reader", "instance": instance, **fixture}), flush=True)
-        sys.stdin.buffer.read()
+        print(json.dumps({"origin": server.origin, "actor": "reader", "instance": instance,
+                          "window_roots": window_roots, **fixture}), flush=True)
+        message_revision = 1
+        for index, request in enumerate(sys.stdin, 1):
+            if not args.routine or request.strip() != "window commit":
+                raise ValueError("Unknown release speed fixture request")
+            body = "Speed fixture live window update %d" % index
+            receipt = factory().command("owner", {
+                "v": 1, "instance_id": instance, "operation_id": "speed-window-" + uuid4().hex,
+                "kind": "message.edit", "target": {"message_id": window_roots[0]},
+                "expected": {"authority": {key: binding[key] for key in ("authority_id", "authority_epoch")},
+                             "message_revision": message_revision},
+                "args": {"body": body},
+            })
+            if receipt["status"] != "committed":
+                raise ValueError("The fixture did not commit the window update: %s" % receipt.get("error"))
+            message_revision = receipt["result"]["revision"]
+            print(json.dumps({"message_id": window_roots[0], "revision": message_revision, "body": body}), flush=True)
     finally:
         server.shutdown()
         server.server_close()
