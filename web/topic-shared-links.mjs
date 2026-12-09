@@ -31,6 +31,12 @@ export class TopicSharedLinks {
     return this.retry();
   }
 
+  sourceRemoved(id) {
+    this.replace(this.rows.filter(row =>
+      row.message_id !== id && row.title_source_id !== id && row.topic_title_source_id !== id));
+    return this.refresh();
+  }
+
   retry() {
     if (this.retryTimer !== null) clearTimeout(this.retryTimer);
     this.retryTimer = null;

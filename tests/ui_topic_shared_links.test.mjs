@@ -76,3 +76,23 @@ test('656 a payload PAGE and an equivalent share have one key, with its revision
   assert.notEqual(sharedLinkKey(payload), sharedLinkKey({ url: '?page=p1&topic=t1&revision=1' }));
   assert.notEqual(sharedLinkKey(payload), sharedLinkKey({ url: 'https://outside.test/?page=p1&revision=2&topic=t1' }));
 });
+
+test('656 a withdrawn source and its titles disappear while the replacement read is held', async () => {
+  const source = row(51, 'a'), retained = row(48, 'b');
+  const coverTitle = { ...row(50, 'b'), title_source_id: source.message_id };
+  const railTitle = { ...row(49, 'c'), topic_title_source_id: source.message_id };
+  const old = [source, coverTitle, railTitle, retained];
+  let resolve, reads = 0;
+  const held = new Promise(done => { resolve = done; });
+  const answer = items => ({ topic_id: 't1', items, next_cursor: null });
+  const shared = new TopicSharedLinks({ topicId: 't1', limit: 5, current: () => true,
+    read: async () => [answer(old), held, answer([retained])][reads++], changed: () => {} });
+  assert.deepEqual(await shared.start(), old);
+  const firstRefresh = shared.refresh();
+  const afterRemoval = shared.sourceRemoved(source.message_id);
+  assert.deepEqual(shared.rows, [retained]);
+  assert.deepEqual(shared.dossiers.get('b'), [retained]);
+  resolve(answer(old));
+  assert.deepEqual(await firstRefresh, [retained]);
+  assert.deepEqual(await afterRemoval, [retained]);
+});

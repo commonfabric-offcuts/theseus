@@ -6114,11 +6114,8 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (key === 'availability') { await checkAvailability(read, current, false); return true; }
       if (key === 'starred') return views.readStarred(read, () => current() && !topicUnavailable && !authorityReviewPending());
       if (key === 'acts' || key === 'topic') views.resetStars();
-      if (/^(withdrawal|removal):/.test(key)) {
-        const id = key.slice(key.indexOf(':') + 1);
-        if (topicSharedLinks?.rows.some(row => [row.message_id, row.title_source_id, row.topic_title_source_id].includes(id)))
-          topicSharedLinks.refresh();
-      }
+      if (/^(withdrawal|removal):/.test(key))
+        topicSharedLinks?.sourceRemoved(key.slice(key.indexOf(':') + 1));
       if (key.startsWith('question:')) {
         const id = key.slice('question:'.length);
         const source = registry.current?.source;
