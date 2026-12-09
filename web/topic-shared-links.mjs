@@ -32,9 +32,9 @@ export class TopicSharedLinks {
   }
 
   sourceRemoved(id) {
-    this.replace(this.rows.filter(row =>
+    const changed = this.replace(this.rows.filter(row =>
       row.message_id !== id && row.title_source_id !== id && row.topic_title_source_id !== id));
-    return this.refresh();
+    return changed || this.pending ? this.refresh() : Promise.resolve(this.rows);
   }
 
   retry() {

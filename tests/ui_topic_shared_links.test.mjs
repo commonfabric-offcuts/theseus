@@ -95,4 +95,6 @@ test('656 a withdrawn source and its titles disappear while the replacement read
   resolve(answer(old));
   assert.deepEqual(await firstRefresh, [retained]);
   assert.deepEqual(await afterRemoval, [retained]);
+  assert.deepEqual(await shared.sourceRemoved('another-topic'), [retained]);
+  assert.equal(reads, 3, 'an unrelated terminal change leaves the settled topic snapshot alone');
 });
