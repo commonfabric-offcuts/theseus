@@ -43,6 +43,8 @@ export class WindowAgentCard {
     doc.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
           doc.querySelector('dialog[open], .message-menu-list')) return;
+      const composer = event.target.closest?.('.card-reply-composer');
+      if (composer && panel.contains(composer)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       this.close(true);

@@ -95,15 +95,23 @@ try {
 
       const latest = await fixture.control({ method: 'agent-card-written-waits' });
       await pill.click();
-      await card.getByRole('button', { name: '↩ Reply', exact: true }).click();
+      const reply = card.getByRole('button', { name: '↩ Reply', exact: true });
+      await reply.click();
       const field = card.getByRole('textbox', { name: 'Reply', exact: true });
-      await field.fill('The summary is ready to share.');
+      const written = 'The summary is ready to share.';
+      await field.fill(written);
+      await field.press('Escape');
+      await field.waitFor({ state: 'hidden' });
+      assert.equal(await card.isVisible(), true, 'Escape closes the reply and keeps the agent card open');
+      await reply.click();
+      await field.waitFor();
+      assert.equal(await field.inputValue(), written, 'reopening the reply restores its writing');
       const sent = page.waitForResponse(response => response.url().endsWith('/api/command') &&
         response.request().postDataJSON()?.kind === 'message.send');
       await field.press('Meta+Enter');
       assert.equal((await (await sent).json()).status, 'committed');
       const replies = await fixture.control({ method: 'agent-day-messages' });
-      assert.ok(replies.some(reply => reply.body === 'The summary is ready to share.' && reply.reply_to === latest.written[0]));
+      assert.ok(replies.some(reply => reply.body === written && reply.reply_to === latest.written[0]));
       await page.keyboard.press('Escape');
 
       const personSource = page.locator(`.message-card[data-id="${personId}"]`);

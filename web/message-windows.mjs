@@ -554,13 +554,13 @@ export class MessageWindows {
     for (const name of ['folded', 'earlier', 'headOpen']) delete card.dataset[name];
     this.moved.set(item.id, { window: index, entry, line, jump, root, feedHeight, feedScroll, feedRevision });
     index.body.append(entry);
-    this.paintAuthor?.(card, item);
     this.readSizes?.observe(entry);
     this.placeReply(item.id);
     if (focus) {
       focus.focus({ preventScroll: true });
       if (selection) focus.setSelectionRange(...selection);
     }
+    this.paintAuthor?.(card, item);
   }
 
   returnCard(id) {
