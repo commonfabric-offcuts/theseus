@@ -3660,7 +3660,7 @@ function paintCardAuthor(author, item) {
       unwireWindowAgentPill(principal);
   } else {
     for (const pill of [writer, principal])
-      if (pill?.hasAttribute('data-window-agent-trigger')) unwireWindowAgentPill(pill);
+      if (pill?.dataset?.windowAgentTrigger !== undefined) unwireWindowAgentPill(pill);
   }
   if (!floating && principal && item.author_id !== bootstrap.actor) {
     principal.tabIndex = 0;

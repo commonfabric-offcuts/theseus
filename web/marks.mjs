@@ -265,7 +265,7 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   const edit = editChangeMark(document, edited, { ...changes, revisedAt }, '·\u00a0');
   if (edit) content.append(edit);
   // Keep the live press target when a floating header repaints during a press.
-  const pills = children.filter(child => child.hasAttribute('data-window-agent-trigger'));
+  const pills = children.filter(child => child.dataset?.windowAgentTrigger !== undefined);
   const core = [...content.children].map(child => pills.find(pill => pill.className === child.className &&
     pill.textContent === child.textContent && pill.title === child.title) ?? child);
   const at = core.findIndex(child => child.classList.contains('message-time'));
