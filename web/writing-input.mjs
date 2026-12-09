@@ -51,6 +51,48 @@ export class WritingInput {
     });
     if(members)this.mentions=new MentionPick({field,members,admits:()=>!this.readOnly()&&mentions(),insert:text=>this.insertText(text)});
   }
+  paintMentionProblem(problem, openChoices) {
+    this.mentionProblem = problem;
+    const editor = this.currentEditor(), choice = this.mentionChoice;
+    if (problem?.kind === 'ambiguous' && !problem.leading && editor && choice?.editor === editor &&
+        choice.token === problem.token.toLowerCase() && problem.matches.includes(choice.name)) {
+      const named = editor.draft.addressees.filter(name => problem.matches.includes(name));
+      if (named.length === 1 && named[0] === choice.name) problem = null;
+    }
+    let status = this.mentionStatus;
+    if (!status && !problem) return;
+    if (!status) {
+      const doc = this.field.ownerDocument;
+      status = this.mentionStatus = doc.createElement('p');
+      status.className = 'mention-issue';
+      this.mentionWords = doc.createElement('span');
+      this.mentionWords.setAttribute('role', 'status');
+      this.mentionButton = doc.createElement('button');
+      this.mentionButton.type = 'button';
+      this.mentionButton.textContent = 'Choose…';
+      status.append(this.mentionWords, ' ', this.mentionButton);
+      this.field.after(status);
+    }
+    const words = !problem ? '' : problem.kind === 'ambiguous'
+      ? `More than one person matches ${problem.token}.${problem.leading ? ' Remove the earlier leading names to choose a recipient.' : ''}`
+      : `${problem.token} isn’t anyone in this topic.`;
+    if (this.mentionWords.textContent !== words) this.mentionWords.textContent = words;
+    this.mentionButton.hidden = !(problem?.kind === 'ambiguous' && !problem.leading && openChoices);
+    this.mentionButton.onclick = () => {
+      if (!this.readOnly() && !this.mentionButton.hidden) openChoices(problem.matches);
+    };
+    status.hidden = !words;
+  }
+  chooseMention(name) {
+    const problem = this.mentionProblem;
+    if (problem?.kind !== 'ambiguous' || problem.leading || !problem.matches.includes(name) || this.readOnly()) return false;
+    const editor = this.currentEditor();
+    // A leading mention names the whole audience, including in a reply.
+    editor.offerAddressees([]);
+    editor.edit({ addressees: [name] });
+    this.mentionChoice = { editor, token: problem.token.toLowerCase(), name };
+    return true;
+  }
   caret() { return {start:this.field.selectionStart,end:this.field.selectionEnd}; }
   readOnly() {
     const editor=this.currentEditor();

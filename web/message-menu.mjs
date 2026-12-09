@@ -129,7 +129,7 @@ export class MessageMenu {
     // Ask choices, body links, and agent names act on their first tap.
     // Other non-control parts of a card still light it before opening it.
     const cardClick = event => {
-      if (event.defaultPrevented || event.target.closest?.('#reader')) return;
+      if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
       if (event.target.closest?.('.message-changes-toggle')) return;
@@ -320,7 +320,7 @@ export class MessageMenu {
   // ends a drag selecting words leaves it, so the words stay selected.
   claim(target) {
     const at = target?.nodeType === 1 ? target : target?.parentElement, focused = this.doc.activeElement;
-    if (!at || at.closest('.waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen') ||
+    if (!at || at.closest('.message-edit-in-card, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen') ||
         writing(at) || writing(focused) || focused?.isContentEditable || this.doc.getSelection?.()?.isCollapsed === false) return;
     const header = at.closest('.stack-toggle');
     const entry = header ? null : this.entryOf(at);
@@ -366,7 +366,12 @@ export class MessageMenu {
     // Also runs when a selected stack opens: its header alone has no message
     // viewport to measure until the original card becomes visible.
     const card = cardIn(this.lit);
-    if (card.dataset.cardEdit !== undefined) { this.bar.hidden = true; return; }
+    if (card.dataset.cardEdit !== undefined) {
+      // The touch toolbar lights the whole card. The open editor already has focus.
+      if (this.touch) this.light(null);
+      else this.bar.hidden = true;
+      return;
+    }
     if (item.preview && !card.hidden) this.expand(card, item);
     const { full, fold, pop } = this.buttons;
     pop.hidden = this.touch || !this.canPopOut?.(item);
@@ -374,6 +379,7 @@ export class MessageMenu {
     // The shared menu owns whether Edit exists. Borrow its pencil only when
     // offered; the bar and activation do not maintain a second permissions rule.
     this.buttons.edit.hidden = !this.editChoice?.(item, card);
+    this.buttons.reply.hidden = !this.buttons.edit.hidden;
     if (!this.buttons.edit.hidden) showGlyph(this.buttons.edit, 'pencil', this.doc);
     const { thumb, yes, no } = this.buttons;
     thumb.hidden = !mayThumb(item, this.viewer);
@@ -543,7 +549,12 @@ export class MessageMenu {
     else if (item) {
       this.acted(item.id);
       const card = cardIn(entry), chosen = this.passages.chosen(entry);
-      if (chosen) this.quote(item.id, card, chosen); else this.inlineReply(item.id, card);
+      if (chosen) this.quote(item.id, card, chosen);
+      else {
+        const edit = this.editChoice?.(item, card);
+        if (edit) edit.act();
+        else this.inlineReply(item.id, card);
+      }
     }
     return true;
   }

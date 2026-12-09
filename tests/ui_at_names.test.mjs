@@ -28,6 +28,23 @@ test('the members a message goes to replace the default, and anything else keeps
   assert.deepEqual(addressedTo(undefined, members, ['fable']), ['fable']);
 });
 
+test('the first unresolved leading mention is reported without changing the audience', () => {
+  const matches = ['x1', 'x2', 'p-22222222222222222222222222222222'];
+  for (const [body, names, problem] of [
+    ['@cYNTHIA please read this', ['p-11111111111111111111111111111111'], null],
+    ['@fable exact handle', ['fable'], null],
+    ['@TwIn. choose the recipient', ['auditor'], { token: '@TwIn', kind: 'ambiguous', leading: false, matches }],
+    ['@nobody can you?', ['auditor'], { token: '@nobody', kind: 'unmatched', leading: false, matches: [] }],
+    ['@fable @TwIn @auditor', ['fable'], { token: '@TwIn', kind: 'ambiguous', leading: true, matches }],
+    ['Mentioned @nobody as plain text', ['auditor'], null],
+    ['@... a rhetorical pause', ['auditor'], null],
+  ]) {
+    const reported = [];
+    assert.deepEqual(addressedTo(body, table.members, ['auditor'], issue => reported.push(issue)), names);
+    assert.deepEqual(reported, [problem], body);
+  }
+});
+
 test('the composer says who it goes to, and everyone when nobody is named', () => {
   assert.equal(toWords(['auditor']), 'To auditor');
   assert.equal(toWords(['auditor', 'fable']), 'To auditor and fable');
