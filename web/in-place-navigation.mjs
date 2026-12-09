@@ -300,6 +300,7 @@ export class Shell {
     const rails = hasRails(route);
     // The rails' look is the page's from its first paint (rails.css).
     this.doc?.documentElement?.toggleAttribute('data-rails', rails);
+    this.doc?.body?.removeAttribute('data-starting-page');
     for (const listener of this.listeners) listener.begin?.(rails, route);
     return page;
   }
@@ -521,6 +522,7 @@ export class Shell {
     }
   }
   pausePeopleMoves() {
+    this.outline?.clearSnapshot?.();
     this.peopleMoveEpoch++;
     this.dropOpening();
     const owed = this.owed;
@@ -745,6 +747,7 @@ export class Shell {
   // stay (heed).
   leave(href = null, { replace = false } = {}) {
     if (this.peopleFenced) return;
+    this.outline?.saveSnapshot?.();
     this.dropOpening();
     if (!this.guards.some(holds => holds())) { this.reads.depart(); this.leaving = true; }
     if (href === null) this.win.location.reload();

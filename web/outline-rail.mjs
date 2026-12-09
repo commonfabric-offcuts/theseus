@@ -61,6 +61,7 @@ import { RailTopicFold } from './rail-topic-fold.mjs';
 import { OutlineReturn } from './outline-return.mjs';
 import { SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
 import { reportScriptFault } from './page-notices.mjs';
+import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshotPage, writeOutlineSnapshot } from './outline-snapshot.mjs';
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
 // The questions waiting on the reader in one outcome, as its light counts them.
@@ -176,8 +177,9 @@ export class OutlineRail {
   // the page's guard (shell.open). read(name, args, readClass): a read for the
   // outline's own lists, through whichever run is up (shell.view).
   // storage: localStorage, or null.
-  constructor({ host, open, read, listen, storage = null, doc = host.ownerDocument }) {
-    Object.assign(this, { host, open, read, storage, doc });
+  constructor({ host, open, read, listen, storage = null, tabStorage = null, sessionMarker = () => undefined,
+    sessionFenced = () => false, doc = host.ownerDocument }) {
+    Object.assign(this, { host, open, read, storage, tabStorage, sessionMarker, sessionFenced, doc });
     this.handles = null; this.filter = null; this.outcomes = new Map(); this.unlisten = null; this.started = false;
     this.pages = null; this.opened = new Opened(); this.failed = false; this.listRead = false; this.run = 0; this.badgeChoice = 0; this.watch = null; this.watched = null;
     let pending = new Set(), full = false, result = true;
@@ -253,7 +255,7 @@ export class OutlineRail {
   // before is no longer current; its loaded rows stay while the next run reads.
   begin(feed) {
     this.menus.reset();
-    this.host.hidden = !feed;
+    this.host.hidden = !feed || !this.started;
     this.dossiers.begin();
     this.notebookStars.begin();
     this.run += 1; this.handles = null;
@@ -434,15 +436,86 @@ export class OutlineRail {
     }
     return { scopes, topics, starredTopics, pages };
   }
-  initialize(bootstrap, pageMax = PAGE) {
-    if (this.started && this.bootstrap.instance_id === bootstrap.instance_id && this.bootstrap.actor === bootstrap.actor) return;
-    if (this.started) {
-      for (const outcome of this.outcomes.values()) { outcome.fold.dispose(); outcome.li.remove(); }
-      this.outcomes.clear(); this.dossiers.reset(); this.notebookStars.reset();
+  confirmSnapshot(bootstrap) {
+    const key = this.sessionFenced() ? null : outlineSnapshotKey(bootstrap, this.sessionMarker());
+    if (key === this.snapshotKey) return;
+    const saved = readOutlineSnapshot(this.tabStorage, key, bootstrap.instance_id, bootstrap.outline_version);
+    this.snapshotKey = key;
+    this.savedProjection = saved;
+  }
+  clearSnapshot() {
+    clearOutlineSnapshot(this.tabStorage);
+    this.snapshotKey = null;
+    this.savedProjection = null;
+    this.savedTopicPages = null;
+    this.dossiers.saved = null;
+    this.notebookStars.saved = null;
+  }
+  clearRows() {
+    for (const outcome of this.outcomes.values()) {
+      outcome.rail?.invalidate();
+      outcome.fold.dispose();
+      outcome.li.remove();
     }
-    this.started = true; this.bootstrap = bootstrap; this.pageMax = pageMax;
+    this.outcomes.clear();
+    this.dossiers.reset();
+    this.notebookStars.reset();
+    this.savedTopicPages = null;
+    this.restored = false;
+  }
+  scheduleSnapshot() {
+    if (!this.tabStorage || !this.snapshotKey || !this.listRead) return;
+    clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = setTimeout(() => this.saveSnapshot(), 150);
+  }
+  saveSnapshot() {
+    if (!this.tabStorage) return;
+    clearTimeout(this.snapshotTimer);
+    if (!this.handles || !this.listRead || !this.pages.started || this.failed) return;
+    if (this.sessionFenced() || this.snapshotKey !== outlineSnapshotKey(this.bootstrap, this.sessionMarker())) {
+      this.clearSnapshot();
+      return;
+    }
+    if (!this.snapshotKey) return;
+    const topics = [];
+    const known = new Set();
+    for (const [id, { rail }] of this.outcomes) {
+      if (!rail || rail.denied || !this.pages.loaded.has(id)) continue;
+      for (const { name, pages } of rail.lists) {
+        if (!pages.started) continue;
+        const page = snapshotPage(pages);
+        topics.push({ id, name, page, readAt: pages.readAt });
+        for (const item of page.items) known.add(item.id);
+        if (page.conversation_topic) known.add(page.conversation_topic.id);
+      }
+    }
+    writeOutlineSnapshot(this.tabStorage, this.snapshotKey, this.readOutcomesKey ?? this.bootstrap.outline_version,
+      { outcomes: snapshotPage(this.pages), topics,
+        dossiers: this.dossiers.snapshot(known), pages: this.notebookStars.snapshot(known) });
+  }
+  initialize(bootstrap, pageMax = PAGE) {
+    this.confirmSnapshot(bootstrap);
+    const identity = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority?.authority_id,
+      bootstrap.authority?.authority_epoch, this.snapshotKey]);
+    if (this.started && this.identity === identity) return;
+    if (this.started) this.clearRows();
+    this.started = true; this.bootstrap = bootstrap; this.pageMax = pageMax; this.identity = identity;
+    this.listRead = false; this.failed = false;
     this.opened = new Opened(this.storage, `aim-next.outline-open.${JSON.stringify([bootstrap.instance_id, bootstrap.actor])}`);
-    this.pages = new WorkspacePages(bootstrap.instance_id); this.newOutcomeLine();
+    this.restored = Boolean(this.savedProjection);
+    this.pages = this.savedProjection?.outcomes ?? new WorkspacePages(bootstrap.instance_id);
+    this.savedTopicPages = this.savedProjection?.topics;
+    if (this.savedProjection) {
+      book.learn(scopeOf(null), this.pages.order);
+      const known = new Set();
+      for (const lists of this.savedTopicPages.values()) for (const pages of lists.values()) {
+        for (const item of pages.items) known.add(item.id);
+      }
+      this.dossiers.restore(this.savedProjection.dossiers, known);
+      this.notebookStars.restore(this.savedProjection.pages, known);
+      this.savedProjection = null;
+    }
+    this.newOutcomeLine();
   }
   // The topic page consumes the same retained rail as its outcome home.
   topicsFor(bootstrap, topic, pageMax) {
@@ -499,9 +572,15 @@ export class OutlineRail {
     catch (error) {
       if (!mine()) return true;
       if (reportScriptFault(error)) return false;
+      if (readFailure(error).kind === 'forbidden') {
+        this.clearSnapshot();
+        this.clearRows();
+        this.pages = this.pages.empty();
+      }
       this.failed = error; this.listRead = true; this.paint(); return false;
     }
     this.listRead = true;
+    this.restored = false;
     this.paint();
     const reads = [];
     // A directly reached outcome can be readable without being in the
@@ -887,11 +966,16 @@ export class OutlineRail {
   // The outline's own topic lists for an outcome (TopicRail, as the side rail
   // drew them), made the first time they are wanted.
   ownRail(outcome) {
-    outcome.rail ??= new TopicRail({ reader: this.bootstrap.actor, nameOf: id => this.handles?.displayPerson?.(id) ?? nameForId(id), pageMax: this.pageMax,
+    if (outcome.rail) return outcome.rail;
+    outcome.rail = new TopicRail({ reader: this.bootstrap.actor, nameOf: id => this.handles?.displayPerson?.(id) ?? nameForId(id), pageMax: this.pageMax,
       // An outcome's Build topics are the right rail's (item 297): its open list here leaves them out.
       pages: new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true), ...outcome.parts,
-      storage: this.storage, area: outcome.own, denied: error => readFailure(error).kind === 'forbidden',
-      painted: () => { outcome.fold.soon(); this.publishTopics(); },
+      storage: this.storage, area: outcome.own, denied: error => {
+        const denied = readFailure(error).kind === 'forbidden';
+        if (denied) clearOutlineSnapshot(this.tabStorage);
+        return denied;
+      },
+      painted: () => { outcome.fold.soon(); this.publishTopics(); this.scheduleSnapshot(); },
       read: async args => {
         const run = this.run;
         let conversation;
@@ -907,6 +991,19 @@ export class OutlineRail {
         if (conversation !== undefined) { outcome.conversation = conversation; outcome.conversationRead = true; }
         return answer;
       }, open: (topicId, topicTitle, message, at) => this.open(topicTarget(topicId, message, at), topicTitle) });
+    const saved = this.savedTopicPages?.get(outcome.id);
+    if (saved) {
+      this.savedTopicPages.delete(outcome.id);
+      for (const list of outcome.rail.lists) {
+        const pages = saved.get(list.name);
+        if (!pages) continue;
+        const { current, extent } = list.pages;
+        Object.assign(list.pages, pages, { current, extent });
+        outcome.rail.serial = Math.max(outcome.rail.serial, pages.readAt);
+        book.learn(outcome.rail.scope, pages.order);
+      }
+      outcome.rail.paint();
+    }
     return outcome.rail;
   }
   // The outcome page consumes this exact rail; it never creates another
@@ -934,6 +1031,7 @@ export class OutlineRail {
   shownItems() {
     const items = this.pages?.items ?? [];
     if (!this.here || items.some(item => item.id === this.here)) return items;
+    if ((this.restored && !this.listRead) || (this.failed && readFailure(this.failed).kind === 'forbidden')) return items;
     const here = { id: this.here, title: this.handles?.workspaceTitle || 'This outcome', title_truncated: false, unread: 0, addressed: 0, light: null, provisional: true };
     return [...items, here].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
@@ -1008,6 +1106,7 @@ export class OutlineRail {
       outcome.own.hidden = false;
       const topicLabel = `Topics in ${item.title}`;
       if (outcome.topics.getAttribute('aria-label') !== topicLabel) outcome.topics.setAttribute('aria-label', topicLabel);
+      if (open && this.savedTopicPages?.has(item.id)) this.ownRail(outcome);
       const target = this.nameTarget(outcome);
       outcome.name.href = routeHref(target);
       if (route?.kind === 'workspace' && route.id === item.id) outcome.name.setAttribute('aria-current', 'page'); else outcome.name.removeAttribute('aria-current');
@@ -1057,11 +1156,15 @@ export class OutlineRail {
     if (failure) this.message.textContent = `${failure.message ?? 'The outcomes could not be read.'} Retry outcomes.`;
     this.more.hidden = !this.pages || this.pages.next === null;
     this.paintHeader();
-    if (!this.starting) { this.dossiers.sync(); this.notebookStars.sync(); }
+    // Restore rows before revealing the host. Cold workspace arrival still
+    // gives the current topic list its foreground reads before any stars.
+    if (this.host.hidden) this.host.hidden = false;
+    if (!this.starting || this.restored) { this.dossiers.sync(); this.notebookStars.sync(); }
     if (this.pages?.started || this.failed) this.handles.outcomeList?.(this.pages.items, this.failed || null, () => this.reload());
     this.publishTopics();
     this.dimming.paintRows();
     for (const outcome of this.outcomes.values()) outcome.fold.soon();
+    this.scheduleSnapshot();
   }
   // On a phone: "☰ Outcomes" carries the total and the lit light, and a line
   // under the header says how much is new in the other outcomes. Both are the

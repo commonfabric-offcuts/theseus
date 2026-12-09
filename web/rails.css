@@ -10,6 +10,7 @@
 /* The page's own topic list moves into the outline, under the outcome being read
    (outline-rail.mjs); until it does it waits out of sight. */
 [data-rails] #rail>#topic-navigation{display:none}
+body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { visibility: hidden; }
 /* The rail keeps its scroll from page to page, so the page's notices (a start that failed, with
    Reload this page; an act not settled; why a move stayed) stay pinned at the top of it rather than
    scrolled out of sight: all of them as one group, stacked one under the other, on the page's own

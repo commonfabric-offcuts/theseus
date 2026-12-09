@@ -130,10 +130,14 @@ class OutlineOrderCase(fixtures.StoreCase):
         self.committed(self.place(["w3", "w2", "w1"], 0, actor="owner"))
         self.committed(self.place(["w2", "w1"], 0, actor="agent-a"))
         self.committed(self.place(["t3", "t2", "t1"], 0, workspace="w1"))
+        saved_version = self.store.view("agent-a", "capabilities", {})["outline_version"]
+        unrelated_version = self.store.view("agent-b", "capabilities", {})["outline_version"]
         # agent-a leaves w2: its order no longer names w2, in the order it kept.
         version = self.store.view("owner", "workspace", {"workspace_id": "w2"})["workspace"]["version"]
         self.committed(self.command("workspace.member_set", {"actor_id": "agent-a", "present": False}, {"workspace_id": "w2"}, {"workspace_revision": version}))
         self.assertEqual(self.outcomes("agent-a")["order"], {"ids": ["w1"], "revision": 1})
+        self.assertNotEqual(self.store.view("agent-a", "capabilities", {})["outline_version"], saved_version)
+        self.assertEqual(self.store.view("agent-b", "capabilities", {})["outline_version"], unrelated_version)
         # So the order a client reads is one Core takes back as it is.
         self.committed(self.place(self.outcomes("agent-a")["order"]["ids"], 1, actor="agent-a"))
         # An archived topic is still one of the outcome's: it stays placed, in the archived list's order.

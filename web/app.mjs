@@ -6216,7 +6216,13 @@ async function initialize() {
     unavailable: reason => run(() => identity && readPeopleSessionMarker(window)?.pending
       ? identity.check('marker') : pausePeopleSession(reason)),
     personChange: () => identity?.generation() ?? 0,
-    adopted: fresh => { document.querySelector('meta[name="aim-next-session"]').content = fresh; } });
+    adopted: (fresh, answer) => {
+      document.querySelector('meta[name="aim-next-session"]').content = fresh;
+      if (answer.outline_session !== bootstrap.outline_session) {
+        shell.outline?.clearSnapshot?.();
+        bootstrap.outline_session = answer.outline_session;
+      }
+    } });
   if (bootstrap.person) {
     guardPeopleHistory(document, window);
     identity = guardPeopleIdentity(document, { api, renewal, pause: () => shell.pausePeopleMoves(),
@@ -6226,6 +6232,7 @@ async function initialize() {
     checkPeopleIdentity = identity.check;
     shell.watchPeopleSession(trigger => run(() => identity.check(trigger)));
   }
+  shell.outline?.confirmSnapshot?.(bootstrap);
   if (!actionTimings) {
     try {
       actionTimings = new ActionTimings({ instanceId: bootstrap.instance_id,
