@@ -4896,11 +4896,11 @@ function editOpener(item, anchor) {
 }
 function makeMessageEditWriting(id, source, store) {
   return new MessageEditWriting({ message: { id, revision: revisionOf(source), body: source.body ?? '', attachments: source.attachments ?? [] },
-    bootstrap, api, store, authority: () => registry.runtime.current,
+    bootstrap, api, store, imageRegistry: registry, authority: () => registry.runtime.current,
     ...(Number.isSafeInteger(bootstrap.limits?.edit_hold_ms) ? { holdMs: bootstrap.limits.edit_hold_ms } : {}),
     read: async () => {
       const latest = checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass: 'foreground' }), bootstrap.instance_id);
-      return { revision: revisionOf(latest), body: latest.body };
+      return { revision: revisionOf(latest), body: latest.body, attachments: latest.attachments ?? [] };
     } });
 }
 async function editMessageInCard(id, point = null) {
@@ -5037,7 +5037,7 @@ function leaveEdit(session, { closing = false, release = null } = {}) {
     if (session.host) {
       session.writing.cancelDraft();
       // Finish keeping the last input before releasing the device's store.
-      (release ?? session.writing.serial).finally(() => session.writing.close());
+      session.writing.close(release ?? session.writing.serial);
     }
     const remove = () => {
       const words = session.opener?.querySelector(':scope > .message-preview');
@@ -5063,16 +5063,25 @@ function leaveEdit(session, { closing = false, release = null } = {}) {
 // reading it. Use saved: the saved words Core gave in the conflict.
 function finishEdit(session, state) {
   const p = session.presentation, source = p?.source, w = session.writing;
+  const currentSource = () => p && source && registry.isSourceCurrent(p) && reader.dialog.open &&
+    reader.source === source && !p.sourceUnavailable && !p.availabilityUnconfirmed;
+  const previousAttachmentCount = source?.attachments?.length ?? 0;
   if (state === 'saved') {
-    if (source && revisionOf(source) < w.result.revision) Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms });
+    if (currentSource() && (!w.result.imagesAdded || w.result.attachments) && revisionOf(source) < w.result.revision)
+      Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms,
+        attachments: w.result.attachments ?? source.attachments });
     shell.messageEdited(session.id);
     freshness?.invalidate('edit:' + session.id, w.result.revision); freshness?.request();
   } else if (state === 'discarded' && (!source || revisionOf(source) < w.base.revision)) {
-    if (source) Object.assign(source, { body: w.base.body, revision: w.base.revision });
+    if (currentSource()) Object.assign(source, { body: w.base.body, revision: w.base.revision,
+      attachments: w.base.attachments ?? source.attachments });
     freshness?.invalidate('edit:' + session.id, w.base.revision); freshness?.request();
   }
   leaveEdit(session);
-  if (p && registry.isSourceCurrent(p)) reader.redrawSource();
+  if (currentSource()) {
+    reader.redrawSource();
+    if ((source.attachments?.length ?? 0) > previousAttachmentCount) sourceAttachments(p);
+  }
 }
 // A message edited (an actor-scope edit change, or the person's own Save): the
 // page's copy of it, if loaded (TopicViews, edit:<id>), an attention row
@@ -5099,10 +5108,13 @@ async function messageEdited(key, version, read, current) {
         !reader.dialog.open || reader.source !== p.source || messageEdit?.id === id || revisionOf(latest) <= revisionOf(p.source)) return;
     // Hold the source revision and its reactions with the words under Copy.
     if (deferFencePaint(reader.sourceBody, apply)) return;
+    const attachments = latest.attachments ?? p.source.attachments;
+    const addedImages = (attachments?.length ?? 0) > (p.source.attachments?.length ?? 0);
     Object.assign(p.source, { body: latest.body, revision: revisionOf(latest), edited_ms: latest.edited_ms ?? null,
       struck: latest.struck ?? null, acts: latest.acts ?? p.source.acts, release_card: latest.release_card,
-      question: latest.question });
+      question: latest.question, attachments });
     reader.redrawSource();
+    if (addedImages) sourceAttachments(p);
   };
   if (deferReleaseCard(reader.sourceBody, latest, apply, {
     protect: () => reader.dialog.open, current: () => current() && registry.isSourceCurrent(p) && !p.sourceUnavailable && !p.availabilityUnconfirmed && reader.dialog.open && reader.source === p.source })) return done;

@@ -26,6 +26,13 @@ Revision 1 keeps the message's original words. An edit can also append
 verified images to the message's attachment list. The current attachment
 list applies when reading earlier words, too.
 
+Paste or drop an image into the edit field to select it. The edit shows the
+new image as a removable chip below the words and uses the composer’s upload
+and confirmation path. Existing attachments stay with the message. Save
+appends the verified selections in order. Cancel in the Reader discards the
+new selections. Escape, Cancel in a feed card, and closing the Reader keep
+the draft and its selections on this device.
+
 The message keeps its id, author, sequence, sent time, topic, reply_to,
 addressees, intent, original attachments, quotes, reactions and deliveries.
 No topic version, count, wait, ask, horizon or fold moves. An ask that was already answered (👍, ✅ or 🚫) or used as a

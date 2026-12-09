@@ -36,7 +36,7 @@ export function readableUploads(snapshot) {
       known(e.owner, ['kind','id']) && (!e.file || known(e.file, ['name','size','type','last_modified','sha256'])) &&
       ['cycle', 'submission'].includes(e.owner?.kind) && typeof e.owner.id === 'string' && typeof e.selected === 'boolean' &&
       (!Object.hasOwn(e, 'remove_requested') || e.remove_requested === true && e.origin === 'file' &&
-        e.selected && e.owner.kind === 'cycle' && e.binding.source_ref?.kind === 'cover' &&
+        e.selected && e.owner.kind === 'cycle' && ['cover', 'message-edit'].includes(e.binding.source_ref?.kind) &&
         e.bytes_state === 'durable' && typeof e.bytes_ref === 'string' && e.bytes_ref.length > 0) &&
       ['memory-only', 'capturing', 'durable', 'released', 'moved'].includes(e.bytes_state) && Array.isArray(e.attempts) &&
       e.attempts.every(a => ['image', 'file', 'explicit-download'].includes(a.role) &&
