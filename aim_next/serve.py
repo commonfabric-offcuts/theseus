@@ -38,13 +38,14 @@ def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None
                           live=(profile.db_path, (profile.authority_path,)),
                           # An invited agent's sign-in file goes beside this one (docs/agents.md, "Inviting an agent").
                           sign_in_folder=Path(profile_path).resolve().parent)
-    if people_port is not None:
-        try:
+    try:
+        if people_port is not None:
             verify_tailnet_route(tailnet_origin, local.server_port, people_port)
             create_people_listener(local, people_port, tailnet_origin)
-        except BaseException:
-            local.server_close()
-            raise
+        profile.store().register_link_origins(local.link_origins)
+    except BaseException:
+        local.server_close()
+        raise
     return local
 
 
