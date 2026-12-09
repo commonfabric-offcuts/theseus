@@ -3531,7 +3531,9 @@ function participantName(person, label = actorName(person)) {
   return name;
 }
 const topicTeamNames = new Map(), topicTeamBadges = new Map();
-function topicTeamName(person, label) {
+function topicTeamName(person, label, visiting) {
+  // Topic participants can belong to another outcome. Use the members the
+  // page already reads for addressing before offering a Team destination.
   if (!outcomeMembers) return null;
   const id = person.actor_id;
   const onTeam = outcomeMembers.some(member => member.actor_id === id);
@@ -3548,6 +3550,7 @@ function topicTeamName(person, label) {
   name.title = person.seat_ended ? 'seat ended' : '';
   if (person.kind === 'agent') {
     name.dataset.topicAgent = id;
+    name.toggleAttribute('data-visiting', visiting);
     name.oncontextmenu = event => {
       event.preventDefault();
       if (onTeam) run(() => showTopicAgents({ member: id, opener: name, setup: true }));
@@ -3601,8 +3604,11 @@ function paintTopicAgentAttention(name, counts) {
       if (document.activeElement === badge) name.focus({ preventScroll: true });
     }
   }
-  if (name.title !== 'seat ended') name.title = [`Open ${name.textContent} in Agents`, ...words].join(' · ');
-  if (words.length) name.setAttribute('aria-label', [name.textContent, ...words].join(', '));
+  const visiting = name.hasAttribute('data-visiting') && wait?.count > 0;
+  const visitorTip = visiting ? `${name.textContent} isn't in this topic · ${wait.count} waiting on you here` : '';
+  if (name.title !== 'seat ended') name.title = visitorTip || [`Open ${name.textContent} in Agents`, ...words].join(' · ');
+  if (visitorTip) name.setAttribute('aria-label', visitorTip);
+  else if (words.length) name.setAttribute('aria-label', [name.textContent, ...words].join(', '));
   else name.removeAttribute('aria-label');
 }
 // Each person in the topic is one pill in their colour: the reader's own is
@@ -5517,7 +5523,7 @@ function paintAgentAttention(counts, paging, commit) {
   for (const name of topicTeamNames.values()) {
     if (name.dataset.topicAgent && name.dataset.topicTeam) paintTopicAgentAttention(name, counts);
   }
-  if (waitsChanged) participantsPanel?.paintPeople();
+  if (waitsChanged) { participantsPanel?.paintPeople(); paintVisitorRecipients(); }
   if (waitsChanged && topicAgents?.page?.answer) topicAgents.page.paint();
   if (waitsChanged) windowAgentCard?.paint();
 }
@@ -7106,18 +7112,17 @@ async function initialize() {
   paintWorkspace(workspace);
   participantsPanel = new PeoplePanel({ choiceName: personChoice, host: $('participants'), label: 'Add someone to this topic', dismissible: true,
     trailing: teamLink,
-    visiting: () => {
-      const waiting = views?.dossierPaging?.agentAttention?.waiting_by_author ?? {};
-      return (outcomeMembers ?? []).filter(person => person.kind === 'agent' && !person.seat_ended &&
-        Object.hasOwn(waiting, person.actor_id) && waiting[person.actor_id].count > 0);
-    },
+    visiting: topicVisitingAgents,
     candidates: () => (outcomeMembers ?? []).filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })),
     topicAdd: {
       title: () => $('workspace-name').textContent,
       showAll: opener => run(() => showTopicAgents({ opener, outside: true })),
       current: () => topic?.id === topicId && !retired && !topicUnavailable &&
         !shell.peopleFenced && !api.signedOut && !authorityReviewPending(),
-      changed: () => topicAgents?.page?.paint(),
+      changed: () => {
+        topicAgents?.page?.paint();
+        paintVisitorRecipients();
+      },
       arrived: (id, present) => {
         const arrivals = topicAgents?.page?.topicRoster?.arrivals;
         if (present) arrivals?.add(id);
@@ -8023,14 +8028,24 @@ function paintParticipants(current, participants) {
   // A disabled person cannot be sent to, so they are not offered.
   fillNames($('addressable-names'), [...outcomeMembers ?? [], ...participants].filter(person => person.enabled !== false)
     .map(person => ({ id: person.actor_id, name: person.name, kind: person.kind })), personChoice);
-  // Who may be addressed changed: the composers' recipient chips say so again.
-  if (reader?.sessions) reader.paintRecipients();
-  if (inline?.editor) inline.paintRecipients();
+  // Who may be addressed changed: repaint both the chips and the inline Add.
+  paintVisitorRecipients();
   coverAsks?.paintRecipients(current.id);
+}
+function topicVisitingAgents() {
+  const waiting = views?.dossierPaging?.agentAttention?.waiting_by_author ?? {};
+  return (outcomeMembers ?? []).filter(person => person.kind === 'agent' && !person.seat_ended && person.enabled !== false &&
+    Object.hasOwn(waiting, person.actor_id) && waiting[person.actor_id].count > 0);
+}
+function paintVisitorRecipients() {
+  if (reader?.sessions) { reader.paintRecipients(); reader.paintChoice?.(); }
+  if (inline?.editor) { inline.paintRecipients(); inline.paintChoice?.(); }
+  cardReplies?.paint();
 }
 // The topic's people a message can be to, as names tapped once: everyone in it but the reader.
 function addressPeople() {
-  return (views?.participants ?? []).filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor).map(person => person.actor_id);
+  return (participantsPanel?.presentPeople() ?? views?.participants ?? [])
+    .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor).map(person => person.actor_id);
 }
 function actorSeatEnded(id) {
   return [...views?.participants ?? [], ...outcomeMembers ?? [], ...directoryPeople]
@@ -8038,13 +8053,22 @@ function actorSeatEnded(id) {
 }
 // Whether a message to name would reach them: they must be able to see the
 // topic. Unknown when the outcome's team could not be read.
-function recipientReach(name) {
-  if (!topic || !views?.participants) return null;
+function recipientReach(name, topicId = topic?.id) {
+  if (!topic || topicId !== topic.id || !views?.participants) return null;
   const manage = topic.kind !== 'conversation' && managesTopic(topic, bootstrap.actor);
   const add = manage ? () => setParticipation(name, true) : null;
-  const known = [...views.participants, ...outcomeMembers ?? []].find(person => person.actor_id === name);
+  const panel = participantsPanel, present = panel?.presentPeople() ?? views.participants;
+  const known = [...present, ...outcomeMembers ?? []].find(person => person.actor_id === name);
   if (known?.enabled === false) return { reachable: false, disabled: true };
-  if ([topic.owner_id, topic.creator_id].includes(name) || views.participants.some(person => person.actor_id === name)) return { reachable: true };
+  if (present.some(person => person.actor_id === name)) return { reachable: true };
+  const visitor = topicVisitingAgents().find(person => person.actor_id === name);
+  if (visitor) return { reachable: true, visiting: true, scope: topicId,
+    add: manage && panel ? async control => {
+      if (topic?.id !== topicId || participantsPanel !== panel) return null;
+      const committed = await panel.changeTopic(visitor, true, { dialog: control.closest('dialog[open]') });
+      return committed ? { status: 'committed' } : { error: { message: panel.error || undefined } };
+    } : null };
+  if ([topic.owner_id, topic.creator_id].includes(name)) return { reachable: true };
   if (outcomeMembers === null) return null;
   return { reachable: outcomeMembers.some(person => person.actor_id === name), add, scope: topic.id };
 }

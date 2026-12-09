@@ -664,7 +664,11 @@ class GuardedPaths(unittest.TestCase):
             if isinstance(node, ast.ImportFrom) and node.module == "tools":
                 found |= {"tools/%s.py" % alias.name for alias in node.names}
             elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("tools."):
-                found.add(node.module.replace(".", "/") + ".py")
+                module = node.module.replace(".", "/")
+                if (self.ROOT / module).is_dir():
+                    found.update(module + "/" + alias.name + ".py" for alias in node.names)
+                else:
+                    found.add(module + ".py")
             elif isinstance(node, ast.ImportFrom) and node.module == "aim_next.judgment":
                 found.add("aim_next/judgment.py")
             elif isinstance(node, ast.Import):
@@ -753,9 +757,10 @@ class TrainDeployed(Repositories, deploys.Restarting):
         self.assertEqual(written["measurements"]["train"]["pr"], PR)
         self.assertNotIn("release_check", written["measurements"])
         self.assertEqual(self.records(), ["00-plan", "00-train", "01-live", "02-checkout", "02-release", "03-stopped",
-                                          "04-backup", "05-fast-forward", "06-migrate", "07-server", "09-runner",
-                                          "10-verify", "11-release", "12-release-branch", "13-backup-retention",
-                                          "release-20", "release-20-measurements"], "the live-instance steps still run")
+                                          "04-backup", "04-backup-admission", "05-fast-forward", "06-migrate",
+                                          "07-server", "09-runner", "10-verify", "11-release", "12-release-branch",
+                                          "13-backup-retention", "release-20", "release-20-measurements"],
+                         "the live-instance steps still run and record disk admission")
         self.assertEqual(self.complete_measurements(written)['train']['judgment'], 'pending')
 
 

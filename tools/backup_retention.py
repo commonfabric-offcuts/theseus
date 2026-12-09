@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import datetime
 import fcntl
 import json
@@ -48,16 +49,22 @@ def _landing_bundles(work, backups):
     return protected
 
 
-def _remove(path, identity):
+@contextmanager
+def exclusive_bundle(path, identity):
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         for entry in (os.fstat(fd), path.lstat()):
             if (entry.st_dev, entry.st_ino) != identity:
                 raise OSError('the bundle directory changed during the retention pass')
-        shutil.rmtree(path)
+        yield
     finally:
         os.close(fd)
+
+
+def _remove(path, identity):
+    with exclusive_bundle(path, identity):
+        shutil.rmtree(path)
 
 
 def _has_completion_record(path):

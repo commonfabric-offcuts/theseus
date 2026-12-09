@@ -37,7 +37,14 @@ the window.
 
 Each request names an exact commit, its tree and the live release it builds on.
 Read the piece's freeze and check that its head matches the requested commit
-before reviewing it.
+before reviewing it. Read committed files and the diff directly from Git.
+If you need a disposable source copy, run
+`aim-next audit-copy OUTCOME ITEM --repo REPOSITORY` with your bound CLI.
+It prints the directory for that exact frozen head. Return to your own
+checkout before replying with the verdict so the CLI can remove the copy.
+The build Mac also reaps managed copies after their Review ends. Existing
+unmarked directories stay under the seat that created them.
+
 - Read the actual change against its base. Check that it does what the item
   asks, and look for concrete defects: wrong behaviour, data loss, security or
   permission gaps, recovery that can publish twice or lose writing, work that
