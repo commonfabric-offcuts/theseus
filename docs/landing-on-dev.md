@@ -56,10 +56,17 @@
    and current execution changes from the landing specification. Saved test
    results in seat scratch follow the three-day evidence retention window.
    The comparison sets an explicit environment for the child suite and
-   records it with the command. It resolves Node from the caller's PATH and
-   omits the current Codex home's per-session macOS shim directory from the
-   suite PATH. The remaining PATH entries stay in order and still bind the
-   result. A diagnostic invocation of
+   records it with the command. It reads the literal Node major in
+   `.github/workflows/checks.yml` at the carry commit and selects one matching
+   executable for both sides. The optional landing setting `comparison_node`
+   names an absolute executable when its bin directory is outside PATH.
+   Otherwise the search checks absolute PATH entries in order and skips
+   other majors. Install the requested major from the Node.js download site
+   before comparing. An unavailable match stops the comparison before the
+   suites start. The receipt and reuse key retain the executable's resolved
+   path and full version. The comparison omits the current Codex home's
+   per-session macOS shim directory from the suite PATH. The remaining PATH
+   entries stay in order and still bind the result. A diagnostic invocation of
    `node_suite_check.sh` can set `--inherit-env` after the specification
    argument to use test selectors. Diagnostic results always run fresh
    and stay out of the landing cache.

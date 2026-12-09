@@ -18,15 +18,14 @@ if [ "${THESEUS_COMPARISON_WRAPPED:-}" != 1 ]; then
 fi
 CARRY="$1"; LIVE="${2:-$(cfg live)}"
 SCRATCH=$(cfg scratch) || exit 2
-OUT="${3:-$SCRATCH/node-suite}"; SPEC="${4:-}"; mkdir -p "$OUT" || exit 2
-OUT=$(cd "$OUT" && pwd -P) || exit 2
+OUT="${3:-$SCRATCH/node-suite}"; SPEC="${4:-}"
 suite_cache="$SCRATCH/node-suite-results"
 cache_allowed=yes
 suite_launcher=(/usr/bin/env -i)
 suite_path() {
   local pending="$1:" entry kept= separator= codex_home="${CODEX_HOME:-}"
-  # Codex replaces this shim directory when the runner restarts. Resolve Node
-  # through the caller's PATH, then keep the suite environment stable.
+  # Codex replaces this shim directory when the runner restarts. Keep the
+  # suite and runtime search stable across those replacements.
   while [ -n "$pending" ]; do
     entry=${pending%%:*}
     pending=${pending#*:}
@@ -48,7 +47,14 @@ case "${5:-}" in
   --inherit-env) cache_allowed=no; suite_launcher=(/usr/bin/env) ;;
   *) echo "unknown suite option: $5"; exit 2 ;;
 esac
-suite_node=$(command -v node) && suite_version=$("${suite_launcher[@]}" "$suite_node" --version) || exit 2
+ch=$(git -C "$CARRY" rev-parse HEAD) && ct=$(git -C "$CARRY" rev-parse "$ch^{tree}") &&
+  lh=$(git -C "$LIVE" rev-parse HEAD) && lt=$(git -C "$LIVE" rev-parse "$lh^{tree}") || exit 2
+configured_node=$(cfg comparison_node) || exit 2
+runtime=$("${suite_launcher[@]}" /usr/bin/python3 -I "$K/node_suite_runtime.py" "$CARRY" "$ch" "$configured_node") || exit 2
+suite_node=${runtime%$'\n'*}
+suite_version=${runtime##*$'\n'}
+mkdir -p "$OUT" || exit 2
+OUT=$(cd "$OUT" && pwd -P) || exit 2
 suite_argv() {
   local node_path="$1" events="$2"; shift 2
   argv=("${suite_launcher[@]}" /usr/bin/nice -n 15 "$node_path" --test --test-reporter=tap --test-reporter-destination=stdout
@@ -58,8 +64,6 @@ suite_argv() {
 # paths belong to the committed tree, and the evidence destination only controls where the reporter writes.
 suite_argv '$NODE' '$EVENTS' 'tests/*.test.mjs'
 suite_command=$(printf '%q ' "${argv[@]}")
-ch=$(git -C "$CARRY" rev-parse HEAD) && ct=$(git -C "$CARRY" rev-parse "$ch^{tree}") &&
-  lh=$(git -C "$LIVE" rev-parse HEAD) && lt=$(git -C "$LIVE" rev-parse "$lh^{tree}") || exit 2
 { printf 'carry %s head %s tree %s\nlive %s head %s tree %s\nnode %s %s\nsuite %s\n' \
     "$CARRY" "$ch" "$ct" "$LIVE" "$lh" "$lt" "$suite_node" "$suite_version" "$suite_command"; date; } > "$OUT/binding.txt" || exit 2
 names() { /usr/bin/grep -E "^\s*not ok [0-9]+ - " "$1" | sed -E 's/^\s*not ok [0-9]+ - //; s/ +$//' | sort -u; }
