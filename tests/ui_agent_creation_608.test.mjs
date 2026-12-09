@@ -95,3 +95,18 @@ test('topic creation resumes the one recorded participation request', async () =
   assert.deepEqual(requests[2], requests[3]);
   assert.equal(new AgentCreation({ ...creatorOptions, topicId: null }).record, null);
 });
+
+test('a topic can resume an earlier outcome draft with its saved scope', () => {
+  const values = new Map();
+  const options = {
+    bootstrap: { instance_id: 'fixture', actor: 'owner', authority: { authority_id: 'authority', authority_epoch: 'epoch' } },
+    workspace: 'work',
+    storage: { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) },
+  };
+  const team = new AgentCreation(options);
+  team.begin({ name: 'Earlier creation' });
+  const resumed = new AgentCreation({ ...options, topicId: 'fixture-topic' });
+  assert.equal(resumed.key, team.key);
+  assert.deepEqual(resumed.record, team.record);
+  assert.equal(resumed.topicId, null);
+});

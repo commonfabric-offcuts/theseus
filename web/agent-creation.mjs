@@ -54,8 +54,19 @@ export class AgentCreation {
     const { authority_id, authority_epoch } = bootstrap.authority;
     this.scope = { instance: bootstrap.instance_id, actor: bootstrap.actor, authority: { authority_id, authority_epoch } };
     Object.assign(this, { api, read, storage, id, topicId, principal: bootstrap.actor_kind });
-    this.key = 'theseus-agent-creation:' + JSON.stringify(topicId ? [this.scope, workspace, topicId] : [this.scope, workspace]);
-    const stored = storage.getItem(this.key);
+    const keyFor = (...place) => 'theseus-agent-creation:' + JSON.stringify([this.scope, workspace, ...place]);
+    const teamKey = keyFor();
+    this.key = topicId ? keyFor(topicId) : teamKey;
+    let stored = storage.getItem(this.key);
+    // Earlier topic views saved drafts under the outcome key alone.
+    if (topicId && !stored) {
+      const legacy = storage.getItem(teamKey);
+      if (legacy) {
+        stored = legacy;
+        this.key = teamKey;
+        this.topicId = null;
+      }
+    }
     this.record = stored ? JSON.parse(stored) : null;
   }
 
@@ -673,6 +684,6 @@ export class AgentDraft {
     const onTeam = this.creation.record.form.outcomes.some(row => row.id === this.workspace);
     this.creation.save(null);
     const runtime = this.created.seat ? 'hosted' : 'mac';
-    this.finished({ ...this.created.agent, runtime }, this.state.textContent, this.color, onTeam);
+    this.finished({ ...this.created.agent, runtime, seat_state: this.created.seat?.state }, this.state.textContent, this.color, onTeam);
   }
 }

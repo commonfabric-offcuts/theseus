@@ -939,7 +939,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   background: var(--agent-tag, var(--soft));
   color: var(--ink);
   border: 1px solid transparent;
-  border-radius: 1rem;
+  border-radius: .45rem;
 }
 .topic-roster-choice[data-outside] {
   background: transparent;

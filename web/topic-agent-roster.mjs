@@ -19,12 +19,11 @@ export class TopicAgentRoster {
     this.other = this.button('Other agents ›', 'topic-roster-other');
     this.other.setAttribute('aria-expanded', 'false');
     this.other.onclick = () => { void this.showOther(!this.expanded); };
-    this.otherLabel = this.node('span', 'topic-roster-label', '· Other agents:');
     this.others = this.node('span', 'topic-roster-choices topic-roster-outside');
     this.error = this.node('p', 'team-note');
     this.error.setAttribute('role', 'status');
     this.none = this.node('em', 'topic-roster-none', 'everyone on the team is here');
-    this.line.append(this.label, this.team, this.none, this.other, this.otherLabel, this.others);
+    this.line.append(this.label, this.team, this.none, this.other, this.others);
     if (page.management) {
       const create = page.management.add;
       create.textContent = 'New agent…';
@@ -53,8 +52,26 @@ export class TopicAgentRoster {
 
   rows(team) {
     const byId = new Map(team.map(row => [row.actor_id, row]));
+    const created = this.creationMember(byId);
     return this.state().people.filter(agent).map(person =>
-      byId.get(person.actor_id) ?? { ...person, topicOnly: true });
+      byId.get(person.actor_id) ?? (person.actor_id === created?.id
+        ? { ...person, name: created.name, kind: created.runtime, seat_state: created.seat_state }
+        : { ...person, topicOnly: true }));
+  }
+
+  // Topic participation may arrive before the Team snapshot. The creation
+  // receipt already confirms this member, and the snapshot takes over once read.
+  creationMember(byId) {
+    const { workspace, draft, arrival } = this.page;
+    const receipts = draft?.creation.record?.receipts;
+    const created = receipts?.agent?.result;
+    const teamCommitted = created?.workspace_id === workspace || receipts?.['team:' + workspace]?.result?.present === true;
+    const recent = created && teamCommitted ? {
+      ...created.agent, runtime: created.seat ? 'hosted' : 'mac', seat_state: created.seat?.state,
+    } : arrival?.onTeam ? arrival.agent : null;
+    if (!recent) return null;
+    if (byId.has(recent.id)) this.seenCreation = recent.id;
+    return recent.id === this.seenCreation ? null : recent;
   }
 
   async showOther(expanded) {
@@ -97,7 +114,7 @@ export class TopicAgentRoster {
     this.other.textContent = this.expanded ? 'Other agents ⌄' :
       `Other agents${otherCount === null ? '' : ` · ${otherCount}`} ›`;
     this.other.setAttribute('aria-expanded', String(Boolean(this.expanded)));
-    this.otherLabel.hidden = this.others.hidden = !manage || !this.expanded;
+    this.others.hidden = !manage || !this.expanded;
     const otherRows = this.expanded && manage ? this.directory().filter(row =>
       available(row) && !teamIds.has(actorId(row)) && !joined.has(actorId(row))) : [];
     const active = this.doc.activeElement;

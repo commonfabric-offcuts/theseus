@@ -563,31 +563,61 @@ export class PeoplePanel {
       this.topicChanges.set(id, { person: changing, present, version });
       if (present) this.topicArrivals.add(id);
       if (undo) this.showTopicUndo(changing, present);
-      else this.clearTopicUndo();
       this.topicAdd.arrived?.(id, present);
     }, settled);
     this.topicAdd.changed?.();
     await action;
     if (this.topicAdd.current?.() !== false) this.topicAdd.changed?.();
+    void this.applyTopicUndo();
     return applied;
   }
 
   clearTopicUndo() {
     clearTimeout(this.topicUndoTimer);
-    this.topicUndo?.remove();
+    this.topicUndo?.notice.remove();
     this.topicUndo = null;
   }
 
   showTopicUndo(person, present) {
+    const undo = { person, present, deadline: Date.now() + 5000 };
+    if (this.requestedTopicUndo) this.requestedTopicUndo.next = undo;
+    else this.paintTopicUndo(undo);
+  }
+
+  paintTopicUndo(undo) {
     this.clearTopicUndo();
+    const remaining = undo.deadline - Date.now();
+    if (remaining <= 0) return;
+    const { person, present } = undo;
     const label = this.choiceName(person, [...this.people, ...this.candidates()]);
     const words = element('span', { textContent: present ? `Added ${label}` : `Removed ${label}` });
     words.setAttribute('role', 'status');
     const button = element('button', { type: 'button', textContent: 'Undo' });
-    button.onclick = () => { void this.changeTopic(person, !present, { undo: false }); };
-    const notice = this.topicUndo = element('div', { className: 'release-toast topic-participation-undo' }, words, button);
-    this.host.append(notice);
-    this.topicUndoTimer = setTimeout(() => this.clearTopicUndo(), 5000);
+    button.onclick = () => {
+      if (this.requestedTopicUndo || this.topicUndo !== undo) return;
+      this.requestedTopicUndo = undo;
+      clearTimeout(this.topicUndoTimer);
+      words.textContent = 'Undoing…';
+      button.setAttribute('aria-disabled', 'true');
+      return this.applyTopicUndo();
+    };
+    undo.notice = element('div', { className: 'release-toast topic-participation-undo' }, words, button);
+    this.topicUndo = undo;
+    this.host.append(undo.notice);
+    this.topicUndoTimer = setTimeout(() => this.clearTopicUndo(), remaining);
+  }
+
+  async applyTopicUndo() {
+    const undo = this.requestedTopicUndo;
+    if (!undo || this.busy || undo.running) return;
+    undo.running = true;
+    try {
+      await this.changeTopic(undo.person, !undo.present, { undo: false });
+    } finally {
+      this.requestedTopicUndo = null;
+      this.clearTopicUndo();
+      if (undo.next && this.topicAdd.current?.() !== false) this.paintTopicUndo(undo.next);
+    }
   }
 
   // One read of who is here, never a second send. A refusal keeps its own
