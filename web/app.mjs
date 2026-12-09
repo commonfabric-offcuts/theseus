@@ -3108,6 +3108,7 @@ function feedOf() {
       ? { choose: chooseRailTag, picked: () => railTag, learnCount: learnRailTagCount } : null,
     dossierNotice: topic?.kind === 'topic' ? showOpenDossierUndo : null,
     focusOpenHeading: topic?.kind === 'topic' ? () => openDossiers?.focusHeading() : null,
+    keptDossierRow: root => openDossiers?.visibleRailRow(root),
     currentDossier: topic?.kind === 'topic' ? root => openDossiers?.setCurrent(root) : null,
     unsent: id => views?.removals.get(id)?.kind === 'unsent',
     starsChanged: () => {
@@ -3162,6 +3163,7 @@ function drawFeed(on, ...parts) {
   const sheet = $('new-message-sheet'), inFeed = $('messages').contains(sheet);
   if (stackFeed) {
     stackFeed.archiveAvailable = on;
+    if (!on) stackFeed.cancelArchiveFlights();
     stackFeed.shelf?.setAvailable(on);
   }
   for (const id of ['messages', 'topic-people', ...parts]) $(id).hidden = !on;
@@ -6031,6 +6033,7 @@ function placeUpdateStatus(dialog) {
 function updateStatus(state) {
   if (state.kind === 'authority') {
     closeWindowAgentCard();
+    stackFeed?.cancelArchiveFlights();
     if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
     ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear();
   }
