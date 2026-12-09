@@ -265,6 +265,7 @@ VIEWS = {
     "pipeline_audit_window": {"workspace_id"},
     "pipeline_predictions": {"workspace_id", "piece_ids", "from_ms", "until_ms", "work_class"},
     "workspace_links": {"workspace_id", "cursor", "limit"},
+    "internal_link": {"kind", "id", "revision"},
     "submission_mention_reach": {"submission_id", "cursor", "limit"},
     "rail_dimming": {"candidate"},
     "hosted_seat": {"workspace_id", "seat_request_id"},
@@ -469,7 +470,8 @@ def _view_arguments(name, args):
             if not isinstance(cursor, dict):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
         elif name == "workspace_team_agent_dossiers":
-            if (not isinstance(cursor, list) or len(cursor) != 2
+            if args.get("section") not in ("written_topics", "joined_topics") and (
+                    not isinstance(cursor, list) or len(cursor) != 2
                     or any(type(part) is not int for part in cursor) or cursor[0] not in (0, 1)
                     or not -(2**63) < cursor[1] < 2**63):
                 raise Refusal("INVALID_ARGUMENT", "Invalid agent dossiers cursor")

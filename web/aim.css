@@ -1630,6 +1630,12 @@ textarea.message-edit-field:focus-visible{outline:none}
   position:absolute;left:var(--edit-marker-x);top:var(--edit-marker-y);z-index:1;margin:0
 }
 .message-edit-in-card .message-edit-conflict{background:transparent}
+.message-edit>.message-edit-attachments{
+  min-width:0;max-block-size:min(12rem,40dvh);padding:.35rem .2rem;
+  --panel:color-mix(in srgb,currentColor 8%,transparent);
+  --soft:color-mix(in srgb,currentColor 14%,transparent);
+  --line:color-mix(in srgb,currentColor 30%,transparent)
+}
 .message-edit-bar{
   display:flex;flex-wrap:wrap;align-items:baseline;column-gap:.4rem;min-width:0;
   font:.75rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace

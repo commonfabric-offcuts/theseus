@@ -6,7 +6,7 @@ import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
-import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, adoptPendingSend, reconcilePlacedSend, clearPendingSends, keepPendingSendPlace } from './pending-sends.mjs';
+import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, keepPendingSendPlace } from './pending-sends.mjs';
 import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
@@ -2432,7 +2432,12 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'messages') for (const [id, entry] of messageEntries) if (!renderedMessages.has(id)) {
     dropCardDocuments(entry); dropCardImages(entry); forgetReadEntry(entry); entry.remove(); messageEntries.delete(id);
   }
-  let following = $('messages').firstElementChild;
+  const list = $('messages');
+  // The first dossier page can build its new stacks offscreen. A feed with
+  // existing cards or local sends still uses the ordinary connected repaint.
+  const firstEntries = kind === 'messages' && dossierPaging && stackFeed?.newestSeen == null &&
+    !messageEntries.size && !hasPendingSendCards(list) ? [] : null;
+  let following = list.firstElementChild;
   const messages = renderedMessages;
   for (const item of messages ? [...messages.values()].sort((a, b) => b.seq - a.seq) : []) {
     let card = messageEntries.get(item.id);
@@ -2440,9 +2445,12 @@ function paintViews(kind, reactionId = null) {
       const defer = (item.dossier_layout_extra || item.dossier_exchange?.labelled && item.author_id !== bootstrap.actor) &&
         !item.yours?.note && !item.yours?.reply && !item.removal;
       const entry = defer ? exchangePlaceholder(item) : messageCards.create(item);
-      // Insert before the composer, retaining the message's ordinary sequence.
-      while (following && following !== $('new-message-sheet') && !(Number(following.dataset.seq) < item.seq)) following = following.nextElementSibling;
-      $('messages').insertBefore(entry, following);
+      if (firstEntries && !entry.isConnected) firstEntries.push(entry);
+      else {
+        // Insert before the composer, retaining the message's ordinary sequence.
+        while (following && following !== $('new-message-sheet') && !(Number(following.dataset.seq) < item.seq)) following = following.nextElementSibling;
+        list.insertBefore(entry, following);
+      }
       messageEntries.set(item.id, entry);
       observeReadEntry(entry);
       card = entry;
@@ -2463,7 +2471,7 @@ function paintViews(kind, reactionId = null) {
     messageWindows?.sync();
     // A direct answer settles the Ask before the folded summary is drawn.
     paintCardReading();
-    feedOf().arrived([...views.messages.values()], reading);
+    feedOf().arrived([...views.messages.values()], reading, firstEntries);
   }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
@@ -4896,11 +4904,11 @@ function editOpener(item, anchor) {
 }
 function makeMessageEditWriting(id, source, store) {
   return new MessageEditWriting({ message: { id, revision: revisionOf(source), body: source.body ?? '', attachments: source.attachments ?? [] },
-    bootstrap, api, store, authority: () => registry.runtime.current,
+    bootstrap, api, store, imageRegistry: registry, authority: () => registry.runtime.current,
     ...(Number.isSafeInteger(bootstrap.limits?.edit_hold_ms) ? { holdMs: bootstrap.limits.edit_hold_ms } : {}),
     read: async () => {
       const latest = checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass: 'foreground' }), bootstrap.instance_id);
-      return { revision: revisionOf(latest), body: latest.body };
+      return { revision: revisionOf(latest), body: latest.body, attachments: latest.attachments ?? [] };
     } });
 }
 async function editMessageInCard(id, point = null) {
@@ -5037,7 +5045,7 @@ function leaveEdit(session, { closing = false, release = null } = {}) {
     if (session.host) {
       session.writing.cancelDraft();
       // Finish keeping the last input before releasing the device's store.
-      (release ?? session.writing.serial).finally(() => session.writing.close());
+      session.writing.close(release ?? session.writing.serial);
     }
     const remove = () => {
       const words = session.opener?.querySelector(':scope > .message-preview');
@@ -5063,16 +5071,25 @@ function leaveEdit(session, { closing = false, release = null } = {}) {
 // reading it. Use saved: the saved words Core gave in the conflict.
 function finishEdit(session, state) {
   const p = session.presentation, source = p?.source, w = session.writing;
+  const currentSource = () => p && source && registry.isSourceCurrent(p) && reader.dialog.open &&
+    reader.source === source && !p.sourceUnavailable && !p.availabilityUnconfirmed;
+  const previousAttachmentCount = source?.attachments?.length ?? 0;
   if (state === 'saved') {
-    if (source && revisionOf(source) < w.result.revision) Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms });
+    if (currentSource() && (!w.result.imagesAdded || w.result.attachments) && revisionOf(source) < w.result.revision)
+      Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms,
+        attachments: w.result.attachments ?? source.attachments });
     shell.messageEdited(session.id);
     freshness?.invalidate('edit:' + session.id, w.result.revision); freshness?.request();
   } else if (state === 'discarded' && (!source || revisionOf(source) < w.base.revision)) {
-    if (source) Object.assign(source, { body: w.base.body, revision: w.base.revision });
+    if (currentSource()) Object.assign(source, { body: w.base.body, revision: w.base.revision,
+      attachments: w.base.attachments ?? source.attachments });
     freshness?.invalidate('edit:' + session.id, w.base.revision); freshness?.request();
   }
   leaveEdit(session);
-  if (p && registry.isSourceCurrent(p)) reader.redrawSource();
+  if (currentSource()) {
+    reader.redrawSource();
+    if ((source.attachments?.length ?? 0) > previousAttachmentCount) sourceAttachments(p);
+  }
 }
 // A message edited (an actor-scope edit change, or the person's own Save): the
 // page's copy of it, if loaded (TopicViews, edit:<id>), an attention row
@@ -5099,10 +5116,13 @@ async function messageEdited(key, version, read, current) {
         !reader.dialog.open || reader.source !== p.source || messageEdit?.id === id || revisionOf(latest) <= revisionOf(p.source)) return;
     // Hold the source revision and its reactions with the words under Copy.
     if (deferFencePaint(reader.sourceBody, apply)) return;
+    const attachments = latest.attachments ?? p.source.attachments;
+    const addedImages = (attachments?.length ?? 0) > (p.source.attachments?.length ?? 0);
     Object.assign(p.source, { body: latest.body, revision: revisionOf(latest), edited_ms: latest.edited_ms ?? null,
       struck: latest.struck ?? null, acts: latest.acts ?? p.source.acts, release_card: latest.release_card,
-      question: latest.question });
+      question: latest.question, attachments });
     reader.redrawSource();
+    if (addedImages) sourceAttachments(p);
   };
   if (deferReleaseCard(reader.sourceBody, latest, apply, {
     protect: () => reader.dialog.open, current: () => current() && registry.isSourceCurrent(p) && !p.sourceUnavailable && !p.availabilityUnconfirmed && reader.dialog.open && reader.source === p.source })) return done;

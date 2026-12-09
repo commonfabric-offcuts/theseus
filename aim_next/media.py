@@ -15,6 +15,7 @@ import zlib
 from .delegation import future_id_taken
 from .authority import AuthorityError
 from .contract import LIMITS, Refusal, _identifier, _revision
+from . import mail_delivery
 from . import media_removal
 from .message_edit import held_refusal
 
@@ -251,6 +252,8 @@ class Media:
         if not isinstance(content_type, str) or len(content_type) > 127 or not re.fullmatch(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+", content_type):
             raise Refusal("INVALID_ARGUMENT", "Use a bounded media type without parameters")
         cap = LIMITS["image_bytes"] if content_type.startswith("image/") else LIMITS["media_file_bytes"]
+        if actor == mail_delivery.WATCHER:
+            cap = max(cap, mail_delivery.ATTACHMENT_BYTES)
         if type(size) is not int or not 0 <= size <= cap:
             raise Refusal("INVALID_ARGUMENT", "Media exceeds the declared byte limit")
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
@@ -503,9 +506,11 @@ class Media:
         db.executemany("INSERT OR IGNORE INTO message_file_carriers VALUES (?,?,?)",
                        [(image["id"], topic_id, message_id) for image in images])
 
-    def _attachment_refs(self, db, actor, refs, ready=False, retained=()):
-        if not isinstance(refs, list) or len(refs) > LIMITS["attachment_count"]:
+    def _attachment_refs(self, db, actor, refs, ready=False, retained=(), *, mail=False):
+        max_count = mail_delivery.ATTACHMENT_COUNT if mail else LIMITS["attachment_count"]
+        if not isinstance(refs, list) or len(refs) > max_count:
             raise Refusal("TOO_MANY_ATTACHMENTS", "Attachment count exceeds the limit")
+        maximum = mail_delivery.EMAIL_ATTACHMENT_BYTES if mail else LIMITS["attachment_bytes"]
         result, size = [], 0
         for ref in refs:
             if not isinstance(ref, dict) or "id" not in ref:
@@ -526,8 +531,10 @@ class Media:
                 raise Refusal("INVALID_ARGUMENT", "Attachment metadata cannot override its intent")
             if ready and row["state"] != "ready":
                 raise Refusal("ATTACHMENT_NOT_READY", "Every attachment must be ready before preparing or publishing")
+            if mail and row["size_bytes"] > mail_delivery.ATTACHMENT_BYTES:
+                raise Refusal("ATTACHMENT_TOO_LARGE", "An email attachment can be at most 25 MB")
             size += row["size_bytes"]
-            if size > LIMITS["attachment_bytes"]:
+            if size > maximum:
                 raise Refusal("TOO_MANY_ATTACHMENTS", "Combined attachment bytes exceed the limit")
             result.append(descriptor if ready else {"id": media_id})
         return result
