@@ -1226,8 +1226,12 @@ class NodeSuite(Seat):
         cases = {
             'duplicate': (before + '      - "uses": actions/setup-node@v4\n'
                           "        with:\n          node-version: '28'\n"),
+            'same action with different case': (before + '      - uses: Actions/Setup-Node@v4\n'
+                                                "        with:\n          node-version: '28'\n"),
             'conditional': before.replace('      - name: Set up Node\n',
                                           '      - name: Set up Node\n        "if": false\n'),
+            'optional': before.replace('      - name: Set up Node\n',
+                                       '      - name: Set up Node\n        continue-on-error: true\n'),
             'alias': (before.replace('      - uses: actions/setup-node@v4\n',
                                      '      - &plan_node\n        uses: actions/setup-node@v4\n')
                       + '      - *plan_node\n'),

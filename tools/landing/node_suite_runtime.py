@@ -10,7 +10,7 @@ import sys
 WORKFLOW = '.github/workflows/checks.yml'
 VERSION = re.compile(r'v([1-9][0-9]*)\.[0-9]+\.[0-9]+')
 KEY = r'[A-Za-z_][A-Za-z0-9_-]*'
-MAPPING = re.compile(rf""" *(?:({KEY})|'({KEY})'|"({KEY})") *:(.*)""")
+MAPPING = re.compile(rf""" *(?:({KEY})|'({KEY})'|"({KEY})") *:(?= |$)(.*)""")
 
 
 def blocks(lines):
@@ -61,9 +61,9 @@ def hosted_major(workflow):
         action, _ = step.get('uses', ('', []))
         if 'uses' in step and not re.fullmatch(r'[a-zA-Z0-9_.@:/+-]+', action):
             raise ValueError('expected a literal action reference in jobs.check')
-        if re.fullmatch(r'actions/setup-node@[^\s]+', action):
-            if 'if' in step:
-                raise ValueError('the actions/setup-node step in jobs.check must be unconditional')
+        if re.fullmatch(r'actions/setup-node@[^\s]+', action, flags=re.IGNORECASE):
+            if 'if' in step or step.get('continue-on-error', ('false', [])) != ('false', []):
+                raise ValueError('the actions/setup-node step in jobs.check must be unconditional and required')
             major, _ = fields(section(step, 'with')).get('node-version', ('', []))
             versions.append(major)
     if len(versions) != 1 or not re.fullmatch(r'[1-9][0-9]*', versions[0]):
