@@ -5,9 +5,9 @@ const topicId = value => /^t-[0-9a-f]{32}$/.test(value);
 export const topicLinkNeedsLookup = (route, currentTopicId = null) => route?.kind === 'topic' && route.id !== currentTopicId && !topicId(route.id);
 const superseded = () => Object.assign(Error('This link was superseded.'), { code: 'LINK_SUPERSEDED' });
 const invalid = () => Object.assign(Error('The destination could not be confirmed. Retry the link.'), { code: 'LINK_DESTINATION_UNCONFIRMED' });
-const missing = error => ['FORBIDDEN', 'NOT_FOUND', 'TOPIC_NOT_FOUND'].includes(error?.details?.error?.code ?? error?.code);
+export const unavailableTopicLink = error => ['FORBIDDEN', 'NOT_FOUND', 'TOPIC_NOT_FOUND'].includes(error?.details?.error?.code ?? error?.code);
 
-export async function resolveTopicLink(route, { read, instanceId, workspaceId = null, ownerScope = null, limit = 20, current = () => true, confirm = false, currentTopicId = null, openedPage = null }) {
+export async function resolveTopicLink(route, { read, instanceId, workspaceId = null, ownerScope = null, limit = 20, current = () => true, confirm = false, currentTopicId = null, openedPage = null, confirmOpening = null }) {
   routeKey(route);
   const pageId = route.page ?? (route.kind === 'cards' ? route.id : null);
   if (!pageId && (!confirm && (route.kind !== 'topic' || topicId(route.id)) || confirm && route.kind !== 'topic')) return route;
@@ -39,10 +39,13 @@ export async function resolveTopicLink(route, { read, instanceId, workspaceId = 
     // A canonical spelling is not evidence that an authored destination exists.
     // The already-open topic alone is known; its pages were checked above.
     if (confirm && route.id === currentTopicId) return route;
-    if (confirm && topicId(route.id)) { await record(route.id); return route; }
+    if (confirm && topicId(route.id)) {
+      if (!await confirmOpening?.()) await record(route.id);
+      return current() ? route : null;
+    }
     // Older readable ids remain addresses too; only an unavailable noncanonical
     // id is interpreted as a name. Canonical ids retain the existing path.
-    try { await record(route.id); return route; } catch (error) { if (!missing(error)) throw error; }
+    try { await record(route.id); return route; } catch (error) { if (!unavailableTopicLink(error)) throw error; }
     if (!workspaceId && ownerScope) workspaceId = ownerScope.kind === 'workspace' ? ownerScope.id : (await record(ownerScope.id)).workspace_id;
     const wanted = route.id.toLowerCase();
     const inOutcome = async id => {
@@ -86,7 +89,7 @@ export async function resolveTopicLink(route, { read, instanceId, workspaceId = 
   } catch (error) {
     if (error.code === 'LINK_SUPERSEDED') return null;
     const code = error?.details?.error?.code ?? error?.code;
-    if (confirm && (missing(error) || code === 'PAGE_DELETED')) throw Object.assign(
+    if (confirm && (unavailableTopicLink(error) || code === 'PAGE_DELETED')) throw Object.assign(
       Error(`This ${pageId ? 'page' : 'topic'} could not be found or is not available to you. Stayed here.`), { code: 'LINK_DESTINATION_UNAVAILABLE' });
     if (confirm && ['INVALID_ARGUMENT', 'INVALID_SOURCE', 'INVALID_FRESHNESS_VIEW'].includes(code)) throw invalid();
     throw error;
