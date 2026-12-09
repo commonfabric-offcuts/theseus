@@ -1,4 +1,4 @@
-import { actorName, opaquePersonId } from './actor-names.mjs';
+import { actorName } from './actor-names.mjs';
 import { delegatePill, delegationLabel, messageWriter } from './message-attribution.mjs';
 import { editChangeMark } from './message-changes.mjs';
 import { questionOf, questionPill } from './question-state.mjs';
@@ -1352,7 +1352,7 @@ export class Reader {
 
   paintOrigin(source) {
     const recipient = source.private_to;
-    const recipientName = opaquePersonId(recipient) ? actorName({ id: recipient, name: this.callbacks.actorName?.(recipient) }) : recipient;
+    const recipientName = actorName({ id: recipient, name: this.callbacks.actorName?.(recipient) });
     const provenance = source.source_ref.kind === 'memory' ? `Notebook · revision ${source.source_ref.revision}${source.draft === true ? ' · draft' : ''}`
       : source.whisper ? `Whisper to ${recipient === this.callbacks.actor?.() ? 'you' : recipientName}` : '';
     this.sourceBody.classList.toggle('whispering', Boolean(source.whisper));

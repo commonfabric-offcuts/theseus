@@ -312,8 +312,9 @@ try {
       await page.mouse.wheel(0, 530);
       await page.waitForFunction(id => document.querySelector(`[data-window-message="${id}"] .message-window-body`).scrollTop > 0, long);
       assert.equal(await inside.evaluate(card => card.scrollTop), 0);
-      const longHeader = longPanel.locator('.message-window-header');
-      assert.ok((await longHeader.boundingBox()).y >= viewportBox.y - 1, 'the long card keeps its header above the words');
+      const longHeader = await longPanel.locator('.message-window-header').boundingBox();
+      assert.ok(Math.abs(longHeader.y + longHeader.height - viewportBox.y) <= 1,
+        'the long card keeps its header flush above the scrolling words');
       await page.screenshot({ path: join(output, theme + '-long.png') });
       await longPanel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
       assert.deepEqual(await longCard.evaluate(card => ({ height: card.style.maxHeight, overflow: getComputedStyle(card).overflowY })), feedCap);

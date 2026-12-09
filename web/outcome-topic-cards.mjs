@@ -1,4 +1,3 @@
-import { opaquePersonId } from './actor-names.mjs';
 import { arrange, paintMarks } from './topic-navigation.mjs';
 import { timeNode } from './times.mjs';
 import { revealSelection } from './reveal.mjs';
@@ -84,7 +83,9 @@ export class OutcomeTopicCards {
         const latest = item.latest_message;
         const color = latest ? messageColor(latest, presentation.reader, this.color) : null;
         const writerName = latest?.writer_id ? this.named(latest.writer_id) : null;
-        const signature = JSON.stringify([item, href, color, latest ? this.named(latest.author_id) : null, writerName]);
+        const waiting = waitsOn(item);
+        const stateWords = item.state && item.state !== 'active' || waiting.length ? stateLabel(item, presentation.reader, this.named) : '';
+        const signature = JSON.stringify([item, href, color, latest ? this.named(latest.author_id) : null, writerName, stateWords]);
         if (card.drawn !== signature) {
           const title = this.node('span', 'outcome-topic-title', item.title);
           paintMarks(title, item, presentation.reader);
@@ -106,8 +107,8 @@ export class OutcomeTopicCards {
             line.append(who, this.doc.createTextNode(' ' + latest.opening));
           } else line.hidden = true;
           const footer = this.node('span', 'outcome-topic-footer');
-          const state = this.node('span', 'outcome-topic-state', item.state && item.state !== 'active' || waitsOn(item).length ? stateLabel(item, presentation.reader, id => opaquePersonId(id) ? this.named(id) : id) : '');
-          state.classList.toggle('mine', waitsOn(item).includes(presentation.reader));
+          const state = this.node('span', 'outcome-topic-state', stateWords);
+          state.classList.toggle('mine', waiting.includes(presentation.reader));
           footer.append(state);
           if (Number.isSafeInteger(latest?.sent_ms) && latest.sent_ms > 0) footer.append(timeNode(latest.sent_ms, this.doc));
           card.replaceChildren(title, line, meta, footer); card.drawn = signature;

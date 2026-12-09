@@ -133,7 +133,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
     let reply = card.querySelector(':scope > .message-reply-to');
     if (message.reply_to) {
       if (!reply) { reply = doc.createElement('span'); reply.className = 'message-reply-to'; card.insertBefore(reply, card.querySelector('.message-preview')); }
-      paintReplyLine(reply, message);
+      paintReplyLine(reply, message, { nameOf });
     } else reply?.remove();
     paintCardImages(card, message, async attachment => {
       if (!current() || item.detached) return null;
