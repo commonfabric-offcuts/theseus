@@ -4,6 +4,7 @@ import { Element, matches } from './fixtures/mini_dom.mjs';
 import { Shell, Places, movesInPlace, hasRails, servedBuild } from '../web/in-place-navigation.mjs';
 import { TopicNavigation, routeHref } from '../web/topic-navigation.mjs';
 import { resolveTopicLink } from '../web/topic-link-route.mjs';
+import { Api } from '../web/api.mjs';
 
 const turn = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 const held = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
@@ -216,6 +217,81 @@ test('449 source reads resume when an authored opening has to wait for the build
   assert.deepEqual(f.win.history.entries, []);
 });
 
+
+
+test('689 a newer authored press starts opening before the source refreshes queued by the first', { timeout: 5000 }, async t => {
+  const build = held(), first = held(), second = held();
+  const calls = [], notices = [];
+  const refreshes = ['outcome_light', 'workspace_members', 'pipeline'];
+  const oldTopic = 't-' + 'a'.repeat(32), newTopic = 't-' + 'b'.repeat(32);
+  const token = 'fixture-session', bootstrap = {
+    build: 'A', instance_id: 'instance', actor: 'reader',
+    authority: { authority_id: 'authority', authority_epoch: 'epoch' },
+    transport: { read_admission: {
+      version: 1, header: 'X-AIM-Read-Class',
+      foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 },
+      background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 },
+    } },
+  };
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/bootstrap') return Response.json(bootstrap);
+    const { name, args } = JSON.parse(options.body);
+    assert.equal(name, 'topic_opening');
+    const older = args.topic_id === oldTopic;
+    assert.equal(args.topic_id, older ? oldTopic : newTopic);
+    calls.push(older ? 'old opening' : 'new opening');
+    (older ? first : second).resolve();
+    await build.promise;
+    return Response.json({ instance_id: bootstrap.instance_id, error: { code: 'FORBIDDEN' } });
+  });
+  const source = new Api(token, async (_path, options) => {
+    const { name } = JSON.parse(options.body);
+    calls.push(name);
+    return Response.json(name);
+  });
+  const f = fixture({ served: () => build.promise });
+  f.doc.body.dataset.ready = 'yes';
+  Object.assign(f.shell.handles, { api: source, bootstrap });
+
+  const go = id => {
+    const route = { kind: 'topic', id };
+    const note = {
+      holdSourceReads: () => {
+        const hold = source.holdOpeningReads();
+        return { release: () => hold.finish(true), cancel: () => hold.finish(false) };
+      },
+      confirm: async (confirmOpening, current) => {
+        try {
+          return await resolveTopicLink(route, { instanceId: bootstrap.instance_id,
+            current, confirm: true, confirmOpening, read: () => assert.fail('The prepared opening owns the read') });
+        } catch (error) {
+          notices.push(error.code);
+          return null;
+        }
+      },
+    };
+    assert.equal(f.shell.go(route, () => true, 'A linked topic', 0, note), true);
+  };
+  let reads = [];
+  try {
+    go(oldTopic);
+    await first.promise;
+    reads = refreshes.map(name => source.view(name, { workspace_id: 'workspace' }));
+    go(newTopic);
+    await second.promise;
+    assert.deepEqual(calls, ['old opening', 'new opening']);
+    build.resolve('A');
+    assert.deepEqual(await Promise.all(reads), refreshes);
+    assert.deepEqual(calls, ['old opening', 'new opening', ...refreshes]);
+    assert.deepEqual(notices, ['LINK_DESTINATION_UNAVAILABLE']);
+    assert.equal(f.shell.route().id, 't1');
+    assert.equal(f.doc.body.dataset.ready, 'yes');
+  } finally {
+    build.resolve('A');
+    await Promise.allSettled(reads);
+    await turn();
+  }
+});
 
 test('449 a definitive opening refusal restores the source while the build is unavailable', async t => {
   for (const { label, code, supersede, firstBuildPending } of [
