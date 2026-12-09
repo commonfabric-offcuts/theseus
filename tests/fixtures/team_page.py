@@ -165,6 +165,22 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "name-pill-details":
+                    now = int(time.time() * 1000)
+                    for name in ("Landing comparison", "Browser check"):
+                        case.committed(case.command("memory.create",
+                            {"title": name, "body": "An isolated fixture output.", "attachments": [], "references": []},
+                            {"item_id": name.lower().replace(" ", "-"), "owner_scope": {"kind": "workspace", "id": "w1"}},
+                            {"item_revision": 0}, actor="agent-a"))
+                    words = "Can this build go ahead?"
+                    args = {}
+                    if request["waiting"]:
+                        args.update(intent="ask", addressees=["owner"],
+                                    ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                        "actor_id": "owner", "text": words, "options": ["Ship", "Wait"],
+                                        "default": "Wait", "reason": None,
+                                    }]})
+                    answer = case.post(words if args else "The build is under way.", ms=now, actor="agent-a", **args)
                 elif request["method"] == "publish-web-build":
                     # Keep the same isolated origin and store, but serve only
                     # the new web build, as an installed release does.
@@ -212,6 +228,30 @@ def main():
                             "reason": "Read the record there and send the result.",
                         }]})
                     answer = {"ask": ask, "root": root, "working": working, "distant": distant, "distant_ask": distant_ask}
+                elif request["method"] == "agent-day-joined":
+                    now = int(time.time() * 1000)
+                    for number in range(1, 8):
+                        topic = f"written-topic-{number}"
+                        case.topic(topic, f"Written topic {number}", actor="owner")
+                        written = case.post("A topic with public activity", ms=now + number, topic=topic)
+                        case.post("I have posted here", ms=now + number, topic=topic, actor="agent-a",
+                                  reply_to=written, reply_without_quote="This concerns this topic.")
+                    roots = {}
+                    for number in range(1, 6):
+                        topic = f"joined-topic-{number}"
+                        title = f"Joined topic {number}"
+                        if number == 1:
+                            title += " with a long name" + " that stays on one line" * 8
+                        case.topic(topic, title, actor="owner")
+                        roots[topic] = case.post("A topic for this agent", ms=now + number, topic=topic)
+                        case.committed(case.command("participation.set", {"actor_id": "agent-a", "present": True},
+                                                    {"topic_id": topic}))
+                    answer = {"root": roots["joined-topic-5"]}
+                elif request["method"] == "agent-day-first-public-reply":
+                    message = case.post("I have started work here", ms=int(time.time() * 1000),
+                                        topic="joined-topic-5", actor="agent-a",
+                                        reply_to=request["root"], reply_without_quote="This concerns the joined topic.")
+                    answer = {"message": message}
                 elif request["method"] == "agent-day-titles":
                     now = int(time.time() * 1000)
                     long_title = ("Release notes and comparison evidence " * 8)[:299] + "."
@@ -234,6 +274,30 @@ def main():
                 elif request["method"] == "agent-day-messages":
                     answer = [dict(body=row[0], to=json.loads(row[1]), reply_to=row[2], topic=row[3]) for row in case.sql(
                         "SELECT body,addressees,reply_to,topic_id FROM messages WHERE author_id='owner' ORDER BY seq")]
+                elif request["method"] == "outcome-team-waits":
+                    now = int(time.time() * 1000)
+                    conversation = case.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+
+                    def ask(text, topic, offset):
+                        return case.post(text, ms=now + offset, topic=topic, actor="agent-a",
+                                         addressees=["owner"], intent="ask", ask_wait={
+                                             "root_id": None, "cover_revision": 0, "questions": [
+                                                 {"actor_id": "owner", "text": text, "options": ["Yes", "Wait"],
+                                                  "default": "Wait", "reason": None},
+                                             ],
+                                         })
+
+                    first = ask("Oldest across the outcome?", "t1", 0)
+                    local = ask("Wait in Conversation?", conversation, 1)
+                    answer = {"first": first, "local": local, "conversation": conversation}
+                elif request["method"] == "outcome-team-answer":
+                    answer = case.committed(case.command("message.choose", {"ordinal": 0},
+                        {"message_id": request["first"]}, {"message_revision": 1}))
+                elif request["method"] == "outcome-team-remove":
+                    scope = {"workspace_id": "w1"}
+                    current = case.store.view("owner", "workspace", scope)["workspace"]
+                    answer = case.committed(case.command("workspace.member_set", {"actor_id": "watcher", "present": False},
+                        scope, {"workspace_revision": current["version"]}))
                 elif request["method"] == "agent-card-waits":
                     now = int(time.time() * 1000)
 

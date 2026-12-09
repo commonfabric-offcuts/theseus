@@ -107,7 +107,12 @@ export class Uploads {
     if (await this.capture(entry) && start && entry.choice !== null) await this.run(entry);
     return selection_id;
   }
-  async capture(e) {
+  capture(e) {
+    const capture = this.captureSelection(e);
+    this.localDraft?.trackCapture?.(capture);
+    return capture;
+  }
+  async captureSelection(e) {
     const blob = this.memory.get(e.selection_id);
     if (!blob) { e.local_error = 'Bytes not saved on this device — remove and choose the file again'; this.notify(); return false; }
     const metadata = Object.fromEntries(['name', 'size', 'type', 'last_modified'].map(k => [k, e.file[k]]));
@@ -205,6 +210,7 @@ export class Uploads {
     return committed;
   }
   async run(e, { retry = false } = {}) {
+    if (this.localDraft?.leaving?.()) return;
     if (this.running.has(e.selection_id)) return this.running.get(e.selection_id);
     const task = this.perform(e, retry);
     this.running.set(e.selection_id, task); this.notify();

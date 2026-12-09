@@ -551,6 +551,9 @@ class Covers:
             payload = value["payload"]
             if "payload" in fields:
                 payload = dict(payload, seq=self._cover_payload(db, actor, message, payload["message_id"])["seq"])
+                if payload["link"] is not None:
+                    workspace = self._topic(db, actor, message["topic_id"])["workspace_id"]
+                    payload["link"] = self._payload_link(db, actor, payload["link"], workspace)
                 self._cover_done_by(db, actor, owner, payload)
             # Done is the owner's record, read now, whoever writes: never what the writer says.
             value["payload"] = dict(payload, done=done_of(db, owner, payload["message_id"], payload.get("done_by")))

@@ -6,7 +6,7 @@ import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
-import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, adoptPendingSend, reconcilePlacedSend, clearPendingSends, keepPendingSendPlace } from './pending-sends.mjs';
+import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, keepPendingSendPlace } from './pending-sends.mjs';
 import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
@@ -137,10 +137,11 @@ import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
 import { NotebookStarts } from './notebook-start.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
 import { MessageWindows } from './message-windows.mjs';
-import { WindowAgentCard } from './window-agent-card.mjs';
+import { teamCardReader, WindowAgentCard } from './window-agent-card.mjs';
 import { dossierRailRow } from './dossier-selection.mjs';
 import { NotebookPassages } from './notebook-passages.mjs';
 import { NotebookQuoteTransfer } from './notebook-quote-transfer.mjs';
+import { paintEmojiChips } from './emoji-reactions.mjs';
 import { Reactions, learnReactions, paintReaderThumb, paintReaderReactions, paintReactions, mayAnswer, thumbed } from './reactions.mjs';
 import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
@@ -2432,7 +2433,12 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'messages') for (const [id, entry] of messageEntries) if (!renderedMessages.has(id)) {
     dropCardDocuments(entry); dropCardImages(entry); forgetReadEntry(entry); entry.remove(); messageEntries.delete(id);
   }
-  let following = $('messages').firstElementChild;
+  const list = $('messages');
+  // The first dossier page can build its new stacks offscreen. A feed with
+  // existing cards or local sends still uses the ordinary connected repaint.
+  const firstEntries = kind === 'messages' && dossierPaging && stackFeed?.newestSeen == null &&
+    !messageEntries.size && !hasPendingSendCards(list) ? [] : null;
+  let following = list.firstElementChild;
   const messages = renderedMessages;
   for (const item of messages ? [...messages.values()].sort((a, b) => b.seq - a.seq) : []) {
     let card = messageEntries.get(item.id);
@@ -2440,9 +2446,12 @@ function paintViews(kind, reactionId = null) {
       const defer = (item.dossier_layout_extra || item.dossier_exchange?.labelled && item.author_id !== bootstrap.actor) &&
         !item.yours?.note && !item.yours?.reply && !item.removal;
       const entry = defer ? exchangePlaceholder(item) : messageCards.create(item);
-      // Insert before the composer, retaining the message's ordinary sequence.
-      while (following && following !== $('new-message-sheet') && !(Number(following.dataset.seq) < item.seq)) following = following.nextElementSibling;
-      $('messages').insertBefore(entry, following);
+      if (firstEntries && !entry.isConnected) firstEntries.push(entry);
+      else {
+        // Insert before the composer, retaining the message's ordinary sequence.
+        while (following && following !== $('new-message-sheet') && !(Number(following.dataset.seq) < item.seq)) following = following.nextElementSibling;
+        list.insertBefore(entry, following);
+      }
       messageEntries.set(item.id, entry);
       observeReadEntry(entry);
       card = entry;
@@ -2463,7 +2472,7 @@ function paintViews(kind, reactionId = null) {
     messageWindows?.sync();
     // A direct answer settles the Ask before the folded summary is drawn.
     paintCardReading();
-    feedOf().arrived([...views.messages.values()], reading);
+    feedOf().arrived([...views.messages.values()], reading, firstEntries);
   }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
@@ -3878,12 +3887,19 @@ async function thumbMessage(item, on, said = null) {
   }
   return receipt;
 }
+function emojiControls(current, notice) {
+  return { current, notice, nameOf: displayActor,
+    react: (item, emoji, on) => emoji === '👍' ? thumbMessage(item, on) : reactions.react(item, emoji, on),
+    suggest: () => reactions.suggestions() };
+}
 function paintReaderThumb$() {
   const item = readerItem();
   paintReaderThumb($('thumb-source'), reactions && item, bootstrap.actor, Boolean(item && reactions?.busy.has(item.id)), item ? reactions?.pending.get(item.id) ?? null : null);
   paintReaderReactions($('reader-reactions'), reactions && item, bootstrap.actor, bootstrap.actor_kind, {
     nameOf: displayActor, busy: Boolean(item && reactions?.busy.has(item.id)), answer: (_id, choice) => run(() => answerFromReader(item, choice)),
     repeat: () => thumbFromReader(false, item) });
+  paintEmojiChips($('reader-emoji'), reactions && item, bootstrap.actor,
+    emojiControls(id => readerItem()?.id === id ? readerItem() : null, error => reader.notice(error)));
 }
 function thumbFromReader(closeOnGive = true, expected = null) {
   const item = readerItem(), presentation = registry.current;
@@ -4889,11 +4905,11 @@ function editOpener(item, anchor) {
 }
 function makeMessageEditWriting(id, source, store) {
   return new MessageEditWriting({ message: { id, revision: revisionOf(source), body: source.body ?? '', attachments: source.attachments ?? [] },
-    bootstrap, api, store, authority: () => registry.runtime.current,
+    bootstrap, api, store, imageRegistry: registry, authority: () => registry.runtime.current,
     ...(Number.isSafeInteger(bootstrap.limits?.edit_hold_ms) ? { holdMs: bootstrap.limits.edit_hold_ms } : {}),
     read: async () => {
       const latest = checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass: 'foreground' }), bootstrap.instance_id);
-      return { revision: revisionOf(latest), body: latest.body };
+      return { revision: revisionOf(latest), body: latest.body, attachments: latest.attachments ?? [] };
     } });
 }
 async function editMessageInCard(id, point = null) {
@@ -5030,7 +5046,7 @@ function leaveEdit(session, { closing = false, release = null } = {}) {
     if (session.host) {
       session.writing.cancelDraft();
       // Finish keeping the last input before releasing the device's store.
-      (release ?? session.writing.serial).finally(() => session.writing.close());
+      session.writing.close(release ?? session.writing.serial);
     }
     const remove = () => {
       const words = session.opener?.querySelector(':scope > .message-preview');
@@ -5056,16 +5072,25 @@ function leaveEdit(session, { closing = false, release = null } = {}) {
 // reading it. Use saved: the saved words Core gave in the conflict.
 function finishEdit(session, state) {
   const p = session.presentation, source = p?.source, w = session.writing;
+  const currentSource = () => p && source && registry.isSourceCurrent(p) && reader.dialog.open &&
+    reader.source === source && !p.sourceUnavailable && !p.availabilityUnconfirmed;
+  const previousAttachmentCount = source?.attachments?.length ?? 0;
   if (state === 'saved') {
-    if (source && revisionOf(source) < w.result.revision) Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms });
+    if (currentSource() && (!w.result.imagesAdded || w.result.attachments) && revisionOf(source) < w.result.revision)
+      Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms,
+        attachments: w.result.attachments ?? source.attachments });
     shell.messageEdited(session.id);
     freshness?.invalidate('edit:' + session.id, w.result.revision); freshness?.request();
   } else if (state === 'discarded' && (!source || revisionOf(source) < w.base.revision)) {
-    if (source) Object.assign(source, { body: w.base.body, revision: w.base.revision });
+    if (currentSource()) Object.assign(source, { body: w.base.body, revision: w.base.revision,
+      attachments: w.base.attachments ?? source.attachments });
     freshness?.invalidate('edit:' + session.id, w.base.revision); freshness?.request();
   }
   leaveEdit(session);
-  if (p && registry.isSourceCurrent(p)) reader.redrawSource();
+  if (currentSource()) {
+    reader.redrawSource();
+    if ((source.attachments?.length ?? 0) > previousAttachmentCount) sourceAttachments(p);
+  }
 }
 // A message edited (an actor-scope edit change, or the person's own Save): the
 // page's copy of it, if loaded (TopicViews, edit:<id>), an attention row
@@ -5092,10 +5117,13 @@ async function messageEdited(key, version, read, current) {
         !reader.dialog.open || reader.source !== p.source || messageEdit?.id === id || revisionOf(latest) <= revisionOf(p.source)) return;
     // Hold the source revision and its reactions with the words under Copy.
     if (deferFencePaint(reader.sourceBody, apply)) return;
+    const attachments = latest.attachments ?? p.source.attachments;
+    const addedImages = (attachments?.length ?? 0) > (p.source.attachments?.length ?? 0);
     Object.assign(p.source, { body: latest.body, revision: revisionOf(latest), edited_ms: latest.edited_ms ?? null,
       struck: latest.struck ?? null, acts: latest.acts ?? p.source.acts, release_card: latest.release_card,
-      question: latest.question });
+      question: latest.question, attachments });
     reader.redrawSource();
+    if (addedImages) sourceAttachments(p);
   };
   if (deferReleaseCard(reader.sourceBody, latest, apply, {
     protect: () => reader.dialog.open, current: () => current() && registry.isSourceCurrent(p) && !p.sourceUnavailable && !p.availabilityUnconfirmed && reader.dialog.open && reader.source === p.source })) return done;
@@ -5808,6 +5836,7 @@ function placeUpdateStatus(dialog) {
 }
 function updateStatus(state) {
   if (state.kind === 'authority') {
+    closeWindowAgentCard();
     if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
     ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear();
   }
@@ -5831,6 +5860,7 @@ async function checkAvailability(read, current, topicDenied = true) {
   dossierHeads?.invalidate();
   views.resetStars();
   if (topicDenied) {
+    closeWindowAgentCard();
     closeTopicAgents(false, true);
     topicUnavailable = true; ++listAccessEpoch;
     dossierHeads?.invalidate();
@@ -6538,6 +6568,8 @@ async function initialize() {
   const openingPeopleLink = Boolean(bootstrap.person && anchored && !anchoredLand && !menuArrival);
   // So does a Notebook page's link, the page and perhaps its revision.
   const pageAnchor = route.kind === 'topic' && route.page ? { id: route.page, revision: route.revision ?? null } : null;
+  const teamAgentArrival = route.kind === 'conversation' && route.member
+    ? { member: route.member, waiting: route.wait ?? null, returnToTeam: true } : null;
   // A topic's unread count opens it at its oldest unread message (item 613).
   const atUnread = route.kind === 'topic' && route.at === 'unread';
   const atLatest = route.kind === 'topic' && route.at === 'latest';
@@ -6554,7 +6586,7 @@ async function initialize() {
     if (!found) throw Error('This outcome has no conversation yet.');
     topicId = found.topic_id;
     route = { kind: 'topic', id: topicId };
-    shell.rename(route, location.hash);
+    if (!teamAgentArrival) shell.rename(route, location.hash);
   }
   // The saved feed position precedes topic, messages and Notebook startup reads.
   const preparedSnapshot = openingId === topicId && !notebookReturning() ? await preparedOpening?.snapshot(bootstrap) : null;
@@ -6979,7 +7011,7 @@ async function initialize() {
       const source = registry.current?.source;
       if (source?.source_ref?.id === answer.message_id) Object.assign(source, { reactions: answer.reactions, go_ahead: answer.go_ahead });
       if (learnReactions(views.messages, answer)) {
-        if (kind === 'message.thumb') paintThumbMessage(answer.message_id, false); else paintViews('reactions');
+        if (kind === 'message.answer') paintViews('reactions'); else paintThumbMessage(answer.message_id, false);
       } else if (source?.source_ref?.id === answer.message_id) paintReaderThumb$();
     },
     // A 👍 or an answer that cleared the person's mark on its message: the card, its pill and the marks line read so at once.
@@ -7146,6 +7178,8 @@ async function initialize() {
     canPopOut: item => messageWindows?.canPop(item),
     popOut: id => messageWindows?.popOut(id),
     paintWindowReaction: id => messageWindows?.paintReaction(id),
+    emoji: emojiControls(id => !retired && !topicUnavailable && feedMessages().get(id),
+      (error, anchor) => noteAt(anchor, error.message)),
     editChoice: (item, card) => {
       const edit = messageEditChoice(item, card);
       if (edit) return cardMenuActs(item, [edit], card)[0];
@@ -7519,7 +7553,7 @@ async function initialize() {
   }
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   shell.finishReady?.(thisRun);
-  restoreTopicAgents();
+  restoreTopicAgents(teamAgentArrival);
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.
   // This run's first marks read establishes what its reading act may clear.
@@ -8553,10 +8587,17 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
   if (!current()) return;
   const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor,
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
+    readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
   const page = new TeamPage({ personChoice, host, workspace: route.id, member: route.member, cards, current, backHost: $('workspace-name'), color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
     shell, reloadAfterUpdate: () => reloadAgents(routeKey(route), { creation: true, outside: page.outside }),
+    openAgentDay: (row, { waiting, opener }) => {
+      if (!cards.prepareToLeave()) return;
+      return run(() => openDestination({
+        kind: 'conversation', id: route.id, member: row.actor_id, ...(waiting && { wait: waiting }),
+      }, displayActor(row.actor_id), opener));
+    },
     read: (name, args) => pipelineView(name, args), reload: () => teamRefresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
       { actor_id, present: true }, { workspace_revision }, operation) });
@@ -8591,6 +8632,7 @@ function closeTopicAgents(restore = true, force = false) {
   showing.host.hidden = true;
   delete document.body.dataset.topicAgents;
   delete document.body.dataset.agentDay;
+  if (!force && showing.returnToTeam && topic?.id) shell.rename({ kind: 'topic', id: topic.id }, location.hash);
   const toggle = $('topic-team-link');
   toggle.setAttribute('aria-expanded', 'false');
   if (!restore) return true;
@@ -8621,26 +8663,39 @@ function closeWindowAgentCard(surface) {
   if (windowAgentCard && (!surface || surface.contains(windowAgentCard.anchor()))) windowAgentCard.close(false);
 }
 
+let readAgentDetails;
+function readTopicAgentCard(name, args, options) {
+  readAgentDetails ??= teamCardReader(
+    async (view, scope, signal) => checkedView(await api.view(view, scope, { readClass: 'background', signal }), bootstrap.instance_id),
+    () => !live?.connected || live.seq == null || authorityReviewPending() ? null
+      : JSON.stringify([topic?.id, listAccessEpoch, api.peopleCheckVersion, live.opened,
+        live.browserVersions?.content ?? live.seq]),
+  );
+  return readAgentDetails(name, args, options);
+}
+
 function openWindowAgentCard(item, author) {
-  const topicId = topic?.id, workspace = topic?.workspace_id;
+  const topicId = topic?.id, workspace = topic?.workspace_id, access = listAccessEpoch;
   const anchor = () => author.querySelector('[data-window-agent-trigger]');
   if (windowAgentCard && windowAgentCard.anchor() === anchor()) {
     windowAgentCard.close(true);
     return;
   }
-  const valid = () => topic?.id === topicId && !topicAgents && !retired && !topicUnavailable &&
+  const valid = () => topic?.id === topicId && access === listAccessEpoch && !topicAgents && !retired && !topicUnavailable &&
     !shell.peopleFenced && !api.signedOut && !authorityReviewPending() && agentHasWindowCard(item);
   if (!valid() || !anchor()?.getClientRects().length) return;
   closeWindowAgentCard();
   windowAgentCard = new WindowAgentCard({
     anchor, agent: item.author_id, name: displayActor(item.author_id), valid, shell, live,
-    read: async foreground => {
-      const answer = checkedView(await api.view('workspace_team', { workspace_id: workspace, topic_id: topicId },
-        { readClass: foreground ? 'foreground' : 'background' }), bootstrap.instance_id);
+    read: async (foreground, signal) => {
+      const answer = checkedView(await api.view('workspace_team', { workspace_id: workspace, topic_id: topicId, card_locations: true },
+        { readClass: foreground ? 'foreground' : 'background', signal }), bootstrap.instance_id);
       if (answer.workspace_id !== workspace || answer.topic_id !== topicId || !Array.isArray(answer.items))
         throw Error('The agent card could not be confirmed.');
       return answer;
     },
+    readSingle: (name, args, options) => readTopicAgentCard(name,
+      { workspace_id: workspace, actor_ids: [item.author_id], allow_missing: true, ...args }, options),
     waiting: topicAgentWaiting,
     onClose: () => { windowAgentCard = null; },
     topicAgents: {
@@ -8704,13 +8759,13 @@ function takeAgentsReload(place) {
     ? saved.options : null;
 }
 
-function restoreTopicAgents() {
-  const options = takeAgentsReload(topic.id);
+function restoreTopicAgents(arrival) {
+  const options = takeAgentsReload(topic.id) ?? arrival;
   if (options && !shell.queuedBeforeReady) run(() => showTopicAgents({ ...options, opener: $('topic-team-link') }));
 }
 
 async function showTopicAgents({ member = null, opener = null, setup = false, sourceName = null, outside = false,
-  creation = false, returnToAgents = false, waiting = null } = {}) {
+  creation = false, returnToAgents = false, returnToTeam = false, waiting = null } = {}) {
   if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
   if (topicAgents) {
     if (member) {
@@ -8723,7 +8778,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
   closeWindowAgentCard();
   const host = $('team-page'), toggle = $('topic-team-link');
   const sourceTopic = topic.id;
-  const showing = topicAgents = { host, opener, scroll: window.scrollY };
+  const showing = topicAgents = { host, opener, returnToTeam, scroll: window.scrollY };
   const undoCurrent = () => topic?.id === sourceTopic && !retired && !topicUnavailable &&
     !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
   const current = () => topicAgents === showing && undoCurrent();
@@ -8732,14 +8787,15 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
   toggle.setAttribute('aria-expanded', 'true');
   document.body.dataset.topicAgents = '';
   window.scrollTo({ top: 0, behavior: 'instant' });
-  const options = { member, setup, sourceName, outside, creation, returnToAgents, waiting };
+  const options = { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting };
   return loadTopicAgents(showing, options, current, undoCurrent);
 }
 
 async function loadTopicAgents(showing, options, current, undoCurrent) {
   if (!current()) return;
   const { host } = showing, workspace = topic.workspace_id;
-  const { member, setup, sourceName, outside, creation, returnToAgents, waiting } = options;
+  const { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting } = options;
+  const reopenTeam = () => openDestination({ kind: 'team', id: workspace, member }, 'Team');
   const openingNote = node('p', 'Opening Agents…', 'team-note');
   openingNote.setAttribute('role', 'status');
   host.replaceChildren(openingNote);
@@ -8751,7 +8807,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       host.replaceChildren(notice);
       showTeamLoadFailure(notice, {
         updated: error.updated, words: 'Agents could not open.',
-        back: () => closeTopicAgents(), retry: () => run(() => loadTopicAgents(showing, options, current, undoCurrent)),
+        back: returnToTeam ? reopenTeam : () => closeTopicAgents(),
+        backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
+        retry: () => run(() => loadTopicAgents(showing, options, current, undoCurrent)),
         reload: () => reloadAgents(topic.id, options),
       });
     }
@@ -8764,7 +8822,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     workspace, reader: bootstrap.actor,
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
-    read: async (name, args) => checkedView(await api.view(name, args, { readClass: 'background' }), bootstrap.instance_id),
+    read: readTopicAgentCard,
   };
   const cards = showing.cards = new CardViews({ host: list, ...cardOptions });
   const startAction = () => {
@@ -8778,7 +8836,18 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),
-    topicAgents: { topicId: topic.id, setup, sourceName, outside, back: () => closeTopicAgents(), startCreation: startAction,
+    topicAgents: { topicId: topic.id, setup, sourceName, outside, startCreation: startAction,
+      back: returnToTeam ? () => run(reopenTeam) : () => closeTopicAgents(),
+      backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
+      missingAgent: returnToTeam ? () => {
+        const fallback = node('div');
+        const notice = node('p', 'This agent is unavailable.', 'team-note');
+        notice.setAttribute('role', 'status');
+        fallback.append(page.back, notice);
+        list.hidden = true;
+        list.before(fallback);
+        page.back.focus();
+      } : null,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
       waiting: topicAgentWaiting,
       accept: acceptCoverPayload,
@@ -8819,10 +8888,11 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         list.before(notice);
         showTeamLoadFailure(notice, {
           updated: error.updated, words: 'The agent’s day could not open.',
-          back: () => closeTopicAgents(),
+          back: returnToTeam ? reopenTeam : () => closeTopicAgents(),
+          backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
           retry: () => run(() => showing.openAgent(row, { setup: editing, waiting, opener: fromList })),
           reload: () => reloadAgents(topic.id, { member: row.actor_id, setup: editing, outside: page.outside,
-            returnToAgents: Boolean(fromList), waiting }),
+            returnToAgents: Boolean(fromList), returnToTeam, waiting }),
         });
       }
       return;
@@ -8837,6 +8907,10 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     const id = row.actor_id;
     const still = () => current() && showing.day === day;
     const goBack = () => {
+      if (returnToTeam && !fromList) {
+        if (mayLeave()) return run(reopenTeam);
+        return;
+      }
       if (!fromList) return closeTopicAgents();
       if (day.inlineSetup?.prepareToLeave() === false) return;
       day.dispose();
@@ -8848,10 +8922,15 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     };
     const day = showing.day = new TeamAgentDay({
       host, actor: id, current: still, nameOf: displayActor, colorOf: colorShown,
-      back: goBack, backLabel: fromList ? '‹ Agents' : '‹ Feed',
+      back: goBack, backLabel: fromList ? '‹ Agents' : returnToTeam ? '‹ Team' : '‹ Feed',
+      onFirstRead: waiting ? () => {
+        const card = day.landWaiting(waiting, { exact: returnToTeam });
+        if (card) lightWaitingCard(card);
+      } : null,
       read: async (section, cursor) => {
         const answer = checkedView(await api.view('workspace_team_agent_dossiers', {
           workspace_id: workspace, topic_id: topic.id, actor_id: id, ...(section && { section, cursor }),
+          ...(returnToTeam && waiting && { focus_wait: waiting }),
         }, { readClass: 'foreground', whileBusy: still }), bootstrap.instance_id);
         if (answer.workspace_id !== workspace || answer.topic_id !== topic.id || answer.actor_id !== id)
           throw Error('The agent’s dossiers could not be confirmed.');
@@ -8905,10 +8984,6 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       if (!day.gear.hidden) day.setup(true);
     }
     await day.load(row);
-    if (still() && waiting) {
-      const card = day.landWaiting(waiting);
-      if (card) lightWaitingCard(card);
-    }
   };
   showing.refresh = followTeamCommits({ load: async () => {
     const loaded = await page.load();
