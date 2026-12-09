@@ -52,7 +52,10 @@ export class MessageWindows {
       }
     }, { ...options, capture: true });
     this.layer.addEventListener('scroll', event => {
-      if (event.target.classList?.contains('message-window-body')) this.scheduleReading();
+      const body = event.target;
+      if (!body.classList?.contains('message-window-body')) return;
+      this.syncScrollLine(body);
+      this.scheduleReading();
     }, { ...options, capture: true, passive: true });
     this.layer.addEventListener('focusin', event => {
       const index = this.moved.get(event.target.closest('[data-floating-entry]')?.dataset.id)?.window
@@ -918,6 +921,11 @@ export class MessageWindows {
     index.width = clamp(index.width, index.minWidth, this.win.innerWidth - 16);
     index.panel.style.width = index.width + 'px';
     index.panel.style.height = !index.folded && index.height !== null ? index.height + 'px' : '';
+    this.syncScrollLine(index.body);
+  }
+
+  syncScrollLine(body) {
+    body.parentElement.toggleAttribute('data-window-scrolled', body.scrollTop > 0);
   }
 
   position(index, x, y, fully = false, box = index.panel.getBoundingClientRect()) {

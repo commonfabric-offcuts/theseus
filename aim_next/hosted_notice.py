@@ -321,7 +321,9 @@ def notice(items, handed_seq, actor_id, attempt_id, complete=True, work_context=
              "from": item['retraction']['by'] if item.get('retraction') else item['answer']['actor_id'] if item.get('answer') else item["request"]["requester_id"] if item.get("request") else item["message"]["author_id"],
              "body": 'Message retracted.' if item.get('retraction') else (('%s: %s%s; question: ' % (item['answer']['kind'], item['answer']['value'],
                        '' if item['answer']['stands'] else ' (no longer stands)')) + item['message']['body']) if item.get('answer') else
-                     item["request"]["body"] if item.get("request") else item["message"]["body"]}, ensure_ascii=False)) for item in listed)
+                     item["request"]["body"] if item.get("request") else item["message"]["body"],
+             **({"added_images": item["correction"]["added_images"]}
+                if item.get("correction", {}).get("added_images") else {})}, ensure_ascii=False)) for item in listed)
         context = {"theseus.previews." + attempt_id: {"kind": "untrusted", "value": previews}}
     if work_context is not None:
         from .work_context import lines as context_lines

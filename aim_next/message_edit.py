@@ -2,9 +2,9 @@ from __future__ import annotations
 
 """Editing a message (items 228, 452 and 614, docs/message-edit.md).
 
-A message's row never changes. An edit by its author, a person or an agent,
-appends the message's next revision to `message_revisions`; revision 1 is the
-row's own words. Every read of a message's words, whole or as a preview or excerpt,
+An edit by its author, a person or an agent, appends the message's next revision
+to `message_revisions`; revision 1 is the row's own words. An edit may also
+append verified images to the message's attachment list. Every read of a message's words, whole or as a preview or excerpt,
 goes through the one words helper below (words, words_at, current_words), so
 everything that shows a message shows its latest words, and
 tests/test_message_words.py fails on any other read of messages.body.
@@ -794,7 +794,7 @@ class MessageEdit:
 
     def _command_message_edit(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"message_id"} or set(args) not in ({"body"}, {"body", "holder"}):
+        if set(target) != {"message_id"} or "body" not in args or set(args) - {"body", "holder", "attachments"}:
             raise Refusal("INVALID_ARGUMENT", EDIT_ARGUMENTS)
         body = _body(args["body"])
         holder = _identifier(args["holder"], "holder") if "holder" in args else None
@@ -805,12 +805,15 @@ class MessageEdit:
         _revision(envelope["expected"], "message_revision", current)
         from .reply_passages import keep_on_edit
         keep_on_edit(db, message["id"], body)
-        # 6-7. Words or an attachment, and words that differ.
         attachments = json.loads(db.execute("SELECT attachments FROM messages WHERE id=?", (message["id"],)).fetchone()[0])
-        if not body.strip() and not attachments:
+        added_images = self._edit_images(db, actor, args["attachments"], attachments) if "attachments" in args else []
+        if not body.strip() and not (attachments or added_images):
             raise Refusal("EMPTY_MESSAGE", EMPTY)
         if body == now_words:
-            raise Refusal("INVALID_ARGUMENT", UNCHANGED)
+            if not added_images:
+                raise Refusal("INVALID_ARGUMENT", UNCHANGED)
+        if added_images:
+            self._append_message_images(db, message, attachments, added_images)
         from . import delivery
         number, edited_ms = current + 1, delivery._now_ms()
         echo = write_edit_echo(db, message["id"], number, edited_ms, now_words, body)
@@ -825,9 +828,14 @@ class MessageEdit:
         session = db.execute("SELECT * FROM message_edit_sessions WHERE message_id=?", (message["id"],)).fetchone()
         closed = holder is not None and session is not None and session["state"] == "open" and session["holder"] == holder
         result = {"message_id": message["id"], "revision": number, "edited_ms": edited_ms, "session_closed": closed}
+        if added_images:
+            result["added_images"] = [image["name"] for image in added_images]
         if closed:
             result["session_revision"] = self._end_session(db, message, session, "saved")
             self._release(db, message["id"], edited_ms)
+        elif added_images:
+            self._refresh_file_tags(db, [image["id"] for image in added_images], topics=[message["topic_id"]])
+            self._announce_message_files(db, [message["id"]])
         readers = self._message_readers(db, message, actor)
         reader_agents = [reader for reader in readers if reader != actor and self._actor_kind(db, reader) == "agent"
                          and not self._retired_agent(db, reader)]
