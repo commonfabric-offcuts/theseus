@@ -1,5 +1,6 @@
 import { followTeamCommits, loadTeamCardViews, teamStatus, topicAgentWaitSummary } from './team-page.mjs';
 import { readFailure } from './freshness.mjs';
+import { dismissPopoverOnPress } from './dismiss.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { timeNode } from './times.mjs';
 
@@ -111,20 +112,11 @@ export class WindowAgentCard {
 
     this.listeners = new AbortController();
     const options = { signal: this.listeners.signal, capture: true };
-    doc.addEventListener('click', event => {
-      if (!panel.contains(event.target) && !anchor()?.contains(event.target)) {
-        this.close(false);
-      }
-    }, options);
-    doc.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
-          doc.querySelector('dialog[open], .message-menu-list')) return;
-      const composer = event.target.closest?.('.card-reply-composer');
-      if (composer && panel.contains(composer)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      this.close(true);
-    }, options);
+    this.dismissal = dismissPopoverOnPress(doc, panel, target => panel.contains(target) || anchor()?.contains(target),
+      restore => this.close(restore), event => {
+        const composer = event.target.closest?.('.card-reply-composer');
+        return !doc.querySelector('dialog[open]') && !(composer && panel.contains(composer));
+      });
     doc.addEventListener('scroll', () => this.place(), { ...options, passive: true });
     win.addEventListener('resize', () => this.place(), options);
     this.placeFrame = 0;
@@ -345,6 +337,7 @@ export class WindowAgentCard {
     this.closed = true;
     const anchor = this.anchor();
     anchor?.setAttribute('aria-expanded', 'false');
+    this.dismissal();
     this.listeners.abort();
     this.detailRead?.abort();
     this.size.disconnect();

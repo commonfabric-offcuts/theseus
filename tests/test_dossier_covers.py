@@ -71,6 +71,9 @@ class CoverCase(AgentVerbCase):
 
 
 class WritingCase(CoverCase):
+    choice_context = {"body": "The second weekend: the lake is open and the road is clear.",
+                      "revision": 1, "truncated": False}
+
     def test_item_769_three_lines_survive_command_storage_and_every_cover_view(self):
         root, answer, _ = self.dossier()
         stands = "Discussed: cabin\nDecisions: second weekend\nNext: book it"
@@ -85,11 +88,13 @@ class WritingCase(CoverCase):
         self.assertEqual(before["payload"]["text"], "The second weekend")
         self.assertEqual((before["payload"]["link"], before["payload"]["kind"], before["payload"]["done"]),
                          ("https://example.test/cabin", "answer", None))
+        for_owner = dict(before, payload=dict(before["payload"], choice_context=self.choice_context))
         for reader in ("owner", "agent-a", "agent-b"):
-            self.assertEqual(self.shown(root, reader), before)
-            self.assertEqual(self.store.view(reader, "dossier_cover", {"message_id": answer})["cover"], before)
+            expected = for_owner if reader == "owner" else before
+            self.assertEqual(self.shown(root, reader), expected)
+            self.assertEqual(self.store.view(reader, "dossier_cover", {"message_id": answer})["cover"], expected)
             placed = self.store.view(reader, "stack_positions", {"topic_id": "t1", "message_ids": [answer]})
-            self.assertEqual(placed["items"][0]["stack_position"]["cover"], before)
+            self.assertEqual(placed["items"][0]["stack_position"]["cover"], expected)
         # Partial updates, no-op, stale/invalid writes and owner settlement retain the exact stands and other fields.
         self.assertFalse(self.committed(self.cover(root, {"stands": stands}, revision=1))["changed"])
         self.rejected(self.cover(root, {"stands": "Late\nwords"}), "REVISION_CONFLICT")
@@ -97,7 +102,7 @@ class WritingCase(CoverCase):
         self.assertEqual(self.rows(), [(value, writer, revision)])
         self.committed(self.cover(root, {"stands": stands + " again"}, revision=1))
         after = self.shown(root)
-        self.assertEqual((after["waiting"], after["payload"]), (before["waiting"], before["payload"]))
+        self.assertEqual((after["waiting"], after["payload"]), (for_owner["waiting"], for_owner["payload"]))
         self.committed(self.thumb(answer))
         self.assertEqual(self.rows()[-1][0]["stands"], stands + " again")
 
@@ -125,10 +130,12 @@ class WritingCase(CoverCase):
             cover = self.shown(root, reader)
             self.assertEqual(cover["stands"], "Answered:\nthe second weekend", reader)
             self.assertEqual(cover["waiting"], [{"text": "Book the cabin?", "default": "booked Friday if nothing is said"}])
-            self.assertEqual(cover["payload"], {"text": "The second weekend, with the lake open", "message_id": answer, "seq": seq,
-                                                "link": "https://example.test/cabin", "kind": "answer", "done": None,
-                                                "author_id": "agent-a", "sent_ms": sent_ms,
-                                                "has_other_attachments": False}, reader)
+            payload = {"text": "The second weekend, with the lake open", "message_id": answer, "seq": seq,
+                       "link": "https://example.test/cabin", "kind": "answer", "done": None,
+                       "author_id": "agent-a", "sent_ms": sent_ms, "has_other_attachments": False}
+            if reader == "owner":
+                payload["choice_context"] = self.choice_context
+            self.assertEqual(cover["payload"], payload, reader)
             self.assertEqual((cover["by"], cover["owner"]), ("agent-a", "owner"))
         # The cover is the dossier's: on its first message only, and the view finds it from any message in it.
         page = self.store.view("owner", "topic_messages", {"topic_id": "t1", "direction": "before", "limit": 100})["items"]

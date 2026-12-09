@@ -31,6 +31,7 @@ function fixture(actorKind) {
   };
   doc.createElementNS = (_ns, tag) => doc.createElement(tag);
   doc.body = doc.createElement('body'); doc.body.root = true; doc.getSelection = () => ({ isCollapsed: true });
+  doc.querySelectorAll = selector => selector === 'dialog:modal' ? [] : doc.body.querySelectorAll(selector);
   withReaderArchive(doc);
   // The borrowed pencil is an inert fixture node; no glyph/paint claim here.
   const get = doc.getElementById, pencil = () => { const svg = doc.createElement('svg'); svg.cloneNode = pencil; return svg; };
