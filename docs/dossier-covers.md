@@ -529,6 +529,7 @@ topic and reader. Restoration uses the normal feed and waits for the cover to
 become available. Covers stay in the dossier on phones and touch-only screens.
 
 Drag a message's author row more than six pixels or choose its Pop out (⧉)
-control to move that card into a separate window. Its row in the cover becomes
-↗ open, which brings the message window forward. Bring back or Close returns
-the same card to the dossier and removes the row from the cover.
+control to move that card into a separate window. Its row in the cover shows
+the author, time, and Popped out. Clicking it brings the message window
+forward. Bring back or Close returns the same card to the dossier and removes
+the row from the cover.

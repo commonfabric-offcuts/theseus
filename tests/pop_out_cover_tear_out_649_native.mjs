@@ -96,7 +96,9 @@ try {
         }
         const reference = stream.getByRole('button', { name: /Open window for/ });
         await reference.waitFor();
-        assert.equal(await reference.textContent(), '↗ open');
+        assert.match(await reference.textContent(), /^↗ fixture-notebook-agent · .+ · Popped out$/);
+        assert.ok((await reference.getAttribute('aria-label')).endsWith(method === 'drag' ? 'Bring a printed agenda.' : 'The room is ready.'));
+        assert.equal(await reference.evaluate(node => getComputedStyle(node).borderTopStyle), 'dashed');
         await coverJump.focus();
         await coverJump.press('Enter');
         await reference.click();

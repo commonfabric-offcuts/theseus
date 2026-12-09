@@ -822,8 +822,8 @@ export class MessageWindows {
         row = index.references.get(item.id) ?? element(this.doc, 'button', 'message-window-jump cover-window-popped-out');
         row.onclick = () => this.raise(item.id, true);
         const tornOut = this.windows.get(item.id)?.tornFromCover === index.id;
-        row.textContent = tornOut ? '↗ open' : `↗ ${name} · ${shownTime(item.sent_ms)} · Popped out`;
-        if (tornOut) row.setAttribute('aria-label', `Open window for ${name} · ${shownTime(item.sent_ms)}`);
+        row.textContent = `↗ ${name} · ${shownTime(item.sent_ms)} · Popped out`;
+        if (tornOut) row.setAttribute('aria-label', `Open window for ${name} · ${messagePreview(item)}`);
         else row.removeAttribute('aria-label');
         references.set(item.id, row);
       }
