@@ -1158,8 +1158,9 @@ export class OutlineRail {
       split.to_accept += item.wait_counts.to_accept;
     }
     const detail = waitTotal(split) === sum.waiting ? waitWords(split) : '';
-    this.onlyWaiting.title = detail;
-    this.waitingLabel.textContent = detail && mixedWaitWords(split) ? ` waiting on you · ${detail}` : ' waiting on you';
+    const label = detail && mixedWaitWords(split) ? ` waiting on you · ${detail}` : ' waiting on you';
+    if (this.onlyWaiting.title !== detail) this.onlyWaiting.title = detail;
+    if (this.waitingLabel.textContent !== label) this.waitingLabel.textContent = label;
     this.onlyNew.setAttribute('aria-pressed', String(this.filter === 'new'));
     this.onlyWaiting.setAttribute('aria-pressed', String(this.filter === 'waiting'));
     this.onlyNew.disabled = !sum.fresh && this.filter !== 'new';
