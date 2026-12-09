@@ -2020,8 +2020,7 @@ export class StackFeed {
     }
     return through && folds ? this.foldThrough(gesture.found.stack, gesture.item) : this.setFold(gesture.item, folds, { focus: false });
   }
-  // Feed and Reader share the wheel burst. The action still belongs to
-  // the surface and target where the gesture began.
+  // A wheel gesture can fold the feed card where it began.
   wheeled(event) {
     wheelSwipe(this.list, event, target => {
       if (!target || target.closest?.('#reader, #message-windows') || scrollsSideways(target, this.list)) return null;

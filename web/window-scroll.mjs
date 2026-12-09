@@ -17,15 +17,16 @@ function canScroll(target, boundary, x, y) {
   const win = boundary.ownerDocument.defaultView;
   let horizontal = x !== 0, vertical = y !== 0;
   for (let box = target; box && (horizontal || vertical); box = box.parentElement) {
-    const style = win.getComputedStyle(box);
-    const width = box.scrollWidth - box.clientWidth, height = box.scrollHeight - box.clientHeight;
-    if (horizontal && width > 1 && scrollable.test(style.overflowX)) {
+    const width = horizontal ? box.scrollWidth - box.clientWidth : 0;
+    const height = vertical ? box.scrollHeight - box.clientHeight : 0;
+    const style = width > 1 || height > 1 ? win.getComputedStyle(box) : null;
+    if (width > 1 && scrollable.test(style.overflowX)) {
       // ScrollLeft starts at zero and becomes negative in a right-to-left box.
       const left = style.direction === 'rtl' ? width + box.scrollLeft : box.scrollLeft;
       if (x < 0 ? left > 0 : left < width - 1) return true;
       horizontal = false;
     }
-    if (vertical && height > 1 && scrollable.test(style.overflowY)) {
+    if (height > 1 && scrollable.test(style.overflowY)) {
       if (y < 0 ? box.scrollTop > 0 : box.scrollTop < height - 1) return true;
       vertical = false;
     }
