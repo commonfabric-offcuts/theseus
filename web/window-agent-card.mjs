@@ -104,7 +104,7 @@ export class WindowAgentCard {
     link.type = 'button';
     link.disabled = true;
     link.onclick = () => this.openAgent(this.row);
-    const action = element(doc, 'footer', 'window-agent-action');
+    const action = this.action = element(doc, 'footer', 'window-agent-action');
     action.append(link);
     panel.append(title, status, waitHost, queue, outputs, action);
     this.entry = { waitHost, waitFallback: link };
@@ -128,13 +128,7 @@ export class WindowAgentCard {
     doc.addEventListener('scroll', () => this.place(), { ...options, passive: true });
     win.addEventListener('resize', () => this.place(), options);
     this.placeFrame = 0;
-    this.size = new win.ResizeObserver(() => {
-      if (this.placeFrame) return;
-      this.placeFrame = win.requestAnimationFrame(() => {
-        this.placeFrame = 0;
-        this.place();
-      });
-    });
+    this.size = new win.ResizeObserver(() => this.schedulePlacement());
     this.size.observe(panel);
     const surface = anchor().closest('.message-window');
     if (surface) this.size.observe(surface);
@@ -272,6 +266,7 @@ export class WindowAgentCard {
       rows.push(space);
     }
     replaceDetail(this.outputs, JSON.stringify(latest ?? null), rows, this.link);
+    this.schedulePlacement();
   }
 
   openAgent(row, options = {}) {
@@ -292,6 +287,15 @@ export class WindowAgentCard {
       reload: () => this.refresh.afterAction(),
       topicAgents: { ...this.topicAgents, externalAgentLink: true, openAgent: (row, options) => this.openAgent(row, options) },
     }, this.row, this.entry);
+    this.schedulePlacement();
+  }
+
+  schedulePlacement() {
+    if (this.placeFrame) return;
+    this.placeFrame = this.win.requestAnimationFrame(() => {
+      this.placeFrame = 0;
+      this.place();
+    });
   }
 
   place() {
@@ -316,7 +320,9 @@ export class WindowAgentCard {
     }
     const { offsetWidth: width, offsetHeight, scrollHeight, clientHeight } = this.panel;
     // Measure content without clearing the existing cap and losing its scroll position.
-    const height = Math.min(scrollHeight + offsetHeight - clientHeight, viewportBottom - inset);
+    const contentHeight = scrollHeight + offsetHeight - clientHeight;
+    const viewportHeight = viewportBottom - inset;
+    const height = Math.min(contentHeight, viewportHeight);
     let y = below + height <= viewportBottom ? below : top - height - 4;
     let cap = 0;
     if (height <= belowRoom) y = below;
@@ -328,8 +334,10 @@ export class WindowAgentCard {
       y = top - aboveRoom - 4;
       cap = aboveRoom;
     }
+    const capped = Boolean(cap) || Boolean(surface && contentHeight > viewportHeight);
     style.maxHeight = cap ? cap + 'px' : '';
-    this.panel.toggleAttribute('data-window-agent-capped', Boolean(cap));
+    style.scrollPaddingBlockEnd = capped ? 'calc(' + this.action.offsetHeight + 'px + 1.2rem)' : '';
+    this.panel.toggleAttribute('data-window-agent-capped', capped);
     style.left = Math.max(inset, Math.min(panelLeft, this.win.innerWidth - width - inset)) + 'px';
     style.top = Math.max(inset, y) + 'px';
   }

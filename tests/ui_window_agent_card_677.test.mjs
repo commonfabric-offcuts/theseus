@@ -65,7 +65,8 @@ function placedCard(surface, viewport = { innerWidth: 1280, innerHeight: 900 },
     get clientHeight() { return this.offsetHeight - 2; },
     toggleAttribute(name, enabled) { if (name === 'data-window-agent-capped') this.capped = enabled; },
   };
-  WindowAgentCard.prototype.place.call({ anchor: () => anchor, panel, win: viewport, current: () => true });
+  const action = { offsetHeight: 24 };
+  WindowAgentCard.prototype.place.call({ anchor: () => anchor, panel, action, win: viewport, current: () => true });
   return { ...panel.style, capped: panel.capped };
 }
 
@@ -82,6 +83,7 @@ test('the name-pill card follows the open message or cover window edges and heig
     assert.equal(style.top, '138px');
     assert.equal(style.maxHeight, '263px');
     assert.equal(style.capped, true);
+    assert.equal(style.scrollPaddingBlockEnd, 'calc(24px + 1.2rem)');
   }
 });
 
@@ -116,4 +118,12 @@ test('a card that fits below stays under the pill with no sticky action', () => 
   assert.equal(style.top, '138px');
   assert.equal(style.maxHeight, '');
   assert.equal(style.capped, false);
+});
+
+test('a short window keeps the action available when the card is capped by the viewport', () => {
+  const style = placedCard(windowAt(286, 160), { innerWidth: 500, innerHeight: 300 });
+  assert.equal(style.top, '8px');
+  assert.equal(style.maxHeight, '');
+  assert.equal(style.capped, true);
+  assert.equal(style.scrollPaddingBlockEnd, 'calc(24px + 1.2rem)');
 });
