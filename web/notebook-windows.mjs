@@ -289,7 +289,7 @@ class NotebookWindow {
 
 export class NotebookWindows {
   constructor({ layer, api, bootstrap, scope, make, current, openFull, openMobile, open: openCreated, readPage, readSource, created }) {
-    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, open: openCreated, readPage, readSource, created });
+    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, openCreated, readPage, readSource, created });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(desktopQuery);
