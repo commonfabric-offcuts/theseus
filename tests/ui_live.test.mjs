@@ -421,3 +421,12 @@ test('an opening can hold optional views while the feed proceeds and drop them o
   }
   assert.deepEqual(started, ['topic_opening', 'marks', 'topic_opening']);
 });
+
+test('cancelling a deferred opening view rejects it before the hold releases', async () => {
+  const api = new Api('fixture', () => assert.fail('the held view must not dispatch'));
+  const hold = api.holdOpeningReads(), controller = new AbortController();
+  const done = assert.rejects(api.view('changes', {}, { signal: controller.signal }), { name: 'AbortError' });
+  controller.abort();
+  await done;
+  hold.finish(true);
+});

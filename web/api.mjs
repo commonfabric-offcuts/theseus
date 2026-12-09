@@ -317,6 +317,18 @@ export async function repeatBusyRead(read, current, cancelled = () => new DOMExc
   throw cancelled();
 }
 
+function waitForRead(wait, signal) {
+  if (!signal) return wait;
+  const cancelled = () => signal.reason ?? new DOMException('The request was cancelled.', 'AbortError');
+  if (signal.aborted) return Promise.reject(cancelled());
+  let abort;
+  const cancellation = new Promise((_, reject) => {
+    abort = () => reject(cancelled());
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  return Promise.race([wait, cancellation]).finally(() => signal.removeEventListener('abort', abort));
+}
+
 const openingBackgroundViews = new Set([
   'health_light', 'attention', 'conversation', 'memory_items', 'changes', 'actors', 'pipeline_row', 'marks',
 ]);
@@ -354,16 +366,7 @@ export class Api {
   async waitForPeople(signal) {
     const cancelled = () => signal.reason ?? new DOMException('The request was cancelled.', 'AbortError');
     while (this.peopleCheck && !this.signedOut) {
-      const { ready } = this.peopleCheck;
-      if (!signal) { await ready; continue; }
-      if (signal.aborted) throw cancelled();
-      let abort;
-      const cancellation = new Promise((_, reject) => {
-        abort = () => reject(cancelled());
-        signal.addEventListener('abort', abort, { once: true });
-      });
-      try { await Promise.race([ready, cancellation]); }
-      finally { signal.removeEventListener('abort', abort); }
+      await waitForRead(this.peopleCheck.ready, signal);
     }
     if (signal?.aborted) throw cancelled();
     if (this.signedOut) throw signInNeeded();
@@ -504,7 +507,7 @@ export class Api {
 
   view(name, args = {}, options) {
     const holds = this.openingReadHolds;
-    if (holds?.size && openingBackgroundViews.has(name)) return Promise.all(holds).then(results => {
+    if (holds?.size && openingBackgroundViews.has(name)) return waitForRead(Promise.all(holds), options?.signal).then(results => {
       const { signal, whileBusy } = options ?? {};
       if (results.includes(false) || signal?.aborted || whileBusy && !whileBusy())
         throw signal?.reason ?? new DOMException('The read was cancelled.', 'AbortError');

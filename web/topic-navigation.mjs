@@ -325,8 +325,8 @@ export class TopicNavigation {
       sendIds: JSON.stringify(owner.editor.submissions.map(item => item.id)), needsSave: owner.editor.dirty }));
     const editors = snapshots.map(s => s.editor);
     const originalOwners = new Set(snapshots.map(snapshot => snapshot.owner));
-    const same = (allowCardRecovery = false) => writing() === registry && !registry.disposed && registry.inline === inline && registry.current === current &&
-      (registry.sessions.size === snapshots.length || allowCardRecovery &&
+    const same = () => writing() === registry && !registry.disposed && registry.inline === inline && registry.current === current &&
+      (registry.sessions.size === snapshots.length || noteOpening?.confirm &&
         [...registry.sessions.values()].every(owner => originalOwners.has(owner) || recoveredCard(owner))) &&
       snapshots.every(s => registry.sessions.get(s.editor.key) === s.owner && s.owner?.editor === s.editor && s.editor.localVersion === s.version &&
         JSON.stringify(s.editor.submissions.map(item => item.id)) === s.sendIds);
@@ -357,14 +357,14 @@ export class TopicNavigation {
       // The guard's last look: false once a newer choice has taken this one's place; it throws why the page stays
       // when what it cleared has changed. The move asks it again where it is made, since the person may write on
       // while a move waits (in-place-navigation.mjs reads the build the server serves first).
-      const still = (allowCardRecovery = false) => {
+      const still = () => {
         if (request !== this.serial) return false;
         sendGuard();
-        if (!same(allowCardRecovery) || !imagesAttached() || registry.hasUnprotectedWriting) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the topic again.');
+        if (!same() || !imagesAttached() || registry.hasUnprotectedWriting) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the topic again.');
         return true;
       };
       if (!still()) return false;
-      if (noteOpening?.confirm) return (await navigate(() => still(true))) !== false;
+      if (noteOpening?.confirm) return (await navigate(still)) !== false;
       navigate(still); return true;
     } catch (error) {
       // Preserve through the same registry even after a refused or offline save.

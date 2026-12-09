@@ -582,8 +582,9 @@ export class Shell {
     const current = () => !this.peopleFenced && epoch === this.peopleMoveEpoch && !this.owed;
     const controller = this.confirming = confirm ? new AbortController() : null;
     const page = this.page;
-    let build, allowed, failure, sourceReads;
+    let build, allowed, failure, sourceReads, sourceReadTimer;
     const releaseSource = () => {
+      clearTimeout(sourceReadTimer);
       if (this.peopleFenced || epoch !== this.peopleMoveEpoch) sourceReads?.cancel();
       else sourceReads?.release();
       sourceReads = null;
@@ -593,6 +594,8 @@ export class Shell {
       allowed = !confirm || this.mayLeave(way);
       if (allowed) {
         sourceReads = way.noteOpening?.holdSourceReads?.();
+        // Keep the source usable when a read hangs after the build answers.
+        if (sourceReads) sourceReadTimer = setTimeout(releaseSource, 5000);
         const snapshot = this.prepareOpening(way);
         const opening = this.opening;
         build = await this.waitForBuild(() => {
@@ -621,6 +624,7 @@ export class Shell {
     } catch (error) {
       failure = error;
     } finally {
+      clearTimeout(sourceReadTimer);
       controller?.signal.removeEventListener('abort', releaseSource);
       this.confirming = null;
       this.checkingBuild = false;
