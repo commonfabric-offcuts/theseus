@@ -324,6 +324,15 @@ they show in the topic cache. Windows untouched for 30 days expire.
 
 ## Exchanges within a dossier
 
+On a live arrival in a topic dossier, older read cards move into its Record.
+The latest read card from each of up to three recent authors stays visible,
+along with new arrivals and the reader's last message while it is newest or
+a visible answer replies to it. The existing on-screen receipt makes a card
+eligible for folding on the next arrival. Focus, selection, writing and
+window references protect cards during the fold. Opening the Record still
+groups folded messages by exchange where the dossier has named exchanges.
+The fold is a page presentation choice and writes no Core message acts.
+
 An agent labels a public reply through `message.post` with `exchange` and
 optionally `continues`, a member of an earlier exchange. Core writes the
 shared label and its initial revision in `message_exchanges` in the same

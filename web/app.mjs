@@ -224,6 +224,7 @@ let outcomeReached = false;
 let messageEdit = null;
 // What the person does to reply stacks: star, rename, move, join, fold (stack-feed.mjs).
 let stackFeed = null, dossierHeads = null, visitNew = null, messageWindows = null;
+let arrivalsForFeed = null;
 const feedMessages = () => dossierHeads?.messages(views.messages) ?? views.messages;
 // A press held down on the page: the repaints that would move the list under it wait for it to end (press-hold.mjs).
 const pressHold = new PressHold(document);
@@ -2472,7 +2473,9 @@ function paintViews(kind, reactionId = null) {
     messageWindows?.sync();
     // A direct answer settles the Ask before the folded summary is drawn.
     paintCardReading();
-    feedOf().arrived([...views.messages.values()], reading, firstEntries);
+    const arrivals = arrivalsForFeed;
+    arrivalsForFeed = null;
+    feedOf().arrived([...views.messages.values()], reading, firstEntries, arrivals);
   }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
@@ -2885,6 +2888,9 @@ function feedOf() {
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     popMessage: (tools, item) => messageWindows?.paintButton(tools, item),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
+    writingSource: id => reader?.dialog.open &&
+      [reader.source?.source_ref, reader.mode === 'reply' ? reader.editor?.sourceRef : null]
+        .some(source => source?.kind === 'message' && source.id === id),
     exchangeHref: summary => routeHref(exchangeDestination(summary)),
     continueExchange: (event, summary) => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -6619,7 +6625,13 @@ async function initialize() {
   void refreshDirectory(true).catch(() => {});
   const holds = id => Boolean(dossierHeads?.records.has(id));
   visitNew = visitNewFor(document, { instanceId: bootstrap.instance_id, actor: bootstrap.actor, authority: bootstrap.authority });
-  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, arrived: items => visitNew.arrive(items), window: topicWindowOptions, evicted: queueWindowEvictions, offPageActs: () => {
+  arrivalsForFeed = null;
+  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, arrived: items => {
+    visitNew.arrive(items);
+    // Keep live arrivals until the feed paints, including during a held press.
+    arrivalsForFeed ??= new Set();
+    for (const item of items) arrivalsForFeed.add(item.id);
+  }, window: topicWindowOptions, evicted: queueWindowEvictions, offPageActs: () => {
     stackFeed?.shelf?.refresh();
     refreshDossierCounts();
   } });
