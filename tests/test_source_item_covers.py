@@ -63,9 +63,10 @@ class ShippedPreviewCase(Fixture):
                                  "message_id": preview, "link": "https://example.test/preview"},
                    waiting=list(waiting))
 
-    def ship(self, release, *items):
+    def ship(self, release, *items, deployed_at=None):
+        from datetime import datetime, timezone
         record = {"release": release, "commit": "%040x" % release, "items": list(items),
-                  "deployed_at": "2026-11-26T16:00:00-08:00", "source": "deploy"}
+                  "deployed_at": deployed_at or datetime.now(timezone.utc).isoformat(), "source": "deploy"}
         self.assertTrue(self.store.record_release(record)["recorded"])
 
     def waiting(self):
@@ -87,7 +88,6 @@ class ShippedPreviewCase(Fixture):
         self.committed(self.command("stack.join", {"into": root}, {"message_id": sibling}, {"join_revision": 0}))
         self.deliver(root, preview, waiting=[{"text": "Review the preview", "default": "Keep working", "message_id": preview}])
         item = self.file("Improve reading", sibling)
-        later_item = self.file("Follow up on reading", preview)
         self.topic("release-notes")
         card = self.committed(self.command(
             "release_card.create", {"payload": payload(commit="%040x" % 9),
@@ -100,7 +100,6 @@ class ShippedPreviewCase(Fixture):
         self.assertEqual(self.waiting(), (1, 1, 1))
         before = self.sql("SELECT revision,value FROM message_acts WHERE message_id=? AND kind='cover'", (root,))
         self.ship(9, item)
-        self.ship(10, later_item)
         shipped = {"how": "release", "release": 9, "item": item, "workspace_id": "w1"}
         self.assertEqual(self.shown(root)["cover"]["payload"]["done"], shipped,
                          "a still-going-out card leaves the verified shipment's item link in place")
@@ -121,11 +120,13 @@ class ShippedPreviewCase(Fixture):
             row = next(entry for entry in page["items"] if entry["root_id"] == root)
             self.assertEqual((row["waits"], row["stage"]), (False, "Live in Release 9"))
         self.assertEqual(self.sql("SELECT revision,value FROM message_acts WHERE message_id=? AND kind='cover'", (root,)), before)
-        self.committed(self.command("stack.join", {"into": None}, {"message_id": sibling}, {"join_revision": 1}))
-        self.assertEqual(self.shown(root)["cover"]["payload"]["done"]["release"], 10,
-                         "splitting off the earlier source uses the remaining source's verified release")
         self.committed(self.command("stack.cover", {"stands": "Still editable"},
                                     {"message_id": root}, {"cover_revision": pending["cover_revision"]}, actor="agent-a"))
+        self.assertEqual(self.shown(root)["cover"]["payload"]["done"]["release"], 9,
+                         "editing other cover fields keeps the payload's first delivery time")
+        self.committed(self.command("stack.join", {"into": None}, {"message_id": sibling}, {"join_revision": 1}))
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"],
+                          "splitting off the unique linked source restores the wait")
 
     def test_page_settles_only_its_wait_and_a_manual_acceptance_keeps_its_receipt(self):
         self.committed(self.on(ships_in_releases=True))
@@ -153,6 +154,53 @@ class ShippedPreviewCase(Fixture):
         self.assertEqual(acceptance["how"], "thumb")
         self.assertEqual(self.shown(prior)["cover"]["payload"]["done"], acceptance)
         self.assertIsNone(self.shown(answer)["cover"]["payload"]["done"])
+
+    def test_new_preview_follows_its_own_item_subject_and_ignores_old_or_sibling_releases(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Explore several ideas")
+        self.topic("elsewhere")
+        source = self.post("Second idea came from elsewhere", topic="elsewhere")
+        item_a = self.file("A prior idea", root)
+        item_b = self.file("The previewed idea", source)
+        disambiguate = self.file("Another idea from this dossier", root)
+        old = "2026-11-26T16:00:00-08:00"
+        self.ship(1, item_a, deployed_at=old)
+        preview = self.post("Preview without a recorded item", actor="agent-a", reply_to=root)
+        self.deliver(root, preview)
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"])
+        self.ship(2, disambiguate)
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"],
+                          "another released source does not resolve the ambiguous preview")
+        historical = self.post("New preview for already released item A", actor="agent-a", reply_to=root,
+                               subjects=[{"kind": "item", "ref": item_a}])
+        self.deliver(root, historical)
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"],
+                          "even the direct subject's old release predates this payload")
+        preview = self.post("Preview for item B", actor="agent-a", reply_to=root,
+                            subjects=[{"kind": "item", "ref": item_b}])
+        self.deliver(root, preview)
+        also = self.post("A second dossier for the same verified change")
+        second = self.post("A second preview for B", actor="agent-a", reply_to=also,
+                           subjects=[{"kind": "item", "ref": item_b}])
+        self.deliver(also, second)
+        self.assertEqual(self.waiting()[:2], (2, 2))
+        args = {"topic_id": "t1", "message_ids": [root]}
+        args["message_ids"].append(also)
+        def positions():
+            return [entry["stack_position"] for entry in self.store.view("owner", "stack_positions", args)["items"]]
+        before = positions()
+        self.ship(3, item_b)
+        for earlier, after in zip(before, positions()):
+            self.assertGreater(after["cover_read_seq"], earlier["cover_read_seq"])
+            self.assertEqual(after["cover_revision"], earlier["cover_revision"])
+            self.assertEqual(after["cover"]["payload"]["done"]["release"], 3)
+        self.assertEqual(self.waiting()[:2], (0, 0))
+        live = positions()
+        self.committed(self.on(ships_in_releases=False))
+        for earlier, after in zip(live, positions()):
+            self.assertGreater(after["cover_read_seq"], earlier["cover_read_seq"])
+            self.assertIsNone(after["cover"]["payload"]["done"])
+        self.assertEqual(self.waiting()[:2], (2, 2))
 
     def test_release_in_nonshipping_pipeline_does_not_settle_an_implicit_wait(self):
         preview = self.post("An unaccepted preview", actor="agent-a")

@@ -833,7 +833,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (credit) row.append(credit);
     const acceptance = element(doc, 'span', 'cover-payload-acceptance');
     const done = payload.done;
-    acceptance.dataset.state = done ? 'done' : 'proposed';
+    acceptance.dataset.state = done?.how === 'release' ? 'live' : done ? 'done' : 'proposed';
     if (done?.how === 'release') {
       const route = done.message_id ? { kind: 'topic', id: done.topic_id, message: done.message_id }
         : { kind: 'item', id: done.workspace_id, item: String(done.item) };

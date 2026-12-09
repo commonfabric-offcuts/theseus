@@ -252,7 +252,7 @@ class Covers:
         requested = {}
         for row, value in rows:
             if row["owner_id"] == actor and pending_preview(value["payload"]):
-                requested.setdefault(row["topic_id"], set()).add(row["message_id"])
+                requested.setdefault(row["topic_id"], {})[row["message_id"]] = value["payload"]
         return preview_releases(db, actor, requested, roots)
 
     def _pending_preview_covers(self, db, actor, workspace_id, topics, *, roots=None):

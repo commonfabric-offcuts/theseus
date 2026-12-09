@@ -151,11 +151,13 @@ sees that the payload is done by the owner's word, but no link to the whisper.
 ### When a preview ships
 
 For the outcome’s owner, an unaccepted preview or page shows **Live in Release N**
-as soon as a verified release lists an item sourced from its dossier. Core uses
-the earliest such release in a release-shipping pipeline the owner can read.
-The source can be the payload’s message or another visible message with the same
-current dossier root. The cover keeps the original preview or page link and
-uses the acceptance row for a link to the release.
+as soon as a verified release lists an item linked to that payload. The item
+must name the payload’s message as a source, or the message must name the item
+as a subject. If neither link exists, Core uses a source in the current dossier
+when its visible sources point to exactly one item. Core uses the earliest
+matching release deployed at or after the revision that first delivered that
+payload. The cover keeps the original preview or page link and uses the
+acceptance row for a link to the release.
 
 On the current cover, `payload.done` has `how: "release"`, the release number
 in `release`, and the shipped item’s `workspace_id` and `item`. A readable
