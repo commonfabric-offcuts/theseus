@@ -532,6 +532,10 @@ export class OutlineRail {
     for (const outcome of this.outcomes.values()) outcome.rail?.updateCurrent(this.currentTopicIn(outcome.id));
     this.paint();
   }
+  paintActorNames() {
+    for (const outcome of this.outcomes.values()) outcome.rail?.paintActorNames();
+  }
+
   get here() { return this.handles?.workspaceId ?? null; }
   get phone() { return this.doc.defaultView.matchMedia('(max-width: 760px)').matches; }
   currentTopicIn(id) { const topic = this.handles?.route?.kind === 'topic' ? (this.handles.currentTopic?.() ?? this.handles.topic) : null; return topic && topic.workspace_id === id ? topic : null; }

@@ -10,6 +10,8 @@ import { cardIn } from './fold.mjs';
 const retained = new WeakMap(), adopted = new WeakSet();
 const cardsOf = host => { if (!retained.has(host)) retained.set(host, new Map()); return retained.get(host); };
 
+export const hasPendingSendCards = host => Boolean(retained.get(host)?.size);
+
 // Existing list holds protect reading/writing elsewhere. When focus is on
 // this local card, hold that one card through its canonical stack placement.
 export function keepPendingSendPlace(host, paint, { current = () => true,
@@ -131,7 +133,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
     let reply = card.querySelector(':scope > .message-reply-to');
     if (message.reply_to) {
       if (!reply) { reply = doc.createElement('span'); reply.className = 'message-reply-to'; card.insertBefore(reply, card.querySelector('.message-preview')); }
-      paintReplyLine(reply, message);
+      paintReplyLine(reply, message, { nameOf });
     } else reply?.remove();
     paintCardImages(card, message, async attachment => {
       if (!current() || item.detached) return null;

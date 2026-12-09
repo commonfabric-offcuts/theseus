@@ -16,7 +16,6 @@ import shlex
 import stat
 import sys
 import time
-import urllib.parse
 import uuid
 
 from .authority import AuthorityError
@@ -24,7 +23,6 @@ from .contract import LIMITS, Refusal, StoreError
 from .effects_watch import NativeWatch, WatchError, WatchStopped
 from .topic_state import STATES
 from .profile import ProfileError, load_profile
-from .query_links import query_link
 from .store import StoreOpenError
 from .health import report_lines
 from . import topic_open_timing
@@ -210,7 +208,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| attachment ATTACHMENT (--message MESSAGE | --page PAGE) --out FILE "
          "| notes SCOPE [--topic] | note new SCOPE [--topic] --title TITLE [--attach FILE]... FILE|- "
          "| note revise ITEM --expected N [--title TITLE] [--attach FILE]... FILE|- "
-         "| note read ITEM [--revision N] | note link ITEM [--revision N] [--origin URL] "
+         "| note read ITEM [--revision N] | note link ITEM [--revision N] [--origin URL] [--url-only] | link TARGET [--url-only] "
          "| current-rule OUTCOME [--history JSON] | current-rule-update OUTCOME FILE|- --expected N --notebook-expected N [--operation ID] "
          "| work-context (--outcome OUTCOME | --piece PIECE | --topic TOPIC) "
          "| pipeline OUTCOME [--section S] | item OUTCOME N | item-edit OUTCOME N [--title T] [--size S] [--group G] [--needs N,M] [--words FILE|-] "
@@ -515,6 +513,7 @@ def _parser(verbs_out=None):
     link.add_argument("item")
     link.add_argument("--revision", type=int)
     link.add_argument("--origin")
+    link.add_argument("--url-only", action="store_true")
     register_current_rule(verb)
     register_pipeline(verb)
     register_clock(verb)
@@ -1813,25 +1812,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             raise
 
     def note_link(self):
-        """The address that opens a page (docs/links.md, "A Notebook page's link"):
-        its Notebook's topic or outcome, the page, and the revision when one is
-        named. --origin puts the instance's address in front. It records nothing."""
         options = self.options
-        origin = options.origin
-        if origin is not None:
-            parts = urllib.parse.urlsplit(origin)
-            if parts.scheme not in ("http", "https") or not parts.hostname or parts.path not in ("", "/") or parts.query or parts.fragment or "@" in parts.netloc:
-                self.refuse("INVALID_ARGUMENT", "--origin is the instance's address alone, such as https://NAME.ts.net:PORT")
-            origin = "%s://%s" % (parts.scheme, parts.netloc)
-        source = (self.view("memory_current", {"item_id": options.item}) if options.revision is None else
-                  self.view("source", {"source_ref": {"kind": "memory", "id": options.item, "revision": options.revision}}))
-        scope = source["owner_scope"]
-        params = [("topic" if scope["kind"] == "topic" else "workspace", scope["id"]), ("page", source["source_ref"]["id"])]
-        if options.revision is not None:
-            params.append(("revision", str(source["source_ref"]["revision"])))
-        link = (origin + "/" if origin else "") + query_link(params)
-        self.out.raw({"link": link})
-        self.out.plain(link)
+        self.print_internal_link("page", options.item, revision=options.revision, origin=options.origin)
 
     def do_notes(self):
         """A Notebook's pages, oldest first, each marked when it changed since the actor read it."""
@@ -1975,9 +1957,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 mail = json.loads(body)
             except ValueError:
                 self.refuse("INVALID_ARGUMENT", "--mail-delivery needs valid JSON; nothing was sent")
-            if (not isinstance(mail, dict) or set(mail) != {"body", "mail_delivery"}
+            if (not isinstance(mail, dict) or set(mail) - {"attachments"} != {"body", "mail_delivery"}
                     or not isinstance(mail["body"], str)):
                 self.refuse("INVALID_ARGUMENT", "--mail-delivery JSON needs a text body and delivery metadata")
+            if options.attach:
+                self.refuse("INVALID_ARGUMENT", "--mail-delivery takes ready media references in its JSON")
             args.update(mail)
         decision_question, decision_people = None, None
         if options.decide is not None:

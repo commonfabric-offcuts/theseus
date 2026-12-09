@@ -215,6 +215,12 @@ cover. The `dossier_cover` view, given any
 message of the dossier, answers with its first message (`root_id`), the cover,
 `cover_revision` and `owner`, for an agent about to write it.
 
+A payload whose source carries an available image includes `payload.image`
+with the same attachment descriptor as the feed. Use the payload message ID
+and the normal image reader to open its verified bytes. Core checks the
+reader's access and picks the first available image in attachment order,
+using one lookup for the covers projected together.
+
 A cover with chart links returns `chart_asks` only for the reader's
 own open Asks in topics they can read. Each projected link gives the item
 number, topic ID and message ID. The saved chart words stay quotable when an
@@ -530,3 +536,9 @@ full cards stay in the dossier. Message and cover windows share the floating
 layer. The device remembers the cover window's position, size, and fold per
 topic and reader. Restoration uses the normal feed and waits for the cover to
 become available. Covers stay in the dossier on phones and touch-only screens.
+
+Drag a message's author row more than six pixels or choose its Pop out (⧉)
+control to move that card into a separate window. Its row in the cover shows
+the author, time, and Popped out. Clicking it brings the message window
+forward. Bring back or Close returns the same card to the dossier and removes
+the row from the cover.

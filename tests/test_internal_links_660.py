@@ -1,0 +1,172 @@
+"""Authored Theseus links through the bound CLI and Core writes."""
+import json
+from pathlib import Path
+from unittest import mock
+
+import test_agent_verbs
+
+
+class InternalLinkCase(test_agent_verbs.AgentVerbCase):
+    def post(self, body, *options, actor="agent-a"):
+        return self.run_cli("post", "t1", "--divergence-reason", "Separate link test case", *options, body, actor=actor)
+
+    def new_topic(self, workspace, ident, title):
+        key = "opening-" + ident
+        self.committed(self.command("opening.save", {
+            "workspace_id": workspace, "topic_id": ident, "title": title,
+            "participants": [], "body": "Destination words", "attachments": [],
+        }, target={"opening_id": key}, expected={"opening_revision": 0}))
+        return self.committed(self.command("opening.publish", {}, target={"opening_id": key},
+                                           expected={"opening_revision": 1}))
+
+    def test_prints_and_posts_message_and_topic_links(self):
+        message = self.opening["id"]
+        expected = f"[Message in Topic](?topic=t1&message={message})"
+        before = self.records()
+        self.assertEqual(self.run_cli("link", message), (0, expected + "\n", ""))
+        self.assertEqual(self.records(), before)
+        code, _, err = self.post(expected)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.latest()[3], expected)
+        found = self.source({"kind": "message", "id": message})
+        self.assertEqual(found["topic_id"], "t1")
+        self.new_topic("w1", "t-topic-link", "Named [topic]")
+        self.assertEqual(self.run_cli("link", "t-topic-link"),
+                         (0, "[Named \\[topic\\]](?topic=t-topic-link)\n", ""))
+
+    def test_resolves_page_payload_and_normalizes_its_slash_link(self):
+        self.committed(self.memory(item="n-draft-plan", title="A [plan]"))
+        self.assertEqual(self.run_cli("note", "link", "n-draft-plan"),
+                         (0, "[A \\[plan\\]](?topic=t1&page=n-draft-plan)\n", ""))
+        code, _, err = self.post("[Open](/?topic=t1&page=n-draft-plan)")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.latest()[3], "[Open](?topic=t1&page=n-draft-plan)")
+        root = self.opening["id"]
+        for target in ("n-draft-plan", "/?topic=t1&page=n-draft-plan"):
+            code, _, err = self.run_cli("cover", root, "--nature", "Build", "--payload", "Plan", "--from", root, "--link", target)
+            self.assertEqual(code, 0, err)
+            cover = self.store.view("agent-a", "dossier_cover", {"message_id": root})["cover"]
+            self.assertEqual(cover["payload"]["link"], "?topic=t1&page=n-draft-plan")
+        self.assertEqual(self.source(self.memory_ref("n-draft-plan"))["title"], "A [plan]")
+
+    def test_refuses_a_page_that_one_recipient_cannot_open_on_send_and_edit(self):
+        self.committed(self.command("workspace.create", {
+            "id": "w-private", "title": "Private", "purpose": "Fixture", "team": ["agent-a"],
+        }))
+        self.new_topic("w-private", "t-private", "Private topic")
+        self.committed(self.memory(item="n-private", actor="owner",
+                                   scope={"kind": "topic", "id": "t-private"}))
+        words = "[Private plan](?topic=t-private&page=n-private)"
+        before = self.public_state()
+        self.store.register_link_origins(["https://ours.example"])
+        bare = "See (https://ours.example/?topic=t-private&page=n-private)."
+        for link in (words, bare):
+            with self.subTest(link=link):
+                code, _, err = self.post(link, "--tells", "agent-b")
+                self.assertEqual(code, 2, err)
+                self.assertIn("LINK_UNOPENABLE", err)
+                self.assertIn("Recipient agent-b", err)
+                self.assertEqual(self.public_state(), before)
+
+        code, _, err = self.post("Public update", "--tells", "agent-b")
+        self.assertEqual(code, 0, err)
+        sent = self.latest()[0]
+        for link in (words, bare):
+            with self.subTest(link=link):
+                code, _, err = self.run_cli("edit", sent, "--expected", "1", link)
+                self.assertEqual(code, 2, err)
+                self.assertIn("Recipient agent-b", err)
+                self.assertEqual(self.source({"kind": "message", "id": sent})["body"], "Public update")
+        result = self.run_cli("edit", sent, "--expected", "1", "[Open](/?topic=t1)")
+        self.assertEqual(result[0], 0, result[2])
+        self.assertEqual(self.source({"kind": "message", "id": sent})["body"], "[Open](?topic=t1)")
+
+    def test_validates_internal_routes_and_keeps_external_and_literal_words(self):
+        name = "[Named](?topic=topic)"
+        other = ("[Outside](https://example.invalid/?topic=missing) [File](</tmp/file.md:2>) "
+                 "[A plain path](/Volumes/a.log) [Root spelling](/)")
+        outside = "(https://example.invalid/?topic=missing)."
+        inside = "https://ours.example/?topic=missing"
+        literal = f"`[Code](?topic=missing) {inside}`\n\n```md\n{inside}\n```"
+        words = " ".join((name, other, outside, literal))
+        self.store.register_link_origins(["https://ours.example"])
+        with mock.patch("socket.create_connection", side_effect=AssertionError("No URL fetching")):
+            code, _, err = self.post(words)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.latest()[3], words)
+        for target in ("?page=n-only", "?topic=missing", "?topic=t1&topic=t1", "?topic=t1#act=unknown",
+                       "https://ours.example/old-path", "https://ours.example/?topic=missing"):
+            with self.subTest(target=target):
+                code, _, err = self.post(f"[Open]({target})")
+                self.assertEqual(code, 2, err)
+                self.assertIn("LINK_UNOPENABLE", err)
+        code, _, err = self.post("[Working](https://ours.example/?topic=t1)")
+        self.assertEqual(code, 0, err)
+
+    def test_image_routes_require_a_verified_inline_image_on_send_and_edit(self):
+        pdf = Path(self.temp.name) / "report.pdf"
+        pdf.write_bytes(b"%PDF-1.7\nTest report\n%%EOF\n")
+        png = Path(__file__).parent / "fixtures" / "media" / "one.png"
+        code, _, err = self.post("A screenshot and a report.", "--attach", str(pdf), "--attach", str(png))
+        self.assertEqual(code, 0, err)
+        message = self.latest()[0]
+        attachments = {item["name"]: item for item in self.source({"kind": "message", "id": message})["attachments"]}
+        self.assertFalse(attachments["report.pdf"]["inline"])
+        self.assertTrue(attachments["one.png"]["inline"])
+        pdf_id, png_id = attachments["report.pdf"]["id"], attachments["one.png"]["id"]
+        invalid = f"[Report image](?image={pdf_id}&message={message})"
+        valid = f"[Screenshot](?image={png_id}&message={message})"
+
+        before = self.public_state()
+        code, _, err = self.post(invalid)
+        self.assertEqual(code, 2, err)
+        self.assertIn("LINK_UNOPENABLE", err)
+        self.assertEqual(self.public_state(), before)
+        code, _, err = self.post(valid)
+        self.assertEqual(code, 0, err)
+        sent = self.latest()[0]
+        self.assertEqual(self.latest()[3], valid)
+        code, _, err = self.run_cli("edit", sent, "--expected", "1", invalid)
+        self.assertEqual(code, 2, err)
+        self.assertIn("LINK_UNOPENABLE", err)
+        self.assertEqual(self.source({"kind": "message", "id": sent})["body"], valid)
+
+        root = self.opening["id"]
+        cover = ("cover", root, "--nature", "Fix", "--payload", "Screenshot", "--from", root, "--link")
+        invalid_target = f"?image={pdf_id}&message={message}"
+        code, _, err = self.run_cli(*cover, invalid_target)
+        self.assertEqual(code, 2, err)
+        self.assertIn("LINK_UNOPENABLE", err)
+        valid_target = f"?image={png_id}&message={message}"
+        code, _, err = self.run_cli(*cover, valid_target)
+        self.assertEqual(code, 0, err)
+        saved = self.store.view("agent-a", "dossier_cover", {"message_id": root})["cover"]
+        self.assertEqual(saved["payload"]["link"], valid_target)
+
+    def test_prepared_send_checks_links_and_keeps_literal_agent_quotes(self):
+        sent = self.send("[Open](/?topic=t1)")
+        self.assertEqual(self.source({"kind": "message", "id": sent["id"]})["body"], "[Open](?topic=t1)")
+        # Old words can still be quoted exactly after their destination goes away.
+        self.new_topic("w1", "t-legacy-target", "Old title")
+        quoted = "[Old words](?topic=Old%20title)"
+        old = self.send(quoted)["id"]
+        topic = self.store.view("owner", "topic", {"topic_id": "t-legacy-target"})["topic"]
+        self.committed(self.command("topic.update", {"title": "New title"},
+                                    target={"topic_id": "t-legacy-target"},
+                                    expected={"topic_revision": topic["version"]}))
+        code, _, err = self.run_cli("reply", old, "--quote", quoted, "New words")
+        self.assertEqual(code, 0, err)
+        reply = self.latest()[0]
+        prefix = "> " + quoted + "\n\n"
+        self.assertEqual(self.latest()[3], prefix + "New words")
+        code, _, err = self.run_cli("edit", reply, "--expected", "1", prefix + "[Open](/?topic=t1)")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.source({"kind": "message", "id": reply})["body"], prefix + "[Open](?topic=t1)")
+
+    def test_bare_destination_boundaries_match_the_browser_fixture(self):
+        from aim_next.query_links import _written_targets
+
+        cases = json.loads((Path(__file__).parent / "fixtures/internal_links_660_bare.json").read_text())
+        for words, expected in cases:
+            with self.subTest(words=words):
+                self.assertEqual([words[start:end] for start, end, _ in _written_targets(words)], expected)

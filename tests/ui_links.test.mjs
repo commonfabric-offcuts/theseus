@@ -4,6 +4,7 @@
 // native checks in tests/links_native.mjs press them in a real browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { webLinks, wordNodes, linkWords, writtenLink, openLinksWith, nameTopicsWith, shareLinksFrom, messageLink, pageLink } from '../web/links.mjs';
 import { parseRoute, routeHref } from '../web/topic-navigation.mjs';
 import { inlineNodes } from '../web/message-format.mjs';
@@ -517,5 +518,17 @@ test('657 slash-form written links open the same Notebook and message destinatio
       assert.deepEqual(opened.at(-1)[0], plain.route);
       assert.equal(opened.at(-1)[3], true, 'slash links ask the same opener to resolve the destination');
     }
+  }
+});
+
+test('660 written and bare link targets use the same address boundaries as Core', t => {
+  here(t, 'https://ours.example');
+  const cases = JSON.parse(readFileSync(new URL('./fixtures/internal_links_660_bare.json', import.meta.url)));
+  for (const [text, expected] of cases) {
+    const host = doc.createElement('div');
+    host.append(...inlineNodes(text, { doc }));
+    const links = host.querySelectorAll('.words-link');
+    const destinations = links.map(link => link.matches('.words-reference') ? link.title : new URL(link.href, globalThis.location).href);
+    assert.deepEqual(destinations, expected, text);
   }
 });
