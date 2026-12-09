@@ -295,6 +295,12 @@ export class OpenDossiers {
     this.popup.style.left = `${Math.max(8, Math.min(box.left, this.win.innerWidth - width - 8))}px`;
   }
 
+  visibleRailRow(id) {
+    if (!this.rail?.visible()) return null;
+    const row = this.rail.list.rows.get(id)?.button;
+    return row?.getClientRects().length ? row : null;
+  }
+
   focusHeading() {
     const heading = this.popup.open ? this.heading :
       this.rail?.visible() ? this.rail.part.details.querySelector(':scope > summary') : null;
