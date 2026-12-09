@@ -70,12 +70,13 @@ try {
       assert.ok(box, 'wheel target is visible');
       await page.mouse.move(box.x + box.width * x, Math.min(806, box.y + box.height * y));
     };
-    const wheel = async (target, dx, dy, name, x, y) => {
+    const wheel = async (target, dx, dy, name, x, y, waitForScroll) => {
       await point(target, x, y);
       const before = await top();
       const writes = actions.length;
       await page.mouse.wheel(dx, dy);
       await settled();
+      await waitForScroll?.();
       const after = await top();
       reports.push({ look, name, dx, dy, before, after });
       assert.equal(after, before, name);
@@ -173,8 +174,11 @@ try {
     await code.scrollIntoViewIfNeeded();
     assert.ok(await code.evaluate(el => el.scrollWidth - el.clientWidth > 500));
     const codeTop = await coverBody.evaluate(el => el.scrollTop);
-    await wheel(code, 0, 100, 'vertical wheel over wide code scrolls the cover');
-    assert.ok(await coverBody.evaluate((el, before) => el.scrollTop > before, codeTop));
+    await wheel(code, 0, 100, 'vertical wheel over wide code scrolls the cover', .5, .5, () =>
+      page.waitForFunction(({ root, before }) => {
+        const body = document.querySelector(`[data-window-cover="${root}"] .message-window-body`);
+        return body?.scrollTop > before;
+      }, { root, before: codeTop }, { timeout: 2500 }));
     await coverBody.evaluate(el => { el.scrollTop = el.scrollHeight; });
     await wheel(coverBody, 0, 220, 'cover at the bottom contains a wheel', .65, .7);
     await wheel(coverWindow.locator('.message-window-header:visible').first(), 0, -160, 'cover header contains a wheel');
