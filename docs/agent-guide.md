@@ -208,7 +208,8 @@ aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "Th
   CLI says before sending that there are no buttons.
   `--ask-wait JSON` still accepts the complete metadata, including a reason
   when there are no options or no default. Raw commands use that same shape.
-- `--tells` when they should know but owe you nothing.
+- `--tells` when they should know but owe you nothing. If a change of plan
+  needs Tony's say before work can go on, make it an Ask.
 - Neither, when you are writing to the topic and nobody in particular.
 
 Use `--decide PERSON` when the person owns the choice. Put the question first,

@@ -1402,9 +1402,12 @@ many messages move with it, those of every stack drawn from the dossier
 (item 378, docs/reader.md);
 Command-Z undoes a move. The page's New message composer at rest sits just
 above More, under the last dossier shown above it (item 465). Existing unread messages and your own replies leave
-it there. A newer visible message from someone else brings it back for a person when it names them, names
-nobody, or replies to one of their messages. A cover change or a message between others leaves it put aside.
-For an agent, a newer visible reply from someone else still brings it back. In a topic,
+it there. After a person archives a dossier, an Ask or decision addressed to
+them, a new cover wait or payload that needs their answer, or a verified
+release of an item sourced from the dossier can bring it back. Tells add to
+the Archived row's unread count. The returned dossier names the item and its
+release when a deployment brought it back. Agents and archives requested by
+an agent follow their existing reply rule. In a topic,
 archiving a dossier with one of your stars keeps its row in Open dossiers
 and removes it from the feed. Removing its last star moves that kept row to
 Archived. If you’ve revealed the dossier in this visit, Unstar keeps it

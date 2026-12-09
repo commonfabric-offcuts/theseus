@@ -77,6 +77,85 @@ class ShippedPreviewCase(Fixture):
                 team["waiting_on_you"].get("agent-a", {}).get("count", 0),
                 outline["items"][0]["cover_waiting"])
 
+    def test_archive_returns_once_for_a_verified_release_with_a_member_source(self):
+        from unittest.mock import patch
+
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("The dossier that sourced the improvement")
+        member = self.post("File this", actor="agent-a", reply_to=root)
+        other = self.post("The dossier for another improvement")
+        item = self.file("Improve reading", member)
+        unrelated = self.file("Improve writing", other)
+        self.post("Reading and writing share a topic", actor="agent-a", reply_to=root,
+                  subjects=[{"kind": "item", "ref": unrelated}])
+
+        def archive(revision, at):
+            through = self.sql("SELECT max(seq) FROM messages WHERE topic_id='t1'")[0][0]
+            with patch("aim_next.stacks._now_ms", return_value=at):
+                self.committed(self.command("stack.aside", {"through": through},
+                               {"message_id": root}, {"aside_revision": revision}))
+
+        def position():
+            page = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [member]})
+            return page["items"][0]["stack_position"]
+
+        def archived():
+            return [row["message_id"] for row in self.store.view("owner", "dossier_archive", {"topic_id": "t1"})["items"]]
+
+        archive(0, 1704067200000)
+        self.ship(1, unrelated, deployed_at="2024-01-01T00:00:01+00:00")
+        self.assertTrue(position()["below"])
+        self.assertEqual(archived(), [root])
+        self.ship(2, item, deployed_at="2024-01-01T00:00:02+00:00")
+        self.assertFalse(position()["below"])
+        self.assertEqual(position()["archive_release"], {"item": item, "release": 2})
+        counts = self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})
+        self.assertEqual(counts["returned_archives"], [root])
+        self.assertEqual(archived(), [])
+        archive(1, 1704067203000)
+        self.post("The release is recorded", actor="agent-a", reply_to=root, intent="tell", addressees=["owner"])
+        self.assertTrue(position()["below"])
+        self.assertNotIn("archive_release", position())
+        self.assertEqual(archived(), [root])
+
+    def test_only_a_new_pending_payload_or_cover_wait_returns_a_personal_archive(self):
+        from unittest.mock import patch
+
+        for started in ("payload", "wait"):
+            with self.subTest(started=started):
+                root = self.post("A proposal")
+                preview = self.post("Delivered work", actor="agent-a", reply_to=root)
+                through = self.sql("SELECT max(seq) FROM messages WHERE topic_id='t1'")[0][0]
+                if started == "payload":
+                    self.deliver(root, preview)
+                else:
+                    self.cover(root, waiting=[{"text": "Review this", "default": "Leave it as written"}])
+
+                def archived(revision):
+                    self.committed(self.command("stack.aside", {"through": through},
+                                   {"message_id": root}, {"aside_revision": revision}))
+
+                def below():
+                    page = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+                    return page["items"][0]["stack_position"]["below"]
+
+                from aim_next.stacks import _now_ms
+                stamp = _now_ms()
+                with patch("aim_next.stacks._now_ms", return_value=stamp + 1):
+                    archived(0)
+                with patch("aim_next.stacks._now_ms", return_value=stamp + 2):
+                    self.cover(root, stands="A wording change")
+                self.assertTrue(below())
+                with patch("aim_next.stacks._now_ms", return_value=stamp + 3):
+                    if started == "payload":
+                        self.cover(root, waiting=[{"text": "Pick the next step", "default": "Keep the plan"}])
+                    else:
+                        self.deliver(root, preview)
+                self.assertFalse(below())
+                with patch("aim_next.stacks._now_ms", return_value=stamp + 4):
+                    archived(1)
+                self.assertTrue(below())
+
     def test_verified_release_settles_the_visible_dossier_for_its_owner_without_an_act(self):
         from aim_next.cli_covers import cover_lines
         from test_release_cards_1288 import payload
