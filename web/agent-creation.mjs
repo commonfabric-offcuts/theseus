@@ -50,13 +50,25 @@ export function roleWarnings(team, roles, resolvedRoles) {
 // step replaces it in the same storage write as its receipt. Reloading the
 // tab or returning to the grid can resume an exact, partially applied draft.
 export class AgentCreation {
-  constructor({ api, bootstrap, read, workspace, storage = sessionStorage, id = () => crypto.randomUUID() }) {
+  constructor({ api, bootstrap, read, workspace, topicId = null, storage = sessionStorage, id = () => crypto.randomUUID() }) {
     const { authority_id, authority_epoch } = bootstrap.authority;
     this.scope = { instance: bootstrap.instance_id, actor: bootstrap.actor, authority: { authority_id, authority_epoch } };
-    Object.assign(this, { api, read, storage, id, principal: bootstrap.actor_kind });
-    this.key = 'theseus-agent-creation:' + JSON.stringify([this.scope, workspace]);
+    Object.assign(this, { api, read, storage, id, workspace, principal: bootstrap.actor_kind });
+    const keyFor = (...place) => 'theseus-agent-creation:' + JSON.stringify([this.scope, workspace, ...place]);
+    const teamKey = keyFor();
+    this.key = topicId ? keyFor(topicId) : teamKey;
     const stored = storage.getItem(this.key);
     this.record = stored ? JSON.parse(stored) : null;
+    // Earlier topic views saved drafts under the outcome key alone.
+    if (topicId && !this.record) {
+      const storedTeam = storage.getItem(teamKey);
+      const legacy = storedTeam ? JSON.parse(storedTeam) : null;
+      if (legacy && (!legacy.topicId || legacy.topicId === topicId)) {
+        this.key = teamKey;
+        this.record = legacy;
+      }
+    }
+    this.topicId = this.record?.topicId ?? topicId;
   }
 
   save(record) {
@@ -95,10 +107,11 @@ export class AgentCreation {
       }
       if (receipt.status === 'rejected' && (receipt.recorded === true || receipt.error?.retryable === false)) {
         const { code, message, current_versions } = receipt.error ?? {};
-        const revision = extra.workspaceRetry && current_versions?.workspace_revision;
+        const field = extra.workspaceRetry ? 'workspace_revision' : extra.topicRetry ? 'topic_revision' : null;
+        const revision = field && current_versions?.[field];
         if (!attempt && receipt.recorded && code === 'REVISION_CONFLICT' &&
-            Number.isSafeInteger(revision) && revision !== request.expected.workspace_revision) {
-          request = newRequest({ ...request.expected, workspace_revision: revision });
+            Number.isSafeInteger(revision) && revision !== request.expected[field]) {
+          request = newRequest({ ...request.expected, [field]: revision });
           continue;
         }
         // An invitation file refused on replay may still have a recorded agent.
@@ -113,13 +126,23 @@ export class AgentCreation {
   skipRefusedOutcome() {
     if (!this.record) return null;
     const { form, pending, refusedOutcome } = this.record;
-    if (pending || !refusedOutcome) return null;
+    if (pending || !refusedOutcome || (this.topicId && refusedOutcome.id === this.workspace)) return null;
     this.save({ ...this.record, refusedOutcome: null,
       form: { ...form, outcomes: form.outcomes.filter(row => row.id !== refusedOutcome.id) } });
     return refusedOutcome;
   }
 
   async create() {
+    if (this.topicId && !this.record.topicId) this.save({ ...this.record, topicId: this.topicId });
+    if (this.topicId && !this.record.form.outcomes.some(row => row.id === this.workspace)) {
+      const { workspace } = await this.read('workspace', { workspace_id: this.workspace });
+      if (this.current && !this.current()) throw Error('Open the saved draft to continue creation.');
+      if (workspace?.id !== this.workspace || !Number.isSafeInteger(workspace.version))
+        throw Error('The topic’s outcome could not be read.');
+      const form = this.record.form;
+      const { id, title, version } = workspace;
+      this.save({ ...this.record, form: { ...form, outcomes: [...form.outcomes, { id, title, version }] } });
+    }
     if (this.record.refusedOutcome) this.save({ ...this.record, refusedOutcome: null });
     const form = this.record.form;
     const { primary, outcomes, program, name, roles, prompt, color, template, model, effort } = form;
@@ -154,6 +177,15 @@ export class AgentCreation {
     }
     await this.step('color', 'color.set', actor, { color }, { color_revision: 0 },
       value => value?.actor_id === agent.id && value.color === color);
+    let seat = result.seat;
+    // An outcome draft can already have a seat setup retry recorded.
+    const setup = this.record.pending;
+    if (this.topicId && seat && setup?.key.startsWith('seat-retry:')) {
+      const { target, args, expected } = setup.request;
+      const retried = await this.step(setup.key, 'workspace.hosted_seat_retry', target, args, expected,
+        value => value?.seat?.id === seat.id && value.seat?.agent_id === agent.id);
+      seat = retried.result.seat;
+    }
     for (const outcome of outcomes) {
       if (outcome.id === primary.id) continue;
       try {
@@ -170,7 +202,15 @@ export class AgentCreation {
         throw Error(message, { cause: error });
       }
     }
-    return { agent, seat: result.seat };
+    if (this.topicId && !this.record.receipts.topic) {
+      const topic = this.record.pending?.key === 'topic' ? null :
+        (await this.read('topic', { topic_id: this.topicId })).topic;
+      await this.step('topic', 'participation.set', { topic_id: this.topicId },
+        { actor_id: agent.id, present: true }, { topic_revision: topic?.version },
+        value => value?.topic_id === this.topicId && value.actor_id === agent.id && value.present === true,
+        { topicRetry: true });
+    }
+    return { agent, seat };
   }
 }
 
@@ -180,6 +220,7 @@ export class AgentDraft {
     const kept = creation.record?.form;
     this.program = kept?.program ?? (answer.can_add_hosted ? 'hosted' : HARNESSES[0][0]);
     this.chosen = new Set(kept?.outcomes.map(row => row.id) ?? (outside ? [] : [workspace]));
+    if (creation.topicId) this.chosen.add(workspace);
     this.roles = new Set(kept?.roles ?? []);
     this.teams = new Map([[workspace, answer]]);
     this.families = availableFamilies(new Set(answer.items.filter(row => ['hosted', 'mac'].includes(row.kind)).map(row => color(row.actor_id))));
@@ -499,8 +540,10 @@ export class AgentDraft {
       toggle.setAttribute('aria-pressed', String(on));
       if (outcome) {
         const row = this.outcomes.find(row => row.id === outcome);
-        toggle.disabled = !this.eligible(row);
-        if (toggle.disabled) toggle.title = 'Only an outcome owner or coordinator can add agents to its team.';
+        const required = Boolean(this.creation.topicId && outcome === this.workspace);
+        toggle.disabled = required || !this.eligible(row);
+        if (required) toggle.title = 'The agent starts on this topic’s outcome.';
+        else if (toggle.disabled) toggle.title = 'Only an outcome owner or coordinator can add agents to its team.';
       }
     }
     const label = programs.find(([id]) => id === this.program)[1];
@@ -512,7 +555,7 @@ export class AgentDraft {
     this.fields.disabled = Boolean(this.busy || kept);
     this.cancel.disabled = this.fields.disabled;
     const refused = kept?.refusedOutcome;
-    this.skipOutcome.hidden = !refused || Boolean(kept.pending);
+    this.skipOutcome.hidden = !refused || Boolean(kept.pending) || (this.creation.topicId && refused.id === this.workspace);
     this.skipOutcome.disabled = Boolean(this.busy);
     if (refused && !this.busy) {
       this.skipOutcome.textContent = `Continue without ${refused.title}`;
@@ -662,6 +705,6 @@ export class AgentDraft {
     const onTeam = this.creation.record.form.outcomes.some(row => row.id === this.workspace);
     this.creation.save(null);
     const runtime = this.created.seat ? 'hosted' : 'mac';
-    this.finished({ ...this.created.agent, runtime }, this.state.textContent, this.color, onTeam);
+    this.finished({ ...this.created.agent, runtime, seat_state: this.created.seat?.state }, this.state.textContent, this.color, onTeam);
   }
 }

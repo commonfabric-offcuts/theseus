@@ -2500,7 +2500,7 @@ const focusIn = (f, list) => { for (const [, name, fn] of f.events) if (name ===
 const drain = async () => { for (let n = 0; n < 6; n++) await new Promise(setImmediate); };
 
 test('a topic\'s manager adds team members and removes participants, and the composer offers the team and participants', async () => {
-  const f = fixture();
+  const f = fixture('https://fixture/?topic=t1', { setTimeout: () => 1, clearTimeout() {} });
   pickerApi(f);
   await f.initialize();
   await drain();
@@ -2510,10 +2510,11 @@ test('a topic\'s manager adds team members and removes participants, and the com
   await addToTopic(f.get('participants'), 'ally');
   assert.equal(walk(f.get('participants')).some(node => node.dataset?.id === 'tony'), false);
   assert.equal(walk(f.get('participants')).some(node => node.tagName === 'INPUT'), false);
+  f.pickers.topic.version += 1; // A commit on another device has yet to reach the page.
   await removeButton(f.get('participants'), 'fable').onclick();
   assert.deepEqual(sentOf(f, 'participation.set', 'topic_revision'),
-    [[3, { actor_id: 'ally', present: true }], [3, { actor_id: 'fable', present: false }], [4, { actor_id: 'fable', present: false }]],
-    'a remove sends present:false; sent at a revision the add had moved on, it is sent once more at the current one');
+    [[3, { actor_id: 'ally', present: true }], [4, { actor_id: 'fable', present: false }], [5, { actor_id: 'fable', present: false }]],
+    'a remove starts with the add receipt version and retries once after another device moves it on');
   assert.deepEqual(f.pickers.participants.map(row => row.actor_id), ['fixture-person', 'ally']);
   assert.ok(f.events.some(([kind]) => kind === 'request'), 'a change asks for fresh views');
   assert.equal(walk(f.get('participants')).find(node => node.className === 'notice').hidden, true);
