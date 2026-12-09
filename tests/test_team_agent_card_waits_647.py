@@ -68,6 +68,29 @@ class TeamAgentCardWaitsCase(ReaderCase):
         self.assertNotIn("agent-a", waits())
         self.assertEqual(waits()["agent-b"]["first"]["ask_id"], other)
 
+    def test_payload_only_preview_counts_on_both_surfaces_and_clears_on_accept(self):
+        preview = self.post("A preview without a separate wait", divergence_reason="A separate preview.")
+        cover = self.store.view("agent-a", "dossier_cover", {"message_id": preview})
+        self.committed(self.command("stack.cover",
+                                    {"payload": {"text": "Review the preview", "kind": "preview", "message_id": preview}},
+                                    target={"message_id": cover["root_id"]},
+                                    expected={"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+
+        def counts():
+            return self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]["waiting_by_author"]
+
+        before = self.team(topic_id="t1")["waiting_on_you"]["agent-a"]
+        self.assertEqual(counts()["agent-a"], {"count": 1, "first": preview})
+        self.assertEqual((before["count"], before["first"]["kind"], before["first"]["message_id"]), (1, "preview", preview))
+        day = self.store.view("owner", "workspace_team_agent_dossiers",
+                              {"workspace_id": "w1", "topic_id": "t1", "actor_id": "agent-a"})
+        self.assertEqual([row["reply_to"] for row in day["waiting"]["items"]], [preview])
+
+        self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": preview},
+                                    expected={"thumb_revision": 0}))
+        self.assertNotIn("agent-a", counts())
+        self.assertNotIn("agent-a", self.team(topic_id="t1")["waiting_on_you"])
+
     def test_grid_and_pills_share_waiting_dossiers_with_plain_messages_and_linked_questions(self):
         first = self.post("First piece of written feedback", intent="tell", addressees=["owner"],
                           divergence_reason="A separate dossier")

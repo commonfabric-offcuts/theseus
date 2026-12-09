@@ -251,8 +251,7 @@ def main():
                                         divergence_reason="The preview is a separate dossier.")
                     cover = case.store.view("agent-a", "dossier_cover", {"message_id": preview})
                     case.committed(case.command("stack.cover",
-                        {"payload": {"text": "Review the revised mock", "kind": "preview", "message_id": preview},
-                         "waiting": [{"text": "Review the revised mock", "default": "Keep the current layout", "message_id": preview}]},
+                        {"payload": {"text": "Review the revised mock", "kind": "preview", "message_id": preview}},
                         {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
                     answer = {"first": first, "other": other, "go": go, "preview": preview}
                 elif request["method"] == "agent-card-written-waits":
