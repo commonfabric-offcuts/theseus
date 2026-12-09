@@ -23,8 +23,22 @@
 3. Start the detached landing below. The worker runs
    `tools/landing/land_ordinary.sh ITEM CARRY_WORKTREE`. The machine acquires the
    landing lock and waits for existing test runs to end. It checks the
-   inputs, checks the whole Node comparison with live, and checks the inputs
-   again before merge and deploy. The final ordinary preflight checks the
+   inputs, checks the whole Node comparison with live, and runs the required
+   viewport checks on the exact clean carry before the final preflight. The
+   viewport phase runs the complete 390 × 844 WebKit phone-pan check with
+   the guard disabled for measurement and the desktop Chrome for Testing
+   window-fit check. The attempt keeps both native reports and logs, the
+   measured surfaces and elapsed time, and a receipt bound to the carry
+   commit and tree. If a browser is unavailable, any required surface is
+   missing, or either check fails, the landing stops before merge. A
+   diagnostic `--only` run cannot satisfy the phase. When adding a main
+   page or sheet, include it in the native phone-pan surface list. The
+   required checks target two minutes and thirty seconds together.
+   Set optional `viewport_chrome`, `viewport_playwright`, and
+   `viewport_webkit_browsers` paths in the landing configuration when
+   the machine uses a separate browser installation. The existing
+   release-check browser defaults apply when these paths are omitted.
+   The final ordinary preflight checks the
    offer against the current reading and holds. A changed live base needs a new carry and
    comparison. Development checks enter through
    `tools/lane_lock.py run --label LABEL -- COMMAND`.

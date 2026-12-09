@@ -340,8 +340,11 @@ projection, reused across pages of the same bound snapshot.
 
 The topic feed carries the same `dossier_exchange` identity and state for
 labelled groups in eligible dossiers. These rows also carry the visible
-message count, time range and continuation link, plus a preview of the latest
-agent reply. The browser requests this shape on its existing dossier-scoped
+message count, time range and continuation link, plus the first prose line
+of the newest visible agent reply with prose. The preview skips quotes and
+reply reasons. If a reply only has a basis, the preview uses the most recent
+earlier reply with prose and shows that reply's author. The browser requests
+this shape on its existing dossier-scoped
 pages with `exchange_layout: true`. It uses no independent exchange read.
 A dossier groups replies when it opens with complete membership and at least
 two labelled exchanges. If there are members left to load, the visit keeps

@@ -299,7 +299,7 @@ VIEWS = {
     "opening": {"opening_id"}, "openings": {"workspace_id", "cursor", "limit"},
     "retirement": {"retirement_id"},
     "workspace_members": {"workspace_id", "cursor", "limit"},
-    "workspace_team": {"workspace_id", "card_locations", "directory_count"},
+    "workspace_team": {"workspace_id", "card_locations", "directory_count", "topic_id"},
     "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor"},

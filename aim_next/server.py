@@ -1035,6 +1035,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise RequestError(503, "CAPABILITIES_UNAVAILABLE", "Whether the reader is a person or an agent could not be confirmed.")
             result = {"instance_id": self.server.instance_id, "actor": self.request_actor, "actor_kind": capabilities["actor_kind"],
                       "limits": capabilities["limits"], "authority": authority, "build": self.server.build.stamp}
+            if isinstance(capabilities.get("outline_version"), str):
+                result["outline_version"] = capabilities["outline_version"]
             if capabilities["actor_kind"] == "human" and self.request_actor == self.server.operator_actor:
                 result["people_admin"] = True
             if capabilities.get("operator_delegation") is True:
@@ -1053,6 +1055,11 @@ class Handler(BaseHTTPRequestHandler):
             elif self.person_request is not None:
                 result["links"] = {"origin": self.server.origin}
                 result['person'] = {'name': capabilities['actor_name']}
+            if self.person_request is not None:
+                # Identifies the same login across a server restart, where the
+                # bearer rotates. This value grants no access.
+                result["outline_session"] = hashlib.sha256(
+                    b"theseus outline session v1\0" + self.person_request.session_id.encode("ascii")).hexdigest()
             if self.server.read_admission is not None:
                 result["transport"] = {"read_admission": self.server.read_admission.capability()}
             # Offered only while the feed runs: an ended feed would only say so.

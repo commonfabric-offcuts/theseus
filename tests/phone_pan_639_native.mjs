@@ -20,6 +20,7 @@ await mkdir(output, { recursive: true });
 const dimensions = { width: 390, height: 844 };
 const guard = 'data-pan-guard';
 const results = [];
+let expectedCount;
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const child = spawn('/usr/bin/python3', ['-IB', join(dir, 'fixtures/phone_pan_639.py')]);
 const fixture = fixtureControl(child);
@@ -182,6 +183,7 @@ try {
       await composer.locator('.image-open').filter({ hasText: / · Ready$/ }).waitFor();
     }],
   ];
+  expectedCount = surfaces.length;
   browser = await webkit.launch();
   const context = await browser.newContext({ viewport: dimensions, deviceScaleFactor: 3, isMobile: true, hasTouch: true,
     colorScheme: 'light', reducedMotion: 'reduce' });
@@ -259,5 +261,5 @@ try {
   await writeFile(join(output, 'result.json'), JSON.stringify({ dimensions, results, fixtureExit }, null, 2) + '\n');
   assert.equal(fixtureExit.code, 0, fixture.errors());
 }
-if (!selection) assert.equal(results.length, 11, 'The complete run must measure all eleven surfaces.');
+if (!selection) assert.equal(results.length, expectedCount, 'The complete run must measure every configured surface.');
 assert.ok(results.length && results.every(row => row.passed), 'See the phone-width report on stdout.');

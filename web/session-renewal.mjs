@@ -94,7 +94,7 @@ export class SessionRenewal {
     this.api.token = token;
     const live = this.live();
     if (live) live.token = token;
-    this.adopted(token);
+    this.adopted(token, answer);
     return 'renewed';
   }
 }
