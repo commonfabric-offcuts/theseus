@@ -153,6 +153,17 @@ class OwnerSignalCase(ReaderCase):
                     "SELECT key FROM metadata WHERE key GLOB ?", (NOTICE + f"mention:{message}:*",)),
                     [(NOTICE + f"mention:{message}:other-reader",)])
 
+    def test_explicit_choice_for_shared_display_name_queues_only_that_person(self):
+        self.configure_second_wait_recipient()
+        self.sql("UPDATE actors SET name='Cynthia' WHERE id IN ('tony', 'other-reader')")
+        words = "@cynthia Please read this reply."
+        message = self.send(words, addressees=["other-reader"], intent="tell")["id"]
+        recorded, recipients = self.sql("SELECT body,addressees FROM messages WHERE id=?", (message,))[0]
+        self.assertEqual((recorded, json.loads(recipients)), (words, ["other-reader"]))
+        self.assertEqual(self.sql(
+            "SELECT key FROM metadata WHERE key GLOB ?", (NOTICE + f"mention:{message}:*",)),
+            [(NOTICE + f"mention:{message}:other-reader",)])
+
     def test_go_ahead_answer_queues_the_published_reply_for_its_human_asker(self):
         self.configure_second_wait_recipient()
         ask = self.committed(self.command("message.post", {

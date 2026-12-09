@@ -382,7 +382,8 @@ letters, digits, `_`, `.` and `-`, ended by a space, the end, or one of
 `, : ; ! ?` (a `.` ending it is not part of it). The first word that names no
 member ends them. The composer warns before Send when a leading @word
 matches nobody or matches more than one member. Choose opens To with the
-matching people first, so the writer can name one. If an ambiguous mention
+matching people first. The chosen person replaces the draft's recipients.
+If an ambiguous mention
 follows resolved leading names, the warning explains that those names
 must be removed before using Choose. The warning does not block sending.
 With no resolved leading name, the

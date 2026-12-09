@@ -1106,13 +1106,12 @@ export class Reader {
   addName(name, fromMention = false) {
     const editor = this.sessions?.reply;
     if (!editor || !this.writes(editor) || editor.adopting) return false;
-    const matches = fromMention ? this.input.chooseMention(name) : null;
-    if (fromMention && !matches) return false;
-    if (matches || !editor.draft.addressees.includes(name) && !(editor.offeredAddressees ?? []).includes(name)) {
-      const addressees = matches ? editor.draft.addressees.filter(id => !matches.includes(id)) : editor.draft.addressees;
-      editor.edit({ addressees: [...addressees, name], ...naming(editor.draft, this.own(editor), this.kindOf, this.answering()) });
-      this.callbacks.edit(editor); this.paintRecipients(); this.paintChoice();
-    }
+    if (fromMention) {
+      if (!this.input.chooseMention(name)) return false;
+    } else if (!editor.draft.addressees.includes(name) && !(editor.offeredAddressees ?? []).includes(name)) {
+      editor.edit({ addressees: [...editor.draft.addressees, name], ...naming(editor.draft, this.own(editor), this.kindOf, this.answering()) });
+    } else return true;
+    this.callbacks.edit(editor); this.paintRecipients(); this.paintChoice();
     return true;
   }
 

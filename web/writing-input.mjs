@@ -85,9 +85,13 @@ export class WritingInput {
   }
   chooseMention(name) {
     const problem = this.mentionProblem;
-    if (problem?.kind !== 'ambiguous' || problem.leading || !problem.matches.includes(name)) return null;
-    this.mentionChoice = { editor: this.currentEditor(), token: problem.token.toLowerCase(), name };
-    return problem.matches;
+    if (problem?.kind !== 'ambiguous' || problem.leading || !problem.matches.includes(name) || this.readOnly()) return false;
+    const editor = this.currentEditor();
+    // A leading mention names the whole audience, including in a reply.
+    editor.offerAddressees([]);
+    editor.edit({ addressees: [name] });
+    this.mentionChoice = { editor, token: problem.token.toLowerCase(), name };
+    return true;
   }
   caret() { return {start:this.field.selectionStart,end:this.field.selectionEnd}; }
   readOnly() {

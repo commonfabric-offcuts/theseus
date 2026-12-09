@@ -701,15 +701,14 @@ export class InlineComposer {
   addName(name, fromMention = false) {
     const p = this.presentation, editor = this.editor;
     if (this.agentDay || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) return false;
-    const matches = fromMention ? this.input.chooseMention(name) : null;
-    if (fromMention && !matches) return false;
-    if (matches || !editor.draft.addressees.includes(name)) {
+    if (fromMention) {
+      if (!this.input.chooseMention(name)) return false;
+    } else if (!editor.draft.addressees.includes(name)) {
       // Named writing defaults to Ask; adding names holds no private choice (whisper-choice.mjs).
-      const addressees = matches ? editor.draft.addressees.filter(id => !matches.includes(id)) : editor.draft.addressees;
-      editor.edit({ addressees: [...addressees, name], ...(this.cardReply ?
+      editor.edit({ addressees: [...editor.draft.addressees, name], ...(this.cardReply ?
         naming(editor.draft, this.names(editor), this.kindOf, { answeringWhisper: Boolean(p.source?.whisper) }) : {}) });
-      this.callbacks.edit(editor, p); this.paintRecipients(); this.paintChoice();
-    }
+    } else return true;
+    this.callbacks.edit(editor, p); this.paintRecipients(); this.paintChoice();
     return true;
   }
   removeName(name, p = this.presentation, editor = this.editor) {

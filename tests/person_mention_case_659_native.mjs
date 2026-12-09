@@ -133,6 +133,10 @@ try {
       await reader.getByText('@cynthi isn’t anyone in this topic.', { exact: true }).waitFor();
       await reply.fill('Please check the third proof.');
       await reader.locator('.mention-issue').waitFor({ state: 'hidden' });
+      await reply.fill('@cynthia Please read this reply.');
+      const replyId = await send(reply, reader.locator('#send-reply'), [other]);
+      assert.equal(await addressed(other, replyId), true, 'Choose replaces the reply’s offered recipient');
+      assert.equal(await addressed(cynthia, replyId), false, 'the other Cynthia receives no notice');
 
       assert.deepEqual(errors, []);
       console.log(`PASS ${theme} unresolved and ambiguous mentions, including inline and Reader replies`);
