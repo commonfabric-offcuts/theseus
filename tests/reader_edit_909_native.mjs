@@ -43,7 +43,23 @@ try {
     // A modified gesture retains selection and does not open Edit.
     const words = page.locator('#source-body > span').filter({ hasText: `Own Reader words ${width}` }).first();
     await words.dblclick({ modifiers: ['Alt'] }); assert.equal(await edit.isVisible(), false);
-    await words.click(); await edit.waitFor(); await focused('#message-edit-field');
+    const clickWords = async (target = words, clickCount = 1) => {
+      const point = await target.evaluate(element => {
+        const first = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+        const range = document.createRange();
+        range.setStart(first, 4);
+        range.collapse(true);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + .2, y: rect.top + rect.height / 2 };
+      });
+      await page.mouse.click(point.x, point.y, { clickCount });
+    };
+    if (await page.evaluate(() => getSelection()?.isCollapsed === false)) {
+      await clickWords();
+      assert.equal(await edit.isVisible(), false, 'a click while text is selected only clears the selection');
+      assert.equal(await page.evaluate(() => getSelection().toString()), '');
+    }
+    await clickWords(); await edit.waitFor(); await focused('#message-edit-field');
     assert.equal(await edit.inputValue(), body);
     assert.equal(await page.evaluate(() => window.getSelection().toString()), '');
     assert.equal(await page.locator('#reader').evaluate(el => el.open), true);
@@ -53,15 +69,16 @@ try {
     // Compare the existing menu opener and ending, then save through a text click.
     await more.click(); await page.getByRole('menuitem', { name: 'Edit', exact: true }).click(); await edit.waitFor();
     await page.keyboard.press('Escape'); await edit.waitFor({ state: 'hidden' }); await focused('#reader-menu');
-    await words.click(); await edit.waitFor(); await edit.fill(body + '\nChanged exactly');
+    await clickWords(); await edit.waitFor(); await edit.fill(body + '\nChanged exactly');
     await page.locator('#message-edit [data-act="save"]').click(); await edit.waitFor({ state: 'hidden' }); await focused('#reader-menu');
     assert.match(await page.locator('#source-body').innerText(), /Changed exactly/);
     await page.screenshot({ path: `${evidence}/saved-${width}.png` });
     // Other authors still select text; a double-click never starts our edit.
     await open(other.result.message_id);
-    await page.locator('#source-body > span').first().dblclick();
+    const otherWords = page.locator('#source-body > span').filter({ hasText: 'Another author selects these words normally.' }).first();
+    await clickWords(otherWords, 2);
     assert.equal(await edit.isVisible(), false);
-    assert.notEqual(await page.evaluate(() => window.getSelection().toString()), '');
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), 'Another');
     assert.deepEqual(errors, []);
     results.push({ width, passed: true, inputs: 'native mouse and keyboard', scope: 'Reader own/other text, link and copy controls, selection, shared Edit, Cancel/Escape/Save focus; narrow desktop viewport, no physical mobile claim' });
     await context.close(); page = null;
