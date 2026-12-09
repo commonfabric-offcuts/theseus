@@ -610,6 +610,16 @@ A preview or day summary may omit `cover_root_id` to fit its response byte limit
 
 ### One agent’s view
 
+In a popped-out message or cover, press an agent’s name pill to see their
+status, the oldest wait you can answer, their queue and their two latest
+outputs. Agent view opens the full agent day from that topic. The card paints
+before fetching the work link and outputs, which fill reserved rows using
+the existing background Team reads for that agent. The card can reuse a
+recent agent detail already read by the topic’s Agents grid at the same
+live reading position. Work links use the readable topic named by the
+current hosted turn. A turn without a visible work location can still show
+that the agent is working.
+
 Press an agent’s pill in the topic header or an Agents card to see that
 agent’s work in place of the feed. The header and activity panels reuse the
 Team status, queue, recent outputs and calendar. The message box sends a new
