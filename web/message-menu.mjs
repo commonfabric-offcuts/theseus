@@ -441,14 +441,16 @@ export class MessageMenu {
     if (clip) top = Math.max(clip.top, top);
     const topEdge = Math.max(floor, clip?.top ?? 4);
     const card = cardIn(this.lit);
-    for (const kept of [card.querySelector(':scope > .message-author .replied-mark'),
-      card.querySelector(':scope > .message-folded > .folded-thumb'),
-      card.querySelector(':scope > .message-author.message-window-header > .message-window-controls')]) {
+    const avoid = kept => {
       const mark = kept?.getBoundingClientRect();
       if (mark?.width && mark.right > left && mark.left < left + width && mark.bottom > top && mark.top < top + height) {
         top = mark.top - height - 2 >= topEdge ? mark.top - height - 2 : floor > 4 ? box.bottom + 2 : mark.bottom + 2;
       }
+    };
+    for (const kept of [card.querySelector(':scope > .message-author .replied-mark'), card.querySelector(':scope > .message-folded > .folded-thumb')]) {
+      avoid(kept);
     }
+    avoid(card.querySelector(':scope > .message-author.message-window-header > .message-window-controls'));
     this.bar.style.left = `${left}px`;
     this.bar.style.top = `${top}px`;
   }
