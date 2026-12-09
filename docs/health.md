@@ -145,7 +145,10 @@ runner also checks on its one-minute Health sample. The first hold over
 Tell with the writer, hold duration, time, and the release that was Live at
 that time. When the release has a card or a dossier, the Tell links to it.
 Later holds over 500 ms keep the incident open. Ten quiet minutes clear the
-Health alert and send one recovery Tell. The recent one-minute contention
+Health alert and send one recovery Tell. A writer marks its sample pending
+before releasing SQLite. Health leaves the incident and its sample
+position alone while an earlier writer still has a sample to publish, and
+rechecks when those samples are available. The recent one-minute contention
 line keeps its existing measurement window.
 
 The Signal queue lists each configured person's counts for waiting, sending,

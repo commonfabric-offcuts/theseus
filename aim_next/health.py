@@ -917,7 +917,8 @@ class Health:
             moments.append(runner["tell_ms"])
         if "database_writes" in reds:
             due = reds["database_writes"]["last_ms"] + write_hold_alerts.QUIET_MS + write_hold_alerts.RECOVERY_GRACE_MS
-            moments.append(due if due > now else now + MINUTE_MS)
+            # Keep the next retry stable across the server's five-second polls.
+            moments.append(due if due > now else (now // MINUTE_MS + 1) * MINUTE_MS)
         return min(moments) if moments else None
 
     def _write_hold_notices(self, db, now, workspace_id):

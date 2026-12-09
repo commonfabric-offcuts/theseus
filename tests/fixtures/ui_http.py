@@ -1378,13 +1378,12 @@ def main():
                                              {"payload": payload, "divergence_reason": "An isolated release for Health"},
                                              {"topic_id": "t1"})["result"]
                         elif action == "hold":
-                            hold = WriteHold()
+                            hold = WriteHold(path)
                             with sqlite3.connect(path) as db:
                                 hold.begin(db)
                                 time.sleep(1.5)
-                                db.commit()
-                                hold.released()
-                            hold.publish(path, "command")
+                                hold.commit(db)
+                            hold.publish("command")
                             answer = {"hold_ms": hold.hold_ms}
                         elif action == "clear":
                             now = int(time.time() * 1000) + 601_000

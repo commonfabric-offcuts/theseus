@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from aim_next import cli
-from aim_next.database_contention import record_write
+from aim_next.database_contention import WriteHold, record_write
 from aim_next.health import FAILING_AFTER, HANDOVER_MS, WHY, machine_load as _real_machine_load, report_lines, why_words
 from aim_next.profile import write_profile
 from aim_next.runner import RunnerError
@@ -1441,6 +1441,54 @@ class CommandLineCase(HealthCase):
 
 @own_cases
 class WriteHoldHealthCase(PipelineCase):
+    def test_pending_publication_keeps_an_incident_open_across_out_of_order_holds(self):
+        self.committed(self.on(ships_in_releases=True))
+        start = int(time.time()) * 1000 - 602_000
+
+        def settle(at):
+            with mock.patch("aim_next.delivery._now_ms", return_value=at):
+                receipt = self.store.settle_health_due(at)
+                return receipt["status"], self.store.view("owner", "health", {})["database_write_incident"]
+
+        def notices():
+            return self.sql("SELECT body FROM messages WHERE author_id='theseus' AND "
+                            "(body LIKE 'Health: %held the database%' OR body LIKE 'Health: Database write holds%')")
+
+        def released(at, duration):
+            hold = WriteHold(self.path)
+            with sqlite3.connect(self.path) as db:
+                with mock.patch("aim_next.database_contention.time.monotonic_ns", side_effect=(0, duration * 1_000_000)):
+                    hold.begin(db)
+                    with mock.patch("aim_next.database_contention.time.time", return_value=at / 1000):
+                        hold.commit(db)
+            self.addCleanup(hold.publish, "runner")
+            return hold
+
+        record_write(self.path, "command", 1500, clock=lambda: start / 1000)
+        initial_status, initial_incident = settle(start)
+        self.assertEqual(initial_status, "settled")
+        self.assertEqual(len(notices()), 1)
+
+        # The 600 ms hold began before the recovery threshold, but its
+        # publisher is delayed until after both the newer write and settlement.
+        earlier = released(start + 600_100, 600)
+        later = released(start + 601_700, 1500)
+        later.publish("read_exposure")
+        pending_status, pending_incident = settle(start + 601_700)
+        self.assertEqual(pending_status, "writes_pending")
+        self.assertEqual(pending_incident, initial_incident)
+        self.assertEqual(len(notices()), 1)
+
+        earlier.publish("runner")
+        settled_status, settled_incident = settle(start + 601_700)
+        self.assertEqual(settled_status, "settled")
+        self.assertEqual(settled_incident, initial_incident)
+        self.assertEqual(len(notices()), 1)
+        with mock.patch("aim_next.delivery._now_ms", return_value=start + 1_201_950):
+            self.assertEqual(self.store.settle_health_due(start + 1_201_950)["status"], "settled")
+            self.assertNotIn("database_write_incident", self.store.view("owner", "health", {}))
+        self.assertEqual(len(notices()), 2)
+
     def test_slow_writes_post_one_notice_and_recover_after_ten_quiet_minutes(self):
         from test_release_cards_1288 import payload
 

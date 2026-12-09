@@ -182,7 +182,7 @@ class LiveFeed:
         try:
             # The watch is open before this first read, so no commit falls between them.
             dirty, due = True, None
-            write_check_at, write_revision = time.monotonic(), None
+            write_check_at, write_revision, write_retry = time.monotonic(), None, False
             while True:
                 if dirty:
                     read = self._settled_seq()
@@ -203,12 +203,15 @@ class LiveFeed:
                     if now >= write_check_at:
                         write_check_at = now + WRITE_NOTICE_POLL_SECONDS
                         revision = slow_write_revision(self.db_path)
-                        if revision is not None and revision != write_revision:
+                        if write_retry or (revision is not None and revision != write_revision):
                             told = self._due_came(delivery._now_ms())
                             if told is False:
                                 break
-                            if told not in ("early", "untold"):
+                            if told == "writes_pending":
+                                write_retry = True
+                            elif told not in ("early", "untold"):
                                 write_revision = revision
+                                write_retry = False
                             if told == "settled":
                                 dirty = True
                                 continue
@@ -228,6 +231,8 @@ class LiveFeed:
                     told = self._due_came(due)
                     if told is False:
                         break
+                    if told == "writes_pending":
+                        write_retry = True
                     # Told, or Core could not be told: either way the read after
                     # the next commit decides (an act moves the moment on).
                     if told != "early":
@@ -286,7 +291,7 @@ class LiveFeed:
                 stopped = self.stopped
         if stopped:
             return False
-        if status not in (None, "early"):
+        if status not in (None, "early", "writes_pending"):
             self.due_told = due
         return status if status is not None else "untold"
 

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from aim_next.database_contention import ReadWaits, longest_write, read_refusals, record_write, slow_writes
+from aim_next.database_contention import ReadWaits, longest_write, read_refusals, record_write, slow_writes, write_settlement
 from aim_next.server import AIMHTTPServer, BusyAnswers, ReadAdmission, RequestError
 
 
@@ -123,3 +123,18 @@ class DatabaseContentionCase(unittest.TestCase):
             record_write(path, 'runner', 1600, clock=lambda: 61)
             record_write(path, 'command', 600, clock=lambda: 60)
             self.assertEqual(slow_writes(path, 61_000), {60_000: ['command', 600], 61_000: ['runner', 1600]})
+
+    def test_interruption_after_lock_acquisition_does_not_leave_the_gate_held(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'sample.sqlite3'
+            flock = fcntl.flock
+
+            def interrupted(lock, mode):
+                flock(lock, mode)
+                raise KeyboardInterrupt
+
+            with patch("aim_next.database_contention.fcntl.flock", side_effect=interrupted):
+                with self.assertRaises(KeyboardInterrupt), write_settlement(path):
+                    self.fail('the interrupted acquisition must propagate')
+            with write_settlement(path) as ready:
+                self.assertTrue(ready)

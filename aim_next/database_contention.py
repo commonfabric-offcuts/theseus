@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """Bounded local aggregates for the Health page."""
 
+from contextlib import contextmanager
 import fcntl
 import json
 import math
@@ -146,6 +147,33 @@ def _slow_filename(path):
     return Path(str(path) + '.slow-write-holds')
 
 
+def _publication_gate(path, kind):
+    try:
+        opened = open(str(_slow_filename(path)) + '.pending', 'a+b',
+                      opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600))
+    except OSError:
+        return None
+    try:
+        fcntl.flock(opened, kind | fcntl.LOCK_NB)
+    except BaseException as error:
+        opened.close()
+        if isinstance(error, OSError):
+            return None
+        raise
+    return opened
+
+
+@contextmanager
+def write_settlement(path):
+    """Called under SQLite's write lock, so a new publisher cannot start."""
+    opened = _publication_gate(path, fcntl.LOCK_EX)
+    try:
+        yield opened is not None
+    finally:
+        if opened is not None:
+            opened.close()
+
+
 def slow_write_revision(path):
     """Cheap server wake hint. The samples themselves are read at settlement."""
     try:
@@ -198,9 +226,9 @@ def _record_slow_write(path, category, hold_ms, at_ms, now_ms):
         pass
 
 
-def record_write(path, category, hold_ms, clock=time.time, *, released_at=None):
+def record_write(path, category, hold_ms, clock=time.time, *, released_at=None, sample_slow=True):
     """Publish a completed hold after releasing the database lock."""
-    if hold_ms > RECOVERY_HOLD_MS:
+    if sample_slow and hold_ms > RECOVERY_HOLD_MS:
         now = clock()
         observed = now if released_at is None else released_at
         _record_slow_write(path, category, hold_ms, int(observed * 1000), int(max(now, observed) * 1000))
@@ -223,21 +251,46 @@ def record_write(path, category, hold_ms, clock=time.time, *, released_at=None):
 class WriteHold:
     """Time from SQLite granting BEGIN IMMEDIATE to a completed release."""
 
-    def __init__(self):
+    def __init__(self, path):
+        self.path = path
         self.started_ns = None
         self.hold_ms = None
         self.released_at = None
+        self._pending = None
 
     def begin(self, db):
         db.execute("BEGIN IMMEDIATE")
         self.started_ns = time.monotonic_ns()
 
-    def released(self):
-        if self.started_ns is not None and self.hold_ms is None:
+    def commit(self, db):
+        self._release(db.commit)
+
+    def rollback(self, db):
+        self._release(db.rollback)
+
+    def _release(self, finish):
+        measured = self.started_ns is not None and self.hold_ms is None
+        if measured and self._pending is None:
+            # Register while SQLite's writer is held. Other writers may commit
+            # while this one publishes, but settlement cannot pass this gate.
+            self._pending = _publication_gate(self.path, fcntl.LOCK_SH)
+        finish()
+        if measured:
             self.hold_ms = round((time.monotonic_ns() - self.started_ns) / 1_000_000)
             if self.hold_ms > RECOVERY_HOLD_MS:
                 self.released_at = time.time()
+            else:
+                self._close_publication()
 
-    def publish(self, path, category):
-        if self.hold_ms is not None:
-            record_write(path, category, self.hold_ms, released_at=self.released_at)
+    def _close_publication(self):
+        if self._pending is not None:
+            self._pending.close()
+            self._pending = None
+
+    def publish(self, category):
+        try:
+            if self.hold_ms is not None:
+                record_write(self.path, category, self.hold_ms, released_at=self.released_at,
+                             sample_slow=self._pending is not None)
+        finally:
+            self._close_publication()
