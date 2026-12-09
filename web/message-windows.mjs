@@ -465,7 +465,8 @@ export class MessageWindows {
     sheet.replaceWith(line);
     body.append(sheet, index.since, index.stream);
     index.record = new DossierWindowRecord({
-      id: rootId, body, stream: index.stream, viewer: this.viewer, unread: this.unread, writing: this.writing,
+      id: rootId, body, stream: index.stream, heading: index.since,
+      viewer: this.viewer, unread: this.unread, writing: this.writing,
       current: () => this.current() && this.windows.get(key) === index && !index.folded,
       reading: () => this.scheduleReading(),
     });

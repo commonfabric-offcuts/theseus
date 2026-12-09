@@ -40,7 +40,7 @@ function windowExchangeItems(items, folded) {
 }
 
 export class DossierWindowRecord {
-  constructor({ id, body, stream, viewer, unread, writing, current, reading }) {
+  constructor({ id, body, stream, heading, viewer, unread, writing, current, reading }) {
     Object.assign(this, { id, body, stream, viewer, unread, writing, current, reading });
     this.doc = body.ownerDocument;
     this.ids = new Set();
@@ -54,8 +54,8 @@ export class DossierWindowRecord {
     this.toggle.hidden = this.record.hidden = true;
     this.toggle.setAttribute('aria-controls', this.record.id);
     this.toggle.onclick = () => this.show(this.record.hidden);
-    body.insertBefore(this.toggle, stream);
-    body.insertBefore(this.record, stream);
+    body.insertBefore(this.toggle, heading);
+    body.insertBefore(this.record, heading);
 
     const interrupt = () => {
       this.gesture++;

@@ -207,9 +207,17 @@ try {
         same: node === window.originalWorkshopDraft, text: node.value, start: node.selectionStart, end: node.selectionEnd,
       })), { same: true, text: words, start: 2, end: 8 });
       await body.evaluate(node => { node.scrollTop = 0; });
+      await toggle.blur();
       await page.screenshot({ path: join(output, label + '-open.png') });
       await toggle.press('Enter');
       await record.waitFor({ state: 'hidden' });
+      await toggle.blur();
+      assert.deepEqual(await toggle.evaluate(button => {
+        const heading = button.parentElement.querySelector('.cover-window-since');
+        const style = getComputedStyle(button);
+        return { beforeUnread: Boolean(button.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING),
+          border: style.borderTopWidth, outline: style.outlineStyle };
+      }), { beforeUnread: true, border: '0px', outline: 'none' });
       await page.screenshot({ path: join(output, label + '-closed.png') });
       const arrivalRead = receiptFor(arrival);
       await row(arrival, stream).scrollIntoViewIfNeeded();
