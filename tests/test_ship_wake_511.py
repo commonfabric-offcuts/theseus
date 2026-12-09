@@ -259,6 +259,31 @@ class ShipWakeCase(QueueWakeFixture):
         changed, = self.claims()
         self.assertEqual(changed["builder_wake"]["next_item"]["number"], new_item)
 
+    def test_freeze_offer_accepts_a_title_at_the_pipeline_limit(self):
+        title = "é" * 240 + "x" * 20
+        ready = self.add_next(title)
+        self.clear(BUILDER)
+        self.freeze(self.original)
+        claim, = self.claims()
+        wake_adapter._claim(claim)
+        self.assertEqual(claim["builder_wake"]["next_item"], {"number": ready, "title": title})
+
+    def test_finishing_the_source_piece_leaves_the_free_lane_offer_open(self):
+        ready = self.add_next("First offered item")
+        self.clear(BUILDER)
+        self.freeze(self.original)
+        claim, = self.claims()
+        self.hand(claim, "first-offer")
+        self.end("first-offer")
+        target = {"piece_id": self.original}
+        revision = self.store.view("owner", "pipeline_freeze", target)["piece_revision"]
+        self.committed(self.command("pipeline.piece_finish", {}, target, {"piece_revision": revision}))
+        self.move_item(ready, section="later")
+        next_item = self.add_next("Offered after the piece finished")
+        changed = self.claims()
+        self.assertEqual(len(changed), 1)
+        self.assertEqual(changed[0]["builder_wake"]["next_item"]["number"], next_item)
+
     def test_older_delivered_offer_can_wake_a_lane_for_a_changed_next(self):
         ready = self.add_next("Offered by the old runner")
         source = self.topic("legacy-offer-next", BUILDER)

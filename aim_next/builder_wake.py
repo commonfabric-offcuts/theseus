@@ -272,15 +272,9 @@ def _next_offer(store, db, actor):
             ready[workspace] = item
     previous = queue_wake._record(db, CLAIM + actor)
     for workspace in sorted(ready.keys() & handoffs.keys()):
+        # The recorded handoff belongs to the lane. Its source piece can
+        # finish while the lane stays free, so only taking work clears it.
         handoff = handoffs[workspace]
-        row = db.execute(
-            "SELECT p.topic_id FROM pipeline_pieces p JOIN topics t ON t.id=p.topic_id "
-            "JOIN pipeline_stage_entries e ON e.piece_id=p.id AND e.left_ms IS NULL "
-            "WHERE p.id=? AND p.workspace_id=? AND t.archived=0 AND t.state<>'done' "
-            "AND (e.stage_id<>'build' OR e.seq=?)",
-            (handoff["piece"], workspace, handoff["entry"])).fetchone()
-        if row is None or store._clock_state(db, handoff["piece"])["lane"] != actor:
-            continue
         event = f"handoff-{handoff['entry']}"
         offer = _lane_offer(db, actor, schedule, previous, workspace, ready[workspace],
                             event, handoff["at_ms"], handed.get(workspace, {}))
