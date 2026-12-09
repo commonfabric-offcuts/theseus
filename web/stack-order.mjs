@@ -315,6 +315,29 @@ export function importantOpenMessages(stack, { viewer = null, unread = () => fal
   return keep;
 }
 
+// An arrival takes one snapshot of the visible conversation. Read receipts
+// between arrivals can release a card for the next snapshot, never this one.
+export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () => false }) {
+  const recent = [stack.head, ...stack.replies];
+  if (!recent.some(item => arrivals.has(item.id))) return null;
+  recent.sort((a, b) => b.seq - a.seq);
+  const newest = recent[0];
+  const own = recent.find(item => item.author_id === viewer);
+  const authors = new Set(), newestRead = new Set(), keep = new Set([newest.id]);
+  for (const item of recent) {
+    const fresh = unread(item);
+    if (fresh || inUse(item)) keep.add(item.id);
+    if ((own && item.seq <= own.seq) || item.author_id === viewer) continue;
+    if (authors.size < 3) authors.add(item.author_id);
+    if (authors.has(item.author_id) && !fresh && !newestRead.has(item.author_id)) {
+      newestRead.add(item.author_id);
+      keep.add(item.id);
+    }
+  }
+  if (own && recent.some(item => keep.has(item.id) && item.reply_to === own.id)) keep.add(own.id);
+  return new Set(recent.filter(item => !keep.has(item.id)).map(item => item.id));
+}
+
 // Whether a reply shows at the stack's level. A reader's stars stay visible;
 // kept(item) holds replies that were unread or starred when this partial view
 // drew them (reply-stacks.mjs). A fold never decides this:
