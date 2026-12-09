@@ -327,12 +327,10 @@ export class WindowAgentCard {
     let cap = 0;
     if (height <= belowRoom) y = below;
     else if (height <= aboveRoom) y = top - height - 4;
-    else if (belowRoom >= minimumWindowRoom) {
-      y = below;
-      cap = belowRoom;
-    } else if (aboveRoom >= minimumWindowRoom) {
-      y = top - aboveRoom - 4;
-      cap = aboveRoom;
+    else if (Math.max(belowRoom, aboveRoom) >= minimumWindowRoom) {
+      const useAbove = aboveRoom > belowRoom;
+      cap = useAbove ? aboveRoom : belowRoom;
+      y = useAbove ? top - cap - 4 : below;
     }
     const capped = Boolean(cap) || Boolean(surface && contentHeight > viewportHeight);
     style.maxHeight = cap ? cap + 'px' : '';

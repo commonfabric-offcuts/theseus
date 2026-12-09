@@ -127,3 +127,10 @@ test('a short window keeps the action available when the card is capped by the v
   assert.equal(style.capped, true);
   assert.equal(style.scrollPaddingBlockEnd, 'calc(24px + 1.2rem)');
 });
+
+test('the capped card uses the larger space when neither side fits the whole card', () => {
+  const style = placedCard(windowAt(286, 564), undefined, { left: 124, top: 410, bottom: 433 });
+  assert.equal(style.top, '101px');
+  assert.equal(style.maxHeight, '305px');
+  assert.equal(style.capped, true);
+});
