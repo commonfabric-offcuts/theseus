@@ -333,6 +333,16 @@ window references protect cards during the fold. Opening the Record still
 groups folded messages by exchange where the dossier has named exchanges.
 The fold is a page presentation choice and writes no Core message acts.
 
+The visible reading position holds as those earlier cards fade for 140 ms
+and their space closes over 260 ms. The newest visible card in the dossier
+is the anchor when its top is in view. Otherwise the first visible item
+that stays on the page is the anchor. Reduced motion folds immediately.
+Within 120 pixels of the bottom, an arriving card glides into view when
+the reader is free to follow. Farther up, the pill above the composer
+counts new cards below the viewport. Pressing it scrolls to the bottom,
+where the count clears. Reading receipts still use the exposed page or
+pop-out window, including which windows cover the card.
+
 An agent labels a public reply through `message.post` with `exchange` and
 optionally `continues`, a member of an earlier exchange. Core writes the
 shared label and its initial revision in `message_exchanges` in the same
