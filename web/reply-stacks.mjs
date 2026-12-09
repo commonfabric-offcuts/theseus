@@ -1995,7 +1995,7 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }) {
     ? Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index)) : [];
   const held = item => {
     const entry = byId.get(item.id);
-    return state.writing.has(item.id) || entry?.dataset.windowReference !== undefined ||
+    return state.writing.has(item.id) || state.on?.writingSource?.(item.id) || entry?.dataset.windowReference !== undefined ||
       item.yours?.note === true || item.acts?.starred === true;
   };
   const ids = arrivals && foldReadOnArrival(stack, arrivals, {
