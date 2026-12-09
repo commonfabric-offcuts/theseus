@@ -12,14 +12,13 @@ import test_topic_images
 from tools.ci_known_reds import read_json
 
 
-FIXTURES = Path(__file__).parent / "fixtures"
 ARTIFACT = "https://claude.ai/artifact/sketch"
 PREVIEW = "https://fixture.test/preview/one"
 
 
 class ParserCase(unittest.TestCase):
     def test_core_matches_browser_fixture(self):
-        for case in read_json(FIXTURES / "shared_message_links.json"):
+        for case in read_json(Path(__file__).parent / "./fixtures/shared_message_links.json"):
             with self.subTest(name=case["name"]):
                 found = [dict(url=url, title=title, kind=kind, position=index)
                          for url, title, kind, index in message_links(case["body"])]
