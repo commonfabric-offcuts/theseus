@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import sqlite3
 
+from .message_links import MESSAGE_LINK_DOWN, MESSAGE_LINK_SCHEMA, backfill_message_links
 from .dossier_move import IMAGE_EDIT_DOWN, IMAGE_EDIT_UP, MOVE_SCHEMA, MOVE_DOWN, MOVE_OCCUPIED
 from .dossier_tags import (TAG_SCHEMA, TAG_DOWN, TAG_OCCUPIED,
                            RESOURCE_TAG_SCHEMA, RESOURCE_TAG_DOWN, RESOURCE_TAG_OCCUPIED,
@@ -62,6 +63,7 @@ from .outcome_kind import KINDS_DOWN, KINDS_SCHEMA
 from .health import HEALTH_BACKFILL, HEALTH_DOWN, HEALTH_OCCUPIED, HEALTH_SCHEMA
 from .health_watchers import POST_ANSWER_DOWN, POST_ANSWER_OCCUPIED, POST_ANSWER_UP, WATCHER_DOWN, WATCHER_UP
 from .reactions import REACTION_DOWN, REACTION_OCCUPIED, REACTION_SCHEMA
+from .emoji_reactions import EMOJI_DOWN, EMOJI_OCCUPIED, EMOJI_UP
 from .outline_order import (ORDER_DOWN, ORDER_OCCUPIED, ORDER_SCHEMA, TOPIC_POSITION_DOWN,
                             TOPIC_POSITION_OCCUPIED, TOPIC_POSITION_SCHEMA)
 from .stacks import (ACT_DOWN, ACT_OCCUPIED, ACT_SCHEMA, FOLD_DOWN, FOLD_OCCUPIED, FOLD_UP, ASIDE_UP, ASIDE_DOWN, ASIDE_OCCUPIED,
@@ -303,6 +305,9 @@ STEPS = (
     ("92", "93", WATCHER_UP, WATCHER_DOWN, None),
     ("93", "94", POST_ANSWER_UP, POST_ANSWER_DOWN, POST_ANSWER_OCCUPIED),
     ("94", "95", IMAGE_EDIT_UP, IMAGE_EDIT_DOWN, None),
+    ("95", "96", MESSAGE_LINK_SCHEMA + [backfill_message_links], MESSAGE_LINK_DOWN, None),
+    # Item 434. Even a taken-back emoji keeps its revision across restarts.
+    ("96", "97", EMOJI_UP, EMOJI_DOWN, EMOJI_OCCUPIED),
 )
 
 

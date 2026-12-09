@@ -71,7 +71,10 @@ class RequestedArchive(StackCase):
         wrong_author = self.request("Archive %s" % root, reader="other-reader")
         wrong_agent = self.request("Archive %s" % root, agent="agent-b")
         other_spelling = self.request("Archıve %s" % root)
-        wrong_link = self.request("Archive [A dossier](/?topic=elsewhere&message=%s)" % root)
+        # Older stored requests may still have an incorrect topic in their link.
+        words = "Archive [A dossier](/?topic=elsewhere&message=%s)" % root
+        with patch("aim_next.Store._checked_message_words", return_value=words, create=True):
+            wrong_link = self.request(words)
         for target, message, reader in ((other, request, "owner"), (root, quote, "owner"),
                                          (root, negation, "owner"), (root, wrong_author, "owner"),
                                          (root, wrong_agent, "owner"), (root, wrong_link, "owner"),

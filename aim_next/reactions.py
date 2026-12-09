@@ -44,7 +44,8 @@ import json
 from .whispers import visible
 from .contract import READABLE, Refusal, _identifier, _prefix, _revision
 from .delivery import _now_ms
-from .message_edit import current_words, edited, is_held, revision
+from .emoji_reactions import normalize_emoji
+from .message_edit import current_words, edited, held_refusal, is_held, revision
 from .outcome_asks import held_ask, record_ask
 from .standing_conversation import is_conversation
 from .removal import value as removal_value
@@ -153,11 +154,19 @@ class Reactions:
         if pending is not None:
             self._acknowledge(db, actor, pending)
         cleared = self._clear_mark(db, actor, message) if reads else None
-        version = db.execute("SELECT SUM(revision) FROM message_reactions WHERE message_id=?", (message["id"],)).fetchone()[0]
-        for reader in self._message_readers(db, message, actor):
-            self._change(db, "actor", reader, "reaction", message["id"], version)
+        version = self._publish_reactions(db, message, actor)
         # Whether this act read the message for the reactor: a page places its New line afresh only then.
         return version, pending is not None or cleared is not None, cleared
+
+    def _publish_reactions(self, db, message, actor):
+        message_id = message["id"]
+        version = db.execute(
+            "SELECT coalesce(sum(revision),0) FROM ("
+            "SELECT revision FROM message_reactions WHERE message_id=?1 UNION ALL "
+            "SELECT revision FROM message_emoji_reactions WHERE message_id=?1)", (message_id,)).fetchone()[0]
+        for reader in self._message_readers(db, message, actor):
+            self._change(db, "actor", reader, "reaction", message_id, version)
+        return version
 
     def _clear_mark(self, db, actor, message):
         """Clears actor's mark on message, as message.mark clearing it does (the next revision, a `mark` change), and
@@ -191,6 +200,40 @@ class Reactions:
                           "WHERE d.message_id=?2 AND d.answer_id IS NULL AND r.reason='addressed'",
                           (message["topic_id"], message["id"])).fetchall()
         return list(dict.fromkeys([row[0] for row in rows] + [actor]))
+
+    def _command_message_react(self, db, actor, envelope):
+        args = envelope["args"]
+        if set(args) != {"emoji", "reacted"} or not isinstance(args["reacted"], bool):
+            raise Refusal("INVALID_ARGUMENT", "Name one emoji and whether it is present")
+        emoji = normalize_emoji(args["emoji"])
+        if emoji == "👍":
+            raise Refusal("INVALID_ARGUMENT", "Use message.thumb for a plain thumbs-up")
+        message = self._reacted_message(db, actor, envelope["target"])
+        message_id = message["id"]
+        if message["author_id"] == actor or removal_value(db, message_id) is not None:
+            raise Refusal("INVALID_ARGUMENT", "Choose someone else's active message")
+        now = _now_ms()
+        if self._actor(db, actor)["kind"] == "agent" and is_held(db, message_id, now):
+            raise held_refusal(message_id)
+        key = (message_id, emoji, actor)
+        row = db.execute("SELECT revision FROM message_emoji_reactions WHERE message_id=? AND emoji=? AND actor_id=?", key).fetchone()
+        current = row["revision"] if row else 0
+        _revision(envelope["expected"], "emoji_revision", current)
+        reacted = args["reacted"]
+        changed = reacted != bool(current % 2)
+        affected = []
+        if changed:
+            current += 1
+            db.execute("INSERT INTO message_emoji_reactions(message_id,emoji,actor_id,at_ms,revision) VALUES (?,?,?,?,?) "
+                       "ON CONFLICT(message_id,emoji,actor_id) DO UPDATE SET at_ms=excluded.at_ms,revision=excluded.revision",
+                       (*key, now, current))
+            version = self._publish_reactions(db, message, actor)
+            affected = [{"kind": "reaction", "id": message_id, "version": version}]
+        else:
+            version = self._reactions_of(db, actor, [message_id]).get(message_id, EMPTY)["version"]
+        result = {"message_id": message_id, "topic_id": message["topic_id"], "seq": message["seq"], "emoji": emoji,
+                  "reacted": reacted, "emoji_revision": current, "reaction_version": version, "changed": changed}
+        return result, affected
 
     def _command_message_thumb(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
@@ -467,10 +510,26 @@ class Reactions:
         # reactions still carry the registered name.
         for row in db.execute("SELECT r.message_id,r.actor_id,r.kind,r.value,r.at_ms,r.revision,"
                               "CASE WHEN a.enabled=0 THEN substr(CAST(a.name AS BLOB),1,1025) END AS actor_name "
-                              "FROM message_reactions r INDEXED BY message_reaction_rows JOIN actors a ON a.id=r.actor_id "
-                              "WHERE r.message_id IN (%s) ORDER BY r.message_id,r.at_ms,r.actor_id" % marks, list(ids)):
+                              "FROM (SELECT message_id,actor_id,kind,value,at_ms,revision "
+                              "FROM message_reactions INDEXED BY message_reaction_rows WHERE message_id IN (%s) "
+                              "UNION ALL SELECT message_id,actor_id,'emoji',emoji,at_ms,revision "
+                              "FROM message_emoji_reactions WHERE message_id IN (%s)) r "
+                              "JOIN actors a ON a.id=r.actor_id ORDER BY r.message_id,r.at_ms,r.actor_id"
+                              % (marks, marks), (*ids, *ids)):
             entry = found.setdefault(row["message_id"], {"version": 0, "thumbs": [], "answers": [], "thumb_revision": 0, "answer_revision": 0})
             entry["version"] += row["revision"]
+            if row["kind"] == "emoji":
+                emoji = row["value"]
+                entries = entry.setdefault("emoji", [])
+                revisions = entry.setdefault("emoji_revisions", {})
+                if row["actor_id"] == actor:
+                    revisions[emoji] = row["revision"]
+                if row["revision"] % 2 and removal_value(db, row["message_id"]) is None:
+                    reaction = {"emoji": emoji, "actor_id": row["actor_id"], "at_ms": row["at_ms"]}
+                    if row["actor_name"] is not None:
+                        reaction["actor_name"] = _prefix(row["actor_name"])[0]
+                    entries.append(reaction)
+                continue
             if row["actor_id"] == actor:
                 entry[row["kind"] + "_revision"] = row["revision"]
             if row["kind"] == "thumb" and row["revision"] % 2 == 1:
@@ -512,3 +571,18 @@ class Reactions:
             raise Refusal("FORBIDDEN", "No readable source")
         return {"instance_id": self.instance_id, "message_id": row["id"], "topic_id": row["topic_id"], "go_ahead": bool(row["go_ahead"]),
                 "reactions": self._reactions_of(db, actor, [row["id"]]).get(row["id"], dict(EMPTY))}
+
+    def _view_emoji_suggestions(self, db, actor, args):
+        # Only the picker asks for this aggregate. Count public reactions in
+        # readable topics without walking message history or exposing whispers.
+        rows = db.execute(
+            "SELECT r.emoji,count(*) AS uses FROM message_emoji_reactions r INDEXED BY active_emoji "
+            "CROSS JOIN messages m ON m.id=r.message_id CROSS JOIN topics t ON t.id=m.topic_id "
+            "CROSS JOIN workspaces w ON w.id=t.workspace_id "
+            "WHERE r.revision%2=1 AND m.private_to IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM message_removals x WHERE x.message_id=m.id) "
+            "AND (w.owner_id=?1 OR t.creator_id=?1 "
+            "OR EXISTS (SELECT 1 FROM workspace_members a WHERE a.workspace_id=w.id AND a.actor_id=?1) "
+            "OR EXISTS (SELECT 1 FROM topic_participants p WHERE p.topic_id=t.id AND p.actor_id=?1 AND p.active=1)) "
+            "GROUP BY r.emoji ORDER BY uses DESC,r.emoji LIMIT 8", (actor,)).fetchall()
+        return {"instance_id": self.instance_id, "emoji": [row["emoji"] for row in rows]}
