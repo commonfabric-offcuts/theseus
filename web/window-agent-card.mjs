@@ -4,6 +4,7 @@ import { routeHref, topicTarget } from './topic-navigation.mjs';
 import { timeNode } from './times.mjs';
 
 const inset = 8;
+const minimumWindowRoom = 220;
 const detailViews = new Set(['workspace_team_cards', 'workspace_team_card_outputs']);
 const detailMaxAge = 60_000;
 
@@ -103,7 +104,9 @@ export class WindowAgentCard {
     link.type = 'button';
     link.disabled = true;
     link.onclick = () => this.openAgent(this.row);
-    panel.append(title, status, waitHost, queue, outputs, link);
+    const action = this.action = element(doc, 'footer', 'window-agent-action');
+    action.append(link);
+    panel.append(title, status, waitHost, queue, outputs, action);
     this.entry = { waitHost, waitFallback: link };
 
     this.listeners = new AbortController();
@@ -124,8 +127,11 @@ export class WindowAgentCard {
     }, options);
     doc.addEventListener('scroll', () => this.place(), { ...options, passive: true });
     win.addEventListener('resize', () => this.place(), options);
-    this.size = new win.ResizeObserver(() => this.place());
+    this.placeFrame = 0;
+    this.size = new win.ResizeObserver(() => this.schedulePlacement());
     this.size.observe(panel);
+    const surface = anchor().closest('.message-window');
+    if (surface) this.size.observe(surface);
 
     doc.body.append(panel);
     this.place();
@@ -260,6 +266,7 @@ export class WindowAgentCard {
       rows.push(space);
     }
     replaceDetail(this.outputs, JSON.stringify(latest ?? null), rows, this.link);
+    this.schedulePlacement();
   }
 
   openAgent(row, options = {}) {
@@ -280,16 +287,57 @@ export class WindowAgentCard {
       reload: () => this.refresh.afterAction(),
       topicAgents: { ...this.topicAgents, externalAgentLink: true, openAgent: (row, options) => this.openAgent(row, options) },
     }, this.row, this.entry);
+    this.schedulePlacement();
+  }
+
+  schedulePlacement() {
+    if (this.placeFrame) return;
+    this.placeFrame = this.win.requestAnimationFrame(() => {
+      this.placeFrame = 0;
+      this.place();
+    });
   }
 
   place() {
     if (!this.current()) { this.close(false); return; }
-    const { left, top, bottom } = this.anchor().getBoundingClientRect();
-    const { offsetWidth: width, offsetHeight: height } = this.panel;
+    const anchor = this.anchor();
+    const { left, top, bottom } = anchor.getBoundingClientRect();
     const below = bottom + 4;
-    const y = below + height + inset <= this.win.innerHeight ? below : top - height - 4;
-    this.panel.style.left = Math.max(inset, Math.min(left, this.win.innerWidth - width - inset)) + 'px';
-    this.panel.style.top = Math.max(inset, y) + 'px';
+    const viewportBottom = this.win.innerHeight - inset;
+    const { style } = this.panel;
+    const surface = anchor.closest('.message-window');
+    let panelLeft = left, belowRoom = 0, aboveRoom = 0;
+    if (surface) {
+      const box = surface.getBoundingClientRect();
+      panelLeft = box.left + surface.clientLeft;
+      const windowTop = box.top + surface.clientTop;
+      const windowBottom = windowTop + surface.clientHeight;
+      belowRoom = Math.min(viewportBottom, windowBottom) - Math.max(inset, below);
+      aboveRoom = top - 4 - Math.max(inset, windowTop);
+      style.width = Math.min(surface.clientWidth, this.win.innerWidth - 2 * inset) + 'px';
+    } else {
+      style.width = '';
+    }
+    const { offsetWidth: width, offsetHeight, scrollHeight, clientHeight } = this.panel;
+    // Measure content without clearing the existing cap and losing its scroll position.
+    const contentHeight = scrollHeight + offsetHeight - clientHeight;
+    const viewportHeight = viewportBottom - inset;
+    const height = Math.min(contentHeight, viewportHeight);
+    let y = below + height <= viewportBottom ? below : top - height - 4;
+    let cap = 0;
+    if (height <= belowRoom) y = below;
+    else if (height <= aboveRoom) y = top - height - 4;
+    else if (Math.max(belowRoom, aboveRoom) >= minimumWindowRoom) {
+      const useAbove = aboveRoom > belowRoom;
+      cap = useAbove ? aboveRoom : belowRoom;
+      y = useAbove ? top - cap - 4 : below;
+    }
+    const capped = Boolean(cap) || Boolean(surface && contentHeight > viewportHeight);
+    style.maxHeight = cap ? cap + 'px' : '';
+    style.scrollPaddingBlockEnd = capped ? 'calc(' + this.action.offsetHeight + 'px + 1.2rem)' : '';
+    this.panel.toggleAttribute('data-window-agent-capped', capped);
+    style.left = Math.max(inset, Math.min(panelLeft, this.win.innerWidth - width - inset)) + 'px';
+    style.top = Math.max(inset, y) + 'px';
   }
 
   close(focus) {
@@ -300,6 +348,7 @@ export class WindowAgentCard {
     this.listeners.abort();
     this.detailRead?.abort();
     this.size.disconnect();
+    this.win.cancelAnimationFrame(this.placeFrame);
     this.stopLive?.();
     this.refresh?.dispose();
     this.waits?.dispose();
