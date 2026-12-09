@@ -80,12 +80,12 @@ test('a team is read whole, page after page, for its outcome', async () => {
   assert.deepEqual(api.calls.map(([, args]) => [args.workspace_id, args.cursor ?? null]), [['w1', null], ['w1', 'a0099']]);
 });
 
-test('names become options valued by id, labelled by name and kind, each id once', t => {
+test('suggestions show registered names and kind while keeping each id once', t => {
   dom(t);
   const list = new Element('datalist');
   list.append(new Element('option'));
   fillNames(list, [{ id: 'fable', name: 'Fable', kind: 'agent' }, { id: 'tony', name: 'tony', kind: 'human' }, { id: 'fable', name: 'Again', kind: 'agent' }, { id: 'bare' }]);
-  assert.deepEqual(list.children.map(option => [option.value, option.label ?? null]), [['fable', 'Fable · agent'], ['tony', 'human'], ['bare', null]]);
+  assert.deepEqual(list.children.map(option => [option.value, option.label ?? null]), [['Fable', 'agent'], ['tony', 'human'], ['bare', null]]);
   fillNames(list, []);
   assert.deepEqual(list.children, []);
 });
@@ -105,6 +105,28 @@ test('person suggestions carry public choices and keep equal names from naming e
   assert.equal(nameEntered(field, 'Cynthia'), null);
   assert.equal(nameEntered(field, names[0]), other.id);
   assert.equal(nameEntered(field, names[1]), cynthia.id);
+});
+
+test('agent suggestions disambiguate case-insensitive matches and keep the exact selection', t => {
+  dom(t);
+  const first = { id: 'coder-2', name: 'Coder 2', kind: 'agent' };
+  const second = { id: 'coder-2-2', name: 'coder 2', kind: 'agent' };
+  const third = { id: 'coder-2-9', name: 'coder 2', kind: 'agent' };
+  const list = new Element('datalist');
+  let input;
+  const field = { list: { get options() { return list.children; } },
+    addEventListener(_event, listener) { input = listener; } };
+  bindNameField(field);
+  fillNames(list, [second, first, third]);
+  assert.deepEqual(list.children.map(option => option.value), ['coder 2 · 2', 'Coder 2 · 1', 'coder 2 · 3']);
+  assert.equal(nameEntered(field, 'Coder 2'), null);
+  assert.equal(nameEntered(field, 'coder-2-2'), second.id, 'an explicitly typed handle still works');
+  field.value = 'coder 2 · 2'; input();
+  assert.equal(nameEntered(field, field.value), second.id);
+  fillNames(list, [second, third]);
+  assert.equal(nameEntered(field, field.value), null, 'a roster change may not retarget a selection');
+  input();
+  assert.equal(nameEntered(field, field.value), third.id);
 });
 
 test('topic suggestions use the directory colors and a pending choice cannot change people', t => {
@@ -222,7 +244,7 @@ test('duplicate display names are distinguished, Return refuses ambiguity, and a
     { id: 'one', name: 'Codex' }, { id: 'two', name: 'codex' }],
     add: async id => { sent.push(id); return { status: 'committed' }; } });
   panel.paint([], true); panel.toggle(true);
-  assert.deepEqual(offered(host), ['Codex (one)', 'codex (two)']);
+  assert.deepEqual(offered(host), ['Codex · 1', 'codex · 2']);
   field(host).value = 'codex'; enter(host); await new Promise(setImmediate);
   assert.deepEqual(sent, []);
   assert.match(notice(host), /More than one/);

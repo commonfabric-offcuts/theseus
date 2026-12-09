@@ -127,6 +127,40 @@ try {
     await historical.close();
   }
 
+  const duplicateTopic = 'duplicate-display-names-664';
+  const firstAgent = 'fixture-planning-agent', secondAgent = 'fixture-writing-agent';
+  await control({ method: 'actor_name', actor_id: firstAgent, name: 'Coder 2' });
+  await control({ method: 'actor_name', actor_id: secondAgent, name: 'coder 2' });
+  await control({ method: 'navigation_topics', topics: [{ id: duplicateTopic, title: 'Workshop handover' }] });
+  for (const sender of [secondAgent, firstAgent]) {
+    await control({ method: 'agent_message', sender, operation_id: '664-dup-' + sender, topic_id: duplicateTopic,
+      join: true, whole_topic: true, body: 'My workshop notes.',
+      post_args: { divergence_reason: 'Separate handover notes.' } }).then(committed);
+  }
+  const duplicates = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+  try {
+    await duplicates.goto(origin + '/?topic=' + duplicateTopic);
+    await duplicates.locator('body[data-ready=true]').waitFor();
+    const participants = duplicates.locator('#participants');
+    const chips = participants.locator('.pill-name').filter({ hasText: /coder 2/i });
+    const labels = await chips.allTextContents();
+    console.log('Duplicate participant labels: ' + JSON.stringify(labels));
+    await duplicates.screenshot({ path: join(output, 'duplicate-participants-1280.png') });
+    assert.deepEqual(labels, ['Coder 2 · 1', 'coder 2 · 2']);
+    const suggested = await duplicates.locator('#addressable-names option').evaluateAll(options =>
+      options.map(option => option.value).filter(name => /^coder 2/i.test(name)).sort());
+    assert.deepEqual(suggested, labels);
+    await participants.getByRole('button', { name: '+ Add', exact: true }).click();
+    const removed = duplicates.waitForRequest(request => request.postDataJSON()?.kind === 'participation.set');
+    await participants.getByRole('button', { name: 'Remove Coder 2 · 1', exact: true }).click();
+    const changed = (await removed).postDataJSON();
+    assert.deepEqual(changed.args, { actor_id: firstAgent, present: false });
+    await participants.locator('.pill-name').filter({ hasText: 'coder 2 · 2' }).waitFor();
+    console.log('Participant removal used the selected agent’s original ID.');
+  } finally {
+    await duplicates.close();
+  }
+
   const outcome = await browser.newPage({ viewport: { width: 1280, height: 850 } });
   let releaseNames;
   const namesHeld = new Promise(resolve => { releaseNames = resolve; });

@@ -2767,8 +2767,7 @@ async function refreshHistoricalActors(read, current) {
 // All person choices use the same directory cohort, even when a picker
 // offers only the people in this topic or on one outcome team.
 function personChoice(person, people) {
-  if (!opaquePersonId(actorId(person))) return actorChoice(person, people);
-  const roster = directoryPeople.length ? directoryPeople : people;
+  const roster = [...directoryPeople, ...people.filter(member => !directoryNames.has(actorId(member)))];
   const known = roster.find(member => actorId(member) === actorId(person));
   return actorChoice(known ?? person, [...roster, person]);
 }

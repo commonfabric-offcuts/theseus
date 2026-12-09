@@ -9,14 +9,14 @@ export function actorName(person) {
   return person.name && !opaquePersonId(person.name) ? person.name : nameForId(id);
 }
 
-// Give people who share a name distinct color labels, also readable aloud.
-// The ID orders the group but is never part of a person's label.
+// Distinguish matching names with a readable suffix. Opaque person IDs use
+// their existing colors. Other actors use a number from the same sorted roster.
 export function actorChoice(person, people) {
   const name = actorName(person), id = actorId(person);
-  const peers = [...new Set(people.filter(other => other && actorName(other).toLowerCase() === name.toLowerCase()).map(actorId))];
-  if (!peers.some(other => other !== id)) return name;
-  if (!opaquePersonId(id)) return `${name} (${id})`;
-  let index = peers.filter(opaquePersonId).sort().indexOf(id) + 1;
+  const peers = [...new Set([id, ...people.filter(other => other && actorName(other).toLowerCase() === name.toLowerCase()).map(actorId)])].sort();
+  if (peers.length < 2) return name;
+  if (!opaquePersonId(id)) return `${name} · ${peers.indexOf(id) + 1}`;
+  let index = peers.filter(opaquePersonId).indexOf(id) + 1;
   const colors = [];
   while (index > 0) {
     index -= 1;
