@@ -305,6 +305,60 @@ class ReleasedWork(unittest.TestCase):
         self.clean(item=36, release=16)
         self.assertFalse(tree.exists())
 
+    def test_verified_judged_landing_retires_its_automatically_recorded_carry(self):
+        folder, carry, evidence = self.item(35, 15)
+        spec = json.loads((folder / 'SPEC.json').read_text())
+        spec.update(kind='judged-first', wt=str(carry), source=self.head, cleanup={'worktrees': [], 'evidence': [evidence.name]})
+        (folder / 'SPEC.json').write_text(json.dumps(spec))
+        self.settings['worktrees'] = str(self.root)
+        self.records[0]['evidence'] = str(folder / 'deploy')
+        receipt = {'release': 15, 'items': [35], 'commit': self.head, 'instance_id': 'judge-fixture'}
+        (folder / 'publish-first' / 'RELEASE-VERIFICATION.json').write_text(json.dumps(receipt))
+        cleanup.record_carry(self.settings, folder, str(carry), judged=True)
+        (evidence / 'summary.json').write_text('{}')
+        (evidence / 'large.dump').write_text('disposable')
+        recorder = Mock()
+        recorder.binding = {'instance_id': 'judge-fixture'}
+        with patch.object(cleanup, 'Recorder', return_value=recorder), patch.object(cleanup.host_work, 'has_open_files', return_value=False):
+            self.clean()
+            self.clean()
+        self.assertFalse(carry.exists())
+        self.assertTrue((evidence / 'summary.json').exists())
+        self.assertFalse((evidence / 'large.dump').exists())
+
+    def test_recording_a_judged_carry_leaves_external_checkouts_to_their_owner(self):
+        folder, carry, _ = self.item(35, 15)
+        spec = {'kind': 'judged-first', 'wt': str(carry), 'source': self.head, 'release': 15, 'items': [35]}
+        (folder / 'SPEC.json').write_text(json.dumps(spec))
+        self.settings['worktrees'] = str(self.root / 'registered-carries')
+        with redirect_stdout(io.StringIO()) as report:
+            cleanup.record_carry(self.settings, folder, str(carry), judged=True)
+        self.assertIn('retained judged carry', report.getvalue())
+        self.assertFalse((folder / 'CARRY-WORK-COPY.json').exists())
+        self.assertTrue(carry.is_dir())
+
+    def test_judged_publication_keeps_an_unshipped_claim_when_cleanup_roots_are_unset(self):
+        folder, carry, _ = self.item(35, 15)
+        spec = {'kind': 'judged-first', 'wt': str(carry), 'source': self.head, 'release': 15, 'items': [35]}
+        (folder / 'SPEC.json').write_text(json.dumps(spec))
+        self.settings['worktrees'] = str(self.root)
+        self.records[0]['evidence'] = str(folder / 'deploy')
+        receipt = {'release': 15, 'items': [35], 'commit': self.head, 'instance_id': 'judge-fixture'}
+        (folder / 'publish-first' / 'RELEASE-VERIFICATION.json').write_text(json.dumps(receipt))
+        cleanup.record_carry(self.settings, folder, str(carry), judged=True)
+        other = self.work / '36-land'
+        other.mkdir()
+        (other / 'SPEC.json').write_text(json.dumps(dict(spec, release=16, items=[36])))
+        cleanup.record_carry(self.settings, other, str(carry), judged=True)
+        del self.settings['cleanup_root']
+        recorder = Mock()
+        recorder.binding = {'instance_id': 'judge-fixture'}
+        with patch.object(cleanup, 'Recorder', return_value=recorder):
+            result = self.clean()
+        self.assertTrue(carry.exists())
+        self.assertIn('another declaration claims this carry checkout',
+                      [row['reason'] for row in result['retained_by_seat'] if row['path'] == str(carry)])
+
     def test_landing_retains_two_declarations_for_the_same_checkout(self):
         folder, tree, _ = self.item(34, 14)
         new = self.work / '36-land'
@@ -487,6 +541,7 @@ class ReleasedWork(unittest.TestCase):
                     os.utime(member, (old, old))
         recorder = Mock()
         recorder.settings = {'workspace': 'fixture'}
+        recorder.binding = {'instance_id': 'fixture'}
         recorder.view.return_value = {'item': {'shipped': None}}
         with patch.object(cleanup, 'Recorder', return_value=recorder):
             self.clean()

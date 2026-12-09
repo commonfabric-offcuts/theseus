@@ -54,6 +54,7 @@ from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
 from tools import backup_retention, release_speed, release_speed_seed
+from tools.landing import backup_space
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
 PYTHON = "/usr/bin/python3"
@@ -1345,6 +1346,14 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     backup_dir = config.instance / "backups" / ("pre-deploy-" + datetime.datetime.now().strftime("%Y%m%dT%H%M%S"))
     require(not os.path.lexists(backup_dir), "the backup destination already exists; nothing was stopped")
     verify_backup = planned is not None and config.release_branch
+    try:
+        disk = backup_space.guard(config.instance)
+    except backup_space.InsufficientSpace as error:
+        record(evidence, '04-backup-admission', error.reading)
+        raise Refused(str(error)) from error
+    except (OSError, ValueError) as error:
+        raise Refused('the backup volume could not be checked: %s' % error) from error
+    record(evidence, '04-backup-admission', disk)
     attempt = take_backup(config, backup_dir, verify_backup, candidate=sha)
     online_evidence = backup_evidence(backup_dir, attempt, "online", None, snapshot_to_stop_seconds=None)
     try:
@@ -1535,8 +1544,9 @@ def keep_deploy_backups(config, fresh, train, evidence):
     work = None
     if train is not None:
         landing = Path(train).resolve().parent
-        if backup_retention.LANDING_NAME.fullmatch(landing.name):
-            work = landing.parent
+        if backup_retention.LANDING_NAME.fullmatch(landing.name) and (landing / 'SPEC.json').is_file():
+            record(evidence, '13-backup-retention', {'deferred': 'verified landing publication', 'removed': []})
+            return
     try:
         settings = os.environ.get('THESEUS_LANDING_CONFIG')
         if work is None and settings:

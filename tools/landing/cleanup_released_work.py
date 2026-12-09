@@ -16,9 +16,10 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from aim_next import host_work  # noqa: E402
+from aim_next import audit_copies, host_work  # noqa: E402
 import config  # noqa: E402
 import released_evidence_archive as archive  # noqa: E402
+from tools.landing import release_backup_cleanup  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
 
 EVIDENCE_ITEM = re.compile(r'(?<![0-9a-z])([1-9][0-9]{2,})(?![0-9a-z])', re.IGNORECASE)
@@ -201,6 +202,57 @@ def retire_evidence(path, destination, archive_root, archived, archive_skips):
     return True
 
 
+def compact_receipts(path, registered):
+    """Keep receipt paths working for a publication retry, release the bulk copies."""
+    if not path.exists() and not path.is_symlink():
+        return 0
+    info = path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or path != path.resolve()
+            or any(contains(path, tree) or contains(tree, path) for tree in registered)):
+        raise ValueError('Landing evidence overlaps a symlink or registered checkout')
+    folders, discard = [], []
+    for directory, children, files in os.walk(path, followlinks=False):
+        folder = Path(directory)
+        folders.append(folder)
+        if '.git' in children or '.git' in files:
+            raise ValueError('Landing evidence contains a Git checkout')
+        for name in children + files:
+            entry = folder / name
+            metadata = entry.lstat()
+            if metadata.st_dev != info.st_dev or metadata.st_uid != os.getuid():
+                raise ValueError('Landing evidence contains files on another volume or owned by another user')
+            if stat.S_ISDIR(metadata.st_mode):
+                continue
+            required = (name in {'land.exit', 'binding.txt', 'node-suite.exit', 'node-suite.out'}
+                        and folder.parent == path and path.name == 'attempts')
+            small_receipt = (metadata.st_size < 1_000_000 and
+                             (entry.suffix in {'.json', '.log', '.txt', '.cmd', '.out', '.exit'}
+                              or name.endswith(('.stdout', '.stderr'))))
+            if not stat.S_ISREG(metadata.st_mode) or not (required or small_receipt):
+                discard.append(entry)
+    if not discard:
+        return 0
+    if host_work.has_open_files(path):
+        raise ValueError('Landing evidence is still open')
+    writable = []
+    try:
+        for folder in folders:
+            mode = stat.S_IMODE(folder.stat().st_mode)
+            if not mode & stat.S_IWUSR:
+                folder.chmod(mode | stat.S_IWUSR)
+                writable.append((folder, mode))
+        for entry in discard:
+            entry.unlink(missing_ok=True)
+        for folder in reversed(folders[1:]):
+            if not any(folder.iterdir()):
+                folder.rmdir()
+    finally:
+        for folder, mode in reversed(writable):
+            if folder.exists():
+                folder.chmod(mode)
+    return len(discard)
+
+
 def retired_paths(folder):
     receipt = folder / 'RETIRED-WORK.json'
     if receipt.is_symlink():
@@ -354,7 +406,9 @@ def carry_claims(settings, folder, spec):
     attempts = folder / 'attempts'
     if attempts.is_symlink():
         return
-    for receipt in attempts.glob('*/CARRY-WORK-COPY.json'):
+    for receipt in [folder / 'CARRY-WORK-COPY.json', *attempts.glob('*/CARRY-WORK-COPY.json')]:
+        if not receipt.exists() and not receipt.is_symlink():
+            continue
         if receipt.parent.is_symlink() or receipt.is_symlink():
             continue
         try:
@@ -399,24 +453,37 @@ def describe_copy(settings, relative):
     return describe_checkout(settings['live'], path, relative)
 
 
-def record_carry(settings, attempt, supplied):
-    spec = json.loads((attempt.parent.parent / 'SPEC.json').read_text())
+def record_carry(settings, storage, supplied, *, judged=False):
+    folder = storage if judged else storage.parent.parent
+    spec = json.loads((folder / 'SPEC.json').read_text())
+    if judged and spec.get('kind') != 'judged-first':
+        raise ValueError('The copy must belong to a judged landing')
     path = Path(spec['wt'])
     if Path(supplied).resolve() != path or path.resolve(strict=True) != path:
         raise ValueError('The carry argument must name the worktree in SPEC.json')
-    if Path(settings['worktrees']).resolve() not in path.parents:
+    owned = Path(settings['worktrees']).resolve() in path.parents
+    if judged and (not owned or path not in registered_worktrees(settings['clone'])):
+        print('retained judged carry outside the landing seat worktrees', path)
+        return
+    if not owned:
         raise ValueError('The carry worktree must belong to the landing seat')
     copy = describe_checkout(settings['clone'], path, str(path))
     if copy['head'] != spec['source']:
         raise ValueError('The carry checkout must still be at the source commit in SPEC.json')
-    _atomic_write(attempt / 'CARRY-WORK-COPY.json', _json_bytes(copy))
+    receipt = storage / 'CARRY-WORK-COPY.json'
+    if receipt.exists() or receipt.is_symlink():
+        with archive.regular_file(receipt) as saved:
+            if json.load(saved) != copy:
+                raise ValueError('The saved carry checkout is different from this one')
+    else:
+        _atomic_write(receipt, _json_bytes(copy))
 
 
-def retire_carry(settings, attempt, verified_release, claims, retained):
-    receipt = attempt / 'CARRY-WORK-COPY.json'
+def retire_carry(settings, storage, verified_release, claims, retained, *, judged=False):
+    receipt = storage / 'CARRY-WORK-COPY.json'
     if not receipt.exists() and not receipt.is_symlink():
         return
-    folder = attempt.parent.parent
+    folder = storage if judged else storage.parent.parent
     spec = json.loads((folder / 'SPEC.json').read_text())
     with archive.regular_file(receipt) as data:
         copy = json.load(data)
@@ -552,7 +619,7 @@ def clean_hosted(settings, recorder, areas, registered, by_release, keep, archiv
     return retained
 
 
-def clean(settings, item, release, *, before_effects=None, attempt=None):
+def clean(settings, item, release, *, before_effects=None, attempt=None, recorder=None):
     if attempt is not None:
         attempt = attempt.resolve()
     live = Path(settings['live']).resolve(strict=True)
@@ -566,15 +633,18 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
                                         for directory in [root, work, *protected]):
         raise ValueError('The archive drive overlaps a landing, source or instance directory')
     unreadable = []
-    specs = (read_specs(work, include_undeclared=True,
-                        unreadable=None if cleanup_enabled or archive_setting else unreadable)
-             if cleanup_enabled or archive_setting or attempt is not None else [])
+    specs = read_specs(work, include_undeclared=True,
+                       unreadable=None if cleanup_enabled or archive_setting else unreadable)
     declared_specs = {folder for folder, spec in specs if archive_setting
                       or cleanup_enabled and spec.get('cleanup') is not None}
     needed = {spec['release'] for folder, spec in specs
               if folder in declared_specs and type(spec.get('release')) is int} | {release}
+    proof_specs = [(folder, spec) for folder, spec in specs
+                    if any(folder.glob('publish-*/RELEASE-VERIFICATION.json'))]
+    needed.update(spec['release'] for _, spec in proof_specs if type(spec.get('release')) is int)
     areas = hosted_work(settings)
-    recorder = Recorder(settings) if areas else None
+    if recorder is None and (areas or proof_specs):
+        recorder = Recorder(settings)
     ordered = releases(settings, needed, recorder=recorder)
     loose = loose_evidence(root, work, [*protected, Path(settings.get('scratch') or work).resolve()]) if archive_root else {}
     if loose:
@@ -593,24 +663,29 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
     keep = {row['release'] for row in ordered[:2]}
     declared = []
     claimed_copies = {(): set(unreadable)}
-    retry_carry = None
-    if attempt is not None and not cleanup_enabled:
+    retry_carries = set()
+    if not cleanup_enabled:
         # A retired setting can leave relative declarations without their original root.
-        retry_spec = next((spec for folder, spec in specs if folder == attempt.parent.parent), {})
-        if isinstance(retry_spec.get('wt'), str):
-            retry_carry = Path(retry_spec['wt'])
+        folders = {folder for folder, _ in proof_specs}
+        if attempt is not None:
+            folders.add(attempt.parent.parent)
+        retry_carries.update(Path(spec['wt']) for folder, spec in specs
+                             if folder in folders and isinstance(spec.get('wt'), str))
     for folder, spec in specs:
         shipped_spec = spec_shipped(spec, by_release)
         if not shipped_spec:
             for key in carry_claims(settings, folder, spec):
                 claimed_copies.setdefault(key, set()).add(folder)
-            if retry_carry is not None:
+            if retry_carries:
                 retired = retired_paths(folder)
                 for copy in (spec.get('cleanup') or {}).get('worktrees', []):
                     name = copy.get('path')
-                    if name not in retired['worktrees'] and ends_with_relative_path(retry_carry, name):
-                        key = checkout_key(retry_carry, copy) if has_checkout_identity(copy) else (retry_carry,)
-                        claimed_copies.setdefault(key, set()).add(folder)
+                    if name in retired['worktrees']:
+                        continue
+                    for path in retry_carries:
+                        if ends_with_relative_path(path, name):
+                            key = checkout_key(path, copy) if has_checkout_identity(copy) else (path,)
+                            claimed_copies.setdefault(key, set()).add(folder)
         if folder not in declared_specs:
             continue
         cleanup = (spec.get('cleanup') or {}) if cleanup_enabled else {}
@@ -640,10 +715,32 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
     archive_skips = []
     seat_retained = (clean_hosted(settings, recorder, areas, registered, by_release,
                                   keep | {release}, archive_root, archived, archive_skips) if areas else [])
-    carry_path = retire_carry(settings, attempt, release, claimed_copies, seat_retained) if attempt is not None else None
+    backups = (release_backup_cleanup.retire_backups(settings, proof_specs, by_release, recorder.binding['instance_id'])
+               if proof_specs else {})
+    verified = {folder: spec for folder, spec in proof_specs if spec_shipped(spec, by_release)
+                and release_backup_cleanup.verified_publication(folder, by_release[spec['release']], recorder.binding['instance_id'])}
+    compacted = {}
+    audits = []
+    if recorder:
+        try:
+            audits = audit_copies.retire(recorder.binding['instance_id'],
+                                         lambda saved: audit_copies.settled(recorder.view, saved))
+        except (OSError, ValueError) as error:
+            archive_skips.append({'path': str(audit_copies.root_for(recorder.binding['instance_id'])), 'reason': str(error)})
+    handled_carries = set()
+    if attempt is not None:
+        handled_carries.add(retire_carry(settings, attempt, release, claimed_copies, seat_retained))
+    for folder, spec in verified.items():
+        if spec.get('kind') == 'judged-first':
+            handled_carries.add(retire_carry(settings, folder, spec['release'], claimed_copies, seat_retained, judged=True))
+        for status in (folder / 'attempts').glob('*/land.exit'):
+            if status.parent != attempt and status.parent == status.parent.resolve():
+                with archive.regular_file(status) as source:
+                    if source.read(32).strip() == b'0':
+                        handled_carries.add(retire_carry(settings, status.parent, spec['release'], claimed_copies, seat_retained))
     seat = settings.get('seat', 'landing seat')
     for path in sorted(registered):
-        if (path != carry_path and root in path.parents and path not in own_paths
+        if (path not in handled_carries and root in path.parents and path not in own_paths
                 and not any(area in path.parents for area in areas)):
             seat_retained.append({'seat': seat, 'path': str(path), 'reason': 'no recorded piece owns this checkout'})
     for folder, spec, copies, evidence, retired in declared:
@@ -672,7 +769,13 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
                     continue
                 print('removed worktree', path)
             retire(folder, retired, 'worktrees', copy['path'])
-        if (number != release and number not in keep and publication_confirmed(folder, number)
+        if folder in verified:
+            for _, path in evidence:
+                try:
+                    compacted[str(path)] = compact_receipts(path, registered)
+                except (OSError, ValueError) as error:
+                    archive_skips.append({'path': str(path), 'reason': str(error)})
+        elif (number != release and number not in keep and publication_confirmed(folder, number)
                 and (archive_root is not None or not archive_setting)):
             archive_base = Path(str(number)) / folder.name
             for name, path in evidence:
@@ -684,6 +787,14 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
                     archive_skips.append({'path': str(path), 'reason': 'overlaps a registered worktree'})
                     continue
                 retire_evidence(path, archive_base / 'landing' / name, archive_root, archived, archive_skips)
+
+    for folder in verified:
+        for name in ('attempts', 'realdata'):
+            path = folder / name
+            try:
+                compacted[str(path)] = compact_receipts(path, registered)
+            except (OSError, ValueError) as error:
+                archive_skips.append({'path': str(path), 'reason': str(error)})
 
     print('test temp sweep', json.dumps(host_work.sweep_test_temp(settings.get('instance'))))
 
@@ -704,8 +815,23 @@ def clean(settings, item, release, *, before_effects=None, attempt=None):
     return {'release': release, 'commit': by_release[release]['commit'], 'free_bytes': shutil.disk_usage(root).free,
             'registered_worktrees': len(registered_worktrees(live)), 'retained': retained,
             'retained_by_seat': seat_retained,
-            'archived': archived, 'archive_skips': archive_skips,
+            'archived': archived, 'archive_skips': archive_skips, 'backups': backups,
+            'compacted': compacted, 'audit_copies_removed': audits,
             'archive_unavailable': bool(archive_setting and archive_root is None)}
+
+
+def prune_before_backup(settings):
+    work = Path(settings['work']).resolve(strict=True)
+    mutex = os.open(work / '.released-work.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(mutex, 'wb') as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        recorder = Recorder(settings)
+        rows = recorder.view('releases', {'limit': 1, 'order': 'deployment'})['items']
+        if rows and rows[0]['source'] == 'deploy' and rows[0]['items']:
+            return clean(settings, rows[0]['items'][0], rows[0]['release'], recorder=recorder)
+        return {'test_temp': host_work.sweep_test_temp(settings['instance']),
+                'audit_copies_removed': audit_copies.retire(
+                    recorder.binding['instance_id'], lambda saved: audit_copies.settled(recorder.view, saved))}
 
 
 def disk_available(path):
@@ -783,8 +909,8 @@ def main():
     lock = os.open(work / '.released-work.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock, 'wb') as mutex:
         fcntl.flock(mutex, fcntl.LOCK_EX)
-        if len(sys.argv) == 4 and sys.argv[1] == '--record-carry':
-            record_carry(settings, Path(sys.argv[2]), sys.argv[3])
+        if len(sys.argv) == 4 and sys.argv[1] in ('--record-carry', '--record-judged-carry'):
+            record_carry(settings, Path(sys.argv[2]), sys.argv[3], judged=sys.argv[1] == '--record-judged-carry')
             return
         item, release = map(int, sys.argv[1:3])
         attempt = Path(sys.argv[3]) if len(sys.argv) == 4 else None

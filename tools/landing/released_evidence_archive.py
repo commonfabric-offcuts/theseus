@@ -74,7 +74,7 @@ def sync_directory(path):
         os.close(descriptor)
 
 
-def write_archive(source, destination, entries):
+def write_archive(source, destination, entries, *, private=False):
     # The cleanup ledger serializes these copies. A retry can discard only
     # the unfinished stage for this exact source and destination.
     staged = destination.with_name('.archive-incomplete-' + destination.name)
@@ -96,15 +96,17 @@ def write_archive(source, destination, entries):
             receipt.flush()
             os.fsync(receipt.fileno())
         payload = staged / 'evidence'
-        payload.mkdir()
+        payload.mkdir(mode=0o700 if private else 0o777)
         for name, digest in entries.items():
             target = payload / name
             if digest is None:
-                target.mkdir()
+                target.mkdir(mode=0o700 if private else 0o777)
             elif isinstance(digest, dict):
                 target.symlink_to(digest['link'])
             else:
                 with regular_file(source / name) as original, target.open('xb') as copy:
+                    if private:
+                        os.fchmod(copy.fileno(), 0o600)
                     shutil.copyfileobj(original, copy)
                     copy.flush()
                     os.fsync(copy.fileno())
@@ -126,15 +128,17 @@ def write_archive(source, destination, entries):
             shutil.rmtree(staged)
 
 
-def archive(source, root, relative):
+def archive(source, root, relative, *, private=False):
     """Read back the published copy. A partially retired source can be retried."""
     entries = manifest(source)
+    if private and any(isinstance(entry, dict) for entry in entries.values()):
+        raise ValueError('A private backup archive cannot contain symlinks')
     destination = root / relative
     if destination != destination.resolve() or root not in destination.parents:
         raise ValueError('The archive destination must stay inside its root without symlinks')
     destination.parent.mkdir(parents=True, exist_ok=True)
     if not destination.exists():
-        write_archive(source, destination, entries)
+        write_archive(source, destination, entries, private=private)
     with regular_file(destination / 'SHA256.json') as receipt:
         recorded = json.load(receipt)
     if (manifest(destination / 'evidence') != recorded

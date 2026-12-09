@@ -2051,6 +2051,16 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                                                                      "; it holds %s %s until it is answered" % (held["kind"], held["ref"]) if held else ""))
         if options.reply_to:
             self.namer_hint(result["message_id"])
+        if options.reply_to and options.asks is None and not getattr(options, "for_actor", None):
+            from . import audit_copies
+            instance = self.binding["instance_id"]
+            if audit_copies.root_for(instance).is_dir():
+                done = audit_copies.verdict(options.topic, args["body"])
+                if done:
+                    try:
+                        audit_copies.retire(instance, done, self.actor)
+                    except (OSError, ValueError) as error:
+                        self.out.problem("The verdict was recorded. Audit copy cleanup: %s" % error)
         self.post_cover_hint(result["message_id"], args["body"], sending_at)
         self.post_edit_hint({"message_id": result["message_id"]})
 

@@ -14,6 +14,7 @@ from aim_next.profile import load_profile  # noqa: E402
 from aim_next.backup import backup, inspect  # noqa: E402
 deploy_config = json.loads((Path(SETTINGS['coordinator']) / 'deploy-trains.json').read_text())
 instance = Path(deploy_config['instance'])
+assert instance.resolve() == Path(SETTINGS['instance']).resolve()
 profile = load_profile(instance / deploy_config['server_profile'])
 assert not (OUT / 'BACKUP-VERIFIED.json').exists()
 SPEC = json.loads((OUT / 'SPEC.json').read_text()); BASE = SPEC['base']; PREV = SPEC['release'] - 1; ITEM = str(SPEC['items'][0])
@@ -31,6 +32,12 @@ def free():
 
 # The bundle's cost on disk is the volume's free space read just before and just after the write: a clone shares its
 # blocks with the live media, so no per-file size shows it. Other writers on the volume add to the difference.
+# The guard runs from the landing kit. Keep its imports separate from
+# the verified backup writer, which runs the still-Live schema.
+admit = subprocess.run([sys.executable, '-I', '-B', str(Path(__file__).with_name('backup_space.py')),
+                        str(instance), str(profile.db_path), str(OUT / 'BACKUP-ADMISSION.json')])
+if admit.returncode:
+    sys.exit(admit.returncode)
 before = free()
 result = backup(profile.db_path, profile.instance_id, expected_binding=profile.binding, bundle_path=destination)
 after = free()

@@ -664,7 +664,11 @@ class GuardedPaths(unittest.TestCase):
             if isinstance(node, ast.ImportFrom) and node.module == "tools":
                 found |= {"tools/%s.py" % alias.name for alias in node.names}
             elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("tools."):
-                found.add(node.module.replace(".", "/") + ".py")
+                module = node.module.replace(".", "/")
+                if (self.ROOT / module).is_dir():
+                    found.update(module + "/" + alias.name + ".py" for alias in node.names)
+                else:
+                    found.add(module + ".py")
             elif isinstance(node, ast.ImportFrom) and node.module == "aim_next.judgment":
                 found.add("aim_next/judgment.py")
             elif isinstance(node, ast.Import):
