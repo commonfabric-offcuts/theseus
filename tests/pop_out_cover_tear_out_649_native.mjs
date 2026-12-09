@@ -136,6 +136,25 @@ try {
         assert.equal(await stream.locator(`[data-id="${id}"]`).count(), 0);
         assert.equal(await page.locator(`#messages .message-card[data-id="${id}"]`).count(), 1);
       }
+      await cover.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+      await cover.waitFor({ state: 'detached' });
+      const parentHeader = page.locator(`#messages .message-card[data-id="${root}"] .message-author`);
+      await parentHeader.hover();
+      await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+      const parentWindow = page.locator(`[data-window-message="${root}"]`);
+      await parentWindow.waitFor();
+      await parentWindow.locator(`.message-card[data-id="${last}"]`).waitFor();
+      for (const id of [first, second]) {
+        assert.equal(await parentWindow.locator(`.message-card[data-id="${id}"]`).count(), 1,
+          'a new ordinary parent window includes its returned direct replies');
+        assert.equal(await page.locator(`.message-card[data-id="${id}"]`).count(), 1);
+      }
+      console.log(`PASS ${theme}: the ordinary parent window includes both returned replies`);
+
+      await parentWindow.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+      await parentWindow.waitFor({ state: 'detached' });
+      await page.locator(`#messages [data-cover-window-source="${root}"]`)
+        .getByRole('button', { name: 'Pop out cover' }).press('Enter');
       await page.reload();
       await cover.waitFor();
       assert.equal(await stream.getByRole('button', { name: /Open window for/ }).count(), 0);

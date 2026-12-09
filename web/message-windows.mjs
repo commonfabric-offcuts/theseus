@@ -746,7 +746,7 @@ export class MessageWindows {
       for (const item of thread) {
         if (item.id !== index.id && item.author_id !== this.viewer) continue;
         for (const child of replies.get(item.id) ?? []) {
-          if (this.windows.has(child.id) || wanted.has(child.id) || this.coverTearouts.has(child.id)) continue;
+          if (this.windows.has(child.id) || wanted.has(child.id)) continue;
           thread.push(child); wanted.set(child.id, index);
         }
       }
