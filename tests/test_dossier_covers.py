@@ -120,13 +120,15 @@ class WritingCase(CoverCase):
             "stands": "  Answered:\nthe second weekend ", "waiting": [{"text": "Book the cabin?", "default": "booked Friday if nothing is said"}],
             "payload": self.payload(answer, kind="answer", link="https://example.test/cabin")}))
         self.assertEqual((written["cover_revision"], written["changed"], written["message_id"]), (1, True, root))
-        seq = self.sql("SELECT seq FROM messages WHERE id=?", (answer,))[0][0]
+        seq, sent_ms = self.sql("SELECT seq,sent_ms FROM messages WHERE id=?", (answer,))[0]
         for reader in ("owner", "agent-a", "agent-b"):
             cover = self.shown(root, reader)
             self.assertEqual(cover["stands"], "Answered:\nthe second weekend", reader)
             self.assertEqual(cover["waiting"], [{"text": "Book the cabin?", "default": "booked Friday if nothing is said"}])
             self.assertEqual(cover["payload"], {"text": "The second weekend, with the lake open", "message_id": answer, "seq": seq,
-                                                "link": "https://example.test/cabin", "kind": "answer", "done": None}, reader)
+                                                "link": "https://example.test/cabin", "kind": "answer", "done": None,
+                                                "author_id": "agent-a", "sent_ms": sent_ms,
+                                                "has_other_attachments": False}, reader)
             self.assertEqual((cover["by"], cover["owner"]), ("agent-a", "owner"))
         # The cover is the dossier's: on its first message only, and the view finds it from any message in it.
         page = self.store.view("owner", "topic_messages", {"topic_id": "t1", "direction": "before", "limit": 100})["items"]

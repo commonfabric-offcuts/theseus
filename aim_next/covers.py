@@ -22,7 +22,7 @@ import re
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
-from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, owners_word, section_written_times, stored_value, written
+from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, owners_word, payload_images, section_written_times, stored_value, written
 from .delivery import _now_ms
 from .message_edit import revision, withheld
 from .prediction_miss import remember_cover
@@ -563,12 +563,14 @@ class Covers:
         restates_section = section_patch and any(section_patch.values())
         if value == before and note is None and not restates_section:
             acts = current_acts(db, actor, [message["id"]]).get(message["id"], EMPTY)
+            payload_images(db, actor, [acts["cover"]])
             if "cover_nature" in acts:
                 result["nature"] = acts["cover_nature"]
             return dict(result, cover=acts["cover"], cover_revision=current, changed=False), []
         version = self._record_cover(db, actor, message, before, value, current + 1, note, section_patch=section_patch)
         version = self._cover_refreshed(db, actor, message, before, value, current + 1, version)
         acts = current_acts(db, actor, [message["id"]])[message["id"]]
+        payload_images(db, actor, [acts["cover"]])
         if "cover_nature" in acts:
             result["nature"] = acts["cover_nature"]
         return dict(result, cover=acts["cover"], cover_revision=current + 1, changed=True, acts_version=version), [
@@ -609,7 +611,6 @@ class Covers:
         message, _ = self._acted_message(db, actor, {"message_id": args.get("message_id")})
         root = StackRoots(db, actor).root(message["id"])
         acts = current_acts(db, actor, [root]).get(root, EMPTY)
-        from .cover_values import payload_images
         payload_images(db, actor, [acts["cover"]])
         return {"instance_id": self.instance_id, "message_id": message["id"], "topic_id": message["topic_id"], "root_id": root,
                 **{field: acts[field] for field in ("answered_choices", "answered_choices_at_ms") if field in acts},

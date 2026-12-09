@@ -661,6 +661,13 @@ outcome and topic lists after each commit, on topic pages as on outcome pages
 and beside a new topic or outcome, keeping the rows loaded with More; a hidden
 one reloads them when shown again.
 
+On the Outcomes page, pressing an outcome's unread count opens the first
+unread topic in the reader's outline order at its oldest unread message
+(item 683). The topic lookup starts on the press. The open outline topics come
+first, followed by Done and then Build topics in the right rail's order.
+Clicking the rest of the row opens the outcome home. Return on a row with a
+count follows the unread shortcut.
+
 A topic row's count leads to what it counts (item 613). A press on the count,
 in the outline, the outcome page's topic list or the right rail's Build rows,
 opens the topic at the oldest message still unread for the reader

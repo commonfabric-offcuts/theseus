@@ -285,16 +285,23 @@ The Reader keeps its cover above the source body.
 The sheet shows:
 
 - where the dossier stands;
-- its payload, with its kind as a label, its words, its link, and a pill.
-  The number of the message that delivered it follows the pill inline and
-  opens that message;
+- its payload, in one boxed row. The kind tag or first image thumbnail
+  precedes its title. When it has an address, the title opens that address.
+  The source credit opens the message that delivered it. The owner can
+  Accept, other readers see who is expected to accept, and acceptance shows
+  its time and opens the accepting reply if the reader can see it;
+- the three newest reader-visible shared links directly below the payload.
+  The count includes older links in the dossier and the disclosure opens
+  them in place. Each row opens the link by its title and the source message
+  by its credit. The payload's own address appears once. Whispered sources
+  carry a Whisper tag and follow their source's access;
 - each thing waiting on the owner. The owner sees "Waits on you" and anyone
   else sees "Waits on" the owner's name, with the default under it.
 
-The payload's pill shows a box and "payload proposed" until Done, then a tick
-and "done · your 👍 at 6:06 AM" (or "done · your word", or the owner's name to
-anyone else). When Done came by a named reply the reader can see, the reply's
-number links to it too.
+The feed and cover windows use the same reader-scoped `topic_links` data
+as the topic rail. This read follows the first card and serves every cover
+on the topic. Message changes refresh it. A narrow sheet moves the credit
+under the title and a touch row stays at least 44 pixels high.
 
 A message on its own takes no cover. If someone wrote one on it, its payload's
 pill and a "waits on" pill show under who wrote it. Only New shows no cover.

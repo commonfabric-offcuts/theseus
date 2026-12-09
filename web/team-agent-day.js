@@ -26,8 +26,8 @@ function turnWords(row, now) {
 }
 
 export class TeamAgentDay {
-  constructor({ host, actor, current, read, navigate, back, backLabel, composer, reply, cover, nameOf, colorOf, side }) {
-    Object.assign(this, { actor, current, read, navigate, composer, reply, cover, nameOf, colorOf, side });
+  constructor({ host, actor, current, read, navigate, back, backLabel, composer, reply, cover, nameOf, colorOf, side, onFirstRead }) {
+    Object.assign(this, { actor, current, read, navigate, composer, reply, cover, nameOf, colorOf, side, onFirstRead });
     this.doc = host.ownerDocument;
     this.host = element(this.doc, 'article', 'team-agent-day');
     this.host.dataset.agentView = actor;
@@ -445,6 +445,9 @@ export class TeamAgentDay {
       this.paintGroup('working', pages[1]);
       this.paintOther(answer);
       this.paintOutgoing(answer.waiting_on_others);
+      const onFirstRead = this.onFirstRead;
+      this.onFirstRead = null;
+      onFirstRead?.();
       return true;
     } catch (error) {
       if (this.current() && revision === this.revision) {
@@ -478,8 +481,10 @@ export class TeamAgentDay {
     }
   }
 
-  landWaiting(rootId) {
-    const card = this.waiting.cards.get(rootId)?.card ?? this.waiting.cards.values().next().value?.card;
+  landWaiting(rootId, { exact = false } = {}) {
+    let card = this.waiting.cards.get(rootId)?.card;
+    if (!card && exact) this.feedback.textContent = 'This dossier is no longer waiting for you.';
+    if (!card && !exact) card = this.waiting.cards.values().next().value?.card;
     const target = card ?? this.waiting.heading;
     target.tabIndex = -1;
     target.focus({ preventScroll: true });

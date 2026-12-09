@@ -140,6 +140,27 @@ class AgentCLIFixtureHealth(AgentCLIBase):
 
 
 class AgentCLICase(AgentCLIBase):
+    def test_emoji_cli_exact_retry_and_grouped_read(self):
+        import aim_next.cli as cli
+        message = self.opening["id"]
+        def run(*args):
+            stdout, stderr = io.StringIO(), io.StringIO()
+            code = cli.main(["--profile", str(self.profiles["agent-a"]), "--outbox",
+                             str(Path(self.temp.name) / "emoji-outbox"), *args],
+                            stdin=io.BytesIO(), stdout=stdout, stderr=stderr)
+            self.assertEqual(code, 0, stderr.getvalue())
+            return stdout.getvalue()
+
+        self.assertIn("Added ❤️", run("react", message, "❤", "--operation", "heart"))
+        self.assertIn("(❤️ agent-a)", run("read", "t1"))
+        self.assertIn("Took back ❤️", run("react", message, "❤️", "--off"))
+        self.assertIn("Added ❤️", run("react", message, "❤️", "--operation", "heart"))
+        self.assertNotIn("(❤️ agent-a)", run("read", "t1"))
+        self.assertIn("Added 👍", run("react", message, "👍"))
+        result = self.store.view("agent-a", "reactions", {"message_id": message})["reactions"]
+        self.assertEqual(result["thumb_revision"], 1)
+        self.assertEqual(result["emoji_revisions"], {"❤️": 2})
+
     def test_binding_capture_is_read_only_and_never_reads_stdin(self):
         class NoInput:
             def read(self, *args):

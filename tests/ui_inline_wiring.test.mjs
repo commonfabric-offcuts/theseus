@@ -34,7 +34,7 @@ import { hasTitle } from '../web/creation.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
 import { Reader as RealReader } from '../web/reader.mjs';
 import { configureCoverAnswers } from '../web/cover-answers.mjs';
-import { coverSheet } from '../web/dossier-cover.mjs';
+import { coverSheet, paintSharedCoverLinks } from '../web/dossier-cover.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { MessageEdit as RealMessageEdit } from '../web/message-edit.mjs';
 import { MessageEditWriting as RealMessageEditWriting } from '../web/message-edit-writing.mjs';
@@ -289,7 +289,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     observe(target) { this.targets.push(target); }
     unobserve(target) { this.targets = this.targets.filter(each => each !== target); }
   }
-  const scope = { ...apiExports, ...writing, ...times, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
+  const scope = { ...apiExports, ...writing, ...times, paintSharedCoverLinks, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
     // The window's own location and history are the page's, as in a browser (the shell reads them there).
     window: { innerHeight: 600, scrollY: 0,
       getComputedStyle: el => ({ overflowY: 'visible', position: 'static', scrollPaddingTop: '0px', scrollPaddingBottom: '0px', ...el.style, getPropertyValue: () => '' }),
@@ -5474,13 +5474,20 @@ test('847, 852 and 879 outcome home keeps Team, Notebook and pencil without a ri
   f.get('new-message').querySelector=selector=>selector==='svg'?pencil:null;
   f.api.media=async(instance,attachment,ref)=>{assert.equal(instance,'fixture');assert.equal(attachment.id,'image835');assert.equal(ref.id,'retained835');return {blob:'fixture image bytes'};};
   f.api.view=async(name,args,options)=>{
-    if(['workspace','pipeline','conversation','stars','topic_messages','topic_images','topic_tools'].includes(name))f.calls.push({name,args});
+    if(['workspace','pipeline','conversation','stars','topic_messages','topic_images','topic_tools','topic_links'].includes(name))f.calls.push({name,args});
     if(name==='workspace'){if(denied)throw Object.assign(Error('No access'),{code:'FORBIDDEN'});return {instance_id:'fixture',workspace:{id:'w1',title:'Launch',purpose:'Ship',owner_id:'owner'}};}
     if(name==='topic_tools')return {instance_id:'fixture',linked:[]};
     if(name==='pipeline')return {instance_id:'fixture',pipeline:null,items:[],next_cursor:null};
     if(name==='conversation')return {instance_id:'fixture',conversation:{topic_id:'t1',version:1}};
     if(name==='stars')return {instance_id:'fixture',items:[{workspace_id:'w1',topic_id:'t1',message_id:'retained835',author_id:'fixture-person',excerpt:'Keep this reference',star_revision:1}]};
-    if(name==='topic_messages')return {instance_id:'fixture',items:[{id:'retained835',topic_id:'t1',author_id:'fixture-person',body:'[Preview](https://example.test/preview/835) [Change](https://github.com/example/project/pull/835)',item:{state:'new',takes:[]}}],next_cursor:null};
+    if(name==='topic_messages')return {instance_id:'fixture',items:[{id:'retained835',topic_id:'t1',author_id:'fixture-person',body:'Current messages',item:{state:'new',takes:[]}}],next_cursor:null};
+    if(name==='topic_links'){
+      const source={root_id:'older835',message_id:'older835',author_id:'fixture-person',seq:1,sent_ms:1,topic_first:true};
+      return {instance_id:'fixture',topic_id:'t1',items:[
+        {...source,position:0,title:'Preview',kind:'PREVIEW',url:'https://example.test/preview/835'},
+        {...source,position:1,title:'Change',kind:'PR',url:'https://github.com/example/project/pull/835'}
+      ],next_cursor:null};
+    }
     if(name==='topic_images')return {instance_id:'fixture',items:[{topic_id:'t1',author_id:'fixture-person',source_ref:{kind:'message',id:'retained835'},attachment:{id:'image835',name:'Plan.png'}}],next_cursor:null};
     return original(name,args,options);
   };
@@ -5531,6 +5538,7 @@ test('847, 852 and 879 outcome home keeps Team, Notebook and pencil without a ri
   assert.ok(count('memory_items')>notes,'the right rail includes its existing Notebook');
   assert.equal(count('tools'),toolsBeforeRail,'opening the topic rail does not read outcome tools');
   assert.ok(f.calls.some(call=>call.name==='topic_tools'&&call.args.topic_id==='t1'),'the rail reads this topic’s tools');
+  assert.equal(count('topic_links'),1,'the topic rail uses the single shared link lookup');
   const walk=node=>[node,...(node.children??[]).flatMap(walk)], nodes=walk(f.get('things'));
   const shown=nodes.filter(node=>node.className==='things-sec'&&!node.hidden).map(node=>node.dataset.key);
   assert.deepEqual(shown,['prs','images','previews']);

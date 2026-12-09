@@ -8,7 +8,7 @@ import { miniDocument } from './fixtures/mini_dom.mjs';
 import { names783, coverChecks783 } from './cover_783_native.mjs';
 const good = {first:true,visible:true,background:'rgb(1, 2, 3)',folderBackground:'rgb(1, 2, 3)',shadow:'rgb(0, 0, 0) 0px 1px 3px inset, rgb(255, 255, 255) 0px -1px 0px inset',
   cover:{top:60,bottom:150,left:8,right:300,width:292,height:90},tab:{bottom:60},folder:{left:0,right:310},faces:[{top:151}],overflow:0,
-  stands:WORDS783.stands,payload:'Payload · answer '+WORDS783.payload+' payload proposed',waits:['Waits on you '+WORDS783.wait+'Default: '+WORDS783.default+'.'],links:[{text:'#12',href:'/?topic=t&message=a'}]};
+  stands:WORDS783.stands,payload:WORDS783.payload,waits:['Waits on you '+WORDS783.wait+'Default: '+WORDS783.default+'.'],links:[{text:'Source message',href:'/?topic=t&message=a'}]};
 const clone = x=>structuredClone(x);
 test('783 geometry tolerances catch wrong ordering, containment, overflow, face overlap and visibility',()=>{
   assertLook783(good);assertWords783(good);
@@ -21,10 +21,10 @@ test('783 geometry tolerances catch wrong ordering, containment, overflow, face 
 });
 function pageModel() {
   const rect=(b)=>({getBoundingClientRect:()=>b,getClientRects:()=>[b]});
-  const words={textContent:good.payload},stands={textContent:good.stands},wait={textContent:good.waits[0]},link={textContent:'#12',getAttribute:()=>good.links[0].href};
+  const words={textContent:good.payload},stands={textContent:good.stands},wait={textContent:good.waits[0]},link={textContent:'Source message',getAttribute:()=>good.links[0].href};
   const face=rect({top:151,bottom:190,height:39,width:280,left:8,right:288});
   const card={...rect({top:150,bottom:200,height:50}),dataset:{id:'a',starred:'false'},className:'message-card agent-card agent-blue',querySelector:s=>s==='.message-preview'?face:s==='.author-name'?{textContent:'Fixture author'}:s===':scope > .row-pills'?{previousElementSibling:{className:'message-author'},textContent:'payload proposed'}:null};
-  const cover={...rect(good.cover),querySelector:s=>s==='.cover-stands'?stands:s==='.cover-payload .cover-words'?words:null,querySelectorAll:s=>s==='.cover-wait'?[wait]:s==='a'?[link]:[]};
+  const cover={...rect(good.cover),querySelector:s=>s==='.cover-stands'?stands:s==='.cover-payload-text'?words:null,querySelectorAll:s=>s==='.cover-wait'?[wait]:s==='a'?[link]:[]};
   const folder={...rect(good.folder),dataset:{fold:'folded'},firstElementChild:cover,querySelector:s=>s.includes('dossier-cover')?cover:s==='.stack-head'?rect({bottom:60}):null,querySelectorAll:s=>s==='.message-card'?[card]:[]};
   const reader={...folder,...rect({bottom:50}),open:true};
   const cite={}; const document={activeElement:cite,documentElement:{scrollWidth:320},querySelector:s=>s==='cite'?cite:s==='toggle'?{dataset:{state:'folded'}}:s.includes('stack-name')?{textContent:'Literal dossier 783'}:s.includes('data-id="private"')?null:s.includes('data-id="lone"')?card:s==='#reader-cover'?reader:s==='#source-body'?rect({top:51}):s.startsWith('script')?{src:'/b/stamp/app.mjs'}:folder,querySelectorAll:()=>[card]};
@@ -46,7 +46,10 @@ test('783 literal cover renderer preserves HTML-looking punctuation as text and 
   const doc=miniDocument(),c=coverSheet(doc,{owner:'owner',stands:WORDS783.stands,waiting:[{text:WORDS783.wait,default:WORDS783.default}],payload:{text:WORDS783.payload,message_id:'answer',seq:12,kind:'answer'}},{viewer:'owner',nameOf:x=>x,topicId:'t'});
   assert.equal(c.children[0].text, WORDS783.stands);
   assert.equal(c.children[1].text, good.waits[0]);
-  assert.equal(c.children[2].children[0].text, good.payload + ' #12');
+  assert.equal(c.querySelector('.cover-payload-text').text, WORDS783.payload);
+  const source = c.querySelector('.cover-src');
+  assert.equal(source.text, 'Source message');
+  assert.equal(source.href, '?topic=t&message=answer');
   assert.equal([...c.descendants()].filter(n=>n.tag==='literal').length,0);
 });
 test('783 dry enumeration invokes no actions and owns precisely nine literal-prefix cases',async()=>{

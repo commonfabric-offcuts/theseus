@@ -104,13 +104,19 @@ def message_links(body):
 
 
 def write_message_links(db, message_id, words, *, replace=False):
-    if replace:
-        db.execute("DELETE FROM message_links WHERE message_id=?", (message_id,))
+    """Index the latest words and report whether the stored links changed."""
     rows = message_links(words)
+    if replace:
+        prior = [tuple(row) for row in db.execute(
+            "SELECT url,title,kind,position FROM message_links WHERE message_id=? ORDER BY position", (message_id,))]
+        if prior == rows:
+            return False
+        db.execute("DELETE FROM message_links WHERE message_id=?", (message_id,))
     if rows:
         db.executemany("INSERT INTO message_links(topic_id,message_id,url,title,kind,position,seq) "
                        "SELECT topic_id,id,?,?,?,?,seq FROM messages WHERE id=?",
                        [(*link, message_id) for link in rows])
+    return bool(rows) or replace
 
 
 def backfill_message_links(db):
@@ -138,7 +144,19 @@ def _read_sql():
             " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)")
 
 
-def link_page(db, actor, instance, topic, limit, cursor):
+def _page_target(store, db, actor, url):
+    from .query_links import _internal_route
+
+    try:
+        route = _internal_route(url, store._internal_link_origins(db) if not url.startswith(("?", "/?")) else ())
+        if route is None or route[0] != "page":
+            return None
+        return store._link_destination(db, actor, *route)
+    except Refusal:
+        return None
+
+
+def link_page(store, db, actor, topic, limit, cursor):
     from .message_edit import mark, withheld
     from .stacks import StackRoots
 
@@ -152,6 +170,7 @@ def link_page(db, actor, instance, topic, limit, cursor):
     roots = StackRoots(db, actor)
     rows = []
     first, titled, topic_first, topic_titled = {}, {}, {}, {}
+    pages = {}
     while len(rows) <= limit:
         batch = pending.fetchmany(max(16, limit + 1))
         if not batch:
@@ -201,13 +220,29 @@ def link_page(db, actor, instance, topic, limit, cursor):
             named = titled.get(key)
             if named is not None and named["id"] != mid:
                 item["title_source_id"] = named["id"]
+                if named["private_to"] is not None:
+                    item["title_whisper"] = True
             if item["topic_first"]:
                 named = topic_titled.get(url)
                 item["topic_title"] = title(named)
                 if named is not None and named["id"] != mid:
                     item["topic_title_source_id"] = named["id"]
+                    if named["private_to"] is not None:
+                        item["topic_title_whisper"] = True
+            if row["kind"] == "PAGE":
+                if url not in pages:
+                    pages[url] = _page_target(store, db, actor, url)
+                page = pages[url]
+                if page is not None:
+                    item["page_target"], item["title"] = page
+                    item.pop("title_source_id", None)
+                    item.pop("title_whisper", None)
+                    if item["topic_first"]:
+                        item["topic_title"] = item["title"]
+                        item.pop("topic_title_source_id", None)
+                        item.pop("topic_title_whisper", None)
             rows.append(item)
             if len(rows) > limit:
                 break
-    return _bounded_page({"instance_id": instance, "topic_id": topic}, rows, limit, lambda row: row,
+    return _bounded_page({"instance_id": store.instance_id, "topic_id": topic}, rows, limit, lambda row: row,
                          lambda row: [row["seq"], row["position"]])

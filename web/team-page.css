@@ -498,6 +498,11 @@
 @media (any-pointer: coarse) {
   .topic-agents-page :is(button, .agent-card-topic-link, .agent-card-location) { min-block-size: 44px; }
 }
+@media (max-width: 700px), (any-pointer: coarse) {
+  [data-team-page] [data-card-look="agent"] :is(button, .agent-card-topic-link, .agent-card-location) {
+    min-block-size: 44px;
+  }
+}
 
 [data-agent-day] .workspace-layout #main {
   max-inline-size: none;
