@@ -613,6 +613,8 @@ aim-next note new w-… --title "Plan" plan.md
 aim-next note revise n-… --expected 2 plan.md
 aim-next note read n-… [--revision 1]
 aim-next note link n-… [--revision 1] [--origin https://NAME.ts.net:PORT]
+aim-next link t-…
+aim-next link m-…
 ```
 
 `note new` and `note revise` take the page's words from a file, or from stdin
@@ -625,7 +627,9 @@ changed, and revise against the new revision. `notes` marks a page
 `[changed since you read revision N]` when it moved on after you read it;
 `note read` records the revision it prints, so reading the page as it stands
 clears the mark.
-`note link` prints the page's link to paste into a message.
+Use the Markdown printed by `note link` or `link` in your message or
+reply. For a cover payload, give `--link` the destination ID or the query
+link returned by the command.
 
 You may write a topic's pages while you take part in it, and an outcome's
 while you are on its team; `--json` says so as `reader_may_write`. A page a

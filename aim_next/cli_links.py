@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """Explicit outcome Links editing through the existing Core service (1102)."""
 
+import re
 from urllib.parse import urlsplit
 
 from .contract import LIMITS
@@ -9,6 +10,9 @@ from .workspace_links import canonical_url
 
 
 def register(verb):
+    internal = verb("link")
+    internal.add_argument("target")
+    internal.add_argument("--url-only", action="store_true")
     for name in ('link-add', 'link-rename', 'link-remove'):
         parser = verb(name)
         parser.add_argument('outcome')
@@ -20,6 +24,37 @@ def register(verb):
 
 
 class LinkVerbs:
+    def do_link(self):
+        target = self.options.target
+        kind = {"m-": "message", "t-": "topic", "n-": "page"}.get(target[:2])
+        if kind is None:
+            self.refuse("INVALID_ARGUMENT", "Give a message, topic or Notebook page ID")
+        self.print_internal_link(kind, target)
+
+    def print_internal_link(self, kind, ident, *, revision=None, origin=None):
+        if origin is not None:
+            try:
+                parts = urlsplit(origin)
+                valid = (parts.scheme in ("http", "https") and parts.hostname
+                         and parts.path in ("", "/") and not parts.query and not parts.fragment
+                         and "@" not in parts.netloc and not any(char.isspace() or ord(char) < 32 for char in origin))
+                _ = parts.port
+            except ValueError:
+                valid = False
+            if not valid:
+                self.refuse("INVALID_ARGUMENT", "--origin is the instance's address alone, such as https://NAME.ts.net:PORT")
+            origin = "%s://%s" % (parts.scheme, parts.netloc)
+        args = {"kind": kind, "id": ident}
+        if revision is not None:
+            args["revision"] = revision
+        destination = self.view("internal_link", args, lambda value: {"link": value["link"], "title": value["title"]})
+        link = (origin + "/" if origin else "") + destination["link"]
+        title = " ".join(destination["title"].split()) or "Open in Theseus"
+        label = re.sub(r"([\\\[\]*_`~<>])", r"\\\1", title)
+        markdown = "[%s](%s)" % (label, link)
+        self.out.raw({"link": link} if kind == "page" else {"link": link, "title": title, "markdown": markdown})
+        self.out.plain(link if self.options.url_only else markdown)
+
     def _link_row(self, url, recorded=False):
         args = {'workspace_id': self.options.outcome, 'limit': LIMITS['page_max']}
         while True:
