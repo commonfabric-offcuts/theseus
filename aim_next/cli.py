@@ -2053,10 +2053,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             self.namer_hint(result["message_id"])
         if options.reply_to and options.asks is None and not getattr(options, "for_actor", None):
             from . import audit_copies
-            instance = self.binding["instance_id"]
-            if audit_copies.root_for(instance).is_dir():
-                done = audit_copies.verdict(options.topic, args["body"])
-                if done:
+            done = audit_copies.verdict(options.topic, args["body"])
+            if done:
+                instance = self.binding.get("instance_id")
+                if instance:
                     try:
                         audit_copies.retire(instance, done, self.actor)
                     except (OSError, ValueError) as error:
