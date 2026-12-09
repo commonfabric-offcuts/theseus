@@ -395,11 +395,16 @@ section or goes to its first row, ← folds an open one or goes from a row to
 its section, and ← on a folded section goes back to the messages, closing
 the rail first where it is open over the page.
 
-Archiving a dossier from the feed flies to its replica only while the replica
-is visible in the right rail. When it is outside the rail's visible area, the
-flight ends in the window corner. A swipe in Open dossiers keeps the first
-surviving whole row or section in place through the fold and refill, within
-the scroll range left by the change.
+Archiving a dossier from the feed uses a short flight into its replica in
+the visible right rail. A swipe starts that flight from the released tab.
+A kept starred dossier flies into its Open dossiers row. If the destination
+is outside the rail’s visible area, the flight ends in the window corner.
+Without the rail beside the feed, an archived dossier slides out. The green
+pull band fades on release and disappears within 120 ms. Reduced motion
+applies the change directly.
+
+A swipe in Open dossiers keeps the first surviving whole row or section in
+place through the fold and refill, within the scroll range left by the change.
 
 ## Moving in place
 

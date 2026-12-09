@@ -76,8 +76,8 @@ function replaceDetail(node, key, children, fallback) {
 const refused = error => ['authority', 'forbidden', 'reconnect'].includes(readFailure(error).kind);
 
 export class WindowAgentCard {
-  constructor({ anchor, agent, name, valid, shell, live, read, readSingle, waiting, topicAgents, onClose }) {
-    Object.assign(this, { anchor, agent, valid, readSingle, waiting, topicAgents, onClose });
+  constructor({ anchor, agent, name, valid, shell, live, read, readSingle, waiting, waitingAt, topicAgents, onClose }) {
+    Object.assign(this, { anchor, agent, valid, readSingle, waiting, waitingAt, topicAgents, onClose });
     const doc = this.doc = anchor().ownerDocument;
     const win = this.win = doc.defaultView;
     const panel = this.panel = doc.createElement('section');
@@ -142,6 +142,7 @@ export class WindowAgentCard {
       if (row.now?.since_ms !== this.row?.now?.since_ms || row.now?.state !== this.row?.now?.state) this.working = null;
       this.row = row;
       this.detail = answer.waiting_on_you?.[agent];
+      this.detailAt = answer.commit_seq;
       this.paintStatus();
       this.paintQueue();
       this.link.disabled = false;
@@ -274,7 +275,7 @@ export class WindowAgentCard {
     if (!this.waits) return;
     this.waits.paint({
       current: () => this.current(),
-      waitSummary: agent => topicAgentWaitSummary(this.detail, this.waiting(agent)),
+      waitSummary: agent => topicAgentWaitSummary(this.detail, this.waiting(agent), this.detailAt, this.waitingAt?.()),
       paint: () => this.paint(),
       reload: () => this.refresh.afterAction(),
       topicAgents: { ...this.topicAgents, externalAgentLink: true, openAgent: (row, options) => this.openAgent(row, options) },

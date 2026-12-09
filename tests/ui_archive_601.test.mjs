@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { renderer799 } from './fixtures/renderer799.mjs';
+import { ArchiveShelf } from '../web/archive-shelf.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { arrangeStacks, shownStacks } from '../web/reply-stacks.mjs';
 import { glyph } from '../web/glyphs.mjs';
@@ -330,4 +331,43 @@ test('a confirmed kept return registers Undo before a positions read can fail', 
   assert.equal(aside, 17);
   assert.deepEqual(commands[1].args, { through: 17, key: 1.5 });
   assert.equal(feed.undos.length, 0);
+});
+
+
+test('714 an archive with no drawn replica can still slide away', () => {
+  const item = { id: 'dossier', seq: 1 };
+  const flight = { rect: {}, ghost: {} };
+  const fallback = [];
+  const feed = Object.assign(Object.create(StackFeed.prototype), {
+    instanceId: 'instance', authority: () => ({ authority_id: 'authority' }),
+    list: {}, messages: () => new Map([[item.id, item]]),
+    shelf: { putAway() {}, land() {}, fly: () => false, departing: () => flight },
+    archiveShelf() { return this.shelf; },
+    arrange() {}, say() {}, act() {},
+    rootOf: () => ({ item, position: { through: null, aside_revision: 1, at: { messages: 1 } } }),
+  });
+  Object.defineProperty(feed, 'state', { value: { starred: new Set(), peeked: new Set(), here: new Map() } });
+  const phoneSwipe = { release(captured) {
+    assert.equal(captured, flight);
+    return { duration: 0, start: (_finished, landed) => { fallback.push(landed); return () => {}; } };
+  } };
+  assert.equal(feed.setAside({ id: item.id }, true, { undoable: false, focus: false, phoneSwipe }), true);
+  assert.deepEqual(fallback, [false]);
+});
+
+test('714 a kept destination must fit inside the rail and its own scroll list', () => {
+  const drawn = (top, height) => ({
+    isConnected: true, clientLeft: 0, clientTop: 0, clientWidth: 200, clientHeight: height,
+    getClientRects: () => [{}],
+    getBoundingClientRect: () => ({ left: 1000, right: 1200, top, bottom: top + height, width: 200, height }),
+  });
+  const rail = drawn(0, 860), list = drawn(80, 210);
+  const shelf = Object.assign(Object.create(ArchiveShelf.prototype), {
+    doc: { defaultView: { innerWidth: 1280, innerHeight: 900 } },
+    root: { parentElement: rail }, beside: () => true,
+  });
+  for (const top of [90, 280]) {
+    const row = { ...drawn(top, 38), closest: () => list };
+    assert.equal(shelf.visibleReplica(row)?.top ?? null, top === 90 ? 90 : null);
+  }
 });
