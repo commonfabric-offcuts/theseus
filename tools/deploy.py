@@ -54,6 +54,7 @@ from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
 from tools import backup_retention, release_speed, release_speed_seed
+from tools.landing import backup_space
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
 PYTHON = "/usr/bin/python3"
@@ -904,7 +905,14 @@ def recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, 
             'the live processes or their run records changed before stop')
 
 
-def take_backup(config, destination, verify, candidate=None):
+def backup_database(config):
+    try:
+        return read_binding(config.server_profile).db_path
+    except ProfileError as error:
+        raise Refused('the server profile database binding could not be read: %s' % error) from error
+
+
+def take_backup(config, destination, verify, candidate=None, *, database=None):
     # Always use the deployed checkout, which understands the source DB.
     if candidate is None:
         script = "from aim_next import recovery\n"
@@ -923,9 +931,12 @@ def take_backup(config, destination, verify, candidate=None):
             "    sys.exit(0)\n"
         ) % (str(config.live), candidate)
     bounded_copy = ", bounded_copy=True" if candidate is not None else ""
-    copy = ("p = load_profile(%r)\n"
-            "r = recovery.backup(str(p.db_path), p.instance_id, expected_binding=p.binding, bundle_path=%r%s)\n"
-            % (str(config.server_profile), str(destination), bounded_copy))
+    copy = "p = load_profile(%r)\n" % str(config.server_profile)
+    if database is not None:
+        copy += ("if str(p.db_path) != %r:\n"
+                 "    raise ProfileError('the server profile database changed after backup admission')\n" % str(database))
+    copy += ("r = recovery.backup(str(p.db_path), p.instance_id, expected_binding=p.binding, bundle_path=%r%s)\n"
+             % (str(destination), bounded_copy))
     if verify:
         copy += "recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])\n"
     if candidate is None:
@@ -1345,7 +1356,16 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     backup_dir = config.instance / "backups" / ("pre-deploy-" + datetime.datetime.now().strftime("%Y%m%dT%H%M%S"))
     require(not os.path.lexists(backup_dir), "the backup destination already exists; nothing was stopped")
     verify_backup = planned is not None and config.release_branch
-    attempt = take_backup(config, backup_dir, verify_backup, candidate=sha)
+    try:
+        database = backup_database(config)
+        disk = backup_space.guard(config.instance, database=database)
+    except backup_space.InsufficientSpace as error:
+        record(evidence, '04-backup-admission', error.reading)
+        raise Refused(str(error)) from error
+    except (OSError, ValueError) as error:
+        raise Refused('the backup volume could not be checked: %s' % error) from error
+    record(evidence, '04-backup-admission', disk)
+    attempt = take_backup(config, backup_dir, verify_backup, candidate=sha, database=database)
     online_evidence = backup_evidence(backup_dir, attempt, "online", None, snapshot_to_stop_seconds=None)
     try:
         receipt = online_backup_receipt(backup_dir, attempt)
@@ -1367,6 +1387,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             if fallback_reason:
                 record(evidence, "04-backup", dict(online_evidence, fallback_reason=fallback_reason))
             require(not os.path.lexists(backup_dir), 'the stopped backup destination is occupied; nothing was stopped')
+        require(backup_database(config) == database, 'the server profile database changed after backup admission; nothing was stopped')
         recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, stop)
         if trained is not None and 'scoped' in trained:
             recheck_scoped_live(config, trained)
@@ -1403,7 +1424,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             "the runner did not stop cleanly; its last line: %s" % final)
 
     if not online:
-        probe = take_backup(config, backup_dir, verify_backup)
+        probe = take_backup(config, backup_dir, verify_backup, database=database)
         record(evidence, "04-backup", backup_evidence(backup_dir, probe, "stopped", fallback_reason,
                                                       snapshot_to_stop_seconds=None))
         require(probe.returncode == 0, "the backup failed")
@@ -1535,8 +1556,9 @@ def keep_deploy_backups(config, fresh, train, evidence):
     work = None
     if train is not None:
         landing = Path(train).resolve().parent
-        if backup_retention.LANDING_NAME.fullmatch(landing.name):
-            work = landing.parent
+        if backup_retention.LANDING_NAME.fullmatch(landing.name) and (landing / 'SPEC.json').is_file():
+            record(evidence, '13-backup-retention', {'deferred': 'verified landing publication', 'removed': []})
+            return
     try:
         settings = os.environ.get('THESEUS_LANDING_CONFIG')
         if work is None and settings:

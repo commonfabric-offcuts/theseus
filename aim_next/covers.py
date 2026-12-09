@@ -55,10 +55,14 @@ def _met_candidates(waiting):
     return words if all(wait_reference(wait["text"]) is not None for wait in words) else []
 
 
+def dossier_question_ids(authors):
+    return (source_id for sources in authors.values()
+            for source_id, (_, _, payload) in sources.items() if payload is None)
+
+
 def dossier_wait_kind(authors):
     """One dossier, with questions taking precedence over acceptance."""
-    return "questions" if any(payload is None for sources in authors.values()
-                              for _, _, payload in sources.values()) else "to_accept"
+    return "questions" if next(dossier_question_ids(authors), None) is not None else "to_accept"
 
 
 class Covers:
@@ -451,6 +455,9 @@ class Covers:
                 summary["wait_counts"][kind] += 1
                 first, wait, _ = min(sources.values(), key=lambda entry: entry[0]["seq"])
                 if author not in first_seqs or first["seq"] < first_seqs[author]:
+                    # The card uses the oldest dossier; the badge jumps to the oldest source.
+                    if author in first_seqs:
+                        summary.setdefault("first_dossier_source_id", summary["first_message_id"])
                     first_seqs[author] = first["seq"]
                     summary.update(first_message_id=first["id"], first_is_question=bool(wait.get("ask_id")))
         return {"unread_by_author": dossier_unread_by_author(db, actor, topic_id),

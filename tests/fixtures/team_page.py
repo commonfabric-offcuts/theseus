@@ -15,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
+from aim_next import delegation
 from aim_next.hosted_seats import ACTIVE_LIMIT
 from aim_next.hosted_prompts import _write as write_applied_prompt
 from aim_next.profile import write_profile
@@ -158,6 +159,16 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
+            if "--topic-agents-730" in sys.argv:
+                case.sql("UPDATE topics SET title=? WHERE id='t1'", ("A long topic title about the workshop. " * 9,))
+                now = int(time.time() * 1000)
+                for actor, words in [("relay", "Would you read the visitor’s note?"),
+                                     ("visitor", "Please check this topic-only sample.")]:
+                    case.post(words, ms=now, actor=actor, intent="ask", addressees=["owner"],
+                              divergence_reason="Separate roster fixture.",
+                              ask_wait={"root_id": None, "cover_revision": 0, "questions": [
+                                  {"actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                   "default": "Later", "reason": None}]})
             if "--long-card-copy" in sys.argv:
                 case.prepare_long_card_copy()
         profile = case.path.parent / "team-owner.json"
@@ -356,6 +367,29 @@ def main():
                         "waiting": [{"text": "Read this", "default": "Leave open", "message_id": source}],
                     }, {"message_id": root}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
                     answer = {"source": source}
+                elif request["method"] == "agent-card-second-wait":
+                    now = int(time.time() * 1000)
+                    first = request["first"]
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": first})
+                    question = "Keep the follow-up too?"
+                    second = case.post(question, ms=now, actor="agent-a", reply_to=first,
+                        addressees=["owner", "agent-b"], intent="ask",
+                        reply_without_quote="The follow-up concerns the original dossier.",
+                        ask_wait={"root_id": first, "cover_revision": cover["cover_revision"], "questions": [{
+                            "actor_id": "owner", "text": question, "options": ["Keep", "Change"],
+                            "default": "Keep", "reason": None,
+                        }]})
+                    answer = {"second": second}
+                elif request["method"] == "agent-card-preview-with-question":
+                    first = request["first"]
+                    preview = case.post("A mock in the same dossier", ms=int(time.time() * 1000),
+                        actor="agent-a", reply_to=first,
+                        reply_without_quote="The mock accompanies the question.")
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": first})
+                    case.committed(case.command("stack.cover",
+                        {"payload": {"text": "Review the mock in this dossier", "kind": "preview", "message_id": preview}},
+                        {"message_id": first}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                    answer = {"preview": preview}
                 elif request["method"] in ("agent-card-waits", "dossier-wait-counts"):
                     split = request["method"] == "dossier-wait-counts"
                     now = int(time.time() * 1000)
@@ -388,6 +422,37 @@ def main():
                             case.committed(case.command("stack.cover",
                                 {"payload": {"text": text, "kind": "page", "message_id": pending}},
                                 {"message_id": pending}, {"cover_revision": pending_cover["cover_revision"]}, actor="agent-a"))
+                elif request["method"] == "window-header-case":
+                    now = int(time.time() * 1000)
+                    url = "https://example.test/" + ("long-" * 20)[:99]
+                    words = "Could you review " + url
+                    message = case.post(words, ms=now, actor="agent-a", intent="ask", addressees=["owner"],
+                                        divergence_reason="The link is a separate fixture Ask.",
+                                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [
+                                            {"actor_id": "owner", "text": words, "options": ["Ready", "Later"],
+                                             "default": "Later", "reason": None}]})
+                    root = case.post("A cover with some selectable body text.", ms=now + 1, actor="agent-a",
+                                     divergence_reason="A separate window header fixture.")
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": root})
+                    state = "| Slot | Work |\n| --- | --- |\n| Now | Check the header |"
+                    case.committed(case.command("stack.cover", {"nature": "Check", "stands":
+                        "Next: 2 items can start. This is selectable cover text.", "sections": {"how": state}},
+                        {"message_id": root}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                    with patch.object(delegation, "ENABLED", True):
+                        case.committed(case.command("workspace.delegation_set", {"writer_id": "agent-a", "present": True},
+                            {"workspace_id": "w1"}))
+                        credited = case.committed(case.store.command("agent-a", {
+                            "v": 1, "instance_id": case.store.instance_id, "operation_id": "window-header-delegated",
+                            "kind": "message.post", "for_actor": "owner", "for_workspace": "w1",
+                            "target": {"topic_id": "t1"}, "expected": {"authority": case.pin},
+                            "args": {"body": "The writer opens their own agent card.",
+                                     "divergence_reason": "A separate delegated header fixture."},
+                        }))["message_id"]
+                    answer = {"message": message, "cover": root, "credited": credited, "url": url}
+                elif request["method"] == "window-header-reply":
+                    now = int(time.time() * 1000)
+                    answer = case.post("A newer note in this window.", ms=now, actor="agent-a",
+                                       reply_to=request["root"], reply_without_quote="Exercise a live window repaint.")
                 elif request["method"] == "record-dossier-preview-release":
                     answer = case.store.record_release({"release": 9, "commit": "%040x" % 9,
                         "items": [request["item"]], "deployed_at": (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat(), "source": "deploy"})
@@ -447,6 +512,21 @@ def main():
                                          actor="agent-a", addressees=["owner"], intent="tell")
                     seq, = case.sql("SELECT seq FROM messages WHERE id=?", (identity,))[0]
                     answer = {"message": identity, "seq": seq}
+                elif request["method"] == "topic-visitor-sent":
+                    body, names, topic = case.sql("SELECT body,addressees,topic_id FROM messages WHERE id=?", (request["message_id"],))[0]
+                    answer = {"body": body, "addressees": json.loads(names), "topic_id": topic}
+                elif request["method"] == "topic-visitor-membership":
+                    revision = case.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
+                    answer = case.committed(case.command("participation.set", {"actor_id": "relay", "present": request["present"]},
+                                                         {"topic_id": "t1"}, {"topic_revision": revision}))
+                elif request["method"] == "topic-visitor-new-question":
+                    words = "Can you also read the visitor’s follow-up?"
+                    answer = case.post(words, ms=int(time.time() * 1000), actor="relay", intent="ask", addressees=["owner"],
+                                       divergence_reason="Separate roster fixture.", ask_wait={"root_id": None, "cover_revision": 0,
+                                       "questions": [{"actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                                      "default": "Later", "reason": None}]})
+                elif request["method"] == "topic-visitor-question":
+                    answer, = case.sql("SELECT id FROM messages WHERE topic_id='t1' AND author_id='relay' AND intent='ask'")[0]
                 elif request["method"] == "topic-visitor-post":
                     root, = case.sql("SELECT id FROM messages WHERE topic_id='t1' ORDER BY seq LIMIT 1")[0]
                     identity = case.post("A note from the visiting agent.", ms=int(time.time() * 1000),

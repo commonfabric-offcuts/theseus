@@ -161,9 +161,16 @@ async function verify(context, facts, run) {
     run.hover = [];
     for (const chip of [coverChoice, otherButton(cover), messageChoice, otherButton(panel)]) {
       await chip.hover();
-      const background = await chip.evaluate(node => getComputedStyle(node).backgroundColor);
+      const { background, expected } = await chip.evaluate(node => {
+        const reference = node.ownerDocument.createElement('span');
+        reference.style.backgroundColor = 'var(--row-hover)';
+        node.append(reference);
+        const result = { background: getComputedStyle(node).backgroundColor, expected: getComputedStyle(reference).backgroundColor };
+        reference.remove();
+        return result;
+      });
       run.hover.push(background);
-      assert.equal(background, 'rgb(37, 46, 48)');
+      assert.equal(background, expected);
     }
     await page.mouse.move(0, 0);
   }
@@ -296,11 +303,12 @@ async function verify(context, facts, run) {
       await askStatus.filter({ hasText: unknown }).waitFor();
       const unsaved = await facts.api.view('reactions', { message_id: askId });
       assert.deepEqual(unsaved.reactions.answers, []);
-      await messageChoice.press('Enter');
+      await panel.getByRole('button', { name: '✓ Go ahead', exact: true }).press('Enter');
     }
     receipt = await accepted;
     if (lost || retry) {
-      await page.waitForFunction(() => document.querySelector('button.cover-answer')?.disabled === false);
+      await page.waitForFunction(() => document.querySelector('.sheet-dossier .cover-answer-status')?.textContent === '' &&
+        document.querySelector('.sheet-dossier-ask .cover-answer-status')?.textContent === '');
       assert.equal(await coverStatus.textContent(), '');
       assert.equal(await askStatus.textContent(), '');
     }
@@ -344,7 +352,7 @@ async function verify(context, facts, run) {
     const reply = await facts.api.view('source', { kind: 'message', id: replyId });
     assert.equal(reply.reply_to, askId);
     assert.equal(reply.topic_id, facts.topic);
-    if (run.goAhead) await panel.getByRole('button', { name: first, pressed: true, exact: true }).waitFor();
+    if (run.goAhead) await panel.getByRole('button', { name: '✓ Go ahead', pressed: true, exact: true }).waitFor();
     else {
       const answered = '✓ ' + first;
       await panel.getByText(answered, { exact: true }).waitFor();

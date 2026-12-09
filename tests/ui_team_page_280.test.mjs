@@ -4,6 +4,8 @@ import { routeHref, parseRoute } from '../web/topic-navigation.mjs';
 import { replyLine } from '../web/replies.mjs';
 import { rememberActorHistory } from '../web/retired-actors.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import { TopicAgentRoster } from '../web/topic-agent-roster.mjs';
+
 
 process.env.TZ = 'UTC';
 const { TeamPage, followTeamCommits, teamFilterRows, teamOrder, teamStatus, teamSummary } = await import('../web/team-page.mjs');
@@ -246,4 +248,22 @@ test('historical labels preserve exact reply identity across a stale author repa
   assert.equal(replyLine(item, {authorHistory}), 'Replying to Scribe: First draft');
   rememberActorHistory(authorHistory, {...item, reply_to_author_history: {...history, revision: 3}});
   assert.equal(replyLine(item, {authorHistory}), 'Replying to Scribe (retired): First draft');
+});
+
+test('the creation receipt supplies a full topic card while the Team snapshot catches up', () => {
+  const member = { actor_id: 'new-agent', kind: 'agent', name: 'New agent', enabled: true };
+  const roster = Object.assign(Object.create(TopicAgentRoster.prototype), {
+    state: () => ({ people: [member] }),
+    page: {
+      workspace: 'w1',
+      draft: { creation: { record: { receipts: { agent: { result: {
+        workspace_id: 'w1', agent: { id: member.actor_id, name: member.name },
+        seat: { state: 'pending' },
+      } } } } } },
+    },
+  });
+  assert.deepEqual(roster.rows([]), [{ ...member, kind: 'hosted', seat_state: 'pending' }]);
+  const canonical = { ...member, kind: 'hosted', seat_state: 'ready' };
+  assert.deepEqual(roster.rows([canonical]), [canonical]);
+  assert.deepEqual(roster.rows([]), [{ ...member, topicOnly: true }]);
 });

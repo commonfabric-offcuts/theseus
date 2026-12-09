@@ -40,13 +40,18 @@ function archivedRow(item, topicId) {
 }
 
 // The arc down: from where the dossier sat to its end, shrinking as it goes.
-const path = (rect, end) => {
+const path = (rect, end, tabShift) => {
   const dx = end.left - rect.left, dy = end.top - rect.top, sx = end.width / rect.width, sy = end.height / rect.height;
-  return [
+  const frames = [
     { transform: 'translate(0,0) scale(1,1)', opacity: 1, borderRadius: '10px' },
     { transform: `translate(${dx * 0.35}px,${dy * 0.18}px) scale(${0.62 + sx * 0.2},${0.62 + sy * 0.2})`, opacity: 0.95, offset: 0.35 },
     { transform: `translate(${dx}px,${dy}px) scale(${sx},${sy})`, opacity: 0.35, borderRadius: '24px' },
   ];
+  if (tabShift) {
+    frames[0]['--feed-swipe-x'] = tabShift;
+    frames[2]['--feed-swipe-x'] = '0px';
+  }
+  return frames;
 };
 
 export class ArchiveShelf {
@@ -117,15 +122,16 @@ export class ArchiveShelf {
     this.tagPanel?.remove();
     this.trash?.show(false); this.closeMenu?.(false);
     this.gone = true; this.root.remove(); this.watching?.disconnect(); this.panelWatching?.disconnect(); this.wide?.removeEventListener?.('change', this.recheck);
-    this.watched?.removeEventListener('scroll', this.flightGeometry);
+    this.watched?.removeEventListener('scroll', this.flightGeometry, true);
     this.doc.defaultView?.removeEventListener('scroll', this.flightGeometry);
     this.doc.defaultView?.removeEventListener('resize', this.flightGeometry);
-    for (const id of this.flights.keys()) this.land(id);
+    this.cancelFlights();
     if (this.drawn) delete this.doc.body.dataset.archiveShelf;
   }
   setAvailable(available) {
     if (available === !this.unavailable) return;
     this.unavailable = !available;
+    if (!available) this.cancelFlights();
     this.epoch++;
     this.started = false; this.refreshPending = false; this.pageError = false;
     this.archiveReady = !this.read; this.trashEmpty = false;
@@ -231,12 +237,12 @@ export class ArchiveShelf {
   // docking or undocking, the rail hidden or shown.
   watch(things) {
     if (this.watched === things) return;
-    this.watched?.removeEventListener('scroll', this.flightGeometry);
+    this.watched?.removeEventListener('scroll', this.flightGeometry, true);
     this.watched = things; this.watching?.disconnect();
     const view = this.doc.defaultView;
     this.flightGeometry ??= () => this.retarget();
     this.recheck ??= () => { if (!this.gone) { this.update(true); this.retarget(); } };
-    things.addEventListener('scroll', this.flightGeometry, { passive: true });
+    things.addEventListener('scroll', this.flightGeometry, { capture: true, passive: true });
     view?.addEventListener('scroll', this.flightGeometry, { passive: true });
     view?.addEventListener('resize', this.flightGeometry);
     if (typeof view?.ResizeObserver === 'function') { this.watching = new view.ResizeObserver(this.recheck); this.watching.observe(things); }
@@ -506,14 +512,21 @@ export class ArchiveShelf {
     flying.ghost.remove();
     flying.replica.classList.remove('shelf-landing');
   }
+  cancelFlights() { for (const id of this.flights.keys()) this.land(id); }
   visibleReplica(replica) {
-    if (!this.drawn || !this.beside()) return null;
-    const at = box(replica), rail = this.root.parentElement, frame = box(rail), view = this.doc.defaultView;
-    if (!at || !frame) return null;
-    const left = frame.left + rail.clientLeft, top = frame.top + rail.clientTop;
-    return at.height > 0 && at.width > 0 &&
-      at.left >= Math.max(left, 0) - 1 && at.right <= Math.min(left + rail.clientWidth, view.innerWidth) + 1 &&
-      at.top >= Math.max(top, 0) - 1 && at.bottom <= Math.min(top + rail.clientHeight, view.innerHeight) + 1 ? at : null;
+    if (!this.beside()) return null;
+    const rail = this.root.parentElement ?? this.doc.getElementById('things');
+    const at = box(replica), view = this.doc.defaultView;
+    if (!at?.height || !at.width) return null;
+    const list = replica.closest?.('.open-dossiers-list');
+    for (const panel of list ? [rail, list] : [rail]) {
+      const frame = box(panel);
+      if (!frame) return null;
+      const left = frame.left + panel.clientLeft, top = frame.top + panel.clientTop;
+      if (at.left < Math.max(left, 0) - 1 || at.right > Math.min(left + panel.clientWidth, view.innerWidth) + 1 ||
+          at.top < Math.max(top, 0) - 1 || at.bottom > Math.min(top + panel.clientHeight, view.innerHeight) + 1) return null;
+    }
+    return at;
   }
   corner() {
     const view = this.doc.defaultView;
@@ -523,13 +536,12 @@ export class ArchiveShelf {
   // air turns toward where its replica stands now (one bound for the window's corner keeps its course).
   retarget() {
     for (const flying of this.flights.values()) {
-      if (!flying.shown) continue;
       const at = this.visibleReplica(flying.replica);
-      if (!at) {
-        flying.shown = false;
-        flying.replica.classList.remove('shelf-landing');
+      if (Boolean(at) !== flying.shown) {
+        flying.shown = Boolean(at);
+        flying.replica.classList.toggle('shelf-landing', flying.shown);
       }
-      flying.flight.effect?.setKeyframes?.(path(flying.rect, at ?? this.corner()));
+      flying.flight.effect?.setKeyframes?.(path(flying.rect, at ?? this.corner(), flying.tabShift));
     }
   }
   // The dossier as it sits in the feed, before it moves: where, and a copy to fly.
@@ -560,22 +572,22 @@ export class ArchiveShelf {
   // The flight: a copy of the dossier as it sat in the feed shrinks along a
   // short arc into its replica (or the lower right corner should the replica
   // still be out of the window), and the replica settles in as it lands.
-  fly({ rect, ghost }, id) {
+  fly({ rect, ghost, tabShift }, id, railRow = null) {
     const view = this.doc.defaultView;
-    if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches || typeof ghost.animate !== 'function') { ghost.remove(); return; }
-    const replica = this.replicas.get(id);
-    // No shelf drawn (the rail not beside the page): nothing flies, as before the shelf.
-    if (!this.drawn || !box(replica)) { ghost.remove(); return; }
+    if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches || typeof ghost.animate !== 'function') return false;
+    const replica = railRow ?? this.replicas.get(id);
+    if (!this.beside() || (!railRow && !this.drawn) || !box(replica)) return false;
     this.land(id);
     const at = this.visibleReplica(replica);
     const end = at ?? this.corner();
     if (at) replica.classList.add('shelf-landing');
     Object.assign(ghost.style, { position: 'fixed', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`,
-      height: `${rect.height}px`, margin: '0', zIndex: '2000', pointerEvents: 'none', transformOrigin: '0 0', overflow: 'hidden' });
+      height: `${rect.height}px`, margin: '0', zIndex: '2000', pointerEvents: 'none', transformOrigin: '0 0',
+      overflow: tabShift ? 'visible' : 'hidden' });
     ghost.classList.add('shelf-ghost'); ghost.setAttribute('aria-hidden', 'true'); ghost.inert = true;
     this.doc.body.append(ghost);
-    const flight = ghost.animate(path(rect, end), { duration: 440, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
-    const flying = { flight, rect, ghost, replica, shown: Boolean(at) };
+    const flight = ghost.animate(path(rect, end, tabShift), { duration: 440, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
+    const flying = { flight, rect, ghost, replica, tabShift, shown: Boolean(at) };
     this.flights.set(id, flying);
     flight.finished.catch(() => {}).finally(() => {
       if (this.flights.get(id) !== flying) return;
@@ -586,5 +598,6 @@ export class ArchiveShelf {
       replica.animate([{ transform: 'scale(.6)', opacity: .4 }, { transform: 'scale(1.08)', opacity: 1, offset: .6 }, { transform: 'scale(1)', opacity: 1 }],
         { duration: 220, easing: 'ease-out' });
     });
+    return true;
   }
 }
