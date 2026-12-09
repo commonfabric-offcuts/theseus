@@ -33,6 +33,7 @@ import { writeTopicOnArrival } from './topic-writing.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
+import { clearAnswerFeedbackReply } from './answer-feedback.mjs';
 import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, coverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, windowUpdateState } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
@@ -5061,6 +5062,7 @@ function learnMessageRemoval({ message_id, removal }) {
   }
   questionStates?.remove(message_id);
   if (typeof removeChoiceReply === 'function') removeChoiceReply(message_id);
+  if (typeof clearAnswerFeedbackReply === 'function') clearAnswerFeedbackReply(document, message_id);
   // Bind the shared terminal map before learnRemoval paints. A separate head
   // or its pending read then sees the same fact as the loaded page.
   dossierHeads?.sync(views.messages, views.removals);
@@ -7217,7 +7219,7 @@ async function initialize() {
     } });
   marks.listen(paintMarks);
   const reactionPage = shell.page, reactionRegistry = registry;
-  reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, authority: () => reactionRegistry.runtime.current,
+  reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority: () => reactionRegistry.runtime.current,
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed,
     changed: (id, timing, endpoint) => paintThumbMessage(id, true, timing, endpoint),
     learned: (answer, kind, timing) => {

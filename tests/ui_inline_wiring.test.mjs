@@ -36,6 +36,7 @@ import { Reader as RealReader } from '../web/reader.mjs';
 import { configureCoverAnswers } from '../web/cover-answers.mjs';
 import { coverSheet, paintSharedCoverLinks } from '../web/dossier-cover.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
+import * as answerFeedbackModule from '../web/answer-feedback.mjs';
 import { MessageEdit as RealMessageEdit } from '../web/message-edit.mjs';
 import { MessageEditWriting as RealMessageEditWriting } from '../web/message-edit-writing.mjs';
 import { entries } from '../web/reply-stacks.mjs';
@@ -222,7 +223,11 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     body: get('body'), documentElement: get('html'), activeElement: null, visibilityState: 'visible', focused: true, hasFocus() { return this.focused; }, getElementById: get,
     createElement: tag => Object.assign(new Element(), { tagName: String(tag).toUpperCase() }),
     // The bars' glyphs (glyphs.mjs) are svg elements.
-    createElementNS: (ns, tag) => Object.assign(new Element(), { tagName: String(tag), namespaceURI: ns }), createTextNode: data => ({ nodeType: 3, data, textContent: data, children: [] }), querySelectorAll: s => s === '[data-unreached]' ? [...elements.values()].filter(el => 'unreached' in el.dataset) : [], querySelector: s => s.startsWith('meta') ? { content: 'fixture-session' } : get(s.slice(1)),
+    createElementNS: (ns, tag) => Object.assign(new Element(), { tagName: String(tag), namespaceURI: ns }), createTextNode: data => ({ nodeType: 3, data, textContent: data, children: [] }), querySelectorAll: s => {
+      if (s === '[data-unreached]') return [...elements.values()].filter(el => 'unreached' in el.dataset);
+      if (s === '[data-answer-feedback]') return [...new Set([...elements.values()].flatMap(el => el.querySelectorAll(s)))];
+      return [];
+    }, querySelector: s => s.startsWith('meta') ? { content: 'fixture-session' } : get(s.slice(1)),
     addEventListener(name, fn, options) { events.push(['document-handler', name, fn, options]); },
     removeEventListener(name, fn) { const at = events.findIndex(([kind, n, f]) => kind === 'document-handler' && n === name && f === fn); if (at >= 0) events.splice(at, 1); },
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
@@ -289,7 +294,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     observe(target) { this.targets.push(target); }
     unobserve(target) { this.targets = this.targets.filter(each => each !== target); }
   }
-  const scope = { ...apiExports, ...writing, ...times, paintSharedCoverLinks, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
+  const scope = { ...apiExports, ...writing, ...times, ...answerFeedbackModule, paintSharedCoverLinks, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
     // The window's own location and history are the page's, as in a browser (the shell reads them there).
     window: { innerHeight: 600, scrollY: 0,
       getComputedStyle: el => ({ overflowY: 'visible', position: 'static', scrollPaddingTop: '0px', scrollPaddingBottom: '0px', ...el.style, getPropertyValue: () => '' }),
@@ -5553,6 +5558,14 @@ test('847, 852 and 879 outcome home keeps Team, Notebook and pencil without a ri
 // 860: initialized page's actual Reader handler, Reactions and card callback.
 // The API is a controlled peer; this does not claim a native click.
 const decisionReactions860 = more => ({ version: 5, thumbs: [], answers: [], thumb_revision: 1, answer_revision: 7, ...more });
+function decisionReceipt(envelope, error = null) {
+  const { instance_id, operation_id, kind, target, expected, args } = envelope;
+  const facts = { instance_id, operation_id, kind, recorded: true };
+  if (error) return { ...facts, status: 'rejected', error: { code: 'FORBIDDEN', message: error } };
+  return { ...facts, status: 'committed', result: { message_id: target.message_id, answer: args.answer,
+    answer_revision: expected.answer_revision + 1, changed: true, reply_id: 'reply-' + operation_id } };
+}
+
 async function decisionPage860({ loaded = true } = {}) {
   const item = { id: 'decision860', seq: 1, author_id: 'agent-a', body: 'May I proceed?', intent: 'ask', go_ahead: true,
     addressees: ['fixture-person'], reactions: decisionReactions860() };
@@ -5572,7 +5585,7 @@ async function decisionPage860({ loaded = true } = {}) {
     commands.push(envelope); if (command) return command(envelope);
     current = decisionReactions860({ version: current.version + 1, answer_revision: current.answer_revision + 1,
       answers: [{ actor_id: 'fixture-person', answer: envelope.args.answer }] });
-    return { status: 'committed', result: { message_id: envelope.target.message_id } };
+    return decisionReceipt(envelope);
   };
   const paint = () => f.runObservation('paintReaderThumb$()'); paint();
   return { f, item, presentation, commands, paint, get closes() { return closes; },
@@ -5599,7 +5612,7 @@ test('860/889 actual Reader answer uses the current revision, paints the card an
   await stale.onclick(); assert.equal(d.commands.length, 1, 'pending duplicate cannot send');
   f.editor.draft.body = 'newer writing while the decision waits';
   d.setCurrent(decisionReactions860({ version: 6, answer_revision: 20, answers: [{ actor_id: 'fixture-person', answer: 'yes' }] }));
-  held.resolve({ status: 'committed', result: { message_id: 'decision860' } }); await sent; await drain();
+  held.resolve(decisionReceipt(d.commands.at(-1))); await sent; await drain();
   assert.equal(d.answer('yes').getAttribute('aria-pressed'), 'true'); assert.equal(d.answer('yes').disabled, false);
   assert.equal(d.answer('yes'), stale, 'learned-result repaint keeps the same control');
   assert.equal(cardDecision860(f, 'yes').classList.contains('mine'), true, 'Reader result paints the actual card');
@@ -5621,17 +5634,18 @@ test('860 source-only Reader preserves refused or lost answers in words and lear
   for (const outcome of ['refused', 'lost', 'committed']) {
     const d = await decisionPage860({ loaded: false }), { f } = d;
     assert.ok(d.answer('no'), 'source-only Reader has a decision button');
-    d.setCommand(async () => {
+    d.setCommand(async envelope => {
       if (outcome === 'lost') throw new AttemptError('Connection interrupted. Confirmation is unknown; your writing is kept.');
-      if (outcome === 'refused') return { status: 'rejected', error: { code: 'FORBIDDEN', message: 'This question is no longer yours' } };
-      d.setCurrent(decisionReactions860({ version: 6, answers: [{ actor_id: 'fixture-person', answer: 'no' }] }));
-      return { status: 'committed', result: { message_id: 'decision860' } };
+      if (outcome === 'refused') return decisionReceipt(envelope, 'This question is no longer yours');
+      d.setCurrent(decisionReactions860({ version: 6, answer_revision: 8, answers: [{ actor_id: 'fixture-person', answer: 'no' }] }));
+      return decisionReceipt(envelope);
     });
     await d.answer('no').onclick(); await drain();
     assert.equal(d.commands.length, 1); assert.equal(d.commands[0].expected.answer_revision, 7);
     assert.equal(d.answer('no').disabled, false); assert.equal(d.closes, outcome === 'committed' ? 1 : 0); assert.equal(f.editor.draft.body, 'kept');
-    if (outcome === 'lost') assert.match(f.get('reader-notice').textContent, /Connection interrupted; whether that was saved is unknown/);
-    if (outcome === 'refused') assert.match(f.get('reader-notice').textContent, /This question is no longer yours/);
+    const decisionStatus = f.get('reader-reactions').querySelector(':scope > .cover-answer-status');
+    if (outcome === 'lost') assert.match(decisionStatus.textContent, /Connection interrupted.*whether that was saved is unknown/);
+    if (outcome === 'refused') assert.match(decisionStatus.textContent, /This question is no longer yours/);
     if (outcome === 'committed') assert.equal(d.answer('no').getAttribute('aria-pressed'), 'true');
   }
 });
@@ -6011,7 +6025,7 @@ async function decisionPage889(options) {
   Object.assign(f.reader, { viewToken: 1, editor: f.editor, sessions: d.presentation.editors, opener: f.get('opener889'),
     rememberPlace() {}, caret: () => ({ start: 3, end: 5 }), placeReply() {}, disarm() {}, close: RealReader.prototype.close, finishClose: RealReader.prototype.finishClose });
   f.reader.dialog.close = () => { closes.push(f.reader.presentation); f.reader.dialog.open = false; };
-  const coverDoc = miniDocument(), cover = { owner: 'fixture-person', stands: 'A choice waits', payload: null, waiting: [{ actor_id: 'fixture-person', ask_id: 'linked889', message_id: 'linked889', text: 'Proceed?', go_ahead: true, answer_revision: 4 }] };
+  const coverDoc = miniDocument(), cover = { owner: 'fixture-person', stands: 'A choice waits', payload: null, waiting: [{ actor_id: 'fixture-person', ask_id: 'linked889', message_id: 'linked889', text: 'Proceed?', go_ahead: true, revision: 1, answer_revision: 4 }] };
   f.reader.$ = id => coverDoc.byId(id);
   f.reader.callbacks.dossierCover = () => ({ rootId: 'root889', topicId: 't1', cover });
   const paintCover = () => {
@@ -6022,7 +6036,15 @@ async function decisionPage889(options) {
   };
   return { ...d, f, saved, closes, paintCover, coverDoc, cover,
     holdDevice() { device = defer(); return device; }, refuseDevice() { failSave = true; },
-    configureCover() { configureCoverAnswers(() => ({ reactions: f.runObservation('reactions'), changed() {} })); } };
+    configureCover() {
+      coverDoc.defaultView = {};
+      const create = coverDoc.createElement;
+      coverDoc.createElement = tag => Object.defineProperty(create(tag), 'childNodes', { get() { return this.children; } });
+      coverDoc.querySelectorAll = selector => coverDoc.byId('reader-cover').querySelectorAll(selector);
+      const reactions = f.runObservation('reactions');
+      reactions.doc = coverDoc;
+      configureCoverAnswers(() => ({ reactions, changed() {} }));
+    } };
 }
 
 // 908 reuses the actual close/save chain, and binds the actual Reader gesture
@@ -6184,7 +6206,7 @@ test('889 both Reader decisions wait for recorded success and the real device-sa
     const device = d.holdDevice(), sent = d.answer(choice).onclick();
     assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0);
     f.editor.draft.body = 'newer unsent words while answer waits';
-    answer.resolve({ status: 'committed', result: { message_id: d.item.id } }); await drain();
+    answer.resolve(decisionReceipt(d.commands.at(-1))); await drain();
     assert.equal(d.saved.length, 1, 'actual keepLocal reaches the persist adapter'); assert.equal(f.reader.dialog.open, true);
     assert.equal(d.saved[0].draft.body, 'newer unsent words while answer waits');
     assert.deepEqual(d.saved[0].draft.addressees, ['agent-a']); assert.deepEqual(d.saved[0].draft.attachments, [{ id: 'fixture-image-889' }]);
@@ -6196,13 +6218,14 @@ test('889 both Reader decisions wait for recorded success and the real device-sa
 });
 test('889 refused and lost Reader answers keep the Reader and writing with their notice', async () => {
   for (const kind of ['refused', 'lost']) {
-    const d = await decisionPage889({ loaded: false }); d.setCommand(async () => {
+    const d = await decisionPage889({ loaded: false }); d.setCommand(async envelope => {
       if (kind === 'lost') throw new AttemptError('Connection interrupted.');
-      return { status: 'rejected', error: { code: 'FORBIDDEN', message: 'Question is no longer yours' } };
+      return decisionReceipt(envelope, 'Question is no longer yours');
     });
     await d.answer('no').onclick(); await drain(); assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0);
     assert.equal(d.f.reader.dialog.open, true); assert.equal(d.f.editor.draft.body, 'unsent exact words');
-    assert.match(d.f.get('reader-notice').textContent, kind === 'lost' ? /Connection interrupted/ : /Question is no longer yours/);
+    assert.match(d.f.get('reader-reactions').querySelector(':scope > .cover-answer-status').textContent,
+      kind === 'lost' ? /Connection interrupted/ : /Question is no longer yours/);
   }
 });
 test('889 local-save failure or a held image keeps a successfully answered Reader open', async () => {
@@ -6218,13 +6241,13 @@ test('889 a successful late answer never closes a replacement Reader', async () 
   const d = await decisionPage889(), held = defer(); d.setCommand(() => held.promise); const sent = d.answer('yes').onclick();
   const next = { source: { source_ref: { kind: 'memory', id: 'new889' } }, editors: { reply: d.f.editor } };
   d.f.registry.current = next; d.f.reader.presentation = next; d.f.reader.viewToken++;
-  held.resolve({ status: 'committed', result: { message_id: d.item.id } }); await sent; await drain();
+  held.resolve(decisionReceipt(d.commands.at(-1))); await sent; await drain();
   assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0); assert.equal(d.f.registry.current, next);
 });
 test('889 a duplicate pending answer does not close early and a feed-card decision never closes Reader', async () => {
   const d = await decisionPage889(), held = defer(); d.setCommand(() => held.promise);
   const first = d.answer('yes').onclick(); await d.answer('no').onclick(); assert.equal(d.commands.length, 1); assert.equal(d.closes.length, 0);
-  held.resolve({ status: 'rejected', error: { code: 'FORBIDDEN', message: 'not taken' } }); await first;
+  held.resolve(decisionReceipt(d.commands.at(-1), 'not taken')); await first;
   d.setCommand(null); await d.f.runObservation("menu.answer(views.messages.get('decision860'), 'no')"); await drain();
   assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0); assert.equal(d.f.reader.dialog.open, true);
 });
@@ -6249,7 +6272,7 @@ test('889 Waiting-on refusal and lost answer retain their status and a late succ
       d.setCommand(() => held.promise); const sent = d.paintCover()[0].onclick({ stopPropagation() {} });
       if (kind === 'late') { const p = { source: { source_ref: { kind: 'memory', id: 'next889' } }, editors: { reply: d.f.editor } }; d.f.registry.current = p; d.f.reader.presentation = p; }
       if (kind === 'lost') held.reject(new AttemptError('Connection interrupted.'));
-      else held.resolve(kind === 'refused' ? { status: 'rejected', error: { code: 'FORBIDDEN', message: 'Not your choice' } } : { status: 'committed', result: { message_id: 'linked889' } });
+      else held.resolve(decisionReceipt(d.commands.at(-1), kind === 'refused' ? 'Not your choice' : null));
       await sent; await drain(); assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0); assert.equal(d.f.reader.dialog.open, true);
       if (kind !== 'late') assert.match(d.coverDoc.byId('reader-cover').querySelector('.cover-answer-status').textContent, kind === 'lost' ? /Connection interrupted/ : /Not your choice/);
     } finally { configureCoverAnswers(null); }
@@ -6270,9 +6293,10 @@ test('889 feed-cover answers keep Reader open and duplicate pending Reader-cover
     const feed = coverSheet(d.coverDoc, d.cover, { viewer: 'fixture-person', nameOf: id => id, topicId: 't1', rootId: 'root889' });
     await feed.querySelector('button.cover-answer').onclick({ stopPropagation() {} }); await drain();
     assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0); assert.equal(d.commands.length, 1);
-    d.setCommand(() => held.promise); const buttons = d.paintCover(), sent = buttons[0].onclick({ stopPropagation() {} });
-    await buttons[1].onclick({ stopPropagation() {} }); assert.equal(d.commands.length, 2); assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0);
-    held.resolve({ status: 'committed', result: { message_id: 'linked889' } }); await sent; await drain();
+    d.cover.waiting[0].answer_revision++;
+    d.setCommand(() => held.promise); const buttons = d.paintCover(), sent = buttons[1].onclick({ stopPropagation() {} });
+    await buttons[0].onclick({ stopPropagation() {} }); assert.equal(d.commands.length, 2); assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0);
+    held.resolve(decisionReceipt(d.commands.at(-1))); await sent; await drain();
     assert.equal(d.closes.length, 1); assert.equal(d.saved.length, 1);
   } finally { configureCoverAnswers(null); }
 });

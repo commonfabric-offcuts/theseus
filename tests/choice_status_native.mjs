@@ -101,9 +101,13 @@ try {
       assert.equal(await notices.count(), 1);
       assert.equal(await uncertain.getAttribute('role'), 'status');
       assert.equal((await answers()).length, committedFirst ? 1 : 0);
-      for (const button of [coverChoice, feedChoice, choice]) assert.equal(await button.isEnabled(), true);
+      for (const surface of [cover, card, reader]) {
+        const picked = surface.locator('button.ask-choice-chip[data-result=chosen]').first();
+        assert.equal(await picked.textContent(), '✓ ' + options[1]);
+        assert.equal(await picked.isEnabled(), true);
+      }
       for (const group of await page.locator('.ask-choice-group').all())
-        assert.equal(await group.locator('button:disabled').count(), 2);
+        assert.equal(await group.locator('button.ask-choice-chip[data-result=other]:disabled').count(), 2);
 
       const delayed = reader.locator('#updates-status').filter({ hasText: /Updates delayed/ });
       await delayed.waitFor();
@@ -116,22 +120,21 @@ try {
       assert.ok(result.failedReads.every(read => !JSON.stringify(read.args).includes(unrelated)));
       await page.screenshot({ path: join(output, key + '-choice-status.png') });
 
-      let retryChoice = choice, retryStatus = uncertain, retrySurface = reader;
+      let retryStatus = uncertain, retrySurface = reader;
       let confirmed = card.locator('.message-ask-choices [data-result="chosen"]');
       if (!committedFirst) {
         await press(reader.getByRole('button', { name: 'Close reader' }));
         await reader.waitFor({ state: 'hidden' });
         assert.equal(await card.evaluate(node => node === document.activeElement), true);
-        const coverBottom = await coverChoice.evaluate(node => node.closest('.ask-choice-group').getBoundingClientRect().bottom);
+        const coverBottom = await cover.locator('button.ask-choice-chip[data-result=chosen]').evaluate(node => node.closest('.ask-choice-group').getBoundingClientRect().bottom);
         if (!mobile) assert.ok(coverBottom <= 0, `Cover choices should be above the viewport, got ${coverBottom}`);
-        const cardChoicesInView = await feedChoice.evaluate(node => {
+        const cardChoicesInView = await card.locator('button.ask-choice-chip[data-result=chosen]').evaluate(node => {
           const { top, bottom } = node.closest('.ask-choice-group').getBoundingClientRect();
           return bottom > 0 && top < innerHeight;
         });
         if (!mobile) assert.equal(cardChoicesInView, true, 'The focused card choices should be in the viewport');
         // On a phone, closing the modal can restore scroll with the card choices below the viewport.
         retrySurface = cardChoicesInView ? card.locator('.message-ask-choices') : cover;
-        retryChoice = cardChoicesInView ? feedChoice : coverChoice;
         retryStatus = retrySurface.locator('.ask-choice-status').filter({ hasText: /^Answer unconfirmed/ });
         confirmed = retrySurface.locator('[data-result="chosen"]');
         assert.equal(await page.locator('#page-notices #updates-status').count(), 1);
@@ -146,8 +149,9 @@ try {
           destination: cardChoicesInView ? 'card' : 'cover', statusOnScreen: onScreen };
         await page.screenshot({ path: join(output, key + '-focus-return.png') });
       }
+      const retryChoice = retrySurface.locator('button.ask-choice-chip[data-result=chosen]').first();
       await press(retryChoice);
-      await retrySurface.getByRole('button', { name: /sending/ }).waitFor();
+      assert.equal(await retryChoice.isDisabled(), true);
       assert.equal(await notices.count(), 1);
       assert.equal(await retryStatus.isVisible(), true);
       failReads = false;

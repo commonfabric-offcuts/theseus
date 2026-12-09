@@ -1,4 +1,5 @@
 import { actorName, paintActorChoice } from './actor-names.mjs';
+import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 import { TeamInlineSetup } from './team-inline-setup.js';
 import { arrangeCardFocusRows, cardFocusRow, matchingCardControl } from './team-card-focus.js';
 import { TeamCardCalendar } from './team-agent-calendar.js';
@@ -675,6 +676,12 @@ export class AgentCardWaits {
     const header = element(doc, 'div', 'agent-card-waits-head');
     const heading = element(doc, 'h3', 'agent-card-waits-title', count ? `For you · ${count}` : 'For you');
     heading.tabIndex = -1;
+    if (first?.ask_id || first?.go_ahead) watchAnswerFeedback(heading, () => {
+      const answered = waitingAnswered(doc, { ask_id: source, actor_id: reader, revision: first.revision });
+      const remaining = Math.max(0, count - Number(answered));
+      const label = remaining ? `For you · ${remaining}` : 'For you';
+      if (heading.textContent !== label) heading.textContent = label;
+    });
     header.append(heading);
     if (first && (count > 1 || !externalAgentLink)) {
       const label = count === 1 ? 'Agent view ›' : `+${count - 1} more ›`;
@@ -744,15 +751,11 @@ export class AgentCardWaits {
       };
       panel.append(button, status);
     } else {
-      const choices = first.go_ahead ? coverAnswers(doc, first, { ...context, answering: () => {
-        const recorded = begin();
-        return (answer, option) => {
-          if (answer?.status === 'committed') recorded(option === 'yes' ? 'Go ahead' : 'Don’t');
-        };
-      } }) : choiceControls(doc, first, { ...context, committing: () => {
-        const recorded = begin();
-        return answer => recorded(answer.result.choice.option);
-      } });
+      const reload = () => {
+        if (page.current()) void page.reload().catch(() => {});
+      };
+      const choices = first.go_ahead ? coverAnswers(doc, first, { ...context, answering: () => reload })
+        : choiceControls(doc, first, { ...context, committing: () => reload });
       if (choices) panel.append(choices);
       else {
         const actions = element(doc, 'div', 'agent-card-wait-actions');

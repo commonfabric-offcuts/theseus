@@ -9,7 +9,9 @@ import { revisionOf } from './message-edit-writing.mjs';
 // and 🚫 (don't), one tap each. Core keeps every one on the message; this
 // module keeps what the page has read of them, sends the person's own, and
 // paints the small line each card carries.
-import { notTaken, NOT_TAKEN } from './api.mjs';
+import { attemptOf, notTaken, NOT_TAKEN } from './api.mjs';
+import { answerFeedback, startAnswerFeedback, finishAnswerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
+import { samePin } from './upload-state.mjs';
 
 const EMPTY = Object.freeze({ version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: 0 });
 const integer = n => Number.isSafeInteger(n) && n >= 0;
@@ -17,6 +19,7 @@ const node = (doc, tag, text, className) => {
   const element = doc.createElement(tag); if (text !== undefined) element.textContent = text;
   if (className) element.className = className; return element;
 };
+export const CHOSEN_ANSWER_WORDS = { yes: '✓ Go ahead', no: "✓ Don’t" };
 export const ANSWER_WORDS = { yes: '✅ Go ahead', no: "🚫 Don't" };
 export const ungivenThumb = doc => node(doc, 'span', '👍', 'reaction-ungiven-emoji');
 
@@ -84,6 +87,7 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
   if (!line) { line = node(doc, 'span', undefined, 'message-reactions'); card.insertBefore(line, card.querySelector(':scope > .note-corner')); }
   const active = doc.activeElement;
   const react = active?.dataset?.react;
+  const answerFocus = (react === 'yes' || react === 'no') && line.contains(active);
   const focus = (react === 'thumb' || thumbsOnly && react === 'thumb-again') && line.contains(active);
   line.dataset.key = key;
   for (const child of [...line.children]) if (child !== strip) child.remove();
@@ -127,6 +131,7 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
     saving.setAttribute('role', 'status'); append(saving);
   }
   if (focus) (count ?? (earlierChip?.dataset.react ? earlierChip : card)).focus({ preventScroll: true });
+  if (answerFocus) (line.querySelector(`[data-react="${react}"]`) ?? card).focus({ preventScroll: true });
 }
 
 export const thumbPendingWords = on => on ? 'Saving thumbs-up…' : 'Removing thumbs-up…';
@@ -153,12 +158,70 @@ export function answerParts(doc, item, viewer, kind, { buttons = false, busy = f
       choice.setAttribute('aria-pressed', String(mine === name)); choice.disabled = busy;
       choice.onclick = () => answer(item.id, name);
     }
+    if (!buttons && doc.defaultView) cardAnswerControl(choice);
+    watchAnswerFeedback(choice, () => {
+      const feedback = answerFeedback(doc, item.id, viewer, revisionOf(item));
+      const pending = feedback && feedback.phase !== 'refused' &&
+        (feedback.phase !== 'saved' || value.answer_revision < feedback.answerRevision);
+      const picked = pending ? feedback.selection : mine;
+      const selected = picked === name;
+      choice.classList.toggle('mine', selected);
+      if (picked) choice.dataset.result = selected ? 'chosen' : 'other';
+      else delete choice.dataset.result;
+      const words = selected ? CHOSEN_ANSWER_WORDS[name] : ANSWER_WORDS[name];
+      if (choice.textContent !== words) choice.textContent = words;
+      const disabled = Boolean(busy && !feedback || pending &&
+        (feedback.phase !== 'uncertain' || !selected));
+      if (selected && feedback?.phase === 'sending' && doc.activeElement === choice) choice.dataset.answerFocus = '';
+      if (buttons) choice.disabled = disabled;
+      else choice.setAttribute('aria-disabled', String(disabled));
+      choice.setAttribute('aria-pressed', String(selected));
+      if (choice.dataset.answerFocus !== undefined && feedback?.phase !== 'sending') {
+        if (feedback?.phase === 'refused' && choice.isConnected &&
+            (doc.activeElement === doc.body || doc.activeElement === choice)) choice.focus({ preventScroll: true });
+        delete choice.dataset.answerFocus;
+      }
+    });
     parts.push(choice);
+  }
+  if (answerable && (buttons || doc.defaultView)) {
+    const status = prior.find(part => part.classList.contains('cover-answer-status')) ??
+      node(doc, 'span', '', 'cover-answer-status');
+    status.setAttribute('role', 'status');
+    const retry = prior.find(part => part.classList.contains('cover-answer-retry')) ??
+      node(doc, buttons ? 'button' : 'span', 'Try again', 'cover-answer-retry');
+    if (buttons) {
+      retry.type = 'button';
+      retry.onclick = () => {
+        const feedback = answerFeedback(doc, item.id, viewer, revisionOf(item));
+        if (feedback?.phase === 'refused') answer(item.id, feedback.selection);
+      };
+    } else cardAnswerControl(retry);
+    watchAnswerFeedback(status, () => {
+      const feedback = answerFeedback(doc, item.id, viewer, revisionOf(item));
+      const words = feedback?.slow ? 'Saving…' : feedback?.words ?? '';
+      if (status.textContent !== words) status.textContent = words;
+      status.hidden = !words;
+      retry.hidden = feedback?.phase !== 'refused';
+      if (!buttons && !retry.hidden) retry.dataset.react = feedback.selection;
+    });
+    parts.push(status, retry);
   }
   const others = value.answers.filter(answer => answer.actor_id !== viewer || !answerable);
   if (others.length) parts.push(node(doc, 'span', others.map(a => `${a.answer === 'yes' ? '✅' : '🚫'} ${a.actor_id === viewer ? 'you' : reactionName(a, nameOf)}`).join(' · '), 'reaction-said'));
   else if (!item.withdrawal && !terminalQuestion(questionOf(item)) && !answerable && !value.answers.length) parts.push(node(doc, 'span', 'Asks for a go-ahead', 'reaction-said'));
   return parts;
+}
+
+function cardAnswerControl(control) {
+  control.setAttribute('role', 'button');
+  control.tabIndex = 0;
+  control.onkeydown = event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (control.getAttribute('aria-disabled') !== 'true') control.click();
+  };
 }
 
 // The Reader's 👍 beside Send, for the message it shows.
@@ -214,8 +277,8 @@ export function learnReactions(messages, answer) {
 // reading(id): a read of the message's reactions begins; the function it
 // returns is called once it has landed (stack-feed.mjs reading).
 export class Reactions {
-  constructor({ api, instanceId, viewer, authority, learned = () => {}, recorded = () => {}, cleared = () => {}, reading = () => () => {}, changed = () => {}, current = () => true }) {
-    Object.assign(this, { api, instanceId, viewer, authority, learned, recorded, cleared, reading, changed, current });
+  constructor({ api, instanceId, viewer, authority, doc = null, learned = () => {}, recorded = () => {}, cleared = () => {}, reading = () => () => {}, changed = () => {}, current = () => true }) {
+    Object.assign(this, { api, instanceId, viewer, authority, doc, learned, recorded, cleared, reading, changed, current });
     this.busy = new Set(); this.pending = new Map();
   }
   async read(id, timing) {
@@ -280,11 +343,75 @@ export class Reactions {
     const answer = await this.api.view('emoji_suggestions', {}, { readClass: 'foreground' });
     return answer?.instance_id === this.instanceId && Array.isArray(answer.emoji) ? answer.emoji : [];
   }
-  answer(item, answer, said = null) {
+  answer(item, answer, said = null, authorize = null) {
     if (!(answer in ANSWER_WORDS)) throw Error('A go-ahead is answered yes or no.');
-    return this.send('message.answer', item, { answer }, {
-      answer_revision: reactionsOf(item).answer_revision, message_revision: revisionOf(item)
-    }, said);
+    const expected = { answer_revision: reactionsOf(item).answer_revision, message_revision: revisionOf(item) };
+    if (!this.doc?.defaultView) return this.send('message.answer', item, { answer }, expected, said);
+    return this.answerWithFeedback(item, answer, expected, authorize);
+  }
+  async answerWithFeedback(item, answer, expected, authorize) {
+    const prior = answerFeedback(this.doc, item.id, this.viewer, expected.message_revision);
+    const { authority_id, authority_epoch } = this.authority();
+    const authority = { authority_id, authority_epoch };
+    const current = () => this.current() && samePin(authority, this.authority());
+    if (!current() || this.busy.has(item.id) || prior?.phase === 'sending' ||
+        prior?.phase === 'saved' && expected.answer_revision < prior.answerRevision) return null;
+    const uncertain = prior?.phase === 'uncertain';
+    if (uncertain && (prior.selection !== answer || !samePin(prior.request.expected.authority, authority))) return null;
+    const request = uncertain ? prior.request : {
+      v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(), kind: 'message.answer',
+      target: { message_id: item.id }, expected: { ...expected, authority }, args: { answer },
+    };
+    this.busy.add(item.id);
+    const feedback = startAnswerFeedback(this.doc, item.id, this.viewer, expected.message_revision, answer);
+    feedback.request = request;
+    try {
+      if (authorize && !uncertain) {
+        try { await authorize(); } catch (error) {
+          if (current()) finishAnswerFeedback(feedback, 'refused', null, error.message);
+          else finishAnswerFeedback(feedback, 'clear');
+          return null;
+        }
+        if (!current()) { finishAnswerFeedback(feedback, 'clear'); return null; }
+      }
+      let receipt, error;
+      try { receipt = await this.api.command(request); }
+      catch (failure) { error = failure; receipt = attemptOf(failure)?.details; }
+      if (!current()) { finishAnswerFeedback(feedback, 'clear'); return null; }
+      const exact = receipt?.instance_id === request.instance_id && receipt.operation_id === request.operation_id &&
+        receipt.kind === request.kind;
+      const result = exact && receipt.recorded === true && receipt.status === 'committed' ? receipt.result : null;
+      const reconcile = () => {
+        this.read(item.id).then(value => {
+          if (!current()) return;
+          if (feedback.phase === 'uncertain' && answerOf(value, this.viewer) === answer &&
+              value.reactions.answer_revision > request.expected.answer_revision) {
+            feedback.answerRevision = value.reactions.answer_revision;
+            finishAnswerFeedback(feedback, 'saved');
+          }
+          this.learned(value, request.kind);
+        }, () => { /* Freshness retries an unavailable read. */ });
+      };
+      if (result?.message_id === item.id && result.answer === answer &&
+          integer(result.answer_revision) && (typeof result.reply_id === 'string' && result.reply_id || result.changed === false)) {
+        feedback.answerRevision = result.answer_revision;
+        finishAnswerFeedback(feedback, 'saved', result.reply_id);
+        if (integer(result.mark_revision)) this.cleared(result, request.kind);
+        this.recorded(receipt);
+        reconcile();
+        return receipt;
+      }
+      const refused = exact && ['rejected', 'retryable'].includes(receipt.status);
+      const missed = refused ? notTaken({ receipt }) : error && !receipt?.operation_id ? notTaken({ error }) : null;
+      if (refused && receipt.recorded === true ||
+          !uncertain && ['busy', 'restarted', 'conflict', 'refused'].includes(missed?.kind)) {
+        finishAnswerFeedback(feedback, 'refused', null, receipt?.error?.message || missed?.why || NOT_TAKEN[missed?.kind] || 'The answer was refused.');
+      } else {
+        finishAnswerFeedback(feedback, 'uncertain', null, 'Connection interrupted, so whether that was saved is unknown. Press the same option again to check.');
+      }
+      reconcile();
+      return null;
+    } finally { this.busy.delete(item.id); }
   }
 }
 // A thumbs-up or an answer that did not commit, in the page's own words (api.mjs

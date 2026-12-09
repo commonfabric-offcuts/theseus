@@ -1,0 +1,67 @@
+// Local presentation for one revision of an Ask. Core still owns the answer.
+// All copies in this document read the same selection and redraw in place.
+const documents = new WeakMap();
+const painters = new WeakMap();
+const keyOf = (id, actor) => JSON.stringify([id, actor]);
+
+function states(doc) {
+  let entries = documents.get(doc);
+  if (!entries) documents.set(doc, entries = new Map());
+  return entries;
+}
+
+export function answerFeedback(doc, id, actor, revision) {
+  const record = documents.get(doc)?.get(keyOf(id, actor));
+  return record?.revision === revision ? record : null;
+}
+
+export function waitingAnswered(doc, row) {
+  const record = answerFeedback(doc, row.ask_id, row.actor_id, row.revision);
+  return Boolean(record && record.phase !== 'refused');
+}
+
+export function watchAnswerFeedback(node, paint) {
+  node.dataset.answerFeedback = '';
+  painters.set(node, paint);
+  paint();
+}
+
+function paintCopies(doc) {
+  for (const node of doc.querySelectorAll?.('[data-answer-feedback]') ?? []) painters.get(node)?.();
+}
+
+export function startAnswerFeedback(doc, id, actor, revision, selection, changed = () => {}) {
+  if (!doc?.defaultView || !id || !actor || !Number.isSafeInteger(revision)) return null;
+  const key = keyOf(id, actor), entries = states(doc);
+  const prior = entries.get(key);
+  if (prior) clearTimeout(prior.timer);
+  const record = { doc, key, revision, selection, phase: 'sending', slow: false, replyId: null };
+  entries.set(key, record);
+  record.timer = setTimeout(() => {
+    if (entries.get(key) !== record || record.phase !== 'sending') return;
+    record.slow = true;
+    changed();
+    paintCopies(doc);
+  }, 1000);
+  paintCopies(doc);
+  return record;
+}
+
+export function finishAnswerFeedback(record, phase, replyId = null, words = '') {
+  if (!record) return;
+  const { doc, key } = record, entries = states(doc);
+  clearTimeout(record.timer);
+  if (entries.get(key) !== record) return;
+  record.slow = false;
+  record.replyId = replyId;
+  record.words = words;
+  if (phase === 'clear') entries.delete(key);
+  else record.phase = phase;
+  paintCopies(doc);
+}
+
+export function clearAnswerFeedbackReply(doc, replyId) {
+  for (const record of documents.get(doc)?.values() ?? []) {
+    if (record.replyId === replyId) finishAnswerFeedback(record, 'clear');
+  }
+}

@@ -1,5 +1,6 @@
 // A linked wait uses the message's existing answer command and observed fence.
-import { ANSWER_WORDS } from './reactions.mjs';
+import { ANSWER_WORDS, CHOSEN_ANSWER_WORDS } from './reactions.mjs';
+import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { routeHref } from './topic-navigation.mjs';
 let runtime = null;
 export const configureCoverAnswers = provider => { runtime = provider; };
@@ -13,10 +14,23 @@ export function answerInConversation(doc, topicId, messageId, label = 'Answer in
 }
 
 export function paintCoverAnswerState(host, state) {
-  for (const button of host.querySelectorAll('button.cover-answer')) button.disabled = Boolean(state?.busy);
+  const chosen = state?.phase && state.phase !== 'refused' ? state.selection : null;
+  for (const button of host.querySelectorAll('button.cover-answer')) {
+    const answer = button.dataset.answer;
+    const selected = chosen === answer;
+    button.disabled = Boolean(state?.busy || state?.phase === 'sending' || state?.phase === 'saved' ||
+      state?.phase === 'uncertain' && !selected);
+    if (chosen) button.dataset.result = selected ? 'chosen' : 'other';
+    else delete button.dataset.result;
+    button.setAttribute('aria-pressed', String(selected));
+    const label = selected ? CHOSEN_ANSWER_WORDS[answer] : ANSWER_WORDS[answer];
+    if (label && button.textContent !== label) button.textContent = label;
+  }
   const status = host.querySelector('.cover-answer-status');
-  const words = state?.words ?? '';
+  const words = state?.slow ? 'Saving…' : state?.words ?? '';
   if (status.textContent !== words) status.textContent = words;
+  const retry = host.querySelector('.cover-answer-retry');
+  if (retry) retry.hidden = state?.phase !== 'refused';
 }
 
 export function coverAnswers(doc, wait, context) {
@@ -34,11 +48,19 @@ export function coverAnswers(doc, wait, context) {
     const button = doc.createElement(context.readOnly ? 'span' : 'button'); button.className = 'cover-answer';
     button.textContent = ANSWER_WORDS[answer]; button.title = `${ANSWER_WORDS[answer]}: ${wait.text}`;
     if (context.readOnly) { host.append(button); continue; }
-    button.type = 'button';
+    button.type = 'button'; button.dataset.answer = answer;
     button.onclick = async event => {
       event.stopPropagation();
       if (context.current?.() === false) return;
-      if (answerWait) return answerWait(wait, answer);
+      const focused = doc.activeElement === button;
+      const restoreFocus = () => {
+        if (focused && button.isConnected && (doc.activeElement === doc.body || doc.activeElement === button) &&
+            answerFeedback(doc, wait.ask_id, context.viewer, wait.revision)?.phase === 'refused') button.focus({ preventScroll: true });
+      };
+      if (answerWait) {
+        try { return await answerWait(wait, answer); }
+        finally { restoreFocus(); }
+      }
       const current = runtime?.();
       if (!current?.reactions) return;
       const recorded = context.answering?.();
@@ -51,15 +73,28 @@ export function coverAnswers(doc, wait, context) {
         }, answer);
         await recorded?.(receipt, answer);
       } catch (error) { status.textContent = error.message; }
-      finally { for (const choice of buttons) choice.disabled = false; current?.changed(); }
+      finally {
+        const feedback = answerFeedback(doc, wait.ask_id, context.viewer, wait.revision);
+        if (feedback) paintCoverAnswerState(host, feedback);
+        else for (const choice of buttons) choice.disabled = false;
+        restoreFocus();
+        current?.changed();
+      }
     };
     // Keep the containing card's keyboard activation from also opening its Reader.
     button.onkeydown = event => event.stopPropagation();
     buttons.push(button); host.append(button);
   }
   if (!context.readOnly) {
-    host.append(status);
-    if (answerWait) paintCoverAnswerState(host, context.answerState);
+    const retry = doc.createElement('button'); retry.type = 'button';
+    retry.className = 'cover-answer-retry'; retry.textContent = 'Try again'; retry.hidden = true;
+    const feedback = () => answerFeedback(doc, wait.ask_id, context.viewer, wait.revision);
+    retry.onclick = event => {
+      event.stopPropagation();
+      buttons.find(button => button.dataset.answer === feedback()?.selection)?.click();
+    };
+    host.append(status, retry);
+    watchAnswerFeedback(host, () => paintCoverAnswerState(host, feedback() ?? context.answerState));
   }
   return host;
 }

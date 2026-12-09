@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { AttemptError } from '../web/api.mjs';
+import { AskChoices } from '../web/ask-choice-controls.mjs';
+import { answerFeedback, waitingAnswered } from '../web/answer-feedback.mjs';
+import { Reactions } from '../web/reactions.mjs';
+
+const authority = () => ({ authority_id: 'bound', authority_epoch: 1 });
+const deferred = () => {
+  let resolve, reject;
+  const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+};
+const receipt = (request, result) => ({
+  instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
+  status: 'committed', recorded: true, result,
+});
+const row = { ask_id: 'ask', actor_id: 'tony', revision: 1, options: ['Ship', 'Wait'], can_choose: true };
+const ask = { id: 'ask', revision: 1, reactions: { version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: 0 } };
+
+function fixture() {
+  const doc = { defaultView: {}, querySelectorAll: () => [] };
+  const group = { ownerDocument: doc, contains: () => false };
+  const commands = [], reads = [], notices = [];
+  const api = {
+    command(request) { const gate = deferred(); commands.push({ request, ...gate }); return gate.promise; },
+    view(name, args) { const gate = deferred(); reads.push({ name, args, ...gate }); return gate.promise; },
+  };
+  const ports = { api, instanceId: 'fixture', authority };
+  const choices = new AskChoices(ports);
+  const reactions = new Reactions({ ...ports, viewer: 'tony', doc, recorded: answer => notices.push(answer) });
+  const state = () => answerFeedback(doc, row.ask_id, row.actor_id, row.revision);
+  return { doc, group, choices, reactions, state, commands, reads, notices };
+}
+
+test('an option settles from its exact receipt even if the cover has not reread the answer', async () => {
+  const f = fixture();
+  const pending = f.choices.choose(row, 0, () => {}, f.group);
+  assert.equal(f.state().selection, 0);
+  assert.equal(f.state().phase, 'sending');
+  assert.equal(waitingAnswered(f.doc, row), true);
+  const first = f.commands[0];
+  first.resolve(receipt(first.request, { message_id: 'ask', choice: { ordinal: 0, option: 'Ship', reply_id: 'reply' } }));
+  await pending;
+  assert.equal(f.state().phase, 'saved');
+  assert.equal(f.state().replyId, 'reply');
+  assert.equal(f.choices.state(row).notice, undefined);
+  assert.deepEqual(f.reads, []);
+});
+
+test('a go-ahead settles before its background read finishes', async () => {
+  const f = fixture();
+  const pending = f.reactions.answer(ask, 'yes');
+  assert.equal(f.state().selection, 'yes');
+  assert.equal(waitingAnswered(f.doc, row), true);
+  const first = f.commands[0];
+  first.resolve(receipt(first.request, { message_id: 'ask', answer: 'yes', answer_revision: 1, reply_id: 'reply' }));
+  const saved = await pending;
+  assert.equal(saved.result.reply_id, 'reply');
+  assert.equal(f.state().phase, 'saved');
+  assert.equal(f.notices.length, 1);
+  assert.equal(f.reads[0].name, 'reactions');
+  f.reads[0].reject(Error('Fixture held this read'));
+});
+
+test('losing a go-ahead receipt keeps the selection and replays only the same operation', async () => {
+  const f = fixture();
+  const pending = f.reactions.answer(ask, 'yes');
+  const first = f.commands[0];
+  first.reject(new AttemptError('Fixture lost the connection'));
+  assert.equal(await pending, null);
+  assert.equal(f.state().phase, 'uncertain');
+  assert.equal(waitingAnswered(f.doc, row), true);
+  assert.equal(await f.reactions.answer(ask, 'no'), null);
+  const retry = f.reactions.answer(ask, 'yes');
+  const second = f.commands[1];
+  assert.equal(second.request, first.request);
+  second.resolve(receipt(second.request, { message_id: 'ask', answer: 'yes', answer_revision: 1, reply_id: 'reply' }));
+  await retry;
+  assert.equal(f.state().phase, 'saved');
+  for (const read of f.reads) read.reject(Error('Fixture held this read'));
+});
+
+test('an exact refusal restores the wait and keeps the reason on the same revision', async () => {
+  const f = fixture();
+  const pending = f.reactions.answer(ask, 'no');
+  const first = f.commands[0];
+  first.resolve({ ...receipt(first.request, null), status: 'rejected',
+    error: { code: 'QUESTION_CHANGED', message: 'Read the edited request before answering.' } });
+  assert.equal(await pending, null);
+  assert.equal(f.state().phase, 'refused');
+  assert.equal(f.state().words, 'Read the edited request before answering.');
+  assert.equal(waitingAnswered(f.doc, row), false);
+  assert.equal(answerFeedback(f.doc, row.ask_id, row.actor_id, 2), null);
+  f.reads[0].reject(Error('Fixture held this read'));
+});
