@@ -401,6 +401,15 @@ It keeps the newest 12 releases and their quotable passages. It reads ten
 earlier releases for the rolling median. Saved fences in versions 1 to 5
 still draw with their original history and forecast.
 
+New version 6 fences set `lead_split: true`. Each shipped item carries
+`building_ms` and `filed_to_build_ms`, with null for unavailable evidence.
+Building sums completed Build rounds on the item's source piece. A round ends
+at its first in-round freeze or its recorded leave time. A split is known only
+when at least one round has a freeze. Waiting to land is the rest of the
+elapsed time through deployment. The longest item's elapsed time and split
+set the release bar. The release passage lists each item's own split and any
+time from filing until Build. Older saved fences keep their original display.
+
 Use `cover MESSAGE --release-chart OUTCOME --release-chart-since YYYY-MM-DD`
 to show the releases on one local calendar date. The version 6 snapshot
 saves the date, the writer's named time zone and both midnight bounds in

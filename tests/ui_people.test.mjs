@@ -259,8 +259,9 @@ test('confirmed topic adds leave the picker before a delayed roster read and bot
   panel.paint(people(['owner']), true, 1);
   assert.deepEqual(offered(), [], 'an unrelated stale repaint cannot offer the confirmed choices again');
   panel.paint(people(['owner', 'sara', 'smarter-agent']), true, 3);
-  for (const id of sent) assert.match(panel.pills.get(id).chip.className, /\bteam-card-arrival\b/);
+  for (const id of sent) assert.match(panel.pills.get(id).chip.className, /\bpill-arrive\b/);
   assert.deepEqual(sent, ['sara', 'smarter-agent']);
+  panel.clearTopicUndo();
 });
 const chips = host => host.filter(node => node.className === 'chip').map(chip => chip.children[0].textContent);
 const removable = host => host.filter(node => node.tag === 'button' && node.textContent === '×').map(node => node.attributes['aria-label']);
@@ -859,4 +860,45 @@ test('item 643 B1 Team dismissal uses both pointer endpoints, not the common-anc
   assert.equal(panel.row.hidden, true, 'a completed outside press still closes');
   assert.equal(panel.input.value, 'keep this filter');
   assert.deepEqual(sent, [], 'no endpoint gesture submits the filter');
+});
+
+test('Undo pressed during a second topic add applies to the first add when the second settles', async t => {
+  let panel;
+  t.after(() => panel?.clearTopicUndo());
+  dom(t);
+  const host = new Element('div'), requests = [];
+  host.addEventListener = () => {};
+  host.classList.toggle = () => {};
+  const [first, second] = [{ id: 'relay', name: 'Relay' }, { id: 'scribe', name: 'Scribe' }];
+  let completeAdd;
+  panel = new PeoplePanel({
+    host, label: 'Add to topic', candidates: () => [first, second],
+    add: (id, revision) => {
+      requests.push({ id, present: true, revision });
+      if (id === first.id) return { status: 'committed', result: { version: 2 } };
+      return new Promise(resolve => { completeAdd = resolve; });
+    },
+    remove: (id, revision) => {
+      requests.push({ id, present: false, revision });
+      return { status: 'committed', result: { version: 4 } };
+    },
+    topicAdd: { title: () => 'First outcome', showAll() {} },
+  });
+  panel.paint([], true, 1);
+  await panel.changeTopic(first, true);
+  const adding = panel.changeTopic(second, true);
+  await panel.topicUndo.notice.children[1].onclick();
+  assert.equal(panel.topicUndo.notice.children[0].textContent, 'Undoing…');
+  assert.equal(panel.topicUndo.notice.children[1].textContent, 'Undo');
+  assert.equal(requests.length, 2);
+  completeAdd({ status: 'committed', result: { version: 3 } });
+  await adding;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, [
+    { id: first.id, present: true, revision: 1 },
+    { id: second.id, present: true, revision: 2 },
+    { id: first.id, present: false, revision: 3 },
+  ]);
+  assert.deepEqual(panel.presentPeople().map(person => person.actor_id), [second.id]);
+  assert.equal(panel.topicUndo.notice.children[0].textContent, 'Added Scribe');
 });

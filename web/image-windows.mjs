@@ -1,4 +1,5 @@
-import { FloatingWindow, clamp, windowDrag } from './floating-window.mjs';
+import { FloatingWindow, clamp, raiseWindowGroup, windowDrag } from './floating-window.mjs';
+import { wheelDeltas } from './window-scroll.mjs';
 import { imageWindowHref } from './image-window-links.mjs';
 import { verifiedImage } from './image-rail-menu.mjs';
 import { messageWriter } from './message-attribution.mjs';
@@ -58,6 +59,13 @@ class ImageWindow {
       const box = frame.body.getBoundingClientRect();
       this.zoom(event.clientX - box.left, event.clientY - box.top);
     };
+    frame.body.addEventListener('wheel', event => {
+      if (!this.actual || this.image.hidden || event.defaultPrevented || event.ctrlKey || event.metaKey) return;
+      const { x, y } = wheelDeltas(event, frame.body);
+      this.x -= x;
+      this.y -= y;
+      this.layout();
+    }, { passive: true });
     let panX, panY;
     windowDrag(frame.body, () => this.actual && this.image.naturalWidth > 0, {
       start: () => {
@@ -235,10 +243,7 @@ export class ImageWindows {
   }
 
   raiseAll(front) {
-    const panels = [...this.layer.children].sort((a, b) => Number(a.style.zIndex) - Number(b.style.zIndex));
-    for (const panel of panels) if (panel !== front.panel && panel.classList.contains('message-window'))
-      panel.style.zIndex = String(Number(panel.style.zIndex) + panels.length);
-    front.raise();
+    raiseWindowGroup(this.layer, front.panel);
     this.changed();
   }
 

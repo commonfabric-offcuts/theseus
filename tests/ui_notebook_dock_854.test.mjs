@@ -53,7 +53,7 @@ test('854 app wires topic feed to bounded dossier reads and existing landing rou
 
 test('854 actual app sheet constructor routes picker and bubbles through the current topic adapter',async()=>{
   const text=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
-  const code=text.slice(text.indexOf('function notebookSheetOf()'),text.indexOf('function openNotebook('));
+  const code=text.slice(text.indexOf('function notebookSheetOf()'),text.indexOf('async function openNotebook('));
   const calls=[], scope={notebookSheet:null,topic:{id:'t'},views:{},retired:false,
     NotebookSheet:class{constructor(options){Object.assign(this,options);}},
     shell:{guard(){}},pipelineView:async(...args)=>calls.push(['read',...args]),
