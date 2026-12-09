@@ -34,9 +34,12 @@ try {
         const words = `2 questions · ${accepts} to accept`;
         await page.locator(`#participants [data-topic-team="agent-a"][data-agent-waiting="${total}"]`).waitFor();
         assert.ok((await pill.getAttribute('title')).includes(words));
-        assert.ok((await title.textContent()).includes(words));
+        assert.match(await title.textContent(), /^Waiting on you\b/);
+        assert.ok(!(await title.textContent()).includes(words));
+        assert.ok((await title.getAttribute('title')).includes(`For you · ${words}`));
         await page.waitForFunction(words => document.querySelector('#outline-only-waiting')?.title === words, words);
         assert.equal(await rail.getAttribute('title'), words);
+        assert.equal((await rail.textContent()).trim(), `${total} waiting on you`);
         await title.scrollIntoViewIfNeeded();
         await screenshot(`feed-${accepts}`);
         await press(page.locator('#open-dossiers-count'));
@@ -44,10 +47,18 @@ try {
         const row = list.locator(`[data-open-dossier="${go}"]`);
         await row.waitFor();
         assert.match(await row.getAttribute('aria-label'), /1 question\b/);
+        assert.equal((await row.locator('.open-dossier-detail').textContent()).includes('1 question'), false);
         const payload = list.locator(`[data-open-dossier="${preview}"]`);
         const payloadLabel = await payload.getAttribute('aria-label');
         assert.equal(payloadLabel.includes('1 to accept'), accepts === 3);
         assert.equal(payloadLabel.includes('Live in Release 9'), accepts === 2);
+        assert.equal((await payload.locator('.open-dossier-detail').textContent()).includes('1 to accept'), false);
+        await page.waitForFunction(() => {
+          const popup = document.querySelector('#open-dossiers-popup[open]');
+          return popup && getComputedStyle(popup).opacity === '1' &&
+            popup.getAnimations({ subtree: true }).every(animation =>
+              animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity);
+        });
         await screenshot(`dossiers-${accepts}`);
         await page.keyboard.press('Escape');
         await press(page.locator('#topic-team-link'));

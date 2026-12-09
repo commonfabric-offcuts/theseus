@@ -30,7 +30,7 @@ function stateMark(topic, reader, doc, openQuestion, nameOf) {
   mark.dataset.state = mine || waitsOn(topic).length ? 'waiting' : STATES.includes(topic.state) ? topic.state : 'active';
   if (mine || waitsOn(topic).includes(reader)) mark.classList.add('mine');
   mark.textContent = stateLabel(topic, reader, nameOf);
-  mark.title = waitsOn(topic).length || topic.state === 'waiting' ? stateTitle(topic, reader, nameOf) : mark.textContent;
+  mark.title = mine || waitsOn(topic).length || topic.state === 'waiting' ? stateTitle(topic, reader, nameOf) : mark.textContent;
   if (question) {
     mark.href = '?' + new URLSearchParams({ topic: topic.id, message: question });
     if (openQuestion) mark.onclick = event => {

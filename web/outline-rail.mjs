@@ -1,4 +1,4 @@
-import { mixedWaitWords, validWaitCounts, waitTotal, waitWords } from './dossier-waits.mjs';
+import { validWaitCounts, waitTotal, waitWords } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
@@ -219,8 +219,7 @@ export class OutlineRail {
     this.waitingCount = element(doc, 'span', { className: 'n' });
     this.onlyNew = element(doc, 'button', { type: 'button', className: 'chip ol-only', id: 'outline-only-new' }, this.newCount, ' new');
     const lamp = element(doc, 'span', { className: 'outcome-light' }); lamp.dataset.light = 'waiting'; lamp.setAttribute('aria-hidden', 'true');
-    this.waitingLabel = element(doc, 'span', { textContent: ' waiting on you' });
-    this.onlyWaiting = element(doc, 'button', { type: 'button', className: 'chip ol-only', id: 'outline-only-waiting' }, lamp, this.waitingCount, this.waitingLabel);
+    this.onlyWaiting = element(doc, 'button', { type: 'button', className: 'chip ol-only', id: 'outline-only-waiting' }, lamp, this.waitingCount, ' waiting on you');
     for (const [chip, filter] of [[this.onlyNew, 'new'], [this.onlyWaiting, 'waiting']]) {
       chip.setAttribute('aria-pressed', 'false');
       chip.onclick = () => { this.filter = this.filter === filter ? null : filter; this.paint(); if (this.filter === 'new') this.reload(); };
@@ -1158,9 +1157,7 @@ export class OutlineRail {
       split.to_accept += item.wait_counts.to_accept;
     }
     const detail = waitTotal(split) === sum.waiting ? waitWords(split) : '';
-    const label = detail && mixedWaitWords(split) ? ` waiting on you · ${detail}` : ' waiting on you';
     if (this.onlyWaiting.title !== detail) this.onlyWaiting.title = detail;
-    if (this.waitingLabel.textContent !== label) this.waitingLabel.textContent = label;
     this.onlyNew.setAttribute('aria-pressed', String(this.filter === 'new'));
     this.onlyWaiting.setAttribute('aria-pressed', String(this.filter === 'waiting'));
     this.onlyNew.disabled = !sum.fresh && this.filter !== 'new';

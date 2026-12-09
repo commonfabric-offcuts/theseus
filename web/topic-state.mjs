@@ -36,14 +36,12 @@ export function waitsOn(item) {
 export function stateLabel(item, reader, nameOf) {
   const state = STATES.includes(item?.state) ? item.state : 'active';
   const waiting = waitsOn(item);
-  const split = waitWords(item?.wait_counts);
-  if (split && !waiting.includes(reader)) waiting.unshift(reader);
+  if (waitTotal(item?.wait_counts) && !waiting.includes(reader)) waiting.unshift(reader);
   // The reader comes first, so a list cut short never cuts them.
   const names = [...waiting.filter(id => id === reader), ...waiting.filter(id => id !== reader)].map(id => named(id, reader, nameOf)).join(', ');
   if (!names) return LABELS[state];
   // An ask waits without changing what was said: a topic ready for review can still wait on an answer.
-  const label = state === 'waiting' || state === 'active' ? `Waiting on ${names}` : `${LABELS[state]} · waiting on ${names}`;
-  return split ? `${label} · ${split}` : label;
+  return state === 'waiting' || state === 'active' ? `Waiting on ${names}` : `${LABELS[state]} · waiting on ${names}`;
 }
 
 // Each open ask, as who asked whom ("fable asked you") and since when.
@@ -58,8 +56,11 @@ export function askLines(item, reader, nameOf) {
     (!asks[index].withheld && asks[index].excerpt ? `: ${asks[index].excerpt}` : '') + (since === null ? '' : `, since ${datedTime(since)}`));
 }
 
-export const stateTitle = (item, reader, nameOf) => [stateLabel(item, reader, nameOf),
-  ...(typeof item.state_note === 'string' && item.state_note ? [item.state_note] : []), ...askLines(item, reader, nameOf)].join(' · ');
+export function stateTitle(item, reader, nameOf) {
+  const split = waitWords(item.wait_counts);
+  return [stateLabel(item, reader, nameOf), ...(split ? [`For you · ${split}`] : []),
+    ...(typeof item.state_note === 'string' && item.state_note ? [item.state_note] : []), ...askLines(item, reader, nameOf)].join(' · ');
+}
 
 // Whether work is observed on a topic, by the server's one rule (aim_next/work.py),
 // as a state and a time (item 86): "aim-spec · 6:45 AM" (who worked in it

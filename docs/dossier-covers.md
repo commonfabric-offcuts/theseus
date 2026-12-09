@@ -401,8 +401,11 @@ The agent pill, For you card, Waiting on you list, topic title, outline
 and Open dossiers count distinct dossiers. An open question or authored Ask
 wait makes a dossier a question. A dossier whose only wait is an unaccepted
 payload counts as one to accept. When both kinds occur, the reader sees the
-split, for example “2 questions · 3 to accept”. An agent's count uses only
-that agent's waits. Two asks from one agent in the same dossier count once.
+split, for example “2 questions · 3 to accept”. The headings in For you and
+Waiting on you show the split. Compact chips give its wording in their tips.
+Open dossiers keeps the category in each waiting row's accessible label.
+An agent's count uses only that agent's waits. Two asks from one agent in
+the same dossier count once.
 
 The existing reads carry the split as `wait_counts: {questions, to_accept}`.
 A topic's opening carries the topic split alongside its agent attention.
