@@ -682,9 +682,12 @@ export class AgentCardWaits {
     if (first?.ask_id || first?.go_ahead) watchAnswerFeedback(heading, () => {
       const answered = waitingAnswered(doc, { ask_id: source, actor_id: reader, revision: first.revision });
       const settled = answered && !first.more_from_author;
+      const toAccept = answered && first.accept_after_answer === true;
       const remaining = Math.max(0, count - Number(settled));
       const counts = summary.wait_counts;
-      const projected = settled && counts?.questions > 0 ? { ...counts, questions: counts.questions - 1 } : counts;
+      const projected = (settled || toAccept) && counts?.questions > 0
+        ? { questions: counts.questions - 1, to_accept: counts.to_accept + Number(toAccept) }
+        : counts;
       const detail = waitWords(projected);
       const label = remaining ? `For you · ${mixedWaitWords(projected) || remaining}` : 'For you';
       if (heading.textContent !== label) heading.textContent = label;

@@ -86,6 +86,48 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
           report.push({ id, pairedHeld: true });
           continue;
         }
+        if (variant === 'mixed-waits') {
+          await fixture.control({ method: 'agent-card-preview-with-question', first: sources.first });
+          await block.getByRole('button', { name: '+1 more here ›', exact: true }).waitFor();
+          const heading = block.locator('h3');
+          const choose = request => request?.kind === 'message.choose' && request.target?.message_id === sources.first;
+          let requestSent, release;
+          const sent = new Promise(resolve => { requestSent = resolve; });
+          const held = new Promise(resolve => { release = resolve; });
+          await page.route('**/api/command', async route => {
+            const request = route.request().postDataJSON();
+            if (!choose(request)) return route.continue();
+            requestSent();
+            await held;
+            return route.fulfill({ status: 409, json: { instance_id: request.instance_id,
+              operation_id: request.operation_id, kind: request.kind, status: 'rejected', recorded: false,
+              result: null, affected: [], error: {
+                code: 'REVISION_CONFLICT', message: 'The fixture refused the choice.', retryable: false,
+              } } });
+          });
+          try {
+            assert.equal(await heading.textContent(), 'For you · 2 questions · 1 to accept');
+            await press(choice);
+            await sent;
+            assert.equal(await heading.textContent(), 'For you · 1 question · 2 to accept');
+            assert.equal(await pill.getAttribute('data-agent-waiting'), '3');
+            await block.screenshot({ path: join(output, `${id}-mixed-held.png`) });
+          } finally { release(); }
+          await choice.waitFor({ state: 'visible' });
+          assert.equal(await heading.textContent(), 'For you · 2 questions · 1 to accept');
+          assert.equal(await pill.getAttribute('data-agent-waiting'), '3');
+          await block.screenshot({ path: join(output, `${id}-mixed-restored.png`) });
+          await page.unroute('**/api/command');
+          const saved = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+            choose(response.request().postDataJSON()));
+          await press(choice);
+          assert.equal((await (await saved).json()).status, 'committed');
+          await block.getByRole('status').filter({ hasText: '✓ Tonight' }).waitFor();
+          assert.equal(await heading.textContent(), 'For you · 1 question · 2 to accept');
+          assert.equal(await pill.getAttribute('data-agent-waiting'), '3');
+          report.push({ id, mixedHeld: true, restored: true, retried: true });
+          continue;
+        }
         const layout = await choice.evaluate(node => ({
           chipHeight: node.getBoundingClientRect().height,
           overflow: document.documentElement.scrollWidth > innerWidth + 1,

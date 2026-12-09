@@ -55,10 +55,14 @@ def _met_candidates(waiting):
     return words if all(wait_reference(wait["text"]) is not None for wait in words) else []
 
 
+def dossier_question_ids(authors):
+    return (source_id for sources in authors.values()
+            for source_id, (_, _, payload) in sources.items() if payload is None)
+
+
 def dossier_wait_kind(authors):
     """One dossier, with questions taking precedence over acceptance."""
-    return "questions" if any(payload is None for sources in authors.values()
-                              for _, _, payload in sources.values()) else "to_accept"
+    return "questions" if next(dossier_question_ids(authors), None) is not None else "to_accept"
 
 
 class Covers:
