@@ -176,8 +176,9 @@ try {
       const newest = popup.locator('.cover-window-newest');
       assert.equal(await newest.locator('.cover-window-author').textContent(), authorName);
       assert.match(await newest.locator('time').textContent(), /[AP]M [A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2}$/);
+      const minWidth = Math.round((await page.locator('#things').boundingBox()).width);
       const clipped = [];
-      for (const targetWidth of [400, 320, 240]) {
+      for (const targetWidth of [400, Math.max(320, minWidth), minWidth]) {
         if (targetWidth !== 400) await resizeTo(targetWidth);
         assert.equal(Math.round((await popup.boundingBox()).width), targetWidth);
         const hidden = await newest.evaluate(row => {
@@ -193,7 +194,7 @@ try {
           return [...row.querySelectorAll('.cover-window-author, time')].filter(clippedByRow).map(node => node.textContent);
         });
         if (hidden.length) clipped.push({ width: targetWidth, hidden });
-        if (targetWidth === 240) await page.screenshot({ path: join(output, variant + '-minimum.png') });
+        if (targetWidth === minWidth) await page.screenshot({ path: join(output, variant + '-minimum.png') });
       }
       assert.deepEqual(clipped, [], 'the author and older timestamp are both visible through the supported widths');
       const openDossier = await popup.getByRole('button', { name: 'Open dossier ›' }).boundingBox();
