@@ -17,7 +17,7 @@ export function expression783(root, scope = null) {
       faces=messages.map(e=>e.querySelector('.message-preview')).filter(shown);
     return {first:s.firstElementChild===c,cover:box(c),tab:box(tab),folder:box(s),faces:faces.map(box),
       background:cs.backgroundColor,folderBackground:getComputedStyle(s).backgroundColor,shadow:cs.boxShadow,
-      visible:shown(c),stands:c.querySelector('.cover-stands')?.textContent,payload:c.querySelector('.cover-payload .cover-words')?.textContent,
+      visible:shown(c),stands:c.querySelector('.cover-stands')?.textContent,payload:c.querySelector('.cover-payload-text')?.textContent,
       waits:[...c.querySelectorAll('.cover-wait')].map(e=>e.textContent),links:[...c.querySelectorAll('a')].map(e=>({text:e.textContent,href:e.getAttribute('href')})),
       cards:[...s.querySelectorAll('.message-card')].map(e=>({id:e.dataset.id,author:e.querySelector('.author-name')?.textContent,color:getComputedStyle(e).backgroundColor,star:e.dataset.starred})),
       fold:s.dataset.fold,overflow:document.documentElement.scrollWidth-innerWidth}})()`;
@@ -42,9 +42,7 @@ export function assertLook783(at, { folder = true } = {}) {
 export function assertWords783(at, words = WORDS783) {
   assert.equal(at.stands, words.stands, '783 literal stands');
   assert.equal(at.links.length, 1, '783 one payload citation');
-  const cite = ' ' + at.links[0].text;
-  const prose = at.payload.endsWith(cite) ? at.payload.slice(0, -cite.length) : at.payload;
-  assert.equal(prose, 'Payload · answer ' + words.payload + ' payload proposed', '783 literal payload');
+  assert.equal(at.payload, words.payload, '783 literal payload');
   assert.deepEqual(at.waits, ['Waits on you ' + words.wait + 'Default: ' + words.default + '.'], '783 literal wait/default');
 }
 export function assertLines783(at, stands=WORDS783.stands) {

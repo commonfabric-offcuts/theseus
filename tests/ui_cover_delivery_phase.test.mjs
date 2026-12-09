@@ -12,11 +12,11 @@ const base = { owner: 'owner', writer: 'builder', waiting: [], stands: 'How do w
 const fields = [{ key: 'log', text: 'First update' }, { key: 'why', text: 'For readers' }, { key: 'who', text: '  ' }, { key: 'what', text: '| Item | State |\n| --- | --- |\n| Cover | Ready |' }];
 const proposal = { kind: 'release', text: 'Cover release', link: 'https://example.test/release', message_id: 'm-delivery', seq: 8 };
 const find = (sheet, cls) => [...sheet.descendants()].filter(node => node.classList.contains(cls));
-const sheet = cover => {
+const sheet = (cover, viewContext = context) => {
   const doc = miniDocument();
   const create = doc.createElement;
   doc.createElement = tag => Object.assign(create(tag), { style: { setProperty() {} } });
-  return coverSheet(doc, cover, context);
+  return coverSheet(doc, cover, viewContext);
 };
 
 test('Core and the page list the same kinds and render only approved labels', () => {
@@ -40,11 +40,11 @@ test('Core and the page list the same kinds and render only approved labels', ()
 
 test('the shared cover puts payload first, folds ordered authored fields, and keeps the words and the delivery link', () => {
   const cover = { ...base, owner_name: 'Tony', sections: fields, payload: proposal };
-  const view = sheet(cover);
+  const view = sheet(cover, { ...context, viewer: 'reader' });
   assert.match(view.children[1].className, /cover-payload/);
   assert.match(view.children[2].className, /cover-heading/);
-  assert.equal(find(view, 'pill-words')[0].text, "Waiting on Tony's ok");
-  assert.equal(find(view, 'cover-src')[0].text, '#8');
+  assert.equal(find(view, 'cover-payload-acceptance')[0].text, 'Waiting for Tony');
+  assert.equal(find(view, 'cover-src')[0].href, '?topic=t&message=m-delivery');
   assert.equal(coverSummary(cover, miniDocument()), 'Cover release');
   assert.deepEqual(find(view, 'cover-section-label').map(node => node.text), ['Why', 'What', 'Log']);
   assert.equal(find(view, 'cover-section-peek')[0].text, 'For readers');
@@ -81,8 +81,12 @@ test('phase follows persisted evidence, and tracking reads its checkpoint withou
   const delivered = { ...working, owner_name: 'Tony', payload: proposal };
   const accepted = { ...delivered, accepted_by_name: 'Ana', payload: { ...proposal, done: { by: 'ana', how: 'word', at_ms: 1, message_id: 'm-word', seq: 9 } } };
   assert.deepEqual([base, working, delivered, accepted].map(cover => find(sheet(cover), 'cover-phase')[0].text), ['Open', 'Working', 'Delivered', 'Accepted']);
-  assert.equal(find(sheet(accepted), 'pill-words')[0].text, 'Ana accepted');
-  assert.deepEqual(find(sheet(accepted), 'cover-src').map(node => node.text), ['#8', '#9']);
+  const acceptedView = sheet(accepted);
+  const acceptance = find(acceptedView, 'cover-payload-acceptance')[0];
+  assert.equal(acceptance.dataset.state, 'done');
+  assert.match(acceptance.text, /Accepted · .+/);
+  assert.equal(find(acceptedView, 'cover-payload-accepted')[0].href, '?topic=t&message=m-word');
+  assert.equal(find(acceptedView, 'cover-src')[0].href, '?topic=t&message=m-delivery');
   const tracking = sheet({ ...working, birth: { nature: 'tracking' }, sections: [{ key: 'when', text: '4:00 PM\nToday' }] });
   assert.equal(find(tracking, 'cover-phase').length, 0);
   assert.equal(find(tracking, 'cover-next')[0].text, 'next 4:00 PM');

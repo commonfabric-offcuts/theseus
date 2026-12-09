@@ -78,6 +78,39 @@ class MessageLinkCase(ReaderCase):
         self.committed(self.command("message.withdraw", target={"message_id": ask}))
         self.assertNotIn(ask, [row["message_id"] for row in self.links()["items"]])
 
+    def test_agent_whisper_links_invalidate_only_the_two_readers(self):
+        self.participation("other-reader", True)
+        question = self.post("Can you share the drawing?", whisper=True, addressees=["agent-a"])
+        topic = {"topic_id": "t1"}
+        version = self.store.view("owner", "topic", topic)["topic"]["version"]
+        scopes = [
+            ("owner", {"kind": "actor", "id": "owner"}),
+            ("agent-a", {"kind": "actor", "id": "agent-a"}),
+            ("other-reader", {"kind": "actor", "id": "other-reader"}),
+            ("other-reader", {"kind": "topic", "id": "t1"}),
+        ]
+
+        for body, expected in (("Still drawing", []), (ARTIFACT, [ARTIFACT]), (PREVIEW, [PREVIEW, ARTIFACT])):
+            cursors = [self.store.view(actor, "changes", {"scope": scope})["checkpoint"]
+                       for actor, scope in scopes]
+            reply = self.committed(self.command(
+                "message.post", {"body": body, "whisper": True, "addressees": ["owner"], "reply_to": question,
+                                 "reply_without_quote": "Answer the drawing question."},
+                target=topic, actor="agent-a"))
+            self.assertEqual(reply["topic"]["version"], version)
+            self.assertEqual(self.store.view("owner", "topic", topic)["topic"]["version"], version)
+            for (actor, scope), cursor in zip(scopes, cursors):
+                with self.subTest(actor=actor, scope=scope, body=body):
+                    changes = self.store.view(actor, "changes", {"scope": scope, "cursor": cursor})["items"]
+                    refreshes = [(item["resource_id"], item["version"]) for item in changes
+                                 if item["resource_kind"] == "topic_links"]
+                    participant = actor in ("owner", "agent-a")
+                    self.assertEqual(refreshes, [("t1", reply["seq"])] if participant and expected else [])
+                    if not participant:
+                        self.assertEqual(changes, [])
+                    self.assertEqual([row["url"] for row in self.links(actor)["items"]],
+                                     expected if participant else [])
+
     def test_both_dedupe_scopes_keep_the_latest_source_and_earlier_title_across_pages(self):
         root = self.post(f"[First title]({ARTIFACT})")
         independent = self.post(ARTIFACT)
@@ -94,6 +127,42 @@ class MessageLinkCase(ReaderCase):
         self.assertFalse(third["items"][0]["topic_first"])
         self.assertEqual(third["items"][0]["title"], "claude.ai/artifact/sketch")
         self.assertIsNone(third["next_cursor"])
+
+    def test_private_title_provenance_stays_distinct_from_public_latest_share(self):
+        self.participation("other-reader", True)
+        root = self.post("Open dossier")
+        private = self.post(f"[Private wording]({PREVIEW})", reply_to=root, whisper=True, addressees=["agent-a"])
+        public = self.post(PREVIEW, reply_to=root)
+        owner_link, = self.links()["items"]
+        self.assertEqual(owner_link["message_id"], public)
+        self.assertFalse(owner_link["whisper"])
+        self.assertEqual(owner_link["topic_title_source_id"], private)
+        self.assertTrue(owner_link["topic_title_whisper"])
+        other_link, = self.links("other-reader")["items"]
+        self.assertEqual(other_link["topic_title"], "fixture.test/preview/one")
+        self.assertNotIn("topic_title_whisper", other_link)
+
+    def test_only_a_confirmed_notebook_link_gets_its_page_title_and_exact_revision(self):
+        topic, page = "t-" + "a" * 32, "n-" + "b" * 32
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": topic, "title": "Plans",
+            "participants": [], "body": "Plans", "attachments": [],
+        }, target={"opening_id": "656-plans"}, expected={"opening_revision": 0}))
+        self.committed(self.command("opening.publish", {}, target={"opening_id": "656-plans"},
+                                    expected={"opening_revision": 1}))
+        self.committed(self.memory(item=page, actor="owner", scope={"kind": "topic", "id": topic},
+                                   title="First plan"))
+        self.committed(self.memory(item=page, actor="owner", revision=1, title="Current plan"))
+        current = f"?topic={topic}&page={page}"
+        older = current + "&revision=1"
+        external = "https://other.test/outside" + older
+        self.post(f"[Written label]({older}) [Another label]({current}) [External]({external})")
+        indexed = {item["url"]: item for item in self.links()["items"]}
+        self.assertEqual(indexed[older]["page_target"], older)
+        self.assertEqual(indexed[older]["title"], "First plan")
+        self.assertEqual(indexed[current]["title"], "Current plan")
+        self.assertEqual(indexed[external]["title"], "External")
+        self.assertNotIn("page_target", indexed[external])
 
     def test_reading_an_earlier_title_exposes_its_source_as_well_as_the_newest_share(self):
         self.participation("other-reader", True)
@@ -156,6 +225,9 @@ class MessageLinkCase(ReaderCase):
         by_id = {item["id"]: item for item in page["items"]}
         cover = by_id[root]["acts"]["cover"]
         self.assertEqual(cover["payload"]["image"], by_id[answer]["attachments"][1])
+        self.assertEqual(cover["payload"]["author_id"], "owner")
+        self.assertEqual(cover["payload"]["sent_ms"], by_id[answer]["sent_ms"])
+        self.assertTrue(cover["payload"]["has_other_attachments"])
         direct = self.store.view("owner", "dossier_cover", {"message_id": root})
         self.assertEqual(direct["cover"]["payload"]["image"], by_id[answer]["attachments"][1])
         positions = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [answer]})

@@ -403,7 +403,7 @@ export class ThingsRail {
     this.nothing = element(doc, 'p', { className: 'things-empty', hidden: true });
     this.message = element(doc, 'p', { className: 'notice things-read-status', hidden: true }); this.message.setAttribute('role', 'status');
     this.retry = element(doc, 'button', { type: 'button', className: 'things-read-retry', textContent: 'Try again', hidden: true });
-    this.retry.onclick = () => this.reload();
+    this.retry.onclick = () => { this.handles?.sharedLinks?.retry(); this.reload(); };
     this.host.replaceChildren(element(doc, 'div', { className: 'things-head' }, this.heading, this.closer),
       controls, holder, this.nothing, this.message, this.retry);
     this.host.hidden = true;
@@ -806,6 +806,11 @@ export class ThingsRail {
     this.pendingMessages?.add(id);
     let held = false;
     for (const [place, kept] of this.kept) {
+      if (kept.value.images?.some(image => image.source_ref?.id === id)) {
+        this.filesChanged(place);
+        held = true;
+        continue;
+      }
       if (!kept.value.messages.some(message => message.id === id)) continue;
       this.filesChanged(place);
       held = true;
@@ -837,6 +842,8 @@ export class ThingsRail {
     for (const part of this.sections.values()) { part.drawn = null; part.details.hidden = true; part.body.replaceChildren(); part.sum.textContent = ''; }
     for (const creator of this.creators.values()) creator.setAvailable(false);
     this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
+    this.lastFound = null;
+    this.otherReadFailed = false;
     this.drawnOnce = false; this.holder.setAttribute('aria-busy', 'true');
   }
   get topicId() { return this.handles?.topic?.id ?? null; }
@@ -892,12 +899,16 @@ export class ThingsRail {
       tools: toolsRead.value === null ? [] : toolsRead.value ?? (toolsRead.error ? undefined : []) });
     this.drawnOnce = true;
     this.holder.removeAttribute('aria-busy');
-    const hideError = failed.length === 0;
-    if (this.message.hidden !== hideError) this.message.hidden = hideError;
-    if (this.retry.hidden !== hideError) this.retry.hidden = hideError;
-    if (failed.length) setWords(this.message, 'Some of this could not be read just now; what shows is what was read last.');
-    return !failed.length;
+    this.otherReadFailed = failed.length > 0;
+    this.paintReadStatus();
+    return !this.otherReadFailed;
   }
+  paintReadStatus() {
+    const failed = this.otherReadFailed || Boolean(this.handles?.sharedLinks?.error);
+    this.message.hidden = this.retry.hidden = !failed;
+    if (failed) setWords(this.message, 'Some of this could not be read just now; what shows is what was read last.');
+  }
+
   // The open topic alone, at the version the page last read it at (it says when that moves: topicChanged).
   topicPlace(handles) {
     const topic = handles.currentTopic?.() ?? handles.topic;
@@ -924,7 +935,8 @@ export class ThingsRail {
     // that arrive during a read against the messages it actually returned.
     const pending = this.pendingMessages = new Set();
     const [messages, images] = await Promise.allSettled([
-      view('topic_messages', { topic_id: place.id, direction: 'before', limit: MESSAGES }),
+      this.handles?.sharedLinks ? Promise.resolve({ items: [] }) :
+        view('topic_messages', { topic_id: place.id, direction: 'before', limit: MESSAGES }),
       view('topic_images', { topic_id: place.id, limit, include_files: true }),
     ]);
     if (this.pendingMessages === pending) this.pendingMessages = null;
@@ -934,7 +946,8 @@ export class ThingsRail {
     if (images.status === 'rejected') throw images.reason;
     const value = { place, messages: messages.value.items ?? [],
       images: (images.value.items ?? []).filter(image => image.topic_id === place.id) };
-    if (serial === this.serial && value.messages.some(message => pending.has(message.id))) {
+    if (serial === this.serial && (value.messages.some(message => pending.has(message.id)) ||
+        value.images.some(image => pending.has(image.source_ref?.id)))) {
       this.filesChanged(place.id);
       throw Error('The rail read was superseded.');
     }
@@ -1032,10 +1045,24 @@ export class ThingsRail {
   // Each section's words, drawn only when they change, so the pointer's hover
   // and focus stay where they were. A section takes its kept fold as it
   // appears, and is left as the person has it after that.
+  sharedLinksChanged(source) {
+    if (this.shows() && this.handles?.sharedLinks === source && this.lastFound?.topicId === this.topicId) {
+      this.paint(this.lastFound);
+      this.paintReadStatus();
+    }
+  }
   paint(found) {
+    this.lastFound = found;
     const reader = this.handles.bootstrap.actor, nowMs = clock.now();
     const items = found.pipeline ? this.pipelineRows(found.pipeline, book.ids(scopeOf(this.handles.workspaceId))) : null;
-    const { previews, prs } = thingsIn(found.messages);
+    const shared = this.handles.sharedLinks;
+    const fromTopic = shared?.rows.filter(row => row.topic_first).map(row => ({
+      ...row, title: row.topic_title ?? row.title, message: row, shared: row,
+    }));
+    const { previews, prs } = fromTopic ? {
+      previews: fromTopic.filter(row => row.kind !== 'PR'),
+      prs: found.tag ? [] : fromTopic.filter(row => row.kind === 'PR').map(row => ({ ...row, href: row.url })),
+    } : thingsIn(found.messages);
     this.files?.paint();
     // The pencil of the Notebook listed shows only to someone Core lets write it (reader_may_write).
     if (found.notebook !== undefined) for (const creator of this.creators.values()) creator.setAvailable(found.notebook !== null && found.notebookMayWrite);

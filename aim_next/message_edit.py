@@ -823,7 +823,7 @@ class MessageEdit:
         db.execute("INSERT INTO message_revisions(message_id,revision,author_id,operation_id,body,edited_ms,edit_echo) VALUES (?,?,?,?,?,?,?)",
                    (message["id"], number, actor, envelope["operation_id"], body, edited_ms, echo))
         from .message_links import write_message_links
-        write_message_links(db, message["id"], body, replace=True)
+        links_changed = write_message_links(db, message["id"], body, replace=True)
         if len(body) <= 8000 and "archive" in body.lower() and self._actor_kind(db, actor) == "human":
             from .stacks import record_archive_request_edit
             record_archive_request_edit(db, message["id"], number, body)
@@ -875,6 +875,8 @@ class MessageEdit:
         unread_again = self._unread_again(db, message, readers, current) if self._actor_kind(db, actor) == "agent" else 0
         for reader in readers:
             self._change(db, "actor", reader, "edit", message["id"], number)
+            if links_changed:
+                self._change(db, "actor", reader, "topic_links", message["topic_id"], number)
             if echo is not None and self._actor_kind(db, reader) == "human":
                 # A substantive edit may bring a reply outside the loaded
                 # window into a dossier already drawn in this topic.

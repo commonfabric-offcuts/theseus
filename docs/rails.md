@@ -304,12 +304,11 @@ the same menu on each surface.
   this topic's Notebook for someone Core lets write it (docs/notebook-pages.md), so it
   shows with No pages yet when that Notebook has none. It lists 20 pages, its
   count saying "20+" while there are more, and More pages brings 20 more.
-- **Previews and pull requests** are links people posted in messages: a
-  build on the tailnet or this machine, or an address that names a preview or
-  a mockup, and GitHub pull requests. They come from the current topic's
-  newest 50 messages. Core records no pull request's state, so the section says
-  so and does not guess.
-- **Links** combines these previews with the outcome's saved Links. The
+- **Pull requests** shows the PRs Core indexed in the topic's messages.
+  Core records the share and its source. A PR's state is unknown here.
+- **Links** combines artifacts, previews and Notebook pages shared in the
+  reader's topic with the outcome's saved Links. The rail and open dossier
+  covers use the same background `topic_links` snapshot. The
   selected-links menu copies the URLs one per line. Remove applies to
   everyone in the outcome and has one Undo in feed history. Core checks the
   selected addresses and revisions together before applying any removal.
@@ -320,7 +319,7 @@ the same menu on each surface.
   actor's original `operation_id`. It restores the recorded rows if their
   revisions still match and drops the preview overrides created by the batch.
 - **Files** uses `topic_images` with `include_files: true` for the current
-  topic. The rail still reads the topic's messages for links and previews. A PDF tile names the file. Activating it reads the
+  topic. A PDF tile names the file. Activating it reads the
   verified bytes through the message and starts a download. Clicking a
   displayed thumbnail opens its image in a new tab (item 651, docs/images.md).
   Return on the containing image link still opens that message in place.
@@ -354,7 +353,10 @@ drops the index and leaves the messages and their revisions in place.
 Kinds are `ARTIFACT` for Claude artifacts, `PR` for GitHub pull requests,
 `PREVIEW` for local, tailnet and explicit preview or mockup routes, and
 `PAGE` for a Theseus topic query naming a Notebook page. A Theseus topic
-or message link never counts as a preview, regardless of its host. For international host
+or message link never counts as a preview, regardless of its host.
+Core supplies a PAGE's current title and in-app target when the named page
+and topic are readable and agree about the page's scope. Its original URL stays
+available for identity and deduplication. For international host
 names, Core preserves the written authority so an older IDNA mapping cannot
 change the destination. A Unicode spelling and its punycode spelling can
 therefore appear separately.
