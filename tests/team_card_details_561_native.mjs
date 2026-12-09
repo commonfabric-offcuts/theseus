@@ -51,8 +51,10 @@ try {
       await button(card, 'All topics for Builder').waitFor();
       await button(card, 'Setup for Builder').waitFor();
       await button(calendar, 'Today').waitFor();
-      await card.locator('.file-tile').filter({ hasText: `Release ${release}` }).waitFor();
-      assert.equal(await card.getByText(new RegExp(`Release ${release}$`)).count(), 1);
+      const releaseTile = card.locator('.file-tile').filter({ has: page.getByText('RELEASE', { exact: true }) });
+      await releaseTile.waitFor();
+      assert.equal(await releaseTile.count(), 1);
+      assert.equal(await releaseTile.locator('.file-name').textContent(), String(release));
       await calendar.locator('.agent-calendar-days[aria-busy="false"]').waitFor();
       const day = date => calendar.locator(`[data-calendar-date="${date}"]`);
       const pageDay = day(pageDate);
