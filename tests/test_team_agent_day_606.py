@@ -68,7 +68,7 @@ class TeamAgentDayCase(ReaderCase):
         last = ask(root, "Keep the timing?", "The timing includes setup.", recipients=("owner", "agent-b"))
         counts = lambda: self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]["waiting_by_author"]
         self.assertEqual(counts()["agent-a"], {"count": 2, "first": root, "first_message_id": first, "first_is_question": True,
-                           "wait_counts": {"questions": 2, "to_accept": 0}})
+                           "first_dossier_source_id": next_ask, "wait_counts": {"questions": 2, "to_accept": 0}})
 
         waiting = self.view(wait_cards=True)["waiting"]
         self.assertEqual(waiting["count"], 2)

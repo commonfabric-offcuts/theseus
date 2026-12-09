@@ -15,6 +15,7 @@ from .ask_choice_views import ask_rows
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
 from .choice_context import choice_context
 from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
+from .covers import dossier_question_ids
 from .delivery import _now_ms
 from .dossier_feed import public_open_roots
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
@@ -931,6 +932,10 @@ class Team(TeamOutputs):
         waiting = {}
         for dossier, authors, kind in self._waiting_dossiers(db, actor, topic_id=topic["id"]):
             count_here = sum(len(sources) for sources in authors.values())
+            questions = dossier_question_ids(authors)
+            only_question = next(questions, None)
+            if next(questions, None) is not None:
+                only_question = None
             for author, sources in authors.items():
                 if author not in members:
                     continue
@@ -938,7 +943,9 @@ class Team(TeamOutputs):
                     source, wait, preview = min(sources.values(), key=lambda entry: entry[0]["seq"])
                     first = self._team_wait_row(db, actor, source, wait, preview)
                     first.update(root_id=dossier["message_id"], order=[dossier["seq"], 0],
-                                 more_here=count_here - 1)
+                                 more_here=count_here - 1, more_from_author=len(sources) - 1)
+                    if len(sources) > 1 and source["id"] == only_question:
+                        first["accept_after_answer"] = True
                     waiting[author] = {"count": 0, "first": first, "wait_counts": {"questions": 0, "to_accept": 0}}
                 waiting[author]["count"] += 1
                 waiting[author]["wait_counts"][kind] += 1

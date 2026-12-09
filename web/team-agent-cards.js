@@ -1,5 +1,6 @@
 import { mixedWaitWords, waitWords } from './dossier-waits.mjs';
 import { actorName, paintActorChoice } from './actor-names.mjs';
+import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 import { TeamInlineSetup } from './team-inline-setup.js';
 import { arrangeCardFocusRows, cardFocusRow, matchingCardControl } from './team-card-focus.js';
 import { TeamCardCalendar } from './team-agent-calendar.js';
@@ -678,6 +679,20 @@ export class AgentCardWaits {
     const heading = element(doc, 'h3', 'agent-card-waits-title', count ? `For you · ${split || count}` : 'For you');
     heading.title = waitWords(summary?.wait_counts);
     heading.tabIndex = -1;
+    if (first?.ask_id || first?.go_ahead) watchAnswerFeedback(heading, () => {
+      const answered = waitingAnswered(doc, { ask_id: source, actor_id: reader, revision: first.revision });
+      const settled = answered && !first.more_from_author;
+      const toAccept = answered && first.accept_after_answer === true;
+      const remaining = Math.max(0, count - Number(settled));
+      const counts = summary.wait_counts;
+      const projected = (settled || toAccept) && counts?.questions > 0
+        ? { questions: counts.questions - 1, to_accept: counts.to_accept + Number(toAccept) }
+        : counts;
+      const detail = waitWords(projected);
+      const label = remaining ? `For you · ${mixedWaitWords(projected) || remaining}` : 'For you';
+      if (heading.textContent !== label) heading.textContent = label;
+      if (heading.title !== detail) heading.title = detail;
+    });
     header.append(heading);
     if (first && (count > 1 || !externalAgentLink)) {
       const label = count === 1 ? 'Agent view ›' : `+${count - 1} more ›`;
@@ -747,15 +762,11 @@ export class AgentCardWaits {
       };
       panel.append(button, status);
     } else {
-      const choices = first.go_ahead ? coverAnswers(doc, first, { ...context, answering: () => {
-        const recorded = begin();
-        return (answer, option) => {
-          if (answer?.status === 'committed') recorded(option === 'yes' ? 'Go ahead' : 'Don’t');
-        };
-      } }) : choiceControls(doc, first, { ...context, committing: () => {
-        const recorded = begin();
-        return answer => recorded(answer.result.choice.option);
-      } });
+      const reload = () => {
+        if (page.current()) void page.reload().catch(() => {});
+      };
+      const choices = first.go_ahead ? coverAnswers(doc, first, { ...context, answering: () => reload })
+        : choiceControls(doc, first, { ...context, committing: () => reload });
       if (choices) panel.append(choices);
       else {
         const actions = element(doc, 'div', 'agent-card-wait-actions');

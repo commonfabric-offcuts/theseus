@@ -34,6 +34,7 @@ import { writeTopicOnArrival } from './topic-writing.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
+import { clearAnswerFeedbackReply, topicWaitFeedback, waitingAnswered } from './answer-feedback.mjs';
 import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, coverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, windowUpdateState } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
@@ -3605,13 +3606,31 @@ function participantPill(person) {
 }
 // The top of the open topic: its title, its note as the subtitle, and the
 // gear, except on a conversation, which refuses every change Topic settings makes.
+function askRevision(id) {
+  const loaded = views?.messages.get(id) ?? (views && feedMessages().get(id));
+  return loaded?.revision;
+}
+
+function askDossier(id, includeCover = true) {
+  const item = views?.messages.get(id) ?? (views && feedMessages().get(id));
+  const root = item?.stack_position?.root_id;
+  if (!root || item.topic_id !== topic?.id) return null;
+  if (!includeCover) return { root };
+  const shown = stackFeed?.dossierCover(root, { alone: true });
+  return { root, cover: shown?.cover ?? item.stack_position.cover };
+}
+
+function topicWithWaitCounts(current) {
+  const counts = views?.dossierPaging?.agentAttention?.wait_counts;
+  return current && counts ? { ...current, wait_counts: counts } : current;
+}
+
 function paintHeader(current) {
   // ✅ Done on a topic Ready for review, for a reader who may say where it stands: the Done chip's tap.
-  const counts = views?.dossierPaging?.agentAttention?.wait_counts;
-  const shown = counts ? { ...current, wait_counts: counts } : current;
+  const shown = topicWithWaitCounts(current);
   paintTopicHeader({ title: $('topic-title'), subtitle: $('topic-description'), gear: $('settings-open'), pencil: $('topic-title-rename') }, shown, bootstrap.actor,
     { settings: current.kind !== 'conversation', nameOf: displayActor, done: current.kind !== 'conversation' && topicState?.says ? () => topicState.markDone() : null,
-      question: id => run(() => openDestination(topicTarget(current.id, id), current.title)) });
+      revisionOfAsk: askRevision, dossierForAsk: askDossier, question: id => run(() => openDestination(topicTarget(current.id, id), current.title)) });
   const menu = $('topic-menu');
   menu.hidden = current.kind === 'conversation' || topicUnavailable; menu.dataset.topicId = current.id;
   menu.onclick = () => {
@@ -5119,6 +5138,7 @@ function learnMessageRemoval({ message_id, removal }) {
   }
   questionStates?.remove(message_id);
   if (typeof removeChoiceReply === 'function') removeChoiceReply(message_id);
+  if (typeof clearAnswerFeedbackReply === 'function') clearAnswerFeedbackReply(document, message_id);
   // Bind the shared terminal map before learnRemoval paints. A separate head
   // or its pending read then sees the same fact as the loaded page.
   dossierHeads?.sync(views.messages, views.removals);
@@ -5797,6 +5817,26 @@ function learnRailTagCount({ key, count, count_more: more }) {
   railTag.count = count;
   railTag.count_more = more;
   shell.tagChanged();
+}
+
+function projectOpenDossierWait(row) {
+  if (!row.waits) return row;
+  const cover = stackFeed?.dossierCover(row.root_id, { alone: true })?.cover;
+  const waits = (cover?.waiting ?? []).filter(wait => !wait.met);
+  const own = waits.filter(wait => (wait.actor_id ?? cover.owner) === bootstrap.actor);
+  const open = topic?.asks?.filter(ask => ask.actor_id === bootstrap.actor) ?? [];
+  const pending = topicWaitFeedback(document, topic, bootstrap.actor, askRevision)?.asks ?? [];
+  const root = ask => feedMessages().get(ask.message_id)?.stack_position?.root_id ??
+    (ask.message_id === row.root_id ? row.root_id : null);
+  const answered = own.some(wait => waitingAnswered(document, wait)) ||
+    open.some(ask => root(ask) === row.root_id && !pending.includes(ask));
+  const payload = cover?.payload;
+  const needsAcceptance = payload && !payload.done && cover.owner === bootstrap.actor;
+  if (!answered || needsAcceptance || own.some(wait => !waitingAnswered(document, wait)) ||
+      pending.some(ask => ask.actor_id === bootstrap.actor && (!root(ask) || root(ask) === row.root_id))) return row;
+  const stage = waits.some(wait => (wait.actor_id ?? cover.owner) !== bootstrap.actor) ? 'Waiting'
+    : cover?.payload ? (cover.payload.done ? 'Accepted' : 'Delivered') : cover?.sections ? 'Working' : 'Open';
+  return { ...row, waits: false, stage: row.stage === 'Waiting on you' ? stage : row.stage };
 }
 
 async function readOpenDossiers(args, current, tag) {
@@ -6941,7 +6981,7 @@ async function initialize() {
   } : null;
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
-    openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers,
+    openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierWait,
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       trash: (root, row) => keptDossierAct(root, row, 'trash'),
       focusKept: root => {
@@ -7293,7 +7333,7 @@ async function initialize() {
     } });
   marks.listen(paintMarks);
   const reactionPage = shell.page, reactionRegistry = registry;
-  reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, authority: () => reactionRegistry.runtime.current,
+  reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority: () => reactionRegistry.runtime.current,
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed,
     changed: (id, timing, endpoint) => paintThumbMessage(id, true, timing, endpoint),
     learned: (answer, kind, timing) => {
@@ -7791,7 +7831,7 @@ async function initialize() {
     deferOutlineStars: true,
     // A second move may already be owed while recovery still owns this run.
     starContinuationCurrent: () => !retired && !topicUnavailable && !shell.owed && !shell.leaving && !shell.restoringHistory && !shell.peopleFenced,
-    topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,
+    topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topicWithWaitCounts(topic), askRevision, askDossier,
     fileChangesCovered: () => shell.fileChangesCovered(actorCheckpoint),
     fileChangesTracked: () => Boolean(actorCheckpoint && shell.fileCheckpoint), awaitFileChanges: () => freshness?.request(),
     addFilesAllowed: () => !retired && !authorityReviewPending() && registry?.inline?.destinationAvailable &&
@@ -8960,6 +9000,10 @@ function topicAgentWaiting(actor) {
   return Object.hasOwn(counts, actor) ? counts[actor] : null;
 }
 
+function topicAgentWaitingAt() {
+  return views?.dossierPaging?.agentAttentionAt;
+}
+
 function agentHasWindowCard(item) {
   return item.author_kind === 'agent' && !actorSeatEnded(item.author_id) &&
     outcomeMembers?.some(member => member.actor_id === item.author_id);
@@ -9002,7 +9046,7 @@ function openWindowAgentCard(item, author) {
     },
     readSingle: (name, args, options) => readTopicAgentCard(name,
       { workspace_id: workspace, actor_ids: [item.author_id], allow_missing: true, ...args }, options),
-    waiting: topicAgentWaiting,
+    waiting: topicAgentWaiting, waitingAt: topicAgentWaitingAt,
     onClose: () => { windowAgentCard = null; },
     topicAgents: {
       reader: bootstrap.actor, topicId, nameOf: displayActor, accept: acceptCoverPayload,
@@ -9155,7 +9199,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         page.back.focus();
       } : null,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
-      waiting: topicAgentWaiting,
+      waiting: topicAgentWaiting, waitingAt: topicAgentWaitingAt,
       accept: acceptCoverPayload,
       reply: (id, anchor, host) => run(async () => {
         if (!anchor.isConnected || !coverWritingAvailable(page.topicAgents.topicId)) return;

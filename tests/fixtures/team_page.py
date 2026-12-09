@@ -356,6 +356,29 @@ def main():
                         "waiting": [{"text": "Read this", "default": "Leave open", "message_id": source}],
                     }, {"message_id": root}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
                     answer = {"source": source}
+                elif request["method"] == "agent-card-second-wait":
+                    now = int(time.time() * 1000)
+                    first = request["first"]
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": first})
+                    question = "Keep the follow-up too?"
+                    second = case.post(question, ms=now, actor="agent-a", reply_to=first,
+                        addressees=["owner", "agent-b"], intent="ask",
+                        reply_without_quote="The follow-up concerns the original dossier.",
+                        ask_wait={"root_id": first, "cover_revision": cover["cover_revision"], "questions": [{
+                            "actor_id": "owner", "text": question, "options": ["Keep", "Change"],
+                            "default": "Keep", "reason": None,
+                        }]})
+                    answer = {"second": second}
+                elif request["method"] == "agent-card-preview-with-question":
+                    first = request["first"]
+                    preview = case.post("A mock in the same dossier", ms=int(time.time() * 1000),
+                        actor="agent-a", reply_to=first,
+                        reply_without_quote="The mock accompanies the question.")
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": first})
+                    case.committed(case.command("stack.cover",
+                        {"payload": {"text": "Review the mock in this dossier", "kind": "preview", "message_id": preview}},
+                        {"message_id": first}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                    answer = {"preview": preview}
                 elif request["method"] in ("agent-card-waits", "dossier-wait-counts"):
                     split = request["method"] == "dossier-wait-counts"
                     now = int(time.time() * 1000)
