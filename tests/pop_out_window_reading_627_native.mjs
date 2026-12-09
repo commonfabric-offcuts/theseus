@@ -5,7 +5,7 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const scenario = process.argv[2];
-assert.ok(['width', 'reading', 'covered', 'covered-folded'].includes(scenario));
+assert.ok(['width', 'reading', 'covered', 'covered-folded', 'covered-dragging'].includes(scenario));
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const topic = 'window-reading-' + scenario;
@@ -40,10 +40,11 @@ try {
   await page.goto(`${origin}/?topic=${topic}&message=${root}&land=dossier`);
   await page.locator('body[data-ready=true]').waitFor();
 
+  const button = page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' });
   const openWindow = async id => {
     const card = page.locator(`#messages .message-card[data-id="${id}"]`);
     await card.hover();
-    await card.getByRole('button', { name: 'Pop out message' }).click();
+    await button.click();
     const panel = page.locator(`.message-window[data-window-message="${id}"]`);
     await panel.waitFor();
     return panel;
@@ -56,7 +57,6 @@ try {
     await page.mouse.up();
   };
   const source = page.locator(`#messages .message-card[data-id="${root}"]`);
-  const button = source.getByRole('button', { name: 'Pop out message' });
   if (scenario === 'width') {
     await source.waitFor();
     assert.equal(await button.isVisible(), false, 'the narrow page has no visible Pop out control');
@@ -76,16 +76,16 @@ try {
     assert.ok((await floating.boundingBox()).y + 230 < 450, 'the short window stays above the page midpoint');
 
     const title = floating.locator('.message-window-title');
-    await title.click();
+    await title.press('Enter');
     const longBody = Array.from({ length: 40 }, (_, i) =>
       `Registration details ${i + 1}. The sign-in desk is beside the workshop entrance.`).join('\n\n');
     const reply = await send({ operation_id: topic + '-reply', sender: agent, join: true, reply_to: root,
       addressees: [actor], reply_without_quote: 'This is a reply to the whole workshop plan.', body: longBody });
     const replyCard = floating.locator(`[data-floating-entry][data-id="${reply}"]`);
-    await floating.locator('.message-window-new').filter({ hasText: /1 new/ }).waitFor();
+    await floating.locator('.message-window-new').filter({ hasText: /↩ 1/ }).waitFor();
     assert.equal(await replyCard.isVisible(), false);
     assert.ok(!sightings.some(seen => seen?.[reply]), 'folded replies remain unread');
-    await title.click();
+    await title.press('Enter');
     await replyCard.waitFor();
     const box = await viewport.boundingBox(), card = await replyCard.boundingBox();
     assert.ok(card.height > box.height * 2, 'the entire short viewport cannot show half this reply');
@@ -96,7 +96,7 @@ try {
       const position = await floating.boundingBox();
       const middle = box.y + box.height / 2;
       await drag(cover, position.x + 46, scenario === 'covered-folded' ? middle - 14 : position.y);
-      if (scenario === 'covered-folded') await cover.locator('.message-window-title').click();
+      if (scenario === 'covered-folded') await cover.locator('.message-window-title').press('Enter');
       const overlapping = await cover.boundingBox();
       assert.ok(overlapping.x < box.x + box.width / 2 && overlapping.y <= middle && middle < overlapping.y + overlapping.height,
         'the second window covers the first window’s body midpoint');
@@ -106,14 +106,27 @@ try {
       return command?.kind === 'topic.read_through' && command.args.seen_revisions?.[reply] === 1;
     });
     let reading = cover ? null : acknowledged();
-    await page.mouse.move(box.x + 15, box.y + box.height / 2);
-    await page.mouse.wheel(0, Math.round(card.y - box.y + box.height));
+    if (scenario === 'covered-dragging') {
+      const handle = cover.locator('.message-window-header .message-time');
+      await handle.hover();
+      const header = await handle.boundingBox();
+      const y = header.y + header.height / 2;
+      await page.mouse.move(header.x + header.width / 2, y);
+      await page.mouse.down();
+      await page.mouse.move(header.x + header.width / 2 + 8, y, { steps: 4 });
+      assert.equal(await cover.evaluate(panel => getComputedStyle(panel).opacity), '0.85');
+      await viewport.evaluate(body => { body.scrollTop = body.scrollHeight; });
+    } else {
+      await page.mouse.move(box.x + 15, box.y + box.height / 2);
+      await page.mouse.wheel(0, Math.round(card.y - box.y + box.height));
+    }
     if (cover) {
       await page.waitForFunction(id => document.querySelector(`[data-window-message="${id}"] .message-window-body`).scrollTop > 0, root);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.ok(!sightings.some(seen => seen?.[reply]), 'the covered reply remains unread while its body scrolls');
+      if (scenario === 'covered-dragging') await page.mouse.up();
       reading = acknowledged();
-      await cover.getByRole('button', { name: /Bring back/ }).click();
+      await cover.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
     }
     const receipt = await (await reading).json();
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));

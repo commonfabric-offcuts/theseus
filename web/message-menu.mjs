@@ -84,8 +84,8 @@ export class MessageMenu {
   // Show full message does. foldState(item): 'fold', 'unfold' or null (none); fold(item): folds or unfolds it.
   // navigate(): materialize waiting arrivals at a confirmed feed-key destination.
   constructor({ host, cardLayer = null, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, expand = () => {}, copy = () => {},
-    clipped = () => false, showFull = async () => {}, foldState = () => null, fold = () => {}, acted = () => {}, navigate = () => {}, pending = () => null, nameOf, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
-    Object.assign(this, { host, cardLayer, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, nameOf, write, mac, doc });
+    clipped = () => false, showFull = async () => {}, foldState = () => null, fold = () => {}, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
+    Object.assign(this, { host, cardLayer, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, write, mac, doc });
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     // The bar's buttons it has put behind its ⋯ for want of room in the window (fit).
     this.behind = new Set();
@@ -254,8 +254,12 @@ export class MessageMenu {
       reply: make('reply', '', 'Reply'),
       full: make('full', '', 'Show full message'),
       fold: make('fold', '', 'Fold'),
+      pop: make('pop', '⧉', 'Pop out (drag the header too)'),
       more: make('more', '⋯', 'More for this message'),
     };
+    this.buttons.pop.classList.add('message-pop-out');
+    this.buttons.pop.setAttribute('aria-label', 'Pop out message');
+    this.buttons.pop.hidden = true;
     showGlyph(this.buttons.reply, 'reply', doc); showGlyph(this.buttons.full, 'full', doc);
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
     bar.append(...Object.values(this.buttons));
@@ -364,7 +368,8 @@ export class MessageMenu {
     const card = cardIn(this.lit);
     if (card.dataset.cardEdit !== undefined) { this.bar.hidden = true; return; }
     if (item.preview && !card.hidden) this.expand(card, item);
-    const { full, fold } = this.buttons;
+    const { full, fold, pop } = this.buttons;
+    pop.hidden = this.touch || !this.canPopOut?.(item);
     full.hidden = card.hidden || !this.clipped(card, item);
     // The shared menu owns whether Edit exists. Borrow its pencil only when
     // offered; the bar and activation do not maintain a second permissions rule.
@@ -428,7 +433,7 @@ export class MessageMenu {
     // A bar taking more than half its card (on a phone, four buttons a finger wide) sits flush with the card's end,
     // so it reaches over as little of the card as it can: clear of the star after who wrote it (item 473).
     const inset = width > box.width / 2 ? 0 : 12;
-    const left = Math.max(8, Math.min(box.right - width - inset, view - width - 8));
+    let left = Math.max(8, Math.min(box.right - width - inset, view - width - 8));
     const tab = this.lit.closest('.reply-stack')?.querySelector(':scope > [data-id] .stack-head, :scope > .stack-rename')?.getBoundingClientRect();
     const floor = Math.max(4, tab?.height ? tab.bottom + 2 : 4);
     let top = Math.min(Math.max(4, box.top - height / 2), box.bottom - height);
@@ -436,11 +441,24 @@ export class MessageMenu {
     if (clip) top = Math.max(clip.top, top);
     const topEdge = Math.max(floor, clip?.top ?? 4);
     const card = cardIn(this.lit);
-    for (const kept of [card.querySelector(':scope > .message-author .replied-mark'), card.querySelector(':scope > .message-folded > .folded-thumb')]) {
+    const avoid = kept => {
       const mark = kept?.getBoundingClientRect();
       if (mark?.width && mark.right > left && mark.left < left + width && mark.bottom > top && mark.top < top + height) {
         top = mark.top - height - 2 >= topEdge ? mark.top - height - 2 : floor > 4 ? box.bottom + 2 : mark.bottom + 2;
       }
+    };
+    for (const kept of [card.querySelector(':scope > .message-author .replied-mark'), card.querySelector(':scope > .message-folded > .folded-thumb')]) {
+      avoid(kept);
+    }
+    const windowControls = card.querySelector(':scope > .message-author.message-window-header > .message-window-controls');
+    if (windowControls) {
+      const panel = body.closest('.message-window').getBoundingClientRect();
+      // Meet the card edge so a pointer can travel from the card to its
+      // toolbar without crossing the feed or covering the card's controls.
+      if (panel.top - height >= 4) top = panel.top - height + 1;
+      else if (box.left - width >= 8) left = box.left - width + 1;
+      else if (box.right + width + 8 <= view) left = box.right - 1;
+      else avoid(windowControls);
     }
     this.bar.style.left = `${left}px`;
     this.bar.style.top = `${top}px`;
@@ -471,10 +489,11 @@ export class MessageMenu {
   paintMessage(id, entry) {
     const item = this.item(id);
     if (item && entry?.dataset.id === id) paintReactions(cardIn(entry), item, this.viewer, this.kind, this.doc, this.pending?.(id) ?? null, { nameOf: this.nameOf });
+    this.paintWindowReaction?.(id);
     if (this.lit?.dataset.id === id) this.paintBar();
   }
-  act(name) {
-    const entry = this.lit, item = entry && this.item(entry.dataset.id);
+  act(name, entry = this.lit) {
+    const item = entry && this.item(entry.dataset.id);
     if (!item) return;
     const card = cardIn(entry);
     if (name === 'edit') {
@@ -485,6 +504,11 @@ export class MessageMenu {
     }
     this.acted(item.id);
     if (name === 'reply') return this.inlineReply(item.id, card);
+    if (name === 'pop' && !this.touch && this.canPopOut?.(item)) {
+      this.popOut?.(item.id);
+      this.light(null);
+      return;
+    }
     if (name === 'more') return this.more(item, this.buttons.more);
     if (name === 'full') return Promise.resolve(this.showFull(card, item)).then(() => { if (this.lit === entry) this.paintBar(); });
     if (name === 'fold') return this.fold(item);

@@ -27,7 +27,7 @@ export function edges(box) {
 
 export class CardScroll {
   // press: the page's PressHold, which a redraw of the words waits on.
-  constructor({ read, press = null, displayRules = () => [], changes = null, changed = () => {}, hold = paint => paint() }) { this.read = read; this.press = press; this.displayRules = displayRules; this.changes = changes; this.changed = changed; this.hold = hold; this.loading = new WeakSet(); this.wholes = new Map(); this.revisions = new Map(); this.strikes = new Map(); this.bases = new Map(); this.epochs = new Map(); this.ends = new Map(); }
+  constructor({ read, press = null, displayRules = () => [], changes = null, changed = () => {}, hold = paint => paint() }) { this.read = read; this.press = press; this.displayRules = displayRules; this.changes = changes; this.changed = changed; this.hold = hold; this.loading = new WeakMap(); this.wholes = new Map(); this.revisions = new Map(); this.strikes = new Map(); this.bases = new Map(); this.epochs = new Map(); this.ends = new Map(); }
   // The whole of a cut-off message, read from its source once (a read that
   // fails is asked again next time); known(id) has it once it has come.
   // readClass: 'background' for what lighting a card reads ahead, which the
@@ -125,22 +125,48 @@ export class CardScroll {
     if (moved) card.ownerDocument.defaultView.scrollBy({ top: moved, behavior: 'instant' });
     return true;
   }
+  // A tear-off is a request for the whole source. Let any read started by
+  // hover finish first, then borrow a foreground read if it is still needed.
+  async inWindow(card, item, current, height) {
+    await this.loading.get(card);
+    if (current()) return this.expand(card, item, current, { readClass: 'foreground', height });
+    return false;
+  }
+
   // card: the message's card; item: its topic_messages item.
-  async expand(card, item, current = () => true) {
-    if (!item?.preview || card.dataset.whole === 'shown' || this.loading.has(card)) return false;
+  async expand(card, item, current = () => true, options) {
+    if (!item?.preview || card.dataset.whole === 'shown') return false;
+    const pending = this.loading.get(card);
+    if (pending) return pending;
+    const epoch = this.epochs.get(item.id);
+    const reading = this.expandCard(card, item, current, options);
+    this.loading.set(card, reading);
+    try { return await reading; }
+    finally {
+      this.loading.delete(card);
+      const end = this.ends.get(card);
+      // An intersection reported during the obsolete read could not take the slot.
+      // Re-observe only the current endpoint, so a fold or scroll still wins.
+      if (end?.item.preview && card.isConnected && card.dataset.whole !== 'shown' &&
+          (end.item.id !== item.id || end.revision !== revisionOf(item) || this.epochs.get(item.id) !== epoch)) {
+        this.observeDossierEnd(card);
+      }
+    }
+  }
+
+  async expandCard(card, item, current, { readClass = 'background', height: feedHeight } = {}) {
     const preview = card.querySelector(':scope > .message-preview');
     if (!preview?.getBoundingClientRect().height) return false;
     const epoch = this.epochs.get(item.id);
-    this.loading.add(card);
     try {
       let body;
-      try { body = await this.whole(item.id); }
+      try { body = await this.whole(item.id, readClass); }
       catch (error) {
         // A busy read-ahead lane must not strand the card the person is
         // reading. Only its current focus may borrow one foreground attempt;
         // leaving, hiding or editing it ends that claim before another read.
         const active = card.ownerDocument?.activeElement;
-        if (!isBusy(error) || !card.isConnected || !current() || this.epochs.get(item.id) !== epoch ||
+        if (readClass === 'foreground' || !isBusy(error) || !card.isConnected || !current() || this.epochs.get(item.id) !== epoch ||
             !preview.getBoundingClientRect().height || card.dataset.full === 'shown' ||
             active !== card && !card.contains(active)) throw error;
         body = await this.whole(item.id, 'foreground');
@@ -164,7 +190,7 @@ export class CardScroll {
       // height root. Keep the whole card's size, including its header and cue.
       // A reply may have docked while the whole source was loading. Its
       // field is outside the source's scrolling room, including on close.
-      const height = parseFloat(card.style.getPropertyValue?.('--reply-card-height')) || card.getBoundingClientRect().height;
+      const height = feedHeight || parseFloat(card.style.getPropertyValue?.('--reply-card-height')) || card.getBoundingClientRect().height;
       const paint = () => {
         card.style.maxHeight = `${Math.ceil(height)}px`;
         formatWords(preview, body, { replyBasis: this.bases.get(item.id), agentReply: item.author_kind === 'agent' && Boolean(item.reply_to), copyFences: 'feed', revision: this.revisions.get(item.id), struck: this.strikes.get(item.id), displayRules: this.displayRules(), showChanges: this.changes?.shown(item.id, revisionOf(item)) ?? true });
@@ -180,15 +206,5 @@ export class CardScroll {
       else paint();
       return true;
     } catch { return false; }
-    finally {
-      this.loading.delete(card);
-      const end = this.ends.get(card);
-      // An intersection reported during the obsolete read could not take the slot.
-      // Re-observe only the current endpoint, so a fold or scroll still wins.
-      if (end?.item.preview && card.isConnected && card.dataset.whole !== 'shown' &&
-          (end.item.id !== item.id || end.revision !== revisionOf(item) || this.epochs.get(item.id) !== epoch)) {
-        this.observeDossierEnd(card);
-      }
-    }
   }
 }

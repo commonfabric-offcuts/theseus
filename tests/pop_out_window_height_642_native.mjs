@@ -56,18 +56,19 @@ try {
       const windows = [
         {
           kind: 'message',
-          open: page.locator(`#messages .message-card[data-id="${message}"]`).getByRole('button', { name: 'Pop out message' }),
+          source: page.locator(`#messages .message-card[data-id="${message}"]`),
+          open: page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }),
           panel: page.locator(`.message-window[data-window-message="${message}"]`),
         },
         {
           kind: 'cover',
+          source: page.locator(`[data-cover-window-source="${root}"]`),
           open: page.locator(`[data-cover-window-source="${root}"]`).getByRole('button', { name: 'Pop out cover' }),
           panel: page.locator(`.message-window[data-window-cover="${root}"]`),
         },
       ];
 
-      for (const { kind, open, panel } of windows) {
-        const source = open.locator('..');
+      for (const { kind, source, open, panel } of windows) {
         await source.hover();
         await open.click();
         await panel.waitFor();
@@ -85,7 +86,7 @@ try {
         if (mode === 'control') {
           assert.ok(before.height <= height * 0.7 + 1, `${variant} ${kind} old unresized cap`);
           rows.push({ variant, kind, unresized: before.height });
-          await panel.getByRole('button', { name: /Bring back/ }).click();
+          await panel.getByRole('button', { name: /^(Close|Bring back) \(Esc\)$/ }).click();
           continue;
         }
         assert.ok(Math.abs(before.y + before.height - (height - 8)) <= 1,
@@ -109,9 +110,9 @@ try {
           return el.scrollTop > 0;
         }), `${variant} ${kind} tall content still scrolls inside`);
         await capture(panel, kind);
-        await title.click();
+        await title.press('Enter');
         assert.ok((await panel.boundingBox()).height < 80);
-        await title.click();
+        await title.press('Enter');
         assert.ok(Math.abs((await panel.boundingBox()).height - target) <= 2);
 
         await page.reload();
@@ -129,7 +130,7 @@ try {
         assert.ok(Math.abs((await panel.boundingBox()).height - target) <= 2);
         rows.push({ variant, kind, unresized: before.height, dragged: sized.height, clamped: clamped.height,
           width: sized.width, railWidth });
-        await panel.getByRole('button', { name: /Bring back/ }).click();
+        await panel.getByRole('button', { name: /^(Close|Bring back) \(Esc\)$/ }).click();
       }
       assert.deepEqual(pageErrors, []);
       await page.close();

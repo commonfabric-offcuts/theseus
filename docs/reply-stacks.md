@@ -280,18 +280,28 @@ Reads:
 
 ## Pop-out message windows
 
-On desktop a message header can open its existing card in a floating window.
-A drag of more than six pixels keeps the grab point under the pointer. The
-Pop out button opens beside the feed. The window can be moved, resized, and
-folded. Bring back returns the cards to the dossier.
+On desktop, drag a message or cover header to open its existing card in a
+floating window. A drag of more than six pixels keeps the grab point under
+the pointer. Pop out (⧉) opens beside the feed and sits alongside ⋯ in the
+message toolbar, dossier title bar, and cover action row. Moving or pulling
+out a window uses 85% opacity and a deeper shadow until release, with the
+same treatment under reduced motion. The card's own header moves or folds
+the window. The author and time can shorten to fit beside the star, Ask for
+update (↻) where offered, ⋯, and Close (✕). Close or Escape returns the
+cards to the dossier. A folded window shows the author, first words and
+new-reply count, and offers Ask for update in ⋯.
 
 The window holds the original card, replies to that card, and replies to
 the reader's own messages already in the window. Other replies stay as
 full cards in the dossier. One-line rows open the exact card in its window.
 The message menu, correction editor, reply composer, and read marking use
-their usual owners. A folded window counts newly arrived replies without
-reading them. Reading in an open window uses its scrolling body: a long
-card can count as seen when it crosses that body's visible midpoint.
+their usual owners. The footer holds the message's thumbs-up and its Reply
+button. Reply focuses the inline composer and the two buttons return after
+sending or closing it. Earlier replies remains above them when more can
+load. A folded window counts newly arrived replies without reading them.
+The popped message shows its full words in the window's scrolling body.
+Bringing back a scroll-in-place card restores its feed height and scroll
+position. A long card can count as seen as it crosses the body's midpoint.
 If a floating panel or its folded strip covers the middle of a visible
 card, that card stays unread until it is uncovered.
 

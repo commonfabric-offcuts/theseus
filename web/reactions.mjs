@@ -69,21 +69,21 @@ function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = fal
 // The card's own line: a current thumbs-up switch and any earlier thumbs,
 // along with the answers and choices for a go-ahead ask. MessageMenu shares
 // the switch's action with the bar over the lit card.
-export function paintReactions(card, item, viewer, kind, doc = card.ownerDocument, pending = null, { thumbsOnly = false, nameOf = nameForId } = {}) {
-  const value = reactionsOf(item), goAhead = !thumbsOnly && item.go_ahead === true;
+export function paintReactions(card, item, viewer, kind, doc = card.ownerDocument, pending = null, { thumbsOnly = false, currentOnly = false, nameOf = nameForId } = {}) {
+  const value = reactionsOf(item), goAhead = !thumbsOnly && !currentOnly && item.go_ahead === true;
   const answerable = goAhead && mayAnswer(item, viewer, kind), allowed = mayThumb(item, viewer);
-  const key = JSON.stringify([value.version, item.edited_ms, goAhead, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => [t.actor_id, nameOf(t.actor_id)]), value.answers.map(a => nameOf(a.actor_id)), pending]);
+  const key = JSON.stringify([value.version, item.edited_ms, goAhead, currentOnly, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => [t.actor_id, nameOf(t.actor_id)]), value.answers.map(a => nameOf(a.actor_id)), pending]);
   let line = card.querySelector(':scope > .message-reactions');
   if (line?.dataset.key === key) return;
-  const first = allowed && !item.removal && !value.thumbs.length;
-  const empty = !first && !value.thumbs.length && !goAhead && pending === null;
+  const current = currentThumbs(item), earlier = currentOnly ? [] : earlierThumbs(item);
+  const first = allowed && !item.removal && !current.length && !earlier.length;
+  const empty = !first && !current.length && !earlier.length && !goAhead && pending === null;
   if (empty) { line?.remove(); return; }
   if (!line) { line = node(doc, 'span', undefined, 'message-reactions'); card.insertBefore(line, card.querySelector(':scope > .note-corner')); }
   const active = doc.activeElement;
   const react = active?.dataset?.react;
   const focus = (react === 'thumb' || thumbsOnly && react === 'thumb-again') && line.contains(active);
   line.dataset.key = key; line.replaceChildren();
-  const current = currentThumbs(item), earlier = earlierThumbs(item);
   let count;
   if (current.length || first) {
     const names = thumbNames(current, viewer, nameOf).join(', '), mine = thumbed(item, viewer);

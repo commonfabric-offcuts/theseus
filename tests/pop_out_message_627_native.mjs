@@ -38,36 +38,39 @@ try {
       try { await page.locator('body[data-ready=true]').waitFor(); }
       catch (error) { console.error(await page.locator('#app-status').textContent()); throw error; }
       const feedCard = page.locator(`#messages .message-card[data-id="${id}"]`);
+      const pop = page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' });
       const window = page.locator(`.message-window[data-window-message="${id}"]`);
       const title = window.locator('.message-window-title');
       const header = feedCard.locator(':scope > .message-author');
       await header.waitFor();
       await feedCard.evaluate(card => { globalThis.originalWindowCard = card; });
       if (width === 390) {
-        assert.equal(await feedCard.getByRole('button', { name: 'Pop out message' }).isVisible(), false);
+        await feedCard.focus();
+        assert.equal(await pop.isVisible(), false);
         const box = await header.boundingBox();
         await page.mouse.move(box.x + box.width - 22, box.y + box.height / 2);
         await page.mouse.down(); await page.mouse.move(box.x + 24, box.y + 30, { steps: 6 }); await page.mouse.up();
         assert.equal(await window.count(), 0);
         await page.screenshot({ path: join(output, variant + '-feed.png') });
       } else {
-        const button = feedCard.getByRole('button', { name: 'Pop out message' });
-        await button.focus();
-        await button.press('Enter');
+        await feedCard.focus();
+        await pop.focus();
+        await pop.press('Enter');
         await window.waitFor();
         const card = window.locator(`.message-card[data-id="${id}"]`);
         assert.equal(await card.evaluate(card => card === globalThis.originalWindowCard), true);
         assert.equal(Math.round((await window.boundingBox()).width), 400);
         assert.equal(await feedCard.count(), 0);
         assert.equal(await title.locator('.message-window-byline').isVisible(), false);
-        assert.equal(await title.locator('svg.message-window-cue').isVisible(), true);
+        assert.equal(await title.locator('.message-window-cue').isVisible(), false);
         const returnChip = page.locator(`#messages [data-id="${id}"][data-window-reference] .choice-chip`);
         assert.equal((await returnChip.boundingBox()).height, 28);
-        await title.click();
+        await title.press('Enter');
         const name = title.locator('.message-window-byline');
         assert.equal(await name.isVisible(), true);
+        assert.equal(await title.locator('.message-window-cue').isVisible(), true);
         assert.equal(await name.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
-        await title.click();
+        await title.press('Enter');
         const menu = page.locator('.message-menu-list');
         const edit = card.getByRole('group', { name: 'Edit your message' }).locator('textarea');
         const words = card.locator(':scope > .message-preview');
@@ -79,12 +82,18 @@ try {
         };
         await words.hover();
         const toolbar = page.getByRole('toolbar', { name: 'This message' });
+        const barBox = await toolbar.boundingBox(), cardBox = await card.boundingBox();
+        assert.ok(barBox.y + barBox.height <= cardBox.y + 2, 'the toolbar sits above the floating card');
+        const barX = barBox.x + barBox.width / 2, barY = barBox.y + barBox.height / 2;
+        await page.mouse.move(barX, cardBox.y + 8);
+        await page.mouse.move(barX, barY, { steps: Math.ceil(cardBox.y + 8 - barY) });
+        assert.equal(await toolbar.isVisible(), true, 'the toolbar stays lit while the pointer crosses to it');
         await openEdit(toolbar.getByRole('button', { name: 'Edit', exact: true }));
-        await window.getByRole('button', { name: 'More for this message' }).click();
+        await window.getByRole('button', { name: 'More for this message', exact: true }).click();
         await openEdit(menu.getByRole('menuitem', { name: 'Edit', exact: true }));
         await words.click({ button: 'right' });
         await openEdit(menu.getByRole('menuitem', { name: 'Edit', exact: true }));
-        await window.getByRole('button', { name: 'More for this message' }).click();
+        await window.getByRole('button', { name: 'More for this message', exact: true }).click();
         await menu.getByRole('menuitem', { name: /^Tags…/ }).click();
         const picker = page.getByRole('dialog', { name: 'Tags', exact: true });
         const search = picker.getByRole('textbox', { name: 'Find or add a tag' });
@@ -142,7 +151,7 @@ try {
           await window.waitFor();
           const popped = await window.boundingBox();
           assert.ok(endX >= popped.x && endX <= popped.x + popped.width, 'the pointer remains over the window');
-          if (side === 'left') await window.getByRole('button', { name: /Bring back/ }).click();
+          if (side === 'left') await window.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
         }
         const resize = await window.locator('.message-window-resize').boundingBox();
         await page.mouse.move(resize.x + 10, resize.y + 10);
@@ -151,7 +160,7 @@ try {
         await page.mouse.up();
         const before = await window.boundingBox();
         assert.ok(before.width > 400, 'the bottom-right handle resizes the window');
-        await window.getByRole('button', { name: 'Write a reply…' }).click();
+        await window.getByRole('button', { name: 'Reply', exact: true }).click();
         await window.locator(`.message-window-footer #reply-${id}-writing-body`).waitFor();
         await page.screenshot({ path: join(output, variant + '-window.png') });
         await page.reload();
@@ -169,7 +178,7 @@ try {
         await page.waitForURL(url => url.searchParams.get('topic') === topic);
         await window.waitFor();
         assert.equal(Math.round((await window.boundingBox()).width), Math.round(before.width));
-        await window.getByRole('button', { name: /Bring back/ }).click();
+        await window.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
         await feedCard.waitFor();
         const reported = await control({ method: 'agent_message', sender: agent, join: true, topic_id: topic,
           whole_topic: true, operation_id: topic + '-report', body: 'Registration is open.',
@@ -181,18 +190,18 @@ try {
         await arrivals.or(agentCard.filter({ visible: true })).first().waitFor();
         if (await arrivals.isVisible()) await arrivals.click();
         await agentCard.hover();
-        await agentCard.getByRole('button', { name: 'Pop out message' }).click();
+        await pop.click();
         const reportWindow = page.locator(`.message-window[data-window-message="${reportId}"]`);
         const request = page.waitForResponse(response => response.request().method() === 'POST' &&
           response.request().postDataJSON()?.kind === 'message.refresh');
-        await reportWindow.getByRole('button', { name: /Ask for update/ }).click();
+        await reportWindow.locator('.message-window-update[title="Ask for update"]').click();
         assert.equal((await (await request).json()).status, 'committed');
-        await reportWindow.getByRole('button', { name: /Asked just now/ }).waitFor();
+        await reportWindow.locator('.message-window-update[title="Asked just now"]').waitFor();
         const revision = await control({ method: 'agent_edit', sender: agent, message_id: reportId,
           operation_id: topic + '-updated', revision: 1, body: 'Registration opens at noon.' });
         assert.equal(revision.status, 'committed', JSON.stringify(revision));
         await reportWindow.locator('.message-preview').filter({ hasText: /opens at noon/ }).waitFor();
-        await reportWindow.getByRole('button', { name: /Updated/ }).waitFor();
+        await reportWindow.locator('.message-window-update[title="Updated"]').waitFor();
       }
       assert.deepEqual(failures, []);
       console.log(variant + ' passed');
