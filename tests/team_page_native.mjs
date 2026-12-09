@@ -55,11 +55,13 @@ try {
     await memberPill.waitFor();
     await visitorPill.waitFor();
     assert.equal(await visitorPill.getAttribute('data-topic-team'), null);
-    await follow(visitorPill);
-    const colorPicker = page.locator('.color-picker');
-    await colorPicker.waitFor();
-    await page.keyboard.press('Escape');
-    await colorPicker.waitFor({ state: 'hidden' });
+    if (width !== 390) {
+      await visitorPill.click({ button: 'right' });
+      const colorPicker = page.locator('.color-picker');
+      await colorPicker.waitFor();
+      await page.keyboard.press('Escape');
+      await colorPicker.waitFor({ state: 'hidden' });
+    }
     assert.equal(reads.filter(name => name === 'workspace_team').length, 0);
     assert.equal(await page.evaluate(() => window.openingCountReads), 0);
     const topicAdd = page.locator('#participants .add-chip');

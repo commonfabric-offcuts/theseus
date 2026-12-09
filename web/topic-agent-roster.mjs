@@ -94,6 +94,13 @@ export class TopicAgentRoster {
     (this.other.hidden ? this.page.back : this.other).focus({ preventScroll: true });
   }
 
+  focusChoice(member) {
+    const choice = this.buttons.get(member);
+    if (!choice) return false;
+    lightRosterTarget(choice);
+    return true;
+  }
+
   paint(answer) {
     this.host.hidden = !answer;
     if (!answer) return;
@@ -137,7 +144,8 @@ export class TopicAgentRoster {
       this.buttons.set(id, button);
     }
     const label = this.page.personChoice(row, this.page.answer.items);
-    button.className = ['topic-roster-choice', this.color({ ...row, actor_id: id })].filter(Boolean).join(' ');
+    const arrival = button.classList.contains('team-card-arrival') ? 'team-card-arrival' : '';
+    button.className = ['topic-roster-choice', this.color({ ...row, actor_id: id }), arrival].filter(Boolean).join(' ');
     button.textContent = `+ ${label}`;
     button.setAttribute('aria-label', `Add ${label}`);
     button.setAttribute('aria-disabled', String(busy));
@@ -194,4 +202,15 @@ export class TopicAgentRoster {
     for (const id of this.short.keys()) if (!present.has(id)) this.short.delete(id);
     for (const card of cards) if (this.arrivals.delete(card.dataset.teamActor)) card.classList.add('team-card-arrival');
   }
+}
+
+export function lightRosterTarget(target) {
+  if (target.classList.contains('team-card-arrival')) {
+    target.classList.remove('team-card-arrival');
+    // Restart the same arrival light on a second press of the same name.
+    void target.offsetWidth;
+  }
+  target.classList.add('team-card-arrival');
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: 'center' });
 }

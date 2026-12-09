@@ -67,7 +67,7 @@ function returnShown(el, doc) {
 export function returnIntent(event, doc, host, shown = entry => entry, controls = true) {
   const at = doc.activeElement;
   if (!plainReturn(event) || event.defaultPrevented || event.isComposing || writing(event.target) || writing(at) || at?.isContentEditable || doc.querySelector('dialog[open]:not([data-card-reply])')) return null;
-  if (at?.closest?.('.agent-card-waits, .agent-day-question, .pill-wait-count, [data-window-agent-card], [data-window-agent-trigger]')) return null;
+  if (at?.closest?.('.agent-card-waits, .agent-day-question, .pill-wait-count, [data-topic-agent], [data-window-agent-card], [data-window-agent-trigger]')) return null;
   if (at?.closest?.('.message-window-reference') || at?.matches?.('.message-pop-out, .message-window button, .message-window a[href]')) return null;
   if (at?.matches?.('.dossier-cover summary, .dossier-cover a[href], .cover-example-button, .cover-settled-rule, .cover-wait-more') && host.contains(at)) return null;
   if (at?.matches?.('.cover-evidence-toggle') && host.contains(at)) return null;
