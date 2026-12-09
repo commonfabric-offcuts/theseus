@@ -1719,7 +1719,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   cursor:pointer;text-decoration:none
 }
 .message-window [data-floating-entry] [data-window-agent-trigger]:hover{
-  background:color-mix(in srgb,currentColor 12%,transparent);text-decoration:none
+  box-shadow:inset 0 0 0 100vmax color-mix(in srgb,currentColor 12%,transparent);text-decoration:none
 }
 [data-window-agent-trigger]:focus-visible{
   outline:2px solid var(--focus);outline-offset:-1px
