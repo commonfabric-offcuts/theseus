@@ -43,6 +43,30 @@ def calendar_day_snapshot():
         return snapshot(view, 'w', version=6, release_day='2026-12-05')
 
 
+def split_lead_snapshot():
+    from aim_next.release_chart import MINUTE_MS
+
+    start = 1_796_814_708_980
+    totals = (279, 253, 185, 861, 236, 204, 179, 224, 190, 122, 39, 71)
+    buildings = (173, 105, 47, 85, 41, 23, 24, 48, 34, 24, None, 45)
+    releases = []
+    for release, (total, building) in enumerate(zip(totals, buildings), 575):
+        deployed = start + (release - 575) * 16 * MINUTE_MS
+        item = {'number': release - 200, 'title': f'Prepare change {release}', 'first_build_ms': deployed - total * MINUTE_MS,
+                'review_rounds': 2 if release == 578 else 1, 'building_ms': None if building is None else building * MINUTE_MS,
+                'filed_to_build_ms': 224 * MINUTE_MS if release == 575 else 0}
+        items = [item]
+        if release == 575:
+            items.append(dict(item, number=686, title='Check the recovery', first_build_ms=deployed - 90 * MINUTE_MS,
+                              building_ms=20 * MINUTE_MS, filed_to_build_ms=0))
+        releases.append({'release': release, 'deployed_ms': deployed, 'lead_minutes': total,
+                         'gap_minutes': 16, 'median_10_minutes': 16, 'items': items})
+    return {'version': 6, 'kind': 'dev_releases', 'gap_cap_minutes': 60, 'lead_cap_minutes': 120,
+            'lead_split': True, 'releases': releases,
+            'day': {'at_ms': releases[-1]['deployed_ms'], 'items_left': 0, 'shipped_items': 13,
+                    'pace_per_hour': 13 / 6, 'recent_releases': [], 'up_next': []}}
+
+
 class ChartBoard(Seed):
     def day_promises(self):
         from datetime import datetime, timezone
@@ -124,7 +148,7 @@ class ChartBoard(Seed):
     def populate(self):
         self.command('workspace.create', {'id': 'w', 'title': 'Release charts', 'team': ['reader', 'worker']})
         self.first = self.topic('target')
-        intro = '' if DATA['version'] == 3 or mode == 'calendar-day' else 'Dev delivery across the last 40 releases.'
+        intro = '' if DATA['version'] == 3 or mode in ('calendar-day', 'lead-split') else 'Dev delivery across the last 40 releases.'
         if mode == 'day-promises':
             cover, data = self.day_promises()
         elif mode == 'day-waiting':
@@ -213,6 +237,8 @@ if mode in ('forecast-sparse', 'forecast-sparse-short'):
     DATA['releases'] = DATA['releases'][-1:]
 if mode == 'calendar-day':
     DATA = calendar_day_snapshot()
+if mode == 'lead-split':
+    DATA = split_lead_snapshot()
 count = 3000 if scale == 'large' else 2
 fixture = ChartBoard(output, dossiers=count)
 with served(fixture.root) as facts:
