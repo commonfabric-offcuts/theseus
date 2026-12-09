@@ -194,7 +194,7 @@ export class TopicPages {
   // apart: the open topics are listed apart from the outcome's Build topics,
   // which the right rail shows (item 297); a Build topic is in neither list here.
   constructor(instanceId, workspaceId, current, list = 'active', apart = false) {
-    if (!Object.hasOwn(TOPIC_LISTS, list)) throw Error('Unknown topic list.');
+    if (!Object.hasOwn(TOPIC_LISTS, list) && !(list === 'build' && apart)) throw Error('Unknown topic list.');
     Object.assign(this, { instanceId, workspaceId, current, list, apart });
     this.loaded = new Map(); this.next = null; this.started = false; this.groups = null;
   }
@@ -246,6 +246,45 @@ export class TopicPages {
 }
 
 export const PAGE = 20;
+
+export const hasUnread = item => Number.isSafeInteger(item?.unread) && item.unread > 0;
+export const UNREAD_LOOKUP_ERROR = 'Topics could not be loaded. Press the unread count again to retry.';
+
+// Walk the same ordered topic lists for a visible outline or for the Outcomes
+// page, where no topic list has been opened yet.
+export async function findOutcomeUnread(select, load, current, found = topic => topic) {
+  while (current()) {
+    const { topic, more } = select();
+    if (!more) return found(topic);
+    if (!await load(more) && current()) throw Error(UNREAD_LOOKUP_ERROR);
+  }
+}
+
+// Look through the outline's regular topics first, including Done. The
+// Outcomes page has no Done disclosure, and its count includes those topics.
+export async function readOutcomeUnread(read, instanceId, workspaceId, current) {
+  const active = new TopicPages(instanceId, workspaceId, null, 'active', true);
+  const done = new TopicPages(instanceId, workspaceId, null, 'done');
+  const select = () => {
+    for (const pages of active.groups?.done === 0 ? [active] : [active, done]) {
+      const items = pages.items, saved = pages.order?.ids;
+      const topic = arrangeItems(items, saved).find(hasUnread);
+      // A placed topic may still be on a later Core page and precede this one.
+      const missingPlace = saved?.some(id => !pages.loaded.has(id) && id !== pages.conversation?.id);
+      if (pages.started && topic && (!missingPlace || pages.next === null)) return { topic };
+      if (!pages.started || pages.next !== null) return { more: pages };
+    }
+    return {};
+  };
+  const load = async pages => {
+    const cursor = pages.next;
+    const args = { workspace_id: workspaceId, ...listArgs(pages.list, pages.apart), limit: PAGE };
+    if (cursor !== null) args.cursor = cursor;
+    const answer = await readTopicList(read, args);
+    return current() && pages.accept(answer, cursor);
+  };
+  return findOutcomeUnread(select, load, current);
+}
 // WorkspacePages also uses reread; publication stays a shared adapter rather
 // than requiring a topic-only method on every paged owner.
 function takePages(pages, fresh) {
@@ -568,7 +607,7 @@ export class TopicRail {
   unreadDestination() {
     for (const list of this.shownLists()) {
       if (list.details && !list.details.open) continue;
-      const row = this.shownRows(list).find(({ item }) => Number.isSafeInteger(item.unread) && item.unread > 0);
+      const row = this.shownRows(list).find(({ item }) => hasUnread(item));
       if (row) return { topic: row.item };
       // Exhaust this list before choosing from a later one or falling back
       // to the outcome. The same bounded pages supply the rail's More rows.
