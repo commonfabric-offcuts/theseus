@@ -7,11 +7,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gather, ordered, rowsOf, headOf, lineUnder, moveOf, joinOf, joinShown, readingOrder, foldStep, keyOf, shown, rowFolded, laterActs, LEVELS, sideOf, shownOrder, pageOf, stepTarget, positionOf, earlierOf, RECENT, starredDossiers, dossierOf, reheaded, importantOpenMessages } from '../web/stack-order.mjs';
+import { foldReadOnArrival } from '../web/stack-order.mjs';
 
 const message = (seq, extra = {}) => ({ id: 'm' + seq, seq, author_id: 'agent-a', body: `Message ${seq}\nmore`, ...extra });
 const ids = items => items.map(item => item.id);
 const stacksOf = items => ordered(gather(items));
 const words = rows => rows.map(row => row.kind === 'reply' ? row.item.id + (row.folded ? ' (folded)' : '') + (row.earlier ? ' (earlier)' : '') : row.kind === 'join' ? `join ${row.item.id}` : row.words + (row.fresh ? ` · ${row.fresh} new` : ''));
+
+test('668 folds on arrivals, retaining the newest read card of the three most recent authors', () => {
+  const history = ['me', 'a', 'b', 'c', 'd', 'a', 'b', 'a', 'c'].map((author_id, index) =>
+    message(index + 1, { author_id, ...(index && { reply_to: 'm1' }) }));
+  const [stack] = gather(history);
+  const unread = item => ['m8', 'm9'].includes(item.id);
+  assert.equal(foldReadOnArrival(stack, new Set(['elsewhere']), { viewer: 'me', unread }), null);
+  assert.deepEqual([...foldReadOnArrival(stack, new Set(['m9']), { viewer: 'me', unread })], ['m5', 'm3', 'm2']);
+});
+
+test('668 keeps the last own card for its answer and protects cards in use until another arrival', () => {
+  const history = [message(1), message(2, { reply_to: 'm1' }),
+    message(3, { author_id: 'me', reply_to: 'm2' }),
+    message(4, { author_id: 'b', reply_to: 'm3' })];
+  const options = { viewer: 'me', unread: item => item.id === 'm4' };
+  const [stack] = gather(history);
+  assert.deepEqual([...foldReadOnArrival(stack, new Set(['m4']), { ...options, inUse: item => item.id === 'm2' })], ['m1']);
+  assert.equal(foldReadOnArrival(stack, new Set(), options), null);
+  const [next] = gather([...history, message(5, { author_id: 'b', reply_to: 'm4' })]);
+  assert.deepEqual([...foldReadOnArrival(next, new Set(['m5']), options)], ['m2', 'm1']);
+});
 
 test('580 a moved reply orders by its revision without changing its identity or dossier order', () => {
   const stack_position = { root_id: 'm1', at: { acts: 0, messages: 4 }, aside_revision: 0 };
