@@ -1006,6 +1006,7 @@ def main():
                         # in w1, or in the outcome its "workspace_id" names.
                         created = []
                         for item in request["topics"]:
+                            sender = item.get("sender", actor)
                             topic_id, workspace = item["id"], item.get("workspace_id", "w1")
                             prefix = "navigation-" + topic_id
                             draft_id = prefix + "-draft"
@@ -1013,11 +1014,11 @@ def main():
                                 "source_ref": {"kind": "new_topic", "id": prefix, "workspace_id": workspace},
                                 "topic_id": topic_id, "generation": prefix + "-generation", "body": "Fixture conversation " + topic_id,
                                 "opening": {"workspace_id": workspace, "title": item["title"], "participants": item.get("participants", [])}},
-                                {"draft_id": draft_id}, {"draft_revision": 0})
+                                {"draft_id": draft_id}, {"draft_revision": 0}, sender=sender)
                             command("submission.prepare", prefix + "-prepare", {
                                 "draft_id": draft_id, "submission_id": prefix + "-submission", "send_operation_id": prefix + "-send"},
-                                {"topic_id": topic_id}, {"draft_revision": 1})
-                            created.append(command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id}))
+                                {"topic_id": topic_id}, {"draft_revision": 1}, sender=sender)
+                            created.append(command("topic.create_and_send", prefix + "-send", {"submission_id": prefix + "-submission"}, {"topic_id": topic_id}, sender=sender))
                         answer = created
                     elif freshness and request["method"] == "dossier_deep":
                         # Item 613: a topic of the shape a person met (invented words): a dossier whose first message

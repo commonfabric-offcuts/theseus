@@ -749,19 +749,17 @@ export class OutlineRail {
   async readOutcomeUnread(outcome, rail, choice) {
     const run = this.run, navigationCurrent = this.handles.navigationCurrent?.();
     const current = () => run === this.run && choice === this.badgeChoice && (navigationCurrent?.() ?? true);
-    let topic;
     try {
       if ((!rail.pages.started || rail.denied) &&
           !await (rail.lists[0].reading ? rail.loading : rail.load(false, true))) throw Error(UNREAD_LOOKUP_ERROR);
-      topic = await findOutcomeUnread(() => {
+      return await findOutcomeUnread(() => {
         if (!rail.pages.started || rail.denied) throw Error(UNREAD_LOOKUP_ERROR);
         return rail.unreadDestination();
-      }, more => rail.load(more), current);
+      }, more => rail.load(more), current, topic => this.openOutcomeUnread(outcome, topic));
     } catch (error) {
       if (current()) this.tree.say(UNREAD_LOOKUP_ERROR);
       return;
     }
-    if (current()) return this.openOutcomeUnread(outcome, topic);
   }
 
   // The phone drawer keeps its question cycle. Desktop uses the waiting pill

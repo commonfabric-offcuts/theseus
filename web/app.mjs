@@ -57,6 +57,7 @@ import { visitNewFor, paintVisitNew } from './visit-new.mjs';
 import { captureArchivedNew } from './archive-new.mjs';
 import { resolveTopicLink, topicLinkNeedsLookup } from './topic-link-route.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
+import { readBuildUnread } from './things-rail.mjs';
 import { readTopicList, readOutcomeUnread, TopicPages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, paintChanged, changedSince } from './topic-navigation.mjs';
 import { ImagePage } from './image-page.mjs';
 import { OnboardingPrompt } from './onboarding.mjs';
@@ -8107,9 +8108,13 @@ function initializeOutcomeNavigation(current=null,painted=()=>{},homeRows=false)
     retry:$('retry-workspaces'),message:$('outcomes-status'),empty:$('outcomes-empty'),read,open:openDestination,
     denied:error=>readFailure(error).kind==='forbidden',pageMax:pageMax(),peek,painted,
     navigationCurrent:()=>{const serial=landingSerial;return()=>!retired&&landingSerial===serial;},
-    readUnread:homeRows?(id,current)=>readOutcomeUnread((name,args)=>
-      api.view(name,args,{readClass:'foreground',whileBusy:current}).then(answer=>checkedView(answer,bootstrap.instance_id)),
-      bootstrap.instance_id,id,current):null,
+    readUnread:homeRows?async (item,current)=>{
+      const view=(name,args)=>api.view(name,args,{readClass:'foreground',whileBusy:current})
+        .then(answer=>checkedView(answer,bootstrap.instance_id));
+      const topic=await readOutcomeUnread(view,bootstrap.instance_id,item.id,current);
+      if(topic||!current()||!(item.build?.unread>0))return topic;
+      return readBuildUnread(view,bootstrap.instance_id,item.id,current);
+    }:null,
     // The home's "Archived (N)" rows: their owner brings one back from its row (item 404).
     reader:bootstrap.actor,bringBack:homeRows?item=>sendEnd(pipelineSend,item.id,'open',item.version):null});
 }

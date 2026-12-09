@@ -133,7 +133,7 @@ export class OutcomeRail {
     const current=()=>choice===this.unreadChoice&&navigationCurrent();
     if(this.message.textContent===UNREAD_LOOKUP_ERROR)this.message.hidden=true;
     let topic;
-    try {topic=await this.readUnread(item.id,current);}
+    try {topic=await this.readUnread(item,current);}
     catch(error){
       if(current()){this.message.textContent=UNREAD_LOOKUP_ERROR;this.message.hidden=false;}
       return;

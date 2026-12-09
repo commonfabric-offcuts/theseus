@@ -127,7 +127,7 @@ test('outcome links expose stable IDs and preserve native activation and More fo
 });
 test('the Outcomes count alone looks up the unread topic after a plain press', async t=>{
   const reads=[],first={id:'topic-first',title:'First unread'};
-  const f=railFixture(t,{readUnread:async id=>{reads.push(id);return first;}});
+  const f=railFixture(t,{readUnread:async item=>{reads.push(item.id);return first;}});
   const answer=f.answer(['a','b']);
   answer.items[0].unread=3;
   f.queue.push(answer);await f.rail.load();
@@ -171,7 +171,20 @@ test('the unread lookup applies the saved topic order across Core pages', async 
       conversation_topic:null,groups:{done:0,archived:0},order:{ids:[first.id,recent.id],revision:1}};
   };
   assert.deepEqual(await nav.readOutcomeUnread(read,'instance','w1',()=>true),first);
-  assert.deepEqual(calls,[{workspace_id:'w1',limit:20},{workspace_id:'w1',limit:20,cursor}]);
+  assert.deepEqual(calls,[{workspace_id:'w1',build:false,limit:20},{workspace_id:'w1',build:false,limit:20,cursor}]);
+});
+test('the unread lookup gives the saved outline order priority over Build', async ()=>{
+  const ordinary={id:'ordinary',title:'Unread outline topic',workspace_id:'w1',list_position:1,unread:1};
+  const build={...ordinary,id:'build',title:'Unread Build topic',list_position:2,build:true};
+  const calls=[];
+  const read=async (name,args)=>{
+    assert.equal(name,'workspace_topics');
+    calls.push(args.build);
+    return {instance_id:'instance',items:args.build===false?[ordinary]:[build,ordinary],next_cursor:null,
+      conversation_topic:null,groups:{done:0,archived:0},order:{ids:[ordinary.id],revision:1}};
+  };
+  assert.deepEqual(await nav.readOutcomeUnread(read,'instance','w1',()=>true),ordinary);
+  assert.deepEqual(calls,[false]);
 });
 test('the unread lookup reaches Done when active topics are quiet', async ()=>{
   const done={id:'done',title:'Done topic',workspace_id:'w1',list_position:1,state:'done',unread:1};
