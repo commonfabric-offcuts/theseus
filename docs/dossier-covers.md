@@ -395,6 +395,22 @@ a bounded topic page. [Source-item cover counts](source-item-covers.md) describe
 the derived entry for an owner's met authored waits. No read or server
 migrates a store.
 
+## Counting dossiers waiting on the reader (item 705)
+
+The agent pill, For you card, Waiting on you list, topic title, outline
+and Open dossiers count distinct dossiers. An open question or authored Ask
+wait makes a dossier a question. A dossier whose only wait is an unaccepted
+payload counts as one to accept. When both kinds occur, the reader sees the
+split, for example “2 questions · 3 to accept”. An agent's count uses only
+that agent's waits. Two asks from one agent in the same dossier count once.
+
+The existing reads carry the split as `wait_counts: {questions, to_accept}`.
+A topic's opening carries the topic split alongside its agent attention.
+The outline uses the same counts for each topic and outcome, and Open
+dossiers uses the same rule for each of its visible rows. The older
+`cover_waiting` projection still serves readers of its existing contract.
+Working and Waiting on others keep their separate meanings.
+
 ## Question-linked waits
 
 New agent asks to people append their supplied question/options/default to the

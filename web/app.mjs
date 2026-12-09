@@ -1,3 +1,4 @@
+import { waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, timingCall } from './action-timing.mjs';
@@ -3535,20 +3536,23 @@ function topicTeamName(person, label) {
       run(() => showTopicAgents({ member: person.actor_id, opener: name, setup: true }));
     };
   }
-  name.title = person.seat_ended ? 'seat ended' : person.kind === 'agent' ? `Open ${label} in Agents` : '';
+  if (person.kind !== 'agent' || person.seat_ended) name.title = person.seat_ended ? 'seat ended' : '';
   return name;
 }
 function paintTopicAgentAttention(name, counts) {
   const id = name.dataset.topicTeam;
   const unread = Object.hasOwn(counts?.unread_by_author ?? {}, id) ? counts.unread_by_author[id] : 0;
-  const waiting = Object.hasOwn(counts?.waiting_by_author ?? {}, id) ? counts.waiting_by_author[id]?.count : 0;
+  const waiting = Object.hasOwn(counts?.waiting_by_author ?? {}, id) ? counts.waiting_by_author[id] : null;
   const words = [];
   name.toggleAttribute('data-agent-unread', Number.isSafeInteger(unread) && unread > 0);
   if (name.hasAttribute('data-agent-unread')) words.push(`${unread} unread`);
-  if (Number.isSafeInteger(waiting) && waiting > 0) {
-    name.dataset.agentWaiting = String(waiting);
-    words.push(`${waiting} for you`);
+  if (Number.isSafeInteger(waiting?.count) && waiting.count > 0) {
+    name.dataset.agentWaiting = String(waiting.count);
+    words.push(`${waiting.count} for you`);
+    const split = waitWords(waiting.wait_counts);
+    if (split) words.push(split);
   } else delete name.dataset.agentWaiting;
+  if (name.title !== 'seat ended') name.title = [`Open ${name.textContent} in Agents`, ...words].join(' · ');
   if (words.length) name.setAttribute('aria-label', [name.textContent, ...words].join(', '));
   else name.removeAttribute('aria-label');
 }
@@ -3563,7 +3567,9 @@ function participantPill(person) {
 // gear, except on a conversation, which refuses every change Topic settings makes.
 function paintHeader(current) {
   // ✅ Done on a topic Ready for review, for a reader who may say where it stands: the Done chip's tap.
-  paintTopicHeader({ title: $('topic-title'), subtitle: $('topic-description'), gear: $('settings-open'), pencil: $('topic-title-rename') }, current, bootstrap.actor,
+  const counts = views?.dossierPaging?.agentAttention?.wait_counts;
+  const shown = counts ? { ...current, wait_counts: counts } : current;
+  paintTopicHeader({ title: $('topic-title'), subtitle: $('topic-description'), gear: $('settings-open'), pencil: $('topic-title-rename') }, shown, bootstrap.actor,
     { settings: current.kind !== 'conversation', nameOf: displayActor, done: current.kind !== 'conversation' && topicState?.says ? () => topicState.markDone() : null,
       question: id => run(() => openDestination(topicTarget(current.id, id), current.title)) });
   const menu = $('topic-menu');
@@ -5435,8 +5441,10 @@ function paintDossierCounts(answer, paging) {
 function paintAgentAttention(counts, paging, commit) {
   if (!counts?.unread_by_author || !counts?.waiting_by_author || commit < (paging.agentAttentionAt ?? -1)) return;
   const waitsChanged = JSON.stringify(paging.agentAttention?.waiting_by_author) !== JSON.stringify(counts.waiting_by_author);
+  const headingChanged = JSON.stringify(paging.agentAttention?.wait_counts) !== JSON.stringify(counts.wait_counts);
   paging.agentAttentionAt = commit;
   paging.agentAttention = counts;
+  if (headingChanged && topic) paintHeader(topic);
   for (const name of topicTeamNames.values()) {
     if (Object.hasOwn(name.dataset, 'topicAgent')) paintTopicAgentAttention(name, counts);
   }

@@ -573,17 +573,20 @@ topic. The header draws unread dots from the opening. The existing
 `topic_unread {topic_id, agent_attention: true}` refresh returns both author
 maps under `agent_attention` when deliveries, marks, or waits change.
 
-`waiting_by_author` tracks covers waiting on this reader in the topic. Each
-entry has a `count` and the first visible dossier root to open. Core uses the
-existing indexed cover-wait projection and attributes a wait to its visible
-asker or the author of the cover.
+`waiting_by_author` counts dossiers waiting on this reader in the topic.
+Each entry has a `count`, the first visible dossier root to open, and
+`wait_counts` with `questions` and `to_accept`. The sibling `wait_counts`
+counts the topic's distinct dossiers across authors. A question takes
+precedence when the same dossier also offers a payload. Core seeks indexed
+wait candidates in this topic and attributes each wait to its visible
+asker, payload author, or cover author.
 
 `topic_open_dossiers {topic_id, cursor?, limit?}` pages both the feed roots
 and kept dossiers in the reader's dossier order, up to 40 per read.
 It returns `items`, `next_cursor`,
 `counts`, `topic_id` and `commit_seq`. Each row carries its `root_id`,
 title, reader's unread count, waits-on-you and star flags, and a cover
-kind and stage when present. A kept row also carries `kept: true`.
+kind and stage when present. A waiting row carries its own `wait_counts`. A kept row also carries `kept: true`.
 
 A kept row says “not in the feed” in its detail and accessible label.
 Archive gestures flash the row. Its menu gives Back to the feed, Unstar,

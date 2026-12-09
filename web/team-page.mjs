@@ -254,7 +254,8 @@ function holdRowWords(category, row, ordinal) {
 export function topicAgentWaitSummary(detail, latest) {
   if (latest === undefined) return detail;
   if (latest === null) return undefined;
-  return { count: latest.count, first: detail?.first?.root_id === latest.first ? detail.first : null };
+  return { count: latest.count, wait_counts: latest.wait_counts,
+    first: detail?.first?.root_id === latest.first ? detail.first : null };
 }
 
 export class TeamPage {

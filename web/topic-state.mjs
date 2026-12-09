@@ -1,3 +1,4 @@
+import { waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorName, nameForId } from './actor-names.mjs';
 import { keepOnEscape } from './keep-on-escape.mjs';
 // Where a topic stands, as its participants say: a row mark in topic lists,
@@ -35,11 +36,14 @@ export function waitsOn(item) {
 export function stateLabel(item, reader, nameOf) {
   const state = STATES.includes(item?.state) ? item.state : 'active';
   const waiting = waitsOn(item);
+  const split = waitWords(item?.wait_counts);
+  if (split && !waiting.includes(reader)) waiting.unshift(reader);
   // The reader comes first, so a list cut short never cuts them.
   const names = [...waiting.filter(id => id === reader), ...waiting.filter(id => id !== reader)].map(id => named(id, reader, nameOf)).join(', ');
   if (!names) return LABELS[state];
   // An ask waits without changing what was said: a topic ready for review can still wait on an answer.
-  return state === 'waiting' || state === 'active' ? `Waiting on ${names}` : `${LABELS[state]} · waiting on ${names}`;
+  const label = state === 'waiting' || state === 'active' ? `Waiting on ${names}` : `${LABELS[state]} · waiting on ${names}`;
+  return split ? `${label} · ${split}` : label;
 }
 
 // Each open ask, as who asked whom ("fable asked you") and since when.
@@ -99,15 +103,16 @@ export function paintWork(host, item, reader, nameOf) {
 }
 
 // Whether a topic list row carries a state pill.
-const pillMarked = item => STATES.includes(item?.state) && !(item.state === 'active' && !waitsOn(item).length);
+const pillMarked = item => STATES.includes(item?.state) && !(item.state === 'active' && !waitsOn(item).length && !waitTotal(item.wait_counts));
 
 // A row in a topic list says where its topic stands unless it is simply active
 // and waits on nobody. The caller has just set the row's text, so the row holds no earlier mark.
 export function paintState(host, item, reader, nameOf) {
   if (!pillMarked(item)) return;
   const mark = document.createElement('span');
-  mark.className = 'topic-state'; mark.dataset.state = waitsOn(item).length ? 'waiting' : item.state;
-  if (waitsOn(item).includes(reader)) mark.classList.add('mine');
+  const mine = waitTotal(item.wait_counts) > 0;
+  mark.className = 'topic-state'; mark.dataset.state = mine || waitsOn(item).length ? 'waiting' : item.state;
+  if (mine || waitsOn(item).includes(reader)) mark.classList.add('mine');
   mark.textContent = stateLabel(item, reader, nameOf);
   // A long state ends in an ellipsis; its title holds the whole of it, and how long each ask has waited.
   mark.title = stateTitle(item, reader, nameOf);
