@@ -1936,3 +1936,75 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   font:inherit;font-family:ui-monospace,monospace
 }
 .image-window footer>button:disabled{visibility:hidden}
+
+.notebook-window-heading{
+  flex:0 1 auto;min-width:3ch;margin:0 0 0 .45rem;font-size:1.05rem;font-weight:700;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+.notebook-window-heading .notebook-title-edit{cursor:text}
+.notebook-window-heading .notebook-rename{width:100%;min-width:0;min-height:30px}
+.notebook-window-heading:has(.notebook-rename:not([hidden])){flex:0 1 18rem}
+.notebook-window-saved{min-width:0;margin-right:auto;color:#afb7b7;font-size:.76rem;white-space:nowrap}
+.notebook-window .floating-window-body{display:flex;min-height:0;overflow:hidden}
+.notebook-window[data-folded="true"]>.floating-window-body{display:none}
+.notebook-window-page,.notebook-window-first{
+  --paper:#000;--panel:#111;--ink:#eff2f2;--muted:#afb7b7;--line:#303536;--soft:#253132;
+  --deck-fill:#0f1213;--deck-edge:#1c2224;--deck-current:#000;
+  background:var(--paper);color:var(--ink)
+}
+.notebook-window-page>.notebook-tools{padding-top:.55rem}
+.notebook-window-page>.deck-bar{padding:0}
+.notebook-window-page .deck-count{text-align:start}
+:root[data-look=paper] .notebook-window :is(.notebook-window-page,.notebook-window-first){
+  --paper:#f2eee5;--panel:#f2eee5;--ink:#27241f;--muted:#635d53;--line:#dfd8ca;--soft:#e8e2d4;
+  --deck-fill:#f7f3ea;--deck-edge:#e0dacd;--deck-current:#fdf8ef
+}
+.notebook-window-first{align-self:start;flex:1;margin:.7rem}
+.notebook-window-first .deck-editor{width:100%;min-height:5rem}
+.notebook-window>.floating-window-footer{color:#afb7b7}
+.notebook-window .floating-window-footer>.deck-keys{flex:1;min-width:0}
+.notebook-window .floating-window-footer>.deck-keys>span{
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+.notebook-window-open{flex:none;margin-inline-start:auto;color:#dae5e3;white-space:nowrap}
+.notebook-draft-notice,.notebook-draft-discard{min-width:0;font-size:.8rem}
+.notebook-draft-discard{display:flex;align-items:center;gap:.35rem}
+.notebook-draft-discard button{min-height:28px;padding:0 .4rem;font-size:inherit;white-space:nowrap}
+dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-mobile[open]{
+  position:fixed;inset:0;margin:0;padding:0;width:100vw;height:100dvh;max-width:none;max-height:none;
+  box-sizing:border-box;border:0;border-radius:0;box-shadow:none;animation:none
+}
+.notebook-window-mobile>.floating-window{
+  position:relative;display:grid;grid-template-rows:auto minmax(0,1fr) auto;
+  width:100%!important;height:100%!important;transform:none!important;border:0;border-radius:0;box-shadow:none
+}
+.notebook-window-mobile .floating-window-header{cursor:auto;touch-action:auto}
+.notebook-window-mobile .floating-window-grip,.notebook-full-screen .notebook-sheet-heading>.sheet-glyph:first-of-type{display:none}
+.notebook-window-mobile .floating-window-footer{min-height:44px;padding-block:.3rem;flex-wrap:wrap}
+:is(.notebook-full-screen,.notebook-window-mobile) :is(button,[role=button],input,textarea,select,a[href],summary){
+  min-width:44px;min-height:44px
+}
+:is(.notebook-full-screen,.notebook-window-mobile) .notebook-sheet-close,
+.notebook-window-mobile .floating-window-header>.floating-window-action{width:auto;min-width:44px;padding-inline:.45rem}
+.notebook-full-screen .notebook-sheet-title{font-size:1.05rem}
+.notebook-full-screen .notebook-title-edit{display:inline-flex;align-items:center}
+@media (min-width:761px){
+  .things-sec>summary .notebook-window-create,#outcome-page[data-outcome-wide] .rail-heading .notebook-window-create{
+    width:auto;height:auto;padding:0 .3rem;font-size:.72rem;white-space:nowrap
+  }
+}
+@media (pointer:coarse),(max-width:760px){
+  .things-sec>summary .notebook-window-create,#outcome-page[data-outcome-wide] .rail-heading .notebook-window-create{
+    width:auto;min-width:44px;min-height:44px;padding-inline:.35rem;font-size:.8rem;white-space:nowrap
+  }
+}
+.notebook-row-new{animation:notebook-row-light 1.2s ease-out}
+@keyframes notebook-row-light{from{background:var(--soft)}to{background:transparent}}
+@media (prefers-reduced-motion:no-preference){
+  .notebook-row-new{animation-name:notebook-row-arrival}
+  @keyframes notebook-row-arrival{
+    from{translate:0 -.5rem;background:var(--soft)}
+    25%{translate:none;background:var(--soft)}
+    to{translate:none;background:transparent}
+  }
+}

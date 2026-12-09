@@ -6090,7 +6090,7 @@ function placeUpdateStatus(dialog) {
 }
 function updateStatus(state) {
   if (state.kind === 'authority') {
-    imageWindows?.clear();
+    imageWindows?.clear(); notebookWindows?.clear();
     closeWindowAgentCard();
     if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
     ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear();
@@ -6118,7 +6118,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     closeWindowAgentCard();
     closeTopicAgents(false, true);
     topicUnavailable = true; ++listAccessEpoch;
-    imageWindows?.clear();
+    imageWindows?.clear(); notebookWindows?.clear();
     topicSharedLinks?.refresh({ clear: true });
     dossierHeads?.invalidate();
     openDossiers?.clear();
@@ -6518,7 +6518,7 @@ async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
   const first = !api.signedOut;
   api.signedOut = true;
-  imageWindows?.clear();
+  imageWindows?.clear(); notebookWindows?.clear();
   if (reader?.pendingSource) reader.finishClose();
   stopPeopleAdminSessionCheck?.();
   peopleAdminPage?.leave();
@@ -8381,7 +8381,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
     // As it stands, it opens in the composer over the page (notebook-sheet.mjs); at a revision, to read.
     if (!page.revision) {
       const opener = from?.closest?.('dialog') ? registry?.current?.opener : from;
-      if ((topic && views && (target.kind === 'topic' ? target.id === topic.id : target.id === topic.workspace_id)) || (!topic && pageHere && target.kind === 'workspace' && target.id === pageHereOutcome))
+      if (from?.closest?.('.dossier-cover') || (topic && views && (target.kind === 'topic' ? target.id === topic.id : target.id === topic.workspace_id)) || (!topic && pageHere && target.kind === 'workspace' && target.id === pageHereOutcome))
         return run(() => openNotebook(page.id, { opener: opener?.isConnected ? opener : document.activeElement }));
     }
     if (topic && views && (target.kind === 'topic' ? target.id === topic.id : target.id === topic.workspace_id)) {
@@ -9710,7 +9710,7 @@ function notebookWindowsOf() {
     readPage: async source => (pageReads ?? pageHere?.reads)?.opened(source),
     created: (id, scope) => {
       if (scope.kind === 'topic' && scope.id === topic?.id) panes.things?.createdNotebookPage?.(id);
-      else outcomeReferences?.load?.();
+      else if (scope.kind === 'workspace' && scope.id === outcomeReferences?.scope) outcomeReferences.createdNotebookPage(id);
     },
   });
   shell.guard(() => windows.holds());
@@ -9720,7 +9720,12 @@ function notebookWindowsOf() {
 
 async function openNotebook(id, options = {}) {
   const windows = notebookWindowsOf();
-  if (!windows.desktop.matches) return windows.openMobile(id, options);
+  if (!windows.current()) return false;
+  if (!windows.desktop.matches) {
+    await windows.close(windows.windows.get(id));
+    await windows.leaving.get(id)?.settle;
+    return windows.current() && windows.openMobile(id, options);
+  }
   if (windows.windows.has(id) || !options.beside) {
     if (reader?.dialog.open) await reader.close('parent');
     if (notebookSheet?.showing && notebookSheet.current?.item !== id) notebookSheet.close();
@@ -9756,7 +9761,8 @@ function outcomePages(workspace,recorded) {
   pagesInPlace(workspace,recorded);
   return new OutcomeReferences({scope:workspace,host:$('outcome-references'),create:()=>notebookCreator($('outcome-references'),{kind:'workspace',id:workspace}),list:$('outcome-references-list'),more:$('more-references'),
     message:$('outcome-references-status'),menuHandles:()=>!retired ? shell.handles : null,pageMax:pageMax(),viewPreference:notebookViewsOf(),denied:error=>readFailure(error).kind==='forbidden',painted:shown=>outcomePageLayout?.notes(shown),
-    read:args=>pipelineView('memory_items',{owner_scope:{kind:'workspace',id:workspace},...args}),open:(ref,row)=>run(()=>openNotebook(ref.id,{opener:row}))});
+    read:args=>pipelineView('memory_items',{owner_scope:{kind:'workspace',id:workspace},...args}),
+    currentPage:id=>pipelineView('memory_current',{item_id:id}),open:(ref,row)=>run(()=>openNotebook(ref.id,{opener:row}))});
 }
 // An outcome's team, which its owner and its coordinator may change. The owner
 // cannot be removed, so the owner's chip is fixed.

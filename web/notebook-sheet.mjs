@@ -151,7 +151,7 @@ export class NotebookSheet {
     globalThis.addEventListener('pagehide', () => { for (const page of this.pages()) this.keepWriting(page); }, { signal: this.listening.signal });
   }
   pages() { return [...(this.current ? [this.current] : []), ...this.leaving.values()]; }
-  canDock() { return Boolean(this.feed && this.wide?.matches); }
+  canDock() { return Boolean(!this.fullScreen && this.feed && this.wide?.matches); }
   paintDock() {
     this.dockButton.hidden = !this.canDock(); this.dockButton.setAttribute('aria-pressed', String(this.docked));
     const layout = 'Side by side';
@@ -270,6 +270,7 @@ export class NotebookSheet {
     this.openId = id;
     if (this.current && this.current !== page) this.letGo(this.current);
     if (!page.host.isConnected) this.body.append(page.host);
+    this.fullScreen = fullScreen;
     this.show(page);
     this.dialog.classList.toggle('notebook-full-screen', fullScreen);
     this.closer.textContent = fullScreen ? '‹ Back' : '✕';
@@ -277,7 +278,7 @@ export class NotebookSheet {
     this.beside = beside;
     this.setDocked(!fullScreen && (this.beside || this.dockWanted) && this.canDock(), false);
     if (!this.dialog.open) this.dialog.showModal();
-    if (growFrom) openFrom(this.doc, growFrom);
+    if (growFrom && !fullScreen) openFrom(this.doc, growFrom);
     const kept = first ? take(WRITING + id) : null;
     page.readAt = undefined;
     let loaded = false;
@@ -322,7 +323,8 @@ export class NotebookSheet {
     // The header owns confirmation and actions; recovery stays in the same
     // scroller as the cards, which keeps its scroll position across closes.
     page.host.prepend(this.status,page.pageNotice);
-    page.host.querySelector('.notebook-tools')?.remove();
+    const tools = page.host.querySelector('.notebook-tools');
+    if (tools) tools.hidden = !this.fullScreen;
     page.addImage?.remove();
     page.bar?.replaceChildren(page.count);
     this.paintHeader(page);
@@ -501,7 +503,7 @@ export class NotebookSheet {
     // a sheet of paper, from where the page was.
     const title = this.doc.getElementById('notebook-sheet-title')?.textContent?.trim() ?? '';
     const words = this.current?.host?.querySelector?.('.deck-opening')?.textContent?.trim() ?? '';
-    const flight = departing(this.dialog.querySelector('.notebook-sheet') ?? this.dialog, `${title}\n${words.startsWith(title) ? words.slice(title.length) : words}`);
+    const flight = this.fullScreen ? null : departing(this.dialog.querySelector('.notebook-sheet') ?? this.dialog, `${title}\n${words.startsWith(title) ? words.slice(title.length) : words}`);
     this.dialog.close();
     this.closed();
     land(flight, railRowFor(this.doc, this.openId));

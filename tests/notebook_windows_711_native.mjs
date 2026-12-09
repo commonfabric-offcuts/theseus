@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [out] = process.argv.slice(2);
+assert.ok(out);
+await mkdir(out, { recursive: true });
+const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = [];
+let browser, page;
+const rail = '#things .things-sec[data-key="notebook"]';
+const panels = '.notebook-window';
+const firstCard = '.deck-card .deck-words';
+
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  const seed = await control({ method: 'seed', memory_items: 2 });
+  const [one, two] = seed.item_ids;
+  for (const [item_id, title] of [[one, 'Garden notes'], [two, 'Seed list']]) {
+    const receipt = await control({ method: 'memory_revise', operation_id: '711-' + item_id, item_id,
+      expected_revision: 1, title, body: '## Watering\n\nLemon trees need regular water.\n\n## Soil\n\nAdd compost.' });
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  }
+  const image = await control({ method: 'agent_message', operation_id: '711-picture', sender: agent,
+    topic_id: 't1', source: 'topic', addressees: [actor], intent: 'tell', join: true, member: true,
+    divergence_reason: 'A picture for the shared stack check.', body: 'The garden picture.',
+    attachments: [{ name: 'Garden.png', png: [800, 540] }] });
+  assert.equal(image.status, 'committed', JSON.stringify(image));
+  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  for (const layout of ['paper', 'bookends', 'phone', 'coarse']) {
+    const phone = layout === 'phone', touch = phone || layout === 'coarse';
+    const context = await browser.newContext({ viewport: { width: phone ? 390 : 1280, height: phone ? 844 : 950 },
+      colorScheme: layout === 'paper' ? 'light' : 'dark', hasTouch: touch, isMobile: phone, reducedMotion: 'reduce' });
+    const runtimeErrors = [];
+    page = await context.newPage();
+    page.on('pageerror', error => runtimeErrors.push(error.message));
+    page.setDefaultTimeout(9_000);
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    if (layout === 'paper') await page.getByRole('button', { name: 'Paper', exact: true }).click();
+    const openRail = async () => {
+      const toggle = page.locator('#things-open');
+      if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+      const section = page.locator(rail);
+      await section.waitFor();
+      if (await section.getAttribute('open') === null) await section.locator('summary').click();
+      return section;
+    };
+    const section = await openRail();
+    const row = id => section.locator('a[data-page-id="' + id + '"]');
+    await row(one).click();
+    const garden = touch ? page.locator('#notebook-sheet-dialog[open]') : page.locator(panels + '[data-notebook-page="' + one + '"]');
+    await garden.locator(firstCard).first().waitFor();
+    assert.equal(await page.locator(panels).count(), touch ? 0 : 1);
+    if (touch) {
+      const box = await garden.boundingBox();
+      assert.equal(box.width, phone ? 390 : 1280);
+      assert.equal(box.height, phone ? 844 : 950);
+      const back = garden.getByRole('button', { name: 'Back, keeping your writing' });
+      assert.ok((await back.boundingBox()).height >= 44);
+      await garden.locator(firstCard).first().tap();
+      await garden.locator('textarea.deck-editor').waitFor();
+      await back.click();
+      await garden.waitFor({ state: 'hidden' });
+    } else {
+      const words = garden.locator(firstCard).first();
+      const point = await words.evaluate(element => {
+        const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+        const range = document.createRange();
+        range.setStart(text, 3);
+        range.setEnd(text, 4);
+        const { x, y, width, height } = range.getBoundingClientRect();
+        return { x: x + width / 4, y: y + height / 2 };
+      });
+      await page.mouse.click(point.x, point.y);
+      const field = garden.locator('textarea.deck-editor');
+      await field.waitFor();
+      assert.equal(await field.evaluate(el => el.selectionStart), 'Watering\n'.length + 3);
+      await page.keyboard.insertText('!');
+      await page.keyboard.press('Escape');
+      await field.waitFor({ state: 'hidden' });
+      await garden.getByText('Lem!on trees need regular water.').waitFor();
+      await garden.getByRole('button', { name: 'Edit page title: Garden notes' }).click();
+      await garden.getByRole('textbox', { name: 'Page title' }).fill('Garden notes ' + layout);
+      await page.keyboard.press('Escape');
+      await garden.getByRole('button', { name: 'Edit page title: Garden notes ' + layout }).waitFor();
+      if (await field.isVisible()) await page.keyboard.press('Escape');
+      const band = garden.locator('.floating-window-header');
+      const frame = await band.boundingBox();
+      await page.mouse.click(frame.x + frame.width - 125, frame.y + 20);
+      assert.equal(await garden.getAttribute('data-folded'), 'true');
+      await garden.locator('.floating-window-title').click();
+      assert.equal(await garden.getAttribute('data-folded'), 'false');
+      await garden.locator(firstCard).first().waitFor();
+      await row(two).click();
+      const second = page.locator(panels + '[data-notebook-page="' + two + '"]');
+      await second.locator(firstCard).first().waitFor();
+      const thumb = page.locator('.message-card[data-id="' + image.result.message_id + '"] .card-image img');
+      await thumb.focus();
+      await page.keyboard.press('Enter');
+      const picture = page.locator('.image-window');
+      await picture.locator('.floating-window-body img').waitFor();
+      assert.equal(await page.locator('#message-windows>.floating-window').count(), 3);
+      await page.screenshot({ path: out + '/' + layout + '-three-windows.png' });
+      await row(one).click();
+      const order = window => window.evaluate(el => Number(el.style.zIndex));
+      assert.ok(await order(garden) > await order(second));
+      assert.ok(await order(garden) > await order(picture));
+      await garden.getByRole('button', { name: 'Close, keeping your writing' }).click();
+      await second.getByRole('button', { name: 'Close, keeping your writing' }).click();
+      await picture.getByRole('button', { name: 'Close window' }).click();
+      // Keep the fixture title and body predictable for the next layout.
+      const reset = await control({ method: 'agent_view', sender: agent, name: 'memory_current', args: { item_id: one } });
+      if (reset.source_ref?.revision) {
+        assert.match(reset.body, /Lem!on trees/);
+        const receipt = await control({ method: 'memory_revise', operation_id: '711-reset-' + layout, item_id: one,
+          expected_revision: reset.source_ref.revision, title: 'Garden notes',
+          body: '## Watering\n\nLemon trees need regular water.\n\n## Soil\n\nAdd compost.' });
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      }
+    }
+    const newPage = async () => (await openRail()).getByRole('button', { name: '+ New page' }).click();
+    const draft = page.locator(touch ? '.notebook-window-mobile[open]' : panels).filter({
+      has: page.getByRole('textbox', { name: 'First card' }),
+    });
+    const first = draft.getByRole('textbox', { name: 'First card' });
+    await newPage();
+    await first.waitFor();
+    assert.equal(await first.evaluate(el => document.activeElement === el), true);
+    await page.keyboard.press('Escape');
+    await draft.waitFor({ state: 'hidden' });
+    await newPage();
+    await first.fill('Keep these words');
+    await draft.getByRole('button', { name: 'Close, keeping your writing' }).click();
+    await draft.getByText('Discard this page?').waitFor();
+    await draft.getByRole('button', { name: 'Keep editing' }).click();
+    assert.equal(await first.inputValue(), 'Keep these words');
+    await draft.getByRole('button', { name: 'Close, keeping your writing' }).click();
+    await draft.getByRole('button', { name: 'Discard', exact: true }).click();
+    await draft.waitFor({ state: 'hidden' });
+    await newPage();
+    await first.fill('New ' + layout + '\n\nA first card');
+    await page.keyboard.press('Escape');
+    const made = touch ? page.locator('#notebook-sheet-dialog[open]') : page.locator(panels);
+    await made.getByText('A first card').waitFor();
+    await page.screenshot({ path: out + '/' + layout + '-new-page.png' });
+    await made.getByRole('button', { name: touch ? 'Back, keeping your writing' : 'Close, keeping your writing' }).click();
+    const after = await openRail();
+    await after.locator('.things-list a.row').first().filter({ hasText: 'New ' + layout }).waitFor();
+    assert.deepEqual(runtimeErrors, []);
+    report.push({ layout, passed: true });
+    await context.close();
+  }
+} catch (error) {
+  report.push({ error: error.stack, url: page?.url() });
+  await page?.screenshot({ path: out + '/failure.png' }).catch(() => {});
+  throw error;
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  const fixtureExit = await exit;
+  await writeFile(out + '/report.json', JSON.stringify({ report, fixtureExit, errors: errors() }, null, 2) + '\n');
+  assert.deepEqual(fixtureExit, { code: 0, signal: null });
+}

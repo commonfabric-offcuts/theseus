@@ -1,5 +1,5 @@
 import { OutlineMenus } from './outline-menus.mjs';
-import { PAGE, paintChanged, changedSince } from './topic-navigation.mjs';
+import { PAGE, paintChanged, changedSince, routeHref } from './topic-navigation.mjs';
 import { notebookDocument } from './notebook-view.mjs';
 
 export function pageOpening(body, title) {
@@ -19,9 +19,10 @@ export function pageOpening(body, title) {
 // The topic's changes do not cover the outcome's Notebook, so each read tells
 // the Reader the revisions it saw.
 export class OutcomeReferences {
-  constructor({ scope, host, list, more, message, read, open, denied, seen = () => {}, painted = () => {}, create = null, pageMax = PAGE, viewPreference = null, menuHandles = null }) {
-    Object.assign(this, { scope, host, list, more, message, read, open, isDenied: denied, seen, painted, pageMax, viewPreference });
+  constructor({ scope, host, list, more, message, read, currentPage, open, denied, seen = () => {}, painted = () => {}, create = null, pageMax = PAGE, viewPreference = null, menuHandles = null }) {
+    Object.assign(this, { scope, host, list, more, message, read, currentPage, open, isDenied: denied, seen, painted, pageMax, viewPreference });
     this.creation = create?.(); this.creation?.setAvailable(false);
+    this.created = new Map(); this.newRows = new Set();
     this.items = []; this.next = null; this.loading = null; this.queued = null;
     more.onclick = () => this.load(true);
     viewPreference?.listen(() => this.paint());
@@ -35,16 +36,43 @@ export class OutcomeReferences {
   dispose() {
     this.menus?.dispose();
   }
+  createdNotebookPage(id) {
+    this.created.set(id, null);
+    this.newRows.add(id);
+    if (this.created.size > PAGE) {
+      const oldest = this.created.keys().next().value;
+      this.created.delete(oldest);
+      this.newRows.delete(oldest);
+    }
+    return this.load();
+  }
+  async readCreated(items, next) {
+    for (const id of this.created.keys()) {
+      const listed = items.find(item => item.id === id);
+      if (listed || next === null) { this.created.set(id, listed ?? null); continue; }
+      try {
+        const source = await this.currentPage(id);
+        if (!source.deleted && source.source_ref?.kind === 'memory' && source.source_ref.id === id &&
+          source.owner_scope?.kind === 'workspace' && source.owner_scope.id === this.scope)
+          this.created.set(id, { ...source, id, revision: source.source_ref.revision });
+        else this.created.set(id, null);
+      } catch (error) { if (!this.isDenied(error)) throw error; this.created.set(id, null); }
+    }
+  }
   paint() {
-    const ids = new Set(this.items.map(item => item.id));
+    const recent = [...this.created.values()].filter(Boolean).reverse();
+    const recentIds = new Set(recent.map(item => item.id));
+    const drawn = [...recent, ...this.items.filter(item => !recentIds.has(item.id))];
+    const ids = new Set(drawn.map(item => item.id));
     for (const row of [...this.list.children]) if (!ids.has(row.dataset.id)) row.remove();
-    this.items.forEach((item, index) => {
+    drawn.forEach((item, index) => {
       let row = [...this.list.children].find(child => child.dataset.id === item.id);
       if (!row) {
-        row = document.createElement('button'); row.type = 'button'; row.className = 'nav-item reference'; row.dataset.id = item.id;row.draggable=true;
+        row = document.createElement('a'); row.className = 'nav-item reference'; row.dataset.id = item.id; row.draggable = true;
         row.dataset.pageId = item.id;
         row.notebookScope = { kind: 'workspace', id: this.scope };
         row.pageTarget = { ...row.notebookScope, page: item.id };
+        row.href = routeHref(row.pageTarget);
         this.list.append(row);
       }
       row.textContent = item.title || 'Notebook item';
@@ -62,12 +90,20 @@ export class OutcomeReferences {
         row.dataset.mode = mode;
       }
       else paintChanged(row, item);
-      row.onclick = () => this.open(item.source_ref, row);
+      row.onclick = event => {
+        if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        this.open(item.source_ref, row);
+      };
+      if (this.newRows.delete(item.id)) {
+        row.classList.add('notebook-row-new');
+        row.addEventListener('animationend', () => row.classList.remove('notebook-row-new'), { once: true });
+      }
       if (this.list.children[index] !== row) this.list.insertBefore(row, this.list.children[index] ?? null);
     });
     this.more.hidden = this.next === null;
-    this.host.hidden = this.items.length === 0 && this.message.hidden && !this.creation?.available;
-    this.painted({ count: this.items.length, more: this.next !== null, shown: !this.host.hidden });
+    this.host.hidden = drawn.length === 0 && this.message.hidden && !this.creation?.available;
+    this.painted({ count: drawn.length, more: this.next !== null, shown: !this.host.hidden });
   }
   // As the rails: a More shares a running read, a reload asked for while one
   // runs follows it, and a reload reads again, from the start, every item the
@@ -82,7 +118,8 @@ export class OutcomeReferences {
     const prior = new Set(this.items.map(item => item.id));
     this.more.setAttribute('aria-disabled', 'true');
     this.loading = (more ? this.page(this.next, PAGE, this.items).then(answer => ({ items: [...this.items, ...answer.items], next: answer.next_cursor, mayWrite: answer.reader_may_write }))
-      : this.reread()).then(({ items, next, mayWrite }) => {
+      : this.reread()).then(async ({ items, next, mayWrite }) => {
+      await this.readCreated(items, next);
       const focused = document.activeElement;
       this.items = items; this.next = next;
       // The pencil shows only to someone Core lets write this Notebook (reader_may_write).
@@ -94,7 +131,7 @@ export class OutcomeReferences {
     }).catch(error => {
       // Someone outside the outcome cannot list its Notebook: an answer, not a failure.
       const denied = this.isDenied(error);
-      if (denied) { this.creation?.setAvailable(false); this.items = []; this.next = null; this.message.hidden = true; }
+      if (denied) { this.creation?.setAvailable(false); this.created.clear(); this.newRows.clear(); this.items = []; this.next = null; this.message.hidden = true; }
       else { this.message.textContent = `${error.message} The outcome references could not be read.`; this.message.hidden = false; }
       this.paint();
       return denied;

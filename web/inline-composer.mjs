@@ -272,6 +272,8 @@ export class InlineComposer {
     const note = this.kind === 'note-card' && !conversing, busy = this.pageBusy() || conversing && this.conversation.sending;
     const active = this.admits(), writable = active && this.callbacks.writable?.(this.editor) !== false;
     const state = writingState(this.editor, { active, writable, note, status: this.callbacks.status, sign: this.callbacks.sign });
+    if (note && this.noteTarget && !this.editor.draft.body.trim() && !this.editor.draft.attachments.length)
+      state.sendDisabled = true;
     const barrier = note && imageBarrier(this.editor);
     if (barrier) { state.sendDisabled = true; state.message = barrier; state.sign = ''; }
     state.sendDisabled ||= Boolean(busy || (note && (this.noteDestinationUnconfirmed() || this.callbacks.notebook?.mayWrite !== true ||
@@ -510,6 +512,27 @@ export class InlineComposer {
       (editor.uploadState?.revision ?? 0) === job.uploadVersion && !editor.imageReservation && !editor.imageStorageError &&
       JSON.stringify(editor.draft.attachments) === JSON.stringify(job.attachments);
   }
+  async moveNoteToPage(job) {
+    const { editor, scope, body, attachments, images } = job;
+    const p = this.presentation;
+    const clear = async () => {
+      if (!this.admits(p, editor) || !this.pageUnchanged(job)) return;
+      const empty = () => editor.edit({ body: '', attachments: [], caret: { start: 0, end: 0, direction: 'none' } });
+      if (images.length) {
+        if (!await this.callbacks.uploads(editor).consume(images.map(image => image.selection), () => this.pageUnchanged(job), empty)) return;
+      } else empty();
+      await this.callbacks.edit(editor, p);
+      if (this.admits(p, editor)) this.drawEditor();
+    };
+    const opener = this.bar.opener ?? this.root.ownerDocument.getElementById('new-message');
+    const draft = this.callbacks.notebook.start(scope, { opener, words: body, attachments, images,
+      accepted: images.length ? clear : null });
+    if (!draft) return;
+    this.bar.fold();
+    if (this.sheet.open) this.sheet.close();
+    draft.focus();
+    if (!images.length) await clear();
+  }
   async startPage() {
     const editor = this.editor, kind = this.kind, body = editor.draft.body, target = this.noteTarget;
     const jobs = this.pageJobs(editor);
@@ -520,6 +543,10 @@ export class InlineComposer {
       selection: image.selection_id, id: image.association.media_id, name: image.ready_descriptor.name }));
     let job = jobs.find(job => job.target === target && job.body === body && job.kind === kind && job.cycle === editor.clientCycleId && JSON.stringify(job.attachments) === JSON.stringify(attachments));
     if (job?.id) return this.finishPage(job);
+    if (!job && !target && this.callbacks.notebook.start) return this.moveNoteToPage({
+      editor, body, attachments, images, scope: { kind: 'topic', id: editor.context.topicId },
+      version: editor.localVersion, cycle: editor.clientCycleId, uploadVersion: editor.uploadState?.revision ?? 0,
+    }).catch(error => this.notice(error));
     if (!job) {
       const writing = notebookWriting(body, kind, images);
       job = { editor, body, kind, target, attachments, images, title: writing.title, words: writing.body, cardWords: writing.card, scope: { kind: 'topic', id: editor.context.topicId } };

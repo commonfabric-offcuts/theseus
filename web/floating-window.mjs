@@ -54,7 +54,7 @@ export function windowDrag(handle, allowed, { start, move, end }) {
 }
 
 export class FloatingWindow {
-  constructor({ layer, label, saved, onClose, onMore, changed, wholeHeader = false, escape = true }) {
+  constructor({ layer, label, saved, onClose, onMore, changed, wholeHeader = false, escape = true, moveable = true }) {
     Object.assign(this, { layer, changed, onClose });
     const doc = layer.ownerDocument;
     this.win = doc.defaultView;
@@ -81,8 +81,10 @@ export class FloatingWindow {
     this.grip.setAttribute('aria-hidden', 'true');
     this.panel.append(header, this.body, this.footer, this.grip);
     this.setName(label);
-    this.panel.addEventListener('pointerdown', () => this.raise());
-    this.panel.addEventListener('focusin', () => this.raise());
+    if (moveable) {
+      this.panel.addEventListener('pointerdown', () => this.raise());
+      this.panel.addEventListener('focusin', () => this.raise());
+    }
     this.panel.addEventListener('keydown', event => {
       if (!escape || event.key !== 'Escape' || event.defaultPrevented || doc.querySelector('.message-menu-list')) return;
       event.preventDefault();
@@ -91,6 +93,7 @@ export class FloatingWindow {
     });
     this.more.onclick = () => onMore(this.more);
     close.onclick = onClose;
+    if (!moveable) return;
     let moved = false, initial;
     const handle = wholeHeader ? header : this.title;
     const canDrag = event => !wholeHeader || this.title.contains(event.target) ||
