@@ -123,5 +123,35 @@
         "position": 1
       }
     ]
+  },
+  {
+    "name": "safe URL normalization and whitespace boundaries",
+    "body": "http:///a.test/preview/x https://fa\u00df.test/preview/a\u0085https://node.test/preview/^foo\ufeffhttps://node.test/preview/last",
+    "items": [
+      {
+        "url": "http://a.test/preview/x",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 0
+      },
+      {
+        "url": "https://fa\u00df.test/preview/a",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 1
+      },
+      {
+        "url": "https://node.test/preview/^foo",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 2
+      },
+      {
+        "url": "https://node.test/preview/last",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 3
+      }
+    ]
   }
 ]

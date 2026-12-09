@@ -104,7 +104,7 @@ export function buildRows(pieces, builds, { titles = new Map(), building = null,
 // Every web address in a message's words, with the words a Markdown link gave
 // it, without the punctuation that ends a sentence after it.
 const LINK = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`]+)/g;
-const SHARED_LINK = /\[([^\]\n]{1,200})\]\(((?:https?:\/\/|[^\s)#]*\?)[^\s)]+)\)|(https?:\/\/[^\s<>"'`]+|(?<![^\s(<])[^\s<>"'`()?#]*\?[^\s<>"'`]+)/g;
+const SHARED_LINK = /\[([^\]\n]{1,200})\]\(((?:https?:\/\/|[^\s\u0085\u001c-\u001f)#]*\?)[^\s\u0085\u001c-\u001f)]+)\)|(https?:\/\/[^\s\u0085\u001c-\u001f<>"'`]+|(?<![^\s\u0085\u001c-\u001f(<])[^\s\u0085\u001c-\u001f<>"'`()?#]*\?[^\s\u0085\u001c-\u001f<>"'`]+)/gu;
 
 function* rawLinksIn(body, pattern) {
   for (const match of String(body ?? '').matchAll(pattern)) {
@@ -147,10 +147,14 @@ export function sharedMessageLinks(body) {
     let parsed;
     try { parsed = absolute ? new URL(raw.startsWith('//') ? 'https:' + raw : raw) : new URL(raw, 'https://relative.invalid/'); }
     catch { continue; }
-    if (parsed.username || parsed.password || absolute && size.encode(parsed.href).length > 4096) continue;
+    const authority = absolute ? /^(?:https?:)?\/+([^/?#]+)/.exec(raw)?.[1] : null;
+    if (parsed.username || parsed.password || authority?.includes('@') || absolute && size.encode(parsed.href).length > 4096) continue;
     const topic = parsed.searchParams.get('topic'), page = parsed.searchParams.get('page');
     const pr = absolute ? pullRequest(parsed.href) : null;
     let url = absolute ? parsed.href : raw;
+    if (authority && /[^\x00-\x7f]/.test(decodeURIComponent(authority))) {
+      url = parsed.protocol + '//' + authority + parsed.href.slice(parsed.origin.length);
+    }
     let kind;
     if (/^t-[0-9a-f]{32}$/.test(topic ?? '')) {
       if (/^n-[0-9a-f]{32}$/.test(page ?? '')) kind = 'PAGE';
@@ -160,7 +164,7 @@ export function sharedMessageLinks(body) {
       kind = 'ARTIFACT';
     } else if (absolute && isPreview(url)) kind = 'PREVIEW';
     if (!kind) continue;
-    const title = text?.trim() || null;
+    const title = text?.replace(/^[\s\u0085\u001c-\u001f]+|[\s\u0085\u001c-\u001f]+$/g, '') || null;
     if (!entries.has(url)) entries.set(url, { url, title, kind, position: entries.size });
     else if (title && entries.get(url).title === null) entries.get(url).title = title;
   }

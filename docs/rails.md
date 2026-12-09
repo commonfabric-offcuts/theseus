@@ -343,11 +343,12 @@ source sequence and in the order each message carries its links, with
 is a `whisper`. Each URL appears once per reader-visible dossier.
 `topic_first` marks its newest appearance in the topic, with `topic_title`
 as the title for that scope. A bare repeat keeps the most recent explicit
-link words in its scope. Moves and joins resolve the root as it stands for
+link words in its scope, with `title_source_id` or `topic_title_source_id`
+when those words came from a different message. Moves and joins resolve the root as it stands for
 the reader. Whispers, withdrawn or removed messages, and messages agents
 cannot read during an edit follow the source's access rules.
 
-The derived schema 96 index updates on publication and on each saved edit.
+The derived schema 96 index stores the message sequence for ordered reads and updates on publication and on each saved edit.
 The step up backfills the latest revision of each message. The step down
 drops the index and leaves the messages and their revisions in place.
 Kinds are `ARTIFACT` for Claude artifacts, `PR` for GitHub pull requests,

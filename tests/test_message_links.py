@@ -94,6 +94,16 @@ class MessageLinkCase(ReaderCase):
         self.assertEqual(third["items"][0]["title"], "claude.ai/artifact/sketch")
         self.assertIsNone(third["next_cursor"])
 
+    def test_reading_an_earlier_title_exposes_its_source_as_well_as_the_newest_share(self):
+        self.participation("other-reader", True)
+        named = self.post(f"[Older title]({PREVIEW})")
+        bare = self.post(PREVIEW, reply_to=named)
+        link, = self.links("other-reader")["items"]
+        self.assertEqual((link["message_id"], link["title_source_id"], link["topic_title_source_id"]),
+                         (bare, named, named))
+        for source in (named, bare):
+            self.rejected(self.command("message.unsend", target={"message_id": source}), "MESSAGE_SEEN")
+
     def test_join_changes_root_and_move_changes_topic_for_an_existing_link(self):
         source = self.post(ARTIFACT)
         joined = self.post(PREVIEW)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from .contract import LIMITS, Refusal, _bounded_page
 
@@ -14,9 +14,10 @@ MESSAGE_LINK_SCHEMA = [
     "CREATE TABLE message_links (topic_id TEXT NOT NULL REFERENCES topics(id), "
     "message_id TEXT NOT NULL REFERENCES messages(id), url TEXT NOT NULL, title TEXT, "
     "kind TEXT NOT NULL CHECK(kind IN ('ARTIFACT','PR','PREVIEW','PAGE')), "
-    "position INTEGER NOT NULL, PRIMARY KEY(message_id,url)) WITHOUT ROWID",
+    "position INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(message_id,url)) WITHOUT ROWID",
     "CREATE INDEX topic_message_links ON message_links(topic_id,message_id)",
-    "CREATE INDEX topic_links_by_url ON message_links(topic_id,url)",
+    "CREATE INDEX topic_links_in_order ON message_links(topic_id,seq DESC,position)",
+    "CREATE INDEX topic_links_by_url ON message_links(topic_id,url,seq DESC,position)",
     "CREATE TRIGGER move_message_links AFTER UPDATE OF topic_id ON messages "
     "WHEN OLD.topic_id!=NEW.topic_id BEGIN "
     "UPDATE message_links SET topic_id=NEW.topic_id WHERE message_id=NEW.id; END",
@@ -24,8 +25,8 @@ MESSAGE_LINK_SCHEMA = [
 MESSAGE_LINK_DOWN = ["DROP TRIGGER move_message_links", "DROP TABLE message_links"]
 
 _LINK = re.compile(
-    r"""\[([^\]\n]{1,200})\]\(((?:https?://|[^\s)#]*\?)[^\s)]+)\)"""
-    r"""|(https?://[^\s<>"'`]+|(?<![^\s(<])[^\s<>"'`()?#]*\?[^\s<>"'`]+)"""
+    r"""\[([^\]\n]{1,200})\]\(((?:https?://|[^\s\ufeff)#]*\?)[^\s\ufeff)]+)\)"""
+    r"""|(https?://[^\s\ufeff<>"'`]+|(?<![^\s\ufeff(<])[^\s\ufeff<>"'`()?#]*\?[^\s\ufeff<>"'`]+)"""
 )
 _PR = re.compile(r"(https://github\.com/[^/]+/[^/]+/pull/[0-9]+)(?:[/?#]|$)")
 _PREVIEW = re.compile(r"/(?:previews?|mockups?)(?:/|$)", re.IGNORECASE | re.ASCII)
@@ -37,11 +38,12 @@ _PAGE = re.compile(r"n-[0-9a-f]{32}")
 def _kind(raw):
     from .workspace_links import comparison_url, unsafe_text
 
-    if not raw or unsafe_text(raw) or any(char.isspace() or char == "\\" for char in raw):
+    if not raw or unsafe_text(raw) or any(char.isspace() or char in "\\\ufeff" for char in raw):
         return None
 
     absolute = raw.startswith(("http://", "https://", "//"))
-    url = comparison_url("https:" + raw if raw.startswith("//") else raw) if absolute else raw
+    authored = re.sub(r"^(https?:)/+", r"\1//", "https:" + raw if raw.startswith("//") else raw)
+    url = comparison_url(authored, preserve_path_caret=True) if absolute else raw
     if url is None or len(url.encode("utf-8")) > LIMITS["link_url_utf8_bytes"]:
         return None
     parsed = urlsplit(url)
@@ -49,6 +51,12 @@ def _kind(raw):
         return None
     query = parse_qs(parsed.query, keep_blank_values=True)
     topic = query.get("topic", [""])[0]
+    if absolute:
+        authority = urlsplit(authored).netloc
+        if not unquote(authority).isascii():
+            # Python's older IDNA mapping may change a valid browser host
+            # (for example ß to ss). Keep the authored authority in that case.
+            url = parsed.scheme + "://" + authority + url[len(parsed.scheme) + len(parsed.netloc) + 3:]
     if _TOPIC.fullmatch(topic):
         page = query.get("page", [""])[0]
         if _PAGE.fullmatch(page):
@@ -80,7 +88,7 @@ def message_links(body):
         if not link:
             continue
         kind, url = link
-        title = (match[1] or "").strip() or None
+        title = re.sub(r"^[\s\ufeff]+|[\s\ufeff]+$", "", match[1] or "") or None
         if url not in found:
             found[url] = (url, title, kind, len(found))
         elif title and found[url][1] is None:
@@ -88,20 +96,22 @@ def message_links(body):
     return list(found.values())
 
 
-def write_message_links(db, topic_id, message_id, words, *, replace=False):
+def write_message_links(db, message_id, words, *, replace=False):
     if replace:
         db.execute("DELETE FROM message_links WHERE message_id=?", (message_id,))
     rows = message_links(words)
     if rows:
-        db.executemany("INSERT INTO message_links(topic_id,message_id,url,title,kind,position) VALUES (?,?,?,?,?,?)",
-                       [(topic_id, message_id, *link) for link in rows])
+        db.executemany("INSERT INTO message_links(topic_id,message_id,url,title,kind,position,seq) "
+                       "SELECT topic_id,id,?,?,?,?,seq FROM messages WHERE id=?",
+                       [(*link, message_id) for link in rows])
 
 
 def backfill_message_links(db):
     from .message_edit import words
 
-    for topic_id, message_id, body in db.execute("SELECT m.topic_id,m.id," + words(plain=True) + " FROM messages m"):
-        write_message_links(db, topic_id, message_id, body)
+    for message_id, body in db.execute("SELECT m.id," + words(plain=True) + " FROM messages m"):
+        write_message_links(db, message_id, body)
+
 
 def cursor_key(value):
     if value is None:
@@ -116,7 +126,7 @@ def _read_sql():
     from . import removal, whispers
     from .message_edit import revision
 
-    return ("SELECT l.url,l.title,l.kind,l.position,m.id,m.seq,m.author_id,m.private_to,m.sent_ms,"
+    return ("SELECT l.url,l.title,l.kind,l.position,m.id,l.seq,m.author_id,m.private_to,m.sent_ms,"
             + revision() + " AS revision FROM "), (whispers.VISIBLE + " AND " + removal.ACTIVE +
             " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)")
 
@@ -128,10 +138,10 @@ def link_page(db, actor, instance, topic, limit, cursor):
     seq, position = cursor_key(cursor)
     select, eligible = _read_sql()
     scope = dict(actor=actor, topic=topic, seq=seq, position=position)
-    pending = db.execute(select + "messages m INDEXED BY topic_messages "
-                         "CROSS JOIN message_links l ON l.message_id=m.id AND l.topic_id=m.topic_id "
-                         "WHERE m.topic_id=:topic AND m.seq<=:seq AND (m.seq<:seq OR l.position>:position) AND "
-                         + eligible + " ORDER BY m.seq DESC,l.position", scope)
+    pending = db.execute(select + "message_links l INDEXED BY topic_links_in_order "
+                         "CROSS JOIN messages m ON m.id=l.message_id AND m.topic_id=l.topic_id "
+                         "WHERE l.topic_id=:topic AND l.seq<=:seq AND (l.seq<:seq OR l.position>:position) AND "
+                         + eligible + " ORDER BY l.seq DESC,l.position", scope)
     roots = StackRoots(db, actor)
     rows = []
     first, titled, topic_first, topic_titled = {}, {}, {}, {}
@@ -143,21 +153,26 @@ def link_page(db, actor, instance, topic, limit, cursor):
                        if row["url"] not in topic_first and not withheld(row["id"])})
         # A link's newer copy can sit on a previous page. Use only these URLs
         # to find each winner and the first explicit words in either scope.
-        all_copies = [row for row in db.execute(
-            select + "json_each(:urls) u CROSS JOIN message_links l INDEXED BY topic_links_by_url "
-            "ON l.topic_id=:topic AND l.url=u.value CROSS JOIN messages m ON m.id=l.message_id "
-            "WHERE m.topic_id=:topic AND " + eligible + " ORDER BY m.seq DESC,l.position",
-            dict(scope, urls=json.dumps(urls))) if not withheld(row["id"])] if urls else []
-        roots.prefetch(row["id"] for row in all_copies)
-        for row in all_copies:
-            url = row["url"]
-            root = roots.root(row["id"])
-            key = (root, url)
-            first.setdefault(key, row["id"])
-            topic_first.setdefault(url, row["id"])
-            if row["title"] is not None:
-                titled.setdefault(key, row)
-                topic_titled.setdefault(url, row)
+        if urls:
+            copies = db.execute(
+                select + "json_each(:urls) u CROSS JOIN message_links l INDEXED BY topic_links_by_url "
+                "ON l.topic_id=:topic AND l.url=u.value CROSS JOIN messages m ON m.id=l.message_id AND m.topic_id=l.topic_id "
+                "WHERE " + eligible + " ORDER BY l.url,l.seq DESC,l.position",
+                dict(scope, urls=json.dumps(urls)))
+            while True:
+                occurrences = copies.fetchmany(128)
+                if not occurrences:
+                    break
+                available = [row for row in occurrences if not withheld(row["id"])]
+                roots.prefetch(row["id"] for row in available)
+                for row in available:
+                    url, mid = row["url"], row["id"]
+                    key = (roots.root(mid), url)
+                    first.setdefault(key, mid)
+                    topic_first.setdefault(url, mid)
+                    if row["title"] is not None:
+                        titled.setdefault(key, row)
+                        topic_titled.setdefault(url, row)
         for row in batch:
             mid, url = row["id"], row["url"]
             if withheld(mid):
@@ -172,12 +187,19 @@ def link_page(db, actor, instance, topic, limit, cursor):
             def title(named):
                 return mark(named["id"], named["revision"], named["title"]) if named is not None else short
 
-            rows.append(dict(message_id=mid, root_id=root, seq=row["seq"], author_id=row["author_id"],
-                             sent_ms=row["sent_ms"], whisper=row["private_to"] is not None,
-                             kind=row["kind"], url=mark(mid, row["revision"], url), title=title(titled.get(key)),
-                             position=row["position"], topic_first=topic_first[url] == mid))
-            if rows[-1]["topic_first"]:
-                rows[-1]["topic_title"] = title(topic_titled.get(url))
+            item = dict(message_id=mid, root_id=root, seq=row["seq"], author_id=row["author_id"],
+                        sent_ms=row["sent_ms"], whisper=row["private_to"] is not None,
+                        kind=row["kind"], url=mark(mid, row["revision"], url), title=title(titled.get(key)),
+                        position=row["position"], topic_first=topic_first[url] == mid)
+            named = titled.get(key)
+            if named is not None and named["id"] != mid:
+                item["title_source_id"] = named["id"]
+            if item["topic_first"]:
+                named = topic_titled.get(url)
+                item["topic_title"] = title(named)
+                if named is not None and named["id"] != mid:
+                    item["topic_title_source_id"] = named["id"]
+            rows.append(item)
             if len(rows) > limit:
                 break
     return _bounded_page({"instance_id": instance, "topic_id": topic}, rows, limit, lambda row: row,

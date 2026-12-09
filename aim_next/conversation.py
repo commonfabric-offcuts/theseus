@@ -591,7 +591,7 @@ class Conversation:
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
         from .message_links import write_message_links
-        write_message_links(db, topic_id, message_id, snapshot["body"])
+        write_message_links(db, message_id, snapshot["body"])
         if ambiguous:
             db.execute("INSERT INTO metadata VALUES (?, '1')", (AMBIGUOUS + message_id,))
         if snapshot["attachments"]:
