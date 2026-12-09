@@ -273,6 +273,11 @@ press that starts outside and ends inside, nor a press with any button but the
 main one. A press that closes a smaller pop-up open inside a modal one closes
 only the smaller one.
 
+The emoji picker, the author pill's agent card, message menus and a cover
+window's More menu close as an outside pointer press begins. That press and
+its click belong to dismissal. A second press can activate the control
+underneath. Escape closes the open popover and restores focus to its opener.
+
 ## Personal tags on saved Links
 
 Use **Tags…** in a saved Link's tile menu or press Alt+T on the tile.

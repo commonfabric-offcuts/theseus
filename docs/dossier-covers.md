@@ -405,6 +405,18 @@ these linked waits; eligible per-question answers and attention clear together.
 Schema 54 records links without changing legacy asks. See
 [asking-person-cover.md](asking-person-cover.md) for fields and fences.
 
+For an open linked Ask, the asked person sees its current message text above
+the choices even when the Ask lies outside the loaded Record. A proposed
+payload can show its source words above Accept. The cover's opening read carries
+these excerpts only to the reader who can act and read the source. Each carries
+the source revision and covers up to 8,192 source characters. If the excerpt
+ends before the message does, a link opens the whole message.
+
+Choice cards show the first twelve authored Markdown lines, with paragraphs,
+lists and scrollable tables. A visible **Whole message** button above the
+choices expands a longer message in place. A cover without choices keeps its
+usual standing-words disclosure.
+
 ## Answer beside a linked wait (782)
 The asked person sees the existing go-ahead choices beside the cover wait,
 including singleton pills and the Reader. Each submits `message.answer` for
