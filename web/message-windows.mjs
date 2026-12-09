@@ -101,8 +101,9 @@ export class MessageWindows {
       Array.isArray(records) && records.some(record => record?.seen > recent))
       .map(([topic, records]) => [topic, records.filter(record => record?.seen > recent).slice(0, LIMIT)]));
     if (this.windows.size || this.unrestored.size) saved[this.topicId] = [
-      ...Array.from(this.windows.values(), ({ id, dossier, cover, x, y, width, height, folded, foldedThrough, seen }) =>
-        ({ id, dossier, x, y, width, height, folded, foldedThrough, seen, ...(cover && { cover: true }) })),
+      ...Array.from(this.windows.values(), ({ id, dossier, cover, x, y, width, height, folded, foldedThrough, seen, openedThrough, priorUnread }) =>
+        ({ id, dossier, x, y, width, height, folded, foldedThrough, seen,
+          ...(cover && { cover: true, openedThrough, priorUnread: [...priorUnread] }) })),
       ...this.unrestored.values(),
     ].slice(0, LIMIT);
     else delete saved[this.topicId];
@@ -183,7 +184,7 @@ export class MessageWindows {
   }
 
   *pins() {
-    yield* this.moved.keys();
+    for (const [id, record] of this.moved) if (!record.window.cover) yield id;
     for (const index of this.windows.values()) if (index.cover) yield index.id;
   }
 
@@ -212,7 +213,7 @@ export class MessageWindows {
   }
   isMoved(id) { return this.moved.has(id); }
   placeholder(id) { return this.moved.get(id)?.line; }
-  replyHost(id) { return this.windows.get(id)?.footer; }
+  replyHost(id) { return this.moved.get(id)?.footer ?? this.windows.get(id)?.footer; }
 
   open(id, { rect, point, saved, focus = true, load = true } = {}) {
     const item = this.messages().get(id);
@@ -227,24 +228,11 @@ export class MessageWindows {
     const { actions, footer } = index;
     index.update = element(this.doc, 'button', 'message-window-update');
     actions.prepend(index.update, this.moreButton(id, index));
-    const reply = element(this.doc, 'button', 'message-window-reply');
-    reply.title = 'Reply';
-    reply.setAttribute('aria-label', reply.title);
-    reply.append(glyph('reply', this.doc, 18));
     const history = element(this.doc, 'button', 'message-window-history', 'Earlier replies');
-    const footerActions = element(this.doc, 'div', 'message-window-footer-actions');
-    const thumbs = element(this.doc, 'div', 'message-window-thumbs');
-    footerActions.append(thumbs, reply);
+    const { footerActions, thumbs } = this.replyActions(id);
     footer.append(history, footerActions);
     index.history = history;
     index.thumbs = thumbs;
-    thumbs.onclick = event => {
-      const control = event.target.closest('button[data-react=thumb]');
-      const moved = this.moved.get(id);
-      if (!control || control.getAttribute('aria-disabled') === 'true' || !moved || !this.current()) return;
-      this.thumb(moved.entry);
-    };
-    reply.onclick = () => this.reply(id, cardIn(this.moved.get(id)?.entry));
     history.onclick = () => void this.loadHistory(index, this.earlier(index.dossier));
     this.add(index);
     this.move(index, item, entry, true);
@@ -252,6 +240,26 @@ export class MessageWindows {
     this.place(index, { rect, point, saved, focus });
     if (load) void this.loadHistory(index);
     return index;
+  }
+
+  replyActions(id) {
+    const { doc } = this;
+    const reply = element(doc, 'button', 'message-window-reply');
+    reply.title = 'Reply';
+    reply.setAttribute('aria-label', reply.title);
+    reply.append(glyph('reply', doc, 18));
+    const footerActions = element(doc, 'div', 'message-window-footer-actions');
+    const thumbs = element(doc, 'div', 'message-window-thumbs');
+    footerActions.append(thumbs, reply);
+    footerActions.onclick = event => event.stopPropagation();
+    thumbs.onclick = event => {
+      const control = event.target.closest('button[data-react=thumb]');
+      const moved = this.moved.get(id);
+      if (!control || control.getAttribute('aria-disabled') === 'true' || !moved || !this.current()) return;
+      this.thumb(moved.entry);
+    };
+    reply.onclick = () => this.reply(id, cardIn(this.moved.get(id)?.entry));
+    return { footerActions, thumbs };
   }
 
   canOpen() {
@@ -312,14 +320,15 @@ export class MessageWindows {
       width: saved?.width ?? 400, minWidth: this.minimumWidth(),
       height: Number.isFinite(saved?.height) ? saved.height : null,
       seen: Date.now(), folded: Boolean(saved?.folded),
-      foldedThrough: Number.isSafeInteger(saved?.foldedThrough) ? saved.foldedThrough : cover?.latest?.seq ?? 0,
+      foldedThrough: Number.isSafeInteger(saved?.foldedThrough) ? saved.foldedThrough : 0,
     };
     index.toggle = () => {
       this.closeAgentCard?.(panel);
       index.folded = !index.folded;
-      if (index.folded) index.foldedThrough = index.cover?.latest?.seq ?? index.thread?.at(-1)?.seq ?? 0;
+      if (index.folded && !index.cover) index.foldedThrough = index.thread?.at(-1)?.seq ?? 0;
       index.seen = Date.now();
-      this.paint(index);
+      if (index.cover && !index.folded) this.sync();
+      else this.paint(index);
       this.save();
     };
     title.onclick = event => {
@@ -367,9 +376,9 @@ export class MessageWindows {
 
   // Feed reconciliation keeps a reference in the old slot. The sheet it
   // paints is the same node the window is holding.
-  coverSlot(sheet, { rootId, section, name, cover, head, replies }) {
+  coverSlot(sheet, { rootId, section, name, cover }) {
     const key = coverKey(rootId), index = this.windows.get(key);
-    const data = { rootId, section, name, cover, sheet, head, replies, latest: null };
+    const data = { rootId, section, name, cover, sheet };
     this.coverSheets.set(sheet, data);
     const header = sheet.querySelector('.cover-header-content');
     if (header) header.dataset.coverWindowHandle = '';
@@ -388,7 +397,7 @@ export class MessageWindows {
     this.paintCoverMore(row?.querySelector('.message-window-more'), rootId);
     sheet.dataset.coverWindowSource = rootId;
     if (!index || section !== index.cover.section) return sheet;
-    if (index.cover.sheet !== sheet) index.body.replaceChildren(sheet);
+    if (index.cover.sheet !== sheet) index.body.prepend(sheet);
     index.cover = data;
     return index.line;
   }
@@ -403,13 +412,17 @@ export class MessageWindows {
     const { actions, body, footer } = index, doc = this.doc;
     index.more = this.moreButton(rootId, index);
     actions.prepend(index.more);
+    index.since = element(doc, 'h3', 'cover-window-since');
+    index.stream = element(doc, 'div', 'cover-window-messages');
+    index.references = new Map();
+    const replies = index.coverReplies = this.coverReplies(rootId, this.messages().values());
+    index.openedThrough = Number.isSafeInteger(saved?.openedThrough) ? saved.openedThrough : replies.at(-1)?.seq ?? 0;
+    index.priorUnread = new Set(Array.isArray(saved?.priorUnread)
+      ? saved.priorUnread : replies.filter(item => this.unread(item)).map(item => item.id));
     index.newest = element(doc, 'div', 'cover-window-newest');
     const dossier = element(doc, 'button', 'cover-window-open', 'Open dossier ›');
     dossier.onclick = () => {
       if (!this.current()) return;
-      index.foldedThrough = index.cover.latest?.seq ?? 0;
-      this.paint(index);
-      this.save();
       this.openDossier(rootId);
     };
     footer.append(index.newest, dossier);
@@ -423,10 +436,9 @@ export class MessageWindows {
     line.append(jump, back);
     index.line = line;
     const anchor = rect ?? sheet.getBoundingClientRect();
-    if (!saved) index.foldedThrough = null;
     this.add(index);
     sheet.replaceWith(line);
-    body.append(sheet);
+    body.append(sheet, index.since, index.stream);
     this.paint(index);
     this.place(index, { rect: anchor, point, saved, focus });
     return index;
@@ -436,7 +448,7 @@ export class MessageWindows {
     this.front(index);
     if (index.folded) {
       index.folded = false;
-      this.paint(index);
+      this.sync();
       this.save();
     }
     if (focus) index.title.focus({ preventScroll: true });
@@ -451,15 +463,8 @@ export class MessageWindows {
 
   paintCover(index) {
     this.paintCoverMore(index.more, index.id);
-    const { cover, name, head, replies } = index.cover, doc = this.doc;
-    let latest = null, fresh = 0;
-    for (const item of [head, ...replies]) {
-      if (item.id === index.id || !available(item)) continue;
-      if (!latest || item.seq > latest.seq) latest = item;
-      if (index.foldedThrough !== null && item.seq > index.foldedThrough && item.author_id !== this.viewer) fresh++;
-    }
-    index.foldedThrough ??= latest?.seq ?? 0;
-    index.cover.latest = latest;
+    const { cover, name } = index.cover, doc = this.doc;
+    const latest = index.coverReplies.at(-1);
     index.panel.setAttribute('aria-label', `Cover for ${name}`);
     const writer = cover.writer ?? cover.by;
     const author = writer ? this.nameOf(writer) : '';
@@ -467,7 +472,7 @@ export class MessageWindows {
     index.byline.textContent = author || 'Cover';
     index.preview.textContent = '· ' + name;
     index.title.setAttribute('aria-label', index.folded ? 'Expand cover window' : 'Fold cover window');
-    index.fresh.textContent = fresh ? `↩ ${fresh}` : '';
+    this.paintCoverReading(index);
     const newest = latest ? [latest.id, latest.sent_ms, this.nameOf(messageWriter(latest)), messagePreview(latest)] : null;
     const key = JSON.stringify(newest);
     if (key !== index.newestKey) {
@@ -493,6 +498,32 @@ export class MessageWindows {
       index.refreshKey = refreshKey;
     }
     if (index.refresh) index.refresh.hidden = index.folded;
+  }
+
+  coverReplies(root, messages) {
+    return Array.from(messages).filter(item => available(item) && item.topic_id === this.topicId && item.id !== root &&
+      item.stack_position?.root_id === root).sort((a, b) => a.seq - b.seq);
+  }
+
+  paintCoverReading(index) {
+    const messages = this.messages();
+    let count = 0;
+    for (const item of index.thread ?? []) {
+      const fresh = this.unread(messages.get(item.id) ?? item);
+      if (fresh) count++;
+      const moved = this.moved.get(item.id);
+      if (moved?.window === index) {
+        moved.entry.toggleAttribute('data-cover-window-new', fresh);
+        moved.newLabel.hidden = !fresh;
+      }
+    }
+    index.since.textContent = count ? `New since you looked · ${count}` : 'Since you looked';
+    index.since.hidden = !index.thread?.length;
+    index.fresh.textContent = count && index.folded ? `↩ ${count}` : '';
+  }
+
+  paintReading() {
+    for (const index of this.windows.values()) if (index.cover) this.paintCoverReading(index);
   }
 
   async loadHistory(index, cursor) {
@@ -552,8 +583,23 @@ export class MessageWindows {
     if (root) entry.dataset.floatingRoot = '';
     entry.dataset.stackContext = 'false';
     for (const name of ['folded', 'earlier', 'headOpen']) delete card.dataset[name];
-    this.moved.set(item.id, { window: index, entry, line, jump, root, feedHeight, feedScroll, feedRevision });
-    index.body.append(entry);
+    const record = { window: index, entry, line, jump, root, feedHeight, feedScroll, feedRevision };
+    if (index.cover) {
+      entry.dataset.coverWindowEntry = '';
+      record.feedParentVisible = card.hasAttribute('data-reply-parent-visible');
+      record.feedReplyEcho = card.hasAttribute('data-reply-echo');
+      delete card.dataset.replyEcho;
+      const footer = element(doc, 'div', 'cover-window-message-footer');
+      const { footerActions, thumbs } = this.replyActions(item.id);
+      const newLabel = element(doc, 'span', 'cover-window-new-label', 'new');
+      newLabel.hidden = true;
+      card.querySelector(':scope > .message-author')?.append(newLabel);
+      footer.append(footerActions);
+      entry.append(footer);
+      Object.assign(record, { footer, thumbs, newLabel });
+    }
+    this.moved.set(item.id, record);
+    (index.stream ?? index.body).append(entry);
     this.readSizes?.observe(entry);
     this.placeReply(item.id);
     if (focus) {
@@ -570,15 +616,29 @@ export class MessageWindows {
     this.moved.delete(id);
     if (moved.root) this.clearHeader(moved.window);
     this.readSizes?.unobserve(moved.entry);
+    if (moved.footer) {
+      const card = cardIn(moved.entry);
+      card.toggleAttribute('data-reply-parent-visible', moved.feedParentVisible);
+      card.toggleAttribute('data-reply-echo', moved.feedReplyEcho);
+      this.placeReply(id);
+      moved.footer.remove();
+      moved.newLabel.remove();
+    }
     delete moved.entry.dataset.floatingEntry;
     delete moved.entry.dataset.floatingRoot;
+    delete moved.entry.dataset.coverWindowEntry;
+    delete moved.entry.dataset.coverWindowNew;
+    delete moved.entry.dataset.coverWindowReply;
     if (moved.line.isConnected && this.entry(id) === moved.entry) {
       moved.line.replaceWith(moved.entry);
       const item = this.messages().get(id);
       if (item) this.paintAuthor?.(cardIn(moved.entry), item);
       if (moved.feedScroll && moved.feedRevision === revisionOf(this.messages().get(id)))
         cardIn(moved.entry).scrollTop = moved.feedScroll;
-    } else moved.line.remove();
+    } else {
+      moved.line.remove();
+      if (moved.window.cover) moved.entry.remove();
+    }
     this.placeReply(id);
     this.returned(id);
   }
@@ -592,7 +652,8 @@ export class MessageWindows {
     if (index.cover) {
       if (index.line.isConnected && index.cover.sheet.isConnected) index.line.replaceWith(index.cover.sheet);
       else index.line.remove();
-    } else for (const [entryId, moved] of this.moved) if (moved.window === index) this.returnCard(entryId);
+    }
+    for (const [entryId, moved] of this.moved) if (moved.window === index) this.returnCard(entryId);
     this.readSizes?.unobserve(index.body);
     index.panel.remove();
     this.layout();
@@ -615,7 +676,12 @@ export class MessageWindows {
     if (!record) return false;
     const { window: index, entry, root } = record;
     this.front(index);
-    if (index.folded) { index.folded = false; this.paint(index); this.save(); }
+    if (index.folded) {
+      index.folded = false;
+      if (index.cover) this.sync();
+      else this.paint(index);
+      this.save();
+    }
     if (!root) entry.scrollIntoView({ block: 'nearest' });
     if (focus) (root ? index.title : cardIn(entry)).focus({ preventScroll: true });
     return true;
@@ -633,13 +699,13 @@ export class MessageWindows {
     for (const index of this.windows.values()) {
       if (index.cover) {
         if (!index.cover.section.isConnected || !index.cover.sheet.isConnected) this.close(index.key);
-        else this.paint(index);
       } else if (!available(messages.get(index.id))) this.close(index.id);
     }
     const messageWindows = [...this.windows.values()].filter(index => !index.cover);
-    if (!messageWindows.length) return;
+    const coverWindows = [...this.windows.values()].filter(index => index.cover);
+    if (!messageWindows.length && !coverWindows.length) return;
     const replies = new Map();
-    for (const item of messages.values()) {
+    if (messageWindows.length) for (const item of messages.values()) {
       if (!item.reply_to || item.topic_id !== this.topicId || !available(item)) continue;
       const children = replies.get(item.reply_to) ?? [];
       children.push(item); replies.set(item.reply_to, children);
@@ -656,6 +722,19 @@ export class MessageWindows {
         }
       }
       index.thread = thread.sort((a, b) => a.seq - b.seq);
+    }
+    let rememberedUnread = false;
+    for (const index of coverWindows) {
+      index.coverReplies = this.coverReplies(index.id, messages.values());
+      index.thread = index.coverReplies.filter(item => {
+        if (item.seq > index.openedThrough || index.priorUnread.has(item.id)) return true;
+        if (!this.unread(item)) return false;
+        // An earlier page can supply unread replies after the cover opens.
+        index.priorUnread.add(item.id);
+        rememberedUnread = true;
+        return true;
+      });
+      for (const item of index.thread) if (!wanted.has(item.id)) wanted.set(item.id, index);
     }
     for (const [id, record] of this.moved) {
       if (wanted.get(id) === record.window && this.entry(id) === record.entry) continue;
@@ -678,6 +757,51 @@ export class MessageWindows {
       }
       this.paint(index);
     }
+    for (const index of coverWindows) this.paintCoverThread(index, wanted);
+    if (rememberedUnread) this.save();
+  }
+
+  paintCoverThread(index, wanted) {
+    const children = new Map(index.thread.map(item => [item.id, []])), roots = [];
+    for (const item of index.thread) {
+      const group = children.get(item.reply_to);
+      if (group) group.push(item);
+      else roots.push(item);
+    }
+    const pending = roots.map(item => [item, false]).reverse(), references = new Map();
+    let next = index.stream.firstElementChild;
+    while (pending.length) {
+      const [item, reply] = pending.pop();
+      const replies = children.get(item.id);
+      for (let at = replies.length - 1; at >= 0; at--) pending.push([replies[at], true]);
+      const name = this.nameOf(messageWriter(item));
+      let row;
+      if (wanted.get(item.id) === index) {
+        if (!this.moved.has(item.id)) {
+          const entry = this.materialize(item);
+          if (entry?.isConnected) this.move(index, item, entry);
+        }
+        const record = this.moved.get(item.id);
+        if (!record) continue;
+        cardIn(record.entry).toggleAttribute('data-reply-parent-visible', item.reply_to === index.id);
+        record.jump.textContent = `↗ ${name} · ${shownTime(item.sent_ms)} · In cover window`;
+        record.jump.title = 'Show message in its cover window';
+        this.paintThumb(record.thumbs, item);
+        row = record.entry;
+      } else if (this.moved.has(item.id)) {
+        row = index.references.get(item.id) ?? element(this.doc, 'button', 'message-window-jump cover-window-popped-out');
+        row.onclick = () => this.raise(item.id, true);
+        row.textContent = `↗ ${name} · ${shownTime(item.sent_ms)} · Popped out`;
+        references.set(item.id, row);
+      }
+      if (!row) continue;
+      row.toggleAttribute('data-cover-window-reply', reply);
+      if (row !== next) index.stream.insertBefore(row, next);
+      next = row.nextElementSibling;
+    }
+    for (const [id, row] of index.references) if (!references.has(id)) row.remove();
+    index.references = references;
+    this.paint(index);
   }
 
   paint(index) {
@@ -757,8 +881,9 @@ export class MessageWindows {
   }
 
   paintReaction(id) {
-    const index = this.windows.get(id), item = index && this.messages().get(id);
-    if (item) this.paintThumb(index.thumbs, item);
+    const thumbs = this.moved.get(id)?.thumbs ?? this.windows.get(id)?.thumbs;
+    const item = thumbs && this.messages().get(id);
+    if (item) this.paintThumb(thumbs, item);
   }
 
   paintUpdates() {

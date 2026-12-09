@@ -94,7 +94,7 @@ import { replyLine, paintReplyLine } from './replies.mjs';
 import { placeNewLine } from './unanswered.mjs';
 import { betweenOthers, foldCard, cardIn, foldedWordsRevision, paintFold, paintFoldWords, paintOwnNoteFold, opened } from './fold.mjs';
 import { MessageEditWriting, messageEditStore, mayEdit, revisionOf, wasEdited } from './message-edit-writing.mjs';
-import { MessageEdit } from './message-edit.mjs';
+import { MessageEdit, focusMessageEdit, messageEditPoint } from './message-edit.mjs';
 import { ownWithdrawnQuestion, withdrawalItem, paintWithdrawal, Withdrawals, learnWithdrawal } from './question-withdrawal.mjs';
 import { removalItem, paintRemoval, readRemoval, Removals } from './message-removal.mjs';
 import { cardClass, paintCardColor, defaultColor, messageColor, paneClass } from './author-colors.mjs';
@@ -162,7 +162,7 @@ import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { configureCoverActions, copyOfCover, coverOf, coverSheet } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
-import { drawnRevision, formatWords, redrawMessageWords } from './message-format.mjs';
+import { drawnRevision, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
@@ -1001,7 +1001,10 @@ function noteRead() {
       report.then(receipt => {
         if (views !== sourceViews || epoch !== listAccessEpoch || retired || registry?.disposed || topicUnavailable) return;
         const ids = sourceViews.confirmDossierReading(captured, receipt);
-        if (ids.length) feedOf().updateReading(ids);
+        if (ids.length) {
+          feedOf().updateReading(ids);
+          messageWindows?.paintReading();
+        }
       });
     }
     return report;
@@ -1597,22 +1600,32 @@ async function checkReplyTarget(editor, presentation, host,
     if (checkingReplyTarget === current) checkingReplyTarget = null;
   }
 }
-// A first body click opens its reply immediately. The next nearby click
-// opens the Reader (Edit for an editable own message), even while the first
-// read waits. The 890 timing and travel bounds keep drags out of this act.
+// Touch can still step from a card's reply to the Reader. On a desktop
+// the native click count distinguishes Edit from text selection.
 let editBodyClick = null, editPointer = null;
 const editClickControl = target => {
   const control = target?.closest?.('a, button, input, textarea, select, img, [contenteditable], [role="button"], .image-thumb, .feed-fence-copy, .message-bar, .stack-head, .fold-line, .replied-mark, .note-corner, .cover-refresh-glyph, .stack-new-action');
   // The card itself has role=button for Space; its body is still the body.
   return control && !control.classList.contains('message-card');
 };
-const editClickChoice = (id, card) => {
-  const item = views && feedMessages().get(id);
-  return item && messageMenuItems(item, null, card).find(choice => choice.label === 'Edit');
+const editClickDelay = 500;
+const desktopTextClick = event => editPointer?.type === 'mouse' && !editPointer.dragged &&
+  event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+  window.matchMedia('(hover:hover) and (pointer:fine)').matches;
+const cardEditWords = target => {
+  const words = target?.closest?.('.message-preview');
+  return words?.parentElement?.classList.contains('message-card') && !editClickControl(target) ? words : null;
 };
+function editAfterClicks(runEdit, words, abandoned) {
+  const gesture = readingGesture;
+  window.setTimeout(() => {
+    if (readingGesture === gesture && words.isConnected && !retired && !messageEdit) runEdit();
+    else abandoned?.();
+  }, editClickDelay);
+}
 const editClickMatches = event => {
   const first = editBodyClick;
-  return first && !retired && !event.defaultPrevented && event.button === 0 && event.detail > 0 && ['mouse', 'touch'].includes(editPointer?.type) && !editPointer.dragged &&
+  return first && !retired && !event.defaultPrevented && event.button === 0 && event.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
     !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
     (event.detail >= 2 || event.timeStamp >= first.time && event.timeStamp - first.time <= 400) &&
     Math.hypot(event.clientX - first.x, event.clientY - first.y) <= 6 &&
@@ -1641,6 +1654,22 @@ document.addEventListener('click', event => {
     run(() => openDestination({ kind: 'team', id: topic.workspace_id, ...(member ? { member } : {}) }, teamLink.textContent));
     return;
   }
+  const words = desktopTextClick(event) && cardEditWords(event.target);
+  if (words && event.detail > 0) {
+    const card = words.parentElement;
+    const readyReply = cardReplies?.shown(card.dataset.id);
+    const defer = (readyReply || mayEdit(feedMessages().get(card.dataset.id), editRights())) &&
+      !messageEdit && messageEditPoint(words, event.clientX, event.clientY);
+    if (defer || event.detail > 1) {
+      event.stopImmediatePropagation();
+      if (defer && event.detail === 1) {
+        const timing = readyReply ? null : beginTiming('reply_open');
+        const retire = () => timingCall(timing, 'retire', false);
+        editAfterClicks(() => { if (!card.onclick(event, timing)) retire(); }, words, retire);
+      }
+      return;
+    }
+  }
   const first = editBodyClick, choice = editClickMatches(event);
   editBodyClick = null;
   if (!choice) return;
@@ -1656,7 +1685,7 @@ document.addEventListener('click', event => {
   });
 }, true);
 function rememberEditBodyClick(id, card, event, opened) {
-  if (event?.detail > 0 && event.button === 0 && ['mouse', 'touch'].includes(editPointer?.type) && !editPointer.dragged &&
+  if (event?.detail > 0 && event.button === 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
       !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
       event.target?.closest?.('.message-preview')?.parentElement === card && !editClickControl(event.target)) {
     const first = editBodyClick = { id, card, x: event.clientX, y: event.clientY, time: event.timeStamp, opened, shown: null };
@@ -2192,7 +2221,11 @@ const messageCards = {
       // A reply can live in the card: its controls must not be inside a
       // native button. Return remains the message menu's; Space opens it.
       const card = adoption?.card ?? node('div'); card.tabIndex = 0; card.setAttribute('role', 'button');
-      card.onclick = () => run(() => cardReplies?.shown(item.id) ? openMessageReader(item.id, card) : replyInCard(item.id, card));
+      card.onclick = (_event, timing) => run(() => {
+        if (!cardReplies?.shown(item.id)) return replyInCard(item.id, card, timing);
+        timingCall(timing, 'retire', false);
+        return openMessageReader(item.id, card);
+      });
       card.addEventListener('keydown', event => {
         if (event.target !== card || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
         if (event.key === ' ') { event.preventDefault(); if (!event.repeat) card.click(); }
@@ -2214,7 +2247,7 @@ const messageCards = {
       card.addEventListener('pointerup', sourceTravel);
       card.addEventListener('pointercancel', () => { if (sourcePress) sourcePress.dragged = true; });
       const open = card.onclick;
-      card.onclick = event => {
+      card.onclick = (event, timing) => {
         if (event?.target?.closest?.('#reader, .card-reply-composer')) return;
         if (event?.target?.closest?.('.message-pop-out')) return;
         if (event?.detail > 0 && sourcePress?.dragged) return;
@@ -2233,7 +2266,7 @@ const messageCards = {
         // In a dossier a press on a message's header folds it; its words open it (item 471).
         if (headerClick($('messages'), messageEntries.get(item.id), event)) return;
         if (name && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
-        const opened = open(event);
+        const opened = open(event, timing);
         rememberEditBodyClick(item.id, card, event, opened);
         return opened;
       };
@@ -2965,6 +2998,7 @@ function paintReadChanges(ids) {
     for (const id of ids) paintCardReading(id, messages);
     feedOf().updateReading(ids);
     paintMessageUpdates(ids);
+    messageWindows?.paintReading();
   });
 }
 function clearVisitNew(id) {
@@ -3934,13 +3968,9 @@ function syncCardReplies() {
 }
 async function openMessageReader(id, card) {
   const fromCardReply = cardReplies?.from(id) ?? false;
-  const p = await openSource({ kind: 'message', id }, card, marks.capture(id), 'reply', null, { fromCardReply });
-  if (p && registry.current === p && reader.dialog.open && !p.sourceUnavailable)
-    await readerMessageMenuItems(p).find(choice => choice.label === 'Edit')?.act();
-  return p;
+  return openSource({ kind: 'message', id }, card, marks.capture(id), 'reply', null, { fromCardReply });
 }
-async function replyInCard(id, card) {
-  const timing = beginTiming('reply_open');
+async function replyInCard(id, card, timing = beginTiming('reply_open')) {
   const request = ++cardReplyRequest, readerRequest = opening;
   let entry = messageEntries.get(id);
   if (!card?.getClientRects?.().length) entry = stackFeed?.land(id) ?? entry;
@@ -4712,7 +4742,8 @@ function readerTextEdit(event) {
   const body = $('source-body'), target = event.target;
   if (!reader.dialog.open || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
       target === body || !body.contains(target) || target.closest('a, button, input, textarea, select, [contenteditable], [role="button"], img, svg')) return null;
-  return readerMessageMenuItems(registry.current).find(item => item.label === 'Edit');
+  const p = registry.current, ref = p?.source?.source_ref;
+  return ref?.kind === 'message' && !p.sourceUnavailable && editableReaderSource(p.source) ? p : null;
 }
 function openReaderMenu() {
   openReaderMenuAt();
@@ -4826,6 +4857,8 @@ function learnMessageRemoval({ message_id, removal }) {
 // Who may edit which message here (message-edit-writing.mjs, mayEdit).
 const updateContext = topicId => ({ viewer: bootstrap.actor, nameOf: displayActor, topicId });
 const editRights = () => ({ actor: bootstrap.actor, actorKind: bootstrap.actor_kind, unavailable: topicUnavailable, reached: outcomeReached });
+const editableReaderSource = source => source?.source_ref?.kind === 'message' &&
+  mayEdit({ author_id: source.author, removal: source.removal }, editRights());
 // What an Edit chosen from a message's ⋯ gives the focus back to: its card,
 // or the line it is folded to, rather than the bar's ⋯, which goes with the light.
 function editOpener(item, anchor) {
@@ -4842,7 +4875,7 @@ function makeMessageEditWriting(id, source, store) {
       return { revision: revisionOf(latest), body: latest.body };
     } });
 }
-async function editMessageInCard(id) {
+async function editMessageInCard(id, point = null) {
   if (messageEdit) return;
   const shownTopicId = topic?.id, shownViews = views, access = listAccessEpoch, gesture = readingGesture;
   // The send can refresh the topic header and replace the visible row while
@@ -4870,7 +4903,7 @@ async function editMessageInCard(id) {
     await writing.start();
     if (!ownsOpening()) { await writing.abandon({ keepDraft: true }); return; }
 
-    let card;
+    let card, view;
     const host = node('div', null, 'message-edit message-edit-in-card');
     host.setAttribute('role', 'group');
     host.setAttribute('aria-label', 'Edit your message');
@@ -4878,16 +4911,31 @@ async function editMessageInCard(id) {
       const entry = messageEntries.get(id);
       if (!messageWindows?.isMoved(id) && !revealPendingQuestion(entry)) reveal(entry, { full: true, open: true });
       card = opened(messageEntries.get(id));
-      card.querySelector(':scope > .message-preview').before(host);
+      const words = card.querySelector(':scope > .message-preview');
+      const scroller = card.closest('.message-window-body');
+      const scrollTop = scroller?.scrollTop;
+      view = new MessageEdit({ host, writing, words, doc: document,
+        cancel: () => leaveEdit(session), done: state => run(() => finishEdit(session, state)) });
+      view.field.removeAttribute('id');
+      const marker = words.querySelector('.reply-echo-marker');
+      if (marker?.getClientRects().length) {
+        const line = words.getBoundingClientRect(), button = marker.getBoundingClientRect();
+        const style = window.getComputedStyle(marker);
+        const end = style.direction === 'rtl' ? line.right - button.left : button.right - line.left;
+        view.field.style.textIndent = `${end + parseFloat(style.marginInlineEnd)}px`;
+        host.style.setProperty('--edit-marker-x', `${button.left - line.left}px`);
+        host.style.setProperty('--edit-marker-y', `${button.top - line.top}px`);
+        host.append(marker);
+        session.replyMarker = marker;
+      }
+      words.before(host);
       card.dataset.cardEdit = '';
+      if (scrollTop) scroller.scrollTop = scrollTop;
     });
     menu?.paintBar();
     session.host = host;
     session.opener = card;
     session.focusGesture = gesture;
-    const view = new MessageEdit({ host, writing, doc: document,
-      cancel: () => leaveEdit(session), done: state => run(() => finishEdit(session, state)) });
-    view.field.removeAttribute('id');
     host.addEventListener('click', event => {
       session.focusGesture = readingGesture;
       event.stopPropagation();
@@ -4903,8 +4951,7 @@ async function editMessageInCard(id) {
       }
     });
     status('');
-    view.field.focus();
-    view.field.setSelectionRange(view.field.value.length, view.field.value.length);
+    focusMessageEdit(view.field, point);
     await writing.resume();
   } catch (error) {
     if (ownsOpening()) status(error);
@@ -4919,7 +4966,7 @@ async function editMessageInCard(id) {
 }
 // The Reader's More menu edits its current source. When a source has no feed
 // card here, open its Reader first so the existing edit controls can show it.
-async function editMessage(id, opener) {
+async function editMessage(id, opener, point = null) {
   if (messageEdit) return;
   const shown = () => reader.dialog.open && registry.current?.source?.source_ref?.kind === 'message' &&
     registry.current.source.source_ref.id === id && !registry.current.sourceUnavailable;
@@ -4937,9 +4984,10 @@ async function editMessage(id, opener) {
   try { await writing.load(); await writing.start(); } catch (error) { messageEdit = null; writing.close(); reader.notice(error); return; }
   // The Reader moved on while Core answered: the session it opened is closed again, once.
   if (!shown() || !registry.isSourceCurrent(p)) { messageEdit = null; await writing.abandon(); writing.close(); return; }
-  const view = new MessageEdit({ host: $('message-edit'), writing, doc: document, done: state => run(() => finishEdit(session, state)) });
+  const view = new MessageEdit({ host: $('message-edit'), writing, words: reader.sourceBody, doc: document,
+    done: state => run(() => finishEdit(session, state)) });
   reader.notice('');
-  reader.startEdit({ field: view.field, save: () => run(() => writing.save()), leave: ({ closing = false } = {}) => leaveEdit(session, { closing }) });
+  reader.startEdit({ field: view.field, point, save: () => run(() => writing.save()), leave: ({ closing = false } = {}) => leaveEdit(session, { closing }) });
   try { await writing.resume(); }
   catch (error) { if (messageEdit === session) { reader.notice(error); await writing.abandon(); leaveEdit(session); } }
 }
@@ -4962,6 +5010,8 @@ function leaveEdit(session, { closing = false } = {}) {
       session.writing.serial.then(() => session.writing.close());
     }
     const remove = () => {
+      const words = session.opener?.querySelector(':scope > .message-preview');
+      if (words && session.host?.contains(session.replyMarker)) placeInlineReplyMarker(words, session.replyMarker);
       session.host?.remove();
       if (session.opener) delete session.opener.dataset.cardEdit;
     };
@@ -6734,7 +6784,7 @@ async function initialize() {
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
-    images: topicImages, imageBytes, pageImage, notebookPictureMenu, displayRules,
+    images: topicImages, imageBytes, pageImage, notebookPictureMenu, displayRules, editableSource: editableReaderSource,
     cancelOpen: () => registry.cancelOpen(),
     noticeSurface: placeUpdateStatus,
     messageChanges: () => messageChanges, toggleMessageChanges,
@@ -7108,15 +7158,32 @@ async function initialize() {
     openReaderMenuAt({ x: event.clientX, y: event.clientY }, host);
   });
   window.addEventListener('pagehide', cancelReaderHold);
-  $('source-body').addEventListener('mousedown', event => {
-    if (event.detail === 2 && readerTextEdit(event)) event.preventDefault();
-  });
-  $('source-body').addEventListener('dblclick', event => {
-    const edit = event.detail === 2 && readerTextEdit(event);
+  const editText = event => {
+    if (event.detail !== 2 || event.defaultPrevented || !desktopTextClick(event) || messageEdit) return null;
+    const p = readerTextEdit(event);
+    const words = p ? reader.sourceBody : cardEditWords(event.target);
+    if (!words) return null;
+    const id = p ? p.source.source_ref.id : words.parentElement.dataset.id;
+    if (!p && (reader.dialog.open || !mayEdit(feedMessages().get(id), editRights()))) return null;
+    const point = messageEditPoint(words, event.clientX, event.clientY);
+    if (!point) return null;
+    return { words, act: () => {
+      if (!p) run(() => editMessageInCard(id, point));
+      else if (registry.isSourceCurrent(p)) run(() => editMessage(id, readerMore, point));
+    } };
+  };
+  document.addEventListener('mousedown', event => {
+    if (editText(event)) event.preventDefault();
+  }, true);
+  document.addEventListener('dblclick', event => {
+    const edit = editText(event);
     if (!edit) return;
     event.preventDefault(); event.stopPropagation();
-    window.getSelection()?.removeAllRanges(); edit.act();
-  });
+    editAfterClicks(() => {
+      window.getSelection()?.removeAllRanges();
+      edit.act();
+    }, edit.words);
+  }, true);
   $('reader-star').onclick = () => starFromReader();
   $('reader-aside').onclick = () => asideFromReader();
   const cancelDossierHold = menuDoor($('messages'), target => {

@@ -1169,8 +1169,9 @@ test('the edit mode paints each state: its words, its controls and what it says'
   const { w, core } = await opened();
   const view = new MessageEdit({ host, writing: w, done: state => ended.push(state), doc });
   assert.equal(view.here.hidden, true, 'Edit here only when another device holds the edit');
-  const shown = () => ({ status: view.status.textContent, save: view.save.disabled, retry: !view.retry.hidden, conflict: !view.conflictBox.hidden, readOnly: view.field.readOnly });
-  assert.deepEqual(shown(), { status: '', save: false, retry: false, conflict: false, readOnly: false }, 'normal editing');
+  const shown = () => ({ status: view.status.textContent || view.status.text, save: view.save.disabled, retry: !view.retry.hidden, conflict: !view.conflictBox.hidden, readOnly: view.field.readOnly });
+  assert.deepEqual(shown(), { status: SAY.draft, save: false, retry: false, conflict: false, readOnly: false }, 'normal editing');
+  assert.equal(view.status.title, SAY.draft);
   view.field.value = '  '; view.field.listeners.input();
   assert.equal(shown().save, true, 'empty: Save is off');
   view.field.value = 'Ship 228 tomorrow'; view.field.listeners.input();
@@ -1191,9 +1192,9 @@ test('the edit mode paints each state: its words, its controls and what it says'
   assert.equal(w.edit('Words typed meanwhile'), false, 'uncertain: the words stay as sent');
   core.editElsewhere('Their words');
   await w.retry();
-  assert.deepEqual(shown(), { status: '', save: true, retry: false, conflict: true, readOnly: false }, 'conflict');
+  assert.deepEqual(shown(), { status: SAY.conflict, save: true, retry: false, conflict: true, readOnly: false }, 'conflict');
   assert.equal(view.savedWords.textContent, 'Their words');
-  assert.equal(view.conflictTitle.textContent, 'This message was edited elsewhere');
+  assert.equal(view.conflictBox.getAttribute('aria-label'), SAY.conflict);
   view.mine.onclick(); await new Promise(resolve => setTimeout(resolve, 0)); await w.serial;
   assert.deepEqual(ended, ['saved'], 'saved ends the edit mode');
   // Cancel ends it too, with no Save, and closes the session once.

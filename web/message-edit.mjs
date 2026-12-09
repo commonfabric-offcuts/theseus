@@ -18,8 +18,33 @@
 // - empty: Save is off while a message with no images is blank.
 // Saved, Cancel, Use saved and words saved unchanged end it (done).
 import { ENDED } from './message-edit-writing.mjs';
+import { drawnText, sourcePosition } from './message-format.mjs';
+
+export function messageEditPoint(words, x, y) {
+  const doc = words.ownerDocument;
+  const caret = doc.caretPositionFromPoint?.(x, y);
+  const range = caret ? null : doc.caretRangeFromPoint?.(x, y);
+  const node = caret?.offsetNode ?? range?.startContainer;
+  const offset = caret?.offset ?? range?.startOffset;
+  if (node?.nodeType !== 3 || !words.contains(node)) return null;
+  const line = doc.createRange();
+  line.selectNodeContents(node);
+  if (![...line.getClientRects()].some(rect => rect.width && x >= rect.left - 1 && x <= rect.right + 1 &&
+      y >= rect.top && y <= rect.bottom)) return null;
+  return { text: drawnText(words), offset: sourcePosition(node, offset, false, false) };
+}
+
+export function focusMessageEdit(field, point = null) {
+  const normalized = text => text.replace(/\r\n?/g, '\n');
+  const text = typeof point?.text === 'string' ? normalized(point.text) : null;
+  const at = text !== null && Number.isSafeInteger(point.offset) && field.value.startsWith(text)
+    ? normalized(point.text.slice(0, point.offset)).length : field.value.length;
+  field.focus({ preventScroll: true });
+  field.setSelectionRange(at, at);
+}
 
 export const SAY = {
+  draft: 'Editing · kept as a draft',
   saving: 'Saving…',
   conflict: 'This message was edited elsewhere',
   uncertain: 'Not known whether this was saved: Theseus did not confirm it.',
@@ -32,45 +57,57 @@ export const SAY = {
 export class MessageEdit {
   // host: the element the mode is drawn in. done(state): it ended, as saved,
   // unchanged, cancelled or discarded.
-  constructor({ host, writing, cancel = () => writing.cancel(), done = () => {}, doc = globalThis.document }) {
+  constructor({ host, writing, words, cancel = () => writing.cancel(), done = () => {}, doc = globalThis.document }) {
     Object.assign(this, { host, writing, done, doc });
     const node = (tag, className, text) => { const el = doc.createElement(tag); if (className) el.className = className; if (text !== undefined) el.textContent = text; return el; };
     const control = (text, act, className = '') => { const el = node('button', className, text); el.type = 'button'; el.dataset.act = act; return el; };
     this.field = node('textarea', 'message-edit-field');
     this.field.id = 'message-edit-field';
+    this.field.rows = 1;
     this.field.setAttribute('aria-label', 'Your message');
     this.field.value = writing.value;
+    if (words && doc.defaultView) {
+      const style = doc.defaultView.getComputedStyle(words);
+      for (const key of ['fontFamily', 'fontSize', 'fontStyle', 'fontWeight', 'fontStretch', 'fontFeatureSettings',
+        'fontKerning', 'lineHeight', 'letterSpacing', 'wordSpacing', 'tabSize', 'textIndent', 'direction']) {
+        this.field.style[key] = style[key];
+      }
+    }
     this.field.addEventListener('input', () => { writing.edit(this.field.value); writing.touch(); });
     // A touch of the field renews Core's hold on the message (message-edit-writing.mjs, touch).
     for (const name of ['keydown', 'focus', 'pointerdown']) this.field.addEventListener(name, () => writing.touch());
     this.conflictBox = node('div', 'message-edit-conflict');
     this.conflictBox.setAttribute('role', 'group');
-    this.conflictTitle = node('p', 'message-edit-conflict-title', SAY.conflict);
+    this.conflictBox.setAttribute('aria-label', SAY.conflict);
     this.savedWords = node('pre', 'message-edit-saved');
     this.mine = control('Save mine', 'mine'); this.useSaved = control('Use saved', 'saved');
     this.mine.title = 'Save your words over the newer revision'; this.useSaved.title = 'Let your words go and keep the saved message';
     this.mine.onclick = () => writing.resolve(true);
     this.useSaved.onclick = () => writing.resolve(false);
-    this.conflictBox.append(this.conflictTitle, this.savedWords, this.mine, this.useSaved);
+    this.conflictBox.append(this.savedWords, this.mine, this.useSaved);
     this.status = node('span', 'message-edit-status');
     this.status.setAttribute('role', 'status');
+    this.draftDetail = node('span', 'message-edit-draft-detail', '· kept as a draft');
     this.retry = control('Try again', 'retry');
     this.retry.onclick = () => writing.retry();
     this.here = control('Edit here', 'here', 'quiet');
     this.here.title = 'Take the edit back to this device';
     this.here.onclick = () => writing.retake();
-    this.cancel = control('Cancel', 'cancel');
+    this.cancel = control('Esc Cancel', 'cancel');
+    this.cancel.setAttribute('aria-label', 'Cancel');
     this.cancel.title = 'Cancel the edit: the message stays as it was';
     this.cancel.onclick = cancel;
-    this.save = control('', 'save', 'primary');
-    const keys = node('span', 'message-edit-keys', '⌘↵'); keys.setAttribute('aria-hidden', 'true');
-    this.save.append('Save', ' ', keys);
+    this.save = control('⌘↵ Save', 'save');
     this.save.setAttribute('aria-label', 'Save the edit');
     this.save.title = 'Save the edit (⌘ Return)';
     this.save.onclick = () => writing.save();
-    const bar = node('div', 'message-edit-bar');
-    bar.append(this.status, this.here, this.retry, this.cancel, this.save);
-    host.replaceChildren(this.field, this.conflictBox, bar);
+    const feedback = node('div', 'message-edit-feedback');
+    feedback.append(this.status, this.here, this.retry);
+    const actions = node('div', 'message-edit-actions');
+    actions.append(this.cancel, this.save);
+    this.bar = node('div', 'message-edit-bar');
+    this.bar.append(feedback, actions);
+    host.replaceChildren(this.field, this.conflictBox, this.bar);
     this.ended = false;
     writing.changed = () => this.paint();
     this.paint();
@@ -94,10 +131,24 @@ export class MessageEdit {
     const pendingAgain = state === 'uncertain' || state === 'busy' || state === 'failed';
     this.retry.hidden = !pendingAgain;
     this.here.hidden = !w.elsewhere || w.readOnly;
-    this.status.textContent = state === 'saving' ? SAY.saving : state === 'uncertain' ? SAY.uncertain : state === 'busy' ? SAY.busy
+    this.status.classList.toggle('message-edit-conflict-title', state === 'conflict');
+    const status = state === 'conflict' ? SAY.conflict : state === 'saving' ? SAY.saving
+      : state === 'uncertain' ? SAY.uncertain : state === 'busy' ? SAY.busy
       : state === 'failed' ? `Not saved: ${w.error}` : state === 'refused' ? w.error
       : w.journalError ? `This device could not keep the edit: ${w.journalError}` : w.elsewhere ? SAY.elsewhere
-      : state === 'editing' && w.dirty ? (w.confirmed ? SAY.confirmed : SAY.kept) : '';
+      : state === 'editing' && w.dirty ? (w.confirmed ? SAY.confirmed : SAY.kept) : SAY.draft;
+    const showDraft = status === SAY.draft;
+    this.bar.toggleAttribute('data-draft-label', showDraft);
+    if (showDraft) {
+      if (this.status.textContent !== SAY.draft) {
+        this.status.textContent = '';
+        this.status.replaceChildren('Editing ', this.draftDetail);
+      }
+      this.status.title = SAY.draft;
+    } else {
+      if (this.status.textContent !== status) this.status.textContent = status;
+      this.status.removeAttribute('title');
+    }
     this.status.dataset.state = w.elsewhere && state === 'editing' ? 'elsewhere' : state;
     // Save is the one way to send: off while sending, while the words are
     // blank, in a conflict (its own choices stand in), after a refusal that
