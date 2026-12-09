@@ -31,7 +31,7 @@ try {
     attachments: [{ name: 'Garden.png', png: [800, 540] }] });
   assert.equal(image.status, 'committed', JSON.stringify(image));
   const cover = await control({ method: 'stack_act', kind: 'stack.cover',
-    sender: agent, message_id: image.result.message_id, operation_id: '711-cover',
+    sender: actor, message_id: image.result.message_id, operation_id: '711-cover',
     args: { nature: 'Build', stands: 'The live garden notebook.', payload: {
       kind: 'page', text: 'Open the garden note', message_id: image.result.message_id,
       link: origin + '/?topic=t1&page=' + one,
