@@ -516,8 +516,8 @@ export class PeoplePanel {
     const nameNode = named ?? element('span', { ...(this.pill ? { className: 'pill-name' } : {}), textContent: id });
     const chip = element('span', { className }, nameNode);
     chip.nameNode = nameNode;
-    if (badge) chip.append(badge);
     if (light) chip.append(element('span', { className: 'wake-light', textContent: ` · ${light}` }));
+    if (badge) chip.append(badge);
     if (removable) {
       const out = element('button', { type: 'button', textContent: '×', ...(this.pill ? { className: 'pill-remove' } : {}) });
       out.setAttribute('aria-label', `Remove ${id}`);
