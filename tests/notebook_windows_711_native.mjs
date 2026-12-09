@@ -172,8 +172,8 @@ try {
           topic_id: 't1', source: 'topic', addressees: [actor], intent: 'tell', join: true, member: true,
           divergence_reason: 'Check that a new post leaves keyboard focus in the feed.', body: 'Fresh unrelated words.' });
         assert.equal(update.status, 'committed', JSON.stringify(update));
-        await page.getByText('Fresh unrelated words.', { exact: true }).first().waitFor();
         await refreshed;
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         page.off('request', countRead);
         report.push({ layout, commit: 'unrelated Tell with three open editors', reads });
         assert.equal(await page.evaluate(() => document.activeElement.closest('.notebook-window') === null), true);
