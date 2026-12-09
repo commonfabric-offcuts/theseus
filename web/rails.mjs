@@ -11,8 +11,10 @@ import { arrowReach, onNothing } from './arrow-reach.mjs';
 import { RailHotkeys } from './rail-hotkeys.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { openMessageMenu } from './message-menu.mjs';
+import { isPeopleSessionChange, readPeopleSessionMarker } from './people-session-change.mjs';
 
 const storage = win => { try { return win.localStorage; } catch { return null; } };
+const tabStorage = win => { try { return win.sessionStorage; } catch { return null; } };
 
 export const shell = host;
 
@@ -35,9 +37,15 @@ shell.extend((doc, win) => {
   }
   const outline = doc.getElementById('outline'), things = doc.getElementById('things');
   if (outline) {
-    const rail = new OutlineRail({ host: outline, listen, open: (target, title) => shell.open(target, title), read: (name, args, readClass, current) => shell.view(name, args, readClass, current), storage: storage(win) });
+    const rail = new OutlineRail({ host: outline, listen, open: (target, title) => shell.open(target, title), read: (name, args, readClass, current) => shell.view(name, args, readClass, current), storage: storage(win),
+      tabStorage: tabStorage(win), sessionMarker: () => readPeopleSessionMarker(win), sessionFenced: () => shell.peopleFenced });
     shell.follow(rail);
-    listen(doc, 'visibilitychange', () => rail.shown());
+    listen(doc, 'visibilitychange', () => {
+      if (doc.visibilityState === 'hidden') rail.saveSnapshot();
+      rail.shown();
+    });
+    listen(win, 'pagehide', () => rail.saveSnapshot());
+    listen(win, 'storage', event => { if (isPeopleSessionChange(event)) rail.clearSnapshot(); });
     panes.outline = rail;
     // The phone's drawer opens on the outline's place (rail-drawer.mjs).
     shell.drawerFocus = () => rail.drawerOpened();

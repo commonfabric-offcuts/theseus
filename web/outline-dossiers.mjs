@@ -144,6 +144,32 @@ export class OutlineDossiers {
     this.viewport?.disconnect();
     for (const state of this.states.values()) state.box.remove();
     this.states.clear();
+    this.saved = null;
+  }
+  snapshot(known) {
+    return [...this.states.values()].filter(state => known.has(state.id) && state.loaded && !state.error).map(state => ({
+      id: state.id, next: state.next,
+      stars: state.stars.map(star => this.pageStars
+        ? { topic_id: star.topic_id, star: star.star, item_id: star.item_id, title: star.title, owner_scope: star.owner_scope }
+        : { topic_id: star.topic_id, star: star.star, dossier: {
+          id: star.dossier.id, name: dossierTitle(star.dossier), unread: star.dossier.unread, addressed: star.dossier.addressed,
+          oldest_unread: star.dossier.oldest_unread?.id ? { id: star.dossier.oldest_unread.id } : undefined,
+          removal: star.dossier.removal?.kind === 'retracted' ? { kind: 'retracted' } : undefined,
+        } }),
+    }));
+  }
+  restore(snapshot, topics) {
+    this.saved = new Map();
+    if (!Array.isArray(snapshot)) return;
+    for (const state of snapshot) {
+      if (!topics.has(state?.id) || !Array.isArray(state.stars) ||
+          !(state.next === null || Number.isSafeInteger(state.next)) ||
+          state.stars.some(star => star?.topic_id !== state.id || !Number.isSafeInteger(star.star) ||
+            (this.pageStars ? typeof star.item_id !== 'string' || !star.item_id || (star.title != null && typeof star.title !== 'string') ||
+              (star.owner_scope != null && (!['topic', 'workspace'].includes(star.owner_scope.kind) || typeof star.owner_scope.id !== 'string' || !star.owner_scope.id))
+              : typeof star.dossier?.id !== 'string' || !star.dossier.id || typeof star.dossier.name !== 'string'))) continue;
+      this.saved.set(state.id, state);
+    }
   }
   clearRecoveries() {
     this.recoveries?.clear(); this.unhear?.(); this.unhear = null;
@@ -180,11 +206,13 @@ export class OutlineDossiers {
     });
   }
   parents() {
-    const parents=[...this.outline.list.querySelectorAll('a[data-topic-id]')].filter(el => el.getClientRects().length && !el.closest('[inert]'));
+    const parents = [...this.outline.list.querySelectorAll('a[data-topic-id]')].filter(el =>
+      (el.getClientRects().length && !el.closest('[inert]')) ||
+      (this.saved?.has(el.dataset.topicId) && !el.closest('[hidden], details:not([open])')));
     return [...new Map(parents.map(parent => [parent.dataset.topicId, parent])).values()];
   }
   sync() {
-    if (!this.outline.handles || this.outline.starsPaused) return;
+    if (!this.outline.handles || this.outline.starsPaused && !this.saved?.size) return;
     const parents = this.parents(), ids = new Set(parents.map(el => el.dataset.topicId));
     for (const [id, state] of this.states) {
       if (!ids.has(id) && state.visible) {
@@ -197,11 +225,17 @@ export class OutlineDossiers {
     for (const parent of parents) {
       const id = parent.dataset.topicId;
       let state = this.states.get(id);
+      const saved = this.saved?.get(id);
       if (!state) {
         const box = this.outline.doc.createElement('div');
         box.className = 'ol-dossiers' + (this.pageStars?' ol-pages':''); box.dataset.parentTopicId = id;
         state = {id, box, stars:[], next:null, extent:null, links:new Map(), loaded:false, busy:null, error:null};
         this.states.set(id, state);
+        if (saved) {
+          this.saved.delete(id);
+          Object.assign(state, { stars: saved.stars, next: saved.next, extent: saved.stars.at(-1)?.star ?? null,
+            loaded: true, stale: true });
+        }
       }
       if (!state.visible || state.parent !== parent) {
         const returned = state.visible === false;
@@ -212,8 +246,10 @@ export class OutlineDossiers {
         state.inViewport = !this.viewport;
         this.viewport?.observe(parent);
       }
+      if (saved) this.paint(state);
       if (state.inViewport || state.pendingMore) this.reveal(state);
       else if (state.loaded || state.error) this.place(state);
+      if (saved && this.outline.starsPaused) this.place(state);
     }
     return parents;
   }
@@ -473,5 +509,6 @@ export class OutlineDossiers {
     for (let i=0;i<nodes.length;i++) if(state.box.children[i]!==nodes[i]) state.box.insertBefore(nodes[i],state.box.children[i]??null);
     for (const node of [...state.box.children]) if(!nodes.includes(node)) node.remove();
     state.box.dataset.loaded = String(state.loaded);
+    this.outline.scheduleSnapshot?.();
   }
 }
