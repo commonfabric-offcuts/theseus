@@ -627,9 +627,9 @@ changed, and revise against the new revision. `notes` marks a page
 `[changed since you read revision N]` when it moved on after you read it;
 `note read` records the revision it prints, so reading the page as it stands
 clears the mark.
-Use the Markdown printed by `note link` or `link` in your message or
-reply. For a cover payload, give `--link` the destination ID or the query
-link returned by the command.
+Generate links with `note link` or `link` and paste their Markdown output
+into your message or reply. For a cover payload, give `--link` the
+destination ID or the query link returned by the command.
 
 You may write a topic's pages while you take part in it, and an outcome's
 while you are on its team; `--json` says so as `reader_may_write`. A page a

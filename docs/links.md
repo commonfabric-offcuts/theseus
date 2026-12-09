@@ -78,8 +78,8 @@ to copy Markdown with the destination's name. The read-only
 The kinds are `topic`, `message` and `page`. A revision applies to a page.
 It uses the same access rules as opening the destination.
 
-On send and edit, Core checks authored links to internal places for the
-writer and recipients. It stores a root query written as `/?…` in the
+On send and edit, Core checks named links and bare web addresses to internal
+places for the writer and recipients. It stores a root query written as `/?…` in the
 portable `?…` form. An invalid or unreadable destination refuses the write
 with `LINK_UNOPENABLE`. A refusal names a recipient who cannot open a
 destination the writer can read. Core recognizes the configured listener

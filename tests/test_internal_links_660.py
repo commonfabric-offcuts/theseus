@@ -1,4 +1,6 @@
 """Authored Theseus links through the bound CLI and Core writes."""
+import json
+from pathlib import Path
 from unittest import mock
 
 import test_agent_verbs
@@ -56,19 +58,25 @@ class InternalLinkCase(test_agent_verbs.AgentVerbCase):
                                    scope={"kind": "topic", "id": "t-private"}))
         words = "[Private plan](?topic=t-private&page=n-private)"
         before = self.public_state()
-        code, _, err = self.post(words, "--tells", "agent-b")
-        self.assertEqual(code, 2, err)
-        self.assertIn("LINK_UNOPENABLE", err)
-        self.assertIn("Recipient agent-b", err)
-        self.assertEqual(self.public_state(), before)
+        self.store.register_link_origins(["https://ours.example"])
+        bare = "See (https://ours.example/?topic=t-private&page=n-private)."
+        for link in (words, bare):
+            with self.subTest(link=link):
+                code, _, err = self.post(link, "--tells", "agent-b")
+                self.assertEqual(code, 2, err)
+                self.assertIn("LINK_UNOPENABLE", err)
+                self.assertIn("Recipient agent-b", err)
+                self.assertEqual(self.public_state(), before)
 
         code, _, err = self.post("Public update", "--tells", "agent-b")
         self.assertEqual(code, 0, err)
         sent = self.latest()[0]
-        code, _, err = self.run_cli("edit", sent, "--expected", "1", words)
-        self.assertEqual(code, 2, err)
-        self.assertIn("Recipient agent-b", err)
-        self.assertEqual(self.source({"kind": "message", "id": sent})["body"], "Public update")
+        for link in (words, bare):
+            with self.subTest(link=link):
+                code, _, err = self.run_cli("edit", sent, "--expected", "1", link)
+                self.assertEqual(code, 2, err)
+                self.assertIn("Recipient agent-b", err)
+                self.assertEqual(self.source({"kind": "message", "id": sent})["body"], "Public update")
         result = self.run_cli("edit", sent, "--expected", "1", "[Open](/?topic=t1)")
         self.assertEqual(result[0], 0, result[2])
         self.assertEqual(self.source({"kind": "message", "id": sent})["body"], "[Open](?topic=t1)")
@@ -76,14 +84,16 @@ class InternalLinkCase(test_agent_verbs.AgentVerbCase):
     def test_validates_internal_routes_and_keeps_external_and_literal_words(self):
         name = "[Named](?topic=topic)"
         other = "[Outside](https://example.invalid/?topic=missing) [File](</tmp/file.md:2>)"
-        literal = "`[Code](?topic=missing)`\n\n```md\n[Code](?topic=missing)\n```"
-        words = name + " " + other + " " + literal
+        outside = "(https://example.invalid/?topic=missing)."
+        inside = "https://ours.example/?topic=missing"
+        literal = f"`[Code](?topic=missing) {inside}`\n\n```md\n{inside}\n```"
+        words = " ".join((name, other, outside, literal))
+        self.store.register_link_origins(["https://ours.example"])
         with mock.patch("socket.create_connection", side_effect=AssertionError("No URL fetching")):
             code, _, err = self.post(words)
             self.assertEqual(code, 0, err)
             self.assertEqual(self.latest()[3], words)
-        self.store.register_link_origins(["https://ours.example"])
-        for target in ("?page=n-only", "?topic=missing", "?topic=t1&topic=t1", "/old-path",
+        for target in ("?page=n-only", "?topic=missing", "?topic=t1&topic=t1", "/", "/old-path", "?topic=t1#act=unknown",
                        "https://ours.example/?topic=missing"):
             with self.subTest(target=target):
                 code, _, err = self.post(f"[Open]({target})")
@@ -111,3 +121,11 @@ class InternalLinkCase(test_agent_verbs.AgentVerbCase):
         code, _, err = self.run_cli("edit", reply, "--expected", "1", prefix + "[Open](/?topic=t1)")
         self.assertEqual(code, 0, err)
         self.assertEqual(self.source({"kind": "message", "id": reply})["body"], prefix + "[Open](?topic=t1)")
+
+    def test_bare_destination_boundaries_match_the_browser_fixture(self):
+        from aim_next.query_links import _written_targets
+
+        cases = json.loads((Path(__file__).parent / "fixtures/internal_links_660_bare.json").read_text())
+        for words, expected in cases:
+            with self.subTest(words=words):
+                self.assertEqual([words[start:end] for start, end, _ in _written_targets(words)], expected)

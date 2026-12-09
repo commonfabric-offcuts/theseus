@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from string import punctuation
+from unicodedata import category
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from .contract import READABLE, Refusal, _identifier
@@ -18,6 +20,10 @@ def query_link(params):
 
 _ESCAPE = re.compile(r"\\([" + re.escape(punctuation) + r"])")
 _RUN = re.compile(r"`+")
+_SCHEME = re.compile(r"https?://", re.IGNORECASE)
+_ADDRESS_STOPS = frozenset("<>\"'`“”‘’…")
+_TRAILING = frozenset(".,;:!?*_~")
+_CLOSERS = {")": "(", "]": "[", "}": "{"}
 _REVISION = re.compile(r"[1-9][0-9]{0,17}\Z")
 _NUMBER = re.compile(r"[1-9][0-9]{0,8}\Z")
 _TOPIC_ID = re.compile(r"t-[0-9a-f]{32}\Z")
@@ -31,8 +37,37 @@ def _unopenable(reason):
     return Refusal("LINK_UNOPENABLE", reason + " " + _SPELLING)
 
 
+def _space(char):
+    return char in "\t\n\f\r" or category(char) == "Zs"
+
+
+def _word_before(text, start):
+    if not start:
+        return False
+    previous = text[start - 1]
+    return not _space(previous) and category(previous)[0] not in ("P", "S")
+
+
+def _bare_ends(line, start, escaped):
+    # Keep the same autolink boundaries as web/links.mjs. The full run
+    # also fences off any second scheme inside the address's own query.
+    end = start
+    while end < len(line) and not (_space(line[end]) or line[end] in _ADDRESS_STOPS or end + 1 in escaped):
+        end += 1
+    counts = Counter(line[start:end])
+    trimmed = end
+    while trimmed > start:
+        last = line[trimmed - 1]
+        opened = _CLOSERS.get(last)
+        if last not in _TRAILING and not (opened and counts[last] > counts[opened]):
+            break
+        counts[last] -= 1
+        trimmed -= 1
+    return trimmed, end
+
+
 def _line_targets(line):
-    """Destinations of named links, skipping escapes and code as the reader does."""
+    """Raw spans of named and bare links, skipping escapes and inline code."""
     ticks = {match.start(): match.end() for match in _RUN.finditer(line)}
     next_run, code_end = {}, {}
     for start, end in reversed(list(ticks.items())):
@@ -52,13 +87,13 @@ def _line_targets(line):
             if line[n + 1:n + 2] == ")":
                 angles[angle] = n + 1
             angle = None
-        elif char.isspace():
+        elif _space(char):
             parens.clear()
         elif char == "(":
             parens.append(n)
         elif char == ")" and parens:
             ends[parens.pop()] = n
-    brackets = []
+    brackets, named = [], {}
     last_link_end = n = 0
     while n < len(line):
         char = line[n]
@@ -78,15 +113,31 @@ def _line_targets(line):
                 if end is not None:
                     start, stop = n + (3 if angled else 2), end - angled
                     target = _ESCAPE.sub(r"\1", line[start:stop])
-                    if target.startswith(("?", "/")) or target.lower().startswith(("https://", "http://")):
-                        yield start, stop, angled
+                    if (target.startswith(("?", "/")) or _SCHEME.match(target)
+                            or (angled and target.lower().startswith(("~", "file:")))):
+                        named[opening] = (start, stop, angled, end)
                         last_link_end = end
-                        n = end
+                    n = end
         n += 1
+
+    n = 0
+    while n < len(line):
+        if n in named:
+            start, stop, angled, end = named[n]
+            yield start, stop, angled
+            n = end + 1
+        elif n in ticks and n not in escaped:
+            n = code_end[n] or ticks[n]
+        elif line[n] in "hH" and _SCHEME.match(line, n) and not _word_before(line, n):
+            stop, end = _bare_ends(line, n, escaped)
+            yield n, stop, False
+            n = end
+        else:
+            n += 1
 
 
 def _written_targets(body):
-    """The raw destination spans of named links outside fenced code blocks."""
+    """The raw destination spans outside fenced code blocks."""
     offset, fence = 0, None
     lines = body.splitlines(keepends=True)
     for index, raw in enumerate(lines):
@@ -105,8 +156,12 @@ def _written_targets(body):
         offset += len(raw)
 
 
+def _might_link(body, start):
+    return body.find("](", start) != -1 or _SCHEME.search(body, start) is not None
+
+
 def _origin(parts):
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None:
+    if parts.scheme not in ("http", "https") or not parts.hostname:
         return None
     port = parts.port
     return parts.scheme, parts.hostname, port if port is not None else (443 if parts.scheme == "https" else 80)
@@ -124,8 +179,10 @@ def link_origins(addresses):
 
 def _internal_route(address, origins=(), *, local_reference=False):
     relative = address.startswith(("?", "/")) and not address.startswith("//")
-    if local_reference and relative and not address.startswith(("?", "/?")):
-        return None
+    if relative and not address.startswith(("?", "/?")):
+        if local_reference:
+            return None
+        raise _unopenable("The destination is not a complete Theseus link.")
     try:
         parts = urlsplit(address)
         own = relative or bool(origins and parts.scheme and _origin(parts) in origins)
@@ -141,7 +198,9 @@ def _internal_route(address, origins=(), *, local_reference=False):
         if parts.path in ("", "/") and len(pairs) == len(params):
             for value in params.values():
                 _identifier(value)
-            return _route_target(params)
+            route = _route_target(params)
+            _check_fragment(parts.fragment, params)
+            return route
     except (ValueError, Refusal):
         pass
     raise _unopenable("The destination is not a complete Theseus link.")
@@ -177,6 +236,32 @@ def _route_target(params):
     if keys == {"image", "message"} and all(params.values()):
         return ("image", params["message"], None, params["image"])
     raise _unopenable("The destination is not a complete Theseus link.")
+
+
+def _check_fragment(fragment, params):
+    # Other fragments are ordinary anchors. Only the existing link menu
+    # recognizes act and choice, so malformed menu links cannot open.
+    pairs = parse_qsl(fragment, keep_blank_values=True)
+    menu = dict(pairs)
+    if "act" not in menu:
+        return
+    if len(pairs) != len(menu) or set(menu) - {"act", "choice"}:
+        raise _unopenable("The link has an invalid menu action.")
+    action, choice = menu["act"], menu.get("choice")
+    keys = set(params)
+    if keys == {"topic"} and action in ("topic-rename", "topic-settings", "topic-write") and choice is None:
+        return
+    if keys == {"workspace"} and action in ("onboarding", "outcome-rename") and choice is None:
+        return
+    if keys == {"topic", "message", "land"} and params["land"] == "only":
+        if action == "rename" and choice is None:
+            return
+        if action == "menu" and choice and len(choice) <= 200:
+            return
+        if action == "ui" and choice in ("Move to topic…", "Edit", "Start a topic from this",
+                                         "Add to pipeline", "Start a new dossier"):
+            return
+    raise _unopenable("The link has an invalid menu action.")
 
 
 class InternalLinks:
@@ -310,7 +395,7 @@ class InternalLinks:
         return link
 
     def _checked_message_words(self, db, writer, recipients, body, workspace, *, protected=0):
-        if "](" not in body:
+        if not _might_link(body, protected):
             return body
         recipients = tuple(sorted(set(recipients) - {writer}))
         checked, parts, previous = set(), [body[:protected]], protected
@@ -336,6 +421,8 @@ class InternalLinks:
         return "".join(parts)
 
     def _checked_edited_links(self, db, writer, message, body, protected):
+        if not _might_link(body, protected):
+            return body
         topic = self._topic(db, writer, message["topic_id"])
         # An edit follows the original addressed and subscription deliveries.
         # Subscriptions count while their reader still takes part in that epoch.

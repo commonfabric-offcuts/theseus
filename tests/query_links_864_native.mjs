@@ -18,20 +18,23 @@ const ready = () => page.waitForFunction(() => document.body.dataset.ready === '
 try {
   facts = await control({ method: 'ready' });
   await control({ method: 'topic_state', operation_id: '864-target-name', topic_id: 't1', args: { title: 'Landing' } });
-  await control({ method: 'navigation_topics', topics: [{ id: 't-864-source', title: 'Written links source' }, { id: 't-864-dup-a', title: 'Ambiguous864' }, { id: 't-864-dup-b', title: 'Ambiguous864' }] });
+  await control({ method: 'navigation_topics', topics: [{ id: 't-864-source', title: 'Written links source' }, { id: 't-864-dup-a', title: 'Ambiguous864' }, { id: 't-864-dup-b', title: 'Distinct864' }, { id: 't-864-removed-name', title: 'NoSuch864' }] });
   await control({ method: 'light_outcome', outcome: 'w864-other', title: 'Another outcome', topic: { id: 't-864-other-landing', title: 'Landing' } });
   await control({ method: 'agent_page', operation_id: '864-target-page', item_id: 'n-864-target', topic_id: 't1', title: 'The smoke checks', body: '# Smoke checks\n\nActual864 destination.' });
   await control({ method: 'agent_page', operation_id: '864-note-page', item_id: 'n-864-note', topic_id: 't1', title: 'Written note', body: '# Written note\n\n' + markdown + '\n\n[Go Landing](?topic=landing) [Missing from note](?topic=NoSuch864)' });
   const root = (await control({ method: 'agent_message', operation_id: '864-message', topic_id: 't-864-source', sender: 'person', whole_topic: true, body: markdown })).result.message_id;
   await control({ method: 'agent_message', operation_id: '864-reply', topic_id: 't-864-source', sender: 'person', body: 'A second message keeps the dossier cover visible.', post_args: { reply_to: root } });
   const choices = (await control({ method: 'agent_message', operation_id: '864-choice-links', topic_id: 't-864-source', sender: 'person', whole_topic: true, body: '[Missing topic](?topic=NoSuch864) [Ambiguous topic](?topic=Ambiguous864) [Named topic](?topic=landing) [Id topic](?topic=t1)' })).result.message_id;
+  // Make these previously valid names stale and ambiguous after publication.
+  await control({ method: 'topic_state', operation_id: '864-now-missing', topic_id: 't-864-removed-name', args: { title: 'Renamed864' } });
+  await control({ method: 'topic_state', operation_id: '864-now-ambiguous', topic_id: 't-864-dup-b', args: { title: 'Ambiguous864' } });
   let sourceMessage, notice;
   if (slash) {
     sourceMessage = (await control({ method: 'agent_message', operation_id: '657-source-message', topic_id: 't1',
       sender: 'person', whole_topic: true, body: 'The Health notice source.' })).result.message_id;
     notice = (await control({ method: 'agent_message', operation_id: '657-health-notice', topic_id: 't-864-source',
       sender: 'person', whole_topic: true,
-      body: `[Open the Health notice source](/?topic=t1&message=${sourceMessage}) [Ordinary path](/foo) [Local path](/etc/passwd)`
+      body: `[Open the Health notice source](/?topic=t1&message=${sourceMessage}) \\[Ordinary path](/foo) \\[Local path](/etc/passwd)`
     })).result.message_id;
   }
   await control({ method: 'stack_act', kind: 'stack.cover', operation_id: '864-cover', sender: facts.actor, message_id: root, args: { nature: 'Tracking', stands: markdown } });

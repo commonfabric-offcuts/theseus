@@ -805,7 +805,7 @@ class MessageEdit:
         _revision(envelope["expected"], "message_revision", current)
         from .reply_passages import keep_on_edit
         protected = keep_on_edit(db, message["id"], body)
-        if body != now_words and "](" in body[protected:]:
+        if body != now_words:
             body = self._checked_edited_links(db, actor, message, body, protected)
         # 6-7. Words or an attachment, and words that differ.
         attachments = json.loads(db.execute("SELECT attachments FROM messages WHERE id=?", (message["id"],)).fetchone()[0])
