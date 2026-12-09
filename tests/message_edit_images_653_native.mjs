@@ -40,7 +40,7 @@ async function verify(engine, width) {
       const field = card.locator('.message-edit-in-card textarea');
       const chips = card.locator('.message-edit-attachments');
       const save = card.getByRole('button', { name: 'Save the edit', exact: true });
-      const openEdit = async () => {
+      const beginEdit = async () => {
         await page.locator('body[data-ready=true]').waitFor();
         const words = card.locator(':scope > .message-preview');
         if (phone) await words.tap({ position: { x: 16, y: 10 } });
@@ -48,6 +48,9 @@ async function verify(engine, width) {
           await words.click({ button: 'right' });
           await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
         }
+      };
+      const openEdit = async () => {
+        await beginEdit();
         await field.waitFor();
       };
       // Give the browser's paste and drop listeners the actual transfer
@@ -118,7 +121,49 @@ async function verify(engine, width) {
       assert.equal(result.attachments.every(file => file.inline), true);
       await openEdit();
       assert.equal(await chips.locator('.image-choice').count(), 0, 'a committed edit clears its staged selections');
+
+      for (const retry of [false, true]) {
+        const name = retry ? 'Retry on Escape.png' : 'Keep on Escape.png';
+        await page.evaluate(({ name, retry }) => {
+          const arrayBuffer = Blob.prototype.arrayBuffer;
+          delete window.completeEditFileRead;
+          let failFirstRead = retry;
+          Blob.prototype.arrayBuffer = function () {
+            if (this.name !== name) return arrayBuffer.call(this);
+            if (failFirstRead) {
+              failFirstRead = false;
+              return Promise.reject(Error('The first local file read failed.'));
+            }
+            Blob.prototype.arrayBuffer = arrayBuffer;
+            return new Promise((resolve, reject) => {
+              window.completeEditFileRead = () => arrayBuffer.call(this).then(resolve, reject);
+            });
+          };
+        }, { name, retry });
+        await transfer('paste', name);
+        const remove = { name: 'Remove ' + name, exact: true };
+        const kept = chips.locator('.image-choice').filter({ has: page.getByRole('button', remove) });
+        await kept.waitFor();
+        if (retry) {
+          await kept.locator('.image-open[aria-label*="Bytes not saved"]').click();
+          await kept.getByRole('button', { name: 'Retry device save', exact: true }).click();
+        }
+        await page.waitForFunction(() => typeof window.completeEditFileRead === 'function');
+        await field.press('Escape');
+        await field.waitFor({ state: 'hidden' });
+        await beginEdit();
+        try {
+          assert.equal(await field.isVisible(), false, 'reopening waits for the capture lock');
+        } finally { await page.evaluate(() => window.completeEditFileRead()); }
+        await field.waitFor();
+        await kept.locator('.image-open').click();
+        await kept.getByRole('button', { name: 'Continue upload', exact: true }).click();
+        await ready(name);
+        await kept.getByRole('button', remove).click();
+        await kept.waitFor({ state: 'detached' });
+      }
       await field.press('Escape');
+
       const readerPage = await browser.newPage({ viewport: { width, height: 880 }, isMobile: phone, hasTouch: phone });
       readerPage.on('pageerror', error => problems.push(error.message));
       readerPage.setDefaultTimeout(6500);

@@ -462,6 +462,10 @@ export class MessageEditWriting {
   // committed: the close goes once, as an ending's does, and words Core has not confirmed stay on the device.
   async abandon({ keepDraft = false } = {}) {
     if (this.over) return;
+    if (this.images?.captures.size) {
+      await this.images.keepCaptures();
+      if (this.over) return;
+    }
     this.over = true; this.cancelDraft(); this.images?.stop();
     const keep = Boolean(this.pending) || (this.dirty && this.value !== this.kept);
     let row = keep || this.images?.hasImages || (keepDraft && this.dirty) ? { ...this.snapshot(), holder: null, session_revision: null, kept: null } : null;
@@ -473,22 +477,43 @@ export class MessageEditWriting {
   }
   // Escape, the Reader closing or the page going: the edit mode goes, nothing is sent to Core, and its writing
   // stays on the device for the next Edit of this message. The hold lapses edit_hold_ms after its last renewal.
-  close() { this.closed = true; this.cancelDraft(); this.images?.stop(); this.store.close?.(); }
+  close(after = null) {
+    if (this.closed || this.deviceClosing) return this.deviceClosing;
+    this.cancelDraft();
+    if (!this.over && this.images?.captures.size) {
+      const kept = Promise.allSettled([after, this.images.keepCaptures()]).then(() => { this.closed = true; });
+      return this.deviceClosing = this.store.close(kept);
+    }
+    const finish = () => {
+      this.closed = true;
+      this.images?.stop();
+      return this.store.close?.();
+    };
+    if (after) return this.deviceClosing = after.finally(finish);
+    return finish();
+  }
 }
 
 // The device copy of one message's edit, for this instance and person only.
 // A Web Lock keeps a second tab from replacing this tab's unconfirmed Save;
 // another device is fenced by the base revision and the session's holder.
+const keepingImageEdits = new Map();
+
 export async function messageEditStore(binding, win = globalThis) {
   if (!win.navigator?.locks || !win.indexedDB) throw Error('Editing a message needs device storage, which this browser does not offer here.');
   const key = JSON.stringify(binding);
-  let release;
+  // A same-page reopen can wait for its own file capture without changing
+  // the exclusive-lock refusal for a different tab.
+  const keeping = keepingImageEdits.get(key);
+  if (keeping) await keeping;
+  let release, unlocked;
   const acquired = new Promise((resolve, reject) => {
-    win.navigator.locks.request('theseus-message-edit:' + key, { ifAvailable: true }, async lock => {
+    unlocked = win.navigator.locks.request('theseus-message-edit:' + key, { ifAvailable: true }, async lock => {
       if (!lock) { resolve(false); return; }
       const lifetime = new Promise(done => { release = done; });
       resolve(true); await lifetime;
-    }).catch(reject);
+    });
+    unlocked.catch(reject);
   });
   if (!await acquired) throw Error('This message is being edited in another tab. Finish there first.');
   let db;
@@ -511,6 +536,14 @@ export async function messageEditStore(binding, win = globalThis) {
     put: value => transaction('readwrite', writing => { writing.put(value, key); }),
     delete: () => transaction('readwrite', writing => { writing.delete(key); }),
     images: editImageStorage(key, transaction),
-    close: () => { db.close(); release(); },
+    close: kept => {
+      const close = () => { db.close(); release(); return unlocked; };
+      if (!kept) return close();
+      const finished = kept.finally(close);
+      keepingImageEdits.set(key, finished);
+      const forget = () => keepingImageEdits.delete(key);
+      finished.then(forget, forget);
+      return finished;
+    },
   };
 }

@@ -73,10 +73,12 @@ export class MessageEditImages {
       kind: 'edit', sourceRef: { kind: 'message-edit', id: writing.message.id } };
     this.uploads = null;
     this.notice = '';
+    this.captures = new Set();
+    this.leaving = false;
   }
   get current() {
     const w = this.writing;
-    return w.started && !w.closed && !w.over && !w.pending && !w.readOnly && w.state !== 'saving';
+    return w.started && !this.leaving && !w.closed && !w.over && !w.pending && !w.readOnly && w.state !== 'saving';
   }
   get refs() {
     return (this.uploads?.current() ?? []).filter(entry => entry.association)
@@ -113,10 +115,23 @@ export class MessageEditImages {
       authority: registry.runtime.current, runtime: registry.runtime });
     const current = () => this.uploads?.editor === editor && !this.writing.closed && !this.writing.over;
     session.registered = current;
-    return this.uploads = new Uploads(session, registry, { current, changed: () => this.writing.notify() });
+    return this.uploads = new Uploads(session, registry, {
+      current, changed: () => this.writing.notify(),
+      leaving: () => this.leaving, trackCapture: capture => this.trackCapture(capture),
+    });
   }
   stop() {
     for (const transport of this.uploads?.aborters.values() ?? []) transport.abort();
+  }
+  keepCaptures() {
+    this.leaving = true;
+    this.stop();
+    return Promise.allSettled(this.captures);
+  }
+  trackCapture(capture) {
+    this.captures.add(capture);
+    const finished = () => this.captures.delete(capture);
+    capture.then(finished, finished);
   }
   async add(files) {
     if (!this.current) return;
@@ -133,7 +148,7 @@ export class MessageEditImages {
         if (sizes.length >= limits.attachment_count || sizes.reduce((sum, size) => sum + size, file.size) > limits.attachment_bytes)
           throw Error('The message would exceed the attachment count or combined size limit.');
         this.writing.touch();
-        return uploads.add(namedPastedImage(file));
+        await uploads.add(namedPastedImage(file));
       }));
       this.notice = results.filter(result => result.status === 'rejected').map(result => result.reason.message).join(' ');
     } catch (error) { this.notice = error.message; }

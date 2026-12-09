@@ -5025,7 +5025,7 @@ function leaveEdit(session, { closing = false, release = null } = {}) {
     if (session.host) {
       session.writing.cancelDraft();
       // Finish keeping the last input before releasing the device's store.
-      (release ?? session.writing.serial).finally(() => session.writing.close());
+      session.writing.close(release ?? session.writing.serial);
     }
     const remove = () => {
       const words = session.opener?.querySelector(':scope > .message-preview');
