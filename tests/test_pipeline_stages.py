@@ -7,6 +7,7 @@ stages without losing past times."""
 
 import datetime
 import unittest
+from unittest.mock import patch
 
 from test_pipeline_steering import PipelineCase
 
@@ -83,6 +84,39 @@ class StagesCase(PipelineCase):
         names = [entry["name"] for entry in self.store.view("owner", "pipeline", {"workspace_id": "w1"})["pieces"][0]["stages_so_far"]]
         self.assertEqual(names, ["Build, round 1", "Build, round 2", "Review", "Review, round 2"])
         self.rejected(self.enter(piece, "review", left_outcome="finished"), "INVALID_ARGUMENT")
+
+    def test_detailed_piece_reads_the_first_freeze_in_each_build(self):
+        def at(offset, action, *args, **kwargs):
+            stamp = 1_800_000_000_000 + offset
+            with patch("aim_next.pipeline._now_ms", return_value=stamp), patch(
+                    "aim_next.piece_freeze._now_ms", return_value=stamp):
+                return self.committed(action(*args, **kwargs))
+
+        piece = at(0, self.start)["piece_id"]
+
+        def freeze(head):
+            version = self.item(1)["pieces"][0]["version"]
+            return self.command("pipeline.freeze", {"base_commit": "a" * 40, "head_commit": head * 40,
+                                "files": ["web/chart-fixture.mjs"]}, {"piece_id": piece},
+                                {"piece_revision": version})
+
+        at(10, freeze, "b")
+        at(15, freeze, "c")
+        at(20, self.enter, piece, "review")
+        at(25, freeze, "d")
+        at(30, self.enter, piece, "build", round=2, left_outcome="sent back")
+        at(45, self.enter, piece, "review", round=2)
+        at(45, freeze, "f")
+        at(55, self.enter, piece, "build", round=3, left_outcome="sent back")
+        at(60, freeze, "e")
+        at(65, self.enter, piece, "review", round=3)
+
+        entries = self.item(1)["pieces"][0]["stages_so_far"]
+        self.assertEqual([entry["build_freeze_ms"] for entry in entries if entry["stage_id"] == "build"],
+                         [1_800_000_000_010, None, 1_800_000_000_060])
+        self.assertTrue(all("build_freeze_ms" not in entry for entry in entries if entry["stage_id"] != "build"))
+        compact = self.store.view("owner", "pipeline", {"workspace_id": "w1"})["pieces"][0]
+        self.assertTrue(all("build_freeze_ms" not in entry for entry in compact["stages_so_far"]))
 
     def test_a_stage_on_the_owners_word_needs_an_ask_and_only_the_owner_leaves_it(self):
         piece = self.committed(self.start())["piece_id"]
