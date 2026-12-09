@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
+from unittest.mock import patch
+
 from reader_fixture import ReaderCase
+from test_pipeline_steering import PipelineCase
 
 
 class TeamAgentCardWaitsCase(ReaderCase):
@@ -110,7 +115,7 @@ class TeamAgentCardWaitsCase(ReaderCase):
             return self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]["waiting_by_author"]
 
         before = self.team(topic_id="t1")["waiting_on_you"]["agent-a"]
-        self.assertEqual(counts()["agent-a"], {"count": 1, "first": preview})
+        self.assertEqual(counts()["agent-a"], {"count": 1, "first": preview, "wait_counts": {"questions": 0, "to_accept": 1}})
         self.assertEqual((before["count"], before["first"]["kind"], before["first"]["message_id"]), (1, "preview", preview))
         day = self.store.view("owner", "workspace_team_agent_dossiers",
                               {"workspace_id": "w1", "topic_id": "t1", "actor_id": "agent-a"})
@@ -146,7 +151,8 @@ class TeamAgentCardWaitsCase(ReaderCase):
             args = {"topic_id": "t1"}
             counts = self.store.view("owner", "topic_dossier_counts", args)["counts"]["waiting_by_author"]
             rows = self.team(**args)["waiting_on_you"]
-            self.assertEqual(counts, {agent: {"count": row["count"], "first": row["first"]["root_id"]}
+            self.assertEqual(counts, {agent: {"count": row["count"], "first": row["first"]["root_id"],
+                                              "wait_counts": row["wait_counts"]}
                                       for agent, row in rows.items()})
             return rows
 
@@ -162,3 +168,85 @@ class TeamAgentCardWaitsCase(ReaderCase):
         self.post("Read and understood", actor="owner", reply_to=second)
         remaining = matching_waits()["agent-a"]
         self.assertEqual((remaining["count"], remaining["first"]["kind"]), (1, "ask"))
+
+    def test_one_dossier_rule_for_questions_and_payloads(self):
+        first = self.ask("Which evening?")
+        cover = self.store.view("agent-a", "dossier_cover", {"message_id": first})
+        second = self.post("What time that evening?", reply_to=first, intent="ask", addressees=["owner"],
+                  reply_without_quote="A second question in this dossier.",
+                  ask_wait={"root_id": first, "cover_revision": cover["cover_revision"], "questions": [
+                      {"actor_id": "owner", "text": "What time?", "options": ["6 PM", "8 PM"],
+                       "default": "6 PM", "reason": None},
+                  ]})
+        # An existing database can have an Ask whose wait predates cover links.
+        with patch.object(self.store, "_check_ask_wait", return_value=None):
+            legacy = self.post("Older question", intent="ask", addressees=["owner"],
+                               divergence_reason="A separate question.")
+        payloads = [self.post(f"Preview {n}", divergence_reason="A separate preview.") for n in range(3)]
+        mixed_preview = self.post("A different agent's preview", actor="agent-b", reply_to=first,
+                                  reply_without_quote="A preview for the same decision.")
+        mixed_cover = self.store.view("agent-b", "dossier_cover", {"message_id": mixed_preview})
+        self.committed(self.command("stack.cover",
+            {"payload": {"text": "A second agent's preview", "kind": "preview", "message_id": mixed_preview}},
+            target={"message_id": first}, expected={"cover_revision": mixed_cover["cover_revision"]}, actor="agent-b"))
+        for source in payloads:
+            cover = self.store.view("agent-a", "dossier_cover", {"message_id": source})
+            self.committed(self.command("stack.cover",
+                {"payload": {"text": "For your approval", "kind": "preview", "message_id": source}},
+                target={"message_id": cover["root_id"]}, expected={"cover_revision": cover["cover_revision"]},
+                actor="agent-a"))
+
+        self.committed(PipelineCase.on(self, ships_in_releases=True))
+        shipped = PipelineCase.add(self, "Ship a preview", size="small", sources=[{"message_id": payloads[0]}])
+
+        def check(questions, accepts):
+            split = {"questions": questions, "to_accept": accepts}
+            args = {"topic_id": "t1"}
+            listing = self.store.view("owner", "topic_open_dossiers", args)["items"]
+            self.assertEqual(sum(row["waits"] for row in listing), questions + accepts)
+            opening = self.store.view("owner", "topic_opening", args)
+            counts = opening["feed"]["counts"]
+            self.assertEqual(counts["wait_counts"], split)
+            self.assertEqual(counts["waiting_by_author"]["agent-a"]["wait_counts"], split)
+            self.assertEqual(counts["waiting_by_author"]["agent-a"]["count"], questions + accepts)
+            self.assertEqual(self.team(**args)["waiting_on_you"]["agent-a"]["wait_counts"], split)
+            question_only = {"questions": 1, "to_accept": 0}
+            self.assertEqual(counts["waiting_by_author"]["agent-b"],
+                             {"count": 1, "first": first, "wait_counts": question_only})
+            card = self.team(**args)["waiting_on_you"]["agent-b"]
+            self.assertEqual((card["wait_counts"], card["first"]["message_id"]), (question_only, mixed_preview))
+            outcome_waits = self.team(workspace_waits=True)["waiting_on_you"]
+            self.assertEqual(outcome_waits["agent-b"]["wait_counts"], question_only)
+            preview_day = self.store.view("owner", "workspace_team_agent_dossiers",
+                                          {**args, "workspace_id": "w1", "actor_id": "agent-b"})["waiting"]
+            self.assertEqual(preview_day["wait_counts"], question_only)
+            self.assertEqual(preview_day["items"][0]["reply_to"], mixed_preview)
+            day = self.store.view("owner", "workspace_team_agent_dossiers",
+                                  {**args, "workspace_id": "w1", "actor_id": "agent-a"})["waiting"]
+            self.assertEqual(day["wait_counts"], split)
+            self.assertEqual(day["count"], questions + accepts)
+            outline = self.store.view("owner", "workspace_counts", {"workspace_ids": ["w1"]})["items"][0]
+            self.assertEqual(outline["wait_counts"], split)
+            topics = self.store.view("owner", "workspace_topics", {"workspace_id": "w1"})["items"]
+            self.assertEqual(next(t for t in topics if t["id"] == "t1")["wait_counts"], split)
+            self.assertEqual({key: sum(item.get("wait_counts", {}).get(key, 0) for item in listing)
+                              for key in split}, split)
+            self.assertEqual(next(row for row in listing if row["root_id"] == first)["wait_counts"],
+                             {"questions": 1, "to_accept": 0})
+            self.assertIn(legacy, {row["root_id"] for row in day["items"]})
+
+        check(2, 3)
+        self.assertTrue(self.store.record_release({
+            "release": 9, "commit": "%040x" % 9, "items": [shipped],
+            "deployed_at": (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat(), "source": "deploy",
+        })["recorded"])
+        check(2, 2)
+        listing = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
+        released = next(row for row in listing if row["root_id"] == payloads[0])
+        self.assertEqual((released["waits"], released["stage"]), (False, "Live in Release 9"))
+        for ask in (first, second):
+            self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": ask},
+                                        expected={"thumb_revision": 0}))
+        counts = self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]
+        self.assertEqual(counts["wait_counts"], {"questions": 1, "to_accept": 3})
+        self.assertEqual(counts["waiting_by_author"]["agent-b"]["wait_counts"], {"questions": 0, "to_accept": 1})
