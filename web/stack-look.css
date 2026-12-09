@@ -368,12 +368,13 @@
   color:var(--stack-meta-ink);font:.72rem ui-monospace,monospace;white-space:nowrap;cursor:pointer;
   user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent
 }
-.message-preview .reply-echo-marker{
+:is(.message-preview,.message-edit-in-card) .reply-echo-marker{
   display:inline-flex;align-items:center;vertical-align:middle;min-height:0
 }
 @media(pointer:coarse){
   /* Keep the touch target's height outside the line box. */
   .message-preview .reply-echo-marker{min-height:2.75rem;margin-block:calc((1em - 2.75rem) / 2)}
+  .message-edit-in-card .reply-echo-marker{min-height:2.75rem}
   /* The composer caps the reading height. Leave room outside that cap for the
      overhang so a short preview neither clips the target nor scrolls. */
   [data-card-reply]:not(.show-full)>.message-preview:has(.reply-echo-marker){

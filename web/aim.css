@@ -778,6 +778,7 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 /* A tap shows its own state; no browser flash over a quiet line or the arrow. */
 .fold-line,.replied-mark{-webkit-tap-highlight-color:transparent}
 .message-preview.formatted{display:block;white-space:normal}
+.message-preview.edit-plain-flow{white-space:pre-wrap}
 .md-block{display:block}
 .message-preview .md-block+.md-block{margin-top:.45rem}
 .md-p,.md-quote,.md-item-words{white-space:pre-wrap}
@@ -1606,23 +1607,49 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
   .notebook-sheet-page>.deck-bar button{flex:none;padding-inline:.9rem}
   .notebook-back{max-width:9rem}
 }
-/* Editing a sent message (docs/message-edit.md): the Reader's edit mode stands where the message's words were, its field the message's own width, Save and Cancel under it in one line. "Edited" on a card's author line is a quiet word after the time. */
-.message-edit{flex:1;min-height:0;display:flex;flex-direction:column;gap:.5rem;padding:.3rem 0 .6rem}
-.message-edit-field{flex:1;min-height:8rem;line-height:1.7}
+/* The edit follows the message's words box. Its controls follow the field's
+   own height so a short message never turns into a large editor. */
+.message-edit{display:flex;flex-direction:column;min-width:0;min-height:0}
+.reading-pane>#message-edit{
+  flex:1;overflow:auto;overflow-anchor:none;scrollbar-gutter:stable;padding:.3rem .2rem .9rem
+}
+@media(max-width:760px){.reading-pane>#message-edit{padding-bottom:.5rem}}
+.message-edit-field{
+  display:block;flex:none;inline-size:100%;min-inline-size:0;min-block-size:0;
+  margin:0;padding:0;border:0;border-radius:5px;outline:none;
+  background:color-mix(in srgb,var(--accent) 8%,transparent);
+  box-shadow:inset 0 -1px var(--accent);color:inherit;
+  white-space:pre-wrap;overflow-wrap:anywhere;field-sizing:content;resize:none;overflow:hidden;scrollbar-gutter:auto
+}
+textarea.message-edit-field:focus-visible{outline:none}
 .message-card:has(> .message-edit-in-card) > :is(.message-preview,.message-preview-cue){display:none}
-.message-edit-in-card,.message-edit-in-card .message-edit-field{min-width:0;max-width:100%}
-.message-edit-in-card .message-edit-field{field-sizing:content;width:100%;box-sizing:border-box}
+.message-edit-in-card{position:relative}
+.message-edit-in-card>.reply-echo-marker{
+  position:absolute;left:var(--edit-marker-x);top:var(--edit-marker-y);z-index:1;margin:0
+}
 .message-edit-in-card .message-edit-conflict{background:transparent}
-.message-edit-in-card button:not(.primary){background:transparent;color:inherit}
-.message-edit-in-card button:not(.primary):hover{background:color-mix(in srgb,currentColor 12%,transparent)}
-.own-message .message-edit-in-card button.primary{color:#0b2019}
-@media(pointer:coarse){.message-edit-in-card button{min-height:44px}}
-.message-edit-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.5rem}
-.message-edit-status{flex:1;min-width:0;font-size:.8rem;color:var(--muted)}
-.message-edit-status[data-state=busy],.message-edit-status[data-state=uncertain],.message-edit-status[data-state=failed],.message-edit-status[data-state=refused]{color:var(--ink)}
-.message-edit-keys{margin-left:.4rem;opacity:.75}
+.message-edit-bar{
+  display:flex;flex-wrap:wrap;align-items:baseline;column-gap:.4rem;min-width:0;
+  font:.75rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace
+}
+.message-edit-feedback{display:flex;flex:1 1 100%;flex-wrap:wrap;align-items:baseline;gap:0 .4rem;min-width:0}
+.message-edit-bar[data-draft-label]>.message-edit-feedback{flex:1 1 0}
+.message-edit-actions{display:flex;gap:.4rem;margin-inline-start:auto}
+.message-edit-status{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--muted)}
+.message-edit-bar[data-draft-label] .message-edit-status{max-block-size:1.4em;overflow:hidden;overflow-wrap:normal}
+.message-edit-draft-detail{display:inline-block;white-space:nowrap}
+.message-edit-status:is([data-state=busy],[data-state=uncertain],[data-state=failed],[data-state=refused]){color:var(--ink)}
+.message-edit-bar button{
+  flex:none;min-height:1.65rem;padding:0 .2rem;border:0;background:none;color:inherit
+}
+.message-edit-bar button:hover{background:none;text-decoration:underline}
+@media(pointer:coarse){
+  .message-edit button{min-height:44px}
+  /* Match the edit field without causing focus zoom on a phone. */
+  #reader #source-body.edit-own-source,:root .own-message>.message-preview{font-size:max(16px,1em)}
+}
 .message-edit-conflict{border:1px solid var(--line);border-radius:.5rem;background:var(--panel);padding:.6rem .75rem;display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
-.message-edit-conflict-title{flex-basis:100%;font-weight:600;font-size:.9rem}
+.message-edit-conflict-title{color:var(--ink)}
 .message-edit-saved{flex-basis:100%;margin:0;font:inherit;font-size:.88rem;white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(10rem,20dvh);overflow:auto;color:var(--muted)}
 .message-edited{color:var(--muted);margin-inline-start:.25em}
 /* What a card's message carries (item 127): small glyphs in the card's line beside its time, in the line's quiet color on every card face, light and dark. A mark, not a control: its words are its accessible name and tooltip. */

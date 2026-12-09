@@ -90,8 +90,9 @@ test('the shared menu owner and scoped freshness path wire withdrawal', () => {
   const shared = app.slice(app.indexOf('function sharedMessageMenuItems('), app.indexOf('async function withMenuSource('));
   assert.match(shared, /const rights = remote \? \{ \.\.\.editRights\(\), unavailable: !available, reached: false \} : editRights\(\)/);
   assert.match(shared, /withdrawalItem\(item, rights,/);
-  const readerHelper = app.slice(app.indexOf('function readerMessageMenuItems('), app.indexOf('function openReaderMenu()'));
-  assert.match(readerHelper, /return sharedMessageMenuItems\(/);
+  const readerHelper = app.slice(app.indexOf('function readerMessageMenuItems('), app.indexOf('function readerTextEdit('));
+  assert.match(readerHelper, /const items = sharedMessageMenuItems\(/);
+  assert.match(readerHelper, /return items;/);
   assert.doesNotMatch(readerHelper, /withdrawalItem\(/);
   const reader = app.slice(app.indexOf('function openReaderMenu()'), app.indexOf('function learnQuestionWithdrawal('));
   assert.match(reader, /items = readerMessageMenuItems\(p\)/);
