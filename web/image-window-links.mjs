@@ -16,16 +16,9 @@ export function presentImage(event, opener, source) {
   if (!presenter || source?.source_ref?.kind !== 'message' || !source.source_ref.id || !source.attachment?.id) return false;
   const middle = event.type === 'auxclick' && event.button === 1;
   if (!middle && event.button) return false;
-  if (event.shiftKey || event.altKey) {
-    if (!opener.closest('a[href]')?.imageWindowSource) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-    return true;
-  }
   event.preventDefault();
   event.stopPropagation();
-  if (middle || event.metaKey || event.ctrlKey) openImageTab(source, opener);
+  if (middle || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) openImageTab(source, opener);
   else presenter(source, opener);
   return true;
 }

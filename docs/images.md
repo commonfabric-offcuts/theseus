@@ -62,7 +62,8 @@ finger; without one, the row lays out as it did before thumbnails.
 A message image opens in a floating window on a desktop with a fine pointer.
 This works from a message or its Reader, a cover, Files, and an agent’s Outputs.
 A phone or coarse pointer opens the full-screen image page. Command-click,
-Ctrl-click, and middle-click open that page in a new tab. The image address
+Ctrl-click, Shift-click, Option-click, and middle-click open that page in a
+new tab. The image address
 names its attachment and message, which the viewer checks before showing bytes.
 A picture inside an active composer sheet opens in a new tab, leaving the
 composer open with its writing.

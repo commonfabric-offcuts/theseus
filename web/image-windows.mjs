@@ -23,7 +23,7 @@ class ImageWindow {
     };
     const frame = this.frame = new FloatingWindow({
       layer, label: ref.attachment.name || 'Image', saved: state,
-      onClose: () => owner.close(this, true), onMore: anchor => this.more(anchor),
+      onClose: () => owner.close(this), onMore: anchor => this.more(anchor),
       changed: persist => owner.changed(persist),
     });
     frame.panel.classList.add('image-window');
@@ -184,8 +184,8 @@ class ImageWindow {
 }
 
 export class ImageWindows {
-  constructor({ layer, handles, scope, current, nameOf, openMessage, changed }) {
-    Object.assign(this, { layer, handles, scope, current, nameOf, openMessage, changedReading: changed });
+  constructor({ layer, handles, scope, current, nameOf, openMessage, changed, notice }) {
+    Object.assign(this, { layer, handles, scope, current, nameOf, openMessage, notice, changedReading: changed });
     this.win = layer.ownerDocument.defaultView;
     this.desktop = this.win.matchMedia(desktop);
     this.windows = new Map();
@@ -212,7 +212,10 @@ export class ImageWindows {
     const key = keyOf(ref);
     let item = this.windows.get(key);
     if (!item) {
-      if (this.windows.size >= limit) this.close(this.ordered()[0], false, false);
+      if (this.windows.size >= limit) {
+        this.notice('Bring something back before opening another window.');
+        return;
+      }
       item = new ImageWindow(this, ref, saved, opener);
       this.windows.set(key, item);
       this.layer.append(item.frame.panel);
@@ -239,11 +242,11 @@ export class ImageWindows {
     this.changed();
   }
 
-  close(item, focus, save = true) {
+  close(item) {
     this.windows.delete(keyOf(item.ref));
     item.dispose();
-    if (focus && item.opener?.isConnected) item.opener.focus({ preventScroll: true });
-    this.changed(save);
+    if (item.opener?.isConnected) item.opener.focus({ preventScroll: true });
+    this.changed();
   }
 
   stored() {

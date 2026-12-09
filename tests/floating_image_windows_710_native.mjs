@@ -83,6 +83,7 @@ try {
       });
       await title.click();
       await image.waitFor({ state: 'hidden' });
+      assert.equal(await title.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
       assert.equal(await page.evaluate(() => document.getSelection().toString()), '');
       await page.screenshot({ path: out + '/' + mode + '-folded.png' });
       await title.click();
@@ -132,7 +133,7 @@ try {
       await window.getByRole('button', { name: 'Close window' }).click();
       await window.waitFor({ state: 'detached' });
 
-      const cover = page.locator('.cover-payload-image img');
+      const cover = page.locator('#messages .cover-payload-image img');
       await cover.click();
       await image.waitFor();
       await window.getByRole('button', { name: 'More image actions' }).click();
@@ -179,11 +180,15 @@ try {
           node.addEventListener(type, event => window.modifiedImagePresses.push([type, event.button, event.ctrlKey, event.metaKey]));
         }
       });
-      for (const options of [{ modifiers: ['Meta'] }, { modifiers: ['Control'] }, { button: 'middle' }]) {
-        console.log(mode, 'modified thumbnail', options);
-        const tab = context.waitForEvent('page');
-        await thumb.click(options);
-        const popup = await tab;
+      for (const [target, options] of [
+        [thumb, { modifiers: ['Meta'] }], [thumb, { modifiers: ['Control'] }], [thumb, { button: 'middle' }],
+        [thumb, { modifiers: ['Shift'] }], [thumb, { modifiers: ['Alt'] }],
+        [cover, { modifiers: ['Shift'] }], [cover, { modifiers: ['Alt'] }],
+      ]) {
+        const tab = context.waitForEvent('page', { timeout: 8000 }).then(value => ({ value }), error => ({ error }));
+        await target.click(options);
+        const { value: popup, error } = await tab;
+        assert.ok(popup, 'Modified image opens a tab: ' + JSON.stringify(options) + ' ' + error?.message);
         await popup.waitForURL(imageURL);
         await popup.locator('#image-page img').waitFor();
         assert.equal(await popup.evaluate(() => window.opener), null);
@@ -217,6 +222,41 @@ try {
     report.push({ mode, passed: true });
     await context.close();
   }
+
+  const extraTopic = 'fixture-image-window-limit';
+  await control({ method: 'navigation_topics', topics: [{ id: extraTopic, title: 'Seven pictures' }] });
+  const { message_id: extraMessage } = await post('seven', {
+    topic_id: extraTopic, join: true, divergence_reason: 'Separate window limit fixture.',
+    body: 'Seven pictures for a window limit check.',
+    attachments: Array.from({ length: 7 }, (_, index) => ({ name: 'Study ' + (index + 1) + '.png', png: [64, 48] })),
+  });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 950 }, reducedMotion: 'reduce' });
+  page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  await page.goto(origin + '/?topic=' + extraTopic);
+  await page.locator('body[data-ready=true]').waitFor();
+  const openStudy = async index => {
+    const picture = page.locator('.message-card[data-id="' + extraMessage + '"] .card-image img').nth(index);
+    await picture.focus();
+    await page.keyboard.press('Enter');
+  };
+  const studies = page.locator('.image-window');
+  for (let index = 0; index < 6; index += 1) {
+    await openStudy(index);
+    await studies.nth(index).locator('.floating-window-body img').waitFor();
+  }
+  const names = () => studies.evaluateAll(panels => panels.map(panel => panel.getAttribute('aria-label')));
+  const open = await names();
+  await openStudy(6);
+  await page.getByText('Bring something back before opening another window.', { exact: true }).waitFor();
+  assert.deepEqual(await names(), open, 'every open picture remains when a seventh is refused');
+  await studies.first().getByRole('button', { name: 'Close window' }).focus();
+  await page.keyboard.press('Enter');
+  await openStudy(6);
+  await studies.last().getByText('Study 7.png', { exact: true }).waitFor();
+  assert.equal(await studies.count(), 6);
+  report.push({ mode: 'window limit', passed: true });
+  await context.close();
 } catch (error) {
   report.push({ error: error.stack, route: page?.url(), modified: await page?.evaluate(() => window.modifiedImagePresses) });
   await page?.screenshot({ path: out + '/failure.png' }).catch(() => {});

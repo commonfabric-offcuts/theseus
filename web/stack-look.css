@@ -1878,6 +1878,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .floating-window-header>.floating-window-title{
   display:flex;align-items:center;flex:1;min-width:0;cursor:inherit;text-align:left
 }
+.floating-window-header>.floating-window-title:is(:hover,:active){background:transparent}
 .floating-window-name,.floating-window-byline{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .floating-window-name{flex:0 1 auto}
 .floating-window-byline{flex:1 1 auto;color:#afb7b7;font-weight:400;white-space:pre}

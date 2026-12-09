@@ -9255,7 +9255,7 @@ function imageWindowsForPage() {
   const route = shell.route();
   const current = imageWindows = new ImageWindows({
     layer: $('message-windows'), scope: topic ? 'topic:' + topic.id : JSON.stringify([route.kind, route.id, route.member]),
-    current: imageWindowsCurrent, nameOf: displayActor, changed: () => messageWindows?.scheduleReading(),
+    current: imageWindowsCurrent, nameOf: displayActor, notice: status, changed: () => messageWindows?.scheduleReading(),
     handles: { api, bootstrap, view: pipelineView, inTurn: job => readInTurn(job, { first: true }) },
     openMessage: (destination, opener) => run(() => openDestination(destination, 'the image’s message', opener)),
   });
