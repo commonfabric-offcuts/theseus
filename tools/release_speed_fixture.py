@@ -3,9 +3,10 @@ from __future__ import annotations
 """Serve a disposable production-shaped speed fixture with one checkout's Core and web."""
 
 import argparse
-from contextlib import closing
+from contextlib import closing, ExitStack
 from datetime import datetime, timezone
 from hashlib import sha256
+from importlib.util import find_spec
 from io import BytesIO
 import json
 from pathlib import Path
@@ -15,6 +16,7 @@ import sys
 from tempfile import TemporaryDirectory
 import threading
 import time
+from unittest.mock import patch
 from uuid import UUID
 
 HARNESS = Path(__file__).resolve().parents[1]
@@ -102,15 +104,119 @@ def agent_activity(path, plan):
     return activity
 
 
+ARCHIVE_TOPIC = "t-00000000000000000000000000000734"
+ARCHIVED_DOSSIERS = 443
+ARCHIVE_SOURCES = 700
+ARCHIVE_REPEATS = 3
+
+
+def archive_fixture(root):
+    """Seed real archive acts and exercise the same writes as the rollback."""
+    from aim_next import reply_passages
+    from aim_next.database_contention import WriteHold
+    from fixtures.scale_1250 import Seed
+
+    target = {"topic_id": ARCHIVE_TOPIC}
+    reason = "The fixture is correcting this whole note."
+
+    class Archives(Seed):
+        def populate(self):
+            workspace = {"workspace_id": "w"}
+            self.command("workspace.create", {"id": "w", "title": "Large archive", "team": ["reader", "worker"]})
+            self.first = self.topic(ARCHIVE_TOPIC)
+            self.topic("archive-source-history")
+            self.command("pipeline.configure", {"enabled": True, "ships_in_releases": True}, workspace,
+                         {"pipeline_revision": 0})
+            self.command("participation.set", {"actor_id": "worker", "present": True}, target,
+                         {"topic_revision": self.view("topic", target)["topic"]["version"]})
+            self.archives = [self.post(ARCHIVE_TOPIC, f"Archived dossier {index}") for index in range(ARCHIVED_DOSSIERS)]
+            self.edits = [self.post(ARCHIVE_TOPIC, "Words to correct", dossier, ["reader"],
+                                   actor="worker", reply_without_quote=reason)
+                          for dossier in self.archives[:ARCHIVE_REPEATS]]
+            self.open = [self.post(ARCHIVE_TOPIC, f"Open dossier {index}") for index in range(ARCHIVE_REPEATS)]
+            self.through = self.ledger[-1]["seq"]
+            self.command("topic.read_through", {"seq": self.through}, target, actor="reader")
+            for dossier in self.archives:
+                self.archive(dossier)
+            for index in range(ARCHIVE_SOURCES):
+                source = self.post("archive-source-history", f"Unrelated item source {index}")
+                self.command("pipeline.item_add",
+                             {"title": "Synthetic source", "section": "now", "size": "small",
+                              "sources": [{"message_id": source}]}, workspace)
+
+        def archive(self, message):
+            return self.command("stack.aside", {"through": self.through, "clear_new": True},
+                                {"message_id": message}, {"aside_revision": 0}, actor="reader")
+
+    seed = Archives(root, count=ARCHIVED_DOSSIERS)
+    active = None
+    holds, scans = [], []
+    begin, publish = WriteHold.begin, WriteHold.publish
+
+    def begin_hold(hold, db):
+        nonlocal active
+        begin(hold, db)
+        active = hold
+
+    def publish_hold(hold, path, category):
+        if path == seed.path and category == "command":
+            holds.append(hold.hold_ms)
+        publish(hold, path, category)
+
+    def measure(action, call):
+        holds.clear()
+        scans.clear()
+        result = call()
+        if len(holds) != 1 or holds[0] is None:
+            raise ValueError(f"{action} did not record one completed command hold")
+        return {"hold_ms": holds[0], "return_scans": len(scans)}, result
+
+    with ExitStack() as patches:
+        patches.enter_context(patch.object(WriteHold, "begin", begin_hold))
+        patches.enter_context(patch.object(WriteHold, "publish", publish_hold))
+        # The rollback code has no archive-return projection. On a checkout
+        # with one, count actual calls while its measured writer is holding SQLite.
+        if find_spec("aim_next.dossier_archive") is not None:
+            from aim_next import dossier_archive
+            original = dossier_archive.archive_signals
+            def archive_signals(*args, **kwargs):
+                if active is not None and active.hold_ms is None:
+                    scans.append(1)
+                return original(*args, **kwargs)
+            patches.enter_context(patch.object(dossier_archive, "archive_signals", archive_signals))
+
+        readings = []
+        for index in range(ARCHIVE_REPEATS):
+            count = seed.view("topic_dossier_counts", target)["counts"]["archived"]
+            if count < ARCHIVED_DOSSIERS:
+                raise ValueError(f"The write fixture has only {count} archived dossiers")
+            post, _ = measure("post", lambda: seed.post(ARCHIVE_TOPIC, f"Measured post {index}", actor="reader"))
+            thumb, thumbed = measure("thumb", lambda: seed.command(
+                "message.thumb", {"thumbed": True}, {"message_id": seed.archives[20 + index]},
+                {"thumb_revision": 0}, actor="reader"))
+            aside, archived = measure("archive", lambda: seed.archive(seed.open[index]))
+            edit, edited = measure("edit", lambda: seed.command(
+                "message.edit", {"body": reply_passages.prefix({"reason": reason, "reason_format": 2}) + "Corrected words"},
+                {"message_id": seed.edits[index]}, {"message_revision": 1}, actor="worker"))
+            if not thumbed.get("changed") or not archived.get("changed") or not edited.get("unread_again"):
+                raise ValueError("A measured thumb, archive or acknowledged reply edit did not exercise the intended effect")
+            readings.append(dict(post=post, thumb=thumb, archive=aside, edit=edit))
+    return seed.store, seed.instance, seed.binding, {"archive_topic": ARCHIVE_TOPIC,
+            "archived_dossiers": ARCHIVED_DOSSIERS, "archive_sources": ARCHIVE_SOURCES, "writes": readings}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path)
     parser.add_argument("fixture", type=Path, nargs="?", help="Explicit directory for a fixture another tool will use")
     parser.add_argument("--quick", action="store_true", help="Exercise the fixture without recording a release reading")
     parser.add_argument("--seed-only", action="store_true")
+    parser.add_argument("--archive-writes", action="store_true")
     parser.add_argument("--routine", action="store_true", help="Seed the routine landing board")
     parser.add_argument("--copy-from", type=Path, help="Copy a pristine seed into a new fixture directory")
     args = parser.parse_args()
+    if args.archive_writes and (args.routine or args.seed_only or args.copy_from):
+        parser.error("--archive-writes serves a separate disposable fixture")
     if args.copy_from is not None and not (args.seed_only and args.routine):
         parser.error("--copy-from requires --seed-only and --routine")
     checkout = args.checkout.resolve(strict=True)
@@ -126,10 +232,13 @@ def main():
 
 
 def run_fixture(checkout, root, args):
-    from aim_next import Store, store as core
-    from aim_next.server import create_server
+    from aim_next import store as core
     from fixtures.scale_1250 import Seed, copy_seed, open_seed
     from fixtures.scale_history import History, Shape, notes
+
+    if args.archive_writes:
+        store, instance, binding, fixture = archive_fixture(root)
+        return serve(checkout, root, store, instance, binding, fixture)
 
     shape = (Shape(messages=318, notebooks=50, topics=12, target_messages=93) if args.quick
              else Shape(messages=29998, target_messages=6233))
@@ -382,7 +491,13 @@ def run_fixture(checkout, root, args):
         print(json.dumps(fixture), flush=True)
         return
 
-    instance, binding = ledger["instance_id"], ledger["binding"]
+    return serve(checkout, root, store, ledger["instance_id"], ledger["binding"], fixture)
+
+
+def serve(checkout, root, store, instance, binding, fixture):
+    from aim_next import Store
+    from aim_next.server import create_server
+
     factory = lambda: Store(store.path, instance, expected_binding=binding, tools=root / "empty-tools")
     server = create_server(factory, instance, "reader", checkout / "web", token="isolated-release-speed")
     thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -732,6 +732,21 @@ dossiers and 14,800 Notebook pages. The measured topics have 6,235 and 1,458
 messages. The fixture adds 890 dossier stars and 2,752 Notebook stars through
 Core.
 
+The release gate also runs a separate archive topic on both trees. A reader
+archives 443 dossiers, and a second topic holds 700 unrelated pipeline item
+sources. Each of three rounds measures the SQLite hold for a post, a thumb,
+an archive, and an agent's edit of an acknowledged reply in an archived
+dossier. Hold time starts after SQLite grants the write lock and ends when
+Core releases it. The receipt keeps the four times and archive-return scan
+counts per round. A fresh Chrome context opens the same large archive topic.
+
+The archive measures show the worst sample. With the standing definitions
+active, every write must hold the lock for less than 100 ms and there must be
+zero archive-return scans under the lock. Chrome must show the first card
+within 300 ms of the reads and make writing ready within 1,000 ms of that
+card. Missing rounds fail these checks. Their limits apply on matching trees
+and do not use the relative timing floor or owner allowances.
+
 The concurrent card comparison and Triage's Team baseline use the dedicated
 agent board. Its Team has eight synthetic agents with post shares from 13%
 to 74%. The two busiest have 50,000 and 25,000 commands and 6,000 and 3,000 hosted

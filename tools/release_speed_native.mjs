@@ -5,7 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { sample } from './release_speed_probe.mjs';
+import { archiveOpen, sample } from './release_speed_probe.mjs';
 
 const fixtureScript = fileURLToPath(new URL('./release_speed_fixture.py', import.meta.url));
 const [chrome, playwright, evidence, base, candidate, quick] = process.argv.slice(2);
@@ -15,8 +15,8 @@ const tempLease = process.env.AIM_SPEED_TEMP_LEASE;
 if (tempLease !== undefined) assert.match(tempLease, /^(?:[3-9]|[1-9]\d+)$/);
 const fixtureStdio = ['pipe', 'pipe', 'pipe', ...(tempLease === undefined ? [] : [Number(tempLease)])];
 
-async function fixture(checkout, name) {
-  const child = spawn('/usr/bin/python3', ['-B', fixtureScript, checkout, join(evidence, name), '--routine', ...(quick ? ['--quick'] : [])], { stdio: fixtureStdio });
+async function fixture(checkout, name, options) {
+  const child = spawn('/usr/bin/python3', ['-B', fixtureScript, checkout, join(evidence, name), ...options], { stdio: fixtureStdio });
   const stopped = once(child, 'close');
   child.stderr.pipe(process.stderr, { end: false });
   const lines = createInterface({ input: child.stdout });
@@ -43,19 +43,29 @@ const report = { fixture: null, version: null, repetitions, base: [], candidate:
 const servers = {};
 let browser;
 try {
-  servers.base = await fixture(base, 'base-fixture');
-  servers.candidate = base === candidate ? servers.base : await fixture(candidate, 'candidate-fixture');
+  const routine = ['--routine', ...(quick ? ['--quick'] : [])];
+  servers.base = await fixture(base, 'base-fixture', routine);
+  servers.candidate = base === candidate ? servers.base : await fixture(candidate, 'candidate-fixture', routine);
+  servers.baseArchive = await fixture(base, 'base-archive', ['--archive-writes']);
+  servers.candidateArchive = base === candidate ? servers.baseArchive
+    : await fixture(candidate, 'candidate-archive', ['--archive-writes']);
   const shape = ({ messages, dossiers, topics, notebooks, stars, notebook_stars, large_messages, medium_messages, agent_activity }) =>
     ({ messages, dossiers, topics, notebooks, stars, notebook_stars, large_messages, medium_messages, agent_activity });
   report.fixture = shape(servers.base);
   assert.deepEqual(shape(servers.candidate), report.fixture);
+  const archives = ({ archived_dossiers, archive_sources, archive_topic }) =>
+    ({ archived_dossiers, archive_sources, archive_topic });
+  report.archive = archives(servers.baseArchive);
+  assert.deepEqual(archives(servers.candidateArchive), report.archive);
   browser = await chromium.launch({ executablePath: chrome });
   report.version = browser.version();
   for (let round = 0; round < repetitions; round++) {
     for (const side of round % 2 ? ['candidate', 'base'] : ['base', 'candidate']) {
       const ordinary = await sample(browser, servers[side]);
       const delayed = await sample(browser, servers[side], true);
-      report[side].push({ ...ordinary, delayed });
+      const archive = servers[side + 'Archive'];
+      const opened = await archiveOpen(browser, archive);
+      report[side].push({ ...ordinary, delayed, archive: { writes: archive.writes[round], opened } });
     }
   }
 } finally {

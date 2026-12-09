@@ -103,9 +103,24 @@ def sample_values(sample):
         reader["ms"], max(0, sample["delayed"]["ms"] - reader["ms"]), link["ms"],
         sum(r["name"] == "topic" and r["args"].get("topic_id") == link["topic"] and r["started"] < opening for r in link["reads"]),
     )
-    if len(values) != len(speed_checks.SOURCES) or any(not math.isfinite(value) or value < 0 for value in values):
+    if len(values) != len(speed_checks.TOPIC_SOURCES) or any(not math.isfinite(value) or value < 0 for value in values):
         raise ValueError("The speed run did not produce every measure")
     return tuple(round(value) for value in values)
+
+
+def archive_values(sample):
+    writes, opened = sample["writes"], sample["opened"]
+    if set(writes) != {"post", "thumb", "archive", "edit"}:
+        raise ValueError("The large archive probe did not measure all four writes")
+    holds = [row["hold_ms"] for row in writes.values()]
+    scans = [row["return_scans"] for row in writes.values()]
+    if any(type(value) is not int or value < 0 for value in holds + scans):
+        raise ValueError("The large archive probe did not record a lock hold and scan count per write")
+    burst, card, ready = (opened[key] for key in ("burst_ms", "first_card_ms", "ready_ms"))
+    if any(type(value) not in (int, float) or not math.isfinite(value) or value < 0
+           for value in (burst, card, ready)) or card < burst:
+        raise ValueError("The large archive probe did not finish opening the topic")
+    return max(holds), math.ceil(card - burst), math.ceil(max(0, ready - card)), sum(scans)
 
 
 def steps(report):
@@ -118,9 +133,12 @@ def steps(report):
     if (any(fixture.get(key, 0) < expected for key, expected in required.items())
             or (fixture.get("large_messages"), fixture.get("medium_messages")) != (6235, 1458)):
         raise ValueError("The speed report used an undersized fixture")
+    archive = report.get("archive") or {}
+    if (archive.get("archived_dossiers"), archive.get("archive_sources")) != (443, 700):
+        raise ValueError("The speed report did not use the large archive fixture")
     measured = {}
     for side in ("base", "candidate"):
-        values = [sample_values(sample) for sample in report[side]]
+        values = [sample_values(sample) + archive_values(sample["archive"]) for sample in report[side]]
         if len(values) != speed_checks.REPEATS:
             raise ValueError("The %s speed samples are incomplete" % side)
         measured[side] = {"name": speed_checks.STEP, "passed": True,

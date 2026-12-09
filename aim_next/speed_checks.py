@@ -25,7 +25,15 @@ METRICS = (
     ("topic-link", "Authored topic link to first card", "ms", 116),
     ("topic-confirmation", "Serial topic confirmations on an authored link", "reads", 0),
 )
-SOURCES = tuple(PREFIX + name for name, _, _, _ in METRICS)
+ARCHIVE_METRICS = (
+    ("archive-write-hold", "Longest write lock hold in the large archive topic", "ms", 99),
+    ("archive-open-card", "Large archive open to first card after reads", "ms", 300),
+    ("archive-open-ready", "Large archive first card to writing ready", "ms", 1000),
+    ("archive-return-scans", "Archive return scans under the write lock", "scans", 0),
+)
+TOPIC_SOURCES = tuple(PREFIX + name for name, _, _, _ in METRICS)
+HARD_LIMITS = {PREFIX + name: limit for name, _, _, limit in ARCHIVE_METRICS}
+SOURCES = (*TOPIC_SOURCES, *HARD_LIMITS)
 TIMINGS = frozenset(PREFIX + name for name, _, unit, _ in METRICS if unit == "ms")
 MATCHING_TREES = "matching-trees"
 CONFIRM_TIMINGS = "confirm-timings"
@@ -52,4 +60,4 @@ def definitions():
     return [dict(check_id="speed-" + slug, group_name="Release speed", position=index, name=name,
                  kind="measure", source=PREFIX + slug, unit=unit, better="lower", target_value=target,
                  tolerance=0, repeats=REPEATS)
-            for index, (slug, name, unit, target) in enumerate(METRICS, 1)]
+            for index, (slug, name, unit, target) in enumerate((*METRICS, *ARCHIVE_METRICS), 1)]

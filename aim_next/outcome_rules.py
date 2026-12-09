@@ -448,6 +448,15 @@ def regressions(checks, base, now, allowances=(), rerun=None, commit=None):
             continue
         check_id, name = check["check_id"], check["name"]
         before, after = base.get(check_id), now.get(check_id)
+        limit = speed_checks.HARD_LIMITS.get(check["source"])
+        if limit is not None:
+            runs = ((after or {}).get("detail") or {}).get("runs")
+            if not speed_checks.complete_runs(runs, check.get("repeats") or 1):
+                found.append({"check_id": check_id, "kind": "fewer", "why": "%s did not finish" % name, "missing": True})
+            elif max(runs) > limit:
+                found.append({"check_id": check_id, "kind": "failed", "now": max(runs), "unit": check["unit"],
+                              "why": "%s exceeded its limit of %s %s" % (name, limit, check["unit"])})
+            continue
         if check["kind"] == "pass":
             if before is None:
                 continue
@@ -517,7 +526,10 @@ def regressions(checks, base, now, allowances=(), rerun=None, commit=None):
         elif slower_in_every_run([value_base], [value_now], tolerance, better):
             found.append({"check_id": check_id, "kind": "failed", "now": value_now, "base": value_base, "unit": check.get("unit", ""),
                           "why": "moved the wrong way by more than its rule allows"})
+    hard_checks = {check["check_id"] for check in checks if check["source"] in speed_checks.HARD_LIMITS}
     for item in found:
+        if item["check_id"] in hard_checks:
+            continue
         for allowance in allowances:
             if allowance["check_id"] != item["check_id"]:
                 continue

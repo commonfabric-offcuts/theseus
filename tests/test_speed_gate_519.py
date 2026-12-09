@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 from unittest.mock import patch
 
-from aim_next import host_work, speed_checks
+from aim_next import check_reading, host_work, outcome_rules, speed_checks
 from fixtures.scale_1250 import open_seed
 from tools import release_speed, release_speed_fixture, release_speed_seed
 import test_host_work
@@ -123,6 +123,43 @@ class SpeedGateCase(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "used the dedicated agent fixture"):
                     release_speed.steps({"repetitions": speed_checks.REPEATS, "version": "test",
                                          "fixture": {field: {}}})
+
+    def test_archive_write_probe_needs_all_four_holds_and_counts(self):
+        sample = {"writes": {name: {"hold_ms": ms, "return_scans": scans} for name, ms, scans in
+                            (("post", 43, 0), ("thumb", 34, 0), ("archive", 51, 0), ("edit", 66, 1))},
+                  "opened": dict(burst_ms=80, first_card_ms=130.2, ready_ms=143.1)}
+        self.assertEqual(release_speed.archive_values(sample), (66, 51, 13, 1))
+        for invalid in (None, False, -1):
+            with self.subTest(hold=invalid):
+                modified = deepcopy(sample)
+                modified["writes"]["edit"]["hold_ms"] = invalid
+                with self.assertRaisesRegex(ValueError, "hold and scan count"):
+                    release_speed.archive_values(modified)
+        del sample["writes"]["edit"]
+        with self.assertRaisesRegex(ValueError, "all four writes"):
+            release_speed.archive_values(sample)
+
+    def test_archive_limits_stop_absolute_breaches_independently(self):
+        checks = [check for check in speed_checks.definitions() if check["source"] in speed_checks.HARD_LIMITS]
+        series = {source: [limit, limit, limit] for source, limit in speed_checks.HARD_LIMITS.items()}
+
+        def verdict(values):
+            steps = [{"name": speed_checks.STEP, "values": values, "speed_gate": speed_checks.MATCHING_TREES}]
+            readings = {row["check_id"]: row for row in check_reading.readings(checks, steps)}
+            result = outcome_rules.regressions(checks, readings, readings, rerun=readings)
+            return readings, {row["check_id"]: row for row in result["worse"]}
+
+        self.assertFalse(verdict(series)[1])
+        for check in checks:
+            with self.subTest(source=check["source"]):
+                source = check["source"]
+                worse = deepcopy(series)
+                worse[source][1] += 1
+                readings, breaches = verdict(worse)
+                self.assertEqual(set(breaches), {check["check_id"]})
+                self.assertEqual(readings[check["check_id"]]["value"], max(worse[source]))
+                del worse[source]
+                self.assertTrue(verdict(worse)[1][check["check_id"]]["missing"])
 
     def test_speed_comparison_puts_disposable_data_in_the_selected_instance_temp(self):
         with TemporaryDirectory(prefix="speed-owned-") as directory:
