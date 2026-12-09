@@ -2432,7 +2432,7 @@ const pickerApi = (f, { topic = {}, workspace = {} } = {}) => {
   const state = f.pickers = {
     topic: { ...f.topic, version: 3, owner_id: 'fixture-person', creator_id: 'other', ...topic },
     workspace: { id: 'w1', title: 'Outcome', owner_id: 'fixture-person', version: 5, ...workspace },
-    participants: [{ actor_id: 'fixture-person', kind: 'human', name: 'Fixture', enabled: true }, { actor_id: 'fable', kind: 'agent', name: 'fable', enabled: true }],
+    participants: [{ actor_id: 'fixture-person', kind: 'human', enabled: true }, { actor_id: 'fable', kind: 'agent', name: 'fable', enabled: true }],
     members: [{ actor_id: 'fixture-person', kind: 'human', name: 'Fixture', enabled: true }, { actor_id: 'ally', kind: 'agent', name: 'Ally', enabled: true }],
     actors: [{ id: 'tony', kind: 'human', name: 'Tony' }], membersRefused: false,
   };
