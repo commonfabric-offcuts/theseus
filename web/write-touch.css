@@ -1,11 +1,10 @@
-/* The writing surfaces on a phone (985): the pencil sheet, the Reader's composer, the reply under a card and the
-   edit field now dress as on a laptop, black, on every screen. This sheet, loaded after them, sizes their controls
+/* The writing surfaces on a phone (985): the pencil sheet, the Reader's composer, the reply under a card
+   now dress as on a laptop, black, on every screen. This sheet, loaded after them, sizes their controls
    for a finger, keeps typed words at 16px (an iPhone zooms into anything smaller), keeps the Reader's one-line
    bar while reading, and gives the words the full width on a narrow page. */
 @media (pointer:coarse){
   :is(dialog.composer-home[open]:not(.notebook-mode), dialog.composer-home:not([open]):not(.notebook-mode), dialog#reader[open] #reader-composer, .card-reply-composer){--sheet-chip-h:2rem}
-  :is(dialog.composer-home[open]:not(.notebook-mode), dialog.composer-home:not([open]):not(.notebook-mode), dialog#reader[open] #reader-composer, .card-reply-composer, .message-edit-field) :is(textarea, input){font-size:1rem}
-  .message-edit-field{font-size:1rem}
+  :is(dialog.composer-home[open]:not(.notebook-mode), dialog.composer-home:not([open]):not(.notebook-mode), dialog#reader[open] #reader-composer, .card-reply-composer) :is(textarea, input){font-size:1rem}
   :is(dialog#reader[open]:not([data-card-reply]) #reader-composer, .card-reply-composer)>:is(.plus-button, .reply-height, .card-reply-close){width:2.5rem;min-width:2.5rem;height:2.5rem}
   :is(dialog#reader[open]:not([data-card-reply]) #reader-composer, .card-reply-composer)>.compose-send{height:2.5rem;padding:0 1rem;font-size:.9rem}
   :is(dialog#reader[open]:not([data-card-reply]) #reader-composer, .card-reply-composer)>.compose-send>[aria-hidden=true]{display:none}

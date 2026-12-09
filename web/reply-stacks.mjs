@@ -929,7 +929,7 @@ function paintReplyEcho(section, entry, previous, { state, messages, nameOf, col
 
 function placeReplyMarker(entry) {
   const card = cardIn(entry), marker = replyMarkers.get(card);
-  if (!marker) return;
+  if (!marker || marker.closest('.message-edit-in-card')) return;
   const summary = card.dataset.earlier === 'true' ? earlierRows.get(card)
     : card.dataset.folded === 'true' ? foldedRows.get(card) : null;
   const row = entry !== card ? entry : summary?.querySelector('.folded-words');
