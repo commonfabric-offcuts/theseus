@@ -162,6 +162,7 @@ try {
           const { name, args } = request.postDataJSON();
           if (['memory_items', 'memory_status', 'memory_current'].includes(name)) reads.push([name, args]);
         };
+        await page.waitForLoadState('networkidle');
         await page.evaluate(() => document.activeElement.blur());
         page.on('request', countRead);
         const refreshed = page.waitForResponse(response => {
@@ -174,7 +175,7 @@ try {
           divergence_reason: 'Check that a new post leaves keyboard focus in the feed.', body: 'Fresh unrelated words.' });
         assert.equal(update.status, 'committed', JSON.stringify(update));
         await refreshed;
-        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await page.waitForLoadState('networkidle');
         page.off('request', countRead);
         report.push({ layout, commit: 'unrelated Tell with three open editors', reads });
         assert.equal(reads.filter(([name, args]) => name === 'memory_items' && args.limit === 1).length, 1);
