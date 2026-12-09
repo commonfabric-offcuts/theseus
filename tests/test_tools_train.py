@@ -427,7 +427,8 @@ class DeployRefusesTrain(TrainCase):
     def test_an_ordinary_train_that_changes_the_deploy_the_controller_or_a_migration_is_refused(self):
         for number, path in enumerate(("tools/deploy.py", ".github/workflows/checks.yml", "aim_next/migrations.py",
                                        "tools/known_reds.py", "tools/train.py", "tools/ci_input_reads.py",
-                                       "tools/checks.py")):
+                                       "tools/checks.py", "tools/landing/node_suite_check.sh",
+                                       "tools/landing/node_suite_runtime.py", "tools/landing/config.py")):
             with self.subTest(path):
                 self.again()
                 # The live checkout is at the branch's tip, so the train changes that one path from it.
