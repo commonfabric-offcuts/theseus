@@ -286,8 +286,10 @@ export class PeoplePanel {
   // read, when given, answers who is here now, read again once when a change
   // is not confirmed, so the panel says what it found.
   constructor({ host, label, fixed = () => [] , add, remove, named = () => null, light = () => null,
-    pill = null, read = null, candidates = () => [], choiceName = distinctName, opened = () => {}, dismissible = false, trailing = null, topicAdd = null }) {
-    Object.assign(this, { host, label, fixed, add, remove, named, light, pill, read, candidates, choiceName, opened, trailing, topicAdd });
+    pill = null, read = null, candidates = () => [], visiting = () => [], choiceName = distinctName,
+    opened = () => {}, dismissible = false, trailing = null, topicAdd = null }) {
+    Object.assign(this, { host, label, fixed, add, remove, named, light, pill, read, candidates, visiting,
+      choiceName, opened, trailing, topicAdd });
     if (topicAdd) this.topicChanges = new Map();
     this.busy = false; this.error = ''; this.people = []; this.manage = false; this.pills = new Map(); this.removers = new Map(); this.namers = new Map();
     this.chips = element('div', { className: 'chips' });
@@ -457,12 +459,15 @@ export class PeoplePanel {
     // What each chip shows. A name may be a control of its own (named), such as
     // an agent's color; the light says whether this agent's wakes are getting
     // through, when they are not.
-    const shown = people.filter(person => this.topicChanges?.get(person.actor_id)?.present !== false)
-      .map(person => {
-        const id = person.actor_id, label = this.choiceName(person, people);
-        return { id, label, named: this.named(person, label), className: this.pill ? ['person-pill', this.pill(person)].filter(Boolean).join(' ') : 'chip',
-          ended: person.seat_ended, light: this.light(person), removable: manage && (!this.topicAdd || !this.row.hidden) && !fixed.has(id) };
-      });
+    const present = people.filter(person => this.topicChanges?.get(person.actor_id)?.present !== false);
+    const here = new Set(present.map(person => person.actor_id));
+    const names = [...present, ...this.visiting().filter(person => !here.has(person.actor_id))];
+    const shown = names.map(person => {
+      const id = person.actor_id, label = this.choiceName(person, names);
+      return { id, label, named: this.named(person, label), className: this.pill ? ['person-pill', this.pill(person)].filter(Boolean).join(' ') : 'chip',
+        ended: person.seat_ended, light: this.light(person),
+        removable: manage && here.has(id) && (!this.topicAdd || !this.row.hidden) && !fixed.has(id) };
+    });
     this.paintChips(shown);
   }
 

@@ -615,6 +615,14 @@ export class TeamPage {
     }
   }
 
+  waitSummary(actor) {
+    const detail = this.answer?.waiting_on_you?.[actor];
+    const latest = this.topicAgents?.waiting?.(actor);
+    if (latest === undefined) return detail;
+    if (latest === null) return undefined;
+    return { count: latest.count, first: detail?.first?.root_id === latest.first ? detail.first : null };
+  }
+
   holdsGridOrder() {
     return this.pointerInGrid || this.grid.contains(this.doc.activeElement);
   }
@@ -633,11 +641,12 @@ export class TeamPage {
     const page = this.retiredPage;
     const rows = teamOrder(teamFilterRows(retired ? page.items : all, selected.id), this.answer?.owner_id);
     if (this.topicAgents) {
-      const waits = this.answer?.waiting_on_you ?? {};
+      const waits = new Map(rows.map(row => [row.actor_id, this.waitSummary(row.actor_id)]));
       rows.sort((a, b) => {
-        const first = waits[a.actor_id]?.first?.order, second = waits[b.actor_id]?.first?.order;
+        const left = waits.get(a.actor_id), right = waits.get(b.actor_id);
+        const first = left?.first?.order, second = right?.first?.order;
         if (first && second) return first[0] - second[0] || first[1] - second[1];
-        if (first || second) return first ? -1 : 1;
+        if (Boolean(left?.count) !== Boolean(right?.count)) return left?.count ? -1 : 1;
         return activityRank(a) - activityRank(b);
       });
       this.waitOrderPending = false;

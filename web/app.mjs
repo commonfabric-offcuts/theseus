@@ -5118,6 +5118,7 @@ function paintAgentAttention(counts, paging, commit) {
   for (const name of topicTeamNames.values()) {
     if (Object.hasOwn(name.dataset, 'topicAgent')) paintTopicAgentAttention(name, counts);
   }
+  if (waitsChanged) participantsPanel?.paintPeople();
   if (waitsChanged && topicAgents?.page?.answer) topicAgents.page.paint();
 }
 function dossierWindow(paging) {
@@ -6619,6 +6620,11 @@ async function initialize() {
   paintWorkspace(workspace);
   participantsPanel = new PeoplePanel({ choiceName: personChoice, host: $('participants'), label: 'Add someone to this topic', dismissible: true,
     trailing: teamLink,
+    visiting: () => {
+      const waiting = views?.dossierPaging?.agentAttention?.waiting_by_author ?? {};
+      return (outcomeMembers ?? []).filter(person => person.kind === 'agent' && !person.seat_ended &&
+        Object.hasOwn(waiting, person.actor_id) && waiting[person.actor_id].count > 0);
+    },
     candidates: () => (outcomeMembers ?? []).filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })),
     topicAdd: { title: () => $('workspace-name').textContent, showAll: opener => run(() => showTopicAgents({ opener, outside: true })) },
     opened: () => refreshMembers(),
@@ -8504,9 +8510,16 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       { actor_id, present: true }, { workspace_revision }, operation),
     topicAgents: { topicId: topic.id, setup, sourceName, outside, back: () => closeTopicAgents(), startCreation: startAction,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
-      waiting: id => views?.dossierPaging?.agentAttention?.waiting_by_author?.[id],
+      waiting: id => {
+        const counts = views?.dossierPaging?.agentAttention?.waiting_by_author;
+        if (!counts) return undefined;
+        return Object.hasOwn(counts, id) ? counts[id] : null;
+      },
       accept: acceptCoverPayload,
-      reply: (id, anchor) => run(() => replyMessage(id, anchor)),
+      reply: (id, anchor, host) => run(async () => {
+        if (!anchor.isConnected || !coverWritingAvailable(page.topicAgents.topicId)) return;
+        await cardReplies.open(id, host, { inlineHost: true });
+      }),
       nameOf: displayActor,
       reportRetirementReadFailure: () => showing.day?.inlineSetup?.reportRetirementReadFailure(),
       openWaiting: id => {

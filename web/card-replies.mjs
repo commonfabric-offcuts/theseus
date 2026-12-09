@@ -45,7 +45,7 @@ export class CardReplies {
   surface(p) { return this.rows.get(p?.source?.source_ref?.id)?.ui; }
   place(id, row = this.rows.get(id)) {
     if (!row) return;
-    const { card, ui } = row, host = this.replyHost(id) ?? card;
+    const { card, ui } = row, host = row.inlineHost ? card : this.replyHost(id) ?? card;
     if (ui.root.parentElement === host) return;
     const focused = ui.root.contains(ui.root.ownerDocument.activeElement) ? ui.root.ownerDocument.activeElement : null;
     const selection = typeof focused?.selectionStart === 'number'
@@ -68,6 +68,7 @@ export class CardReplies {
     for (const item of items) {
       if (!this.rows.has(item.id) && (!item.yours?.reply || this.closed.has(item.id))) continue;
       const row = this.rows.get(item.id), card = cardOf(item.id);
+      if (row?.inlineHost && row.card.isConnected) continue;
       if (row && card && row.card !== card) { row.card = card; this.place(item.id, row); }
       if (item.yours?.reply && card && !this.rows.has(item.id) && !this.closed.has(item.id)) this.queue.set(item.id, card);
     }
@@ -80,7 +81,7 @@ export class CardReplies {
       this.open(id, card, { focus: false }).catch(error => this.say(error)).finally(() => { --this.loading; this.drain(); });
     }
   }
-  async open(id, card, { focus = true, timing = null, coverOnly = false } = {}) {
+  async open(id, card, { focus = true, timing = null, coverOnly = false, inlineHost = false } = {}) {
     if (!card?.isConnected || this.disposed || this.registry.disposed) return null;
     let row = this.rows.get(id);
     if (!row) {
@@ -105,7 +106,7 @@ export class CardReplies {
           const ui = new InlineComposer({ ...this.callbacks,
             captureSend: p => {
               const current = this.rows.get(id);
-              if (current?.p === p && !current.coverOnly && this.shown(id))
+              if (current?.p === p && !current.coverOnly && !current.inlineHost && this.shown(id))
                 return this.callbacks.captureDossierSend?.(current.card, current.ui.field);
               return null;
             },
@@ -117,7 +118,7 @@ export class CardReplies {
             }, sent: (p, result) => this.sent(id, p, result) }, { root, prefix, cardReply: true });
           const preview = card.querySelector(':scope > .message-preview');
           const sourceHeight = preview?.clientHeight ? Math.max(24, Math.min(preview.clientHeight, card.clientHeight - (card.scrollHeight - preview.clientHeight))) : 240;
-          row = { ui, card, p, sourceHeight, composing: false, coverOnly };
+          row = { ui, card, p, sourceHeight, composing: false, coverOnly, inlineHost };
           ui.field.addEventListener('compositionstart', () => { row.composing = true; });
           ui.field.addEventListener('compositionend', () => { row.composing = false; });
           this.rows.set(id, row);
@@ -157,6 +158,12 @@ export class CardReplies {
       try { row = await load; } finally { waited?.(); }
     }
     if (!row || this.disposed || this.registry.disposed) return null;
+    if (row.card !== card && (inlineHost || (row.inlineHost && focus))) {
+      row.card.removeAttribute('data-card-reply');
+      row.card = card;
+      row.inlineHost = inlineHost;
+      this.place(id, row);
+    }
     if (focus || coverOnly) {
       row.ui.opening = Symbol();
       row.clickOpened = true;

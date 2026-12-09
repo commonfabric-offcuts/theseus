@@ -31,7 +31,8 @@ class TeamAgentCardWaitsCase(ReaderCase):
         preview = self.post("A preview", divergence_reason="The preview is a separate dossier.")
         cover = self.store.view("agent-a", "dossier_cover", {"message_id": preview})
         self.committed(self.command("stack.cover",
-                                    {"payload": {"text": "Review this preview", "kind": "preview", "message_id": preview}},
+                                    {"payload": {"text": "Review this preview", "kind": "preview", "message_id": preview},
+                                     "waiting": [{"text": "Review this preview", "default": "Wait for feedback", "message_id": preview}]},
                                     target={"message_id": cover["root_id"]},
                                     expected={"cover_revision": cover["cover_revision"]}, actor="agent-a"))
         self.assertNotIn("waiting_on_you", self.team())
@@ -53,6 +54,7 @@ class TeamAgentCardWaitsCase(ReaderCase):
         self.assertEqual(actual["count"], 2)
         self.assertEqual(actual["first"]["ask_id"], second)
         self.assertTrue(actual["first"]["go_ahead"])
+        self.assertEqual(actual["first"]["actor_id"], "owner")
         self.assertEqual(actual["first"]["answer_revision"], 0)
 
         self.committed(self.command("message.answer", {"answer": "yes"}, target={"message_id": second},
@@ -65,3 +67,68 @@ class TeamAgentCardWaitsCase(ReaderCase):
                                     expected={"thumb_revision": 0}))
         self.assertNotIn("agent-a", waits())
         self.assertEqual(waits()["agent-b"]["first"]["ask_id"], other)
+
+    def test_payload_only_preview_counts_on_both_surfaces_and_clears_on_accept(self):
+        preview = self.post("A preview without a separate wait", divergence_reason="A separate preview.")
+        cover = self.store.view("agent-a", "dossier_cover", {"message_id": preview})
+        self.committed(self.command("stack.cover",
+                                    {"payload": {"text": "Review the preview", "kind": "preview", "message_id": preview}},
+                                    target={"message_id": cover["root_id"]},
+                                    expected={"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+
+        def counts():
+            return self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]["waiting_by_author"]
+
+        before = self.team(topic_id="t1")["waiting_on_you"]["agent-a"]
+        self.assertEqual(counts()["agent-a"], {"count": 1, "first": preview})
+        self.assertEqual((before["count"], before["first"]["kind"], before["first"]["message_id"]), (1, "preview", preview))
+        day = self.store.view("owner", "workspace_team_agent_dossiers",
+                              {"workspace_id": "w1", "topic_id": "t1", "actor_id": "agent-a"})
+        self.assertEqual([row["reply_to"] for row in day["waiting"]["items"]], [preview])
+
+        self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": preview},
+                                    expected={"thumb_revision": 0}))
+        self.assertNotIn("agent-a", counts())
+        self.assertNotIn("agent-a", self.team(topic_id="t1")["waiting_on_you"])
+
+    def test_grid_and_pills_share_waiting_dossiers_with_plain_messages_and_linked_questions(self):
+        first = self.post("First piece of written feedback", intent="tell", addressees=["owner"],
+                          divergence_reason="A separate dossier")
+        second = self.post("Second piece of written feedback", intent="tell", addressees=["owner"],
+                           divergence_reason="A separate dossier")
+        for source in (first, second):
+            cover = self.store.view("agent-a", "dossier_cover", {"message_id": source})
+            self.committed(self.command("stack.cover",
+                {"waiting": [{"text": "Read this", "default": "Wait for acknowledgement", "message_id": source}]},
+                target={"message_id": cover["root_id"]}, expected={"cover_revision": cover["cover_revision"]},
+                actor="agent-a"))
+        root = self.post("The wording discussion", actor="owner")
+        for author, question in (("agent-b", "Which wording fits?"), ("agent-a", "Which line goes first?")):
+            cover = self.store.view(author, "dossier_cover", {"message_id": root})
+            self.post(question, actor=author, reply_to=root, intent="ask", addressees=["owner"],
+                      reply_without_quote="A question in the wording discussion.",
+                      ask_wait={"root_id": root, "cover_revision": cover["cover_revision"], "questions": [
+                          {"actor_id": "owner", "text": question, "options": ["First", "Second"],
+                           "default": "First", "reason": None},
+                      ]})
+
+        def matching_waits():
+            args = {"topic_id": "t1"}
+            counts = self.store.view("owner", "topic_dossier_counts", args)["counts"]["waiting_by_author"]
+            rows = self.team(**args)["waiting_on_you"]
+            self.assertEqual(counts, {agent: {"count": row["count"], "first": row["first"]["root_id"]}
+                                      for agent, row in rows.items()})
+            return rows
+
+        rows = matching_waits()
+        self.assertEqual(rows["agent-a"]["count"], 3)
+        self.assertEqual(rows["agent-a"]["first"]["text"], "First piece of written feedback")
+        self.assertEqual(rows["agent-a"]["first"]["kind"], "message")
+        self.assertEqual(rows["agent-b"]["count"], 1)
+        self.assertEqual(rows["agent-b"]["first"]["more_here"], 1)
+        self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": first},
+                                    expected={"thumb_revision": 0}))
+        self.assertEqual(matching_waits()["agent-a"]["first"]["message_id"], second)
+        self.post("Read and understood", actor="owner", reply_to=second)
+        remaining = matching_waits()["agent-a"]
+        self.assertEqual((remaining["count"], remaining["first"]["kind"]), (1, "ask"))
