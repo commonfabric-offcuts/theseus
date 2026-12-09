@@ -57,6 +57,14 @@ class ShipWakeCase(QueueWakeFixture):
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
                                     {"piece_id": piece}))
 
+    def freeze(self, piece):
+        target = {"piece_id": piece}
+        revision = self.store.view(BUILDER, "pipeline_freeze", target)["piece_revision"]
+        with mock.patch("aim_next.piece_freeze._now_ms", return_value=self.now):
+            self.committed(self.command("pipeline.freeze", {
+                "base_commit": "b" * 40, "head_commit": "c" * 40, "files": ["docs/pipeline.md"],
+            }, target, {"piece_revision": revision}, actor=BUILDER))
+
     def add_item(self, title, *, section="next", needs=()):
         return self.committed(self.command("pipeline.item_add", {
             "title": title, "section": section, "needs": list(needs), "sources": [{"note": "Test"}],
@@ -76,7 +84,7 @@ class ShipWakeCase(QueueWakeFixture):
     def ship_claim(self, *, routed=None, release=1):
         claim, = self.claims(routed=routed)
         wake_adapter._claim(claim)
-        self.assertEqual(claim["builder_wake"], {
+        self.assertEqual({key: value for key, value in claim["builder_wake"].items() if key != "next_item"}, {
             "kind": "ship", "item": None, "topic": None, "workspace": self.workspace["workspace_id"],
             "release": release, "with_deliveries": False,
         })
@@ -98,11 +106,7 @@ class ShipWakeCase(QueueWakeFixture):
         self.assertEqual(busy["error"]["code"], "LANE_BUSY")
 
         target = {"piece_id": self.original}
-        revision = self.store.view(BUILDER, "pipeline_freeze", target)["piece_revision"]
-        with mock.patch("aim_next.piece_freeze._now_ms", return_value=self.now):
-            self.committed(self.command("pipeline.freeze", {
-                "base_commit": "b" * 40, "head_commit": "c" * 40, "files": ["docs/pipeline.md"],
-            }, target, {"piece_revision": revision}, actor=BUILDER))
+        self.freeze(self.original)
         self.assertEqual(self.store.runner_schedule([BUILDER], queue_hint=True)["next_due_ms"], self.now)
         claim, = self.claims()
         wake_adapter._claim(claim)
@@ -203,6 +207,56 @@ class ShipWakeCase(QueueWakeFixture):
         self.assertFalse(self.record(self.next)["recorded"])
         self.end("ship-turn")
         self.assertEqual(self.claims(), [])
+
+    def test_free_lane_is_offered_the_next_item_after_another_lane_takes_the_first(self):
+        first = self.add_next("First eligible item")
+        second = self.add_next("Second eligible item")
+        source = self.topic("other-builder-next", OTHER_LANE)
+        self.clear(BUILDER, OTHER_LANE)
+        self.record(self.next)
+        claim, = self.claims()
+        self.hand(claim, "first-offer")
+        self.end("first-offer")
+        self.assertEqual(self.claims(), [])
+
+        self.committed(self.start(first, OTHER_LANE, "other-builder-next",
+                                  actor=OTHER_LANE, source=source, take=True))
+        changed = self.claims()
+        self.assertEqual(len(changed), 1)
+        self.assertEqual(changed[0]["builder_wake"]["next_item"],
+                         {"number": second, "title": "Second eligible item"})
+
+    def test_free_lane_is_offered_a_previously_blocked_item_when_its_dependency_ships(self):
+        dependency = self.add_item("Other lane's prerequisite", section="later")
+        blocked = self.add_item("First in Next, waiting on its prerequisite", needs=[dependency])
+        ready = self.add_next("First eligible item")
+        self.clear(BUILDER)
+        self.record(self.next)
+        claim, = self.claims()
+        self.assertEqual(claim["builder_wake"]["next_item"]["number"], ready)
+        self.hand(claim, "first-offer")
+        self.end("first-offer")
+        self.assertEqual(self.claims(), [])
+
+        self.record(dependency, release=2)
+        changed, = self.claims()
+        self.assertEqual(changed["builder_wake"]["next_item"]["number"], blocked)
+
+    def test_freeze_offer_survives_one_turn_and_an_empty_next(self):
+        ready = self.add_next("First offered item")
+        self.clear(BUILDER)
+        self.freeze(self.original)
+        claim, = self.claims()
+        self.assertEqual(claim["builder_wake"]["next_item"]["number"], ready)
+        self.hand(claim, "first-offer")
+        self.end("first-offer")
+        self.assertEqual(self.claims(), [])
+        self.move_item(ready, section="later")
+        self.assertEqual(self.claims(), [])
+
+        new_item = self.add_next("Newly filed item")
+        changed, = self.claims()
+        self.assertEqual(changed["builder_wake"]["next_item"]["number"], new_item)
 
     def test_open_turn_defers_ship_wake_across_restart_and_rechecks_next(self):
         self.clear(BUILDER)
@@ -468,9 +522,9 @@ class NativeShipWakeCase(native.HostCase):
             "numbers": [item], "topic_id": save["topic_id"], "stage_id": "build", "size": "small",
             "clock": {"lane": native.AGENT, "work_class": "core", "forecasts": [], "source": source},
         }, workspace)
-        self.act("pipeline.item_add", {
+        next_item = self.act("pipeline.item_add", {
             "title": "Work after the ship", "section": "next", "sources": [{"note": "Native ship fixture"}],
-        }, workspace)
+        }, workspace)["number"]
         runner = self.runner()
         released = self.store.record_release({
             "release": 1, "commit": "a" * 40, "source": "deploy", "items": [item],
@@ -483,4 +537,6 @@ class NativeShipWakeCase(native.HostCase):
         start, = [entry["in"]["params"] for entry in self.wire() if entry.get("in", {}).get("method") == "turn/start"]
         self.assertIn("verified Release 1", start["input"][0]["text"])
         self.assertIn(f"Lane {native.AGENT} is free.", start["input"][0]["text"])
+        self.assertIn(f"Item {next_item} (Work after the ship)", start["input"][0]["text"])
+        self.assertIn("The take-next command decides which lane gets it.", start["input"][0]["text"])
         self.stopped_cleanly(runner)
