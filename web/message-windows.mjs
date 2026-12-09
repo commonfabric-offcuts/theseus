@@ -934,10 +934,17 @@ export class MessageWindows {
     const index = this.windows.get(panel?.dataset.windowKey);
     if (index) this.front(index);
     const resize = Boolean(event.target.closest('.message-window-resize'));
-    const header = event.target.closest(index
+    let header = event.target.closest(index
       ? '.message-window-header, .message-author > .author-name, .message-author > .delegated-for'
       : '[data-cover-window-handle], .message-author, .stack-head-card > .stack-head');
-    if (!resize && (!header || event.target.closest('a, button:not(.message-window-title), input, [contenteditable]'))) return;
+    if (index && !header && !resize) {
+      const topHeader = index.cardHeader ?? index.header;
+      // Padding and gutters can belong to the card or panel around the visible header.
+      if (event.clientY < topHeader.getBoundingClientRect().bottom) header = topHeader;
+    }
+    const roleButton = index && event.target.closest('[role=button]');
+    const headerButton = roleButton && header?.contains(roleButton) && !roleButton.matches('.author-name, .delegated-for');
+    if (!resize && (!header || headerButton || event.target.closest('a, button:not(.message-window-title), input, [contenteditable]'))) return;
     const sheet = !index && header?.closest('[data-cover-window-source]');
     const id = sheet ? null : header?.closest('.message-card')?.dataset.id ?? header?.closest('.reply-stack')?.dataset.stack;
     const entry = id && this.entry(id);
