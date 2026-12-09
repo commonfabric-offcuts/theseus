@@ -17,6 +17,7 @@ const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
 const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread]`;
 const EDITOR = 'input, textarea, select, [contenteditable]';
+const unloadedCount = page => Math.max(0, (page.listCount ?? 0) - page.items.size);
 
 function flashKeptRow(row) {
   const accent = 'color-mix(in srgb, var(--accent) 18%, transparent)';
@@ -282,66 +283,87 @@ export class OpenDossiers {
     this.shown();
   }
 
-  watchRowsBelow({ box, list }, disclosure) {
+  watchRowsBelow({ box, list, more }, fallback) {
     const button = element(this.doc, 'button', 'open-dossiers-below quiet');
     button.type = 'button';
     button.hidden = true;
-    const below = { button, rows: [] };
-    // Row bottoms are ordered even when rows have different heights. Include
-    // a row clipped by the lower edge so the cue brings the whole row in view.
-    const firstBelow = edge => {
-      let first = 0, end = below.rows.length;
-      while (first < end) {
-        const middle = Math.floor((first + end) / 2);
-        if (below.rows[middle].getBoundingClientRect().bottom <= edge + .5) first = middle + 1;
-        else end = middle;
+    let frame = null, rows = null;
+    const measure = () => {
+      if (!box.clientHeight) return null;
+      const top = box.getBoundingClientRect().top + box.clientTop;
+      const edge = top + box.clientHeight + .5;
+      rows ??= Array.from(list.children).filter(row => !row.hidden);
+      // Search ordered row bottoms, including any row clipped at the edge.
+      let first = 0, last = rows.length;
+      while (first < last) {
+        const middle = Math.floor((first + last) / 2);
+        if (rows[middle].getBoundingClientRect().bottom <= edge) first = middle + 1;
+        else last = middle;
       }
-      return first;
+      const row = rows[first];
+      if (row) return { top, target: row, focus: row.querySelector(ROW), words: `${rows.length - first} more below ↓` };
+      if (!more.hidden && more.getBoundingClientRect().bottom > edge) {
+        const page = this.pageFor(list);
+        const words = page.error ? 'Try again below ↓' : `${unloadedCount(page)} more to show ↓`;
+        return { top, target: more, focus: more, words };
+      }
+      return null;
     };
-    const top = () => box.getBoundingClientRect().top + box.clientTop;
-    let frame = null;
     const update = () => {
       frame = null;
       if (!button.isConnected) return;
-      const height = box.clientHeight;
-      const count = height ? below.rows.length - firstBelow(top() + height) : 0;
-      if (count) {
-        const label = `${count} more below ↓`;
-        if (button.textContent !== label) button.textContent = label;
+      const next = measure();
+      if (next) {
+        if (button.textContent !== next.words) button.textContent = next.words;
       } else if (this.doc.activeElement === button) {
-        const last = height ? below.rows.at(-1)?.querySelector(ROW) : null;
-        (last ?? disclosure)?.focus({ preventScroll: true });
+        const last = box.clientHeight ? (!more.hidden ? more : rows?.at(-1)?.querySelector(ROW)) : null;
+        (last ?? fallback)?.focus({ preventScroll: true });
       }
-      button.hidden = count === 0;
-      box.toggleAttribute('data-rows-below', count > 0);
+      if (button.hidden === Boolean(next)) {
+        button.hidden = !next;
+        if (box === this.popList.box && this.popup.open && !this.media.matches) this.position();
+      }
+      box.toggleAttribute('data-rows-below', Boolean(next));
     };
-    below.schedule = () => {
+    const schedule = () => {
       if (frame === null) frame = this.win.requestAnimationFrame(update);
     };
     button.onclick = () => {
-      const at = top();
-      const row = below.rows[firstBelow(at + box.clientHeight)];
-      if (!row || !box.clientHeight) return;
-      box.scrollBy({ top: row.getBoundingClientRect().top - at, behavior: 'instant' });
-      row.querySelector(ROW)?.focus({ preventScroll: true });
+      const next = measure();
+      if (!next) return;
+      box.scrollBy({ top: next.target.getBoundingClientRect().top - next.top, behavior: 'instant' });
+      next.focus?.focus({ preventScroll: true });
     };
-    const observer = new this.win.ResizeObserver(below.schedule);
-    observer.observe(box);
-    observer.observe(list);
-    box.addEventListener('scroll', below.schedule, { passive: true });
-    below.dispose = () => {
-      observer.disconnect();
-      box.removeEventListener('scroll', below.schedule);
+    const size = new this.win.ResizeObserver(schedule);
+    size.observe(box);
+    size.observe(list);
+    const changes = new this.win.MutationObserver(records => {
+      if (records.some(({ target }) => target === list || target.parentElement === list)) {
+        rows = null;
+        schedule();
+      }
+    });
+    changes.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    box.addEventListener('scroll', schedule, { passive: true });
+    const dispose = () => {
+      size.disconnect();
+      changes.disconnect();
+      box.removeEventListener('scroll', schedule);
       if (frame !== null) this.win.cancelAnimationFrame(frame);
+      box.removeAttribute('data-rows-below');
       button.remove();
     };
-    return below;
+    return { button, schedule, dispose };
   }
 
   open(heading, opener = this.button) {
     if (!this.readCurrent()) return;
     this.popupEpoch++;
     this.popupOpener = opener;
+    if (!this.popList.below) {
+      const below = this.popList.below = this.watchRowsBelow(this.popList, heading);
+      this.popupSaid.before(below.button);
+    }
     if (this.media.matches) this.popup.showModal();
     else { this.popup.show(); this.position(); }
     this.button.setAttribute('aria-expanded', 'true');
@@ -392,6 +414,8 @@ export class OpenDossiers {
     this.popList.cancelMenu();
     if (this.toast && this.popup.contains(this.toast)) this.doc.body.append(this.toast);
     this.popup.close();
+    this.popList.below?.dispose();
+    this.popList.below = null;
     this.button.setAttribute('aria-expanded', 'false');
     if (focus) {
       if (opener?.getClientRects().length) opener.focus({ preventScroll: true });
@@ -856,7 +880,6 @@ export class OpenDossiers {
   paintList(view) {
     const { list, rows, note, more } = view;
     const page = this.pageFor(list);
-    if (view.below) view.below.rows = [];
     const count = page.tag ? page.listCount : this.count;
     const label = `Open dossiers${count === undefined ? '' : ', ' + count}`;
     const before = this.doc.activeElement;
@@ -887,7 +910,6 @@ export class OpenDossiers {
       if (!rows.has(id)) rows.set(id, this.makeRow(id, view === this.rail?.list));
       const controls = rows.get(id);
       controls.item.hidden = this.archiveFolds.has(id);
-      if (!controls.item.hidden) view.below?.rows.push(controls.item);
       controls.button.toggleAttribute('data-kept', row.kept === true);
       const paint = () => paintDossierListRow(controls, this.projectWait?.(row) ?? row, this.current === row.root_id,
         { starInTitle: true, nameFeedState: Boolean(this.hideDossiers) });
@@ -914,7 +936,7 @@ export class OpenDossiers {
       restoreFocus.focus({ preventScroll: true, ...(ring && { focusVisible: true }) });
     if (lostFocus && view.box.isConnected && this.doc.activeElement === this.doc.body)
       (list.querySelector(ROW) ?? this.rail?.part.disclosure)?.focus({ preventScroll: true });
-    const remaining = Math.max(0, (page.listCount ?? 0) - page.items.size);
+    const remaining = unloadedCount(page);
     const loadingMore = Boolean(page.moreRequest) && !page.error;
     const loadingFirst = !page.items.size && count !== 0 && (page.busy || count === undefined);
     const empty = page.tag ? noTagMatches(page.tag) : 'No open dossiers.';

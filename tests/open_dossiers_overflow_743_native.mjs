@@ -106,6 +106,12 @@ try {
         assert.notEqual(await box.evaluate(el => getComputedStyle(el).maskImage), 'none');
         const before = cursorReads();
         await screenshot('29-below');
+        const lastRow = rows.nth(39);
+        await lastRow.evaluate(row => { row.parentElement.hidden = true; });
+        await cue.getByText('28 more below ↓', { exact: true }).waitFor();
+        // The rail's fold changes this flag before Core settles the archive.
+        await lastRow.evaluate(row => { row.parentElement.hidden = false; });
+        await cue.getByText('29 more below ↓', { exact: true }).waitFor();
         const shown = await rows.nth(0).evaluate(row => row.getBoundingClientRect().top);
         await cue.click();
         await rows.nth(11).and(page.locator(':focus')).waitFor();
@@ -115,8 +121,17 @@ try {
         await rows.nth(22).and(page.locator(':focus')).waitFor();
         assert.equal(cursorReads(), before);
 
-        await scrollToLast();
+        await lastRow.evaluate(row => {
+          const port = row.closest('.open-dossiers-list');
+          port.scrollTop += row.getBoundingClientRect().bottom - port.getBoundingClientRect().top - port.clientHeight + 1;
+        });
+        await cue.getByText('44 more to show ↓', { exact: true }).waitFor();
+        assert.notEqual(await box.evaluate(el => getComputedStyle(el).maskImage), 'none');
+        await screenshot('44-below');
+        await cue.press('Enter');
+        await more.and(page.locator(':focus')).waitFor();
         await cue.waitFor({ state: 'hidden' });
+        assert.equal(cursorReads(), before, 'revealing the pager does not fetch the next page');
         assert.equal(await box.evaluate(el => getComputedStyle(el).maskImage), 'none');
         assert.equal(await more.textContent(), 'Show 44 more');
         assert.equal(await more.evaluate(button => {
@@ -133,6 +148,20 @@ try {
         assert.ok(cursorReads() > before);
         await scrollToLast();
         assert.equal(await more.textContent(), 'Show 4 more');
+        const popup = page.locator('#open-dossiers-popup');
+        const popupCue = popup.locator('.open-dossiers-below');
+        await page.locator('#open-dossiers-count').click();
+        await popupCue.waitFor();
+        assert.match(await popupCue.textContent(), /^\d+ more below ↓$/);
+        await screenshot('title-popup');
+        await popupCue.press('Enter');
+        await popup.locator('[data-open-dossier]:focus').waitFor();
+        await page.keyboard.press('Escape');
+        await popupCue.waitFor({ state: 'detached' });
+        await page.locator('#open-dossiers-count').click();
+        await popupCue.waitFor();
+        await page.keyboard.press('Escape');
+        await popupCue.waitFor({ state: 'detached' });
 
         await open(short);
         await loaded(10);
@@ -142,9 +171,33 @@ try {
         assert.equal(await box.evaluate(el => getComputedStyle(el).maskImage), 'none');
         await screenshot('10-fit');
         await page.locator('#open-dossiers-count').click();
-        await page.locator('#open-dossiers-popup').waitFor();
-        assert.equal(await page.locator('#open-dossiers-popup .open-dossiers-below').count(), 0);
+        await popup.waitFor();
+        await popupCue.waitFor({ state: 'hidden' });
         assert.deepEqual(pageErrors, []);
+        if (engine === 'webkit') {
+          const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: theme,
+            isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+          phone.setDefaultTimeout(9000);
+          phone.on('pageerror', error => pageErrors.push(error.message));
+          try {
+            await phone.goto(facts.origin + '/?topic=' + long);
+            await phone.locator('body[data-ready=true]').waitFor();
+            await phone.getByRole('button', { name: /^83 open dossiers not in the feed/ }).tap();
+            const sheet = phone.locator('#open-dossiers-popup:modal');
+            const below = sheet.getByRole('button', { name: /^\d+ more below ↓$/ });
+            await below.waitFor();
+            await phone.screenshot({ path: join(out, key + '-phone-popup.png') });
+            await below.tap();
+            await sheet.locator('[data-open-dossier]:focus').waitFor();
+            await phone.keyboard.press('Escape');
+            await sheet.waitFor({ state: 'hidden' });
+            await phone.locator('#open-dossiers-count').tap();
+            await below.waitFor();
+          } finally {
+            await phone.close();
+          }
+          assert.deepEqual(pageErrors, []);
+        }
         results.push({ engine, theme, height, total: 84, initial: 40, below: 29, loaded: 80, short: 10 });
       } catch (error) {
         await screenshot('failure').catch(() => {});

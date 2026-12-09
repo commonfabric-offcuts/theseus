@@ -405,10 +405,11 @@ applies the change directly.
 
 A swipe in Open dossiers keeps the first surviving whole row or section in
 place through the fold and refill, within the scroll range left by the change.
-When loaded rows extend below the scroll box, its lower edge fades and the
-line underneath gives their count. Press the line to bring the first of those
-rows into view. The heading gives the total. After the last loaded row,
-**Show N more** gives the number still to load.
+In the rail and in the title popup, the lower edge of the scroll box fades
+when loaded rows extend below it. The line underneath gives their count.
+Press it to bring the first of those rows into view. After the last loaded
+row, **Show N more** gives the number still to load. If only that button is
+below the edge, the cue scrolls to it. The heading gives the total.
 
 ## Moving in place
 
