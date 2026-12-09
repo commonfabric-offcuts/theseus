@@ -1676,10 +1676,10 @@ for (const kind of ['pointermove', 'pointerup']) document.addEventListener(kind,
 document.addEventListener('pointercancel', () => { editBodyClick = null; }, true);
 document.addEventListener('keydown', () => { editBodyClick = null; }, true);
 document.addEventListener('click', event => {
-  const teamLink = event.target.closest?.('[data-topic-team]');
+  const teamLink = event.target.closest?.('[data-topic-agent], [data-topic-team]');
   if (teamLink && topic && !retired && !event.defaultPrevented && event.button === 0 &&
       !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
-    const member = teamLink.dataset.topicTeam;
+    const member = teamLink.dataset.topicAgent ?? teamLink.dataset.topicTeam;
     event.preventDefault();
     if (member && Object.hasOwn(teamLink.dataset, 'topicAgent')) {
       run(() => showTopicAgents({ gridMember: member, opener: teamLink }));
@@ -3532,37 +3532,46 @@ function participantName(person, label = actorName(person)) {
 }
 const topicTeamNames = new Map(), topicTeamBadges = new Map();
 function topicTeamName(person, label) {
-  // Topic participants can belong to another outcome. Use the members the
-  // page already reads for addressing before offering a Team destination.
   if (!outcomeMembers) return null;
-  if (!outcomeMembers.some(member => member.actor_id === person.actor_id)) return participantName(person, label);
-  let name = topicTeamNames.get(person.actor_id);
+  const id = person.actor_id;
+  const onTeam = outcomeMembers.some(member => member.actor_id === id);
+  if (!onTeam && person.kind !== 'agent') return participantName(person, label);
+  let name = topicTeamNames.get(id);
   if (!name) {
     name = node('button', label, 'pill-name');
     name.type = 'button';
-    name.dataset.topicTeam = person.actor_id;
-    topicTeamNames.set(person.actor_id, name);
+    topicTeamNames.set(id, name);
   }
+  if (onTeam) name.dataset.topicTeam = id;
+  else delete name.dataset.topicTeam;
   if (name.textContent !== label) name.textContent = label;
+  name.title = person.seat_ended ? 'seat ended' : '';
   if (person.kind === 'agent') {
-    name.dataset.topicAgent = '';
-    if (!topicTeamBadges.has(person.actor_id)) {
+    name.dataset.topicAgent = id;
+    name.oncontextmenu = event => {
+      event.preventDefault();
+      if (onTeam) run(() => showTopicAgents({ member: id, opener: name, setup: true }));
+      else run(() => pickColor(id, name, name, person.kind));
+    };
+    if (!onTeam) {
+      name.removeAttribute('data-agent-unread');
+      name.removeAttribute('aria-label');
+      delete name.dataset.agentWaiting;
+      if (!person.seat_ended) name.title = `Open ${label} in Agents`;
+      return name;
+    }
+    if (!topicTeamBadges.has(id)) {
       const badge = node('button', '', 'pill-wait-count');
       badge.type = 'button';
       badge.onclick = () => run(() => {
-        const target = topicAgentWaiting(person.actor_id)?.first_message_id;
+        const target = topicAgentWaiting(id)?.first_message_id;
         if (!target || !closeTopicAgents(false)) return;
         return landOnMessage(target, { question: true, exact: true });
       });
-      topicTeamBadges.set(person.actor_id, badge);
+      topicTeamBadges.set(id, badge);
     }
     paintTopicAgentAttention(name, views?.dossierPaging?.agentAttention);
-    name.oncontextmenu = event => {
-      event.preventDefault();
-      run(() => showTopicAgents({ member: person.actor_id, opener: name, setup: true }));
-    };
   }
-  if (person.kind !== 'agent' || person.seat_ended) name.title = person.seat_ended ? 'seat ended' : '';
   return name;
 }
 function paintTopicAgentAttention(name, counts) {
@@ -5506,7 +5515,7 @@ function paintAgentAttention(counts, paging, commit) {
   paging.agentAttention = counts;
   if (headingChanged && topic) paintHeader(topic);
   for (const name of topicTeamNames.values()) {
-    if (Object.hasOwn(name.dataset, 'topicAgent')) paintTopicAgentAttention(name, counts);
+    if (name.dataset.topicAgent && name.dataset.topicTeam) paintTopicAgentAttention(name, counts);
   }
   if (waitsChanged) participantsPanel?.paintPeople();
   if (waitsChanged && topicAgents?.page?.answer) topicAgents.page.paint();

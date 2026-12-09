@@ -160,6 +160,25 @@ try {
           assert.match(await added.textContent(), /In this topic only/);
           assert.equal(commands.filter(command => command.kind === 'workspace.member_set').length, 0);
           await press(feed);
+          const outsideName = titlePeople.getByRole('button', { name: 'Additional agent', exact: true });
+          assert.equal(await outsideName.getAttribute('data-topic-team'), null);
+          if (phone) await press(outsideName);
+          else await outsideName.press('Enter');
+          const litShortCard = added.and(page.locator('.topic-only-agent.team-card-arrival:focus'));
+          await litShortCard.waitFor();
+          await assertInView(litShortCard);
+          assert.equal(await page.locator('[data-agent-view]').count(), 0);
+          assert.equal(await litShortCard.locator('button[data-team-action=agent]').count(), 0);
+          await page.screenshot({ path: join(output, name + '-topic-only-arrival.png') });
+          await press(feed);
+          await outsideName.and(page.locator(':focus')).waitFor();
+          if (!phone) {
+            await outsideName.click({ button: 'right' });
+            const picker = page.locator('.color-picker');
+            await picker.waitFor();
+            await page.keyboard.press('Escape');
+            await picker.waitFor({ state: 'hidden' });
+          }
           const titleAdd = titlePeople.getByRole('button', { name: '+ Add', exact: true });
           await press(titleAdd);
           const remove = titlePeople.getByRole('button', { name: 'Remove Additional agent' });
