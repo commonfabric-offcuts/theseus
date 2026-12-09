@@ -21,8 +21,9 @@ dossier above More and the More line (item 465).
 
 The choice survives reloads and devices. After a person archives a dossier,
 a new Ask or decision addressed to them, a new cover wait asking them to act,
-or a new payload waiting for their acceptance brings it back. A verified
-deployment also brings it back if a readable source of a shipped item belongs
+or a new payload waiting for their acceptance brings it back. Text-only waits
+on the cover return the dossier when their number grows for that reader.
+A verified deployment also brings it back if a readable source of a shipped item belongs
 to that dossier and the release followed the archive. The dossier shows the
 item and release number until the next archive. New Tells and unaddressed
 replies increase the archived row's unread count. Existing unread messages and

@@ -156,6 +156,38 @@ class ShippedPreviewCase(Fixture):
                     archived(1)
                 self.assertTrue(below())
 
+    def test_rewording_a_text_only_wait_keeps_the_dossier_archived(self):
+        root = self.post("The bridge plan")
+        first = {"text": "Confirm the plan", "default": "Keep the current plan"}
+        extra = {"text": "Choose a backup", "default": "Use the east bridge"}
+        self.cover(root, waiting=[first])
+
+        def archive(revision):
+            through = self.sql("SELECT max(seq) FROM messages WHERE topic_id='t1'")[0][0]
+            self.committed(self.command("stack.aside", {"through": through},
+                                        {"message_id": root}, {"aside_revision": revision}))
+
+        def below():
+            page = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+            return page["items"][0]["stack_position"]["below"]
+
+        archive(0)
+        first = dict(first, text="Confirm the plan by noon")
+        self.cover(root, waiting=[first])
+        self.assertTrue(below())
+        self.cover(root, waiting=[extra])
+        self.assertTrue(below())
+        self.cover(root, waiting=[extra, first])
+        self.assertFalse(below())
+        archive(1)
+        question = "Which route should we take?"
+        self.post(question, actor="agent-a", reply_to=root, intent="ask", addressees=["owner"],
+                  ask_wait={"root_id": root, "cover_revision": self.shown(root)["cover_revision"],
+                            "questions": [{"actor_id": "owner", "text": question,
+                                           "options": ["East bridge", "West bridge"],
+                                           "default": "East bridge", "reason": None}]})
+        self.assertFalse(below())
+
     def test_verified_release_settles_the_visible_dossier_for_its_owner_without_an_act(self):
         from aim_next.cli_covers import cover_lines
         from test_release_cards_1288 import payload

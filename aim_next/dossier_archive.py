@@ -8,9 +8,23 @@ from . import cover_values
 from .source_item_covers import archive_releases, preview_releases
 
 
-def _wait_key(wait, owner):
-    source = wait.get("ask_id") or wait.get("message_id") or wait["text"]
-    return wait.get("actor_id") or owner, source
+def _open_waits(db, actor, root, owner, cover, roots):
+    sources, text_only = set(), 0
+    payload = cover["payload"]
+    for wait in cover["waiting"]:
+        if (wait.get("actor_id") or owner) != actor:
+            continue
+        if cover_values.pending_preview(payload) and cover_values.preview_wait(wait, payload, root, owner):
+            continue
+        ask = wait.get("ask_id")
+        if (ask and roots.root(ask) != root) or not cover_values.cover_wait_open(db, wait):
+            continue
+        source = ask or wait.get("message_id")
+        if source:
+            sources.add(source)
+        else:
+            text_only += 1
+    return sources, text_only
 
 
 def _payload_key(value):
@@ -42,17 +56,14 @@ def _cover_returns(db, actor, topic, after, roots):
         root, owner = row["message_id"], row["owner_id"]
         value = cover_values.stored_value(row["value"])
         prior = cover_values.stored_value(row["prior"]) if row["prior"] else cover_values.EMPTY_COVER
-        known = {_wait_key(wait, owner) for wait in prior["waiting"]}
-        payload = value["payload"]
-        preview = cover_values.pending_preview(payload)
-        if any((key := _wait_key(wait, owner))[0] == actor and key not in known and
-               not (preview and cover_values.preview_wait(wait, payload, root, owner)) and
-               (not wait.get("ask_id") or roots.root(wait["ask_id"]) == root) and
-               cover_values.cover_wait_open(db, wait) for wait in value["waiting"]):
+        known, known_text = _open_waits(db, actor, root, owner, prior, roots)
+        sources, text_only = _open_waits(db, actor, root, owner, value, roots)
+        if sources - known or text_only > known_text:
             waiting[root] = row["at_ms"]
+        payload = value["payload"]
         if owner != actor or not payload or payload.get("done") or _payload_key(payload) == _payload_key(prior["payload"]):
             continue
-        if preview:
+        if cover_values.pending_preview(payload):
             previews[root] = (payload, row["at_ms"])
         else:
             waiting[root] = row["at_ms"]
