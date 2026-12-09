@@ -1,3 +1,4 @@
+import { waitTotal, validWaitCounts } from './dossier-waits.mjs';
 import { closingTopics, projectClosingTopics } from './topic-close-projection.mjs';
 import { validCardId } from './card-details.mjs';
 import { currentImages, imageBarrier, uploadWork } from './upload-state.mjs';
@@ -29,7 +30,7 @@ const REVISION = /^[1-9][0-9]{0,17}$/;
 export function routeKey(route) {
   const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
-  if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(key=>key === 'land' ? [true, 'dossier', 'waiting'].includes(route[key]) : validId(route[key]))) badRoute();
+  if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(key=>key === 'land' ? [true, 'dossier', 'waiting', 'question'].includes(route[key]) : validId(route[key]))) badRoute();
   // Landing-only links name a message, and never imply opening its Reader.
   if ('land' in route && !('message' in route)) badRoute();
   if (!menuRouteValid(route)) badRoute();
@@ -80,7 +81,7 @@ export function parseRoute(url) {
   else if (keys.length===1 && p.get('work-through')==='') route={kind:'work-through'};
   else if (keys.length===1 && p.has('topic')) route={kind:'topic',id:p.get('topic')};
   else if (keys.length===2 && p.has('topic') && p.has('message')) route={kind:'topic',id:p.get('topic'),message:p.get('message')};
-  else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting'].includes(p.get('land')))
+  else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting', 'question'].includes(p.get('land')))
     route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).
   else if (keys.length===2 && p.has('topic') && p.has('at')) route={kind:'topic',id:p.get('topic'),at:p.get('at')};
@@ -557,7 +558,7 @@ export class TopicRail {
     // pointer's hover and a click under way stay on what they were on.
     const standing = waitsOn(item).length || item.asks?.length ? stateTitle(item, this.reader, this.nameOf) : null;
     const worker = item.work?.by ? this.nameOf?.(item.work.by) : null;
-    const shows = JSON.stringify([item.title, item.unread, item.addressed, item.state, item.waiting_on, item.asks, item.state_note, item.work, standing, worker]);
+    const shows = JSON.stringify([item.title, item.unread, item.addressed, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts, standing, worker]);
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
       link.textContent = item.title;
@@ -566,7 +567,8 @@ export class TopicRail {
       const seen = link.title;
       link.title = seen ? `${item.title} · ${seen}` : item.title;
     }
-    if (Number.isSafeInteger(item.cover_waiting) && item.cover_waiting > 0) link.setAttribute('data-cover-waiting', '');
+    const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
+    if (Number.isSafeInteger(waiting) && waiting > 0) link.setAttribute('data-cover-waiting', '');
     else link.removeAttribute('data-cover-waiting');
     link.href = routeHref(Number.isSafeInteger(item.unread) && item.unread > 0
       ? topicTarget(item.id, null, 'unread') : topicTarget(item.id, this.question(item.id), 'waiting'));

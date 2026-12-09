@@ -297,8 +297,9 @@ header, including padding and gaps between controls.
 An agent's author pill in a pop-out opens a card beside the pill by click or
 Enter. A drag on the pill moves the window. The card shows the status, the
 current topic's first actionable For you row, and Agent view. An answer
-updates For you and the topic header count from Core. Escape or a click
-outside dismisses the card. A person's author pill leaves the window alone.
+updates For you and the topic header count from Core. An outside press
+dismisses the card and consumes its click. Escape closes the card and focuses
+its pill. A person's author pill leaves the window alone.
 
 The window holds the original card, replies to that card, and replies to
 the reader's own messages already in the window. Other replies stay as
@@ -332,6 +333,10 @@ eligible for folding on the next arrival. Focus, selection, writing and
 window references protect cards during the fold. Opening the Record still
 groups folded messages by exchange where the dossier has named exchanges.
 The fold is a page presentation choice and writes no Core message acts.
+A floating dossier window applies the same rule to the replies it holds.
+Its Record opens in the window, groups named exchanges and keeps a visible
+reading anchor in the window's scroller. A popped-out message window keeps
+its own Earlier replies control.
 
 The visible reading position holds as those earlier cards fade for 140 ms
 and their space closes over 260 ms. The newest visible card in the dossier

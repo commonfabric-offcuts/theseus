@@ -251,10 +251,16 @@ function holdRowWords(category, row, ordinal) {
   return `${label} ${ordinal}${at ? ` · ${at}` : ''}`;
 }
 
-export function topicAgentWaitSummary(detail, latest) {
-  if (latest === undefined) return detail;
+export function topicAgentWaitSummary(detail, latest, detailAt, latestAt) {
+  // The first wait and its categories should come from the same commit when
+  // the detail read has already passed the topic's attention read.
+  if (latest === undefined || detailAt > latestAt) return detail;
   if (latest === null) return undefined;
-  return { count: latest.count, first: detail?.first?.root_id === latest.first ? detail.first : null };
+  const first = detail?.first;
+  const firstSource = latest.first_dossier_source_id ?? latest.first_message_id;
+  const sameSource = first?.root_id === latest.first &&
+    (!firstSource || first?.message_id === firstSource);
+  return { count: latest.count, wait_counts: latest.wait_counts, first: sameSource ? first : null };
 }
 
 export class TeamPage {
@@ -625,7 +631,8 @@ export class TeamPage {
   }
 
   waitSummary(actor) {
-    return topicAgentWaitSummary(this.answer?.waiting_on_you?.[actor], this.topicAgents?.waiting?.(actor));
+    return topicAgentWaitSummary(this.answer?.waiting_on_you?.[actor], this.topicAgents?.waiting?.(actor),
+      this.answer?.commit_seq, this.topicAgents?.waitingAt?.());
   }
 
   holdsGridOrder() {

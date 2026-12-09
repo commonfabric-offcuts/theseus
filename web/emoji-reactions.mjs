@@ -1,4 +1,5 @@
 import { menuDoor } from './menu-door.mjs';
+import { dismissPopoverOnPress } from './dismiss.mjs';
 import { noteAt } from './press-note.mjs';
 
 const defaults = ['❤️', '😂', '🎉', '🙌', '👀', '🚀', '🔥', '✅'];
@@ -134,9 +135,8 @@ function openEmojiPicker(anchor, suggest, choose) {
     root.style.top = Math.max(8, below + root.offsetHeight + 8 <= win.innerHeight ? below : above) + 'px';
     root.style.left = Math.max(8, Math.min(box.left, win.innerWidth - root.offsetWidth - 8)) + 'px';
   };
-  const outside = event => {
-    if (!root.contains(event.target) && !anchor.contains(event.target)) picker.close(false);
-  };
+  const dismissal = dismissPopoverOnPress(doc, root, target => root.contains(target) || anchor.contains(target),
+    restore => picker.close(restore));
   const scrolled = event => {
     if (root.contains(event.target)) return;
     const next = anchor.getBoundingClientRect();
@@ -147,7 +147,7 @@ function openEmojiPicker(anchor, suggest, choose) {
   const picker = { anchor, close(restore) {
     if (openPicker.get(doc) !== picker) return;
     openPicker.delete(doc);
-    doc.removeEventListener('pointerdown', outside, true);
+    dismissal();
     doc.removeEventListener('scroll', scrolled, true);
     win.removeEventListener('resize', place);
     root.remove();
@@ -186,17 +186,9 @@ function openEmojiPicker(anchor, suggest, choose) {
   };
   let pressed = false;
   quick.onpointerdown = () => { pressed = true; };
-  root.onkeydown = event => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      picker.close(true);
-    }
-  };
   form.onsubmit = event => { event.preventDefault(); send(input.value); };
   openPicker.set(doc, picker);
   (anchor.closest('dialog[open]') ?? doc.body).append(root);
-  doc.addEventListener('pointerdown', outside, true);
   doc.addEventListener('scroll', scrolled, true);
   win.addEventListener('resize', place);
   fill([]);

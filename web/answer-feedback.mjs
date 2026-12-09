@@ -1,0 +1,124 @@
+// Local presentation for one revision of an Ask. Core still owns the answer.
+// All copies in this document read the same selection and redraw in place.
+import { validWaitCounts } from './dossier-waits.mjs';
+
+const documents = new WeakMap();
+const painters = new WeakMap();
+const keyOf = (id, actor) => JSON.stringify([id, actor]);
+
+function states(doc) {
+  let entries = documents.get(doc);
+  if (!entries) documents.set(doc, entries = new Map());
+  return entries;
+}
+
+export function answerFeedback(doc, id, actor, revision) {
+  const record = documents.get(doc)?.get(keyOf(id, actor));
+  return record?.revision === revision ? record : null;
+}
+
+export function waitingAnswered(doc, row) {
+  const record = documents.get(doc)?.get(keyOf(row.ask_id, row.actor_id));
+  if (row.revision != null && record?.revision !== row.revision) return false;
+  return Boolean(record && record.phase !== 'refused');
+}
+
+export function watchAnswerFeedback(node, paint) {
+  node.dataset.answerFeedback = '';
+  painters.set(node, paint);
+  paint();
+}
+
+function paintCopies(doc) {
+  for (const node of doc.querySelectorAll?.('[data-answer-feedback]') ?? []) painters.get(node)?.();
+}
+
+export function startAnswerFeedback(doc, id, actor, revision, selection, changed = () => {}) {
+  if (!doc?.defaultView || !id || !actor || !Number.isSafeInteger(revision)) return null;
+  const key = keyOf(id, actor), entries = states(doc);
+  const prior = entries.get(key);
+  if (prior) clearTimeout(prior.timer);
+  const record = { doc, key, revision, selection, phase: 'sending', slow: false, replyId: null };
+  entries.set(key, record);
+  record.timer = setTimeout(() => {
+    if (entries.get(key) !== record || record.phase !== 'sending') return;
+    record.slow = true;
+    changed();
+    paintCopies(doc);
+  }, 1000);
+  paintCopies(doc);
+  return record;
+}
+
+export function finishAnswerFeedback(record, phase, replyId = null, words = '') {
+  if (!record) return;
+  const { doc, key } = record, entries = states(doc);
+  clearTimeout(record.timer);
+  if (entries.get(key) !== record) return;
+  record.slow = false;
+  record.replyId = replyId;
+  record.words = words;
+  if (phase === 'clear') entries.delete(key);
+  else record.phase = phase;
+  paintCopies(doc);
+}
+
+export function clearAnswerFeedbackReply(doc, replyId) {
+  for (const record of documents.get(doc)?.values() ?? []) {
+    if (record.replyId === replyId) finishAnswerFeedback(record, 'clear');
+  }
+}
+
+// Topic summaries identify an Ask by message id. Where the page has read
+// that message, use its revision too so an edit can put the wait back.
+export function topicWaitFeedback(doc, topic, reader, revisionOfAsk = () => undefined, dossierForAsk) {
+  const asks = topic?.asks;
+  if (!Array.isArray(asks)) return topic;
+  const pending = asks.filter(ask => ask.actor_id !== reader || !waitingAnswered(doc, {
+    ask_id: ask.message_id, actor_id: reader, revision: revisionOfAsk(ask.message_id),
+  }));
+  if (pending.length === asks.length) return topic;
+  const projected = { ...topic, asks: pending };
+  if (dossierForAsk && validWaitCounts(topic.wait_counts))
+    projected.wait_counts = projectDossierCounts(doc, reader, topic.wait_counts, asks, pending, dossierForAsk);
+  return projected;
+}
+
+function projectDossierCounts(doc, reader, counts, asks, pending, dossierForAsk) {
+  const stillOpen = new Set(pending.filter(ask => ask.actor_id === reader)
+    .map(ask => dossierForAsk(ask.message_id, false)?.root));
+  if (stillOpen.has(undefined)) return counts;
+  const unanswered = new Set(pending);
+  const answeredRoots = new Map();
+  for (const ask of asks) {
+    if (unanswered.has(ask)) continue;
+    const dossier = dossierForAsk(ask.message_id);
+    if (dossier && !stillOpen.has(dossier.root)) answeredRoots.set(dossier.root, dossier.cover);
+  }
+  const projected = { ...counts };
+  for (const cover of answeredRoots.values()) {
+    const waits = (cover?.waiting ?? []).filter(wait => !wait.met && (wait.actor_id ?? cover.owner) === reader);
+    if (!projected.questions || waits.some(wait => !waitingAnswered(doc, { ...wait, actor_id: reader }))) continue;
+    projected.questions--;
+    if (cover?.owner === reader && cover.payload && !cover.payload.done) projected.to_accept++;
+  }
+  return projected;
+}
+
+export function answerRefusal(error, kind) {
+  const { code, current_versions } = error ?? {};
+  if (code === 'QUESTION_CHANGED' || code === 'CHOICE_REVISION_STALE' ||
+      code === 'REVISION_CONFLICT' && Number.isSafeInteger(current_versions?.message_revision))
+    return { words: 'The question changed while you chose. Read it again, then choose.', canRetry: false };
+  if (code === 'QUESTION_NOT_WAITING') {
+    // This receipt's existing reason distinguishes a stale close from the
+    // other outcomes of QUESTION_NOT_WAITING. Core's Reopen control remains.
+    const stale = error.message === 'Reopen the stale Ask before answering';
+    const words = stale ? 'This question was closed as stale.' : "This question isn't waiting anymore.";
+    return { words, canRetry: false };
+  }
+  if (['busy', 'restarted', 'conflict'].includes(kind) ||
+      ['AUTHORITY_CHANGED', 'AUTHORITY_BUSY', 'AUTHORITY_MISMATCH', 'REVISION_CONFLICT'].includes(code))
+    return { words: "That didn't save. Try again.", canRetry: true };
+  return { words: "That didn't save.", canRetry: false };
+}
