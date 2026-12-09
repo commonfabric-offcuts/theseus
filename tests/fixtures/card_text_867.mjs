@@ -13,7 +13,11 @@ const hidden=d=>'<!-- theseus-card: '+JSON.stringify(d)+' -->';
 const card=(title='First',words='words',d=details())=>'## '+title+'\n\n'+(words?words+'\n\n':'')+(d?hidden(d)+'\n\n':'');
 const metaOf = raw => parseDeck(raw).cards.map(c => ({title:c.title,...cardDetails(c.words)}));
 function documentPort(){
- const doc={activeElement:null,addEventListener(){},removeEventListener(){}};
+ const capture=new Map();
+ const doc={activeElement:null,querySelectorAll(selector){return selector==='dialog:modal'?[]:this.body.querySelectorAll(selector);},
+  addEventListener(type,listener,phase){if(phase===true){const handlers=capture.get(type)??new Set();handlers.add(listener);capture.set(type,handlers);}},
+  removeEventListener(type,listener){capture.get(type)?.delete(listener);},
+  dispatchCapture(type,event){for(const handle of capture.get(type)??[])handle(event);}};
  class Node extends Element{
   constructor(tag){super(tag,doc);this.style={setProperty(){}};this.nodeType=1;this.selectionStart=0;this.selectionEnd=0;}
   // Store the requested range for the real beforeinput/input handlers. This

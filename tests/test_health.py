@@ -1471,7 +1471,7 @@ class ReleaseGapCase(PipelineCase):
         self.participation('agent-b', True)
         recent = self.store.view('owner', 'health', {})['read_ms']
         owner_post = self.post('Owner update about the release that needs review', actor='owner',
-                               addressees=['agent-a'], intent='tell')
+                               addressees=['agent-a'], intent='ask')
         private_post = self.post('Private update', actor='owner', addressees=['agent-a'], whisper=True)
         agent_post = self.post('Another agent update', actor='agent-b', addressees=['agent-a'], intent='tell')
         self.assertNotIn('owner_posts', self.store.view('agent-a', 'health', {}))
@@ -1493,10 +1493,11 @@ class ReleaseGapCase(PipelineCase):
 
     def test_owner_post_notice_waits_fifteen_minutes_and_links_to_the_source(self):
         self.committed(self.on(ships_in_releases=True))
+        self.post('The last check passed.', actor='owner', addressees=['agent-a'], intent='tell')
         waiting = self.post('Please check this drop.', actor='owner',
-                            addressees=['agent-a'], intent='tell')
+                            addressees=['agent-a'], intent='ask')
         answered = self.post('Please check the receipts.', actor='owner',
-                             addressees=['agent-a'], intent='tell')
+                             addressees=['agent-a'], intent='ask')
         sent_at, = self.sql("SELECT sent_ms FROM messages WHERE id=?", (waiting,))[0]
 
         def post_notices():
@@ -1517,14 +1518,70 @@ class ReleaseGapCase(PipelineCase):
             ('t1', f'Health: agent-a has not answered this post after fifteen minutes. '
                    f'[Open the post](?topic=t1&message={waiting}).'),
         ])
-        self.store.settle_health_due(sent_at + 16 * 60_000)
+        with mock.patch('aim_next.delivery._now_ms', return_value=sent_at + 16 * 60_000):
+            self.store.settle_health_due(sent_at + 16 * 60_000)
         self.assertEqual(len(post_notices()), 1)
+
+    def test_owner_tell_stays_quiet_in_the_list_light_and_timer(self):
+        self.committed(self.on(ships_in_releases=True))
+        tell = self.post('The queue has been updated.', actor='owner', addressees=['agent-a'], intent='tell')
+        sent_at, = self.sql('SELECT sent_ms FROM messages WHERE id=?', (tell,))[0]
+        for elapsed in (300_000, 900_000):
+            with mock.patch('aim_next.delivery._now_ms', return_value=sent_at + elapsed):
+                self.store.settle_health_due(sent_at + elapsed)
+                self.assertNotIn('owner_posts', self.store.view('owner', 'health', {}))
+                self.assertNotIn('owner_posts', self.store.view('owner', 'health_light', {})['red'])
+        self.assertEqual(self.sql("SELECT id FROM messages WHERE author_id='theseus' AND body LIKE ?",
+                                  ('%&message=' + tell + ')%',)), [])
+
+    def test_a_partial_conversation_reply_leaves_its_ask_open_for_health(self):
+        self.committed(self.on(ships_in_releases=True))
+        topic = self.store.view('owner', 'conversation', {'workspace_id': 'w1'})['conversation']['topic_id']
+        ask = self.post('Can you check both receipts?', actor='owner', topic=topic,
+                        addressees=['agent-a'], intent='ask')
+        sent_at, = self.sql('SELECT sent_ms FROM messages WHERE id=?', (ask,))[0]
+        self.post('I checked the first receipt.', actor='agent-a', topic=topic, reply_to=ask, part=True,
+                  reply_without_quote='A partial answer to the request.')
+        deadline = sent_at + 900_000
+        with mock.patch('aim_next.delivery._now_ms', return_value=deadline):
+            self.store.settle_health_due(deadline)
+            self.assertEqual(self.store.view('owner', 'health', {})['owner_posts']['items'][0]['message_id'], ask)
+            self.assertEqual(len(self.sql("SELECT id FROM messages WHERE author_id='theseus' AND body LIKE ?",
+                                          ('%&message=' + ask + ')%',))), 1)
+            self.post('I checked the second receipt too.', actor='agent-a', topic=topic, reply_to=ask,
+                      reply_without_quote='The completed answer.')
+            self.assertNotIn('owner_posts', self.store.view('owner', 'health', {}))
+
+    def test_rollout_lists_an_overdue_partial_ask_without_posting_an_old_notice(self):
+        from aim_next.health_watchers import ASK_NOTICE_START
+
+        self.committed(self.on(ships_in_releases=True))
+        topic = self.store.view('owner', 'conversation', {'workspace_id': 'w1'})['conversation']['topic_id']
+        ask = self.post('Can you check both invoices?', actor='owner', topic=topic,
+                        addressees=['agent-a'], intent='ask')
+        sent_at, = self.sql('SELECT sent_ms FROM messages WHERE id=?', (ask,))[0]
+        self.post('I checked the first invoice.', actor='agent-a', topic=topic, reply_to=ask, part=True,
+                  reply_without_quote='A partial answer to the request.')
+        self.assertEqual(self.sql('SELECT closed,noticed FROM health_watches WHERE source_id=?', (ask,)), [(1, 0)])
+        # Present the exact watch an older runtime left before the new timer runs.
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM metadata WHERE key=?", (ASK_NOTICE_START,))
+        for elapsed in (1_800_000, 1_920_000):
+            instant = sent_at + elapsed
+            with mock.patch('aim_next.delivery._now_ms', return_value=instant):
+                self.store.settle_health_due(instant)
+                self.assertEqual(self.store.view('owner', 'health', {})['owner_posts']['items'][0]['message_id'], ask)
+                self.assertIn('owner_posts', self.store.view('owner', 'health_light', {})['red'])
+                self.assertEqual(self.sql("SELECT id FROM messages WHERE author_id='theseus' AND body LIKE ?",
+                                          ('%&message=' + ask + ')%',)), [])
+        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key=?", (ASK_NOTICE_START,)),
+                         [(str(sent_at + 1_800_000),)])
 
     def test_health_answer_link_clears_only_one_watch_and_reopens_on_retraction(self):
         self.committed(self.on(ships_in_releases=True))
         self.participation('agent-b', True)
         post = self.post('Please both check the receipts.', actor='owner',
-                         addressees=['agent-a', 'agent-b'], intent='tell')
+                         addressees=['agent-a', 'agent-b'], intent='ask')
         answer_topic = "answer-topic"
         answer_root = self.build_topic(answer_topic)['id']
         self.committed(self.command('stack.name', {'name': 'Receipts for November'},
@@ -1632,7 +1689,7 @@ class ReleaseGapCase(PipelineCase):
         self.committed(self.on(ships_in_releases=True))
         self.participation('agent-b', True)
         post = self.post('Please both check the queue.', actor='owner',
-                         addressees=['agent-a', 'agent-b'], intent='tell')
+                         addressees=['agent-a', 'agent-b'], intent='ask')
         sent_at, = self.sql("SELECT sent_ms FROM messages WHERE id=?", (post,))[0]
         deadline = sent_at + 900_000
         with mock.patch('aim_next.delivery._now_ms', return_value=deadline):
@@ -1646,7 +1703,7 @@ class ReleaseGapCase(PipelineCase):
         self.committed(self.on(ships_in_releases=True))
         self.participation('agent-b', True)
         post = self.post('Review the release notes.', actor='owner',
-                         addressees=['agent-a'], intent='tell')
+                         addressees=['agent-a'], intent='ask')
         deadline, = self.sql('SELECT deadline_ms FROM health_watches WHERE source_id=?', (post,))[0]
         with mock.patch('aim_next.delivery._now_ms', return_value=deadline):
             preview = self.store.view('agent-b', 'health', {})['owner_posts']['items'][0]
@@ -1666,7 +1723,7 @@ class ReleaseGapCase(PipelineCase):
                                     {'workspace_id': 'w1'}, {'workspace_revision': workspace_revision}))
         self.participation('other-reader', True)
         post = self.post('Review the release notes.', actor='owner',
-                         addressees=['agent-a'], intent='tell')
+                         addressees=['agent-a'], intent='ask')
         deadline, = self.sql('SELECT deadline_ms FROM health_watches WHERE source_id=?', (post,))[0]
         with mock.patch('aim_next.delivery._now_ms', return_value=deadline):
             preview = self.store.view('other-reader', 'health', {})['owner_posts']['items'][0]

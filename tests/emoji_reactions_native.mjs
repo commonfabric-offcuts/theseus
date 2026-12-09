@@ -24,7 +24,7 @@ try {
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       return receipt.result.message_id;
     };
-    await post(other, 'I have the seedlings.');
+    const otherMessage = await post(other, 'I have the seedlings.');
     const message = await post(agent, 'Meet at the garden gate.');
     const react = async (emoji, suffix) => {
       const receipt = await control({ method: 'agent_react', sender: other, operation_id: topic + suffix, message_id: message, emoji });
@@ -102,6 +102,7 @@ try {
       await page.keyboard.insertText('not emoji');
       await page.keyboard.press('Enter');
       await picker.getByText(/Choose one emoji/).waitFor();
+      await rocket.focus();
       await page.keyboard.press('Escape');
       await picker.waitFor({ state: 'hidden' });
       assert.equal(await add.evaluate(node => node === node.ownerDocument.activeElement), true);
@@ -128,6 +129,15 @@ try {
         await window.locator('[data-emoji="🚀"]').click();
         await window.locator('[data-emoji="🚀"][aria-pressed="false"]').waitFor();
       }
+      const otherCard = page.locator(`.message-card[data-id="${otherMessage}"]`);
+      await add.scrollIntoViewIfNeeded();
+      await press(add);
+      await input.waitFor();
+      await press(otherCard.locator('.message-preview'));
+      await picker.waitFor({ state: 'hidden' });
+      assert.equal(await otherCard.locator('.card-reply-composer').count(), 0, 'dismissing the picker leaves the other card idle');
+      assert.equal(await page.locator('#reader').evaluate(node => node.open), false, 'the dismissal does not open Reader');
+      await page.screenshot({ path: join(output, label + '-picker-dismissed.png') });
       assert.deepEqual(errors, []);
       completed.push(label);
       console.log(label);
