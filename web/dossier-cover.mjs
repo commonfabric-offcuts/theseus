@@ -933,13 +933,13 @@ export function coverSheet(doc, cover, context, previous = null) {
   const readerWait = waits.some(isReaderWait);
   const choiceCard = canAccept || waits.some(wait => !wait.met && isReaderWait(wait) &&
     (wait.ask_id || wait.go_ahead || hasChoiceOptions(wait)));
+  sheet.toggleAttribute('data-cover-choice-card', Boolean(choiceCard));
   const stands = cover.stands ? coverStands(doc, cover.stands, cover, ctx, quote, readerWait) : null;
   if (stands) {
-    if (choiceCard && !cover.chart_asks?.length) coverWaitPositions.delete(stands);
-    const row = line('cover-heading', [cover.stands, cover.chart_asks, view?.nature, Boolean(choiceCard), coverFoldParts.has(stands) && coverWaitPositions.has(stands)]);
+    const row = line('cover-heading', [cover.stands, cover.chart_asks, view?.nature, coverFoldParts.has(stands) && coverWaitPositions.has(stands)]);
     if (view?.nature === 'research') row.append(element(doc, 'span', 'cover-label', 'Finding'));
     row.append(stands);
-    if (!choiceCard) addStandsFold(doc, row, stands);
+    addStandsFold(doc, row, stands);
   }
   if (readerWait && !coverWaitPositions.has(stands)) line('cover-reader-waits', true);
   if (!structured) { if (payload) drawPayload(); drawLinks(); }
@@ -1196,6 +1196,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     for (const { node } of availableWaits) node.remove();
     const waitSections = placeReaderWaits(doc, previous, readerWaits, waitBox, kept.waitSections);
     previous.dataset.done = sheet.dataset.done;
+    previous.toggleAttribute('data-cover-choice-card', Boolean(choiceCard));
     if (quote) previous.dataset.coverQuoteRevision = sheet.dataset.coverQuoteRevision;
     if (view) previous.dataset.coverLayout = sheet.dataset.coverLayout;
     else delete previous.dataset.coverLayout;
