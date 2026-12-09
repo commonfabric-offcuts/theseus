@@ -84,7 +84,7 @@ export class MessageMenu {
   // Show full message does. foldState(item): 'fold', 'unfold' or null (none); fold(item): folds or unfolds it.
   // navigate(): materialize waiting arrivals at a confirmed feed-key destination.
   constructor({ host, cardLayer = null, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, expand = () => {}, copy = () => {},
-    clipped = () => false, showFull = async () => {}, foldState = () => null, fold = () => {}, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut = () => false, popOut = () => {}, paintWindowReaction = () => {}, nameOf, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
+    clipped = () => false, showFull = async () => {}, foldState = () => null, fold = () => {}, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut = () => false, popOut = () => {}, paintWindowReaction, nameOf, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
     Object.assign(this, { host, cardLayer, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, write, mac, doc });
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     // The bar's buttons it has put behind its ⋯ for want of room in the window (fit).
@@ -489,7 +489,7 @@ export class MessageMenu {
   paintMessage(id, entry) {
     const item = this.item(id);
     if (item && entry?.dataset.id === id) paintReactions(cardIn(entry), item, this.viewer, this.kind, this.doc, this.pending?.(id) ?? null, { nameOf: this.nameOf });
-    this.paintWindowReaction(id);
+    this.paintWindowReaction?.(id);
     if (this.lit?.dataset.id === id) this.paintBar();
   }
   act(name, entry = this.lit) {
