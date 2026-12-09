@@ -1077,8 +1077,18 @@ export function formatWords(host, text, options = {}) {
   if (deferFencePaint(host, () => formatWords(host, text, options))) return host;
   // The card's leading context button is outside the message's source words.
   const marker = host.classList.contains('message-preview') && host.querySelector?.('.reply-echo-marker');
-  host.replaceChildren();
-  for (const node of formatNodes(text, { doc: host.ownerDocument ?? globalThis.document, ...options })) host.append(node);
+  const doc = host.ownerDocument ?? globalThis.document;
+  const nodes = formatNodes(text, { doc, ...options });
+  // A textarea preserves literal blank lines. Use those same breaks for a
+  // message's unformatted own paragraphs, retaining their source offsets.
+  const plainFlow = options.editablePlain === true && !options.displayRules?.length && nodes.length > 0 &&
+    (nodes.length > 1 || nodes[0].textContent !== text) && nodes.every(node => {
+    if (!node.classList?.contains('md-p') || node.children.length) return false;
+    const { start, end } = SOURCE.get(node);
+    return node.textContent === text.slice(start, end);
+  });
+  host.classList.toggle('edit-plain-flow', plainFlow);
+  host.replaceChildren(...(plainFlow ? [literalTextAt(doc, text, 0)] : nodes));
   if (marker) placeInlineReplyMarker(host, marker);
   if (options.showChanges !== false) { strike(host, options.struck); mark(host, options.struck?.added); }
   host.classList.add('formatted');
@@ -1184,8 +1194,8 @@ export function composeFormattedWords(host, text, revision, parts) {
 // one passage, shown as a block. A passage never cuts a link, code or a
 // mark: the sentences one spans join, as the line's own reading says. images, for a Notebook page: images.of(line)
 // names the image a line puts there, and that line is a passage of its own holding images.node(image, doc).
-export function drawPassages(host, body, doc = globalThis.document, { meter, copyFences = false, images = null, struck = null, showChanges = true, displayRules = [], notebook = false, replyBasis, agentReply = false, afterDraw } = {}) {
-  if (deferFencePaint(host, () => drawPassages(host, body, doc, { meter, copyFences, images, struck, showChanges, displayRules, notebook, replyBasis, agentReply, afterDraw }))) return;
+export function drawPassages(host, body, doc = globalThis.document, { meter, copyFences = false, images = null, struck = null, showChanges = true, displayRules = [], notebook = false, replyBasis, agentReply = false, editablePlain = false, afterDraw } = {}) {
+  if (deferFencePaint(host, () => drawPassages(host, body, doc, { meter, copyFences, images, struck, showChanges, displayRules, notebook, replyBasis, agentReply, editablePlain, afterDraw }))) return;
   body = String(body ?? '');
   host.replaceChildren();
   const basis = notebook ? null : replyBasisPresentation(body, { replyBasis, agentReply });
@@ -1193,6 +1203,7 @@ export function drawPassages(host, body, doc = globalThis.document, { meter, cop
   if (basis?.headingEnd) mapped = mapped.slice(basis.headingEnd);
   if (basis) host.append(basisMark(basis, doc));
   const blocks = displayBlocks(blocksOf(mapped, false, 0, meter, images), displayRules, { meter }), drawn = [];
+  const keepSpacing = editablePlain && !basis && !displayRules.length && blocks.every(block => block.kind === 'paragraph');
   blocks.forEach((block, n) => {
     const next = blocks[n + 1];
     if (block.kind === 'paragraph') {
@@ -1209,10 +1220,13 @@ export function drawPassages(host, body, doc = globalThis.document, { meter, cop
         while (item < items.length && items[item].end <= to) held.push(items[item++]);
         const span = doc.createElement('span');
         if (block.sentenceParagraph) span.classList.add('sentence-paragraph');
+        const start = words.at(from), end = words.at(to);
+        if (keepSpacing && !drawn.length && start) span.append(literalTextAt(doc, body.slice(0, start), 0));
         for (const node of line.draw(held, from, to)) span.append(node);
-        // The paragraph's last sentence keeps a blank line before a following paragraph.
-        const tail = final ? (next?.kind === 'paragraph' ? '\n\n' : next ? '\n' : '') : '';
-        drawn.push({ node: span, start: words.at(from), tail: tail ? doc.createTextNode(tail) : null, from: words.at(to) });
+        // The editor's own paragraph breaks are literal source whitespace.
+        const tail = final ? (keepSpacing ? body.slice(end, next?.start ?? body.length)
+          : next?.kind === 'paragraph' ? '\n\n' : next ? '\n' : '') : '';
+        drawn.push({ node: span, start, tail: tail ? doc.createTextNode(tail) : null, from: end });
       });
       return;
     }

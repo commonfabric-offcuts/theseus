@@ -57,7 +57,7 @@ function fixture(passages) {
   globalThis.document = { createElement: tag => new Element(tag), createTextNode: data => new Text(data) };
   const body = new Element('div');
   // A laptop's Reader: no end line under the passages (placeEnd).
-  const reader = Object.assign(Object.create(Reader.prototype), { sourceBody: body, source: { body: source }, hover: null, tableLight: new LightTableRows(), narrow: { matches: false } });
+  const reader = Object.assign(Object.create(Reader.prototype), { sourceBody: body, callbacks: {}, source: { body: source }, hover: null, tableLight: new LightTableRows(), narrow: { matches: false } });
   reader.drawSource(source);
   assert.deepEqual(body.children.map(span => span.textContent), passages.map(passage => (typeof passage === 'string' ? [passage] : passage).map(words).join('')), 'drawn as the passages the test names');
   // Each passage's first text node, and the text of the link in it.
@@ -132,7 +132,7 @@ test('a drag that starts or ends inside a link is extended from the passages it 
 function drawn(t, body) {
   const previous = globalThis.document;
   class Element {
-    constructor(tag) { Object.assign(this, { tag, children: [], dataset: {}, textContent: '' }); }
+    constructor(tag) { Object.assign(this, { tag, children: [], dataset: {}, textContent: '', classList: { toggle() {} } }); }
     append(...nodes) { this.children.push(...nodes); }
     replaceChildren(...nodes) { this.children = nodes; }
     addEventListener() {}
@@ -142,7 +142,7 @@ function drawn(t, body) {
   t.after(() => { globalThis.document = previous; });
   const sourceBody = new Element('div');
   // A laptop's width: the message ends with no "↑ Previous · ↓ Next" line.
-  Object.assign(Object.create(Reader.prototype), { sourceBody, narrow: { matches: false } }).drawSource(body);
+  Object.assign(Object.create(Reader.prototype), { sourceBody, callbacks: {}, narrow: { matches: false } }).drawSource(body);
   return sourceBody.children.map(span => ({ start: Number(span.dataset.start), end: Number(span.dataset.end), text: span.text,
     links: span.children.filter(child => child.tag === 'a').map(a => a.textContent) }));
 }

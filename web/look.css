@@ -356,3 +356,9 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     font-size: 15px;
   }
 }
+
+@media (pointer: coarse) {
+  :root[data-type=editorial] :is(#source-body.edit-own-source, .own-message > .message-preview) {
+    font-size: 16px;
+  }
+}
