@@ -287,13 +287,13 @@ export class OpenDossiers {
     button.type = 'button';
     button.hidden = true;
     const below = { button, rows: [] };
-    // Row tops are ordered even when rows have different heights. A partly
-    // visible row already has a place in the box; count those starting below it.
+    // Row bottoms are ordered even when rows have different heights. Include
+    // a row clipped by the lower edge so the cue brings the whole row in view.
     const firstBelow = edge => {
       let first = 0, end = below.rows.length;
       while (first < end) {
         const middle = Math.floor((first + end) / 2);
-        if (below.rows[middle].getBoundingClientRect().top < edge - .5) first = middle + 1;
+        if (below.rows[middle].getBoundingClientRect().bottom <= edge + .5) first = middle + 1;
         else end = middle;
       }
       return first;

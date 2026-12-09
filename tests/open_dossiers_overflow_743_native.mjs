@@ -59,6 +59,7 @@ try {
     const browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
     try {
       const page = await browser.newPage({ viewport: { width: 1280, height: 1200 }, colorScheme: theme, reducedMotion: 'reduce' });
+      page.setDefaultTimeout(9000);
       const key = engine + '-' + theme;
       const pageErrors = [], dossierReads = [];
       page.on('pageerror', error => pageErrors.push(error.message));
