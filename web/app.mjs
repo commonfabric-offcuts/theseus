@@ -136,7 +136,7 @@ import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
 import { NotebookStarts } from './notebook-start.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
 import { MessageWindows } from './message-windows.mjs';
-import { WindowAgentCard } from './window-agent-card.mjs';
+import { teamCardReader, WindowAgentCard } from './window-agent-card.mjs';
 import { dossierRailRow } from './dossier-selection.mjs';
 import { NotebookPassages } from './notebook-passages.mjs';
 import { NotebookQuoteTransfer } from './notebook-quote-transfer.mjs';
@@ -5807,6 +5807,7 @@ function placeUpdateStatus(dialog) {
 }
 function updateStatus(state) {
   if (state.kind === 'authority') {
+    closeWindowAgentCard();
     if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
     ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear();
   }
@@ -5830,6 +5831,7 @@ async function checkAvailability(read, current, topicDenied = true) {
   dossierHeads?.invalidate();
   views.resetStars();
   if (topicDenied) {
+    closeWindowAgentCard();
     closeTopicAgents(false, true);
     topicUnavailable = true; ++listAccessEpoch;
     dossierHeads?.invalidate();
@@ -8612,26 +8614,39 @@ function closeWindowAgentCard(surface) {
   if (windowAgentCard && (!surface || surface.contains(windowAgentCard.anchor()))) windowAgentCard.close(false);
 }
 
+let readAgentDetails;
+function readTopicAgentCard(name, args, options) {
+  readAgentDetails ??= teamCardReader(
+    async (view, scope, signal) => checkedView(await api.view(view, scope, { readClass: 'background', signal }), bootstrap.instance_id),
+    () => !live?.connected || live.seq == null || authorityReviewPending() ? null
+      : JSON.stringify([topic?.id, listAccessEpoch, api.peopleCheckVersion, live.opened,
+        live.browserVersions?.content ?? live.seq]),
+  );
+  return readAgentDetails(name, args, options);
+}
+
 function openWindowAgentCard(item, author) {
-  const topicId = topic?.id, workspace = topic?.workspace_id;
+  const topicId = topic?.id, workspace = topic?.workspace_id, access = listAccessEpoch;
   const anchor = () => author.querySelector('[data-window-agent-trigger]');
   if (windowAgentCard && windowAgentCard.anchor() === anchor()) {
     windowAgentCard.close(true);
     return;
   }
-  const valid = () => topic?.id === topicId && !topicAgents && !retired && !topicUnavailable &&
+  const valid = () => topic?.id === topicId && access === listAccessEpoch && !topicAgents && !retired && !topicUnavailable &&
     !shell.peopleFenced && !api.signedOut && !authorityReviewPending() && agentHasWindowCard(item);
   if (!valid() || !anchor()?.getClientRects().length) return;
   closeWindowAgentCard();
   windowAgentCard = new WindowAgentCard({
     anchor, agent: item.author_id, name: displayActor(item.author_id), valid, shell, live,
-    read: async foreground => {
-      const answer = checkedView(await api.view('workspace_team', { workspace_id: workspace, topic_id: topicId },
-        { readClass: foreground ? 'foreground' : 'background' }), bootstrap.instance_id);
+    read: async (foreground, signal) => {
+      const answer = checkedView(await api.view('workspace_team', { workspace_id: workspace, topic_id: topicId, card_locations: true },
+        { readClass: foreground ? 'foreground' : 'background', signal }), bootstrap.instance_id);
       if (answer.workspace_id !== workspace || answer.topic_id !== topicId || !Array.isArray(answer.items))
         throw Error('The agent card could not be confirmed.');
       return answer;
     },
+    readSingle: (name, args, options) => readTopicAgentCard(name,
+      { workspace_id: workspace, actor_ids: [item.author_id], allow_missing: true, ...args }, options),
     waiting: topicAgentWaiting,
     onClose: () => { windowAgentCard = null; },
     topicAgents: {
@@ -8755,7 +8770,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     workspace, reader: bootstrap.actor,
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
     readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
-    read: async (name, args) => checkedView(await api.view(name, args, { readClass: 'background' }), bootstrap.instance_id),
+    read: readTopicAgentCard,
   };
   const cards = showing.cards = new CardViews({ host: list, ...cardOptions });
   const startAction = () => {

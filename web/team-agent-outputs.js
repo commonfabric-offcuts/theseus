@@ -34,7 +34,7 @@ export function outputHref(row, base) {
   return sourceHref(row);
 }
 
-function outputLabel(row) {
+export function outputLabel(row) {
   if (row.kind === 'payload') return row.payload_kind?.toUpperCase() || labels.payload;
   if (row.kind === 'file') {
     if (row.attachment.content_type === 'application/pdf') return 'PDF';
