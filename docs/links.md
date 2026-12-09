@@ -73,9 +73,10 @@ path.
 ## Written query links and topic names
 
 An explicit link such as `[The smoke checks](?topic=Landing&page=n-…)`
-opens here. Its target must start with `?` and be a complete, unambiguous
-route this page already supports. Other relative paths, protocol-relative
-addresses and non-web schemes stay words. Dossier cover stands and an item
+opens here. Targets starting with `?` or `/?` use the same in-place navigation
+and must name a complete, unambiguous route this page already supports. Other relative paths, protocol-relative
+addresses and non-web schemes stay words except where the explicit local-file
+reference rules above apply. Dossier cover stands and an item
 record's description admit these explicit links too, keeping other text and
 formatting marks literal. Notebook Text remains a writing field; rendered
 Notebook words in the Reader, Cards and sheets follow the same link rules.

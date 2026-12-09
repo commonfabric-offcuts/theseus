@@ -214,17 +214,17 @@ function topicLink(doc, words, link, place) {
 // topic's name. Where such a link starts and ends is Markdown's to say
 // (message-format.mjs).
 export function writtenLink(target, { meter, localReference = false } = {}) {
+  if (target.startsWith('?') || target.startsWith('/?')) {
+    tick(meter, target.length);
+    let url; try { url = new URL(target, globalThis.location.origin + '/'); } catch { return null; }
+    const route = ownPlace(url);
+    return route ? { href: url.href, route, written: true, writtenQuery: true } : null;
+  }
   // Only an explicitly angle-wrapped destination may be a local reference.
   // It is display text with a title, never an address the browser can open.
   if (localReference && /^(?:\/|~|file:)/i.test(target)) {
     tick(meter, target.length);
     return { reference: target, written: true };
-  }
-  if (target.startsWith('?')) {
-    tick(meter, target.length);
-    let url; try { url = new URL(target, globalThis.location.origin + '/'); } catch { return null; }
-    const route = ownPlace(url);
-    return route ? { href: url.href, route, written: true, writtenQuery: true } : null;
   }
   const url = /^https?:\/\//i.test(target) ? webAddress(target, meter) : null;
   return url ? { href: url.href, route: ownPlace(url), written: true } : null;
