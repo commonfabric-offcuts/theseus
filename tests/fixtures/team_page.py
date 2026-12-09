@@ -165,6 +165,22 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "name-pill-details":
+                    now = int(time.time() * 1000)
+                    for name in ("Landing comparison", "Browser check"):
+                        case.committed(case.command("memory.create",
+                            {"title": name, "body": "An isolated fixture output.", "attachments": [], "references": []},
+                            {"item_id": name.lower().replace(" ", "-"), "owner_scope": {"kind": "workspace", "id": "w1"}},
+                            {"item_revision": 0}, actor="agent-a"))
+                    words = "Can this build go ahead?"
+                    args = {}
+                    if request["waiting"]:
+                        args.update(intent="ask", addressees=["owner"],
+                                    ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                        "actor_id": "owner", "text": words, "options": ["Ship", "Wait"],
+                                        "default": "Wait", "reason": None,
+                                    }]})
+                    answer = case.post(words if args else "The build is under way.", ms=now, actor="agent-a", **args)
                 elif request["method"] == "publish-web-build":
                     # Keep the same isolated origin and store, but serve only
                     # the new web build, as an installed release does.

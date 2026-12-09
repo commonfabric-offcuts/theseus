@@ -11,6 +11,8 @@ import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { inlineNodes } from './message-format.mjs';
 
+export { outputHref, outputLabel } from './team-agent-outputs.js';
+
 const MINUTE = 60_000;
 const MAX_BATCH = 8;
 const WAIT_RECEIPT_MS = 3000;
