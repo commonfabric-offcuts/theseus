@@ -291,6 +291,12 @@ update (↻) where offered, ⋯, and Close (✕). Close or Escape returns the
 cards to the dossier. A folded window shows the author, first words and
 new-reply count, and offers Ask for update in ⋯.
 
+An agent's author pill in a pop-out opens a card beside the pill by click or
+Enter. A drag on the pill moves the window. The card shows the status, the
+current topic's first actionable For you row, and Agent view. An answer
+updates For you and the topic header count from Core. Escape or a click
+outside dismisses the card. A person's author pill leaves the window alone.
+
 The window holds the original card, replies to that card, and replies to
 the reader's own messages already in the window. Other replies stay as
 full cards in the dossier. One-line rows open the exact card in its window.

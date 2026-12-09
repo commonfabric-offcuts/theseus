@@ -24,9 +24,9 @@ function element(doc, tag, className, words = '') {
 // lives in the window. No card, editor or message bytes are copied.
 export class MessageWindows {
   constructor({ layer, list, instanceId, viewer, topicId, current, messages, entry, materialize,
-    layout, nameOf, unread, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate }) {
+    layout, nameOf, unread, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, closeAgentCard }) {
     Object.assign(this, { layer, list, topicId, viewer, current, messages, entry, materialize, layout, nameOf, unread,
-      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate });
+      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, closeAgentCard });
     this.storageKey = 'theseus-message-windows:' + JSON.stringify([instanceId, viewer]);
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
@@ -323,6 +323,7 @@ export class MessageWindows {
       foldedThrough: Number.isSafeInteger(saved?.foldedThrough) ? saved.foldedThrough : 0,
     };
     index.toggle = () => {
+      this.closeAgentCard?.(panel);
       index.folded = !index.folded;
       if (index.folded && !index.cover) index.foldedThrough = index.thread?.at(-1)?.seq ?? 0;
       index.seen = Date.now();
@@ -336,7 +337,7 @@ export class MessageWindows {
       title.focus({ preventScroll: true });
     };
     index.headerClick = event => {
-      const control = event.target.closest('a,button,input,textarea,[role=button],[contenteditable],[data-open-agent]');
+      const control = event.target.closest('a,button,input,textarea,[role=button],[contenteditable],.author-name,.delegated-for');
       if (control && event.currentTarget.contains(control)) return;
       const selection = this.win.getSelection?.();
       if (selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(event.currentTarget)) return;
@@ -605,11 +606,13 @@ export class MessageWindows {
       focus.focus({ preventScroll: true });
       if (selection) focus.setSelectionRange(...selection);
     }
+    this.paintAuthor?.(card, item);
   }
 
   returnCard(id) {
     const moved = this.moved.get(id);
     if (!moved) return;
+    this.closeAgentCard?.(moved.entry);
     this.moved.delete(id);
     if (moved.root) this.clearHeader(moved.window);
     this.readSizes?.unobserve(moved.entry);
@@ -628,6 +631,8 @@ export class MessageWindows {
     delete moved.entry.dataset.coverWindowReply;
     if (moved.line.isConnected && this.entry(id) === moved.entry) {
       moved.line.replaceWith(moved.entry);
+      const item = this.messages().get(id);
+      if (item) this.paintAuthor?.(cardIn(moved.entry), item);
       if (moved.feedScroll && moved.feedRevision === revisionOf(this.messages().get(id)))
         cardIn(moved.entry).scrollTop = moved.feedScroll;
     } else {
@@ -929,7 +934,7 @@ export class MessageWindows {
     if (index) this.front(index);
     const resize = Boolean(event.target.closest('.message-window-resize'));
     const header = event.target.closest(index
-      ? '.message-window-header'
+      ? '.message-window-header, .message-author > .author-name, .message-author > .delegated-for'
       : '[data-cover-window-handle], .message-author, .stack-head-card > .stack-head');
     if (!resize && (!header || event.target.closest('a, button:not(.message-window-title), input, [contenteditable]'))) return;
     const sheet = !index && header?.closest('[data-cover-window-source]');
@@ -958,7 +963,10 @@ export class MessageWindows {
         gesture.box = gesture.index.panel.getBoundingClientRect();
       }
       gesture.active = true;
-      if (!gesture.resize) gesture.index.panel.classList.add('message-window-dragging');
+      if (!gesture.resize) {
+        this.closeAgentCard?.(gesture.index.panel);
+        gesture.index.panel.classList.add('message-window-dragging');
+      }
       this.layer.setPointerCapture?.(event.pointerId);
     }
     event.preventDefault();

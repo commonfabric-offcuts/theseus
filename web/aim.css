@@ -1618,7 +1618,7 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
   display:block;flex:none;inline-size:100%;min-inline-size:0;min-block-size:0;
   margin:0;padding:0;border:0;border-radius:5px;outline:none;
   background:color-mix(in srgb,var(--accent) 8%,transparent);
-  box-shadow:inset 0 -1px var(--accent);color:inherit;
+  color:inherit;
   white-space:pre-wrap;overflow-wrap:anywhere;field-sizing:content;resize:none;overflow:hidden;scrollbar-gutter:auto
 }
 textarea.message-edit-field:focus-visible{outline:none}

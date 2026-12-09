@@ -126,6 +126,14 @@ function cardSignature(row, page, name) {
     !page.topicAgents?.topicId && page.topicAgents?.waiting?.(row.actor_id)]);
 }
 
+export function mountAgentCardStyle(doc) {
+  const style = element(doc, 'link', '');
+  style.rel = 'stylesheet';
+  style.href = new URL('./team-agent-cards.css', import.meta.url).href;
+  doc.head.append(style);
+  return style;
+}
+
 export class TeamCardViews {
   constructor({ host, workspace, reader, read, openPdf, readImage }) {
     this.host = host;
@@ -143,7 +151,7 @@ export class TeamCardViews {
     this.topicCounts = new Map();
     this.openSetups = new Set();
     this.retiring = new Map();
-    this.waitReceipts = new Map();
+    this.waits = new AgentCardWaits(this.doc, reader, actor => this.mounts.get(actor));
     this.calendar = new TeamCardCalendar({
       host, workspace, read, visible: this.visible,
       renderTopic: item => topicRow(this.doc, item, this.reader, true),
@@ -161,10 +169,7 @@ export class TeamCardViews {
     this.tick = this.win.setInterval(() => this.refresh(), MINUTE);
     this.visibility = () => this.refresh();
     this.doc.addEventListener('visibilitychange', this.visibility);
-    this.style = element(this.doc, 'link', '');
-    this.style.rel = 'stylesheet';
-    this.style.href = new URL('./team-agent-cards.css', import.meta.url).href;
-    this.doc.head.append(this.style);
+    this.style = mountAgentCardStyle(this.doc);
   }
 
   render(page, row) {
@@ -178,7 +183,7 @@ export class TeamCardViews {
     if (mounted?.signature === signature || sameRights || retaining) {
       if (setupOpen) mounted.setup.updateRow(row);
       page.buttons.set(row.actor_id, mounted.buttons);
-      this.paintWait(page, row, mounted);
+      this.waits.paint(page, row, mounted);
       return mounted.card;
     }
     const buttons = new Map();
@@ -231,7 +236,7 @@ export class TeamCardViews {
       entry.waitHost = element(doc, 'section', 'agent-card-waits');
       entry.waitHost.hidden = true;
       card.append(entry.waitHost);
-      this.paintWait(page, row, entry);
+      this.waits.paint(page, row, entry);
     }
     if (row.kind !== 'person' && page.send) {
       const gear = page.button(row, 'more', '⚙', () => {
@@ -601,17 +606,46 @@ export class TeamCardViews {
     return [...this.mounts.values()].every(({ setup }) => !setup || setup.prepareToLeave());
   }
 
-  paintWait(page, row, entry) {
+  holdsRetirement() {
+    return [...this.mounts.values()].some(({ setup }) => setup?.holdsRetirement());
+  }
+
+  reportRetirementReadFailure() {
+    return [...this.mounts.values()].some(({ setup }) => setup?.reportRetirementReadFailure());
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.waits.dispose();
+    this.calendar.dispose();
+    this.observer.disconnect();
+    this.win.clearInterval(this.tick);
+    if (this.scheduled) this.win.cancelAnimationFrame(this.scheduled);
+    this.doc.removeEventListener('visibilitychange', this.visibility);
+    this.dialog?.close();
+    this.outputs.dispose();
+    this.style.remove();
+  }
+}
+
+export class AgentCardWaits {
+  constructor(doc, reader, mountOf) {
+    Object.assign(this, { doc, reader, mountOf });
+    this.win = doc.defaultView;
+    this.receipts = new Map();
+  }
+
+  paint(page, row, entry) {
     const panel = entry.waitHost;
     if (!panel) return;
     const { doc, reader } = this;
-    const { topicId, accept, reply, nameOf, openAgent, openWaiting } = page.topicAgents;
+    const { topicId, accept, reply, nameOf, openAgent, openWaiting, externalAgentLink } = page.topicAgents;
     const summary = page.waitSummary(row.actor_id);
     const first = summary?.first;
     const source = first?.ask_id ?? first?.message_id;
-    let receipt = this.waitReceipts.get(row.actor_id);
+    let receipt = this.receipts.get(row.actor_id);
     if (receipt && receipt.timer === null && receipt.source !== source) {
-      this.waitReceipts.delete(row.actor_id);
+      this.receipts.delete(row.actor_id);
       receipt = null;
     }
     const key = JSON.stringify([summary, receipt?.source, receipt?.at, receipt?.timer === null]);
@@ -628,7 +662,7 @@ export class TeamCardViews {
       entry.waitReplySource = source;
     }
     panel.hidden = !summary?.count && !receipt;
-    const focus = target => { if (hadFocus) (target ?? entry.buttons.get('agent'))?.focus({ preventScroll: true }); };
+    const focus = target => { if (hadFocus) (target ?? entry.waitFallback ?? entry.buttons.get('agent'))?.focus({ preventScroll: true }); };
     if (panel.hidden) { focus(); return; }
 
     const count = summary?.count ?? 0;
@@ -636,7 +670,7 @@ export class TeamCardViews {
     const heading = element(doc, 'h3', 'agent-card-waits-title', count ? `For you · ${count}` : 'For you');
     heading.tabIndex = -1;
     header.append(heading);
-    if (first) {
+    if (first && (count > 1 || !externalAgentLink)) {
       const label = count === 1 ? 'Agent view ›' : `+${count - 1} more ›`;
       const button = element(doc, 'button', 'agent-card-wait-link', label);
       button.type = 'button';
@@ -660,16 +694,16 @@ export class TeamCardViews {
       const focused = panel.contains(doc.activeElement);
       return words => {
         if (!page.current() || this.disposed) return;
-        const previous = this.waitReceipts.get(row.actor_id);
+        const previous = this.receipts.get(row.actor_id);
         if (previous?.timer != null) this.win.clearTimeout(previous.timer);
         const result = { source, words, at: Date.now(), timer: null };
         result.timer = this.win.setTimeout(() => {
           result.timer = null;
           if (page.current()) page.paint();
         }, WAIT_RECEIPT_MS);
-        this.waitReceipts.set(row.actor_id, result);
+        this.receipts.set(row.actor_id, result);
         page.paint();
-        if (focused) this.mounts.get(row.actor_id)?.waitHost?.querySelector('h3')?.focus({ preventScroll: true });
+        if (focused) this.mountOf(row.actor_id)?.waitHost?.querySelector('h3')?.focus({ preventScroll: true });
         void page.reload().catch(() => {});
       };
     };
@@ -755,25 +789,9 @@ export class TeamCardViews {
     } else focus(panel.querySelector('.ask-choice-group button:not(:disabled), button.cover-answer:not(:disabled)') ?? heading);
   }
 
-  holdsRetirement() {
-    return [...this.mounts.values()].some(({ setup }) => setup?.holdsRetirement());
-  }
-
-  reportRetirementReadFailure() {
-    return [...this.mounts.values()].some(({ setup }) => setup?.reportRetirementReadFailure());
-  }
-
   dispose() {
     this.disposed = true;
-    for (const receipt of this.waitReceipts.values()) this.win.clearTimeout(receipt.timer);
-    this.waitReceipts.clear();
-    this.calendar.dispose();
-    this.observer.disconnect();
-    this.win.clearInterval(this.tick);
-    if (this.scheduled) this.win.cancelAnimationFrame(this.scheduled);
-    this.doc.removeEventListener('visibilitychange', this.visibility);
-    this.dialog?.close();
-    this.outputs.dispose();
-    this.style.remove();
+    for (const receipt of this.receipts.values()) this.win.clearTimeout(receipt.timer);
+    this.receipts.clear();
   }
 }

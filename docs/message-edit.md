@@ -454,8 +454,8 @@ light says reached). In the feed, Edit opens a folded or just-sent row to its
 card and replaces the card's words with a field in place. The Reader's ⋯ opens
 the same field in the Reader. The field uses the words' typography and
 width. Plain text keeps its position. A formatted message shows its
-Markdown source during an edit, so its layout can change. The tint,
-underline, status, ⌘↵ Save and Esc Cancel show when the field opens.
+Markdown source during an edit, so its layout can change. The field has a
+soft tint and 5 px corners. The status, ⌘↵ Save and Esc Cancel show when it opens.
 A reply being written beside it is kept. When the edit ends, focus returns to
 the card or the Reader's ⋯. ⌘↑, ⌘↓ and the Reader's step buttons do nothing
 while its edit is open. If starting Edit is delayed and a newer action
