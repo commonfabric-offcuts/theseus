@@ -196,7 +196,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ | --dossier ROOT [--before SEQ]] [--limit N] "
          "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
          "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
-         "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N TEXT|- "
+         "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
          "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--nature TEXT] [--stands TEXT | --release-chart OUTCOME [--release-chart-since YYYY-MM-DD] [--release-chart-on-change]] [--now TEXT] [--next TEXT] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
@@ -398,6 +398,10 @@ def _parser(verbs_out=None):
     thumb = verb("thumb")
     thumb.add_argument("message")
     thumb.add_argument("--off", action="store_true")
+    answered_in = verb("answered-in")
+    answered_in.add_argument("post")
+    answered_in.add_argument("answer")
+    answered_in.add_argument("--operation")
     answer = verb("answer")
     answer.add_argument("message")
     decision = answer.add_mutually_exclusive_group(required=True)
@@ -1557,6 +1561,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         about = item.get("about")
         if about and not about.get("hidden"):
             self.out.plain('  (about %s by %s in "%s")' % (about["message_id"], about["author_id"], _one_line(about["topic_title"], 60)))
+        for link in item.get("answered_in", []):
+            if link.get("withheld"):
+                self.out.plain("  (Answered in another dossier)")
+            else:
+                self.out.plain("  (Answered in another dossier: %s in %s)" % (link["message_id"], link["topic_id"]))
         if item.get("withheld"):
             # Its author has it open in Edit: its words come back once they save or leave it (docs/message-edit.md).
             self.out.plain("  " + HELD_WORDS)
@@ -2322,6 +2331,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         result = self.command("message.thumb", {"message_id": message}, {"thumbed": not self.options.off}, {"thumb_revision": current})
         words = "thumbed up" if result["thumbed"] else "took back the thumbs-up on"
         self.out.plain("%s %s%s" % (words, result["message_id"], "" if result["changed"] else " (already so)"))
+
+    def do_answered_in(self):
+        result = self.command("message.answered_in", {"message_id": self.options.post},
+                              {"answer_id": self.options.answer}, operation=self.operation_of())
+        self.out.plain("Marked %s answered in another dossier by %s" % (result["message_id"], result["answer_id"]))
 
     def do_answer(self):
         target = {"message_id": self.options.message}

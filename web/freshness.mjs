@@ -218,6 +218,7 @@ export class Freshness {
         if (item.resource_kind === 'edit_placement' && typeof item.resource_id === 'string' &&
             item.resource_id.startsWith(this.topicId + '/') && integer(item.version))
           this.invalidate('edit_placement:' + item.resource_id.slice(this.topicId.length + 1), item.version);
+        if (item.resource_kind === 'answered_in') this.invalidate('answered_in:' + item.resource_id, item.seq);
         if (['edit', 'removal', 'withdrawal'].includes(item.resource_kind)) this.messageChange(item.resource_id, item.seq);
         // The person's private note or saved reply on a message changed, here or on another device (item 127,
         // docs/topic-reading.md): its key names the message, whose card says whether it has them.

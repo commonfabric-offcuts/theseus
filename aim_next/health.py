@@ -993,6 +993,59 @@ class Health:
         unit = 'item' if waiting == 1 else 'items'
         return f'No release in {elapsed_ms // MINUTE_MS} min; {waiting} approved {unit} waiting'
 
+
+    def _announce_answer_link(self, db, source, actor):
+        for reader in self._message_readers(db, source, actor):
+            self._change(db, "actor", reader, "answered_in", source["id"], 1)
+
+    def _command_message_answered_in(self, db, actor, envelope):
+        from .message_edit import is_held
+        from .delivery import _now_ms
+        from .removal import value as removal
+        from .stacks import StackRoots
+
+        args = envelope["args"]
+        if set(args) != {"answer_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name one later answer in another dossier")
+        if self._actor_kind(db, actor) != "agent":
+            raise Refusal("FORBIDDEN", "The addressed agent can record the answer")
+        source, _ = self._acted_message(db, actor, envelope["target"])
+        watch = db.execute(
+            "SELECT h.closed, l.answer_id FROM health_watches h "
+            "LEFT JOIN health_post_answers l ON (l.source_id,l.agent_id)=(h.source_id,h.agent_id) "
+            "WHERE h.kind='owner_post' AND h.source_id=? AND h.agent_id=?", (source["id"], actor),
+        ).fetchone()
+        if not watch or removal(db, source["id"]):
+            raise Refusal("NO_UNANSWERED_POST", "No Health watch for you on this post")
+        try:
+            answer, _ = self._acted_message(db, actor, {"message_id": args["answer_id"]})
+            self._topic(db, source["author_id"], answer["topic_id"])
+        except Refusal as error:
+            if error.code != "FORBIDDEN":
+                raise
+            raise Refusal("FORBIDDEN", "The answer must be readable by you and the post’s author") from None
+        if answer["private_to"] is not None or removal(db, answer["id"]) or is_held(db, answer["id"], _now_ms()):
+            raise Refusal("FORBIDDEN", "The answer must be a readable public message")
+        if answer["seq"] <= source["seq"]:
+            raise Refusal("INVALID_ARGUMENT", "Choose an answer written after the post")
+        if source["topic_id"] == answer["topic_id"]:
+            roots = StackRoots(db, source["author_id"])
+            if roots.root(source["id"]) == roots.root(answer["id"]):
+                raise Refusal("INVALID_ARGUMENT", "Choose an answer in a different dossier")
+        result = {"message_id": source["id"], "answer_id": answer["id"], "topic_id": answer["topic_id"]}
+        if watch["closed"]:
+            if watch["answer_id"] == answer["id"]:
+                return dict(result, changed=False), []
+            raise Refusal("NO_UNANSWERED_POST", "Your Health watch is already answered")
+        db.execute(
+            "INSERT INTO health_post_answers(source_id,agent_id,answer_id) VALUES (?,?,?) "
+            "ON CONFLICT(source_id,agent_id) DO UPDATE SET answer_id=excluded.answer_id",
+            (source["id"], actor, answer["id"]),
+        )
+        db.execute("UPDATE health_watches SET closed=1 WHERE source_id=? AND agent_id=?", (source["id"], actor))
+        self._announce_answer_link(db, source, actor)
+        return dict(result, changed=True), []
+
     def _health_watch_report(self, db, actor, kinds, owner, now):
         from .message_edit import current_words, mark
         from .reply_intent import _authored_parts
