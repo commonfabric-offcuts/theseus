@@ -757,9 +757,10 @@ class TrainDeployed(Repositories, deploys.Restarting):
         self.assertEqual(written["measurements"]["train"]["pr"], PR)
         self.assertNotIn("release_check", written["measurements"])
         self.assertEqual(self.records(), ["00-plan", "00-train", "01-live", "02-checkout", "02-release", "03-stopped",
-                                          "04-backup", "05-fast-forward", "06-migrate", "07-server", "09-runner",
-                                          "10-verify", "11-release", "12-release-branch", "13-backup-retention",
-                                          "release-20", "release-20-measurements"], "the live-instance steps still run")
+                                          "04-backup", "04-backup-admission", "05-fast-forward", "06-migrate",
+                                          "07-server", "09-runner", "10-verify", "11-release", "12-release-branch",
+                                          "13-backup-retention", "release-20", "release-20-measurements"],
+                         "the live-instance steps still run and record disk admission")
         self.assertEqual(self.complete_measurements(written)['train']['judgment'], 'pending')
 
 
