@@ -583,13 +583,23 @@ export class Shell {
     const controller = this.confirming = confirm ? new AbortController() : null;
     const page = this.page;
     let build, allowed, failure, sourceReads;
+    const releaseSource = () => {
+      if (this.peopleFenced || epoch !== this.peopleMoveEpoch) sourceReads?.cancel();
+      else sourceReads?.release();
+      sourceReads = null;
+    };
+    controller?.signal.addEventListener('abort', releaseSource, { once: true });
     try {
       allowed = !confirm || this.mayLeave(way);
       if (allowed) {
         sourceReads = way.noteOpening?.holdSourceReads?.();
         const snapshot = this.prepareOpening(way);
         const opening = this.opening;
-        build = await this.waitForBuild(() => { this.dropOpening(); this.reconnectingTo(this.owed ?? way); }, way.timing);
+        build = await this.waitForBuild(() => {
+          this.dropOpening();
+          releaseSource();
+          this.reconnectingTo(this.owed ?? way);
+        }, way.timing);
         if (confirm && current()) {
           const prepared = snapshot && opening === this.opening;
           let confirmed = false;
@@ -611,6 +621,7 @@ export class Shell {
     } catch (error) {
       failure = error;
     } finally {
+      controller?.signal.removeEventListener('abort', releaseSource);
       this.confirming = null;
       this.checkingBuild = false;
     }

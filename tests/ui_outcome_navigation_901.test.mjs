@@ -192,3 +192,25 @@ test('1005 retained topics come from the followed outline without the rails inst
  assert.equal(shell.outline.topicsFor(bootstrap,topic,20),rail);assert.deepEqual(calls,[[bootstrap,topic,20]]);
  unfollow();assert.equal(shell.outline,null,'no stale owner survives removal');
 });
+
+test('449 source reads resume when an authored opening has to wait for the build', async () => {
+  const retry = held(), holds = [];
+  let checks = 0;
+  const f = fixture({ served: async () => ++checks === 1 ? undefined : 'A' });
+  f.shell.pause = () => retry.promise;
+  const opening = {
+    holdSourceReads: () => {
+      holds.push('held');
+      return { release: () => holds.push('released'), cancel: () => holds.push('cancelled') };
+    },
+    confirm: async () => false,
+  };
+  assert.equal(f.shell.go({ kind: 'topic', id: 't2' }, () => true, 'Topic', 0, opening), true);
+  await turn();
+  assert.deepEqual(holds, ['held', 'released']);
+  assert.deepEqual(f.win.history.entries, []);
+  retry.resolve();
+  await turn();
+  assert.deepEqual(holds, ['held', 'released']);
+  assert.deepEqual(f.win.history.entries, []);
+});
