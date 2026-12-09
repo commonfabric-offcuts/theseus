@@ -10,6 +10,7 @@ export function joinFixture({ unloaded = false, phone = false, header = false } 
   doc.addEventListener = (type, fn) => listeners.push({ type, fn });
   doc.removeEventListener = (type, fn) => { const i = listeners.findIndex(x => x.type === type && x.fn === fn); if (i >= 0) listeners.splice(i, 1); };
   doc.querySelector = selector => doc.body.querySelector(selector);
+  doc.querySelectorAll = selector => selector === 'dialog:modal' ? [] : doc.body.querySelectorAll(selector);
   doc.defaultView = { innerWidth: phone ? 375 : 1280, innerHeight: 900, matchMedia: () => ({ matches: phone }) };
   const create = doc.createElement;
   doc.createElement = tag => { const node = create(tag); node.nodeType = 1;
