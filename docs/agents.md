@@ -639,8 +639,8 @@ under “Added, not yet active.” The joined group follows addition order, newe
 first. A first public post changes the row to the written group. Archived
 and unreadable topics and topics already represented by a dossier stay out
 of both groups. `other_topics_more_by_group` counts topics beyond each cap.
-Each “more” button reads the rest of its own group in bounded pages. The page
-uses `other_topics_snapshot` to keep all parts of the list on the same read.
+Each “more” button reads the rest of its own group in bounded pages. Its
+continuation cursor identifies the ordered topic list from that read.
 
 An actual addition records its position with the existing participation
 change. Earlier memberships use the retained participation change, or the

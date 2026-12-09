@@ -85,6 +85,21 @@ try {
 
         const moreJoined = joined.getByRole('button', { name: '+1 more', exact: true });
         const moreWritten = written.getByRole('button', { name: '+1 more', exact: true });
+        assert.equal(await moreJoined.evaluate(button => {
+          const previous = button.previousElementSibling;
+          return previous.lastElementChild.textContent === '·' &&
+            previous.lastElementChild.getBoundingClientRect().left >= previous.firstElementChild.getBoundingClientRect().right;
+        }), true, 'the separator follows its link');
+        if (width === 390) {
+          const touch = await moreJoined.evaluate(button => {
+            button.scrollIntoView({ block: 'center' });
+            const box = button.getBoundingClientRect();
+            const after = getComputedStyle(button, '::after');
+            return { line: box.height, hit: parseFloat(after.blockSize),
+              reaches: document.elementFromPoint(box.x + box.width / 2, box.y + 42) === button };
+          });
+          assert.ok(touch.line < 30 && touch.hit >= 44 && touch.reaches, JSON.stringify(touch));
+        }
         let resume, paused;
         const pending = new Promise(resolve => { resume = resolve; });
         const pauseJoinedRead = route => {

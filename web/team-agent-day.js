@@ -246,7 +246,9 @@ export class TeamAgentDay {
         group.request++;
         group.open = false;
         group.loading = false;
+        group.refresh = false;
         group.extra = [];
+        group.snapshot = null;
         group.notice.textContent = '';
         this.paintTopicGroup(group);
       } else void this.expandTopics(group);
@@ -268,7 +270,8 @@ export class TeamAgentDay {
     group.line.hidden = group.first.length === 0;
     const links = new Map();
     let after = group.items.firstChild;
-    for (const item of [...group.first, ...group.extra]) {
+    const items = [...group.first, ...group.extra.filter(item => !this.visibleTopics.has(item.topic_id))];
+    for (const [index, item] of items.entries()) {
       if (links.has(item.topic_id)) continue;
       let entry = group.links.get(item.topic_id);
       if (!entry) {
@@ -276,12 +279,12 @@ export class TeamAgentDay {
         const dot = element(this.doc, 'span', '', '·');
         dot.setAttribute('aria-hidden', 'true');
         const anchor = link(this.doc, item.title, item.topic_id);
-        row.append(dot, anchor);
+        row.append(anchor, dot);
         entry = { row, dot, anchor };
       }
       if (entry.anchor.textContent !== item.title) entry.anchor.textContent = item.title;
       entry.anchor.title = item.title;
-      entry.dot.hidden = links.size === 0;
+      entry.dot.hidden = index === items.length - 1 && group.more === 0;
       links.set(item.topic_id, entry);
       if (entry.row !== after) group.items.insertBefore(entry.row, after);
       after = entry.row.nextSibling;
@@ -299,61 +302,69 @@ export class TeamAgentDay {
   }
 
   async expandTopics(group) {
-    if (group.loading) return;
+    if (group.loading) {
+      group.refresh = true;
+      return;
+    }
     const request = ++group.request;
     const isCurrent = () => this.current() && request === group.request;
-    const snapshot = this.topicSnapshot;
     group.open = true;
     group.loading = true;
     if (!group.extra.length) group.notice.textContent = 'Loading…';
     this.paintTopicGroup(group);
-    const seen = new Set(group.first.map(item => item.topic_id));
     const extra = [];
-    let cursor = 0;
+    let cursor = { offset: 0, snapshot: group.snapshot ?? null };
+    let snapshot = group.snapshot, restarted = false;
     try {
       do {
         const answer = await this.read(group.name + '_topics', cursor);
         if (!isCurrent()) return;
-        if (answer.other_topics_snapshot !== snapshot || this.topicSnapshot !== snapshot) {
-          group.loading = false;
-          if (this.topicSnapshot !== snapshot) void this.expandTopics(group);
-          else void this.load(this.row);
-          return;
+        if (answer.unchanged) break;
+        if (answer.changed) {
+          if (restarted) throw Error('The topics changed while reading.');
+          restarted = true;
+          extra.length = 0;
+          cursor = { offset: 0, snapshot: null };
+          continue;
         }
-        for (const item of answer.other_topics) {
-          if (seen.has(item.topic_id)) continue;
-          seen.add(item.topic_id);
-          extra.push(item);
-        }
+        snapshot = answer.snapshot;
+        extra.push(...answer.other_topics);
         cursor = answer.next_cursor;
       } while (cursor !== null);
-      group.extra = extra;
+      if (snapshot !== group.snapshot) {
+        group.extra = extra;
+        group.snapshot = snapshot;
+      }
       group.notice.textContent = '';
     } catch {
       if (!isCurrent()) return;
       group.open = false;
       group.extra = [];
+      group.snapshot = null;
       group.notice.textContent = 'Could not load more topics.';
     }
     group.loading = false;
     this.paintTopicGroup(group);
+    const refresh = group.refresh && group.open;
+    group.refresh = false;
+    if (refresh) void this.expandTopics(group);
   }
 
   paintOther(answer) {
-    const changed = this.topicSnapshot !== answer.other_topics_snapshot;
-    this.topicSnapshot = answer.other_topics_snapshot;
+    this.visibleTopics = new Set(answer.other_topics.map(item => item.topic_id));
     for (const group of this.topicGroups) {
       group.first = answer.other_topics.filter(item => Boolean(item.joined) === (group.name === 'joined'));
       group.more = answer.other_topics_more_by_group?.[group.name] ?? 0;
       if (group.open && group.more) {
-        if (changed) group.extra = [];
         this.paintTopicGroup(group);
-        if (changed) void this.expandTopics(group);
+        void this.expandTopics(group);
       }
       else {
         group.request++;
         group.loading = false;
+        group.refresh = false;
         group.extra = [];
+        group.snapshot = null;
         group.notice.textContent = '';
         group.open = false;
         this.paintTopicGroup(group);

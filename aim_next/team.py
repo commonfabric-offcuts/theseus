@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections import OrderedDict
+from hashlib import sha256
 from heapq import nsmallest
 from secrets import token_urlsafe
 from threading import Lock
@@ -101,9 +102,8 @@ CARD_POSTS = (
 # and public writing predicate as the existing agent page's written topics.
 # A new activation has a precise position. Earlier memberships use the
 # retained participation event or the topic's first recorded change.
-JOINED_AGENT_TOPICS = """
-    WITH picked AS (
-        SELECT t.id,t.list_position,count(*) OVER () AS total,
+JOINED_AGENT_ORDER = """
+        SELECT t.id,t.list_position,
                coalesce(
                    (SELECT c.seq FROM changes c INDEXED BY source_cover_changes
                     WHERE c.scope_kind='actor' AND c.scope_id=:member
@@ -127,12 +127,32 @@ JOINED_AGENT_TOPICS = """
               SELECT 1 FROM messages m INDEXED BY public_actor_writing
               WHERE m.topic_id=t.id AND m.author_id=:member AND m.private_to IS NULL AND """ + VISIBLE + """
           )
-        ORDER BY joined_position DESC,t.list_position DESC,t.id LIMIT :count OFFSET :offset
+"""
+
+JOINED_AGENT_TOPICS = """
+    WITH picked AS (
+        SELECT id,list_position,joined_position,count(*) OVER () AS total
+        FROM (""" + JOINED_AGENT_ORDER + """)
+        ORDER BY joined_position DESC,list_position DESC,id LIMIT :count
     )
     SELECT picked.id,substr(CAST(t.title AS BLOB),1,1025) AS title,picked.total
     FROM picked CROSS JOIN topics t ON t.id=picked.id
     ORDER BY picked.joined_position DESC,picked.list_position DESC,picked.id
 """
+
+
+def agent_topic_page(cursor, keys, cap):
+    """Fence continuation offsets on the ordered, reader-visible projection."""
+    offset, previous = cursor["offset"], cursor["snapshot"]
+    snapshot = sha256(_json(keys).encode("utf-8")).hexdigest()
+    if offset and previous != snapshot:
+        return [], {"changed": True}
+    if not offset and previous == snapshot:
+        return [], {"unchanged": True}
+    page = keys[cap + offset:cap + offset + AGENT_MORE_TOPICS]
+    offset += len(page)
+    next_cursor = {"offset": offset, "snapshot": snapshot} if cap + offset < len(keys) else None
+    return [key[0] for key in page], {"snapshot": snapshot, "next_cursor": next_cursor}
 
 
 def card_first_line(body, *, limit=OPENING_CHARS):
@@ -539,7 +559,10 @@ class Team(TeamOutputs):
         section, cursor = args.get("section"), args.get("cursor")
         topic_group = section in ("written_topics", "joined_topics")
         if topic_group:
-            if type(cursor) is not int or not 0 <= cursor <= 2**63 - 1 - AGENT_WRITTEN_TOPICS:
+            if (not isinstance(cursor, dict) or set(cursor) != {"offset", "snapshot"}
+                    or type(cursor["offset"]) is not int or not 0 <= cursor["offset"] < 2**63
+                    or not (cursor["snapshot"] is None or isinstance(cursor["snapshot"], str)
+                            and re.fullmatch(r"[0-9a-f]{64}", cursor["snapshot"]))):
                 raise Refusal("INVALID_ARGUMENT", "Pass the cursor from the selected topic group")
         elif section not in (None, "waiting", "working") or (cursor is not None and section is None):
             raise Refusal("INVALID_ARGUMENT", "Pass the cursor from the selected agent view section")
@@ -577,39 +600,30 @@ class Team(TeamOutputs):
         working.sort(key=lambda row: row["position"])
         answer = {"instance_id": self.instance_id, "workspace_id": workspace, "topic_id": here["id"],
                   "actor_id": member}
-        if section is None or topic_group:
-            # Covers can move a topic out of this list without a workspace write.
-            change = db.execute(
-                "SELECT coalesce(max(seq),0) FROM changes WHERE scope_kind='workspace' AND scope_id=?",
-                (workspace,)).fetchone()[0]
-            reader_change = db.execute(
-                "SELECT coalesce(max(seq),0) FROM changes WHERE scope_kind='actor' AND scope_id=?",
-                (actor,)).fetchone()[0]
-            answer["other_topics_snapshot"] = f"{change}/{reader_change}"
         if section in (None, "written_topics"):
             written = [topic for topic in activity if topic not in covered_topics]
-            written_offset = AGENT_WRITTEN_TOPICS + cursor if topic_group else 0
-            written_count = AGENT_MORE_TOPICS if topic_group else AGENT_WRITTEN_TOPICS
-            written_rows = [{"topic_id": topic_id, "title": titles[topic_id]}
-                            for topic_id in written[written_offset:written_offset + written_count]]
-            written_remaining = max(0, len(written) - written_offset - len(written_rows))
             if topic_group:
-                return dict(answer, other_topics=written_rows,
-                            next_cursor=cursor + len(written_rows) if written_remaining else None)
+                ids, page = agent_topic_page(cursor, [(id, titles[id]) for id in written], AGENT_WRITTEN_TOPICS)
+                return dict(answer, **page, other_topics=[{"topic_id": id, "title": titles[id]} for id in ids])
+            written_rows = [{"topic_id": id, "title": titles[id]} for id in written[:AGENT_WRITTEN_TOPICS]]
+            written_remaining = len(written) - len(written_rows)
         if section in (None, "joined_topics"):
-            joined_offset = AGENT_JOINED_TOPICS + cursor if topic_group else 0
-            joined = db.execute(JOINED_AGENT_TOPICS, {
-                "actor": actor, "workspace": workspace, "member": member,
-                "excluded": _json(sorted(covered_topics)), "offset": joined_offset,
-                "count": AGENT_MORE_TOPICS if topic_group else AGENT_JOINED_TOPICS,
-            }).fetchall()
+            params = {"actor": actor, "workspace": workspace, "member": member,
+                      "excluded": _json(sorted(covered_topics)), "count": AGENT_JOINED_TOPICS}
+            if topic_group:
+                keys = [(row["id"], _prefix(row["title"])[0]) for row in db.execute(
+                    "SELECT eligible.id,substr(CAST(t.title AS BLOB),1,1025) AS title"
+                    " FROM (" + JOINED_AGENT_ORDER + ") eligible CROSS JOIN topics t ON t.id=eligible.id"
+                    " ORDER BY eligible.joined_position DESC,eligible.list_position DESC,eligible.id", params)]
+                ids, page = agent_topic_page(cursor, keys, AGENT_JOINED_TOPICS)
+                extra_titles = dict(keys) if ids else {}
+                return dict(answer, **page, other_topics=[
+                    {"topic_id": id, "title": extra_titles[id], "joined": True} for id in ids])
+            joined = db.execute(JOINED_AGENT_TOPICS, params).fetchall()
             joined_total = joined[0]["total"] if joined else 0
-            joined_remaining = max(0, joined_total - joined_offset - len(joined))
+            joined_remaining = joined_total - len(joined)
             joined_rows = [{"topic_id": row["id"], "title": _prefix(row["title"])[0], "joined": True}
                            for row in joined]
-            if topic_group:
-                return dict(answer, other_topics=joined_rows,
-                            next_cursor=cursor + len(joined_rows) if joined_remaining else None)
         if section is None:
             latest = next(iter(activity), None)
             answer.update(recent_topic={"topic_id": latest, "title": titles[latest]} if latest else None,

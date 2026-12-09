@@ -465,8 +465,9 @@ def _view_arguments(name, args):
         elif name == "pipeline_events":
             if not isinstance(cursor, dict):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
-        elif name == "workspace_team_agent_dossiers" and args.get("section") not in ("written_topics", "joined_topics"):
-            if (not isinstance(cursor, list) or len(cursor) != 2
+        elif name == "workspace_team_agent_dossiers":
+            if args.get("section") not in ("written_topics", "joined_topics") and (
+                    not isinstance(cursor, list) or len(cursor) != 2
                     or any(type(part) is not int for part in cursor) or cursor[0] not in (0, 1)
                     or not -(2**63) < cursor[1] < 2**63):
                 raise Refusal("INVALID_ARGUMENT", "Invalid agent dossiers cursor")

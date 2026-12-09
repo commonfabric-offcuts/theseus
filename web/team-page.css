@@ -588,7 +588,7 @@
 .agent-day-topic-items { display: contents; }
 .agent-day-topic-item { display: inline-flex; align-items: center; gap: .35rem; max-inline-size: 100%; min-inline-size: 0; }
 .agent-day-topic-item > a { display: block; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-day-topic-more { white-space: nowrap; }
+.agent-day-topic-more { position: relative; line-height: inherit; padding-block: 0; white-space: nowrap; }
 .agent-day-topic-notice:empty { display: none; }
 .agent-day-button,
 .agent-day-link {
@@ -694,6 +694,11 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
     max-inline-size: 100%;
   }
   .team-agent-day .agent-day-other .agent-day-topic-item > a { display: block; align-content: center; }
+}
+@media (max-width: 700px), (any-pointer: coarse) {
+  .agent-day-topic-group:has(.agent-day-topic-more:not([hidden])) { padding-block-end: max(0px, calc(44px - 1lh)); }
+  .team-agent-day .agent-day-other button.agent-day-topic-more { min-block-size: 0; min-inline-size: 44px; }
+  .agent-day-topic-more::after { content: ''; position: absolute; inset-block-start: 0; inset-inline: 0; block-size: 44px; }
 }
 
 /* The creation form occupies the same grid cell as the agent it will become. */

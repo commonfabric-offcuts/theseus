@@ -118,10 +118,10 @@ class TeamAgentDayCase(ReaderCase):
                          [False] * 6 + [True] * 4)
         self.assertEqual(answer["other_topics_more"], 4, "one written and three joined topics exceed their caps")
         self.assertEqual(answer["other_topics_more_by_group"], {"written": 1, "joined": 3})
-        more_written = self.view(section="written_topics", cursor=0)
+        more_written = self.view(section="written_topics", cursor={"offset": 0, "snapshot": None})
         self.assertEqual(more_written["other_topics"], [{"topic_id": written[0], "title": written[0]}])
         self.assertIsNone(more_written["next_cursor"])
-        more_joined = self.view(section="joined_topics", cursor=0)
+        more_joined = self.view(section="joined_topics", cursor={"offset": 0, "snapshot": None})
         self.assertEqual([row["title"] for row in more_joined["other_topics"]], ["echo", "Topic", "Conversation"])
         self.assertIsNone(more_joined["next_cursor"])
         self.assertEqual(answer["recent_topic"]["topic_id"], written[-1])
@@ -167,30 +167,33 @@ class TeamAgentDayCase(ReaderCase):
             {"topic_id": "at-opening", "title": "at-opening", "joined": True},
             {"topic_id": "t1", "title": "Topic", "joined": True},
         ])
-        params = {"actor": "other-reader", "workspace": "w1", "member": "agent-a", "excluded": "[]", "count": 4, "offset": 0}
+        params = {"actor": "other-reader", "workspace": "w1", "member": "agent-a", "excluded": "[]", "count": 4}
         self.assertEqual([row[0] for row in self.sql(JOINED_AGENT_TOPICS, params)], ["reader-can-open"])
         self.rejected(self.view("other-reader"), "FORBIDDEN")
 
     def test_joined_topic_expansion_pages_keep_the_same_order_and_scope(self):
         topics = [f"joined-{index}" for index in range(22)]
-        for topic in topics:
-            self.open_topic(topic, participants=["agent-a"])
+        roots = {topic: self.open_topic(topic, participants=["agent-a"]) for topic in topics}
         initial = self.view()
         self.assertEqual(initial["other_topics_more_by_group"], {"written": 0, "joined": 20})
-        first = self.view(section="joined_topics", cursor=0)
+        first = self.view(section="joined_topics", cursor={"offset": 0, "snapshot": None})
         second = self.view(section="joined_topics", cursor=first["next_cursor"])
-        self.assertEqual(first["other_topics_snapshot"], initial["other_topics_snapshot"])
-        self.assertEqual(second["other_topics_snapshot"], initial["other_topics_snapshot"])
+        self.assertEqual(first["snapshot"], second["snapshot"])
         rows = initial["other_topics"] + first["other_topics"] + second["other_topics"]
         self.assertEqual([row["title"] for row in rows], topics[::-1] + ["Topic", "Conversation"])
         self.assertTrue(all(row["joined"] for row in rows))
         self.assertIsNone(second["next_cursor"])
-        self.rejected(self.view(section="joined_topics", cursor=-1), "INVALID_ARGUMENT")
+        self.rejected(self.view(section="joined_topics", cursor={"offset": -1, "snapshot": None}), "INVALID_ARGUMENT")
+        self.open_topic("unrelated-topic")
+        self.post("The owner writes in the topic", actor="owner", topic=topics[-1], reply_to=roots[topics[-1]])
+        current = self.view(section="joined_topics", cursor={"offset": 0, "snapshot": first["snapshot"]})
+        self.assertTrue(current["unchanged"])
         version = self.store.view("owner", "topic", {"topic_id": topics[-1]})["topic"]["version"]
         self.committed(self.command("topic.update", {"archived": True}, {"topic_id": topics[-1]},
                                     {"topic_revision": version}))
         changed = self.view(section="joined_topics", cursor=first["next_cursor"])
-        self.assertNotEqual(changed["other_topics_snapshot"], initial["other_topics_snapshot"])
+        self.assertTrue(changed["changed"])
+        self.assertEqual(changed["other_topics"], [])
 
     def test_reader_and_selected_agent_are_scoped(self):
         for answer in (self.view("outsider"), self.view(actor_id="outsider"), self.view(workspace_id="elsewhere")):
