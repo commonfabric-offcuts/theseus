@@ -1,7 +1,7 @@
 """One seat's landing settings, read from a single JSON file (1196).
 
 Every path a landing step needs that differs from seat to seat or Mac to Mac lives here, so the kit itself holds
-none. The file is $THESEUS_LANDING_CONFIG, else ~/.config/theseus/landing.json. config.example.json shows every key.
+none. The file is $THESEUS_LANDING_CONFIG, else ~/.config/theseus/landing.json. config.example.json shows the required keys.
 
 From a shell:  python3 tools/landing/config.py KEY      prints one value ('' for an optional key left out)
                python3 tools/landing/config.py cli      prints the board's CLI as this seat
@@ -45,7 +45,10 @@ OPTIONAL = {'on_live': 'a command run as: on_live ITEM "live RELEASE"',
             'cleanup_root': 'the landing seat work directory for declared released copies',
             'archive_root': 'a directory on the optional evidence archive drive',
             'rehearsal_topic': "restrict the rehearsal's search for the newest readable root to this topic",
-            'release_chart_cover': 'the existing dossier root that holds the release chart'}
+            'release_chart_cover': 'the existing dossier root that holds the release chart',
+            'viewport_chrome': 'Chrome for Testing executable for the required desktop check',
+            'viewport_playwright': 'playwright-core package directory for the required viewport checks',
+            'viewport_webkit_browsers': 'Playwright browser directory containing WebKit for the phone check'}
 
 
 def path():

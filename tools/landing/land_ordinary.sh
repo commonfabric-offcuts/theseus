@@ -6,6 +6,7 @@
 #   the preflight must pass before the suite starts;
 #   the whole node suite on the carry against live must add no failure, change no shared failure's cause and stop
 #   no case that passed on live (node_suite_check.sh's exit and its closing line);
+#   the required viewport phase must record a passing receipt for the exact carry;
 #   the preflight must return 0 and print PREFLIGHT OK; the landing must return 0 and print DEPLOY EXIT0.
 # The whole landing holds the lane lock (tools/lane_lock.py landing): a pending landing admits no new lane run, and the
 # runs already open drain before its suite starts. Once the deploy succeeds, publish.sh posts the dossier and the card;
@@ -38,12 +39,11 @@ if [ "$#" -eq 3 ]; then
   [ "$RC" = 3 ] || exit "$RC"
   [ -d "$W" ] || { echo "STOP: no carry worktree $W"; exit 2; }
 fi
-PHASES="preflight-early node-suite preflight land"
+PHASES="preflight-early node-suite viewport preflight land"
 A=$(attempt "$F" "$W" "$LIVE") || { echo "STOP: cannot open a receipts folder under $F/attempts"; exit 2; }
 /usr/bin/python3 -I "$K/cleanup_released_work.py" --record-carry "$A" "$W" || { seal "$A"; exit 2; }
 # Keep the required folder in the array: Bash 3.2 treats empty arrays as unset under set -u.
-LAND_ARGS=("$F")
-[ "$#" -ne 3 ] || LAND_ARGS+=(--attempt "$A")
+LAND_ARGS=("$F" --attempt "$A")
 echo "receipts: $A"
 if [ "$#" -eq 3 ]; then
   PHASES="reconcile-group $PHASES"
@@ -59,6 +59,9 @@ tail -3 "$A/preflight-early.out" 2>/dev/null
 mkdir -p "$A/node-suite-tap"
 step "$A" node-suite "no new node failure" /usr/bin/python3 -I "$K/compare_ordinary.py" "$F" "$A/node-suite-tap"; RC=$?
 tail -4 "$A/node-suite.out" 2>/dev/null
+[ "$RC" = 0 ] || { phases "$A" $PHASES; seal "$A"; exit 3; }
+step "$A" viewport "Viewport checks passed" /usr/bin/python3 -I "$K/viewport_checks.py" "$F" "$A"; RC=$?
+cat "$A/viewport.out"
 [ "$RC" = 0 ] || { phases "$A" $PHASES; seal "$A"; exit 3; }
 step "$A" preflight "PREFLIGHT OK" /usr/bin/python3 -I "$K/land.py" "$F" --preflight --require-offer; RC=$?
 tail -3 "$A/preflight.out" 2>/dev/null
