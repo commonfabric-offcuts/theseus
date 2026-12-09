@@ -167,6 +167,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
           await fixture.control({ method: 'outcome-team-remove' });
           await page.goto(origin + '/?conversation=w1&member=watcher');
           await page.getByText('This agent is unavailable.', { exact: true }).waitFor();
+          assert.equal(await page.getByRole('button', { name: 'Builder', exact: true }).count(), 0);
           await press(page.getByRole('button', { name: '‹ Team', exact: true }));
           await page.waitForURL(url => url.searchParams.get('team') === 'w1');
         }

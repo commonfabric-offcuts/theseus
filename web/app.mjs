@@ -8786,9 +8786,13 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       back: returnToTeam ? () => run(reopenTeam) : () => closeTopicAgents(),
       backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
       missingAgent: returnToTeam ? () => {
+        const fallback = node('div');
         const notice = node('p', 'This agent is unavailable.', 'team-note');
         notice.setAttribute('role', 'status');
-        list.prepend(notice);
+        fallback.append(page.back, notice);
+        list.hidden = true;
+        list.before(fallback);
+        page.back.focus();
       } : null,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
       waiting: topicAgentWaiting,
