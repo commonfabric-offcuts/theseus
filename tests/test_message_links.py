@@ -95,6 +95,42 @@ class MessageLinkCase(ReaderCase):
         self.assertEqual(third["items"][0]["title"], "claude.ai/artifact/sketch")
         self.assertIsNone(third["next_cursor"])
 
+    def test_private_title_provenance_stays_distinct_from_public_latest_share(self):
+        self.participation("other-reader", True)
+        root = self.post("Open dossier")
+        private = self.post(f"[Private wording]({PREVIEW})", reply_to=root, whisper=True, addressees=["agent-a"])
+        public = self.post(PREVIEW, reply_to=root)
+        owner_link, = self.links()["items"]
+        self.assertEqual(owner_link["message_id"], public)
+        self.assertFalse(owner_link["whisper"])
+        self.assertEqual(owner_link["topic_title_source_id"], private)
+        self.assertTrue(owner_link["topic_title_whisper"])
+        other_link, = self.links("other-reader")["items"]
+        self.assertEqual(other_link["topic_title"], "fixture.test/preview/one")
+        self.assertNotIn("topic_title_whisper", other_link)
+
+    def test_only_a_confirmed_notebook_link_gets_its_page_title_and_exact_revision(self):
+        topic, page = "t-" + "a" * 32, "n-" + "b" * 32
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": topic, "title": "Plans",
+            "participants": [], "body": "Plans", "attachments": [],
+        }, target={"opening_id": "656-plans"}, expected={"opening_revision": 0}))
+        self.committed(self.command("opening.publish", {}, target={"opening_id": "656-plans"},
+                                    expected={"opening_revision": 1}))
+        self.committed(self.memory(item=page, actor="owner", scope={"kind": "topic", "id": topic},
+                                   title="First plan"))
+        self.committed(self.memory(item=page, actor="owner", revision=1, title="Current plan"))
+        current = f"?topic={topic}&page={page}"
+        older = current + "&revision=1"
+        external = "https://other.test/outside" + older
+        self.post(f"[Written label]({older}) [Another label]({current}) [External]({external})")
+        indexed = {item["url"]: item for item in self.links()["items"]}
+        self.assertEqual(indexed[older]["page_target"], older)
+        self.assertEqual(indexed[older]["title"], "First plan")
+        self.assertEqual(indexed[current]["title"], "Current plan")
+        self.assertEqual(indexed[external]["title"], "External")
+        self.assertNotIn("page_target", indexed[external])
+
     def test_reading_an_earlier_title_exposes_its_source_as_well_as_the_newest_share(self):
         self.participation("other-reader", True)
         named = self.post(f"[Older title]({PREVIEW})")
@@ -156,6 +192,9 @@ class MessageLinkCase(ReaderCase):
         by_id = {item["id"]: item for item in page["items"]}
         cover = by_id[root]["acts"]["cover"]
         self.assertEqual(cover["payload"]["image"], by_id[answer]["attachments"][1])
+        self.assertEqual(cover["payload"]["author_id"], "owner")
+        self.assertEqual(cover["payload"]["sent_ms"], by_id[answer]["sent_ms"])
+        self.assertTrue(cover["payload"]["has_other_attachments"])
         direct = self.store.view("owner", "dossier_cover", {"message_id": root})
         self.assertEqual(direct["cover"]["payload"]["image"], by_id[answer]["attachments"][1])
         positions = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [answer]})

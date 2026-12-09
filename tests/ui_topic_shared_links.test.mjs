@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { TopicSharedLinks, sharedLinkTarget } from '../web/topic-shared-links.mjs';
+
+const row = (seq, root, url = 'https://claude.ai/artifact/sketch' + seq) => ({
+  message_id: 'm' + seq, root_id: root, seq, author_id: 'fixture-author', sent_ms: 1000,
+  title: 'Fixture sketch ' + seq, position: 0, url, kind: 'ARTIFACT', topic_first: true,
+});
+
+test('656 the rail and all covers use one complete ordered snapshot through bounded pages', async () => {
+  const reads = [], rendered = [], first = row(51, 'a'), older = row(25, 'b');
+  const shared = new TopicSharedLinks({ topicId: 't1', limit: 1, current: () => true,
+    read: async args => {
+      reads.push(args);
+      return { topic_id: 't1', items: args.cursor ? [older] : [first], next_cursor: args.cursor ? null : [51, 0] };
+    }, changed: () => rendered.push(shared.rows) });
+  assert.deepEqual(await shared.load(), []);
+  assert.equal(reads.length, 0, 'the link read waits for the first card');
+  const firstView = shared.start(), railView = shared.load();
+  assert.equal(firstView, railView);
+  assert.deepEqual(await railView, [first, older]);
+  assert.deepEqual(shared.dossiers.get('a'), [first]);
+  assert.deepEqual(shared.dossiers.get('b'), [older]);
+  assert.deepEqual(reads.map(read => read.cursor ?? null), [null, [51, 0]]);
+  assert.deepEqual(rendered, [[first, older]]);
+});
+
+test('656 a message change supersedes a held read and publishes only the refreshed result', async () => {
+  let resolve, reads = 0;
+  const stale = new Promise(done => { resolve = done; });
+  const old = row(51, 'a'), revised = row(52, 'a'), seen = [];
+  const answer = item => ({ topic_id: 't1', items: [item], next_cursor: null });
+  const shared = new TopicSharedLinks({ topicId: 't1', limit: 2, current: () => true,
+    read: async () => ++reads === 1 ? stale : answer(revised), changed: () => seen.push(shared.rows) });
+  const firstRead = shared.start(), refresh = shared.refresh();
+  resolve(answer(old));
+  assert.deepEqual(await refresh, [revised]);
+  assert.deepEqual(await firstRead, [revised]);
+  assert.deepEqual(seen, [[revised]]);
+});
+
+test('656 a refused refresh removes previously visible data and a retry reads the current topic again', async () => {
+  let denied = false;
+  const first = row(1, 'a');
+  const shared = new TopicSharedLinks({ topicId: 't1', limit: 1, current: () => true,
+    read: async () => {
+      if (denied) throw Object.assign(Error('Reader removed'), { code: 'FORBIDDEN' });
+      return { topic_id: 't1', items: [first], next_cursor: null };
+    }, changed: () => {} });
+  assert.deepEqual(await shared.start(), [first]);
+  denied = true;
+  assert.deepEqual(await shared.refresh(), []);
+  assert.equal(shared.error.kind, 'forbidden');
+  assert.equal(shared.dossiers.size, 0);
+  denied = false;
+  assert.deepEqual(await shared.retry(), [first]);
+  assert.equal(shared.error, null);
+});
+
+test('656 only a Core-confirmed PAGE route replaces the raw address and preserves a named revision', () => {
+  globalThis.location = new URL('https://theseus.test/');
+  const url = 'https://outside.test/work?topic=t1&page=p1&revision=4';
+  assert.equal(sharedLinkTarget({ kind: 'PAGE', url }).href, url);
+  assert.equal(sharedLinkTarget({ kind: 'PAGE', url }).route, null);
+  const target = sharedLinkTarget({ kind: 'PAGE', url: '?topic=t1&page=p1&revision=4', page_target: '?topic=t1&page=p1&revision=4' });
+  assert.equal(target.route.page, 'p1');
+  assert.equal(String(target.route.revision), '4');
+});

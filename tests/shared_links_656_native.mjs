@@ -106,6 +106,8 @@ try {
       const cover = id => page.locator('#messages .reply-stack[data-dossier="' + id + '"] > .dossier-cover');
       const main = cover(root), single = cover(second);
       await main.waitFor();
+      assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), colorScheme === 'dark');
+      console.log(variant, 'card visible');
       await Promise.race([arrived, page.waitForTimeout(9000).then(() => { throw Error('No shared link read followed the card'); })]);
       const timing = await page.evaluate(() => window.fixtureTiming);
       assert.ok(timing.firstRead !== undefined && timing.card - timing.firstRead < 300, JSON.stringify(timing));
@@ -133,24 +135,40 @@ try {
 
       const expand = main.getByRole('button', { name: '+2 more' });
       await tap(expand);
+      console.log(variant, 'cover disclosure expanded');
       await main.getByRole('link', { name: 'Measured plans' }).waitFor();
       assert.equal(await main.getByRole('link', { name: 'Measured plans' }).getAttribute('target'), null);
       await tap(main.getByRole('button', { name: 'Show fewer' }));
-      if (width === 390) await tap(page.locator('#things-open'));
+      const openRail = page.locator('#things-open');
+      if (await openRail.isVisible() && await openRail.getAttribute('aria-expanded') !== 'true') await tap(openRail);
       const rail = page.locator('#things .things-sec[data-key=previews]');
-      if (!await rail.evaluate(node => node.open)) await tap(rail.locator('summary'));
-      await rail.getByRole('link', { name: 'Early watercolor' }).waitFor();
-      await rail.getByRole('link', { name: 'Private drawing' }).waitFor();
-      assert.equal(await rail.getByRole('link', { name: 'Measured plans' }).getAttribute('target'), null);
+      if (!await rail.evaluate(node => node.open)) await tap(rail.getByRole('button', { name: 'Open Links' }));
+      console.log(variant, 'rail tiles', await rail.locator('a.outcome-link').allTextContents());
+      console.log(variant, 'rail state', await rail.evaluate(node => ({
+        hidden: node.hidden, open: node.open, bounds: node.getBoundingClientRect().toJSON(),
+      })));
+      await rail.locator('a.outcome-link[aria-label="Early watercolor"]').waitFor();
+      console.log(variant, 'early indexed link in rail');
+      const privateLink = rail.locator('a.outcome-link[aria-label="Private drawing"]');
+      await privateLink.waitFor();
+      assert.equal(await privateLink.getAttribute('data-outcome-link'), null);
+      assert.equal(await privateLink.locator('..').locator('button, .link-favicon').count(), 0);
+      assert.equal(await rail.locator('a.outcome-link[aria-label="Measured plans"]').getAttribute('target'), null);
       if (width === 390) await page.keyboard.press('Escape');
 
+      const prior = await control({ method: 'agent_view', actor: agent, name: 'source',
+        args: { source_ref: { kind: 'message', id: edited.message_id } } });
+      assert.ok(prior.body.includes('A working note without a link.'));
       await commit({ method: 'agent_edit', sender: agent, operation_id: variant + '-edit',
-        message_id: edited.message_id, body: '[Revised floor plan](https://claude.ai/artifact/revised-floor)' });
+        message_id: edited.message_id,
+        body: prior.body.replace('A working note without a link.', '[Revised floor plan](https://claude.ai/artifact/revised-floor)') });
       await main.getByText('Links · 6', { exact: true }).waitFor();
+      console.log(variant, 'old edited source refreshed');
       await reply('live', '[Newest door mockup](https://example.test/mockup/door)');
       await main.getByText('Links · 7', { exact: true }).waitFor();
       assert.equal(await main.locator('.cover-link-row:visible .cover-delivery-title').first().textContent(), 'Newest door mockup');
       assert.equal(await main.locator('.cover-link-row:visible').count(), 3);
+      console.log(variant, 'new source refreshed');
       if (width === 390) {
         const size = await main.locator('.cover-link-row:visible').first().boundingBox();
         assert.ok(size.height >= 44);
@@ -177,6 +195,9 @@ try {
       }
       assert.deepEqual(pageErrors, []);
       console.log(variant, 'first card', Math.round(timing.card - timing.firstRead) + ' ms after first read, with links held');
+    } catch (error) {
+      await context.pages()[0]?.screenshot({ path: join(output, variant + '-error.png') }).catch(() => {});
+      throw error;
     } finally { await context.close(); }
   }
 } finally {

@@ -42,7 +42,7 @@ export function outcomeLinks(previews, records) {
   }
   for (const [key, record] of keptLinks(records)) {
     if (record.removed) rows.delete(key);
-    else rows.set(key, { ...rows.get(key), ...record });
+    else rows.set(key, { ...record });
   }
   return [...rows.values()];
 }
@@ -158,13 +158,14 @@ export class WorkspaceLinks {
     if (!this.mayWrite && !this.form.hidden) this.close(false);
     const rows = outcomeLinks(previews, this.records), handles = this.rail.handles;
     if (!rows.length && !this.mayWrite) return null;
-    return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.seq, row.revision, row.tags, row.shared?.whisper, row.shared?.page_target]), this.mayWrite]), node: () => {
+    return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.seq, row.revision, row.tags, row.shared?.whisper, row.shared?.topic_title_whisper, row.shared?.page_target]), this.mayWrite]), node: () => {
       if (!rows.length) return node(this.doc, 'p', { className: 'things-quiet', textContent: 'No links yet.' });
       const grid = node(this.doc, 'div', { className: 'things-thumbs links-grid' });
       for (const row of rows) {
         const tile = node(this.doc, 'div', { className: 'link-tile' });
         const icon = node(this.doc, 'span', { className: 'link-browser' }, node(this.doc, 'img', { className: 'link-browser-fallback', alt: '', src: '/browser-link.svg' }));
-        if (!row.shared?.whisper) {
+        const privateShare = row.shared?.whisper || row.shared?.topic_title_whisper;
+        if (!privateShare) {
           const image = node(this.doc, 'img', { className: 'link-favicon', alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', src: new URL('/favicon.ico', row.url).href });
           image.onerror = () => image.remove(); icon.append(image);
         }
@@ -173,7 +174,8 @@ export class WorkspaceLinks {
         anchor.className = 'outcome-link';
         anchor.title = `${row.title}\n${row.url}`;
         anchor.append(icon, node(this.doc, 'span', { className: 'link-title', textContent: row.title }));
-        anchor.dataset.outcomeLink = row.url; anchor.linkRecord = row; anchor.setAttribute('aria-label', row.title);
+        anchor.setAttribute('aria-label', row.title);
+        if (!privateShare) { anchor.dataset.outcomeLink = row.url; anchor.linkRecord = row; }
         if (handles?.bootstrap?.actor_kind === 'human' && row.revision > 0 && Number.isSafeInteger(row.seq)) {
           const tags = row.tags ?? [];
           anchor.railTagResource = { target: { workspace_id: handles.workspaceId, link_seq: row.seq },
@@ -187,7 +189,9 @@ export class WorkspaceLinks {
         const more = node(this.doc, 'button', { type: 'button', className: 'link-menu', textContent: '⋯' });
         more.dataset.linkMenu = ''; more.setAttribute('aria-label', `Menu for ${row.title}`);
         more.onclick = event => { event.preventDefault(); event.stopPropagation(); this.menu(anchor); };
-        tile.append(anchor, more); grid.append(tile);
+        tile.append(anchor);
+        if (!privateShare) tile.append(more);
+        grid.append(tile);
       }
       return grid;
     } };

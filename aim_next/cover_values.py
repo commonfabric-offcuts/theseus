@@ -385,8 +385,9 @@ def payload_images(db, actor, covers):
                   if payload.get("message_id") and not withheld(payload["message_id"])})
     if not ids:
         return
-    sources = {row["id"]: dict(author_id=row["author_id"], sent_ms=row["sent_ms"]) for row in db.execute(
-        "SELECT m.id,m.author_id,m.sent_ms FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
+    sources = {row["id"]: row for row in db.execute(
+        "SELECT m.id,m.author_id,m.sent_ms,json_array_length(m.attachments) AS attachment_count "
+        "FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id WHERE "
         + READABLE + " AND " + VISIBLE + " AND " + ACTIVE +
         " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)",
@@ -408,7 +409,9 @@ def payload_images(db, actor, covers):
     for payload in payloads:
         source = payload.get("message_id")
         if source in sources:
-            payload.update(sources[source])
+            row = sources[source]
+            payload.update(author_id=row["author_id"], sent_ms=row["sent_ms"],
+                           has_other_attachments=row["attachment_count"] > (source in images))
         if payload.get("link"):
             from .message_links import _kind
             shared_link = _kind(payload["link"])

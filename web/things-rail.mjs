@@ -380,7 +380,7 @@ export class ThingsRail {
     this.nothing = element(doc, 'p', { className: 'things-empty', hidden: true });
     this.message = element(doc, 'p', { className: 'notice things-read-status', hidden: true }); this.message.setAttribute('role', 'status');
     this.retry = element(doc, 'button', { type: 'button', className: 'things-read-retry', textContent: 'Try again', hidden: true });
-    this.retry.onclick = () => this.reload();
+    this.retry.onclick = () => { this.handles?.sharedLinks?.retry(); this.reload(); };
     this.host.replaceChildren(element(doc, 'div', { className: 'things-head' }, this.heading, this.closer),
       controls, holder, this.nothing, this.message, this.retry);
     this.host.hidden = true;
@@ -816,6 +816,7 @@ export class ThingsRail {
     for (const creator of this.creators.values()) creator.setAvailable(false);
     this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
     this.lastFound = null;
+    this.otherReadFailed = false;
     this.drawnOnce = false; this.holder.setAttribute('aria-busy', 'true');
   }
   get topicId() { return this.handles?.topic?.id ?? null; }
@@ -871,12 +872,16 @@ export class ThingsRail {
       tools: toolsRead.value === null ? [] : toolsRead.value ?? (toolsRead.error ? undefined : []) });
     this.drawnOnce = true;
     this.holder.removeAttribute('aria-busy');
-    const hideError = failed.length === 0;
-    if (this.message.hidden !== hideError) this.message.hidden = hideError;
-    if (this.retry.hidden !== hideError) this.retry.hidden = hideError;
-    if (failed.length) setWords(this.message, 'Some of this could not be read just now; what shows is what was read last.');
-    return !failed.length;
+    this.otherReadFailed = failed.length > 0;
+    this.paintReadStatus();
+    return !this.otherReadFailed;
   }
+  paintReadStatus() {
+    const failed = this.otherReadFailed || Boolean(this.handles?.sharedLinks?.error);
+    this.message.hidden = this.retry.hidden = !failed;
+    if (failed) setWords(this.message, 'Some of this could not be read just now; what shows is what was read last.');
+  }
+
   // The open topic alone, at the version the page last read it at (it says when that moves: topicChanged).
   topicPlace(handles) {
     const topic = handles.currentTopic?.() ?? handles.topic;
@@ -1014,8 +1019,10 @@ export class ThingsRail {
   // and focus stay where they were. A section takes its kept fold as it
   // appears, and is left as the person has it after that.
   sharedLinksChanged(source) {
-    if (this.shows() && this.handles?.sharedLinks === source && this.lastFound?.topicId === this.topicId)
+    if (this.shows() && this.handles?.sharedLinks === source && this.lastFound?.topicId === this.topicId) {
       this.paint(this.lastFound);
+      this.paintReadStatus();
+    }
   }
   paint(found) {
     this.lastFound = found;

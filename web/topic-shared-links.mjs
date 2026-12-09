@@ -1,4 +1,5 @@
 import { linkNode, writtenLink } from './links.mjs';
+import { readFailure } from './freshness.mjs';
 
 // One ordered, reader-scoped snapshot supplies the rail and every mounted
 // cover. A refresh replaces the whole snapshot, never an individual page.
@@ -10,26 +11,56 @@ export class TopicSharedLinks {
     this.generation = 0;
     this.loaded = false;
     this.pending = null;
+    this.armed = false;
+    this.error = null;
+    this.attempts = 0;
+    this.retryTimer = null;
+  }
+
+  start() {
+    this.armed = true;
+    return this.load();
   }
 
   refresh({ clear = false } = {}) {
     this.generation++;
     this.loaded = false;
     if (clear && this.rows.length) this.replace([]);
+    return this.retry();
+  }
+
+  retry() {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.attempts = 0;
     return this.load();
   }
 
   load() {
-    if (!this.current() || this.loaded) return Promise.resolve(this.rows);
+    if (!this.armed || !this.current() || this.loaded) return Promise.resolve(this.rows);
     if (this.pending) return this.pending;
     const generation = this.generation;
     const current = () => this.current() && generation === this.generation;
     const read = this.readPages(current).then(rows => {
       if (rows && current()) {
         this.loaded = true;
-        this.replace(rows);
+        const recovered = this.error;
+        this.error = null;
+        const changed = this.replace(rows.filter(sharedLinkTarget));
+        if (recovered && !changed) this.changed();
       }
-    }).catch(() => {}).finally(() => { this.pending = null; });
+    }).catch(error => {
+      if (!current()) return;
+      const failure = readFailure(error);
+      this.error = failure;
+      const cleared = ['authority', 'forbidden'].includes(failure.kind) && this.replace([]);
+      if (!cleared) this.changed();
+      if (failure.kind === 'retry' && this.attempts < 3) {
+        this.retryTimer = setTimeout(() => {
+          if (current()) this.load();
+        }, 300 * 2 ** this.attempts++);
+      }
+    }).finally(() => { this.pending = null; });
     this.pending = read.then(() =>
       this.current() && generation !== this.generation ? this.load() : this.rows);
     return this.pending;
@@ -68,7 +99,7 @@ export class TopicSharedLinks {
   }
 
   replace(rows) {
-    if (JSON.stringify(rows) === JSON.stringify(this.rows)) return;
+    if (JSON.stringify(rows) === JSON.stringify(this.rows)) return false;
     const dossiers = new Map();
     for (const row of rows) {
       if (!dossiers.has(row.root_id)) dossiers.set(row.root_id, []);
@@ -77,15 +108,12 @@ export class TopicSharedLinks {
     this.rows = rows;
     this.dossiers = dossiers;
     this.changed();
+    return true;
   }
 }
 
 export function sharedLinkTarget(row) {
-  if (row.page_target) return {
-    route: { kind: 'topic', id: row.page_target.topic_id, page: row.page_target.id },
-    written: true,
-  };
-  return writtenLink(row.url);
+  return writtenLink(row.page_target ?? row.url);
 }
 
 export function sharedLinkAnchor(doc, row, words = null) {

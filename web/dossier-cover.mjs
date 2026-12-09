@@ -828,6 +828,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       acceptance.textContent = 'Waiting for ' + name;
     }
     row.append(acceptance);
+    if (payload.message_id && ctx.topicId && payload.has_other_attachments !== false) {
+      coverActions?.payloadFiles?.(row, payload.message_id, ctx.topicId, payload.image?.id);
+    }
   };
   const drawLinks = () => {
     const links = sharedLinks(cover, ctx);

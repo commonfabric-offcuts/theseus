@@ -45,7 +45,7 @@ export function drawCoverLinks(doc, section, items, context) {
       li = make(doc, 'li', 'cover-link-row cover-delivery-row', '');
       if (old && !old.urls.has(item.url)) li.classList.add('cover-link-arrived');
       li.append(make(doc, 'span', 'cover-delivery-kind', item.kind), anchor, coverCredit(doc, item, context));
-      if (item.whisper) li.append(make(doc, 'span', 'cover-delivery-whisper', 'Whisper'));
+      if (item.whisper || item.title_whisper) li.append(make(doc, 'span', 'cover-delivery-whisper', 'Whisper'));
     }
     entries.set(key, li);
     const before = list.children[position] ?? null;

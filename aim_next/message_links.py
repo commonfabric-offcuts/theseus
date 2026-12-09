@@ -144,19 +144,15 @@ def _read_sql():
 
 
 def _page_target(store, db, actor, url):
-    query = parse_qs(urlsplit(url).query, keep_blank_values=True)
-    topic, page = query["topic"][0], query["page"][0]
+    from .query_links import _internal_route
+
     try:
-        target = store._topic(db, actor, topic)
-        identity = store._memory_identity(db, actor, page)
+        route = _internal_route(url, store._internal_link_origins(db) if not url.startswith(("?", "/?")) else ())
+        if route is None or route[0] != "page":
+            return None
+        return store._link_destination(db, actor, *route)
     except Refusal:
         return None
-    scope = {"topic": topic, "workspace": target["workspace_id"]}
-    if scope.get(identity["scope_kind"]) != identity["scope_id"]:
-        return None
-    row = db.execute("SELECT title,deleted FROM memory_revisions WHERE item_id=? AND revision=?",
-                     (page, identity["current_revision"])).fetchone()
-    return None if row["deleted"] else dict(topic_id=topic, id=page, title=row["title"])
 
 
 def link_page(store, db, actor, topic, limit, cursor):
@@ -223,20 +219,27 @@ def link_page(store, db, actor, topic, limit, cursor):
             named = titled.get(key)
             if named is not None and named["id"] != mid:
                 item["title_source_id"] = named["id"]
+                if named["private_to"] is not None:
+                    item["title_whisper"] = True
             if item["topic_first"]:
                 named = topic_titled.get(url)
                 item["topic_title"] = title(named)
                 if named is not None and named["id"] != mid:
                     item["topic_title_source_id"] = named["id"]
+                    if named["private_to"] is not None:
+                        item["topic_title_whisper"] = True
             if row["kind"] == "PAGE":
                 if url not in pages:
                     pages[url] = _page_target(store, db, actor, url)
                 page = pages[url]
                 if page is not None:
-                    item["page_target"] = page
-                    item["title"] = page["title"]
+                    item["page_target"], item["title"] = page
+                    item.pop("title_source_id", None)
+                    item.pop("title_whisper", None)
                     if item["topic_first"]:
-                        item["topic_title"] = page["title"]
+                        item["topic_title"] = item["title"]
+                        item.pop("topic_title_source_id", None)
+                        item.pop("topic_title_whisper", None)
             rows.append(item)
             if len(rows) > limit:
                 break

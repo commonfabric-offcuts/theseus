@@ -1451,6 +1451,61 @@ function drawCoverPayloadImage(attachment, messageId, topicId) {
   return host;
 }
 
+function drawCoverPayloadFiles(words, messageId, topicId, imageId) {
+  const known = views && feedMessages().get(messageId);
+  const host = node('span', undefined, 'attachments cover-payload-files');
+  const page = shell.page, source = { kind: 'message', id: messageId };
+  const current = () => host.isConnected && shell.page === page && !retired && !api.signedOut &&
+    !topicUnavailable && !authorityReviewPending() && !host.closest('[hidden], details:not([open]), dialog:not([open])');
+  const line = node('span'); line.setAttribute('role', 'status'); line.tabIndex = -1;
+  const paint = attachments => {
+    const original = JSON.stringify(attachments);
+    const showing = () => {
+      if (!current()) return false;
+      const latest = views && feedMessages().get(messageId);
+      return !latest || latest.topic_id === topicId && !latest.withheld && !latest.removal &&
+        JSON.stringify(latest.attachments ?? []) === original;
+    };
+    paintSentAttachmentTiles(host, attachments.filter(file => file.id !== imageId), { source, topicId, api, instanceId: bootstrap.instance_id,
+      current: showing, notice: failure => showLine(line, failure || '') });
+    host.append(line);
+  };
+  if (known?.topic_id === topicId) {
+    if (!known.withheld && !known.removal && known.attachments?.some(file => file.id !== imageId)) {
+      words.append(host);
+      paint(known.attachments);
+    }
+    return;
+  }
+  const reveal = button('Show attachments', async () => {
+    if (!current()) return;
+    reveal.disabled = true;
+    try {
+      const item = checkedView(await api.view('source', source, { readClass: 'foreground' }), bootstrap.instance_id);
+      if (!current()) return;
+      if (item.topic_id !== topicId || item.source_ref?.id !== messageId || item.withheld || item.removal)
+        throw Error('The attachments are unavailable.');
+      const focused = document.activeElement === reveal;
+      reveal.remove();
+      paint(item.attachments ?? []);
+      if (!item.attachments?.length) showLine(line, 'No attachments.');
+      if (focused) {
+        const target = host.querySelector('button, img');
+        (target ?? line).focus();
+      }
+    } catch (error) {
+      if (current()) { showLine(line, error); reveal.disabled = false; }
+    }
+  });
+  words.append(host);
+  host.append(reveal, line);
+}
+
+const notebookAttachmentOptions = (source, current, notice) => ({
+  source: source.source_ref, scope: source.owner_scope, topicId: source.topic_id ?? (source.owner_scope?.kind === 'topic' ? source.owner_scope.id : null),
+  api, instanceId: bootstrap.instance_id, current, notice,
+});
+
 function notebookPictureMenu(host, attachment, source, current, notice) {
   bindAttachmentMenu(host, { ...attachmentActions({ ...notebookAttachmentOptions(source, current, notice), attachment, inline: true }),
     anchor: () => host.querySelector('img') });
@@ -6405,7 +6460,7 @@ async function initialize() {
     available: coverWritingAvailable, eligible: coverAskRecipient, replyBelow: (...args) => run(() => replyBelowCover(...args)),
     transfer: transferCoverAsk, review: showCoverAskRecovery,
     members: topicId => whisperPeople().members(topicId), uploadOwner: () => registry });
-  configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverPayloadImage,
+  configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverPayloadImage, payloadFiles: drawCoverPayloadFiles,
     sharedLinks: (root, topicId) => topicSharedLinks?.topicId === topicId && topicSharedLinks.current()
       ? topicSharedLinks.dossiers.get(root) : null, privateReply: (id, topicId, ...args) => run(() => {
       if (coverWritingAvailable(topicId)) return askFromCover(id, topicId, ...args);
@@ -7462,7 +7517,7 @@ async function initialize() {
   });
   sharedLinks.topicVersion = topic.version;
   const firstCardShown = messageAnswer.items?.length ? openTiming?.firstCard : null;
-  (firstCardShown ?? new Promise(resolve => requestAnimationFrame(resolve))).then(() => sharedLinks.load());
+  (firstCardShown ?? new Promise(resolve => requestAnimationFrame(resolve))).then(() => sharedLinks.start());
   readyRails(topic.workspace_id, { initialRoute: route,
     topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint, sharedLinks,
     prioritizeTopicList: () => atUnread && registry.inline?.editors.reply.openingRecovery === 'checking',
