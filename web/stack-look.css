@@ -905,6 +905,7 @@
 @media(prefers-reduced-motion:reduce){.cover-link-arrived{animation:none}}
 @media(pointer:coarse){
   .cover-link-row,.cover-payload,.cover-links-more{min-block-size:44px}
+  .cover-delivery-link{align-items:center;min-block-size:44px}
 }
 .message-window-body:has(>.dossier-cover){container-type:inline-size}
 @container(max-width:370px){

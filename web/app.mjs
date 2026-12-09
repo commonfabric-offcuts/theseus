@@ -161,7 +161,7 @@ import { revealSelection } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { TopicSharedLinks } from './topic-shared-links.mjs';
-import { configureCoverActions, copyOfCover, coverOf, coverSheet } from './dossier-cover.mjs';
+import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { TextDisplayPreferences } from './text-display-rules.mjs';
@@ -6071,11 +6071,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       shell.filesChanged(id, seq);
       if (id === topic.id) topicSharedLinks?.refresh();
     },
-    messageChange: (id, seq) => {
-      shell.messageEdited(id, seq);
-      if (topicSharedLinks?.rows.some(row => [row.message_id, row.title_source_id, row.topic_title_source_id].includes(id)))
-        topicSharedLinks.refresh();
-    },
+    messageChange: (id, seq) => shell.messageEdited(id, seq),
     fileWorkspaceChange: (id, seq) => shell.fileWorkspaceChanged(id, seq),
     tagChange: (topics, workspaces) => {
       if (topics.has(topic?.id) || workspaces.has(topic?.workspace_id)) stackFeed?.shelf?.refresh();
@@ -6118,6 +6114,11 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (key === 'availability') { await checkAvailability(read, current, false); return true; }
       if (key === 'starred') return views.readStarred(read, () => current() && !topicUnavailable && !authorityReviewPending());
       if (key === 'acts' || key === 'topic') views.resetStars();
+      if (/^(withdrawal|removal):/.test(key)) {
+        const id = key.slice(key.indexOf(':') + 1);
+        if (topicSharedLinks?.rows.some(row => [row.message_id, row.title_source_id, row.topic_title_source_id].includes(id)))
+          topicSharedLinks.refresh();
+      }
       if (key.startsWith('question:')) {
         const id = key.slice('question:'.length);
         const source = registry.current?.source;
@@ -7510,8 +7511,8 @@ async function initialize() {
       const answer = await api.view('topic_links', args, { readClass: 'background', whileBusy: current });
       return checkedView(answer, bootstrap.instance_id);
     },
-    changed: () => {
-      if (!topicUnavailable && stackFeed && !retired) keepListAnchor(stackMessages, null, { coverChange: true });
+    changed: options => {
+      if (!retired) keepListAnchor(() => paintSharedCoverLinks(document, options), null, { coverChange: true });
       panes.things?.sharedLinksChanged(sharedLinks);
     },
   });

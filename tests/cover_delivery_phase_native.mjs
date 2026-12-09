@@ -101,8 +101,10 @@ try {
       }
       assert.equal(await cover(tracking).locator('.cover-phase').count(), 0);
       assert.equal(await cover(tracking).locator('.cover-next').textContent(), 'next 4:00 PM');
-      assert.match(await cover(accepted).locator('.cover-acceptance').textContent(), / accepted$/);
-      assert.equal(await cover(accepted).locator('.cover-acceptance').evaluate(node => getComputedStyle(node).borderStyle), 'solid');
+      const acceptedRow = cover(accepted).locator('.cover-payload-acceptance');
+      assert.equal(await acceptedRow.getAttribute('data-state'), 'done');
+      assert.match(await acceptedRow.textContent(), /Accepted · .+/);
+      await acceptedRow.locator('time').waitFor();
       const fields = cover(proposed).locator('.cover-structured-section');
       assert.deepEqual(await fields.locator('.cover-section-label').allTextContents(), ['Why', 'What', 'How', 'When', 'Who', 'Where', 'Log']);
       const peeks = await fields.locator('.cover-section-peek').allTextContents();
@@ -115,8 +117,9 @@ try {
       const record = stack(waiting).getByRole('button', { name: 'Record', exact: true });
       await cover(waiting).waitFor();
       assert.equal(await record.getAttribute('aria-expanded'), 'false');
-      assert.match(await cover(waiting).locator('.cover-acceptance').textContent(), /^Waiting on .+'s ok$/);
-      assert.equal(await cover(waiting).locator('.cover-acceptance').evaluate(node => getComputedStyle(node).borderStyle), 'dashed');
+      const waitingRow = cover(waiting).locator('.cover-payload-acceptance');
+      assert.equal(await waitingRow.getAttribute('data-state'), 'proposed');
+      assert.match(await waitingRow.textContent(), /^Waiting for .+$/);
       const previewFile = 'cover-' + width + '-' + look + '-' + colorScheme + '.png';
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: join(output, previewFile), fullPage: true, animations: 'disabled' });
@@ -133,16 +136,16 @@ try {
         range.selectNodeContents(text);
         const lineTops = [...new Set([...range.getClientRects()].map(rect => rect.top))];
         return { payloadBeforeLead: payload.getBoundingClientRect().bottom <= sheet.querySelector('.cover-heading').getBoundingClientRect().top,
-          lineHeight: parseFloat(getComputedStyle(sheet).lineHeight), lineTops,
-          link: payload.querySelector('.cover-words a').getBoundingClientRect().height,
+          lineTops, link: payload.querySelector('.cover-delivery-link').getBoundingClientRect().height,
+          titleTop: text.getBoundingClientRect().top, creditTop: payload.querySelector('.cover-src').getBoundingClientRect().top,
           headings: [...sheet.querySelectorAll('.cover-structured-section > summary')].map(node => node.getBoundingClientRect().height),
           overflow: document.documentElement.scrollWidth - innerWidth };
       });
       assert.ok(geometry.payloadBeforeLead && geometry.overflow <= 1, JSON.stringify({ screen, geometry }));
       if (phone) {
         assert.ok(geometry.link >= 44 && geometry.headings.every(height => height >= 44));
-        assert.ok(geometry.lineTops.length >= 2 && geometry.lineTops.slice(1).every((top, index) =>
-          Math.abs(top - geometry.lineTops[index] - geometry.lineHeight) < 1), JSON.stringify({ screen, geometry }));
+        assert.equal(geometry.lineTops.length, 1, JSON.stringify({ screen, geometry }));
+        assert.ok(geometry.creditTop > geometry.titleTop, JSON.stringify({ screen, geometry }));
       }
       await press(summary);
       await fields.nth(1).locator('.md-table').waitFor();

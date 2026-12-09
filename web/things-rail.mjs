@@ -783,8 +783,12 @@ export class ThingsRail {
     this.pendingMessages?.add(id);
     let held = false;
     for (const [place, kept] of this.kept) {
-      if (!kept.value.messages.some(message => message.id === id) &&
-          !kept.value.images.some(image => image.source_ref?.id === id)) continue;
+      if (kept.value.images?.some(image => image.source_ref?.id === id)) {
+        this.filesChanged(place);
+        held = true;
+        continue;
+      }
+      if (!kept.value.messages.some(message => message.id === id)) continue;
       this.filesChanged(place);
       held = true;
     }

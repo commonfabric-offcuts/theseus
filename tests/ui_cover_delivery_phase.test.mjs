@@ -43,8 +43,8 @@ test('the shared cover puts payload first, folds ordered authored fields, and ke
   const view = sheet(cover);
   assert.match(view.children[1].className, /cover-payload/);
   assert.match(view.children[2].className, /cover-heading/);
-  assert.equal(find(view, 'pill-words')[0].text, "Waiting on Tony's ok");
-  assert.equal(find(view, 'cover-src')[0].text, '#8');
+  assert.equal(find(view, 'cover-payload-acceptance')[0].text, 'Waiting for Tony');
+  assert.equal(find(view, 'cover-src')[0].href, '?topic=t&message=m-delivery');
   assert.equal(coverSummary(cover, miniDocument()), 'Cover release');
   assert.deepEqual(find(view, 'cover-section-label').map(node => node.text), ['Why', 'What', 'Log']);
   assert.equal(find(view, 'cover-section-peek')[0].text, 'For readers');
@@ -81,8 +81,12 @@ test('phase follows persisted evidence, and tracking reads its checkpoint withou
   const delivered = { ...working, owner_name: 'Tony', payload: proposal };
   const accepted = { ...delivered, accepted_by_name: 'Ana', payload: { ...proposal, done: { by: 'ana', how: 'word', at_ms: 1, message_id: 'm-word', seq: 9 } } };
   assert.deepEqual([base, working, delivered, accepted].map(cover => find(sheet(cover), 'cover-phase')[0].text), ['Open', 'Working', 'Delivered', 'Accepted']);
-  assert.equal(find(sheet(accepted), 'pill-words')[0].text, 'Ana accepted');
-  assert.deepEqual(find(sheet(accepted), 'cover-src').map(node => node.text), ['#8', '#9']);
+  const acceptedView = sheet(accepted);
+  const acceptance = find(acceptedView, 'cover-payload-acceptance')[0];
+  assert.equal(acceptance.dataset.state, 'done');
+  assert.match(acceptance.text, /Accepted · .+/);
+  assert.equal(find(acceptedView, 'cover-payload-accepted')[0].href, '?topic=t&message=m-word');
+  assert.equal(find(acceptedView, 'cover-src')[0].href, '?topic=t&message=m-delivery');
   const tracking = sheet({ ...working, birth: { nature: 'tracking' }, sections: [{ key: 'when', text: '4:00 PM\nToday' }] });
   assert.equal(find(tracking, 'cover-phase').length, 0);
   assert.equal(find(tracking, 'cover-next')[0].text, 'next 4:00 PM');

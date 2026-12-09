@@ -18,8 +18,10 @@ export function coverCredit(doc, row, context) {
   return link;
 }
 
-export function drawCoverLinks(doc, section, items, context) {
+export function drawCoverLinks(doc, section, items, context, { animateFirst = false } = {}) {
   const old = sections.get(section);
+  const keyOfItems = JSON.stringify(items);
+  if (old?.keyOfItems === keyOfItems) return;
   const label = old?.label ?? make(doc, 'span', 'cover-label', '');
   const list = old?.list ?? make(doc, 'ul', 'cover-link-list', '');
   const more = old?.more ?? make(doc, 'button', 'cover-links-more', '');
@@ -43,7 +45,7 @@ export function drawCoverLinks(doc, section, items, context) {
       if (!anchor) continue;
       anchor.classList.add('cover-delivery-link');
       li = make(doc, 'li', 'cover-link-row cover-delivery-row', '');
-      if (old && !old.urls.has(item.url)) li.classList.add('cover-link-arrived');
+      if (old ? !old.urls.has(item.url) : animateFirst) li.classList.add('cover-link-arrived');
       li.append(make(doc, 'span', 'cover-delivery-kind', item.kind), anchor, coverCredit(doc, item, context));
       if (item.whisper || item.title_whisper) li.append(make(doc, 'span', 'cover-delivery-whisper', 'Whisper'));
     }
@@ -53,7 +55,7 @@ export function drawCoverLinks(doc, section, items, context) {
   }
   for (const [key, li] of old?.entries ?? []) if (!entries.has(key)) li.remove();
   if (!old) section.append(label, list, more);
-  sections.set(section, { label, list, more, expanded, entries, urls: new Set(items.map(item => item.url)) });
+  sections.set(section, { keyOfItems, label, list, more, expanded, entries, urls: new Set(items.map(item => item.url)) });
   more.onclick = event => {
     event.stopPropagation();
     expanded = !expanded;

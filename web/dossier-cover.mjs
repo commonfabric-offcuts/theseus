@@ -758,6 +758,33 @@ function drawDecided(doc, row, decisions, ctx, quotable) {
   row.append(section);
 }
 
+// A background link snapshot only repaints the exposed cover rows. In
+// particular it never performs a second first-card feed arrangement.
+export function paintSharedCoverLinks(doc, options) {
+  for (const sheet of doc.querySelectorAll('.dossier-cover')) {
+    const kept = sheetRows.get(sheet);
+    if (!kept) continue;
+    const { context, cover, rows } = kept;
+    const items = sharedLinks(cover, context);
+    let row = [...rows.keys()].find(node => node.classList.contains('cover-links'));
+    if (!items.length) {
+      if (row) { rows.delete(row); row.remove(); }
+      continue;
+    }
+    if (!row) {
+      row = element(doc, 'div', 'cover-line cover-links');
+      rows.set(row, JSON.stringify(['cover-links', true]));
+      const previous = sheet.querySelector(':scope > .cover-payload')
+        ?? sheet.querySelector(':scope > .cover-header')
+        ?? sheet.querySelector(':scope > .cover-reader-waits')
+        ?? sheet.querySelector(':scope > .cover-heading');
+      if (previous) previous.after(row);
+      else sheet.prepend(row);
+    }
+    drawCoverLinks(doc, row, items, context, options);
+  }
+}
+
 export function coverSheet(doc, cover, context, previous = null) {
   cover = currentQuestionCover(cover, context.topicId);
   const ctx = { ...context, rootId: cover.root_id ?? context.rootId, owner: cover.owner,
@@ -799,6 +826,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (credit) row.append(credit);
     const acceptance = element(doc, 'span', 'cover-payload-acceptance');
     const done = payload.done;
+    acceptance.dataset.state = done ? 'done' : 'proposed';
     if (done) {
       const accepted = done.message_id ? linkNode(doc, '', {
         route: { kind: 'topic', id: ctx.topicId, message: done.message_id }, written: true,
@@ -1111,7 +1139,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices);
     refreshCoverChoiceSections(doc, previous, rowChoices ? coverChoiceSections(previous) : null);
     refreshSettledCredit(doc, previous, cover, ctx);
-    sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, readerWaits, waitBox, waitSections, askField });
+    sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, readerWaits, waitBox, waitSections, askField, cover, context: ctx });
     return previous;
   }
   const waitSections = placeReaderWaits(doc, sheet, readerWaits, waitBox);
@@ -1119,7 +1147,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices);
   refreshCoverChoiceSections(doc, sheet, choiceSections);
   refreshSettledCredit(doc, sheet, cover, ctx);
-  sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, readerWaits, waitBox, waitSections, askField });
+  sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, readerWaits, waitBox, waitSections, askField, cover, context: ctx });
   return sheet;
 }
 

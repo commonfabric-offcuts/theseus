@@ -11,6 +11,7 @@ export class TopicSharedLinks {
     this.dossiers = new Map();
     this.generation = 0;
     this.loaded = false;
+    this.seenSnapshot = false;
     this.pending = null;
     this.armed = false;
     this.error = null;
@@ -31,7 +32,7 @@ export class TopicSharedLinks {
   }
 
   retry() {
-    clearTimeout(this.retryTimer);
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.attempts = 0;
     return this.load();
@@ -46,8 +47,10 @@ export class TopicSharedLinks {
       if (rows && current()) {
         this.loaded = true;
         const recovered = this.error;
+        const animateFirst = this.seenSnapshot && !recovered;
+        this.seenSnapshot = true;
         this.error = null;
-        const changed = this.replace(rows.filter(sharedLinkTarget));
+        const changed = this.replace(rows.filter(sharedLinkTarget), { animateFirst });
         if (recovered && !changed) this.changed();
       }
     }).catch(error => {
@@ -99,7 +102,7 @@ export class TopicSharedLinks {
     return null;
   }
 
-  replace(rows) {
+  replace(rows, options) {
     if (JSON.stringify(rows) === JSON.stringify(this.rows)) return false;
     const dossiers = new Map();
     for (const row of rows) {
@@ -108,7 +111,7 @@ export class TopicSharedLinks {
     }
     this.rows = rows;
     this.dossiers = dossiers;
-    this.changed();
+    this.changed(options);
     return true;
   }
 }

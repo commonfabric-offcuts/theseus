@@ -14,9 +14,10 @@ export function assertSheet757(actual, cover) {
   assert.deepEqual(actual.order, order, 'the reader’s waits follow the opening words, then the payload and item rows');
   assert.equal(actual.stands, cover.stands);
   if (cover.payload) {
-    assert.ok(actual.payload.includes(cover.payload.text), 'manual payload words stay exact');
-    assert.equal(actual.cite, `#${cover.payload.seq}`, 'only the manual payload cites its actual delivered message');
-    assert.ok(actual.citeHref.includes(cover.payload.message_id), 'payload citation keeps actual message identity');
+    assert.equal(actual.payload, cover.payload.text, 'manual payload words stay exact');
+    assert.ok(actual.cite, 'manual payload shows a source credit');
+    assert.equal(new URLSearchParams(actual.citeHref).get('message'), cover.payload.message_id,
+      'payload citation keeps actual message identity');
     assert.equal(actual.acceptance, cover.payload.done ? 'done' : 'proposed', 'pipeline state never overwrites owner acceptance');
   }
   assert.deepEqual(actual.waits, cover.waiting.map(w => ({ text: w.text, default: `Default: ${w.default}.` })));
@@ -29,8 +30,8 @@ export function snapshot757(selector, sheet = true) {
     return {drawn:Boolean(e.getClientRects().length),rows:[...e.querySelectorAll(':scope > .cover-item, :scope > .cover-items > .cover-linked-items > .cover-section-body > .cover-item')].map(row),
       order:[...e.children].flatMap(c=>c.classList.contains('cover-items')?[...c.querySelectorAll('.cover-item')].map(()=>'cover-item'):
         c.classList.contains('cover-reader-waits')?[...c.querySelectorAll('.cover-wait')].map(()=>'cover-wait'):[c.classList.contains('cover-heading')?'cover-stands':[...c.classList].find(n=>/^cover-(stands|payload|item|wait)$/.test(n))]).filter(Boolean),
-      stands:e.querySelector('.cover-stands')?.textContent??null,payload:e.querySelector('.cover-payload .cover-words')?.textContent??null,
+      stands:e.querySelector('.cover-stands')?.textContent??null,payload:e.querySelector('.cover-payload-text')?.textContent??null,
       cite:e.querySelector('.cover-payload .cover-src')?.textContent??null,citeHref:e.querySelector('.cover-payload .cover-src')?.getAttribute('href')??null,
-      acceptance:e.querySelector('.pill-payload')?.dataset.state??null,
+      acceptance:e.querySelector('.cover-payload-acceptance')?.dataset.state??null,
       waits:[...e.querySelectorAll('.cover-wait')].map(w=>({text:w.querySelector('.cover-words')?.textContent,default:w.querySelector('.cover-note')?.textContent}))}})()`;
 }
