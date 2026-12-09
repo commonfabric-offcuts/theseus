@@ -63,10 +63,12 @@ class ShippedPreviewCase(Fixture):
                                  "message_id": preview, "link": "https://example.test/preview"},
                    waiting=list(waiting))
 
-    def ship(self, release, *items, deployed_at=None):
+    def ship(self, release, *items, deployed_at=None, evidence=None):
         from datetime import datetime, timezone
         record = {"release": release, "commit": "%040x" % release, "items": list(items),
                   "deployed_at": deployed_at or datetime.now(timezone.utc).isoformat(), "source": "deploy"}
+        if evidence is not None:
+            record["evidence"] = str(evidence)
         self.assertTrue(self.store.record_release(record)["recorded"])
 
     def waiting(self):
@@ -76,6 +78,114 @@ class ShippedPreviewCase(Fixture):
         return (topic["counts"]["waiting_by_author"].get("agent-a", {}).get("count", 0),
                 team["waiting_on_you"].get("agent-a", {}).get("count", 0),
                 outline["items"][0]["cover_waiting"])
+
+    def test_archive_rollout_ignores_old_releases_and_keeps_new_release_markers(self):
+        from unittest.mock import patch
+
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Plan worth filing")
+        old = self.file("Old change", root)
+        new = self.file("New change", root)
+
+        def archive(revision, at):
+            through = self.sql("SELECT max(seq) FROM messages WHERE topic_id='t1'")[0][0]
+            with patch("aim_next.stacks._now_ms", return_value=at):
+                self.committed(self.command("stack.aside", {"through": through},
+                               {"message_id": root}, {"aside_revision": revision}))
+
+        def position():
+            view = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+            return view["items"][0]["stack_position"]
+
+        archive(0, 1704067200000)
+        self.ship(1, old, deployed_at="2024-01-01T00:00:01+00:00")
+        self.ship(2, 706, deployed_at="2024-01-01T00:00:02+00:00")
+        self.assertTrue(position()["below"])
+        self.assertEqual([row["message_id"] for row in self.store.view(
+            "owner", "dossier_archive", {"topic_id": "t1"})["items"]], [root])
+
+        self.assertTrue(self.store.register_archive_return_rollout(1704067204000))
+        self.ship(3, new, deployed_at="2024-01-01T00:00:03+00:00")
+        self.assertFalse(position()["below"])
+        self.assertEqual(position()["archive_release"], {"item": new, "release": 3})
+        archive(1, 1704067204000)
+        self.assertTrue(position()["below"])
+        self.assertNotIn("archive_release", position())
+
+    def test_archive_rollout_ignores_old_cover_waits_but_open_asks_still_return(self):
+        from unittest.mock import patch
+
+        self.committed(self.on(ships_in_releases=True))
+        wait_root = self.post("Wait for a choice")
+        ask_root = self.post("A live question")
+        through = self.sql("SELECT max(seq) FROM messages WHERE topic_id='t1'")[0][0]
+
+        def positions():
+            view = self.store.view("owner", "stack_positions", {
+                "topic_id": "t1", "message_ids": [wait_root, ask_root]})
+            return {row["message_id"]: row["stack_position"] for row in view["items"]}
+
+        with patch("aim_next.stacks._now_ms", return_value=1704067200000):
+            for root in (wait_root, ask_root):
+                self.committed(self.command("stack.aside", {"through": through},
+                               {"message_id": root}, {"aside_revision": 0}))
+        with patch("aim_next.stacks._now_ms", return_value=1704067201000):
+            self.cover(wait_root, waiting=WAIT)
+            question = "Can you pick the route?"
+            self.post(question, actor="agent-a", reply_to=ask_root, intent="ask", addressees=["owner"],
+                      ask_wait={"root_id": ask_root, "cover_revision": self.shown(ask_root)["cover_revision"],
+                                "questions": [{"actor_id": "owner", "text": question,
+                                               "options": ["East bridge", "West bridge"],
+                                               "default": "East bridge", "reason": None}]})
+        self.ship(1, 706, deployed_at="2024-01-01T00:00:02+00:00")
+
+        observed = positions()
+        self.assertTrue(observed[wait_root]["below"])
+        self.assertFalse(observed[ask_root]["below"])
+        with patch("aim_next.stacks._now_ms", return_value=1704067203000):
+            self.cover(wait_root, stands="Same wait, updated wording")
+        self.assertTrue(positions()[wait_root]["below"])
+        with patch("aim_next.stacks._now_ms", return_value=1704067204000):
+            self.cover(wait_root, waiting=WAIT + [
+                {"text": "Pick a backup", "default": "Keep the current backup"}])
+        self.assertFalse(positions()[wait_root]["below"])
+
+    def test_archive_rollout_latches_verified_server_readiness_before_release_recording(self):
+        import json
+        import os
+        from pathlib import Path
+        from unittest.mock import patch
+
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("An improvement tracked during deployment")
+        item = self.file("Improve the roster", root)
+        through = self.sql("SELECT max(seq) FROM messages WHERE topic_id='t1'")[0][0]
+        with patch("aim_next.stacks._now_ms", return_value=1704067200000):
+            self.committed(self.command("stack.aside", {"through": through},
+                           {"message_id": root}, {"aside_revision": 0}))
+
+        instance = Path(self.path).resolve().parent
+        run = instance / "run-server-2"
+        run.mkdir()
+        (run / "launch.json").write_text(json.dumps({
+            "revision": "%040x" % 2, "at": "2024-01-01T00:00:00.500+00:00"}))
+        ready = json.dumps({"status": "ready"})
+        stdout = run / "stdout.log"
+        stdout.write_text(ready + "\n")
+        ready_ms = 1704067201000
+        os.utime(stdout, ns=(ready_ms * 1_000_000, ready_ms * 1_000_000))
+        evidence = instance / "deployment-evidence"
+        evidence.mkdir()
+        (evidence / "07-server.json").write_text(json.dumps({"run": str(run), "ready": ready}))
+        self.ship(1, item, deployed_at="2024-01-01T00:00:02+00:00")
+        self.ship(2, 706, deployed_at="2024-01-01T00:00:03+00:00", evidence=evidence)
+
+        self.assertTrue(self.store.register_archive_return_rollout(1704067204000))
+        self.assertFalse(self.store.register_archive_return_rollout(1704067205000))
+        view = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+        position = view["items"][0]["stack_position"]
+        self.assertFalse(position["below"])
+        self.assertEqual(position["archive_release"], {"item": item, "release": 1})
 
     def test_archive_returns_once_for_a_verified_release_with_a_member_source(self):
         from unittest.mock import patch

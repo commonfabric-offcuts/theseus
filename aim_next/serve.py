@@ -42,7 +42,9 @@ def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None
         if people_port is not None:
             verify_tailnet_route(tailnet_origin, local.server_port, people_port)
             create_people_listener(local, people_port, tailnet_origin)
-        profile.store().register_link_origins(local.link_origins)
+        store = profile.store()
+        store.register_link_origins(local.link_origins)
+        store.register_archive_return_rollout(local.started_ms)
     except BaseException:
         local.server_close()
         raise
