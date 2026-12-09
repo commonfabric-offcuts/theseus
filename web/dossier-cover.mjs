@@ -595,6 +595,49 @@ function addWaitFold(doc, row, words) {
   }));
 }
 
+const CHOICE_LINES = 12;
+
+function drawChoiceMessage(doc, row, { body, truncated }, topicId, messageId) {
+  const words = element(doc, 'div', 'cover-words cover-choice-message');
+  const lines = body.trimEnd().split('\n');
+  let visible = Math.min(CHOICE_LINES, lines.length);
+  // Keep a table header with its delimiter when the fold falls between them.
+  if (lines.length > visible && lines[visible].includes('|')) {
+    const preview = lines.slice(0, visible + 1).join('\n');
+    const boundary = preview.lastIndexOf('\n');
+    if (parseBlocks(preview).some(block => block.kind === 'table' &&
+        block.head.start < boundary && block.head.end === boundary)) visible -= 1;
+  }
+  const more = lines.length - visible;
+  const preview = () => formatNodes(lines.slice(0, visible).join('\n'), { doc });
+  words.append(...preview());
+  row.append(words);
+  if (!more && !truncated) return;
+
+  const extra = `${more}${truncated ? '+' : ''} more ${more === 1 && !truncated ? 'line' : 'lines'}`;
+  const label = more ? `Whole message · ${extra} ›` : 'Whole message ›';
+  const button = element(doc, 'button', 'cover-stands-more cover-choice-more', label);
+  words.id = `cover-choice-words-${++coverFoldSerial}`;
+  button.type = 'button';
+  button.setAttribute('aria-controls', words.id);
+  button.setAttribute('aria-expanded', 'false');
+  let expanded = false;
+  button.onclick = event => {
+    event.stopPropagation();
+    expanded = !expanded;
+    words.replaceChildren(...(expanded ? formatNodes(body, { doc }) : preview()));
+    if (expanded && truncated) {
+      words.append(linkNode(doc, 'Open the whole message', {
+        route: { kind: 'topic', id: topicId, message: messageId }, written: true,
+      }));
+    }
+    button.setAttribute('aria-expanded', String(expanded));
+    button.textContent = expanded ? 'Show less ‹' : label;
+  };
+  button.onkeydown = event => event.stopPropagation();
+  row.append(button);
+}
+
 // Render the Markdown between chart fences with its original source offsets.
 function coverStands(doc, text, cover, context, quote, readerWait) {
   const words = element(doc, 'span', 'cover-words cover-stands');
@@ -811,6 +854,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     sheet.append(node); return node;
   };
   const payload = cover.payload;
+  const canAccept = payload && !payload.done && !ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner &&
+    payload.message_id && coverActions;
   const drawPayload = () => {
     const row = line('cover-payload', [payload, cover.owner, ctx.ownerName, ctx.acceptedByName]);
 
@@ -824,6 +869,10 @@ export function coverSheet(doc, cover, context, previous = null) {
     row.append(image || kind, anchor || title);
     const credit = coverCredit(doc, payload, ctx);
     if (credit) row.append(credit);
+    const context = payload.choice_context;
+    if (canAccept && context && (context.truncated || context.body.trim() !== payload.text)) {
+      drawChoiceMessage(doc, row, context, ctx.topicId, payload.message_id);
+    }
     const acceptance = element(doc, 'span', 'cover-payload-acceptance');
     const done = payload.done;
     acceptance.dataset.state = done ? 'done' : 'proposed';
@@ -835,7 +884,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       accepted.append(glyph('kept', doc, 15), ' Accepted');
       if (Number.isSafeInteger(done.at_ms)) accepted.append(' · ', timeNode(done.at_ms, doc));
       acceptance.append(accepted);
-    } else if (!ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner && payload.message_id && coverActions) {
+    } else if (canAccept) {
       const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');
       const status = element(doc, 'span', 'cover-answer-status');
       status.setAttribute('role', 'status');
@@ -882,12 +931,15 @@ export function coverSheet(doc, cover, context, previous = null) {
   const waits = cover.waiting ?? [];
   const isReaderWait = wait => ctx.viewer && (wait.actor_id ?? cover.owner) === ctx.viewer;
   const readerWait = waits.some(isReaderWait);
+  const choiceCard = canAccept || waits.some(wait => !wait.met && isReaderWait(wait) &&
+    (wait.ask_id || wait.go_ahead || hasChoiceOptions(wait)));
   const stands = cover.stands ? coverStands(doc, cover.stands, cover, ctx, quote, readerWait) : null;
   if (stands) {
-    const row = line('cover-heading', [cover.stands, cover.chart_asks, view?.nature, coverFoldParts.has(stands) && coverWaitPositions.has(stands)]);
+    if (choiceCard && !cover.chart_asks?.length) coverWaitPositions.delete(stands);
+    const row = line('cover-heading', [cover.stands, cover.chart_asks, view?.nature, Boolean(choiceCard), coverFoldParts.has(stands) && coverWaitPositions.has(stands)]);
     if (view?.nature === 'research') row.append(element(doc, 'span', 'cover-label', 'Finding'));
     row.append(stands);
-    addStandsFold(doc, row, stands);
+    if (!choiceCard) addStandsFold(doc, row, stands);
   }
   if (readerWait && !coverWaitPositions.has(stands)) line('cover-reader-waits', true);
   if (!structured) { if (payload) drawPayload(); drawLinks(); }
@@ -986,6 +1038,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.dataset.askSeq = String(wait.ask_seq);
       row.dataset.askRevision = String(wait.revision);
     }
+    const context = wait.ask_context;
+    const ask = !met && isReaderWait(wait) && context && (context.truncated || context.body.trim() !== wait.text)
+      ? context : null;
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
     const links = words.querySelectorAll('a');
@@ -999,8 +1054,17 @@ export function coverSheet(doc, cover, context, previous = null) {
       link.classList.add('ask-choice-chip', 'cover-wait-link');
       link.textContent = linkText + (link.target === '_blank' ? ' ↗' : '');
     }
-    row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx), ' ', quotable(words, `wait.${index}`, wait.text));
-    addWaitFold(doc, row, words);
+    row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx));
+    if (ask) {
+      if (!ask.body.includes(wait.text) && ask.revision === wait.revision) {
+        row.append(' ', quotable(words, `wait.${index}`, wait.text));
+      }
+      drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id);
+    }
+    else {
+      row.append(' ', quotable(words, `wait.${index}`, wait.text));
+      if (!choiceCard || !isReaderWait(wait)) addWaitFold(doc, row, words);
+    }
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const choices = choiceControls(doc, wait, waitContext);

@@ -805,6 +805,17 @@
 .cover-wait-lead:not([data-expanded]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
 .cover-wait-more{-webkit-tap-highlight-color:transparent}
 .cover-wait-more:not([hidden]){display:block}
+.cover-choice-message { margin-block:.35rem; min-inline-size:0; }
+.cover-choice-message .md-block + .md-block { margin-block-start:.45rem; }
+.dossier-cover .cover-choice-message .md-table { width:max-content; }
+.dossier-cover .cover-choice-message .md-cell {
+  display:inline-block; width:max-content; max-width:16rem;
+}
+.cover-choice-more { display:block; margin-block:.2rem; }
+.cover-payload > :is(.cover-choice-message,.cover-choice-more) { grid-column:1 / -1; }
+.cover-payload:has(> .cover-choice-message) > .cover-payload-acceptance {
+  grid-column:1 / -1; grid-row:auto; justify-self:start;
+}
 @media(hover:none){.cover-wait-more:hover{background:transparent}}
 .row-pills{display:flex;flex-wrap:wrap;gap:.3rem;margin:.1rem 0 .3rem}
 .row-pill{display:inline-flex;align-items:center;gap:.28rem;max-width:100%;padding:0 .5rem 0 .4rem;border:1px solid var(--line);border-radius:1rem;
