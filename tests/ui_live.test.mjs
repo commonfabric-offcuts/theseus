@@ -402,3 +402,31 @@ test('a load that fails does not cancel the one asked for during it, and the run
   releases.shift().reject(Error('offline'));
   await assert.rejects(second, /offline/);
 });
+
+test('an opening can hold optional views while the feed proceeds and drop them on retirement', async () => {
+  const started = [];
+  const api = new Api('fixture', async (_path, options) => {
+    const { name } = JSON.parse(options.body);
+    started.push(name);
+    return { ok: true, json: async () => name };
+  });
+  for (const arrived of [true, false]) {
+    const hold = api.holdOpeningReads();
+    const marks = api.view('marks');
+    const outcome = arrived ? marks : assert.rejects(marks, { name: 'AbortError' });
+    assert.equal(await api.view('topic_opening'), 'topic_opening');
+    assert.equal(started.at(-1), 'topic_opening');
+    hold.finish(arrived);
+    await outcome;
+  }
+  assert.deepEqual(started, ['topic_opening', 'marks', 'topic_opening']);
+});
+
+test('cancelling a deferred opening view rejects it before the hold releases', async () => {
+  const api = new Api('fixture', () => assert.fail('the held view must not dispatch'));
+  const hold = api.holdOpeningReads(), controller = new AbortController();
+  const done = assert.rejects(api.view('changes', {}, { signal: controller.signal }), { name: 'AbortError' });
+  controller.abort();
+  await done;
+  hold.finish(true);
+});

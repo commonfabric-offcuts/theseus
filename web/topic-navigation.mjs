@@ -1,6 +1,8 @@
 import { closingTopics, projectClosingTopics } from './topic-close-projection.mjs';
 import { validCardId } from './card-details.mjs';
-import { currentImages } from './upload-state.mjs';
+import { currentImages, imageBarrier, uploadWork } from './upload-state.mjs';
+import { holdsWriting } from './editor.mjs';
+import { equalWritingValue, writingValue } from './writing-comparison.mjs';
 import { paintState, paintWork, stateTitle, waitingQuestion, waitsOn } from './topic-state.mjs';
 import { book, scopeOf, arrangeItems, orderOf } from './outline-order.mjs';
 import { menuRouteHash, menuRouteRead, menuRouteValid } from './menu-route.mjs';
@@ -281,6 +283,20 @@ export async function reread(pages, read, pageMax = PAGE) {
 // images not yet safe on this device or in Theseus. A reply in doubt holds
 // nothing (docs/replies-in-doubt.md, item 547): it is kept, in Core and on this
 // device, and its Review button is there when the reader comes back.
+// Back can restore a saved card reply while confirmation is pending. It
+// may join these owners only if its writing matches Core or is still empty.
+function recoveredCard({ editor, attempts }) {
+  const { draft, recoveryServerDraft: saved } = editor;
+  const matchesSaved = Number.isSafeInteger(saved?.revision) && saved.revision > 0 &&
+    saved.id === draft.id && saved.generation === draft.generation && saved.revision === draft.revision &&
+    equalWritingValue(writingValue(saved), writingValue(draft));
+  return editor.context.sourceRef?.kind === 'message' && editor.context.kind === 'reply' &&
+    editor.localVersion === 0 && !editor.dirty && (matchesSaved || !holdsWriting(draft)) &&
+    !editor.submissions.length && !attempts?.length &&
+    !editor.unavailable && !editor.conflict && !editor.authorityRecovery && !editor.journalError &&
+    !uploadWork(editor) && !currentImages(editor).length && !imageBarrier(editor);
+}
+
 export class TopicNavigation {
   constructor({ registry, topicId, current = topicId ? {kind:'topic',id:topicId} : {kind:'root'}, navigate, navigateTarget, beforeLeave, sending }) {
     Object.assign(this, { registry, topicId, current, navigate, navigateTarget, beforeLeave, sending }); this.serial = 0;
@@ -301,15 +317,17 @@ export class TopicNavigation {
     const writing = () => typeof this.registry === 'function' ? this.registry() : this.registry;
     const registry = writing();
     if (!registry) {
-      navigate(() => request === this.serial && !writing()?.hasUnprotectedWriting && !this.sending?.());
-      return true;
+      const moved = navigate(() => request === this.serial && !writing()?.hasUnprotectedWriting && !this.sending?.());
+      return noteOpening?.confirm ? (await moved) !== false : true;
     }
     const inline = registry.inline, current = registry.current;
     const snapshots = [...registry.sessions.values()].map(owner => ({ owner, editor: owner.editor, version: owner.editor.localVersion,
       sendIds: JSON.stringify(owner.editor.submissions.map(item => item.id)), needsSave: owner.editor.dirty }));
     const editors = snapshots.map(s => s.editor);
+    const originalOwners = new Set(snapshots.map(snapshot => snapshot.owner));
     const same = () => writing() === registry && !registry.disposed && registry.inline === inline && registry.current === current &&
-      registry.sessions.size === snapshots.length &&
+      (registry.sessions.size === snapshots.length || noteOpening?.confirm &&
+        [...registry.sessions.values()].every(owner => originalOwners.has(owner) || recoveredCard(owner))) &&
       snapshots.every(s => registry.sessions.get(s.editor.key) === s.owner && s.owner?.editor === s.editor && s.editor.localVersion === s.version &&
         JSON.stringify(s.editor.submissions.map(item => item.id)) === s.sendIds);
     const sendGuard = () => {
@@ -346,6 +364,7 @@ export class TopicNavigation {
         return true;
       };
       if (!still()) return false;
+      if (noteOpening?.confirm) return (await navigate(still)) !== false;
       navigate(still); return true;
     } catch (error) {
       // Preserve through the same registry even after a refused or offline save.

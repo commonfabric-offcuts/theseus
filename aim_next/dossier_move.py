@@ -18,14 +18,17 @@ ALL_MEMBERS = MEMBERS.replace(VISIBLE, "1").replace("\n        )", "\n          
 MESSAGE_COLUMNS = "seq,id,author_id,body,attachments,quotes,addressees,reply_to,exchange_id,operation_id,sent_ms,intent,private_to,about_id,go_ahead"
 
 
-def _immutable_except_topic(table, trigger, columns, identity):
+def _immutable_except_topic(table, trigger, columns, identity, also_allowed=None):
     unchanged = " AND ".join("NEW.%s IS OLD.%s" % (c, c) for c in columns.split(","))
-    return ("CREATE TRIGGER %s BEFORE UPDATE ON %s WHEN NOT ((%s) AND EXISTS "
+    move = ("(%s) AND EXISTS "
             "(SELECT 1 FROM dossier_move_members p JOIN dossier_moves d ON d.id=p.move_id "
             "WHERE p.message_id=OLD.%s AND d.from_topic_id=OLD.topic_id AND d.topic_id=NEW.topic_id "
-            "AND d.id=(SELECT max(q.move_id) FROM dossier_move_members q WHERE q.message_id=p.message_id))) "
-            "BEGIN SELECT RAISE(ABORT, 'immutable content; membership needs a recorded move'); END" %
-            (trigger, table, unchanged, identity))
+            "AND d.id=(SELECT max(q.move_id) FROM dossier_move_members q WHERE q.message_id=p.message_id))"
+            % (unchanged, identity))
+    allowed = move if also_allowed is None else "(%s) OR (%s)" % (also_allowed, move)
+    return ("CREATE TRIGGER %s BEFORE UPDATE ON %s WHEN NOT (%s) "
+            "BEGIN SELECT RAISE(ABORT, 'immutable content; membership needs a recorded move'); END"
+            % (trigger, table, allowed))
 
 
 MOVE_SCHEMA = [
@@ -49,6 +52,27 @@ MOVE_DOWN = ["DROP TRIGGER immutable_messages_update",
              "CREATE TRIGGER blocks_stay_u BEFORE UPDATE ON message_blocks BEGIN SELECT RAISE(ABORT, 'a message keeps what it blocks'); END",
              "DROP TABLE dossier_move_members", "DROP TABLE dossier_moves"]
 MOVE_OCCUPIED = "SELECT EXISTS(SELECT 1 FROM dossier_moves)"
+
+
+# An image edit keeps every original descriptor in the same position.
+_IMAGE_EDIT_COLUMNS = [column for column in MESSAGE_COLUMNS.split(",") if column != "attachments"] + ["writer_id", "topic_id"]
+_IMAGE_APPEND = (
+    " AND ".join("NEW.%s IS OLD.%s" % (column, column) for column in _IMAGE_EDIT_COLUMNS)
+    + " AND CASE WHEN json_valid(NEW.attachments) AND json_valid(OLD.attachments) THEN "
+      "json_type(NEW.attachments)='array' AND json_type(OLD.attachments)='array' "
+      "AND json_array_length(NEW.attachments)>json_array_length(OLD.attachments) "
+      "AND NOT EXISTS (SELECT 1 FROM json_each(OLD.attachments) old_attachment "
+      "WHERE json_extract(NEW.attachments, '$[' || old_attachment.key || ']') IS NOT old_attachment.value) "
+      "ELSE 0 END"
+)
+IMAGE_EDIT_UP = [
+    "DROP TRIGGER immutable_messages_update",
+    _immutable_except_topic("messages", "immutable_messages_update", MESSAGE_COLUMNS, "id", also_allowed=_IMAGE_APPEND),
+]
+IMAGE_EDIT_DOWN = [
+    "DROP TRIGGER immutable_messages_update",
+    _immutable_except_topic("messages", "immutable_messages_update", MESSAGE_COLUMNS, "id"),
+]
 
 
 def members(db, root):
