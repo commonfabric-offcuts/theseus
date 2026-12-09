@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import mail_watcher as watcher
 from aim_next import mail_watcher_health
 from aim_next.profile import write_profile
-from aim_next.store import Store, initialize
+from aim_next.store import Store, StoreError, initialize
 
 
 APPROVAL = ({'test@example.test', 'forwarder@gmail.com'}, 'fixture-policy')
@@ -68,15 +68,25 @@ class MailWatcherTest(unittest.TestCase):
         self.inbox = TestInbox()
         self.delivered = {}
         self.delivery_metadata = {}
+        self.uploaded = {}
+        self.sent_attachments = {}
 
-    def publish(self, operation, body, mail_delivery=None):
+    def upload(self, operation, files):
+        self.assertEqual(self.uploaded.setdefault(operation, files), files)
+        return [{'id': 'media-' + hashlib.sha256(f'{operation}:{index}'.encode()).hexdigest()[:32]}
+                for index, _ in enumerate(files)]
+
+    def publish(self, operation, body, mail_delivery=None, *, attachments=None):
         previous = self.delivered.setdefault(operation, body)
         self.assertEqual(previous, body)
         previous_metadata = self.delivery_metadata.setdefault(operation, mail_delivery)
         self.assertEqual(previous_metadata, mail_delivery)
+        self.assertEqual(self.sent_attachments.setdefault(operation, attachments), attachments)
 
     def catch_up(self, publish=None, approval=APPROVAL):
-        publish = publish or self.publish
+        if not isinstance(publish, Mock):
+            publish = Mock(side_effect=publish or self.publish)
+        publish.attachments.side_effect = self.upload
         state, prefix = watcher.catch_up(self.inbox, self.state, 'fixture', publish)
         watcher.deliver_new(self.inbox, self.state, state, prefix, publish, approval)
 
@@ -110,7 +120,11 @@ class MailWatcherTest(unittest.TestCase):
                     self.assertIn('Subject: Fixture mail', body)
                     self.assertIn('Attachments: sample.pdf', body)
                 else:
-                    self.assertEqual(body, f'Held: an email from {sender}, not from an approved sender.')
+                    self.assertEqual(body.splitlines()[0], f'Held: an email from {sender}, not from an approved sender.')
+                    self.assertIn('Attachments: sample.pdf (Not attached: sender not approved)', body)
+                    self.assertNotIn('Subject: Fixture mail', body)
+                    self.assertNotIn('Hello from an isolated fixture.', body)
+                    self.assertNotIn(f'mail-fixture-7-{uid}', self.uploaded)
         self.assertEqual(json.loads(self.state.read_text())['uid'], 20 + len(cases))
 
     def test_mail_provenance_distinguishes_allowlist_forwarding_and_held_mail(self):
@@ -206,9 +220,9 @@ class MailWatcherTest(unittest.TestCase):
         self.inbox.mail[21] = email_with_attachment(long_address, ())
         self.inbox.mail[22] = email_with_attachment('"alpha beta"@example.test', ())
         self.catch_up()
-        self.assertEqual(self.delivered['mail-fixture-7-21'],
+        self.assertEqual(self.delivered['mail-fixture-7-21'].splitlines()[0],
                          f'Held: an email from {long_address[:80]}, not from an approved sender.')
-        self.assertEqual(self.delivered['mail-fixture-7-22'],
+        self.assertEqual(self.delivered['mail-fixture-7-22'].splitlines()[0],
                          'Held: an email from an unavailable address, not from an approved sender.')
 
     def test_earlier_pending_preview_is_held_with_its_own_operation(self):
@@ -271,7 +285,8 @@ class MailWatcherTest(unittest.TestCase):
         self.assertEqual(len(self.delivered), 1)
         self.inbox.mail[21] = email_with_attachment()
 
-        def unavailable(operation, body, mail_delivery):
+        def unavailable(operation, body, mail_delivery, *, attachments):
+            self.assertEqual(len(attachments), 1)
             self.assertEqual(mail_delivery, {
                 'admission_path': 'dmarc_allowlist', 'approved_from': 'test@example.test', 'request': FIXTURE_REQUEST,
             })
@@ -312,12 +327,40 @@ class MailWatcherTest(unittest.TestCase):
         self.catch_up()
         self.assertEqual(self.inbox.fetched, [21, 22, 23])
 
+    def test_attachment_limits_and_inline_signatures(self):
+        message = EmailMessage()
+        message.set_content('An informational forward.')
+        message.add_alternative('<p>Mail</p><img src="cid:signature%40example.test">', subtype='html')
+        message.get_payload()[-1].add_related(b'logo', maintype='image', subtype='png',
+                                             cid='<signature@example.test>', filename='logo.png')
+        files = [
+            ('too-large.pdf', 30), ('first.pdf', 25), ('second.pdf', 24),
+            ('third.pdf', 24), ('fourth.pdf', 24), ('over-total.pdf', 4), ('after-total.pdf', 1),
+        ]
+        for name, size in files:
+            message.add_attachment(b'x' * size, maintype='application', subtype='pdf', filename=name)
+        with patch.object(watcher, 'ATTACHMENT_BYTES', 25), patch.object(watcher, 'EMAIL_ATTACHMENT_BYTES', 100):
+            preview, _, attachments = watcher.message_preview(message.as_bytes())
+        self.assertNotIn('logo.png', preview)
+        self.assertIn('too-large.pdf (Not attached: over 25 MB)', preview)
+        self.assertIn('over-total.pdf (Not attached: over 100 MB total)', preview)
+        self.assertIn('after-total.pdf (Not attached: over 100 MB total)', preview)
+        self.assertEqual([(file.name, len(file.data)) for file in attachments], files[1:5])
+
+    def test_truncated_mail_never_uploads_a_partial_attachment(self):
+        raw = email_with_attachment()
+        with patch.object(watcher, 'MESSAGE_LIMIT', len(raw)):
+            preview, request, attachments = watcher.message_preview(raw, permit_request=True)
+        self.assertIn('Not attached: email exceeded the preview limit', preview)
+        self.assertIsNone(request)
+        self.assertEqual(attachments, [])
+
     def test_decoded_header_and_filename_stay_on_their_lines(self):
         raw = (b'From: fixture@example.test\r\n'
                b'Subject: =?utf-8?Q?alpha=0D=0Abeta=C2=85gamma=E2=80=A8delta?=\r\n'
                b'Content-Disposition: attachment; filename*=UTF-8\'\'part%0D%0Aname.txt\r\n'
                b'\r\nFixture.')
-        preview, _ = watcher.message_preview(raw)
+        preview, _, _ = watcher.message_preview(raw)
         self.assertIn('\nSubject: alpha  beta gamma delta\n', preview)
         self.assertIn('\nAttachments: part  name.txt\n', preview)
 
@@ -332,6 +375,7 @@ class MailWatcherTest(unittest.TestCase):
         first.wait_for_change = Mock(side_effect=imaplib.IMAP4.abort)
         second.wait_for_change = Mock(side_effect=KeyboardInterrupt)
         publisher = Mock(side_effect=self.publish)
+        publisher.attachments.side_effect = self.upload
         publisher.instance = 'fixture'
         args = SimpleNamespace(state_dir=self.state.parent, recipient='kalyan', topic='mail-fixture',
                                host='localhost', account='fixture@example.test')
@@ -379,6 +423,7 @@ class MailWatcherTest(unittest.TestCase):
         identity = hashlib.sha256(b'fixture\nmail-fixture\nkalyan\nlocalhost\nfixture@example.test').hexdigest()[:24]
         watcher.save_cursor(self.state, dict(json.loads(self.state.read_text()), identity=identity))
         with patch.object(watcher, 'Mailbox', return_value=FixtureConnection(mailbox)), \
+                patch.object(watcher.Publisher, 'attachments', side_effect=self.upload), \
                 patch.object(watcher.Publisher, 'call', side_effect=[bound] + [refused] * 7) as call, \
                 patch.object(watcher.time, 'sleep', side_effect=sleeping), \
                 patch.object(watcher.time, 'time_ns', side_effect=iter((status.started_ms + i * 120_000) * 1_000_000 for i in range(1, 8))):
@@ -901,6 +946,78 @@ class MailCoreTest(unittest.TestCase):
             })
             self.assertEqual(edited['status'], 'committed', edited)
             self.assertNotIn('mail_delivery', core.view('kalyan', 'source', ref))
+
+            # Exercise real uploads followed by the CLI's addressed post and
+            # CLI downloads. A lost media receipt and a lost post receipt
+            # must each replay their original operation.
+            files = {
+                'Report.pdf': ('pdf', b'%PDF-1.7\nfixture\x00\n'),
+                'Plan.xlsx': ('vnd.openxmlformats-officedocument.spreadsheetml.sheet', b'PK\x03\x04fixture\x00'),
+            }
+
+            def attached_mail(sender):
+                message = EmailMessage()
+                message['From'] = sender
+                message['Subject'] = 'Two files'
+                message['Authentication-Results'] = GMAIL_DMARC
+                message.set_content('The report and plan are attached.')
+                for name, (subtype, data) in files.items():
+                    message.add_attachment(data, maintype='application', subtype=subtype, filename=name)
+                return message.as_bytes()
+
+            inbox = TestInbox()
+            inbox.mail[22] = attached_mail('test@example.test')
+            inbox.mail[23] = attached_mail('other@example.test')
+            saved = json.loads(cursor.read_text())
+            exposed_ids = []
+            actual_upload = Store.publish_media
+
+            def lose_media_receipt(store, actor, envelope, stream):
+                outcome = actual_upload(store, actor, envelope, stream)
+                self.assertEqual(outcome['status'], 'committed', outcome)
+                exposed_ids.append(envelope['target']['media_id'])
+                if len(exposed_ids) == 2:
+                    raise StoreError('Isolated lost upload receipt')
+                return outcome
+
+            with patch.object(Store, 'publish_media', lose_media_receipt), self.assertRaises(watcher.DeliveryUnavailable):
+                watcher.deliver_new(inbox, cursor, saved, 'mail-fixture-7', publish, APPROVAL)
+            self.assertEqual(json.loads(cursor.read_text())['uid'], 21)
+            self.assertNotIn('pending', saved)
+
+            def lose_post_receipt(publisher, arguments, body=None):
+                response = real_call(publisher, arguments, body)
+                if 'post' in arguments:
+                    self.assertEqual(response.returncode, 0, response.stderr)
+                    response.stdout = ''
+                return response
+
+            with patch.object(watcher.Publisher, 'call', lose_post_receipt), self.assertRaises(watcher.DeliveryUnavailable):
+                watcher.deliver_new(inbox, cursor, saved, 'mail-fixture-7', publish, APPROVAL)
+            pending = json.loads(cursor.read_text())['pending']
+            self.assertEqual([attachment['id'] for attachment in pending['attachments']], exposed_ids)
+            del inbox.mail[22]
+            watcher.deliver_new(inbox, cursor, json.loads(cursor.read_text()), 'mail-fixture-7', publish, APPROVAL)
+            self.assertEqual(inbox.fetched, [22, 22, 23])
+            self.assertEqual(json.loads(cursor.read_text())['uid'], 23)
+
+            sent = core.view('kalyan', 'topic_messages', {'topic_id': topic})['items']
+            [approved] = [message for message in sent if 'Subject: Two files' in message['body']]
+            [held] = [message for message in sent if message['body'].startswith('Held: an email from other@example.test')]
+            self.assertEqual(len(approved['attachments']), 2)
+            self.assertEqual(held['attachments'], [])
+            self.assertNotIn('mail_delivery', held)
+            self.assertNotIn('The report and plan are attached.', held['body'])
+            for name, (subtype, data) in files.items():
+                self.assertIn(name + ' (Not attached: sender not approved)', held['body'])
+                [attachment] = [item for item in approved['attachments'] if item['name'] == name]
+                self.assertEqual(attachment['content_type'], f'application/{subtype}')
+                output = root / ('retrieved-' + name)
+                fetched = subprocess.run(['/usr/bin/python3', '-I', str(cli), '--profile', str(kalyan),
+                                          'attachment', attachment['id'], '--message', approved['id'],
+                                          '--out', str(output)], capture_output=True, text=True, check=False)
+                self.assertEqual(fetched.returncode, 0, fetched.stderr)
+                self.assertEqual(hashlib.sha256(output.read_bytes()).hexdigest(), hashlib.sha256(data).hexdigest())
 
 
 if __name__ == '__main__':

@@ -149,14 +149,14 @@ class Drafts:
         self._validate_source_ref(db, actor, ref)
         return True
 
-    def _writing(self, args):
+    def _writing(self, args, *, mail=False):
         result = {"body": _body(args.get("body", ""))}
         for name in ("attachments", "quotes", "addressees"):
             value = args.get(name, [])
             if not isinstance(value, list):
                 raise Refusal("INVALID_ARGUMENT", "%s must be a list" % name)
             result[name] = value
-        if len(result["attachments"]) > LIMITS["attachment_count"]:
+        if not mail and len(result["attachments"]) > LIMITS["attachment_count"]:
             raise Refusal("TOO_MANY_ATTACHMENTS", "Attachment count exceeds the limit")
         if len(result["addressees"]) > LIMITS["recipients"]:
             raise Refusal("TOO_MANY_RECIPIENTS", "Explicit recipients exceed the limit")
