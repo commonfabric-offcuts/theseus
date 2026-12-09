@@ -43,70 +43,84 @@ test('hosted creation writes the kickoff prompt with the seat and keeps the Core
   assert.equal(result.seat.agent_id, agent.id);
 });
 
-test('topic creation resumes the one recorded participation request', async () => {
-  const values = new Map();
-  const storage = {
-    getItem: key => values.get(key), setItem: (key, value) => values.set(key, value),
-    removeItem: key => values.delete(key),
-  };
-  const agent = { id: 'fixture-agent', name: 'Fixture agent' };
-  const outcome = { id: 'work', version: 4 };
-  const requests = [];
-  const creatorOptions = {
-    bootstrap: { instance_id: 'fixture', actor: 'owner', authority: { authority_id: 'authority', authority_epoch: 'epoch' } },
-    workspace: outcome.id, topicId: 'fixture-topic', storage, id: () => 'request-' + requests.length,
-    read: async (name, target) => {
-      assert.deepEqual([name, target], ['topic', { topic_id: 'fixture-topic' }]);
-      return { topic: { id: 'fixture-topic', version: 7 } };
-    },
-    api: {
-      command: async request => {
-        requests.push(request);
-        let result;
-        switch (request.kind) {
-          case 'workspace.hosted_seat_add':
-            result = { workspace_id: outcome.id, agent, seat_request_id: 'seat-fixture',
-              seat: { id: 'seat-fixture', agent_id: agent.id, role: request.args.role } };
-            break;
-          case 'color.set':
-            result = { actor_id: agent.id, color: request.args.color };
-            break;
-          case 'participation.set':
-            assert.deepEqual(request.target, { topic_id: 'fixture-topic' });
-            assert.equal(request.expected.topic_revision, 7);
-            if (requests.length === 3) throw Error('Connection interrupted');
-            result = { topic_id: 'fixture-topic', actor_id: agent.id, present: true };
-            break;
-          default: assert.fail(request.kind);
-        }
-        return { instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
-          recorded: true, status: 'committed', result };
+for (const entry of ['topic', 'outcome', 'outside', 'hosted setup']) {
+  test(`creation from a saved ${entry} draft resumes the recorded participation request`, async () => {
+    const values = new Map();
+    const storage = {
+      getItem: key => values.get(key), setItem: (key, value) => values.set(key, value),
+      removeItem: key => values.delete(key),
+    };
+    const agent = { id: 'fixture-agent', name: 'Fixture agent' };
+    const outcome = { id: 'work', version: 4 };
+    const primary = entry === 'outside' ? { id: 'other-outcome', version: 3 } : outcome;
+    const topicId = 'fixture-topic';
+    const requests = [], reads = [];
+    const options = {
+      bootstrap: { instance_id: 'fixture', actor: 'owner', authority: { authority_id: 'authority', authority_epoch: 'epoch' } },
+      workspace: outcome.id, storage, id: () => 'request-' + requests.length,
+      read: async (name, target) => {
+        reads.push([name, target]);
+        if (name === 'workspace') return { workspace: outcome };
+        assert.deepEqual([name, target], ['topic', { topic_id: topicId }]);
+        return { topic: { id: topicId, version: 7 } };
       },
-    },
-  };
-  const first = new AgentCreation(creatorOptions);
-  first.begin({ primary: outcome, outcomes: [outcome], program: 'hosted', name: agent.name,
-    roles: [], prompt: '', color: 'moss' });
-  await assert.rejects(first.create(), /Connection interrupted/);
-  const resumed = new AgentCreation(creatorOptions);
-  assert.deepEqual((await resumed.create()).agent, agent);
-  assert.deepEqual(requests.map(request => request.kind),
-    ['workspace.hosted_seat_add', 'color.set', 'participation.set', 'participation.set']);
-  assert.deepEqual(requests[2], requests[3]);
-  assert.equal(new AgentCreation({ ...creatorOptions, topicId: null }).record, null);
-});
-
-test('a topic can resume an earlier outcome draft with its saved scope', () => {
-  const values = new Map();
-  const options = {
-    bootstrap: { instance_id: 'fixture', actor: 'owner', authority: { authority_id: 'authority', authority_epoch: 'epoch' } },
-    workspace: 'work',
-    storage: { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) },
-  };
-  const team = new AgentCreation(options);
-  team.begin({ name: 'Earlier creation' });
-  const resumed = new AgentCreation({ ...options, topicId: 'fixture-topic' });
-  assert.equal(resumed.key, team.key);
-  assert.deepEqual(resumed.record, team.record);
-  assert.equal(resumed.topicId, null);
-});
+      api: {
+        command: async request => {
+          requests.push(request);
+          let result;
+          switch (request.kind) {
+            case 'workspace.hosted_seat_add':
+              result = { workspace_id: primary.id, agent, seat_request_id: 'seat-fixture',
+                seat: { id: 'seat-fixture', agent_id: agent.id, role: request.args.role } };
+              break;
+            case 'color.set':
+              result = { actor_id: agent.id, color: request.args.color };
+              break;
+            case 'workspace.member_set':
+              assert.deepEqual(request.target, { workspace_id: outcome.id });
+              assert.equal(request.expected.workspace_revision, 4);
+              result = { workspace_id: outcome.id, actor_id: agent.id, present: true };
+              break;
+            case 'workspace.hosted_seat_retry':
+              if (requests.filter(row => row.kind === 'workspace.hosted_seat_retry').length === 1) throw Error('Connection interrupted');
+              result = { seat: { id: 'seat-fixture', agent_id: agent.id, state: 'pending' } };
+              break;
+            case 'participation.set':
+              assert.deepEqual(request.target, { topic_id: topicId });
+              assert.equal(request.expected.topic_revision, 7);
+              if (requests.filter(row => row.kind === 'participation.set').length === 1) throw Error('Connection interrupted');
+              result = { topic_id: topicId, actor_id: agent.id, present: true };
+              break;
+            default: assert.fail(request.kind);
+          }
+          return { instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
+            recorded: true, status: 'committed', result };
+        },
+      },
+    };
+    const first = new AgentCreation({ ...options, topicId: entry === 'topic' ? topicId : null });
+    first.begin({ primary, outcomes: [primary], program: 'hosted', name: agent.name,
+      roles: [], prompt: '', color: 'moss' });
+    const setup = entry === 'hosted setup' ? ['workspace.hosted_seat_retry', 'workspace.hosted_seat_retry'] : [];
+    if (setup.length) {
+      await first.create();
+      await assert.rejects(first.step('seat-retry:1', setup[0], { workspace_id: primary.id, seat_request_id: 'seat-fixture' },
+        {}, { seat_revision: 1 }, () => true), /Connection interrupted/);
+    }
+    const fromTopic = new AgentCreation({ ...options, topicId });
+    assert.equal(fromTopic.key, first.key);
+    assert.equal(fromTopic.topicId, topicId);
+    await assert.rejects(fromTopic.create(), /Connection interrupted/);
+    assert.equal(new AgentCreation({ ...options, topicId: 'another-topic' }).record, null);
+    const resumed = new AgentCreation({ ...options, topicId: entry === 'topic' ? topicId : null });
+    assert.equal(resumed.topicId, topicId, 'the saved outcome key carries the exact topic on retry');
+    assert.deepEqual((await resumed.create()).agent, agent);
+    const membership = entry === 'outside' ? ['workspace.member_set'] : [];
+    assert.deepEqual(requests.map(request => request.kind),
+      ['workspace.hosted_seat_add', 'color.set', ...setup, ...membership, 'participation.set', 'participation.set']);
+    if (setup.length) assert.deepEqual(requests[2], requests[3]);
+    assert.deepEqual(requests.at(-2), requests.at(-1));
+    assert.equal(reads.filter(([name]) => name === 'topic').length, 1);
+    if (entry === 'topic') assert.equal(new AgentCreation(options).record, null);
+  });
+}
