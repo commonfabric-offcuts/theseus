@@ -52,10 +52,10 @@ import json
 import os
 import re
 import uuid
-from urllib.parse import urlencode
 
 from .contract import ACTOR_SEAT_ENDED, Refusal, _prefix
 from .database_contention import longest_write
+from .query_links import query_link
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
@@ -898,7 +898,7 @@ class Health:
         state = self._runner_state(db)
         clock_due = self._clock_next_due(db)
         moments = [] if clock_due is None else [clock_due]
-        watch_due = health_watchers.next_due(db, watches)
+        watch_due = health_watchers.next_due(db, watches, now)
         if watch_due is not None:
             moments.append(watch_due if watch_due > now else now + 1000)
         if state["state"] == "running" and state["lease_until_ms"] is not None and state["lease_until_ms"] > now:
@@ -925,11 +925,11 @@ class Health:
             if self._closed(db, topic["workspace_id"]) is not None:
                 continue
             words, source = {
-                "owner_post": ("answered this post after five minutes", "post"),
+                "owner_post": ("answered this post after fifteen minutes", "post"),
                 "cover_refresh": ("refreshed this cover after ten minutes", "dossier"),
                 "message_refresh": ("updated this message after ten minutes", "message"),
             }[row["kind"]]
-            link = "/?" + urlencode({"topic": topic["id"], "message": row["message_id"]})
+            link = query_link({"topic": topic["id"], "message": row["message_id"]})
             verb = "has" if len(agents) == 1 else "have"
             body = f"Health: {_names(agents)} {verb} not {words}. [Open the {source}]({link})."
             db.execute("SAVEPOINT health_watch_notice")

@@ -380,11 +380,17 @@ name in any case (an id wins over a name; a name two members share names
 nobody). The names are read from the start: each is "@" and a word of
 letters, digits, `_`, `.` and `-`, ended by a space, the end, or one of
 `, : ; ! ?` (a `.` ending it is not part of it). The first word that names no
-member ends them, and an @word that names no member is plain text: the
-default stands, and nothing is said of it. The words stay in the message as
-written. Whether it whispers, tells or asks follows the composer's own rule
-(docs/whispers.md): a Tell unless the person presses Whisper or Ask, and a
-reply to a whisper, to its one agent, a whisper.
+member ends them. The composer warns before Send when a leading @word
+matches nobody or matches more than one member. Choose opens To with the
+matching people first. The chosen person replaces the draft's recipients.
+If an ambiguous mention
+follows resolved leading names, the warning explains that those names
+must be removed before using Choose. The warning does not block sending.
+With no resolved leading name, the
+composer uses the names chosen in To or its default audience. The words
+stay in the message as written. Whether it whispers, tells or asks follows
+the composer's own rule (docs/whispers.md): a Tell unless the person presses
+Whisper or Ask, and a reply to a whisper, to its one agent, a whisper.
 
 Choosing a person in the @ picker inserts their registered one-word name
 when it uniquely names them and the team and topic membership are current.
