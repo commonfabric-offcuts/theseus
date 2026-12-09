@@ -10,6 +10,8 @@ import { cardIn } from './fold.mjs';
 const retained = new WeakMap(), adopted = new WeakSet();
 const cardsOf = host => { if (!retained.has(host)) retained.set(host, new Map()); return retained.get(host); };
 
+export const hasPendingSendCards = host => Boolean(retained.get(host)?.size);
+
 // Existing list holds protect reading/writing elsewhere. When focus is on
 // this local card, hold that one card through its canonical stack placement.
 export function keepPendingSendPlace(host, paint, { current = () => true,
