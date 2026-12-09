@@ -1,4 +1,5 @@
 import { cardIn, opened } from './fold.mjs';
+import { raiseWindow } from './floating-window.mjs';
 import { glyph } from './glyphs.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -36,7 +37,6 @@ export class MessageWindows {
     this.coverTearouts = new Map();
     this.coverSheets = new WeakMap();
     this.unrestored = new Map();
-    this.sequence = 0;
     this.listeners = new AbortController();
     const options = { signal: this.listeners.signal };
     for (const surface of [list, layer]) surface.addEventListener('pointerdown', event => this.press(event), options);
@@ -158,9 +158,9 @@ export class MessageWindows {
     for (const index of this.windows.values()) {
       this.win.clearTimeout(index.updateTimer);
       this.clearHeader(index);
+      index.panel.remove();
     }
     this.windows.clear(); this.moved.clear();
-    this.layer.replaceChildren();
   }
 
   suspend() {
@@ -200,16 +200,16 @@ export class MessageWindows {
     return [...this.windows.values()].some(index => index.cover);
   }
 
-  get hasWindows() { return this.windows.size > 0; }
+  get hasWindows() { return this.windows.size > 0 || Boolean(this.layer.querySelector('.image-window')); }
 
   *readingEntries() {
     for (const record of this.moved.values()) if (!record.window.folded) yield record.entry;
   }
 
   readingPanels() {
-    return Array.from(this.windows.values(), ({ panel }) => ({
-      panel, order: Number(panel.style.zIndex), box: panel.getBoundingClientRect(),
-    }));
+    const panels = [...this.windows.values()].map(({ panel }) => panel);
+    panels.push(...this.layer.querySelectorAll('.image-window'));
+    return panels.map(panel => ({ panel, order: Number(panel.style.zIndex), box: panel.getBoundingClientRect() }));
   }
 
   scheduleReading() {
@@ -698,9 +698,7 @@ export class MessageWindows {
   }
 
   front(index) {
-    if (index.panel.style.zIndex === String(this.sequence)) return;
-    index.panel.style.zIndex = String(++this.sequence);
-    this.scheduleReading();
+    if (raiseWindow(this.layer, index.panel)) this.scheduleReading();
   }
 
   raise(id, focus = false) {

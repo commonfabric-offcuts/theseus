@@ -137,6 +137,8 @@ import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
 import { NotebookStarts } from './notebook-start.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
 import { MessageWindows } from './message-windows.mjs';
+import { ImageWindows } from './image-windows.mjs';
+import { configureImageWindows, openImageTab } from './image-window-links.mjs';
 import { teamCardReader, WindowAgentCard } from './window-agent-card.mjs';
 import { dossierRailRow } from './dossier-selection.mjs';
 import { NotebookPassages } from './notebook-passages.mjs';
@@ -150,7 +152,7 @@ import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintRead
 import { captureRecordFolds, animateRecordFolds } from './fold-motion.mjs';
 import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
-import { openThumbnail, paintThumb, setInlineImageRatio } from './image-pick.mjs';
+import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
 import { newestNew } from './stack-order.mjs';
 import { StackFeed } from './stack-feed.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -185,10 +187,10 @@ let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitl
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
-let topicAgents = null, windowAgentCard = null;
+let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
@@ -1450,7 +1452,8 @@ function drawCoverPayloadImage(attachment, messageId, topicId) {
     if (!available()) return null;
     const media = await api.media(bootstrap.instance_id, attachment, source, { messagePicture: true });
     return available() && media.inline ? media.blob : null;
-  }, undefined, { alt: 'Open ' + (attachment.name || 'payload image'), cardControl: true });
+  }, undefined, { alt: 'Open ' + (attachment.name || 'payload image'), cardControl: true,
+    imageSource: { attachment, source_ref: source, topic_id: topicId } });
   bindAttachmentMenu(host, { ...attachmentActions({ attachment, source, topicId, api,
     instanceId: bootstrap.instance_id, current: available, notice: () => {}, inline: true }),
     anchor: () => host.querySelector('img') });
@@ -1535,13 +1538,15 @@ function readerPicture(attachment, sourceRef, current, notice, topicId = topic?.
   }, image => {
     host.prepend(image);
     setInlineImageRatio(image);
-  }, { alt: name });
+  }, { alt: name, imageSource: { attachment, source_ref: sourceRef, topic_id: topicId } });
   const retry = button(`Retry ${name}`, paint);
   retry.classList.add('reader-picture-retry');
   const open = node('button', 'Open in new tab', 'reader-picture-open');
   open.type = 'button';
   open.onclick = event => {
-    if (available()) openThumbnail(host.querySelector('img'), event);
+    if (!available()) return;
+    if (sourceRef?.kind === 'message') openImageTab({ attachment, source_ref: sourceRef }, open);
+    else openThumbnail(host.querySelector('img'), event);
   };
   host.append(retry, open);
   bindAttachmentMenu(host, { ...attachmentActions({ attachment, source: sourceRef, topicId, api,
@@ -2473,7 +2478,7 @@ const messageCards = {
       paintReleaseCard(card, item);
       // Its images as thumbnails after its words, each read through the message (card-images.mjs, item 474).
       if (adoption) adoptCardImages(card, item, cardImageBytes(item.id));
-      paintCardImages(card, item, cardImageBytes(item.id));
+      paintCardImages(card, item, cardImageBytes(item.id), true);
       bindCardImageMenus(card, item);
       // A message between others is one quiet line that opens its card.
       const entry = betweenOthers(item, bootstrap.actor, bootstrap.actor_kind) ? foldCard(card, item, document) : card;
@@ -3165,7 +3170,7 @@ function drawFeed(on, ...parts) {
     stackFeed.shelf?.setAvailable(on);
   }
   for (const id of ['messages', 'topic-people', ...parts]) $(id).hidden = !on;
-  if (messageWindows) messageWindows.layer.hidden = !on;
+  $('message-windows').toggleAttribute('data-feed-hidden', !on);
   if (!on && windowGapHost) windowGapHost.hidden = true;
   reader?.keepReplyVisible();
   if (on) paintStarredStatus(); else $('starred-status').hidden = true;
@@ -5379,7 +5384,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
       else if (cue && !item.preview) cue.remove();
       else if (cue) { cue.textContent = CUE; cue.hidden = false; }
     }
-    paintCardImages(card, item, cardImageBytes(id));
+    paintCardImages(card, item, cardImageBytes(id), true);
     bindCardImageMenus(card, item);
     paintCardDocuments(card, item);
     paintReleaseCard(card, item);
@@ -6030,6 +6035,7 @@ function placeUpdateStatus(dialog) {
 }
 function updateStatus(state) {
   if (state.kind === 'authority') {
+    imageWindows?.clear();
     closeWindowAgentCard();
     if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
     ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear();
@@ -6057,6 +6063,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     closeWindowAgentCard();
     closeTopicAgents(false, true);
     topicUnavailable = true; ++listAccessEpoch;
+    imageWindows?.clear();
     topicSharedLinks?.refresh({ clear: true });
     dossierHeads?.invalidate();
     openDossiers?.clear();
@@ -6456,6 +6463,7 @@ async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
   const first = !api.signedOut;
   api.signedOut = true;
+  imageWindows?.clear();
   if (reader?.pendingSource) reader.finishClose();
   stopPeopleAdminSessionCheck?.();
   peopleAdminPage?.leave();
@@ -6545,7 +6553,14 @@ function holdOpeningReads(reads) {
 let openingBackground;
 let startup = null;
 function start() {
-  if (!startup) startup = initialize().then(() => { notebookDeleting?.start(); }).catch(error => {
+  if (!startup) startup = initialize().then(() => {
+    notebookDeleting?.start();
+    if (!retired && document.body.dataset.ready === 'true') {
+      const route = shell.route();
+      if (['topic', 'conversation', 'team', 'workspace'].includes(route?.kind))
+        window.requestAnimationFrame(() => { if (imageWindowsCurrent()) imageWindowsForPage().restore(); });
+    }
+  }).catch(error => {
     openingBackground?.cancel();
     throw error;
   }).finally(() => { startup = null; });
@@ -6650,6 +6665,11 @@ async function initialize() {
     makeRule: (id, topicId, button, quote) => run(() => askFromCover(id, topicId, button, quote, 'tony-hands')),
     sendChoices: sendCoverChoices, useExample: bootstrap.actor_kind === 'human' ? useCoverAsExample : null });
   configureAttachmentMenus(messageAttachmentMenuActions);
+  configureImageWindows((ref, opener) => {
+    // Keep a separate editing sheet open with its writing and choices intact.
+    if (opener.closest('dialog:modal:not(#reader, .agent-card-output-sheet)')) openImageTab(ref, opener);
+    else run(() => openImageWindow(ref, opener));
+  });
   configureCoverRefresh(() => ({ api, bootstrap: { ...bootstrap, authority: registry?.runtime.current ?? bootstrap.authority },
     changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
   shareLinksFrom(bootstrap.links?.origin);
@@ -9225,6 +9245,59 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   if (creation && current()) await page.openCreation();
   if (outside && current() && document.activeElement === page.back) page.additions.focus();
 }
+function imageWindowsCurrent() {
+  return !retired && !shell.peopleFenced && !api.signedOut && !topicUnavailable &&
+    (!registry || !registry.disposed && !authorityReviewPending());
+}
+
+function imageWindowsForPage() {
+  if (imageWindows) return imageWindows;
+  const route = shell.route();
+  const current = imageWindows = new ImageWindows({
+    layer: $('message-windows'), scope: topic ? 'topic:' + topic.id : JSON.stringify([route.kind, route.id, route.member]),
+    current: imageWindowsCurrent, nameOf: displayActor, changed: () => messageWindows?.scheduleReading(),
+    handles: { api, bootstrap, view: pipelineView, inTurn: job => readInTurn(job, { first: true }) },
+    openMessage: (destination, opener) => run(() => openDestination(destination, 'the image’s message', opener)),
+  });
+  const refresh = reloader(() => current.refresh());
+  stopImageUpdates = live?.listen(event => {
+    if (event.kind === 'refused') current.clear();
+    else if (refreshesContent(event) && document.visibilityState === 'visible') void refresh();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void refresh();
+  }, { signal: current.listeners.signal });
+  return current;
+}
+
+async function openImageWindow(ref, opener) {
+  if (!imageWindowsCurrent()) return;
+  const windows = imageWindowsForPage();
+  if (!windows.desktop.matches) {
+    const target = { kind: 'image', id: ref.attachment.id, message: ref.source_ref.id };
+    return openDestination(target, 'the image', opener);
+  }
+  const dialog = opener.closest('dialog[open]');
+  let returnTo = opener;
+  if (dialog && dialog === reader?.dialog) {
+    await reader.close('parent');
+    if (dialog.open || !imageWindowsCurrent()) return;
+    returnTo = document.activeElement;
+  } else if (dialog?.classList.contains('agent-card-output-sheet')) {
+    await new Promise(resolve => {
+      dialog.addEventListener('close', resolve, { once: true });
+      dialog.close();
+    });
+    returnTo = document.activeElement;
+  }
+  if (opener.closest('#things') && $('main').inert) {
+    panes.things?.close(true);
+    returnTo = document.activeElement;
+  }
+  windows.restore();
+  windows.open(ref, returnTo);
+}
+
 // A copied image address rechecks its source before showing verified bytes.
 async function initializeImagePage(route) {
   drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');

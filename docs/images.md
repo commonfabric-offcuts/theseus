@@ -57,35 +57,32 @@ would have so little room that their lines change as Check confirmation or
 Retry upload comes in before Remove, and the row would grow or shrink under a
 finger; without one, the row lays out as it did before thumbnails.
 
-## Opening a thumbnail (651)
+## Opening images
 
-Clicking, tapping or pressing Return on a rail or Reader thumbnail opens that
-image in a new tab. The new tab uses the exact bytes
-already displayed, with no opener and no new media read; the original page,
-writing and destination stay put. A thumbnail with no image to show opens
-nothing. Access checks, queued reads and disposal of the page's image bytes
-stay with the existing thumbnail loader.
+A message image opens in a floating window on a desktop with a fine pointer.
+This works from a message or its Reader, a cover, Files, and an agent’s Outputs.
+A phone or coarse pointer opens the full-screen image page. Command-click,
+Ctrl-click, and middle-click open that page in a new tab. The image address
+names its attachment and message, which the viewer checks before showing bytes.
+A picture inside an active composer sheet opens in a new tab, leaving the
+composer open with its writing.
 
-Message cards (including dossiers and the Conversation) and Notebook cards
-expand their thumbnails in place on the first click, tap, Return or Space.
-Click, tap or press Return on the expanded image to open it in a new tab.
-Space on that image, **Fold**, or Escape on an image control brings back the
-thumbnail and returns focus to it. The rest of the thumbnails open directly in a new tab,
-including in the right rail, the Reader, the composer's chosen images and
-`#img`. In `#img`, the image opens; pressing the
-row's words or choosing with the writing's arrows and Return still adds it.
-In a composer's strip, the existing press also opens the image's choices in
-place, so Remove, confirmation and retry remain available on return to the
-writing. Verified-image Open controls and clickable Notebook pictures use thumbnails. See [Notebook Cards](decks.md) for expansion, link and focus behavior.
+Click the window’s header to fold or unfold it. Drag the header to move it and
+drag the lower-right grip to resize it. A press raises the window, and the page
+remembers its size, position and fold. Double-click the picture or use the
+footer’s **Fit** button to show it at actual size. Drag the picture at actual
+size to pan it. **Open message** returns to its source.
 
-`tests/thumbnail_open_native.mjs`, called by `tests/reader_compose_native.mjs`
-(`native-compose`, cases containing “item 651”), presses these surfaces in
-Chromium and WebKit at 320, 375, 390 and laptop widths, light and dark. Its
-composer component probes use production `imageChoices` and `paintImageRows`
-for ready, uploading, refused device save, confirmation, retry, download,
-read-only, empty and failed/refused image reads. Full-page cases separately
-check writing and destination in both composers. Applied source mutations and
-restored controls run inside the same authorized check.
+Notebook cards expand their images in place. Pictures being added to writing
+can still open in a separate tab. In `#img`, pressing the row’s words or using
+the writing’s arrows and Return adds a copy. Pressing a composer thumbnail
+also opens its choices in place for Remove, confirmation and retry.
+See [Notebook Cards](decks.md) for expansion, link and focus behavior.
+
+`tests/floating_image_windows_710_native.mjs` checks image windows and fallback
+navigation with real pointer gestures. `tests/thumbnail_open_native.mjs` covers
+images in the composers, including ready, uploading, refused device save,
+confirmation, retry, download, read-only, empty and refused reads.
 
 ## The view: `topic_images`
 

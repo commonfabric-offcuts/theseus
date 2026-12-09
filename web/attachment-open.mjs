@@ -110,7 +110,7 @@ export function paintSentAttachmentTiles(strip, attachments, options) {
         if (!current()) return null;
         const media = await api.media(instanceId, attachment, source, { messagePicture: true });
         return current() && media.inline ? media.blob : null;
-      }, undefined, { alt: attachment.name });
+      }, undefined, { alt: attachment.name, imageSource: { attachment, source_ref: source, topic_id: options.topicId } });
       bindAttachmentMenu(host, { ...attachmentActions({ ...options, attachment, inline: true }),
         anchor: () => host.querySelector('img') });
     } else {

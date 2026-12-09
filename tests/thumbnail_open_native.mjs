@@ -26,6 +26,41 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
     await p.locator(selector).first().evaluate(image => image.scrollIntoView({ block: 'nearest', behavior: 'instant' }));
     await until(p, s => { const i = document.querySelector(s); return i && !i.hidden && i.complete && i.naturalWidth > 0; }, 'the thumbnail decoded', selector, 15000);
   };
+  const verifyPixels = async (p, selector) => {
+    const matches = await p.locator(selector).first().evaluate(async (actual, png) => {
+      await actual.decode();
+      const expected = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: 'image/png' }));
+      const pixels = image => {
+        const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth ?? image.width; canvas.height = image.naturalHeight ?? image.height;
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0);
+        return context.getImageData(0, 0, canvas.width, canvas.height).data;
+      };
+      const a = pixels(actual), b = pixels(expected); expected.close();
+      return a.length === b.length && a.every((value, index) => value === b[index]);
+    }, png.toString('base64'));
+    assert.equal(matches, true, 'the opened image shows the exact verified pixels');
+  };
+  const openSent = async (p, selector, key = false) => {
+    const before = p.url();
+    if (key) {
+      await p.locator(selector).first().focus();
+      await p.keyboard.press('Enter');
+    } else await press(p, selector);
+    if (p.touch) {
+      try { await p.locator('#image-page img').waitFor({ timeout: 5000 }); }
+      catch (error) { assert.fail('The thumbnail opens the full-screen viewer: ' + error.message); }
+      assert.ok(new URL(p.url()).searchParams.get('image'));
+      await verifyPixels(p, '#image-page img');
+      await p.goto(before);
+      await p.locator('body[data-ready=true]').waitFor();
+    } else {
+      await p.locator('.image-window img').waitFor({ timeout: 5000 });
+      await verifyPixels(p, '.image-window img');
+      assert.equal(p.url(), before);
+      await p.locator('.image-window').getByRole('button', { name: 'Close window' }).click();
+    }
+  };
   const openImage = async (p, selector, key = false) => {
     const src = await p.locator(selector).first().evaluate(el => (el.matches('img') ? el : el.parentElement.querySelector('img.image-thumb')).src);
     const TOUCH_PX_TOLERANCE = .5;
@@ -52,20 +87,7 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
     const tab = outcome.value;
     await tab.waitForLoadState('domcontentloaded');
     assert.equal(tab.url(), src, 'the tab opens exactly the displayed image');
-    // Image documents inherit connect-src, which deliberately admits no blob
-    // fetch. Compare the decoded pixels without weakening the page's CSP.
-    const pixelsMatch = await tab.evaluate(async png => {
-      const actual = document.images[0]; await actual.decode();
-      const expected = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: 'image/png' }));
-      const pixels = image => {
-        const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth ?? image.width; canvas.height = image.naturalHeight ?? image.height;
-        const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
-        return context.getImageData(0, 0, canvas.width, canvas.height).data;
-      };
-      const a = pixels(actual), b = pixels(expected); expected.close();
-      return a.length === b.length && a.every((value, index) => value === b[index]);
-    }, png.toString('base64'));
-    assert.equal(pixelsMatch, true, 'the opened image shows the exact verified pixels');
+    await verifyPixels(tab, 'img');
     assert.ok(!(await tab.content()).includes('Exact writing'), 'no writing or private note is copied into the image tab');
     assert.equal(p.url(), before, 'the original destination stays put');
     assert.equal(p.ctx.pages().length, tabs + 1, 'one gesture opens exactly one tab');
@@ -81,9 +103,10 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
       const selector = `.message-card[data-id="${reply}"] .image-thumb`;
       await ready(p, selector);
       await picture(p, 'item-651-dossier-before-press');
-      await openImage(p, selector);
+      await openSent(p, selector);
       assert.equal(await p.locator('#reader').evaluate(d => d.open), false, 'the thumbnail does not open the Reader');
-      await openImage(p, selector, true);
+      await ready(p, selector);
+      await openSent(p, selector, true);
       assert.equal(await p.locator('#reader').evaluate(d => d.open), false, 'Return on the thumbnail does not open the Reader');
       await close(p);
     });
@@ -102,7 +125,7 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
       await close(p);
     });
 
-    await check(`item 651 ${label}: rail thumbnail opens its image and keeps the topic`, async () => {
+    await check(`item 651 ${label}: rail thumbnail opens its exact image`, async () => {
       const p = await page(shape, scheme, `/?topic=${topic}`);
       if (p.touch) await press(p, '#things-open');
       const summary = '.things-sec[data-key=images] > summary';
@@ -111,7 +134,7 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
       const selector = '.things-thumbs .image-thumb';
       await ready(p, selector);
       await picture(p, 'item-651-rail');
-      await openImage(p, selector);
+      await openSent(p, selector);
       assert.equal(await p.locator('#reader').evaluate(d => d.open), false, 'opening an image does not follow its message link');
       await close(p);
     });
@@ -209,15 +232,15 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
   const mutations = [];
   await runCases();
   const breaks = [
-    { name: 'no-new-tab', file: 'web/image-pick.mjs', from: "window.open(image.src, '_blank', 'noopener');", to: 'void image.src;', expected: /thumbnail opens a new tab/, target: 'card' },
+    { name: 'no-new-tab', file: 'web/image-pick.mjs', from: "window.open(image.src, '_blank', 'noopener');", to: 'void image.src;', expected: /thumbnail opens a new tab/, target: 'notebook' },
     { name: 'strip-not-forwarded', file: 'web/image-rows.mjs', from: "openThumbnail(row.querySelector(':scope > img.image-thumb'), event);", to: 'void event;', expected: /thumbnail opens a new tab/, target: 'strip' },
     { name: 'no-keyboard-open', file: 'web/image-pick.mjs',
-      from: "if (event.key === 'Enter') openThumbnail(image, event);\n    else if (cardControl && event.key === ' ') openThumbnail(image, event);",
-      to: "if (cardControl && event.key === ' ') openThumbnail(image, event);", expected: /thumbnail opens a new tab/, target: 'key' },
+      from: "if (event.key === 'Enter' || cardControl && event.key === ' ') {",
+      to: "if (cardControl && event.key === ' ') {", expected: /thumbnail opens the full-screen viewer/i, target: 'key' },
     { name: 'first-touch-intercepted-mutant', file: 'web/message-menu.mjs',
       from: "if (event.target.closest?.('[data-card-image-control]')) return;",
       to: "if (this.touch && event.target.closest?.('[data-card-image-control]')) { event.preventDefault(); event.stopPropagation(); return; }",
-      expected: /thumbnail opens a new tab/, target: 'card' },
+      expected: /thumbnail opens the full-screen viewer/i, target: 'card' },
     { name: 'thumbnail-edits-card', file: 'web/image-pick.mjs', from: 'event?.preventDefault(); event?.stopPropagation();', to: 'event?.preventDefault();', expected: /the thumbnail does not edit its card/, target: 'parent' },
   ];
   for (const mutation of breaks) await check(`item 651 applied mutant ${mutation.name} and restored source`, async () => {
@@ -229,7 +252,8 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
       await writeFile(file, changed);
       assert.equal(await readFile(file, 'utf8'), changed, 'the mutation was actually written');
       await control({ method: 'server_stop' }); await control({ method: 'server_start' });
-      p = await page('phone-320', 'light', mutation.target === 'parent' ? `/?cards=${note}` : `/?topic=${topic}`);
+      const card = ['parent', 'notebook'].includes(mutation.target);
+      p = await page('phone-320', 'light', card ? `/?cards=${note}` : `/?topic=${topic}`);
       const served = await p.request.get(facts.origin + '/' + mutation.file.slice(4));
       assert.equal(hash(await served.body()), hash(changed), 'the browser server snapshots the applied mutation');
       try {
@@ -240,13 +264,13 @@ export async function thumbnailChecks({ check, page, press, until, picture, clos
           await (await chooser).setFiles({ name: 'landscape.png', mimeType: 'image/png', buffer: png });
           await ready(p, '#inline-attachments .image-thumb');
           await openImage(p, '#inline-attachments .image-open');
-        } else if (mutation.target === 'parent') {
+        } else if (card) {
           const selector = '.deck-image .image-thumb'; await ready(p, selector);
           await openImage(p, selector);
           assert.equal(await p.locator('.deck-writing').count(), 0, 'the thumbnail does not edit its card');
         } else {
           const selector = `.message-card[data-id="${reply}"] .image-thumb`; await ready(p, selector);
-            await openImage(p, selector, mutation.target === 'key');
+          await openSent(p, selector, mutation.target === 'key');
         }
       } catch (error) { failure = error; }
       assert.ok(failure, 'the applied mutation must fail its behavioral check');
