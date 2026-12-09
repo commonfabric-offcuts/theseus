@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output] = process.argv.slice(2);
+const [output, engine = 'chromium', select = '.'] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
-const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const browserType = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE)[engine];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const commit = async request => {
@@ -40,12 +40,18 @@ async function pinGeometry(panel) {
     const body = window.querySelector('.message-window-body');
     const rowBox = row.getBoundingClientRect(), panelBox = window.getBoundingClientRect();
     const divider = row.closest('.cover-header') ?? row;
+    const bandBox = divider.getBoundingClientRect();
     const refresh = row.querySelector('.message-window-update, .cover-refresh-glyph');
     const refreshBox = refresh?.getBoundingClientRect();
     return {
       y: rowBox.top - panelBox.top,
       height: rowBox.height,
+      bandTop: bandBox.top - panelBox.top,
+      bandWidth: bandBox.width,
+      panelWidth: panelBox.width,
+      bodyBelowBand: body.getBoundingClientRect().top - bandBox.bottom,
       scroll: body.scrollTop,
+      extent: body.scrollHeight - body.clientHeight,
       background: getComputedStyle(divider).backgroundColor,
       line: row.classList.contains('message-window-legacy-open')
         ? getComputedStyle(row, '::after').visibility : getComputedStyle(divider).boxShadow,
@@ -59,9 +65,10 @@ async function pinGeometry(panel) {
 let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  browser = await browserType.launch({ executablePath: engine === 'webkit' ? process.env.AIM_WEBKIT : process.env.AIM_CHROME });
   for (const theme of ['light', 'dark']) for (const width of [288, 400]) for (const kind of ['message', 'cover', 'legacy']) {
     const variant = `${theme}-${width}-${kind}`;
+    if (!new RegExp(select).test(variant)) continue;
     const topic = 'pinned-header-' + variant;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop plan' }] });
     const post = (label, body, parent) => commit({
@@ -114,9 +121,35 @@ try {
       const top = await pinGeometry(panel);
       assert.equal(top.scroll, 0);
       assert.ok(top.hit);
+      assert.equal(top.bandTop, 0, 'the band starts at the panel edge');
+      assert.equal(top.bandWidth, top.panelWidth, 'the band spans the panel, including its gutters');
+      assert.ok(Math.abs(top.bodyBelowBand) <= 1, 'the scrolling replies are clipped below the band');
+      const scrollSamples = panel.evaluate(window => new Promise(resolve => {
+        const start = performance.now(), samples = [];
+        const row = window.querySelector('.message-window-header');
+        const body = window.querySelector('.message-window-body');
+        function frame(at) {
+          samples.push([body.scrollTop, row.getBoundingClientRect().top - window.getBoundingClientRect().top]);
+          if (at - start < 750) requestAnimationFrame(frame);
+          else resolve(samples);
+        }
+        requestAnimationFrame(frame);
+      }));
+      const bodyBox = await body.boundingBox();
+      await page.mouse.move(bodyBox.x + bodyBox.width / 2, bodyBox.y + bodyBox.height / 2);
+      for (let flick = 0; flick < 4; flick++) await page.mouse.wheel(0, 750);
+      const samples = await scrollSamples;
+      assert.ok(samples.some(([scroll]) => scroll > 0), 'native wheels scroll the body');
+      assert.ok(samples.every(([, y]) => Math.abs(y - top.y) <= 1), 'the row stays pinned during fast scrolling');
+      await writeFile(join(output, variant + '-scroll.json'), JSON.stringify({
+        engine, samples: samples.map(([scrollTop, headerTop]) => ({ scrollTop, headerTop })),
+      }) + '\n');
       await body.evaluate(node => { node.scrollTop = node.scrollHeight; });
       await page.waitForFunction(panel => panel.querySelector('.message-window-body').scrollTop > 500,
         await panel.elementHandle());
+      // The reader can mark newly visible replies and change their heights.
+      await page.waitForLoadState('networkidle');
+      await body.evaluate(node => { node.scrollTop = node.scrollHeight; });
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const bottom = await pinGeometry(panel);
       assert.ok(Math.abs(top.y - bottom.y) <= 1, `${variant}: row follows the window top (top ${top.y}, bottom ${bottom.y})`);
@@ -130,14 +163,28 @@ try {
       const moved = await panel.boundingBox();
       assert.equal(Math.round(moved.x - before.x), before.x > 640 ? -30 : 30);
       assert.equal(Math.round(moved.y - before.y), 12);
+      const afterDrag = await pinGeometry(panel);
+      assert.ok(Math.abs(afterDrag.scroll - afterDrag.extent) <= 1, 'dragging leaves the last reply at the bottom');
       const more = await panel.locator('.message-window-header .message-window-more').boundingBox();
       await page.mouse.click(more.x + more.width / 2, more.y + more.height / 2);
       const menu = page.locator('.message-menu-list');
       await menu.waitFor();
+      assert.equal((await pinGeometry(panel)).scroll, afterDrag.scroll, 'opening More does not change the scroll position');
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'hidden' });
-      assert.equal((await pinGeometry(panel)).scroll, bottom.scroll, 'using More does not change the scroll position');
+      assert.equal((await pinGeometry(panel)).scroll, afterDrag.scroll, 'using More does not change the scroll position');
       await page.screenshot({ path: join(output, variant + '-bottom.png') });
+      await panel.locator('.message-window-header .message-window-title').press('Enter');
+      const expand = panel.getByRole('button', { name: /Expand .* window/ });
+      await expand.waitFor();
+      assert.equal(await body.isVisible(), false);
+      await expand.press('Enter');
+      await body.waitFor();
+      const unfolded = await pinGeometry(panel);
+      assert.ok(unfolded.hit);
+      assert.equal(unfolded.y, top.y, 'folding and opening never displaces the row');
+      assert.equal(unfolded.line, unfolded.scroll > 0 ? bottom.line : top.line,
+        'the divider follows the scroll position after unfolding');
       await body.evaluate(node => { node.scrollTop = 0; });
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const returned = await pinGeometry(panel);

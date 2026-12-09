@@ -54,10 +54,7 @@ export class MessageWindows {
     this.layer.addEventListener('scroll', event => {
       const body = event.target;
       if (!body.classList?.contains('message-window-body')) return;
-      // Keep the live row inside its card while compensating for the outer scroll.
-      const offset = Math.max(0, body.scrollTop);
-      body.style.setProperty('--message-window-scroll', offset + 'px');
-      body.parentElement.toggleAttribute('data-window-scrolled', offset > 0);
+      this.syncScrollLine(body);
       this.scheduleReading();
     }, { ...options, capture: true, passive: true });
     this.layer.addEventListener('focusin', event => {
@@ -924,6 +921,11 @@ export class MessageWindows {
     index.width = clamp(index.width, index.minWidth, this.win.innerWidth - 16);
     index.panel.style.width = index.width + 'px';
     index.panel.style.height = !index.folded && index.height !== null ? index.height + 'px' : '';
+    this.syncScrollLine(index.body);
+  }
+
+  syncScrollLine(body) {
+    body.parentElement.toggleAttribute('data-window-scrolled', body.scrollTop > 0);
   }
 
   position(index, x, y, fully = false, box = index.panel.getBoundingClientRect()) {

@@ -1548,6 +1548,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   position:absolute;inset:0 auto auto 0;display:grid;
   grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;
   max-height:calc(100vh - var(--message-window-top, 0px) - 8px);
+  transform:translate(0);
   pointer-events:auto;overflow:hidden;border-radius:.72rem;
   box-shadow:0 .65rem 1.5rem #0007
 }
@@ -1559,7 +1560,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 }
 .message-card>.message-author.message-window-header{
   display:flex;flex-wrap:nowrap;align-items:center;column-gap:.3rem;min-height:28px;
-  position:relative;inset-block-start:var(--message-window-scroll,0px);z-index:1;background:inherit
+  margin:0
 }
 .message-author.message-window-header>:is(.author-name,.delegated-for){
   flex:1 0 2ch;min-width:0;max-inline-size:max-content;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
@@ -1574,15 +1575,21 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
 }
 .cover-header-content.message-window-header>.cover-status{flex:none;white-space:nowrap}
-.message-window-body>.dossier-cover>.cover-header:has(.message-window-header){
-  position:relative;inset-block-start:var(--message-window-scroll,0px);z-index:1;background:inherit;
-  border-block-end-color:transparent
+/* The transformed panel contains the live header's fixed box. The first
+   grid row reserves its space, while the original card still owns its controls. */
+.message-window:has(>.message-window-body .message-window-header){
+  --message-window-band-height:calc(28px + .9rem);
+  grid-template-rows:var(--message-window-band-height) minmax(0,1fr) auto
 }
-.message-window[data-window-scrolled] :is(.message-card>.message-author.message-window-header,
-  .dossier-cover>.cover-header:has(.message-window-header)){box-shadow:0 1px var(--line)}
-.message-window[data-window-scrolled] :is(.message-card>.message-author.message-window-header,
-  .dossier-cover>.cover-header:has(.message-window-header))::before{
-  content:'';position:absolute;inset:auto -1.75rem 100%;block-size:1.75rem;background:inherit
+.message-window-body :is(.message-card>.message-author.message-window-header,
+  .dossier-cover>.cover-header:has(.message-window-header)){
+  position:fixed;inset:0 0 auto;z-index:2;block-size:var(--message-window-band-height);
+  padding:.45rem .65rem;background:inherit;box-sizing:border-box
+}
+.message-window-body>.dossier-cover>.cover-header:has(.message-window-header){border-block-end:0}
+.message-window[data-window-scrolled]>.message-window-body
+  :is(.message-card>.message-author.message-window-header,.dossier-cover>.cover-header:has(.message-window-header)){
+  box-shadow:0 1px var(--line)
 }
 .message-window-cover-credit{display:none}
 .message-window-legacy-open{
