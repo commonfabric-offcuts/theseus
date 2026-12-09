@@ -1,5 +1,5 @@
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
-import { paintAddress } from './people.mjs';
+import { paintAddress, paintVisitorAddresses } from './people.mjs';
 import { recipientChoices, writingState, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
@@ -272,6 +272,8 @@ export class InlineComposer {
     const note = this.kind === 'note-card' && !conversing, busy = this.pageBusy() || conversing && this.conversation.sending;
     const active = this.admits(), writable = active && this.callbacks.writable?.(this.editor) !== false;
     const state = writingState(this.editor, { active, writable, note, status: this.callbacks.status, sign: this.callbacks.sign });
+    if (note && this.noteTarget && !this.editor.draft.body.trim() && !this.editor.draft.attachments.length)
+      state.sendDisabled = true;
     const barrier = note && imageBarrier(this.editor);
     if (barrier) { state.sendDisabled = true; state.message = barrier; state.sign = ''; }
     state.sendDisabled ||= Boolean(busy || (note && (this.noteDestinationUnconfirmed() || this.callbacks.notebook?.mayWrite !== true ||
@@ -510,6 +512,25 @@ export class InlineComposer {
       (editor.uploadState?.revision ?? 0) === job.uploadVersion && !editor.imageReservation && !editor.imageStorageError &&
       JSON.stringify(editor.draft.attachments) === JSON.stringify(job.attachments);
   }
+  async moveNoteToPage(job) {
+    const { editor, scope, body, attachments, images } = job;
+    const p = this.presentation;
+    const clear = async () => {
+      if (!this.admits(p, editor) || !this.pageUnchanged(job)) return;
+      const empty = () => editor.edit({ body: '', attachments: [], caret: { start: 0, end: 0, direction: 'none' } });
+      if (images.length) {
+        if (!await this.callbacks.uploads(editor).consume(images.map(image => image.selection), () => this.pageUnchanged(job), empty)) return;
+      } else empty();
+      await this.callbacks.edit(editor, p);
+      if (this.admits(p, editor)) this.drawEditor();
+    };
+    const opener = this.bar.opener ?? this.root.ownerDocument.getElementById('new-message');
+    const draft = this.callbacks.notebook.start(scope, { opener, words: body, attachments, images, accepted: clear });
+    if (!draft) return;
+    this.bar.fold();
+    if (this.sheet.open) this.sheet.close();
+    draft.focus();
+  }
   async startPage() {
     const editor = this.editor, kind = this.kind, body = editor.draft.body, target = this.noteTarget;
     const jobs = this.pageJobs(editor);
@@ -520,6 +541,10 @@ export class InlineComposer {
       selection: image.selection_id, id: image.association.media_id, name: image.ready_descriptor.name }));
     let job = jobs.find(job => job.target === target && job.body === body && job.kind === kind && job.cycle === editor.clientCycleId && JSON.stringify(job.attachments) === JSON.stringify(attachments));
     if (job?.id) return this.finishPage(job);
+    if (!job && !target && this.callbacks.notebook.start) return this.moveNoteToPage({
+      editor, body, attachments, images, scope: { kind: 'topic', id: editor.context.topicId },
+      version: editor.localVersion, cycle: editor.clientCycleId, uploadVersion: editor.uploadState?.revision ?? 0,
+    }).catch(error => this.notice(error));
     if (!job) {
       const writing = notebookWriting(body, kind, images);
       job = { editor, body, kind, target, attachments, images, title: writing.title, words: writing.body, cardWords: writing.card, scope: { kind: 'topic', id: editor.context.topicId } };
@@ -670,7 +695,8 @@ export class InlineComposer {
     const people = mentionMatches.length ? [...mentionMatches, ...offered] : offered;
     paintAddress(this.$('recipient-chips'), this.$('recipient-input'), { people,
       nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded,
-      named: recipientChoices(editor.draft.addressees).map(({ name }) => name), reach: this.callbacks.reach, remove: off,
+      named: recipientChoices(editor.draft.addressees).map(({ name }) => name), reach: this.callbacks.reach,
+      topicId: editor.context?.topicId, remove: off,
       toggle: (name, on) => mentionMatches.includes(name) ? this.addName(name, true) : on ? this.addName(name) : off(name),
       summary: { host: this.naming.named, opener: this.naming.opener } });
     this.callbacks.recipientsPainted?.(editor.draft.addressees);
@@ -686,11 +712,20 @@ export class InlineComposer {
     if (editor && report) return addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees, report);
     return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees) : [];
   }
+  visitorAddresses(editor, names) {
+    if (!this.callbacks.reach) return null;
+    const named = names ?? addressedTo(editor.draft.body, this.members(editor),
+      editor.draft.addressees.filter(id => !editor.offered?.includes(id)));
+    return paintVisitorAddresses(this.$('visitor-addresses'), this.field, named, {
+      reach: this.callbacks.reach, topicId: editor?.context?.topicId, nameOf: this.callbacks.actorLabel,
+    });
+  }
   // Whisper, Tell or Ask (whisper-choice.mjs), and who will see it, above the writing.
   paintChoice(readOnly = this.state().readOnly) {
     const editor = this.editor;
     if (!editor || this.mode === 'conversation' || this.kind && this.kind !== 'message') {
       this.input?.paintMentionProblem(null);
+      this.visitorAddresses?.(editor, []);
       if (editor) this.paintKind();
       return;
     }
@@ -699,6 +734,7 @@ export class InlineComposer {
       matches => this.bar.openMentionChoices(matches, () => { if (this.editor) this.paintRecipients(); }));
     if (day) report(null);
     const names = day ? [day.id] : this.names(editor, report);
+    this.visitorAddresses?.(editor, day || readOnly ? [] : undefined);
     paintChoice(this.$('intent-row'), { draft: day ? { ...editor.draft, intent: 'tell', whisper: false } : editor.draft,
       names, kindOf: this.kindOf,
       nameOf: this.callbacks.actorLabel,
@@ -891,6 +927,8 @@ export class InlineComposer {
     if (this.kind && this.kind !== 'message') return this.startPage();
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).
     if (this.bar.holdSend()) return;
+    const addVisitor = !this.agentDay && this.visitorAddresses?.(editor);
+    if (addVisitor) { addVisitor.focus(); return; }
     if (this.agentDay && editor.draft.body.trimStart().startsWith('@')) {
       this.notice('Start with the message text. This form already addresses the agent.', p, editor);
       return;

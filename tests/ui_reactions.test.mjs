@@ -90,9 +90,9 @@ test('a go-ahead ask offers the person it asks ✅ and 🚫, marks their answer,
   };
   assert.deepEqual(paint(ask(), 'tony'), [['reaction-choice', '✅ Go ahead', 'yes'], ['reaction-choice', "🚫 Don't", 'no']]);
   assert.deepEqual(paint(ask({ answers: [{ actor_id: 'tony', answer: 'no' }] }), 'tony'),
-    [['reaction-choice', '✅ Go ahead', 'yes'], ['reaction-choice mine', "🚫 Don't", 'no']], 'their own answer marked, not listed');
+    [['reaction-choice', '✅ Go ahead', 'yes'], ['reaction-choice mine', '✓ Don’t', 'no']], 'their own answer marked, not listed');
   assert.deepEqual(paint(ask({ answers: [{ actor_id: 'dan', answer: 'yes' }, { actor_id: 'tony', answer: 'yes' }] }), 'tony'),
-    [['reaction-choice mine', '✅ Go ahead', 'yes'], ['reaction-choice', "🚫 Don't", 'no'], ['reaction-said', '✅ dan', null]]);
+    [['reaction-choice mine', '✓ Go ahead', 'yes'], ['reaction-choice', "🚫 Don't", 'no'], ['reaction-said', '✅ dan', null]]);
   // Someone it does not ask sees what was said, or that it asks, and no choice.
   assert.deepEqual(paint(ask(), 'eve'), [['reaction-said', 'Asks for a go-ahead', null]]);
   assert.deepEqual(paint(ask({ answers: [{ actor_id: 'tony', answer: 'no' }] }), 'eve'), [['reaction-said', '🚫 tony', null]]);

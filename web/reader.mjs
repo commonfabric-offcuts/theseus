@@ -12,7 +12,7 @@ import { showLine } from './lines.mjs';
 import { ReaderLayout } from './layout.mjs';
 import { composerWidth } from './composer-width.mjs';
 import { imageBarrier, currentImages } from './upload-state.mjs';
-import { paintAddress } from './people.mjs';
+import { paintAddress, paintVisitorAddresses } from './people.mjs';
 import { retiredName } from './retired-actors.mjs';
 import { timeNode } from './times.mjs';
 import { recipientChoices, writingState, pasteImageError, namedPastedImage, imageChoices, sourceChange, paintSaveTime } from './writing-helpers.mjs';
@@ -1094,7 +1094,7 @@ export class Reader {
     const people = mentionMatches.length ? [...mentionMatches, ...offered] : offered;
     paintAddress(this.$('recipient-chips'), this.$('recipient-input'), { people, named: [...new Set(named)],
       nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded,
-      reach: this.callbacks.reach, remove: off, toggle: (name, on) => mentionMatches.includes(name) ? this.addName(name, true) : on ? this.addName(name) : off(name),
+      reach: this.callbacks.reach, topicId: editor.context?.topicId, remove: off, toggle: (name, on) => mentionMatches.includes(name) ? this.addName(name, true) : on ? this.addName(name) : off(name),
       summary: this.naming && { host: this.naming.named, opener: this.naming.opener } });
     this.callbacks.recipientsPainted?.(this.own(editor), editor.context.topicId);
     // Who is named may have changed: what Send said goes if no longer true.
@@ -1153,12 +1153,22 @@ export class Reader {
     return to && from && to !== from ? this.callbacks.place?.(to) ?? { name: 'another topic', note: '' } : null;
   }
 
+  visitorAddresses(editor) {
+    if (!this.callbacks.reach) return null;
+    const names = editor && this.mode !== 'note' && !this.field?.readOnly
+      ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees.filter(id => !editor.offered?.includes(id))) : [];
+    return paintVisitorAddresses(this.$('visitor-addresses'), this.field, names, {
+      reach: this.callbacks.reach, topicId: editor?.context?.topicId, nameOf: this.callbacks.actorLabel,
+    });
+  }
+
   // Whisper, Tell or Ask (whisper-choice.mjs), and who will see it, above Send.
   // A reply starts as a Tell, and a reply to a whisper as a whisper; a private note has no choice.
   // Writing posted elsewhere says where under the chip, and what that means.
   paintChoice() {
     const editor = this.sessions?.reply, row = this.$('intent-row'), place = this.mode === 'note' ? null : this.place(editor), note = this.$('destination-note');
     note.textContent = place?.note ?? ''; note.hidden = !place?.note;
+    this.visitorAddresses?.(editor);
     if (!editor || this.mode === 'note') {
       this.input?.paintMentionProblem(null);
       clearChoice(row, this.field, this.$('send-reply'), this.$('who-sentence'), this.$('writing-to'));
@@ -1379,7 +1389,7 @@ export class Reader {
     paintRemoval(originText, source, document, true);
     this.sourceBody.classList.toggle('retracted-message', source.removal?.kind === 'retracted');
     this.$('reader-origin').replaceChildren(originText);
-    const question = questionPill(document, source, { nameOf: id => this.callbacks.actorName?.(id) ?? id,
+    const question = questionPill(document, source, { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id,
       resolve: this.callbacks.resolveQuestion, busy: this.callbacks.resolvingQuestion?.(source.source_ref.id) });
     if (question) this.$('reader-origin').append(' ', question);
     paintAnswerLinks(this.$('reader-origin'), source);
@@ -1532,6 +1542,8 @@ export class Reader {
     }
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).
     if (this.compose.holdSend()) return;
+    const addVisitor = this.visitorAddresses?.(editor);
+    if (addVisitor) { addVisitor.focus(); return; }
     // The writing goes as the choice shows: a whisper, or a tell or ask that says so, to
     // whom the line said; Core records a leading @name's members itself (addressing.py).
     const presentation = this.presentation, token = this.viewToken;

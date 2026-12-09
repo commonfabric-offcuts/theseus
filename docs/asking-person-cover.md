@@ -123,6 +123,19 @@ An exact operation replay returns its original receipt. A new press for an
 inactive wait, an outdated revision or an invalid position is refused before
 sending. Thumbs-up that answers Yes and its Undo retain their normal behavior.
 
+A choice or a go-ahead pressed on the page shows its chosen look on the
+first paint. The local selection also marks that person's wait as met while
+Core settles the command. The topic title, Reader header, Open dossiers row
+and outline count reflect the wait on that paint. The control shows Saving…
+after one second.
+A matching recorded receipt settles the selection immediately. Background
+reads retire the local choice once they confirm the Ask’s answer and still
+reconcile later changes, including Unsend. A definite refusal restores the
+previous choices and explains what happened in the reader’s words. Try again
+is available for a retryable refusal while the pressed chip can still answer
+the same revision. When a receipt is unconfirmed, the selected option stays pending
+and pressing the same option checks the original operation.
+
 ## Close a stale choice
 
 `message.close_stale` takes the same Ask target and expected message revision

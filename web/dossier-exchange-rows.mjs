@@ -4,9 +4,9 @@ const labelsIn = replies => new Set(replies.filter(item =>
 
 // Keep ids and presentation choices for one opening. The reply objects always
 // come from the current page, so an edit or a fresh answer can repaint in place.
-export function dossierExchangeRows(replies, previous) {
+export function dossierExchangeRows(replies, previous, minLabelled = 2) {
   const labelled = labelsIn(replies);
-  if (!previous && labelled.size < 2) return null;
+  if (!previous && labelled.size < minLabelled) return null;
   const view = previous ?? { order: [], members: new Map(), open: new Set(), tail: new Set(), summaries: new Map(), newest: 0 };
   const groups = new Map(), ordinary = new Map();
   for (const item of replies) {

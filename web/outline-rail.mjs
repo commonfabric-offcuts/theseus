@@ -1,3 +1,4 @@
+import { validWaitCounts, waitTotal, waitWords } from './dossier-waits.mjs';
 import { nameForId } from './actor-names.mjs';
 import { outcomeColors, validOutcomeColor } from './outcome-colors.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
@@ -56,6 +57,7 @@ import { panes } from './panes.mjs';
 import { presses, questionTarget } from './waiting-questions.mjs';
 import { OutlineDossiers, OutlineStarPages } from './outline-dossiers.mjs';
 import { glyph } from './glyphs.mjs';
+import { topicWaitFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { RailDimming } from './rail-dimming.mjs';
 import { RailTopicFold } from './rail-topic-fold.mjs';
 import { OutlineReturn } from './outline-return.mjs';
@@ -66,8 +68,9 @@ import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshot
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
 // The questions waiting on the reader in one outcome, as its light counts them.
 export const asksIn = item => item?.light?.light === 'waiting' && item.light.short?.kind === 'asks' ? count(item.light.short.count) : 0;
-// Covers are separate from the light's said/ask topics; neither replaces the other.
-export const waitingIn = item => asksIn(item) + count(item?.cover_waiting);
+// Older retained outline snapshots predate the reader's shared dossier count.
+export const waitingIn = item => validWaitCounts(item?.wait_counts)
+  ? waitTotal(item.wait_counts) : asksIn(item) + count(item?.cover_waiting);
 // Folded, the outcome's unread total and the part sent by name. Expanded,
 // no outcome-level unread badge: the topics keep their own counts, including
 // the Build topics in the right rail (items 1164 and 297).
@@ -223,6 +226,7 @@ export class OutlineRail {
       chip.onclick = () => { this.filter = this.filter === filter ? null : filter; this.paint(); if (this.filter === 'new') this.reload(); };
     }
     const sums = element(doc, 'div', { className: 'ol-sums' }, this.onlyNew, this.onlyWaiting);
+    watchAnswerFeedback(this.waitingCount, () => this.paintWaitingCount());
     sums.setAttribute('role', 'group'); sums.setAttribute('aria-label', 'Across every outcome');
     // New outcome is the heading's pencil, the first row of the outline's keys.
     this.newOutcome = pencil(doc, { id: 'outline-new-outcome', className: 'ol-new-outcome', label: 'New outcome', tip: 'New outcome' });
@@ -609,7 +613,7 @@ export class OutlineRail {
     const max = handles.bootstrap.limits?.page_max ?? PAGE;
     const validCount = value => Number.isSafeInteger(value) && value >= 0;
     const fields = ['id', 'unread', 'addressed', 'build', 'cover_waiting', 'light'];
-    const allowed = new Set([...fields, 'color', 'color_revision']);
+    const allowed = new Set([...fields, 'wait_counts', 'color', 'color_revision']);
     const fail = () => { throw Error('The outcome counts could not be confirmed. Retry outcomes.'); };
     for (let start = 0; start < ids.length; start += max) {
       const wanted = new Set(ids.slice(start, start + max));
@@ -619,6 +623,7 @@ export class OutlineRail {
       for (const item of answer.items) {
         if (!item || !Object.keys(item).every(key => allowed.has(key)) || !fields.every(key => Object.hasOwn(item, key)) || !wanted.delete(item.id) ||
           ![item.unread, item.addressed, item.cover_waiting, item.build?.unread, item.build?.addressed].every(validCount) ||
+          (Object.hasOwn(item, 'wait_counts') && !validWaitCounts(item.wait_counts)) ||
           !(item.light === null || typeof item.light === 'object' && typeof item.light.light === 'string')) fail();
         // Never pair an incomplete color with an older row's revision.
         const color = validOutcomeColor(item);
@@ -1146,11 +1151,11 @@ export class OutlineRail {
     for (const [id, outcome] of this.outcomes) if (!shown.has(id)) { outcome.fold.dispose(); outcome.li.remove(); this.outcomes.delete(id); }
     arrange(this.list, items.map(item => this.outcomes.get(item.id).li), focused);
     const sum = totals(this.pages?.items ?? []);
-    this.newCount.textContent = String(sum.fresh); this.waitingCount.textContent = String(sum.waiting);
+    this.newCount.textContent = String(sum.fresh);
+    this.paintWaitingCount();
     this.onlyNew.setAttribute('aria-pressed', String(this.filter === 'new'));
     this.onlyWaiting.setAttribute('aria-pressed', String(this.filter === 'waiting'));
     this.onlyNew.disabled = !sum.fresh && this.filter !== 'new';
-    this.onlyWaiting.disabled = !sum.waiting && this.filter !== 'waiting';
     this.host.dataset.only = this.filter ?? '';
     const anyShown = items.some(item => shownUnder(this.filter, item));
     this.empty.hidden = !this.pages?.started || anyShown && items.length > 0;
@@ -1170,6 +1175,43 @@ export class OutlineRail {
     for (const outcome of this.outcomes.values()) outcome.fold.soon();
     this.scheduleSnapshot();
   }
+  waitingCountFor(items) {
+    const total = totals(items).waiting;
+    const topic = this.handles?.currentTopic?.() ?? this.handles?.topic;
+    const projected = topicWaitFeedback(this.doc, topic, this.bootstrap?.actor,
+      this.handles?.askRevision, this.handles?.askDossier);
+    const pending = projected === topic ? 0 : validWaitCounts(topic.wait_counts)
+      ? waitTotal(topic.wait_counts) - waitTotal(projected.wait_counts)
+      : topic.asks.length - projected.asks.length;
+    if (!pending) { this.waitCountAtPress = null; return total; }
+    const reported = waitingIn(items.find(item => item.id === topic.workspace_id));
+    const scope = JSON.stringify([topic.id, topic.asks.filter(ask => !projected.asks.includes(ask)).map(ask => ask.message_id)]);
+    if (this.waitCountAtPress?.scope !== scope) this.waitCountAtPress = { scope, reported };
+    // The outline's count can reread before the topic's exact Asks do.
+    const visible = Math.min(reported, Math.max(0, this.waitCountAtPress.reported - pending));
+    return total - reported + visible;
+  }
+
+  paintWaitingCount() {
+    const items = this.pages?.items ?? [], waiting = this.waitingCountFor(items);
+    const split = { questions: 0, to_accept: 0 };
+    for (const item of items) {
+      if (!validWaitCounts(item.wait_counts)) continue;
+      split.questions += item.wait_counts.questions;
+      split.to_accept += item.wait_counts.to_accept;
+    }
+    const detail = waitTotal(split) === waiting ? waitWords(split) : '';
+    if (this.onlyWaiting.title !== detail) this.onlyWaiting.title = detail;
+    const words = String(waiting);
+    if (this.waitingCount.textContent !== words) this.waitingCount.textContent = words;
+    this.onlyWaiting.disabled = !waiting && this.filter !== 'waiting';
+    const control = this.doc.getElementById('rail-open'), lamp = control?.querySelector('.outcome-light');
+    if (!lamp) return;
+    lamp.hidden = !waiting;
+    const { fresh } = totals(items);
+    control.setAttribute('aria-label', ['Outcomes', fresh ? `${fresh} new` : '', waiting ? `${waiting} waiting on you` : ''].filter(Boolean).join(', '));
+  }
+
   // On a phone: "☰ Outcomes" carries the total and the lit light, and a line
   // under the header says how much is new in the other outcomes. Both are the
   // page's (a move puts them back fresh), so they are found each time.
@@ -1184,8 +1226,8 @@ export class OutlineRail {
         control.replaceChildren(element(doc, 'span', { textContent: '☰' }), ' Outcomes', badge, lamp);
         control.firstChild.setAttribute('aria-hidden', 'true');
       }
-      badge.textContent = String(sum.fresh); badge.hidden = !sum.fresh; lamp.hidden = !sum.waiting;
-      control.setAttribute('aria-label', ['Outcomes', sum.fresh ? `${sum.fresh} new` : '', sum.waiting ? `${sum.waiting} waiting on you` : ''].filter(Boolean).join(', '));
+      badge.textContent = String(sum.fresh); badge.hidden = !sum.fresh;
+      this.paintWaitingCount();
     }
     // "Pipeline & pages" (the right rail's, things-rail.mjs) carries what is new in
     // the outcome's Build topics, which only the right rail lists (item 297).

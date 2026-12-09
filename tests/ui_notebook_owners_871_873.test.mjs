@@ -90,7 +90,9 @@ test('873 only page menu joins fixed title controls; toolbar and Add image leave
   const head=f.sheet.heading;
   assert.deepEqual(head.children,[f.sheet.title,f.sheet.saved,f.sheet.renameButton,f.sheet.starButton]);
   assert.deepEqual(f.sheet.actions.children,[f.sheet.newButton,f.sheet.dockButton,f.page.more,f.sheet.closer]);
-  assert.equal(f.page.host.querySelector('.notebook-sheet-toolbar'),null);assert.equal(f.page.views.isConnected,false);assert.equal(f.page.draft.isConnected,false);
+  assert.equal(f.page.host.querySelector('.notebook-sheet-toolbar'),null);
+  const tools=f.page.host.querySelector('.notebook-tools');
+  assert.equal(tools.hidden,true);assert.ok(tools.contains(f.page.views));assert.ok(tools.contains(f.page.draft));
   assert.equal(f.page.addImage.isConnected,false);assert.ok(f.sheet.status.children[0]===f.page.status);
   assert.ok(f.page.host.children[0]===f.sheet.status);assert.ok(f.page.host.contains(f.page.pageNotice));
   f.page.status.textContent='Could not save. Retry';f.page.pageNotice.textContent='Action refused';

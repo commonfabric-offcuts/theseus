@@ -345,8 +345,8 @@ const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 function appFunction(start,end,env,name) { const text=app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));return new Function(...Object.keys(env),text+';return '+name)(...Object.values(env)); }
 test('862 actual topic title click uses the rail owner and refuses stale or unavailable routes', () => {
   const f=fixture('topic'), title=f.doc.createElement('button'), opened=[], shell={handles:{route:{kind:'topic',id:'t'}}};
-  const env={$:()=>title,bootstrap:f.handles.bootstrap,topicState:{says:true},paintTopicHeader(){},panes:{outline:{menus:{open:row=>opened.push(row)}}},shell,retired:false,topicUnavailable:false};
-  const paint=extra=>appFunction('function paintHeader(current)', '// Messages sent before times', {displayActor:id=>id,...env,...extra},'paintHeader');
+  const env={$:()=>title,views:null,bootstrap:f.handles.bootstrap,topicState:{says:true},paintTopicHeader(){},panes:{outline:{menus:{open:row=>opened.push(row)}}},shell,retired:false,topicUnavailable:false};
+  const paint=extra=>appFunction('function askRevision(id)', '// Messages sent before times', {displayActor:id=>id,...env,...extra},'paintHeader');
   paint()(f.record.topic);title.onclick();assert.equal(opened.length,1);assert.equal(opened[0],title);assert.equal(title.hidden,false);assert.equal(title.dataset.topicId,'t');
   shell.handles.route.id='other';title.onclick();assert.equal(opened.length,1);
   paint({topicUnavailable:true})(f.record.topic);assert.equal(title.hidden,true);title.onclick();assert.equal(opened.length,1);
@@ -392,9 +392,9 @@ test('862 topic move delegates to existing visible ordering and names an absent 
 });
 test('862 actual Notebook rail adapter only reads layout and view preferences while drawing', () => {
   let constructed=0;const shell={handles:{}},source=notebookSource();
-  const env={railNotebook:null,NotebookRailMenu,tagRailResource(){},notebookSheet:null,topic:{id:'t'},views:{},notebookViewsOf:()=>({get:()=> 'text'}),notebookDockWanted:()=>true,
+  const env={railNotebook:null,NotebookRailMenu,tagRailResource(){},notebookSheet:null,notebookWindows:null,topic:{id:'t'},views:{},notebookViewsOf:()=>({get:()=> 'text'}),notebookDockWanted:()=>true,
     globalThis:{matchMedia:()=>({matches:true})},retired:false,shell,panes:{},openNotebook:()=>{constructed++;assert.fail('drawing opened Notebook');}};
-  const make=appFunction('function notebookRailMenu()', 'function openNotebook(',env,'notebookRailMenu');
+  const make=appFunction('function notebookRailMenu()', 'async function openNotebook(',env,'notebookRailMenu');
   const owner=make(),items=owner.items(source,()=>{});
   assert.equal(items.find(x=>x.key==='text').checked,true);assert.ok(!items.some(x=>x.key==='layout'),'1096 leaves layout in the sheet header');assert.equal(items.find(x=>x.key==='draft').checked,true);assert.equal(constructed,0);
 });

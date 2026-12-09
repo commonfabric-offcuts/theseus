@@ -23,6 +23,7 @@ import { nameForId } from './actor-names.mjs';
 import { DossierSelection, dossierRailRow } from './dossier-selection.mjs';
 import { DossierSetMenu } from './dossier-set-menu.mjs';
 import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget, TopicPages, hasUnread, findOutcomeUnread } from './topic-navigation.mjs';
+import { bindImageTile } from './image-window-links.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
 import { readFailure } from './freshness.mjs';
@@ -705,6 +706,7 @@ export class ThingsRail {
     this.host.hidden = !shown;
     this.unlisten?.(); this.unlisten = null; this.handles = null;
     for (const creator of this.creators.values()) creator.remove();
+    this.notebookCreated?.clear(); this.newNotebookRows?.clear();
     this.creators.clear(); this.notebookWant = NOTEBOOK_PAGE; this.buildWant = BUILD_PAGE;
     this.filesWant = 24; this.filesFrom = null;
     this.serial += 1;
@@ -995,7 +997,38 @@ export class ThingsRail {
         throw Error('Could not confirm the tagged Notebook page.');
       items.push(...(answer.items ?? [])); cursor = next ?? null; mayWrite ??= answer.reader_may_write;
     } while (cursor !== null && items.length < want);
+    if (!tag && this.notebookCreated?.size) {
+      const recent = await Promise.all([...this.notebookCreated].map(async id => {
+        const listed = items.find(item => item.id === id);
+        if (listed) return listed;
+        if (cursor === null) return null;
+        try {
+          const source = await view('memory_current', { item_id: id });
+          if (!source.deleted && source.source_ref?.kind === 'memory' && source.source_ref.id === id &&
+            source.owner_scope?.kind === owner_scope.kind && source.owner_scope.id === owner_scope.id)
+            return { ...source, id, revision: source.source_ref.revision };
+        } catch (error) { if (!denied(error)) throw error; }
+        return null;
+      }));
+      items.unshift(...recent.filter(Boolean).reverse().map(item => {
+        const index = items.findIndex(row => row.id === item.id);
+        if (index !== -1) items.splice(index, 1);
+        return item;
+      }));
+    }
     return { items, next: cursor, reader_may_write: mayWrite };
+  }
+  createdNotebookPage(id) {
+    if (!this.handles || this.handles.readable?.() === false) return;
+    (this.notebookCreated ??= new Set()).add(id);
+    (this.newNotebookRows ??= new Set()).add(id);
+    if (this.notebookCreated.size > NOTEBOOK_PAGE) {
+      const oldest = this.notebookCreated.values().next().value;
+      this.notebookCreated.delete(oldest);
+      this.newNotebookRows.delete(oldest);
+    }
+    this.sections.get('notebook').details.open = true;
+    this.changed();
   }
   notebookName(item) { return item.title || 'Notebook page'; }
 
@@ -1207,7 +1240,7 @@ export class ThingsRail {
   }
   notebookSection(items, found) {
     if (!items?.length) {
-      // An empty Notebook keeps its heading, and with it the pencil that starts its first page.
+      // An empty Notebook keeps its heading and New page control.
       return items && this.creators.get('topic')?.available ? { sum: '', key: 'note-none', node: () => this.doc.createTextNode('') } : null;
     }
     const doc = this.doc, scope = { kind: 'topic', id: found.topicId }, more = found.notebookNext !== null;
@@ -1215,6 +1248,10 @@ export class ThingsRail {
       const list = element(doc, 'ul', { className: 'things-list' }, ...items.map(item => {
         const link = this.placeLink({ ...scope, page: item.id }, this.notebookName(item));
         link.classList.add('ol-page'); link.dataset.pageId = item.id;
+        if (this.newNotebookRows?.delete(item.id)) {
+          link.classList.add('notebook-row-new');
+          link.addEventListener('animationend', () => link.classList.remove('notebook-row-new'), { once: true });
+        }
         if (item.id === this.notebookPage) link.setAttribute('aria-current', 'page');
         link.pageTarget = { ...scope, page: item.id }; link.notebookScope = scope;
         paintChanged(link, item);
@@ -1332,6 +1369,7 @@ export class ThingsRail {
       link.className = 'thumb'; link.title = label; link.setAttribute('aria-label', label);
       link.dataset.railImage = image.attachment.id; link.railImage = image;
       markFile(link, image);
+      bindImageTile(link, image);
       paintThumb(link, `${image.source_ref.id}:${image.attachment.id}`,
         () => inTurn(async () => (await api.media(bootstrap.instance_id, image.attachment, image.source_ref)).blob),
         undefined, { linkModifiers: true, alt: railImageLabel(link.railTagResource) });

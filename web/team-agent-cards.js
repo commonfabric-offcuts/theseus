@@ -1,4 +1,6 @@
+import { mixedWaitWords, waitWords } from './dossier-waits.mjs';
 import { actorName, paintActorChoice } from './actor-names.mjs';
+import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 import { TeamInlineSetup } from './team-inline-setup.js';
 import { arrangeCardFocusRows, cardFocusRow, matchingCardControl } from './team-card-focus.js';
 import { TeamCardCalendar } from './team-agent-calendar.js';
@@ -229,12 +231,18 @@ export class TeamCardViews {
       if (color) card.classList.add(`agent-${color}`);
       const openAgent = page.topicAgents?.openAgent ?? page.openAgentDay;
       const title = element(doc, 'h2', 'person-pill');
-      title.append(page.button(row, 'agent', name,
-        event => openAgent ? openAgent(row, { opener: event.currentTarget }) : page.menu(row), 'pill-name'));
+      title.append(page.button(row, 'agent', name, event => {
+        if (page.topicRoster && (event.metaKey || event.ctrlKey)) {
+          const href = routeHref({ kind: 'conversation', id: page.workspace, member: row.actor_id });
+          this.win.open(href, '_blank', 'noopener,noreferrer');
+          return;
+        }
+        return openAgent ? openAgent(row, { opener: event.currentTarget }) : page.menu(row);
+      }, 'pill-name'));
       const waiting = page.waitSummary?.(row.actor_id);
       header.append(title);
       if (!page.topicAgents?.topicId && waiting?.count && waiting.first?.root_id)
-        header.append(page.button(row, 'for-you', `${waiting.count} for you`,
+        header.append(page.button(row, 'for-you', mixedWaitWords(waiting.wait_counts) || `${waiting.count} for you`,
           event => openAgent?.(row, { waiting: waiting.first.root_id, opener: event.currentTarget }), 'agent-card-for-you'));
     } else header.append(avatar, identity, status);
     card.append(header);
@@ -673,8 +681,24 @@ export class AgentCardWaits {
 
     const count = summary?.count ?? 0;
     const header = element(doc, 'div', 'agent-card-waits-head');
-    const heading = element(doc, 'h3', 'agent-card-waits-title', count ? `For you · ${count}` : 'For you');
+    const split = mixedWaitWords(summary?.wait_counts);
+    const heading = element(doc, 'h3', 'agent-card-waits-title', count ? `For you · ${split || count}` : 'For you');
+    heading.title = waitWords(summary?.wait_counts);
     heading.tabIndex = -1;
+    if (first?.ask_id || first?.go_ahead) watchAnswerFeedback(heading, () => {
+      const answered = waitingAnswered(doc, { ask_id: source, actor_id: reader, revision: first.revision });
+      const settled = answered && !first.more_from_author;
+      const toAccept = answered && first.accept_after_answer === true;
+      const remaining = Math.max(0, count - Number(settled));
+      const counts = summary.wait_counts;
+      const projected = (settled || toAccept) && counts?.questions > 0
+        ? { questions: counts.questions - 1, to_accept: counts.to_accept + Number(toAccept) }
+        : counts;
+      const detail = waitWords(projected);
+      const label = remaining ? `For you · ${mixedWaitWords(projected) || remaining}` : 'For you';
+      if (heading.textContent !== label) heading.textContent = label;
+      if (heading.title !== detail) heading.title = detail;
+    });
     header.append(heading);
     if (first && (count > 1 || !externalAgentLink)) {
       const label = count === 1 ? 'Agent view ›' : `+${count - 1} more ›`;
@@ -744,15 +768,11 @@ export class AgentCardWaits {
       };
       panel.append(button, status);
     } else {
-      const choices = first.go_ahead ? coverAnswers(doc, first, { ...context, answering: () => {
-        const recorded = begin();
-        return (answer, option) => {
-          if (answer?.status === 'committed') recorded(option === 'yes' ? 'Go ahead' : 'Don’t');
-        };
-      } }) : choiceControls(doc, first, { ...context, committing: () => {
-        const recorded = begin();
-        return answer => recorded(answer.result.choice.option);
-      } });
+      const reload = () => {
+        if (page.current()) void page.reload().catch(() => {});
+      };
+      const choices = first.go_ahead ? coverAnswers(doc, first, { ...context, answering: () => reload })
+        : choiceControls(doc, first, { ...context, committing: () => reload });
       if (choices) panel.append(choices);
       else {
         const actions = element(doc, 'div', 'agent-card-wait-actions');

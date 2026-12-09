@@ -39,7 +39,7 @@ try {
       const card = page.locator('[data-window-agent-card]');
       await pill.click();
       await card.locator('.agent-card-status').waitFor();
-      await card.getByRole('heading', { name: 'For you · 3', exact: true }).waitFor();
+      await card.getByRole('heading', { name: 'For you · 2 questions · 1 to accept', exact: true }).waitFor();
       await card.getByText('When should this ship?', { exact: true }).waitFor();
       assert.equal(await card.getByRole('button', { name: 'Agent view ›', exact: true }).count(), 1);
       assert.ok(await card.evaluate(element => {
@@ -54,7 +54,7 @@ try {
       assert.equal(await pill.evaluate(element => element === document.activeElement), true);
 
       await pill.press('Enter');
-      await card.getByRole('heading', { name: 'For you · 3', exact: true }).waitFor();
+      await card.getByRole('heading', { name: 'For you · 2 questions · 1 to accept', exact: true }).waitFor();
       await page.mouse.click(5, 5);
       await card.waitFor({ state: 'detached' });
       const before = await panel.boundingBox();
@@ -79,7 +79,7 @@ try {
       assert.equal((await (await saved).json()).status, 'committed');
       await card.getByRole('status').filter({ hasText: '✓ Tonight' }).waitFor();
       await page.waitForFunction(() => document.querySelector('[data-topic-team="agent-a"]')?.dataset.agentWaiting === '2');
-      await card.getByRole('heading', { name: 'For you · 2', exact: true }).waitFor();
+      await card.getByRole('heading', { name: 'For you · 1 question · 1 to accept', exact: true }).waitFor();
       await card.getByText('Go ahead with the follow-up?', { exact: true }).waitFor();
       assert.equal(await waiting.getAttribute('data-agent-waiting'), '2');
       await card.getByRole('button', { name: /Go ahead/ }).click();

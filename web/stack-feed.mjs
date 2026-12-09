@@ -191,7 +191,7 @@ export class StackFeed {
     earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, unsent = () => false, dossierNotice = null,
-    focusOpenHeading = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
+    focusOpenHeading = null, keptDossierRow = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
     popMessage = null, coverSlot = null, writingSource = null, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
@@ -201,6 +201,7 @@ export class StackFeed {
     this.pendingEdit = pendingEdit;
     this.showPendingCard = showPendingCard;
     this.focusOpenHeading = focusOpenHeading;
+    this.keptDossierRow = keptDossierRow;
     this.currentDossier = currentDossier;
     this.exchangeHref = exchangeHref;
     this.continueExchange = continueExchange;
@@ -790,9 +791,13 @@ export class StackFeed {
   dispose() {
     this.gone = true; this.starredFoldFeedback?.clear(); this.cancelSwipe();
     this.dismissDossierNotice?.();
+    this.cancelArchiveFlights();
+    this.shelf?.leave(); if (!this.doubts.size) this.deafen();
+  }
+  cancelArchiveFlights() {
     for (const cancel of this.swipeFlights?.values() ?? []) cancel();
     this.swipeFlights?.clear();
-    this.shelf?.leave(); if (!this.doubts.size) this.deafen();
+    this.shelf?.cancelFlights();
   }
   // Hearing each time Theseus answers anything (api.mjs heard), at most once.
   listen() { this.unheard ??= heard(() => this.askAgain()); }
@@ -1861,12 +1866,14 @@ export class StackFeed {
     // before Core answers, and also when Core finds the place unchanged (the
     // same through keeps its revision, so drawnBelow's place would hold).
     for (const each of this.messages().values()) if (each.stack_position?.root_id === root) { this.state.peeked.delete(each.id); this.state.here.delete(each.id); }
-    // The archive shelf's flight: a copy of the dossier as it sits now, before it moves.
-    const flight = below && !kept && !phoneSwipe ? this.archiveShelf()?.departing(this.state.sections?.get(stack.id)) ?? null : null;
-    const swipeFlight = phoneSwipe?.release();
+    // Capture the dossier at release, before the optimistic redraw moves it.
+    const railRow = kept && phoneSwipe ? this.keptDossierRow?.(root) : null;
+    const flight = below && (!kept || railRow) ? this.archiveShelf()?.departing(this.state.sections?.get(stack.id)) ?? null : null;
+    const swipeFlight = phoneSwipe?.release(flight);
     const finishSwipe = () => {
       this.swipeFlights?.get(root)?.();
       this.swipeFlights?.delete(root);
+      this.shelf?.land(stack.id);
     };
     if (!below) finishSwipe();
     // Brought back from the shelf: where its replica sits now, for the flight back up.
@@ -1941,12 +1948,8 @@ export class StackFeed {
     };
     this.act('stack.aside', item, args, [], callbacks);
     if (kept) this.arrange();
-    else closeUp(this.list, () => this.arrange(), swipeFlight ? { holdFor: swipeFlight.duration } : undefined);
-    if (swipeFlight) {
-      finishSwipe();
-      this.swipeFlights ??= new Map();
-      this.swipeFlights.set(root, swipeFlight.start(() => this.swipeFlights.delete(root)));
-    }
+    else closeUp(this.list, () => this.arrange(), swipeFlight?.duration ? { holdFor: swipeFlight.duration } : undefined);
+    if (swipeFlight) finishSwipe();
     if (focus && !keepFocus) {
       // Workspaces without Open dossiers still return focus to their local archive view.
       const shelved = below ? this.shelf?.replicas.get(stack.id) : null;
@@ -1956,7 +1959,11 @@ export class StackFeed {
       else this.focusOn(stack.id);
     }
     this.say(below ? 'Archived, for you only' : 'Brought back');
-    if (flight) this.shelf.fly(flight, stack.id);
+    const landed = flight && this.shelf.fly(flight, stack.id, railRow);
+    if (swipeFlight) {
+      this.swipeFlights ??= new Map();
+      this.swipeFlights.set(root, swipeFlight.start(() => this.swipeFlights.delete(root), landed));
+    }
     if (from && this.state.sections?.get(stack.id)) this.shelf.back(from, this.state.sections.get(stack.id));
     return true;
   }
@@ -2013,11 +2020,10 @@ export class StackFeed {
     }
     return through && folds ? this.foldThrough(gesture.found.stack, gesture.item) : this.setFold(gesture.item, folds, { focus: false });
   }
-  // Feed and Reader share the wheel burst. The action still belongs to
-  // the surface and target where the gesture began.
+  // A wheel gesture can fold the feed card where it began.
   wheeled(event) {
     wheelSwipe(this.list, event, target => {
-      if (!target || target.closest?.('#reader') || scrollsSideways(target, this.list)) return null;
+      if (!target || target.closest?.('#reader, #message-windows') || scrollsSideways(target, this.list)) return null;
       const gesture = this.gestureTarget(target);
       const aboveMore = gesture?.whole && positionOf(gesture.found.stack)?.below === false;
       const archive = aboveMore ? this.preparePhoneArchive(gesture) : null;

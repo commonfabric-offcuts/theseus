@@ -1,3 +1,4 @@
+import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 // Core owns the question. Terminal facts survive older cover/source reads.
 
 export const terminalQuestion = value => ['resolved', 'superseded', 'withdrawn'].includes(value?.state);
@@ -41,17 +42,26 @@ export function coverWithChoices({ cover, cover_revision, answered_choices, answ
 
 // Only current waiting/action presentation is drawn; terminal facts still
 // flow through questionOf for eligibility, stale-read and closure handling.
-export function questionPill(doc, item, { nameOf = id => id, resolve = null, busy = false } = {}) {
+export function questionPill(doc, item, { nameOf = id => id, resolve = null, busy = false, viewer = null } = {}) {
   const question = questionOf(item);
   if (!question || question.archived || question.state !== 'waiting') return null;
   const node = doc.createElement(question.may_resolve && resolve ? 'button' : 'span');
   node.className = 'question-state row-pill pill-waits';
-  node.textContent = `Waiting on ${question.waiting_on.map(nameOf).join(', ')}`;
+  function paint() {
+    const answered = waitingAnswered(doc, { ask_id: item.id ?? item.source_ref?.id, actor_id: viewer, revision: item.revision });
+    const waiting = answered ? question.waiting_on.filter(id => id !== viewer) : question.waiting_on;
+    const words = `Waiting on ${waiting.map(nameOf).join(', ')}`;
+    node.hidden = waiting.length === 0;
+    if (node.textContent !== words) node.textContent = words;
+    if (node.type === 'button') node.setAttribute('aria-label', `${words}. Mark resolved`);
+  }
   if (question.may_resolve && resolve) {
     node.type = 'button'; node.disabled = busy;
-    node.title = 'Mark this question resolved'; node.setAttribute('aria-label', `${node.textContent}. Mark resolved`);
+    node.title = 'Mark this question resolved';
     node.onclick = () => resolve(item.id ?? item.source_ref.id);
   }
+  if (viewer && question.waiting_on.includes(viewer)) watchAnswerFeedback(node, paint);
+  else paint();
   return node;
 }
 

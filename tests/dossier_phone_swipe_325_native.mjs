@@ -59,7 +59,9 @@ try {
     const plain = folder(unstarred), starred = folder(kept);
     const band = folder => folder.locator(':scope > .feed-dossier-swipe-band');
     const title = folder => folder.locator('.stack-head .stack-name').first();
-    const flight = page.locator('.feed-dossier-swipe-flight');
+    const alongsideRail = width === 1280;
+    const flight = page.locator(alongsideRail ? '.shelf-ghost[data-feed-dossier-swipe]' : '.feed-dossier-swipe-flight');
+    const releasedBand = page.locator('.feed-dossier-swipe-release > .feed-dossier-swipe-band');
     const toast = page.locator('.kept-dossier-toast');
     const cdp = engine === 'chromium' ? await page.context().newCDPSession(page) : null;
     async function finger(surface) {
@@ -172,10 +174,22 @@ try {
     await page.screenshot({ path: join(out, `325-${engine}-${width}-${colorScheme}-archive.png`) });
     const wellAtRelease = await band(plain).boundingBox();
     const archive = outcome('stack.aside', unstarred.message_id);
+    await page.evaluate(() => {
+      window.releasedWell = null;
+      const observer = new MutationObserver(() => {
+        const well = document.querySelector('.feed-dossier-swipe-release > .feed-dossier-swipe-band');
+        if (!well) return;
+        const { x, y, width, height } = well.getBoundingClientRect();
+        window.releasedWell = { x, y, width, height };
+        observer.disconnect();
+      });
+      observer.observe(document.body, { childList: true });
+    });
     await pull.lift(80);
     await flight.waitFor();
-    assert.deepEqual(await flight.locator('.feed-dossier-swipe-band').boundingBox(), wellAtRelease,
-      'the well keeps its original footprint during the release flight');
+    assert.deepEqual(await page.evaluate(() => window.releasedWell), wellAtRelease,
+      'the well keeps its original footprint at release');
+    await releasedBand.waitFor({ state: 'detached' });
     assert.equal((await archive).status, 'committed');
     assert.equal(archives().length, 1);
     assert.equal(archives()[0].args.clear_new, true);
@@ -207,9 +221,10 @@ try {
     await page.screenshot({ path: join(out, `325-${engine}-${width}-${colorScheme}-keep.png`) });
     const keep = outcome('stack.aside', kept.message_id);
     await pull.lift(96);
+    if (alongsideRail) await flight.waitFor();
     assert.equal((await keep).status, 'committed');
     await toast.waitFor({ state: 'hidden' });
-    assert.equal(await flight.count(), 0, 'Keep does not send a copy flying');
+    if (!alongsideRail) assert.equal(await flight.count(), 0, 'Keep holds the dossier on the phone');
     const restore = outcome('stack.aside', kept.message_id);
     await page.keyboard.press('Meta+z');
     assert.equal((await restore).result.through, null);
