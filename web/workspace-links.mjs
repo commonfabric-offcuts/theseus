@@ -1,3 +1,5 @@
+import { linkNode, placeLink } from './links.mjs';
+import { sharedLinkTarget } from './topic-shared-links.mjs';
 import { keepOnEscape } from './keep-on-escape.mjs';
 import { glyph } from './glyphs.mjs';
 import { openMessageMenu, copyText } from './message-menu.mjs';
@@ -32,7 +34,11 @@ function keptLinks(records) {
 export function outcomeLinks(previews, records) {
   const rows = new Map();
   for (const preview of previews) {
-    try { const url = linkURL(preview.url); if (!rows.has(url)) rows.set(url, { ...preview, url, revision: 0 }); } catch { /* not a usable web address */ }
+    try {
+      const target = preview.shared && sharedLinkTarget(preview.shared);
+      const url = linkURL(target?.route ? placeLink(target.route) : preview.url);
+      if (!rows.has(url)) rows.set(url, { ...preview, url, revision: 0 });
+    } catch { /* not a usable web address */ }
   }
   for (const [key, record] of keptLinks(records)) {
     if (record.removed) rows.delete(key);
@@ -152,16 +158,21 @@ export class WorkspaceLinks {
     if (!this.mayWrite && !this.form.hidden) this.close(false);
     const rows = outcomeLinks(previews, this.records), handles = this.rail.handles;
     if (!rows.length && !this.mayWrite) return null;
-    return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.seq, row.revision, row.tags]), this.mayWrite]), node: () => {
+    return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.seq, row.revision, row.tags, row.shared?.whisper, row.shared?.page_target]), this.mayWrite]), node: () => {
       if (!rows.length) return node(this.doc, 'p', { className: 'things-quiet', textContent: 'No links yet.' });
       const grid = node(this.doc, 'div', { className: 'things-thumbs links-grid' });
       for (const row of rows) {
         const tile = node(this.doc, 'div', { className: 'link-tile' });
         const icon = node(this.doc, 'span', { className: 'link-browser' }, node(this.doc, 'img', { className: 'link-browser-fallback', alt: '', src: '/browser-link.svg' }));
-        const image = node(this.doc, 'img', { className: 'link-favicon', alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', src: new URL('/favicon.ico', row.url).href });
-        image.onerror = () => image.remove(); icon.append(image);
-        const anchor = node(this.doc, 'a', { href: row.url, target: '_blank', rel: 'noopener noreferrer', className: 'outcome-link', title: `${row.title}\n${row.url}` },
-          icon, node(this.doc, 'span', { className: 'link-title', textContent: row.title }));
+        if (!row.shared?.whisper) {
+          const image = node(this.doc, 'img', { className: 'link-favicon', alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', src: new URL('/favicon.ico', row.url).href });
+          image.onerror = () => image.remove(); icon.append(image);
+        }
+        const target = row.shared && sharedLinkTarget(row.shared);
+        const anchor = linkNode(this.doc, '', target?.route ? target : { href: row.url });
+        anchor.className = 'outcome-link';
+        anchor.title = `${row.title}\n${row.url}`;
+        anchor.append(icon, node(this.doc, 'span', { className: 'link-title', textContent: row.title }));
         anchor.dataset.outcomeLink = row.url; anchor.linkRecord = row; anchor.setAttribute('aria-label', row.title);
         if (handles?.bootstrap?.actor_kind === 'human' && row.revision > 0 && Number.isSafeInteger(row.seq)) {
           const tags = row.tags ?? [];
@@ -169,7 +180,10 @@ export class WorkspaceLinks {
             title: row.title, tags, writable: this.mayWrite };
           paintRailTileTags(anchor, tags);
         }
-        anchor.onclick = event => { if (!this.current(handles)) { event.preventDefault(); return; } if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) this.rail.close(false); };
+        anchor.addEventListener('click', event => {
+          if (!this.current(handles)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+          if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) this.rail.close(false);
+        }, true);
         const more = node(this.doc, 'button', { type: 'button', className: 'link-menu', textContent: '⋯' });
         more.dataset.linkMenu = ''; more.setAttribute('aria-label', `Menu for ${row.title}`);
         more.onclick = event => { event.preventDefault(); event.stopPropagation(); this.menu(anchor); };

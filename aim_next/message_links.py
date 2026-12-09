@@ -104,13 +104,18 @@ def message_links(body):
 
 
 def write_message_links(db, message_id, words, *, replace=False):
-    if replace:
-        db.execute("DELETE FROM message_links WHERE message_id=?", (message_id,))
     rows = message_links(words)
+    if replace:
+        prior = [tuple(row) for row in db.execute(
+            "SELECT url,title,kind,position FROM message_links WHERE message_id=? ORDER BY position", (message_id,))]
+        if prior == rows:
+            return False
+        db.execute("DELETE FROM message_links WHERE message_id=?", (message_id,))
     if rows:
         db.executemany("INSERT INTO message_links(topic_id,message_id,url,title,kind,position,seq) "
                        "SELECT topic_id,id,?,?,?,?,seq FROM messages WHERE id=?",
                        [(*link, message_id) for link in rows])
+    return True
 
 
 def backfill_message_links(db):
@@ -138,7 +143,23 @@ def _read_sql():
             " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)")
 
 
-def link_page(db, actor, instance, topic, limit, cursor):
+def _page_target(store, db, actor, url):
+    query = parse_qs(urlsplit(url).query, keep_blank_values=True)
+    topic, page = query["topic"][0], query["page"][0]
+    try:
+        target = store._topic(db, actor, topic)
+        identity = store._memory_identity(db, actor, page)
+    except Refusal:
+        return None
+    scope = {"topic": topic, "workspace": target["workspace_id"]}
+    if scope.get(identity["scope_kind"]) != identity["scope_id"]:
+        return None
+    row = db.execute("SELECT title,deleted FROM memory_revisions WHERE item_id=? AND revision=?",
+                     (page, identity["current_revision"])).fetchone()
+    return None if row["deleted"] else dict(topic_id=topic, id=page, title=row["title"])
+
+
+def link_page(store, db, actor, topic, limit, cursor):
     from .message_edit import mark, withheld
     from .stacks import StackRoots
 
@@ -152,6 +173,7 @@ def link_page(db, actor, instance, topic, limit, cursor):
     roots = StackRoots(db, actor)
     rows = []
     first, titled, topic_first, topic_titled = {}, {}, {}, {}
+    pages = {}
     while len(rows) <= limit:
         batch = pending.fetchmany(max(16, limit + 1))
         if not batch:
@@ -206,8 +228,17 @@ def link_page(db, actor, instance, topic, limit, cursor):
                 item["topic_title"] = title(named)
                 if named is not None and named["id"] != mid:
                     item["topic_title_source_id"] = named["id"]
+            if row["kind"] == "PAGE":
+                if url not in pages:
+                    pages[url] = _page_target(store, db, actor, url)
+                page = pages[url]
+                if page is not None:
+                    item["page_target"] = page
+                    item["title"] = page["title"]
+                    if item["topic_first"]:
+                        item["topic_title"] = page["title"]
             rows.append(item)
             if len(rows) > limit:
                 break
-    return _bounded_page({"instance_id": instance, "topic_id": topic}, rows, limit, lambda row: row,
+    return _bounded_page({"instance_id": store.instance_id, "topic_id": topic}, rows, limit, lambda row: row,
                          lambda row: [row["seq"], row["position"]])

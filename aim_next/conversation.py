@@ -1301,7 +1301,7 @@ class Conversation:
         from .message_links import link_page
 
         topic = self._topic(db, actor, args.get("topic_id"))
-        return link_page(db, actor, self.instance_id, topic["id"], _page_size(args), args.get("cursor"))
+        return link_page(self, db, actor, topic["id"], _page_size(args), args.get("cursor"))
 
     def _view_topic_images(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))

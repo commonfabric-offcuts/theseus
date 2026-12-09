@@ -783,7 +783,8 @@ export class ThingsRail {
     this.pendingMessages?.add(id);
     let held = false;
     for (const [place, kept] of this.kept) {
-      if (!kept.value.messages.some(message => message.id === id)) continue;
+      if (!kept.value.messages.some(message => message.id === id) &&
+          !kept.value.images.some(image => image.source_ref?.id === id)) continue;
       this.filesChanged(place);
       held = true;
     }
@@ -814,6 +815,7 @@ export class ThingsRail {
     for (const part of this.sections.values()) { part.drawn = null; part.details.hidden = true; part.body.replaceChildren(); part.sum.textContent = ''; }
     for (const creator of this.creators.values()) creator.setAvailable(false);
     this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
+    this.lastFound = null;
     this.drawnOnce = false; this.holder.setAttribute('aria-busy', 'true');
   }
   get topicId() { return this.handles?.topic?.id ?? null; }
@@ -901,7 +903,8 @@ export class ThingsRail {
     // that arrive during a read against the messages it actually returned.
     const pending = this.pendingMessages = new Set();
     const [messages, images] = await Promise.allSettled([
-      view('topic_messages', { topic_id: place.id, direction: 'before', limit: MESSAGES }),
+      this.handles?.sharedLinks ? Promise.resolve({ items: [] }) :
+        view('topic_messages', { topic_id: place.id, direction: 'before', limit: MESSAGES }),
       view('topic_images', { topic_id: place.id, limit, include_files: true }),
     ]);
     if (this.pendingMessages === pending) this.pendingMessages = null;
@@ -911,7 +914,8 @@ export class ThingsRail {
     if (images.status === 'rejected') throw images.reason;
     const value = { place, messages: messages.value.items ?? [],
       images: (images.value.items ?? []).filter(image => image.topic_id === place.id) };
-    if (serial === this.serial && value.messages.some(message => pending.has(message.id))) {
+    if (serial === this.serial && (value.messages.some(message => pending.has(message.id)) ||
+        value.images.some(image => pending.has(image.source_ref?.id)))) {
       this.filesChanged(place.id);
       throw Error('The rail read was superseded.');
     }
@@ -1009,10 +1013,22 @@ export class ThingsRail {
   // Each section's words, drawn only when they change, so the pointer's hover
   // and focus stay where they were. A section takes its kept fold as it
   // appears, and is left as the person has it after that.
+  sharedLinksChanged(source) {
+    if (this.shows() && this.handles?.sharedLinks === source && this.lastFound?.topicId === this.topicId)
+      this.paint(this.lastFound);
+  }
   paint(found) {
+    this.lastFound = found;
     const reader = this.handles.bootstrap.actor, nowMs = clock.now();
     const items = found.pipeline ? this.pipelineRows(found.pipeline, book.ids(scopeOf(this.handles.workspaceId))) : null;
-    const { previews, prs } = thingsIn(found.messages);
+    const shared = this.handles.sharedLinks;
+    const fromTopic = shared?.rows.filter(row => row.topic_first).map(row => ({
+      ...row, title: row.topic_title ?? row.title, message: row, shared: row,
+    }));
+    const { previews, prs } = fromTopic ? {
+      previews: fromTopic.filter(row => row.kind !== 'PR'),
+      prs: found.tag ? [] : fromTopic.filter(row => row.kind === 'PR').map(row => ({ ...row, href: row.url })),
+    } : thingsIn(found.messages);
     this.files?.paint();
     // The pencil of the Notebook listed shows only to someone Core lets write it (reader_may_write).
     if (found.notebook !== undefined) for (const creator of this.creators.values()) creator.setAvailable(found.notebook !== null && found.notebookMayWrite);

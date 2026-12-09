@@ -871,12 +871,52 @@
 .cover-phase-bars>[data-step=current]{background:var(--ink)}
 .cover-phase,.cover-next,.cover-keeper{color:var(--muted);font-size:.8rem}
 .cover-keeper{margin-inline-start:auto}
-.dossier-cover[data-cover-layout]>.cover-payload{background:var(--panel);border:1px solid var(--line);border-radius:.5rem;padding:.4rem .55rem}
-.cover-payload-copy{display:contents}
-.cover-payload-acceptance{display:inline-flex;align-items:center;vertical-align:middle;max-width:100%;gap:.25em}
-.cover-payload-acceptance>.row-pill{min-width:0}
-.cover-payload-acceptance>.cover-acceptance{margin:.15rem 0}
-.cover-payload-acceptance>.cover-src{flex:none}
+.dossier-cover>.cover-payload{background:var(--panel);border:1px solid var(--line);border-radius:.5rem;padding:.35rem .55rem}
+:is(.cover-delivery-row,.cover-payload){
+  display:grid;grid-template-columns:4.1rem minmax(0,1fr) minmax(0,max-content) auto;align-items:center;
+  gap:.2rem .45rem;min-inline-size:0
+}
+.cover-delivery-kind{
+  justify-self:start;min-inline-size:3.5rem;box-sizing:border-box;text-align:center;padding:.13rem .2rem;
+  border:1px solid var(--line);border-radius:.2rem;color:var(--muted);font:600 .56rem ui-monospace,monospace;
+  letter-spacing:.045em;text-transform:uppercase;white-space:nowrap
+}
+.cover-delivery-link{display:flex;align-items:baseline;min-inline-size:0;gap:.25em}
+.cover-delivery-title,.cover-delivery-credit{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-inline-size:0}
+.cover-delivery-arrow{flex:none;font-size:.75em}
+.cover-delivery-credit{justify-self:start;max-inline-size:100%}
+.cover-delivery-whisper{color:var(--muted);font-size:.6rem;text-transform:uppercase;white-space:nowrap}
+.cover-payload-acceptance{display:inline-flex;align-items:center;gap:.25em;color:var(--muted);font-size:.74rem;min-inline-size:0}
+.cover-payload-accepted{display:inline-flex;align-items:center;gap:.25em}
+.cover-payload-accepted svg{flex:none}
+.cover-payload-image,.cover-payload-image>.image-thumb{inline-size:40px;block-size:40px}
+.cover-payload-image>.image-thumb{object-fit:cover;border-radius:.35rem;cursor:pointer;max-inline-size:none;margin:0}
+.cover-links{display:grid;gap:.16rem}
+.cover-link-list{list-style:none;padding:0;margin:0;min-inline-size:0}
+.cover-link-row{min-block-size:1.65rem;border-radius:.2rem}
+.cover-link-row[hidden],.cover-links-more[hidden]{display:none}
+.cover-links-more{
+  justify-self:start;margin-inline-start:4.55rem;border:0;background:none;color:var(--muted);
+  font:inherit;text-decoration:underline;text-underline-offset:.15em;cursor:pointer
+}
+.cover-link-arrived{animation:cover-link-arrived 1.4s ease-out}
+@keyframes cover-link-arrived{from{background:color-mix(in srgb,var(--accent) 19%,transparent)}to{background:transparent}}
+@media(prefers-reduced-motion:reduce){.cover-link-arrived{animation:none}}
+@media(pointer:coarse){
+  .cover-link-row,.cover-payload,.cover-links-more{min-block-size:44px}
+}
+.message-window-body:has(>.dossier-cover){container-type:inline-size}
+@container(max-width:370px){
+  :is(.cover-delivery-row,.cover-payload){grid-template-columns:4.1rem minmax(0,1fr) auto}
+  .cover-delivery-credit{grid-row:2;grid-column:2}
+  .cover-payload-acceptance,.cover-delivery-whisper{grid-column:3}
+}
+@media(max-width:600px){
+  :is(.cover-delivery-row,.cover-payload){grid-template-columns:4.1rem minmax(0,1fr) auto}
+  .cover-delivery-credit{grid-row:2;grid-column:2}
+  .cover-payload-acceptance,.cover-delivery-whisper{grid-column:3}
+}
+
 .row-pill.cover-acceptance{max-width:100%;border:1px dashed currentColor;border-radius:.85rem;padding:.1rem .45rem;color:var(--ink);white-space:normal;vertical-align:middle;line-height:1.25}
 .row-pill.cover-acceptance[data-state=done]{border-style:solid;background:var(--ink);color:var(--panel);border-color:var(--ink)}
 .row-pill.cover-acceptance[data-state=done] svg{color:inherit}
@@ -1082,8 +1122,6 @@
 .stack-cover-preview>.cover-acceptance>.pill-words{overflow-wrap:normal}
 @media(max-width:760px){
   .cover-structured-section>.cover-section-heading{min-height:44px}
-  .cover-payload-copy{display:block}
-  .dossier-cover[data-cover-layout] .cover-payload a:not(.cover-src){display:inline-flex;align-items:center;min-height:44px}
   .stack-cover-preview{gap:.3rem}
 }
 @media(max-width:640px){

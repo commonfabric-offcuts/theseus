@@ -25,12 +25,13 @@ import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
 import { refreshCoverRowChoices } from './cover-row-choices.mjs';
+import { coverCredit, drawCoverLinks } from './cover-links.mjs';
+import { sharedLinkAnchor } from './topic-shared-links.mjs';
 import { dossierKind } from './dossier-kind.mjs';
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node;
 };
-const PAYLOAD_LABELS = { answer: 'Payload · answer', decision: 'Payload · decision', preview: 'Payload · preview', page: 'Payload · page', release: 'Payload · release' };
 const SECTION_LABELS = { why: 'Why', what: 'What', how: 'How', when: 'When', who: 'Who', where: 'Where', settled: 'Settled', log: 'Log' };
 const PHASES = ['Open', 'Working', 'Delivered', 'Accepted'];
 const DECISION_RECENCY_MS = 10 * 60 * 1000;
@@ -216,17 +217,6 @@ export function coverPreview(doc, cover, context) {
     preview.append(element(doc, 'span', 'stack-cover-status', next ?? PHASES[phase]));
   }
   return preview;
-}
-
-// A message of the dossier, cited by its number, a link that opens it.
-function cite(doc, topicId, messageId, seq, kind) {
-  const number = `#${seq}`;
-  const name = `${kind} ${number}`;
-  const node = linkNode(doc, number, { route: { kind: 'topic', id: topicId, message: messageId }, written: true });
-  node.className = 'words-link cover-src';
-  node.setAttribute('aria-label', name);
-  node.title = name;
-  return node;
 }
 
 // A wait keeps the message it came from. Older/source-free waits open the
@@ -796,32 +786,28 @@ export function coverSheet(doc, cover, context, previous = null) {
   const payload = cover.payload;
   const drawPayload = () => {
     const row = line('cover-payload', [payload, cover.owner, ctx.ownerName, ctx.acceptedByName]);
-    const words = element(doc, 'span', 'cover-words');
-    const text = element(doc, 'span', 'cover-payload-text');
-    if (quote) quotable(literalWords(text, payload.text, cover.revision), 'payload', payload.text);
-    else text.textContent = payload.text;
-    const label = element(doc, 'span', 'cover-label', PAYLOAD_LABELS[payload.kind] ?? 'Payload');
-    if (structured) {
-      const copy = element(doc, 'span', 'cover-payload-copy');
-      copy.append(label, ' ', text);
-      words.append(copy);
-    } else words.append(label, ' ', text);
-    const link = payload.link ? writtenLink(payload.link) : null;
-    if (link) {
-      let shown = payload.link;
-      try { shown = new URL(payload.link).host; } catch { /* the address as written */ }
-      const anchor = linkNode(doc, shown, link); anchor.title = payload.link; words.append(' ', anchor);
-    }
+
+    const title = element(doc, 'span', 'cover-delivery-title cover-payload-text');
+    if (quote) quotable(literalWords(title, payload.text, cover.revision), 'payload', payload.text);
+    else title.textContent = payload.text;
+    const anchor = payload.link && sharedLinkAnchor(doc, { url: payload.link, title: payload.text }, title);
+    anchor?.classList.add('cover-delivery-link');
+    const kind = element(doc, 'span', 'cover-delivery-kind', payload.kind?.toUpperCase() ?? 'Payload');
+    const image = payload.image && coverActions?.payloadImage?.(payload.image, payload.message_id, ctx.topicId);
+    row.append(image || kind, anchor || title);
+    const credit = coverCredit(doc, payload, ctx);
+    if (credit) row.append(credit);
     const acceptance = element(doc, 'span', 'cover-payload-acceptance');
-    acceptance.append(payloadPill(doc, payload, ctx));
-    if (Number.isSafeInteger(payload.seq)) {
-      acceptance.append(' ', cite(doc, ctx.topicId, payload.message_id, payload.seq, 'Source message'));
-    }
     const done = payload.done;
-    if (done?.how === 'word' && done.message_id && Number.isSafeInteger(done.seq)) {
-      acceptance.append(' ', cite(doc, ctx.topicId, done.message_id, done.seq, 'Acceptance reply'));
-    }
-    if (!ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner && !done && payload.message_id && coverActions) {
+    if (done) {
+      const accepted = done.message_id ? linkNode(doc, '', {
+        route: { kind: 'topic', id: ctx.topicId, message: done.message_id }, written: true,
+      }) : element(doc, 'span');
+      accepted.classList.add('cover-payload-accepted');
+      accepted.append(glyph('kept', doc, 15), ' Accepted');
+      if (Number.isSafeInteger(done.at_ms)) accepted.append(' · ', timeNode(done.at_ms, doc));
+      acceptance.append(accepted);
+    } else if (!ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner && payload.message_id && coverActions) {
       const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');
       const status = element(doc, 'span', 'cover-answer-status');
       status.setAttribute('role', 'status');
@@ -836,11 +822,21 @@ export function coverSheet(doc, cover, context, previous = null) {
         button.disabled = false;
       };
       button.onkeydown = event => event.stopPropagation();
-      acceptance.append(' ', button, status);
+      acceptance.append(button, status);
+    } else {
+      const name = ctx.ownerName ?? (cover.owner ? ctx.nameOf(cover.owner) : 'the owner');
+      acceptance.textContent = 'Waiting for ' + name;
     }
-    words.append(' ', acceptance);
-    if (payload.message_id && ctx.topicId) coverActions?.payloadAttachments?.(words, payload.message_id, ctx.topicId);
-    row.append(words);
+    row.append(acceptance);
+  };
+  const drawLinks = () => {
+    const links = sharedLinks(cover, ctx);
+    if (!links.length) return;
+    const placeholder = line('cover-links', true);
+    const prior = sameScope && [...kept.rows.keys()].find(row => row.classList.contains('cover-links'));
+    const section = prior || placeholder;
+    drawCoverLinks(doc, section, links, ctx);
+    if (prior) preferred.set(placeholder, prior);
   };
   const structured = structuredCover(cover);
   const sections = writtenSections(cover);
@@ -850,6 +846,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     sheet.dataset.coverLayout = view.nature;
     line('cover-header', [view, cover.writer ?? cover.by]).append(coverHeader(doc, cover, view, ctx));
     if (payload) drawPayload();
+    drawLinks();
   }
   const waits = cover.waiting ?? [];
   const isReaderWait = wait => ctx.viewer && (wait.actor_id ?? cover.owner) === ctx.viewer;
@@ -862,7 +859,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     addStandsFold(doc, row, stands);
   }
   if (readerWait && !coverWaitPositions.has(stands)) line('cover-reader-waits', true);
-  if (payload && !structured) drawPayload();
+  if (!structured) { if (payload) drawPayload(); drawLinks(); }
   if (cover.birth?.done_when?.trim()) {
     const label = view.nature === 'question' ? 'Answered when' : 'Done when';
     const text = cover.birth.done_when;
@@ -1178,11 +1175,17 @@ export function coverPills(doc, cover, context) {
   return pills;
 }
 
+function sharedLinks(cover, context) {
+  const rows = coverActions?.sharedLinks?.(context.rootId ?? cover.root_id, context.topicId) ?? [];
+  const payloadUrl = cover.payload?.shared_link_url ?? cover.payload?.link;
+  return payloadUrl ? rows.filter(row => row.url !== payloadUrl) : rows;
+}
+
 // A key for what a cover shows a reader, so a sheet is drawn again only when it changes.
 export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover, context.topicId)) ? JSON.stringify([
   cover.stands, cover.chart_asks, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
   cover.by, cover.at_ms, cover.owner, cover.owner_name, cover.accepted_by_name, cover.root_id, cover.revision,
-  cover.writer, cover.refresh, cover.refresh_revision, context.viewer, context.topicId, context.rootId, context.readOnly, context.privateRoot, context.namer,
+  cover.writer, cover.refresh, cover.refresh_revision, sharedLinks(cover, context), context.viewer, context.topicId, context.rootId, context.readOnly, context.privateRoot, context.namer,
 ]) : '');
 
 const pillRows = new WeakMap();

@@ -375,7 +375,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
     return cover
 
 def payload_images(db, actor, covers):
-    """Project verified feed descriptors for the distinct payload sources on this page."""
+    """Project visible payload source credits and verified image descriptors for the page."""
     from .file_tags import FILE_AVAILABLE
     from .media import INLINE_TYPES
     from .removal import ACTIVE
@@ -385,6 +385,13 @@ def payload_images(db, actor, covers):
                   if payload.get("message_id") and not withheld(payload["message_id"])})
     if not ids:
         return
+    sources = {row["id"]: dict(author_id=row["author_id"], sent_ms=row["sent_ms"]) for row in db.execute(
+        "SELECT m.id,m.author_id,m.sent_ms FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
+        "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id WHERE "
+        + READABLE + " AND " + VISIBLE + " AND " + ACTIVE +
+        " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)",
+        dict(ids=json.dumps(ids), actor=actor),
+    )}
     images = {}
     for row in db.execute(
         "SELECT m.id,a.value FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
@@ -399,6 +406,13 @@ def payload_images(db, actor, covers):
         if row["id"] not in images:
             images[row["id"]] = json.loads(row["value"])
     for payload in payloads:
-        image = images.get(payload.get("message_id"))
-        if image is not None:
-            payload["image"] = image
+        source = payload.get("message_id")
+        if source in sources:
+            payload.update(sources[source])
+        if payload.get("link"):
+            from .message_links import _kind
+            shared_link = _kind(payload["link"])
+            if shared_link:
+                payload["shared_link_url"] = shared_link[1]
+        if source in images:
+            payload["image"] = images[source]

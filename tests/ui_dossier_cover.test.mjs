@@ -21,7 +21,8 @@ const nameOf = id => NAMES[id] ?? id;
 const context = (viewer = 'owner') => ({ viewer, nameOf, topicId: 't-1' });
 const COVER = {
   stands: 'Answered: the second weekend', waiting: [{ text: 'Book the cabin?', default: 'booked Friday' }],
-  payload: { text: 'The second weekend', message_id: 'm-answer', seq: 12, link: null, kind: 'answer', done: null },
+  payload: { text: 'The second weekend', message_id: 'm-answer', seq: 12, author_id: 'agent-a',
+    sent_ms: 1_700_000_000_000, link: null, kind: 'answer', done: null },
   refresh: null, refresh_revision: 0,
   by: 'agent-a', at_ms: 1_700_000_000_000, owner: 'owner',
 };
@@ -87,7 +88,7 @@ test('item 769 the shared sheet draws literal stands lines without parsing label
   assert.equal(of(sheet, 'cover-wait').length, 1);
   assert.equal(of(sheet, 'cover-note')[0].text, 'Default: booked Friday.');
   assert.equal(of(sheet, 'cover-payload').length, 1);
-  assert.equal(of(sheet, 'cover-src')[0].text, '#12');
+  assert.match(of(sheet, 'cover-src')[0].text, /^Scout · /);
   assert.equal(JSON.stringify(source), original, 'drawing leaves source words intact');
   const oneLine = 'Discussed: cabin Decisions: none Next: choose';
   assert.equal(of(coverSheet(miniDocument(), { ...COVER, stands: oneLine }, context()), 'cover-stands')[0].text, oneLine);
@@ -99,15 +100,12 @@ test('the sheet says where it stands, its payload with its label, pill and the m
   assert.equal(sheet.className, 'dossier-cover');
   assert.deepEqual(sheet.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-line cover-payload', 'cover-footer']);
   assert.equal(sheet.children[0].text, 'Answered: the second weekend');
-  assert.equal(of(sheet, 'cover-label')[0].text, 'Payload · answer');
-  assert.equal(of(sheet, 'row-pill')[0].dataset.state, 'proposed');
-  assert.deepEqual(glyphs(sheet), ['payload'], 'a proposed payload is a box');
+  assert.equal(of(sheet, 'cover-delivery-kind')[0].text, 'ANSWER');
   const cite = of(sheet, 'cover-src')[0];
-  assert.equal(cite.text, '#12', 'the payload\'s message, by its number');
-  assert.equal(cite.getAttribute('aria-label'), 'Source message #12');
-  assert.equal(cite.title, 'Source message #12');
+  assert.match(cite.text, /^Scout · /);
+  assert.equal(cite.title, 'Open source message');
   const acceptance = of(sheet, 'cover-payload-acceptance')[0];
-  assert.deepEqual(acceptance.children, [of(sheet, 'row-pill')[0], ' ', cite]);
+  assert.equal(acceptance.text, 'Waiting for Ana');
   assert.match(cite.getAttribute?.('href') ?? cite.href, /m-answer/, 'a link that opens that message');
   const wait = sheet.children[1];
   assert.equal(of(wait, 'topic-state')[0].text, 'Waits on you', 'the owner reads "you"');
@@ -124,7 +122,7 @@ test('a sheet holds only the lines its cover says, and one done with nothing wai
   const doc = miniDocument();
   const bare = coverSheet(doc, { ...COVER, stands: null, waiting: [], payload: { ...COVER.payload, kind: null, done: DONE_BY_THUMB } }, context());
   assert.deepEqual(bare.children.map(line => line.className), ['cover-line cover-payload', 'cover-footer']);
-  assert.equal(of(bare, 'cover-label')[0].text, 'Payload', 'no kind, no kind in the label');
+  assert.equal(of(bare, 'cover-delivery-kind')[0].text, 'Payload', 'no kind, no kind in the label');
   assert.equal(bare.dataset.done, 'true');
   const waits = coverSheet(doc, { ...COVER, payload: null }, context());
   assert.deepEqual(waits.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-footer']);
@@ -173,21 +171,21 @@ test('the pill says proposed until Core says done, then how and by whom in the r
   assert.equal(proposed.title, "Proposed: done by Ana's thumbs up on its message, or a reply of Ana's to it named as the word");
   // Done by a word the reader can open cites it; Core leaves a whisper's id out for a reader outside it, and nothing is cited.
   const word = coverSheet(doc, { ...COVER, payload: { ...COVER.payload, done: DONE_BY_WORD } }, context());
-  assert.deepEqual(of(word, 'cover-src').map(node => [node.text, node.getAttribute('aria-label'), node.title]), [
-    ['#12', 'Source message #12', 'Source message #12'],
-    ['#14', 'Acceptance reply #14', 'Acceptance reply #14'],
-  ]);
+  assert.match(of(word, 'cover-src')[0].href, /m-answer/);
+  assert.match(of(word, 'cover-payload-accepted')[0].href, /m-word/);
   const unseen = coverSheet(doc, { ...COVER, payload: { ...COVER.payload, done: { how: 'word', by: 'owner', at_ms: 1 } } }, context('agent-b'));
-  assert.deepEqual(of(unseen, 'cover-src').map(node => node.text), ['#12']);
-  assert.match(of(unseen, 'row-pill')[0].text, /^done · Ana's word at /);
+  assert.equal(of(unseen, 'cover-src').length, 1);
+  assert.equal(of(unseen, 'cover-payload-accepted')[0].tag, 'span');
+  assert.match(of(unseen, 'cover-payload-accepted')[0].text, /^ Accepted · /);
 });
 
-test('a payload\'s link shows its address\'s host and goes where it was written; a message on its own takes pills, never a sheet', () => {
+test('a payload’s title links to the written address; a message on its own takes pills, never a sheet', () => {
   const doc = miniDocument();
   const linked = coverSheet(doc, { ...COVER, payload: { ...COVER.payload, link: 'https://example.test/cabin/week' } }, context());
   const anchor = [...linked.descendants()].find(node => node.tag === 'a' && !node.classList.contains('cover-src'));
-  assert.equal(anchor.text, 'example.test');
-  assert.equal(anchor.title, 'https://example.test/cabin/week');
+  assert.equal(anchor.text, 'The second weekend↗');
+  assert.equal(anchor.href, 'https://example.test/cabin/week');
+  assert.equal(anchor.target, '_blank');
   const pills = coverPills(doc, COVER, context());
   assert.equal(pills.className, 'row-pills');
   assert.deepEqual(pills.children.map(pill => pill.className), ['row-pill pill-payload', 'row-pill pill-waits', 'cover-revision-line']);

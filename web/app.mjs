@@ -160,6 +160,7 @@ import { headerClick } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
+import { TopicSharedLinks } from './topic-shared-links.mjs';
 import { configureCoverActions, copyOfCover, coverOf, coverSheet } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
@@ -207,6 +208,7 @@ let readerCoordinatorPainted = null;
 let availabilitySerial = 0;
 let inlineAvailabilitySerial = 0;
 let topicUnavailable = false, listAccessEpoch = 0;
+let topicSharedLinks = null;
 let settings = null, topicTools = null, topicRail, topicNavigation, outcomeRail, outcomeReferences, outcomeScope = null, inlineDiscovery = null, readerShowings = 0, participantsPanel = null, outcomeMembers = null, colors = null;
 let outcomePencil = null;
 let intentJournal, intentOpening, outcomeCreation, readThrough, cardObserver, middleObserver, marks = null, commitReload = null, pageReads = null;
@@ -1433,60 +1435,21 @@ function sentAttachmentControl(attachment, sourceRef, current, notice, { topicId
     current: () => control.isConnected && current(), notice, downloads });
 }
 
-function drawCoverPayloadFiles(words, messageId, topicId) {
-  const known = views && feedMessages().get(messageId);
-  const host = node('span', undefined, 'attachments cover-payload-files');
-  const page = shell.page, source = { kind: 'message', id: messageId };
-  const current = () => host.isConnected && shell.page === page && !retired && !api.signedOut &&
+function drawCoverPayloadImage(attachment, messageId, topicId) {
+  const host = node('span', undefined, 'cover-payload-image');
+  const source = { kind: 'message', id: messageId }, page = shell.page;
+  const available = () => host.isConnected && shell.page === page && !retired && !api.signedOut &&
     !topicUnavailable && !authorityReviewPending() && !host.closest('[hidden], details:not([open]), dialog:not([open])');
-  const line = node('span'); line.setAttribute('role', 'status'); line.tabIndex = -1;
-  const paint = attachments => {
-    const original = JSON.stringify(attachments);
-    const showing = () => {
-      if (!current()) return false;
-      const latest = views && feedMessages().get(messageId);
-      return !latest || latest.topic_id === topicId && !latest.withheld && !latest.removal &&
-        JSON.stringify(latest.attachments ?? []) === original;
-    };
-    paintSentAttachmentTiles(host, attachments, { source, topicId, api, instanceId: bootstrap.instance_id,
-      current: showing, notice: failure => showLine(line, failure || '') });
-    host.append(line);
-  };
-  if (known?.topic_id === topicId) {
-    if (!known.withheld && !known.removal && known.attachments?.length) {
-      words.append(host);
-      paint(known.attachments);
-    }
-    return;
-  }
-  const reveal = button('Show attachments', async () => {
-    if (!current()) return;
-    reveal.disabled = true;
-    try {
-      const item = checkedView(await api.view('source', source, { readClass: 'foreground' }), bootstrap.instance_id);
-      if (!current()) return;
-      if (item.topic_id !== topicId || item.source_ref?.id !== messageId || item.withheld || item.removal)
-        throw Error('The attachments are unavailable.');
-      const focused = document.activeElement === reveal;
-      reveal.remove();
-      paint(item.attachments ?? []);
-      if (!item.attachments?.length) showLine(line, 'No attachments.');
-      if (focused) {
-        const target = host.querySelector('button, img');
-        (target ?? line).focus();
-      }
-    } catch (error) {
-      if (current()) { showLine(line, error); reveal.disabled = false; }
-    }
-  });
-  words.append(host);
-  host.append(reveal, line);
+  paintThumb(host, JSON.stringify([source, attachment.id, attachment.sha256]), async () => {
+    if (!available()) return null;
+    const media = await api.media(bootstrap.instance_id, attachment, source, { messagePicture: true });
+    return available() && media.inline ? media.blob : null;
+  }, undefined, { alt: 'Open ' + (attachment.name || 'payload image'), cardControl: true });
+  bindAttachmentMenu(host, { ...attachmentActions({ attachment, source, topicId, api,
+    instanceId: bootstrap.instance_id, current: available, notice: () => {}, inline: true }),
+    anchor: () => host.querySelector('img') });
+  return host;
 }
-
-const notebookAttachmentOptions = (source, current, notice) => ({
-  source: source.source_ref, scope: source.owner_scope, topicId: source.topic_id ?? (source.owner_scope?.kind === 'topic' ? source.owner_scope.id : null),
-  api, instanceId: bootstrap.instance_id, current, notice,
-});
 
 function notebookPictureMenu(host, attachment, source, current, notice) {
   bindAttachmentMenu(host, { ...attachmentActions({ ...notebookAttachmentOptions(source, current, notice), attachment, inline: true }),
@@ -2410,6 +2373,10 @@ function paintViews(kind, reactionId = null) {
       if (questionStates && questionStates.archived !== Boolean(topic.archived)) {
         questionStates.archived = Boolean(topic.archived);
         freshness?.invalidate('acts', 0, true);
+      }
+      if (topicSharedLinks?.topicVersion !== topic.version || restoringAccess) {
+        if (topicSharedLinks) topicSharedLinks.topicVersion = topic.version;
+        topicSharedLinks?.refresh();
       }
       shell.topicChanged();
       // The panel paints the header with the newest topic it has seen.
@@ -5852,6 +5819,7 @@ async function checkAvailability(read, current, topicDenied = true) {
   if (topicDenied) {
     closeTopicAgents(false, true);
     topicUnavailable = true; ++listAccessEpoch;
+    topicSharedLinks?.refresh({ clear: true });
     dossierHeads?.invalidate();
     openDossiers?.clear();
     drawFeed(false);
@@ -6044,13 +6012,24 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
   const fileCheckpoint = shell.startFileChanges?.(actorCheckpoint) ?? actorCheckpoint;
   freshness = new Freshness({ api, bootstrap, topicId: topic.id, checkpoint,
     actorCheckpoint: fileCheckpoint, actorTarget: actorCheckpoint?.after_seq ?? 0,
-    fileChange: (id, seq) => shell.filesChanged(id, seq), messageChange: (id, seq) => shell.messageEdited(id, seq),
+    fileChange: (id, seq) => {
+      shell.filesChanged(id, seq);
+      if (id === topic.id) topicSharedLinks?.refresh();
+    },
+    messageChange: (id, seq) => {
+      shell.messageEdited(id, seq);
+      if (topicSharedLinks?.rows.some(row => [row.message_id, row.title_source_id, row.topic_title_source_id].includes(id)))
+        topicSharedLinks.refresh();
+    },
     fileWorkspaceChange: (id, seq) => shell.fileWorkspaceChanged(id, seq),
     tagChange: (topics, workspaces) => {
       if (topics.has(topic?.id) || workspaces.has(topic?.workspace_id)) stackFeed?.shelf?.refresh();
     },
     actorRead: cursor => shell.fileChangesRead(cursor),
-    changeGap: () => shell.fileChangesGap(),
+    changeGap: () => {
+      shell.fileChangesGap();
+      topicSharedLinks?.refresh({ clear: true });
+    },
     read: operation => registry.cleanup.read(operation), binding: () => ({ ...bootstrap, authority: registry.runtime.current }),
     keys: item => [
       ...(item.resource_kind === 'workspace' ? [{ key: 'workspace_members', version: item.version }] : []),
@@ -6080,6 +6059,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       }
       if (key === 'topic' || key === 'acts' || key === 'dossier_move' && version > 0 ||
           /^(whisper|edit|removal|reaction|question|withdrawal):/.test(key)) openDossiers?.invalidate();
+      if (key === 'topic_links') { topicSharedLinks?.refresh(); return true; }
       if (key === 'availability') { await checkAvailability(read, current, false); return true; }
       if (key === 'starred') return views.readStarred(read, () => current() && !topicUnavailable && !authorityReviewPending());
       if (key === 'acts' || key === 'topic') views.resetStars();
@@ -6425,7 +6405,9 @@ async function initialize() {
     available: coverWritingAvailable, eligible: coverAskRecipient, replyBelow: (...args) => run(() => replyBelowCover(...args)),
     transfer: transferCoverAsk, review: showCoverAskRecovery,
     members: topicId => whisperPeople().members(topicId), uploadOwner: () => registry });
-  configureCoverActions({ accept: acceptCoverPayload, payloadAttachments: drawCoverPayloadFiles, privateReply: (id, topicId, ...args) => run(() => {
+  configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverPayloadImage,
+    sharedLinks: (root, topicId) => topicSharedLinks?.topicId === topicId && topicSharedLinks.current()
+      ? topicSharedLinks.dossiers.get(root) : null, privateReply: (id, topicId, ...args) => run(() => {
       if (coverWritingAvailable(topicId)) return askFromCover(id, topicId, ...args);
     }),
     writeAsk: (...args) => coverAsks.mount(...args),
@@ -7465,8 +7447,24 @@ async function initialize() {
     });
   }
   // The rails beside the page read through this run from now on (rails.mjs).
+  const sharedLinks = topicSharedLinks = new TopicSharedLinks({
+    topicId: topic.id, limit: Math.min(pageMax(), 100),
+    current: () => !retired && shell.page === thisRun && !registry.disposed && !topicUnavailable &&
+      !authorityReviewPending() && !freshness?.stopped && !api.signedOut,
+    read: async (args, current) => {
+      const answer = await api.view('topic_links', args, { readClass: 'background', whileBusy: current });
+      return checkedView(answer, bootstrap.instance_id);
+    },
+    changed: () => {
+      if (!topicUnavailable && stackFeed && !retired) keepListAnchor(stackMessages, null, { coverChange: true });
+      panes.things?.sharedLinksChanged(sharedLinks);
+    },
+  });
+  sharedLinks.topicVersion = topic.version;
+  const firstCardShown = messageAnswer.items?.length ? openTiming?.firstCard : null;
+  (firstCardShown ?? new Promise(resolve => requestAnimationFrame(resolve))).then(() => sharedLinks.load());
   readyRails(topic.workspace_id, { initialRoute: route,
-    topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint,
+    topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint, sharedLinks,
     prioritizeTopicList: () => atUnread && registry.inline?.editors.reply.openingRecovery === 'checking',
     deferOutlineStars: true,
     // A second move may already be owed while recovery still owns this run.
