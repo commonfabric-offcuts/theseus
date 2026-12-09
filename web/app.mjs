@@ -94,7 +94,7 @@ import { replyLine, paintReplyLine } from './replies.mjs';
 import { placeNewLine } from './unanswered.mjs';
 import { betweenOthers, foldCard, cardIn, foldedWordsRevision, paintFold, paintFoldWords, paintOwnNoteFold, opened } from './fold.mjs';
 import { MessageEditWriting, messageEditStore, mayEdit, revisionOf, wasEdited } from './message-edit-writing.mjs';
-import { MessageEdit, focusMessageEdit, messageEditPoint } from './message-edit.mjs';
+import { MessageEdit, focusMessageEdit, messageEditPoint, selectMessageParagraph } from './message-edit.mjs';
 import { ownWithdrawnQuestion, withdrawalItem, paintWithdrawal, Withdrawals, learnWithdrawal } from './question-withdrawal.mjs';
 import { removalItem, paintRemoval, readRemoval, Removals } from './message-removal.mjs';
 import { cardClass, paintCardColor, defaultColor, messageColor, paneClass } from './author-colors.mjs';
@@ -136,6 +136,7 @@ import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
 import { NotebookStarts } from './notebook-start.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
 import { MessageWindows } from './message-windows.mjs';
+import { WindowAgentCard } from './window-agent-card.mjs';
 import { dossierRailRow } from './dossier-selection.mjs';
 import { NotebookPassages } from './notebook-passages.mjs';
 import { NotebookQuoteTransfer } from './notebook-quote-transfer.mjs';
@@ -179,10 +180,10 @@ let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitl
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
-let topicAgents = null;
+let topicAgents = null, windowAgentCard = null;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
@@ -1599,8 +1600,8 @@ async function checkReplyTarget(editor, presentation, host,
     if (checkingReplyTarget === current) checkingReplyTarget = null;
   }
 }
-// Touch can still step from a card's reply to the Reader. On a desktop
-// the native click count distinguishes Edit from text selection.
+// Foreign and read-only cards keep their existing reply and Reader gestures.
+// An editable card can act on the native double-click directly.
 let editBodyClick = null, editPointer = null;
 const editClickControl = target => {
   const control = target?.closest?.('a, button, input, textarea, select, img, [contenteditable], [role="button"], .image-thumb, .feed-fence-copy, .message-bar, .stack-head, .fold-line, .replied-mark, .note-corner, .cover-refresh-glyph, .stack-new-action');
@@ -1608,8 +1609,10 @@ const editClickControl = target => {
   return control && !control.classList.contains('message-card');
 };
 const editClickDelay = 500;
+const plainPointerClick = event => event.button === 0 &&
+  !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 const desktopTextClick = event => editPointer?.type === 'mouse' && !editPointer.dragged &&
-  event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+  plainPointerClick(event) &&
   window.matchMedia('(hover:hover) and (pointer:fine)').matches;
 const cardEditWords = target => {
   const words = target?.closest?.('.message-preview');
@@ -1657,7 +1660,7 @@ document.addEventListener('click', event => {
   if (words && event.detail > 0) {
     const card = words.parentElement;
     const readyReply = cardReplies?.shown(card.dataset.id);
-    const defer = (readyReply || mayEdit(feedMessages().get(card.dataset.id), editRights())) &&
+    const defer = readyReply && !mayEdit(feedMessages().get(card.dataset.id), editRights()) &&
       !messageEdit && messageEditPoint(words, event.clientX, event.clientY);
     if (defer || event.detail > 1) {
       event.stopImmediatePropagation();
@@ -2255,11 +2258,23 @@ const messageCards = {
         // A message the reader folded is one row: a press on it unfolds it (stack-feed.mjs).
         if (foldedClick($('messages'), messageEntries.get(item.id), event)) return;
         const name = event?.target?.closest?.(item.writer_id ? '.delegated-for' : '.author-name');
+        if (card.closest('[data-floating-entry]') && event?.target?.closest?.('.author-name, .delegated-for')) {
+          event.stopPropagation();
+          if (name?.hasAttribute('data-window-agent-trigger')) openWindowAgentCard(item, name.parentElement);
+          return;
+        }
         if (name && item.author_kind === 'agent') return run(() => showMessageAuthorInAgents(item, card));
         if (name && item.writer_id && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
         // In a dossier a press on a message's header folds it; its words open it (item 471).
         if (headerClick($('messages'), messageEntries.get(item.id), event)) return;
         if (name && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
+        if (mayEdit(feedMessages().get(item.id), editRights())) {
+          const keyboard = event?.detail === 0 && event.target === card;
+          const tap = event?.detail > 0 && editPointer?.type === 'touch' && !editPointer.dragged &&
+            plainPointerClick(event) && cardEditWords(event.target);
+          if (keyboard || tap) return run(() => editMessageInCard(item.id));
+          return;
+        }
         const opened = open(event, timing);
         rememberEditBodyClick(item.id, card, event, opened);
         return opened;
@@ -3419,7 +3434,28 @@ function paintCardAuthor(author, item) {
     const agentName = item.writer_id ? principal : author.querySelector('.author-name');
     agentName?.setAttribute('data-open-agent', '');
   }
-  if (principal && item.author_id !== bootstrap.actor) {
+  const floating = Boolean(author.closest('[data-floating-entry]'));
+  const pill = item.writer_id ? principal : author.querySelector('.author-name');
+  if (floating && pill?.matches('[data-open-agent]') && agentHasWindowCard(item)) {
+    pill.dataset.windowAgentTrigger = '';
+    pill.tabIndex = 0;
+    pill.setAttribute('role', 'button');
+    pill.setAttribute('aria-haspopup', 'dialog');
+    pill.setAttribute('aria-label', `Open ${displayActor(item.author_id)}’s agent card`);
+    pill.setAttribute('aria-expanded', String(windowAgentCard?.anchor() === pill));
+    pill.onkeydown = event => {
+      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+          event.repeat || event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      event.stopPropagation();
+      openWindowAgentCard(item, author);
+    };
+  } else if (pill?.dataset?.windowAgentTrigger !== undefined || floating && principal) {
+    for (const attribute of ['data-window-agent-trigger', 'role', 'tabindex', 'aria-haspopup', 'aria-expanded', 'aria-label'])
+      pill.removeAttribute(attribute);
+    pill.onkeydown = null;
+  }
+  if (!floating && principal && item.author_id !== bootstrap.actor) {
     principal.tabIndex = 0;
     principal.setAttribute('role', 'button');
     if (item.author_kind !== 'agent') principal.setAttribute('aria-haspopup', 'dialog');
@@ -4354,6 +4390,13 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   }
   const edit = messageEditChoice(item, anchor, { rights, inReader, remote });
   if (edit) items.push(edit);
+  if (!inReader && !remote && item.author_id === bootstrap.actor && mayEdit(item, rights)) {
+    const card = () => cardIn(messageEntries.get(item.id)) ?? anchor;
+    items.push(
+      { label: 'Reply', glyph: 'reply', act: () => run(() => replyInCard(item.id, card())) },
+      { label: 'Open in Reader', glyph: 'full', act: () => run(() => openMessageReader(item.id, card())) },
+    );
+  }
   const update = available && !ended && updateMenuItem(document, item, updateContext(item.topic_id));
   if (update) items.push(update);
   const withdraw = withdrawalItem(item, rights, item => run(() => withdrawals.withdraw(item)));
@@ -4831,7 +4874,7 @@ function learnMessageRemoval({ message_id, removal }) {
 const updateContext = topicId => ({ viewer: bootstrap.actor, nameOf: displayActor, topicId });
 const editRights = () => ({ actor: bootstrap.actor, actorKind: bootstrap.actor_kind, unavailable: topicUnavailable, reached: outcomeReached });
 const editableReaderSource = source => source?.source_ref?.kind === 'message' &&
-  mayEdit({ author_id: source.author, removal: source.removal }, editRights());
+  mayEdit({ ...source, author_id: source.author }, editRights());
 // What an Edit chosen from a message's ⋯ gives the focus back to: its card,
 // or the line it is folded to, rather than the bar's ⋯, which goes with the light.
 function editOpener(item, anchor) {
@@ -4857,7 +4900,7 @@ async function editMessageInCard(id, point = null) {
     !authorityReviewPending() && !registry.disposed && !reader.dialog.open &&
     messageEntries.has(id) && mayEdit(feedMessages().get(id), editRights());
   if (!current()) return;
-  const session = messageEdit = { id };
+  const session = messageEdit = { id, doubleClick: point !== null };
   const stillEditing = () => messageEdit === session && current();
   const ownsOpening = () => stillEditing() && readingGesture === gesture;
   try {
@@ -4909,12 +4952,14 @@ async function editMessageInCard(id, point = null) {
     session.host = host;
     session.opener = card;
     session.focusGesture = gesture;
+    host.addEventListener('input', () => { session.doubleClick = false; });
     host.addEventListener('click', event => {
       session.focusGesture = readingGesture;
       event.stopPropagation();
     });
     host.addEventListener('keydown', event => {
       session.focusGesture = readingGesture;
+      session.doubleClick = false;
       if (event.isComposing) return;
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation();
@@ -4946,7 +4991,7 @@ async function editMessage(id, opener, point = null) {
   const opened = !shown();
   if (opened) await openSource({ kind: 'message', id }, opener);
   const p = registry.current;
-  if (!shown() || messageEdit || !mayEdit({ author_id: p.source.author }, editRights())) return;
+  if (!shown() || messageEdit || !editableReaderSource(p.source)) return;
   let store;
   try { store = await messageEditStore({ instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, message_id: id }); }
   catch (error) { reader.notice(error); return; }
@@ -4968,7 +5013,7 @@ async function editMessage(id, opener, point = null) {
 // (saved, cancelled, discarded). A Reader opened for the edit closes, giving
 // the focus back to the card; one already open goes back to the message,
 // with the focus on its ⋯.
-function leaveEdit(session, { closing = false } = {}) {
+function leaveEdit(session, { closing = false, release = null } = {}) {
   if (messageEdit !== session) return;
   messageEdit = null;
   if (!session.presentation) {
@@ -4980,7 +5025,7 @@ function leaveEdit(session, { closing = false } = {}) {
     if (session.host) {
       session.writing.cancelDraft();
       // Finish keeping the last input before releasing the device's store.
-      session.writing.serial.then(() => session.writing.close());
+      (release ?? session.writing.serial).finally(() => session.writing.close());
     }
     const remove = () => {
       const words = session.opener?.querySelector(':scope > .message-preview');
@@ -5170,6 +5215,7 @@ function paintAgentAttention(counts, paging, commit) {
   }
   if (waitsChanged) participantsPanel?.paintPeople();
   if (waitsChanged && topicAgents?.page?.answer) topicAgents.page.paint();
+  if (waitsChanged) windowAgentCard?.paint();
 }
 function dossierWindow(paging) {
   if (!paging.hasEvicted) return null;
@@ -6999,9 +7045,11 @@ async function initialize() {
       notice: status,
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
       coverUpdate: cover => refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowHeader: true }),
+      paintAuthor: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item),
+      closeAgentCard: closeWindowAgentCard,
     });
     layer.addEventListener('contextmenu', messageContextMenu);
-    window.addEventListener('pagehide', () => messageWindows?.dispose(), { once: true });
+    window.addEventListener('pagehide', () => { closeWindowAgentCard(); messageWindows?.dispose(); }, { once: true });
   }
   cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item),
     hold: paint => keepListAnchor(paint, null, { incoming: true }) });
@@ -7137,22 +7185,39 @@ async function initialize() {
     if (!p && (reader.dialog.open || !mayEdit(feedMessages().get(id), editRights()))) return null;
     const point = messageEditPoint(words, event.clientX, event.clientY);
     if (!point) return null;
-    return { words, act: () => {
+    return { words, inReader: Boolean(p), act: () => {
       if (!p) run(() => editMessageInCard(id, point));
       else if (registry.isSourceCurrent(p)) run(() => editMessage(id, readerMore, point));
     } };
   };
   document.addEventListener('mousedown', event => {
+    const session = messageEdit;
+    if (session?.doubleClick && session.opener?.contains(event.target)) {
+      session.doubleClick = false;
+      if (event.detail === 3 && desktopTextClick(event) && event.target.matches('.message-edit-field') &&
+          !session.writing.pending && !session.writing.sending) {
+        // An edit can open before the third native press. Give selection
+        // back its original words and release the edit, keeping prior drafts.
+        event.preventDefault();
+        const release = session.writing.abandon({ keepDraft: true });
+        leaveEdit(session, { release });
+        const words = session.opener.querySelector(':scope > .message-preview');
+        if (words) selectMessageParagraph(words, event.clientX, event.clientY);
+        return;
+      }
+    }
     if (editText(event)) event.preventDefault();
   }, true);
   document.addEventListener('dblclick', event => {
     const edit = editText(event);
     if (!edit) return;
     event.preventDefault(); event.stopPropagation();
-    editAfterClicks(() => {
+    const act = () => {
       window.getSelection()?.removeAllRanges();
       edit.act();
-    }, edit.words);
+    };
+    if (edit.inReader) editAfterClicks(act, edit.words);
+    else act();
   }, true);
   $('reader-star').onclick = () => starFromReader();
   $('reader-aside').onclick = () => asideFromReader();
@@ -8457,6 +8522,59 @@ function showMessageAuthorInAgents(item, opener) {
   return showTopicAgents({ member: item.author_id, opener, sourceName: displayActor(item.author_id) });
 }
 
+function topicAgentWaiting(actor) {
+  const counts = views?.dossierPaging?.agentAttention?.waiting_by_author;
+  if (!counts) return undefined;
+  return Object.hasOwn(counts, actor) ? counts[actor] : null;
+}
+
+function agentHasWindowCard(item) {
+  return item.author_kind === 'agent' && !actorSeatEnded(item.author_id) &&
+    outcomeMembers?.some(member => member.actor_id === item.author_id);
+}
+
+function closeWindowAgentCard(surface) {
+  if (windowAgentCard && (!surface || surface.contains(windowAgentCard.anchor()))) windowAgentCard.close(false);
+}
+
+function openWindowAgentCard(item, author) {
+  const topicId = topic?.id, workspace = topic?.workspace_id;
+  const anchor = () => author.querySelector('[data-window-agent-trigger]');
+  if (windowAgentCard && windowAgentCard.anchor() === anchor()) {
+    windowAgentCard.close(true);
+    return;
+  }
+  const valid = () => topic?.id === topicId && !topicAgents && !retired && !topicUnavailable &&
+    !shell.peopleFenced && !api.signedOut && !authorityReviewPending() && agentHasWindowCard(item);
+  if (!valid() || !anchor()?.getClientRects().length) return;
+  closeWindowAgentCard();
+  windowAgentCard = new WindowAgentCard({
+    anchor, agent: item.author_id, name: displayActor(item.author_id), valid, shell, live,
+    read: async foreground => {
+      const answer = checkedView(await api.view('workspace_team', { workspace_id: workspace, topic_id: topicId },
+        { readClass: foreground ? 'foreground' : 'background' }), bootstrap.instance_id);
+      if (answer.workspace_id !== workspace || answer.topic_id !== topicId || !Array.isArray(answer.items))
+        throw Error('The agent card could not be confirmed.');
+      return answer;
+    },
+    waiting: topicAgentWaiting,
+    onClose: () => { windowAgentCard = null; },
+    topicAgents: {
+      reader: bootstrap.actor, topicId, nameOf: displayActor, accept: acceptCoverPayload,
+      reply: (id, control, host) => run(async () => {
+        if (control.isConnected && coverWritingAvailable(topicId)) await cardReplies.open(id, host, { inlineHost: true });
+      }),
+      openWaiting: id => {
+        closeWindowAgentCard();
+        run(() => landOnMessage(id, { dossier: true, highlight: true }));
+      },
+      openAgent: (row, { waiting, opener }) => run(() => showTopicAgents({ member: row.actor_id,
+        sourceName: displayActor(row.actor_id), waiting, opener })),
+    },
+  });
+  windowAgentCard.paint();
+}
+
 function reloadAgents(place, options) {
   if (retired || shell.peopleFenced || api.signedOut) return;
   const address = window.location.href;
@@ -8518,6 +8636,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
     }
     return;
   }
+  closeWindowAgentCard();
   const host = $('team-page'), toggle = $('topic-team-link');
   const sourceTopic = topic.id;
   const showing = topicAgents = { host, opener, scroll: window.scrollY };
@@ -8577,11 +8696,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       { actor_id, present: true }, { workspace_revision }, operation),
     topicAgents: { topicId: topic.id, setup, sourceName, outside, back: () => closeTopicAgents(), startCreation: startAction,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
-      waiting: id => {
-        const counts = views?.dossierPaging?.agentAttention?.waiting_by_author;
-        if (!counts) return undefined;
-        return Object.hasOwn(counts, id) ? counts[id] : null;
-      },
+      waiting: topicAgentWaiting,
       accept: acceptCoverPayload,
       reply: (id, anchor, host) => run(async () => {
         if (!anchor.isConnected || !coverWritingAvailable(page.topicAgents.topicId)) return;
@@ -8594,9 +8709,12 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         run(() => landOnMessage(id, { dossier: true, highlight: true }));
       },
       openAgent: (row, dayOptions) => {
-        if (row.actor_id === member && !dayOptions.opener && returnToAgents) {
-          const card = [...page.grid.children].find(child => child.dataset.teamActor === member);
-          dayOptions = { ...dayOptions, opener: card?.querySelector('.pill-name') ?? page.back, waiting };
+        if (row.actor_id === member && !dayOptions.opener) {
+          dayOptions = { ...dayOptions, waiting };
+          if (returnToAgents) {
+            const card = [...page.grid.children].find(child => child.dataset.teamActor === member);
+            dayOptions.opener = card?.querySelector('.pill-name') ?? page.back;
+          }
         }
         return run(() => showing.openAgent(row, dayOptions));
       },

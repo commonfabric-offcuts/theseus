@@ -251,6 +251,12 @@ function holdRowWords(category, row, ordinal) {
   return `${label} ${ordinal}${at ? ` · ${at}` : ''}`;
 }
 
+export function topicAgentWaitSummary(detail, latest) {
+  if (latest === undefined) return detail;
+  if (latest === null) return undefined;
+  return { count: latest.count, first: detail?.first?.root_id === latest.first ? detail.first : null };
+}
+
 export class TeamPage {
   identityName(row) {
     return opaquePersonId(row.actor_id) ? this.personChoice(row, this.answer?.items ?? []) : actorName(row);
@@ -616,11 +622,7 @@ export class TeamPage {
   }
 
   waitSummary(actor) {
-    const detail = this.answer?.waiting_on_you?.[actor];
-    const latest = this.topicAgents?.waiting?.(actor);
-    if (latest === undefined) return detail;
-    if (latest === null) return undefined;
-    return { count: latest.count, first: detail?.first?.root_id === latest.first ? detail.first : null };
+    return topicAgentWaitSummary(this.answer?.waiting_on_you?.[actor], this.topicAgents?.waiting?.(actor));
   }
 
   holdsGridOrder() {

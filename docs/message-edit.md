@@ -435,17 +435,18 @@ agent's edit, at the revision the person had read.
 
 ## The web page
 
-On a lit own editable message, the first bar button is Edit's pencil, borrowed
-from the shared glyph owner. It invokes that same menu's Edit and follows its
-availability. Tab reaches it before the other bar buttons (item 890).
+On a lit own editable message, Edit’s pencil takes the place of Reply in the
+toolbar. It invokes the menu’s Edit and follows its availability. Tab reaches
+it before the other bar buttons. A message in a pop-out or cover window has no
+reply footer actions for its author.
 
-On a desktop, double-clicking the words of your own editable message
-opens Edit on the card or inside the Reader. The second press keeps the browser
-from selecting a word, and a third press or a drag can still select text for
-quoting. Links, images, controls and modified clicks keep their gestures.
-Other authors' words still select normally. The caret lands at the clicked
-source character from the rendering's source map. The pencil and More → Edit
-start it at the end. Touch uses those explicit Edit controls.
+On a desktop, a single click on your own editable card’s words leaves them
+available for selection. A double-click starts Edit at the clicked source
+character, and a third click or a drag can still select text for quoting.
+Links, images, controls and modified clicks keep their gestures. Touching the
+words opens Edit with the caret at the end, as do the pencil and More → Edit.
+More also offers Reply and Open in Reader on your own editable card.
+Other authors’ cards and cards you can no longer edit keep their body gestures.
 
 Edit is in the ⋯ menu of a message the person wrote themselves, on a feed card,
 a row of a reply stack (dossier) and in the Reader. Only people see it, and not
@@ -454,8 +455,8 @@ light says reached). In the feed, Edit opens a folded or just-sent row to its
 card and replaces the card's words with a field in place. The Reader's ⋯ opens
 the same field in the Reader. The field uses the words' typography and
 width. Plain text keeps its position. A formatted message shows its
-Markdown source during an edit, so its layout can change. The tint,
-underline, status, ⌘↵ Save and Esc Cancel show when the field opens.
+Markdown source during an edit, so its layout can change. The field has a
+soft tint and 5 px corners. The status, ⌘↵ Save and Esc Cancel show when it opens.
 A reply being written beside it is kept. When the edit ends, focus returns to
 the card or the Reader's ⋯. ⌘↑, ⌘↓ and the Reader's step buttons do nothing
 while its edit is open. If starting Edit is delayed and a newer action
