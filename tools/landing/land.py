@@ -299,6 +299,9 @@ try:
         assert stage('ENTER-WAIT.json', ['enter-stage',PIECE,'wait','--left','approved','--note',REVIEW]), 'enter wait refused'
     if PIECE and REUSE_COMBINE:
         assert item('ITEM-STAGE-CURRENT.json')['stage']['stage_id'] in ('combine','checks'), 'the release piece left Combine and Checks'
+    if KIND == 'judged-first' and WT == WT.resolve() and Path(SETTINGS['worktrees']).resolve() in WT.parents:
+        run([sys.executable, '-I', '-B', str(KIT / 'cleanup_released_work.py'),
+             '--record-judged-carry', str(OUT), str(WT)])
     if not (OUT/'BACKUP-VERIFIED.json').exists():
         # The backup copies the live database page by page and gives up when a writer keeps it busy (DATABASE_BUSY,
         # retryable); with six seats writing, three tries a few seconds apart are what a quiet moment costs.

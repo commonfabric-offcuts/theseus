@@ -17,10 +17,11 @@ import { drawSettledEntries, refreshSettledCredit, settledParagraphParts } from 
 import { refreshControl, coverRequestLine } from './cover-refresh.mjs';
 import { answerInConversation, coverAnswers } from './cover-answers.mjs';
 import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
+import { drawChoiceMessage } from './choice-message.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
-import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sliceFormattedText, sourcePosition, splitInlineAt, splitInlineSentence } from './message-format.mjs';
+import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
@@ -28,6 +29,7 @@ import { refreshCoverRowChoices } from './cover-row-choices.mjs';
 import { coverCredit, drawCoverLinks } from './cover-links.mjs';
 import { sharedLinkAnchor, sharedLinkKey } from './topic-shared-links.mjs';
 import { dossierKind } from './dossier-kind.mjs';
+import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node;
@@ -260,7 +262,7 @@ function refreshSectionTime(row, next) {
 }
 
 function refreshWaitState(row, next) {
-  for (const key of ['dossierAsk', 'askSeq', 'askRevision']) {
+  for (const key of ['dossierAsk', 'askSeq', 'askRevision', 'waitRecorded', 'questionSource']) {
     if (next.dataset[key] !== undefined) row.dataset[key] = next.dataset[key];
     else delete row.dataset[key];
   }
@@ -602,70 +604,6 @@ function addWaitFold(doc, row, words) {
   }));
 }
 
-const CHOICE_LINES = 12;
-
-function choiceMessageNodes(doc, text) {
-  const nodes = formatNodes(text, { doc });
-  for (const node of nodes) {
-    const tables = node.classList?.contains('md-table-wrap') ? [node] : node.querySelectorAll?.('.md-table-wrap') ?? [];
-    for (const table of tables) for (const code of table.querySelectorAll('.md-code')) {
-      const words = code.firstChild;
-      if (!words?.data) continue;
-      const parts = [];
-      let start = 0;
-      for (const match of words.data.matchAll(/[/-](?=.)/gu)) {
-        const end = match.index + 1;
-        parts.push(sliceFormattedText(doc, words, start, end),
-          markSourceDecoration(element(doc, 'wbr'), sourcePosition(words, end, false, false)));
-        start = end;
-      }
-      if (parts.length) code.replaceChildren(...parts, sliceFormattedText(doc, words, start, words.data.length));
-    }
-  }
-  return nodes;
-}
-
-function drawChoiceMessage(doc, row, { body, truncated }, topicId, messageId) {
-  const words = element(doc, 'div', 'cover-words cover-choice-message');
-  const lines = body.trimEnd().split('\n');
-  let visible = Math.min(CHOICE_LINES, lines.length);
-  // Keep a table header with its delimiter when the fold falls between them.
-  if (lines.length > visible && lines[visible].includes('|')) {
-    const preview = lines.slice(0, visible + 1).join('\n');
-    const boundary = preview.lastIndexOf('\n');
-    if (parseBlocks(preview).some(block => block.kind === 'table' &&
-        block.head.start < boundary && block.head.end === boundary)) visible -= 1;
-  }
-  const more = lines.length - visible;
-  const preview = () => choiceMessageNodes(doc, lines.slice(0, visible).join('\n'));
-  words.append(...preview());
-  row.append(words);
-  if (!more && !truncated) return;
-
-  const extra = `${more}${truncated ? '+' : ''} more ${more === 1 && !truncated ? 'line' : 'lines'}`;
-  const label = more ? `Whole message · ${extra} ›` : 'Whole message ›';
-  const button = element(doc, 'button', 'cover-stands-more cover-choice-more', label);
-  words.id = `cover-choice-words-${++coverFoldSerial}`;
-  button.type = 'button';
-  button.setAttribute('aria-controls', words.id);
-  button.setAttribute('aria-expanded', 'false');
-  let expanded = false;
-  button.onclick = event => {
-    event.stopPropagation();
-    expanded = !expanded;
-    words.replaceChildren(...(expanded ? choiceMessageNodes(doc, body) : preview()));
-    if (expanded && truncated) {
-      words.append(linkNode(doc, 'Open the whole message', {
-        route: { kind: 'topic', id: topicId, message: messageId }, written: true,
-      }));
-    }
-    button.setAttribute('aria-expanded', String(expanded));
-    button.textContent = expanded ? 'Show less ‹' : label;
-  };
-  button.onkeydown = event => event.stopPropagation();
-  row.append(button);
-}
-
 // Render the Markdown between chart fences with its original source offsets.
 function coverStands(doc, text, cover, context, quote, readerWait) {
   const words = element(doc, 'span', 'cover-words cover-stands');
@@ -748,7 +686,8 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   if (placement && !readerWaits.length) area?.remove();
   const strip = sheet.querySelector('.cover-slot-strip');
   const chartInStands = strip && stands?.querySelector('.dev-release-charts');
-  const next = readerWaits.find(({ node }) => node.dataset.waitMet === 'false')?.node;
+  const nextWait = readerWaits.find(({ node }) => node.dataset.waitMet === 'false');
+  const next = nextWait?.node;
   const sections = [];
   if (next && !chartInStands) {
     for (let node = strip?.parentNode ?? strip?.parent; node && node !== sheet; node = node.parentNode ?? node.parent) {
@@ -763,7 +702,7 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   }
   const position = () => {
     const inStrip = next && strip && !chartInStands && sections.every(section => section.open);
-    if (next) {
+    if (next?.dataset.waitMet === 'false') {
       const label = next.children[0];
       label.className = inStrip ? 'cover-slot-label' : 'topic-state mine asks-you';
       const text = inStrip ? 'Waiting on you' : 'Waits on you';
@@ -783,9 +722,14 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   };
   for (const section of sections) {
     const summary = section.children[0];
-    if (!summary.querySelector('.cover-wait-peek')) {
-      summary.append(element(doc, 'span', 'cover-wait-peek', ' · waiting on you'));
+    let peek = summary.querySelector('.cover-wait-peek');
+    if (!peek) {
+      peek = element(doc, 'span', 'cover-wait-peek', ' · waiting on you');
+      summary.append(peek);
     }
+    watchAnswerFeedback(peek, () => {
+      peek.hidden = next.dataset.waitRecorded === 'true' || waitingAnswered(doc, nextWait.wait);
+    });
     section.ontoggle = position;
   }
   position();
@@ -1065,7 +1009,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     const destination = wait === newest && choiceLabels?.length
       ? new Intl.ListFormat('en', { type: 'conjunction' }).format(choiceLabels) : null;
     const row = line('cover-wait', [written, cover.owner, quote ? index : null, destination]);
-    row.dataset.waitMet = String(met === true);
+    row.dataset.waitMet = row.dataset.waitRecorded = String(met === true);
+    if (!met && wait.ask_id && wait.actor_id === ctx.viewer) row.dataset.questionSource = wait.ask_id;
     // The cover keeps the author's original question when the linked message is edited.
     if (!met && !ctx.readOnly && wait.actor_id === ctx.viewer && (wait.go_ahead || wait.options?.length) &&
         wait.ask_id && Number.isSafeInteger(wait.ask_seq) && wait.revision === 1 && !wait.go_ahead_changed) {
@@ -1099,6 +1044,21 @@ export function coverSheet(doc, cover, context, previous = null) {
     else {
       row.append(' ', quotable(words, `wait.${index}`, wait.text));
       if (!choiceCard || !isReaderWait(wait)) addWaitFold(doc, row, words);
+    }
+    if (wait.ask_id && wait.actor_id === ctx.viewer) {
+      watchAnswerFeedback(row, () => {
+        const settled = row.dataset.waitRecorded === 'true' || waitingAnswered(doc, wait);
+        if (row.dataset.waitMet === String(settled)) return;
+        row.dataset.waitMet = String(settled);
+        const label = row.children[0], replacement = waitsLabel(doc, wait.actor_id, { ...wait, met: settled }, ctx);
+        if (!settled && row.closest('.cover-slot-strip')) {
+          replacement.className = 'cover-slot-label';
+          replacement.textContent = 'Waiting on you';
+        }
+        label.className = replacement.className;
+        if (settled) label.dataset.state = 'done'; else delete label.dataset.state;
+        label.replaceChildren(...replacement.childNodes);
+      });
     }
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
@@ -1142,7 +1102,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     }
     if (isReaderWait(wait)) {
       row.classList.remove('cover-line');
-      readerWaits.push({ node: row, key: rows.get(row) });
+      readerWaits.push({ node: row, key: rows.get(row), wait });
       rows.delete(row);
       row.remove();
     }
@@ -1277,19 +1237,34 @@ export function coverPills(doc, cover, context) {
     const row = element(doc, 'span', 'cover-item'); row.append(itemRow(doc, item)); pills.append(row);
   }
   const waiting = cover.waiting ?? [];
-  const pending = waiting.filter(wait => wait.met !== true);
-  const met = waiting.filter(wait => wait.met === true);
-  if (pending.length) {
-    const pill = waitLink(doc, '', pending[0], ctx); pill.className = 'row-pill pill-waits'; pill.dataset.state = 'waiting';
-    const count = pending.length;
-    pill.append(glyph('waits', doc, 15), element(doc, 'span', 'pill-words', `${count === 1 ? 'waits' : `${count} wait`} on ${[...new Set(pending.map(wait => whom(wait.actor_id ?? cover.owner, ctx)))].join(', ')}`));
-    pill.title = pending.map(wait => hasChoiceOptions(wait) ? wait.text : `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
-    pills.append(pill);
-  }
-  if (met.length) {
-    const pill = metWaitPill(doc, ctx, met[0], met.length);
-    pill.title = met.map(wait => wait.text).join('\n');
-    pills.append(pill);
+  const waitIndex = pills.children.length;
+  let waitPills = [], lastMet;
+  const paintWaitPills = () => {
+    const met = waiting.filter(wait => wait.met === true || waitingAnswered(doc, wait));
+    if (lastMet?.length === met.length && met.every((wait, index) => wait === lastMet[index])) return;
+    lastMet = met;
+    const pending = waiting.filter(wait => !met.includes(wait));
+    const draws = [];
+    if (pending.length) {
+      const pill = waitLink(doc, '', pending[0], ctx); pill.className = 'row-pill pill-waits'; pill.dataset.state = 'waiting';
+      const count = pending.length;
+      pill.append(glyph('waits', doc, 15), element(doc, 'span', 'pill-words', `${count === 1 ? 'waits' : `${count} wait`} on ${[...new Set(pending.map(wait => whom(wait.actor_id ?? cover.owner, ctx)))].join(', ')}`));
+      pill.title = pending.map(wait => hasChoiceOptions(wait) ? wait.text : `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
+      draws.push(pill);
+    }
+    if (met.length) {
+      const pill = metWaitPill(doc, ctx, met[0], met.length);
+      pill.title = met.map(wait => wait.text).join('\n');
+      draws.push(pill);
+    }
+    for (const pill of waitPills) pill.remove();
+    const next = pills.children[waitIndex] ?? null;
+    for (const pill of draws) pills.insertBefore(pill, next);
+    waitPills = draws;
+  };
+  if (waiting.length) {
+    if (waiting.some(wait => wait.ask_id && wait.actor_id === ctx.viewer)) watchAnswerFeedback(pills, paintWaitPills);
+    else paintWaitPills();
   }
   for (const wait of waiting) {
     const choices = choiceControls(doc, wait, ctx); if (choices) pills.append(choices);

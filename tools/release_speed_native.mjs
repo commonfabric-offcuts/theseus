@@ -9,13 +9,11 @@ import { sample } from './release_speed_probe.mjs';
 
 const fixtureScript = fileURLToPath(new URL('./release_speed_fixture.py', import.meta.url));
 const [chrome, playwright, evidence, base, candidate, quick] = process.argv.slice(2);
-const { chromium } = await import(pathToFileURL(join(playwright, 'index.mjs')));
 const repetitions = quick ? 1 : 3;
-const tempLease = process.env.AIM_SPEED_TEMP_LEASE;
-if (tempLease !== undefined) assert.match(tempLease, /^(?:[3-9]|[1-9]\d+)$/);
-const fixtureStdio = ['pipe', 'pipe', 'pipe', ...(tempLease === undefined ? [] : [Number(tempLease)])];
-
 async function fixture(checkout, name) {
+  const tempLease = process.env.AIM_SPEED_TEMP_LEASE;
+  if (tempLease !== undefined) assert.match(tempLease, /^(?:[3-9]|[1-9]\d+)$/);
+  const fixtureStdio = ['pipe', 'pipe', 'pipe', ...(tempLease === undefined ? [] : [Number(tempLease)])];
   const child = spawn('/usr/bin/python3', ['-B', fixtureScript, checkout, join(evidence, name), '--routine', ...(quick ? ['--quick'] : [])], { stdio: fixtureStdio });
   const stopped = once(child, 'close');
   child.stderr.pipe(process.stderr, { end: false });
@@ -43,6 +41,7 @@ const report = { fixture: null, version: null, repetitions, base: [], candidate:
 const servers = {};
 let browser;
 try {
+  const { chromium } = await import(pathToFileURL(join(playwright, 'index.mjs')));
   servers.base = await fixture(base, 'base-fixture');
   servers.candidate = base === candidate ? servers.base : await fixture(candidate, 'candidate-fixture');
   const shape = ({ messages, dossiers, topics, notebooks, stars, notebook_stars, large_messages, medium_messages, agent_activity }) =>
@@ -64,7 +63,7 @@ try {
   finally {
     const closed = await Promise.allSettled([...new Set(Object.values(servers))].map(value => value.close()));
     await writeFile(join(evidence, 'speed.json'), JSON.stringify(report, null, 2) + '\n');
-    for (const result of closed) if (result.status === 'rejected') throw result.reason;
     if (browserClosed) await writeFile(join(evidence, 'closed'), '1\n');
+    for (const result of closed) if (result.status === 'rejected') throw result.reason;
   }
 }

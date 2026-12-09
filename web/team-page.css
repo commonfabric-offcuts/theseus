@@ -383,15 +383,19 @@
 .team-prompt-compare pre { margin: .3rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 30rem) { .team-prompt-compare:not(:empty) { grid-template-columns: minmax(0, 1fr); } }
 
-.pill-name[data-agent-waiting]::before {
-  content: attr(data-agent-waiting);
-  order: 1;
-  margin-inline-start: .28rem;
-  padding: .12rem .3rem;
+#messages [data-question-source]:is(.waiting-landing,:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pill-wait-count {
+  min-inline-size: 1.65rem;
+  min-block-size: 1.65rem;
+  padding: 0 .3rem;
+  border: 0;
   border-radius: .35rem;
   color: var(--accent);
   background: var(--soft);
-  font-size: .68rem;
+  font-size: .72rem;
+}
+@media (pointer: coarse) {
+  .pill-wait-count { min-inline-size: 44px; min-block-size: 44px; }
 }
 [data-topic-agents] :is(#messages, #topic-pending, #starred-status, .feed-filters, .dossier-window-gap, .new-above) {
   display: none;
@@ -689,6 +693,11 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   background: var(--day-fill);
   overflow-wrap: anywhere;
 }
+.agent-day-question .cover-choice-message { margin-block: .35rem; min-inline-size: 0; }
+.agent-day-question .cover-choice-message .md-block + .md-block { margin-block-start: .45rem; }
+.agent-day-question .md-table-wrap { max-inline-size: 100%; overflow-x: auto; }
+.agent-day-question-footer { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-block-start: .35rem; }
+.agent-day-question-link { display: inline-flex; align-items: center; min-inline-size: 0; color: var(--muted); }
 .agent-day-cover-heading { margin: 0; font-size: 1rem; font-weight: 600; }
 .agent-day-cover-heading > a {
   display: inline-grid;
@@ -722,7 +731,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   .agent-day-gear { grid-row: 1; grid-column: 3; }
 }
 @media (pointer: coarse) {
-  .team-agent-day :is(button, .agent-day-other a, .agent-day-location a, .agent-day-cover-heading > a, .agent-day-waits a) {
+  .team-agent-day :is(button, .agent-day-other a, .agent-day-location a, .agent-day-cover-heading > a, .agent-day-question-link, .agent-day-waits a) {
     min-block-size: 44px;
   }
   .agent-day-cover-heading > a { min-inline-size: 44px; align-items: center; }
@@ -894,4 +903,71 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   }
   .agent-creation-card .agent-creation-swatch { inline-size: 44px; block-size: 44px; }
   .agent-creation-segments > .agent-creation-segment { min-block-size: 44px; }
+}
+
+.topic-agent-roster {
+  min-inline-size: 0;
+  margin-block: .7rem .9rem;
+}
+.topic-roster-heading, .topic-roster-add, .topic-roster-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .6rem;
+  min-inline-size: 0;
+}
+.topic-roster-heading {
+  justify-content: space-between;
+  margin-block-end: .4rem;
+}
+.topic-roster-heading h2 { font-size: 1.05rem; }
+.topic-roster-heading > span, .topic-roster-label, .topic-roster-none {
+  color: var(--muted);
+  font-size: .82rem;
+  overflow-wrap: anywhere;
+}
+.topic-roster-label > strong { color: var(--ink); }
+.topic-roster-choices { display: contents; }
+.topic-agents-page .topic-roster-add button {
+  min-block-size: 30px;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  font-size: .82rem;
+}
+.topic-roster-choice {
+  padding: .22rem .65rem;
+  background: var(--agent-tag, var(--soft));
+  color: var(--ink);
+  border: 1px solid transparent;
+  border-radius: .45rem;
+}
+.topic-roster-choice[data-outside], #topic-people .person-pill[data-visiting] {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--agent-tag, var(--line)) 62%, var(--ink));
+  border-style: dashed;
+}
+#topic-people .person-pill[data-visiting] { border-width: 1px; }
+.topic-roster-choice:is(:hover, :focus-visible) { border-color: var(--focus); }
+.topic-roster-choice[aria-disabled=true] { opacity: .65; cursor: progress; }
+.topic-roster-other, .topic-roster-create, .topic-only-wait {
+  background: transparent;
+  border: 0;
+  padding: .16rem .25rem;
+  color: var(--accent);
+}
+.topic-roster-other { color: var(--muted); }
+.topic-roster-other:hover, .topic-roster-create:hover, .topic-only-wait:hover { text-decoration: underline; }
+.topic-only-agent { align-self: start; }
+.topic-only-membership, .topic-only-wait { font-size: .78rem; overflow-wrap: anywhere; }
+.topic-only-membership { color: var(--muted); }
+.topic-only-wait { justify-self: start; text-align: start; }
+.pill-arrive { animation: team-card-arrival 1.8s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .pill-arrive { animation-timing-function: step-end; }
+}
+@media (max-width: 520px) {
+  .topic-agents-page .topic-roster-add button, .topic-agents-page .topic-only-wait {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
 }

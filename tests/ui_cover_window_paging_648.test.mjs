@@ -1,18 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { DossierWindowRecord } from '../web/dossier-window-record.mjs';
 import { MessageWindows } from '../web/message-windows.mjs';
-import { miniDocument } from './fixtures/mini_dom.mjs';
+import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
 
 test('648 reading an older reply paged into a cover leaves the same card in its window', () => {
-  const doc = miniDocument(), feed = doc.byId('feed'), stream = doc.byId('cover-messages');
+  const doc = escapeDocument(), feed = doc.createElement('div'), body = doc.createElement('div');
+  const sheet = doc.createElement('article'), since = doc.createElement('h3'), stream = doc.createElement('div');
+  body.append(sheet, since, stream);
+  doc.body.append(feed, body);
   const index = {
     id: 'root', openedThrough: 42, priorUnread: new Set(), references: new Map(), stream,
-    cover: { section: feed, sheet: doc.byId('cover') }, since: doc.byId('since'), fresh: doc.byId('fresh'),
+    cover: { section: feed, sheet }, since, fresh: doc.createElement('span'),
+    record: new DossierWindowRecord({ id: 'root', body, stream, heading: since, viewer: 'person',
+      unread: item => item.unread, writing: () => false, current: () => true, reading() {} }),
   };
   const recent = { id: 'recent', seq: 42, topic_id: 'topic', stack_position: { root_id: 'root' }, unread: false };
   const earlier = { ...recent, id: 'earlier', seq: 7, reply_to: 'root', author_id: 'agent', sent_ms: 7, unread: true };
   const messages = new Map([[recent.id, recent]]);
   const card = doc.createElement('article');
+  card.setAttribute('data-floating-entry', '');
   const moved = new Map();
   const surface = Object.assign(Object.create(MessageWindows.prototype), {
     topicId: 'topic', windows: new Map([['cover:root', index]]), unrestored: new Map(), moved, coverTearouts: new Map(),
@@ -46,4 +53,5 @@ test('648 reading an older reply paged into a cover leaves the same card in its 
   assert.equal(feed.children.length, 0);
   assert.equal(card.getAttribute('data-cover-window-new'), null);
   assert.equal(index.since.textContent, 'Since you looked');
+  assert.equal(index.record.toggle.hidden, true, 'a read without an arrival creates no Record');
 });
