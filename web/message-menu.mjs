@@ -84,8 +84,8 @@ export class MessageMenu {
   // Show full message does. foldState(item): 'fold', 'unfold' or null (none); fold(item): folds or unfolds it.
   // navigate(): materialize waiting arrivals at a confirmed feed-key destination.
   constructor({ host, cardLayer = null, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, expand = () => {}, copy = () => {},
-    clipped = () => false, showFull = async () => {}, foldState = () => null, fold = () => {}, acted = () => {}, navigate = () => {}, pending = () => null, nameOf, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
-    Object.assign(this, { host, cardLayer, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, nameOf, write, mac, doc });
+    clipped = () => false, showFull = async () => {}, foldState = () => null, fold = () => {}, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut = () => false, popOut = () => {}, nameOf, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
+    Object.assign(this, { host, cardLayer, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, canPopOut, popOut, nameOf, write, mac, doc });
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     // The bar's buttons it has put behind its ⋯ for want of room in the window (fit).
     this.behind = new Set();
@@ -254,8 +254,12 @@ export class MessageMenu {
       reply: make('reply', '', 'Reply'),
       full: make('full', '', 'Show full message'),
       fold: make('fold', '', 'Fold'),
+      pop: make('pop', '⧉', 'Pop out (drag the header too)'),
       more: make('more', '⋯', 'More for this message'),
     };
+    this.buttons.pop.classList.add('message-pop-out');
+    this.buttons.pop.setAttribute('aria-label', 'Pop out message');
+    this.buttons.pop.hidden = true;
     showGlyph(this.buttons.reply, 'reply', doc); showGlyph(this.buttons.full, 'full', doc);
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
     bar.append(...Object.values(this.buttons));
@@ -364,7 +368,8 @@ export class MessageMenu {
     const card = cardIn(this.lit);
     if (card.dataset.cardEdit !== undefined) { this.bar.hidden = true; return; }
     if (item.preview && !card.hidden) this.expand(card, item);
-    const { full, fold } = this.buttons;
+    const { full, fold, pop } = this.buttons;
+    pop.hidden = this.touch || !this.canPopOut(item);
     full.hidden = card.hidden || !this.clipped(card, item);
     // The shared menu owns whether Edit exists. Borrow its pencil only when
     // offered; the bar and activation do not maintain a second permissions rule.
@@ -485,6 +490,11 @@ export class MessageMenu {
     }
     this.acted(item.id);
     if (name === 'reply') return this.inlineReply(item.id, card);
+    if (name === 'pop' && !this.touch && this.canPopOut(item)) {
+      this.popOut(item.id);
+      this.light(null);
+      return;
+    }
     if (name === 'more') return this.more(item, this.buttons.more);
     if (name === 'full') return Promise.resolve(this.showFull(card, item)).then(() => { if (this.lit === entry) this.paintBar(); });
     if (name === 'fold') return this.fold(item);

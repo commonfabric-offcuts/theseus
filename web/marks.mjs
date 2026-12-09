@@ -267,6 +267,8 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   const kept = names => names.flatMap(name => details.has(name) ? [details.get(name)] : []);
   const desired = at < 0 ? [...core, ...kept(['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'])]
     : [...core.slice(0, at), ...kept(['whisper-label', 'asks-you']), ...core.slice(at), ...kept(['message-retracted', 'whisper-wait'])];
+  const windowControls = author.querySelector(':scope > .message-window-controls');
+  if (windowControls) desired.push(windowControls);
   detailChildren(author, desired);
   paintCardEditHistory(author, changes?.item, changes?.read);
 }

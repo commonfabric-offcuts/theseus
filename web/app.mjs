@@ -2822,7 +2822,7 @@ function feedOf() {
     newest: (stack, mark) => run(() => openDossierNew(stack, mark, topic?.kind === 'topic' ? dossierForYou : newOnPage)),
     landReply: (id, { highlight = false } = {}) => run(() => landOnMessage(id, { exact: true, highlight })),
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
-    popMessage: (header, item) => messageWindows?.paintButton(header, item),
+    popMessage: (tools, item) => messageWindows?.paintButton(tools, item),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
     exchangeHref: summary => routeHref(exchangeDestination(summary)),
     continueExchange: (event, summary) => {
@@ -3413,7 +3413,6 @@ function paintCardAuthor(author, item) {
   const host = retained ? messageUpdateHost(cardIn(retained), retained) ?? author : author;
   if (update && update.parentElement !== host) host.append(update);
   paintVisitNew(author, author, Boolean(visitNew?.has(item.id)));
-  messageWindows?.paintButton(author, item);
 }
 // Who the composers may whisper to, and who everyone in this topic is: the
 // topic's participants and the outcome's team, by kind, never the reader.
@@ -6911,11 +6910,8 @@ async function initialize() {
       },
       reply: (id, card) => { if (current()) run(() => replyInCard(id, card)); },
       placeReply: id => cardReplies.place(id), moving: forgetReadEntry, returned: id => {
-        const entry = messageEntries.get(id), item = views.messages.get(id);
-        if (entry?.isConnected && item) {
-          observeReadEntry(entry);
-          messageWindows.paintButton(cardIn(entry).querySelector(':scope > .message-author'), item);
-        }
+        const entry = messageEntries.get(id);
+        if (entry?.isConnected && views.messages.has(id)) observeReadEntry(entry);
         stackFeed?.state.peeked.add(id);
       }, shown: id => cardIn(messageEntries.get(id)), read: noteRead,
       earlier: dossier => windowViews.dossierPaging.replies.get(dossier),
@@ -6993,6 +6989,8 @@ async function initialize() {
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
   menu = new MessageMenu({ host: $('messages'), nameOf: displayPerson, cardLayer: messageWindows?.layer, acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
+    canPopOut: item => messageWindows?.canPop(item),
+    popOut: id => messageWindows?.popOut(id),
     editChoice: (item, card) => {
       const edit = messageEditChoice(item, card);
       if (edit) return cardMenuActs(item, [edit], card)[0];
@@ -7302,11 +7300,8 @@ async function initialize() {
   if (messageWindows) {
     const restore = () => run(() => {
       if (retired) return;
-      for (const [id, entry] of messageEntries) messageWindows.paintButton(
-        cardIn(entry).querySelector(':scope > .message-author'), views.messages.get(id));
-      for (const section of $('messages').querySelectorAll(':scope > .reply-stack')) {
-        messageWindows.paintButton(section.querySelector('.stack-head-card > .stack-head > .stack-tab-title'), views.messages.get(section.dataset.stack));
-      }
+      feedOf().arrange();
+      menu?.paintBar();
       return messageWindows.restore();
     });
     if (window.requestIdleCallback) window.requestIdleCallback(restore, { timeout: 1500 });
