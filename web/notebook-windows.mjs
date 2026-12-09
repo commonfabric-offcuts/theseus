@@ -127,6 +127,7 @@ class NotebookWindow {
 
   async load(options) {
     const { frame, owner } = this;
+    const focusFrom = owner.doc.activeElement;
     frame.panel.dataset.notebookPage = this.id;
     const host = node(owner.doc, 'section', 'deck-page notebook-sheet-page notebook-window-page');
     host.setAttribute('aria-label', 'Notebook page');
@@ -155,7 +156,8 @@ class NotebookWindow {
       if (!this.current()) return false;
       this.paint();
       if (loaded && options.card) page.pickCardId(options.card);
-      if (!options.saved && !frame.state.folded) {
+      const active = owner.doc.activeElement;
+      if (!options.saved && !frame.state.folded && (active === focusFrom || frame.panel.contains(active))) {
         if (loaded && options.write === 'first' && !page.readOnly) page.focusAfterRename();
         else if (loaded && options.write === 'new' && !page.base.body && !page.readOnly) page.start();
         else this.focus();
@@ -303,8 +305,8 @@ class NotebookWindow {
 }
 
 export class NotebookWindows {
-  constructor({ layer, api, bootstrap, scope, make, current, openFull, openMobile, open: openCreated, readPage, readSource, created }) {
-    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, openCreated, readPage, readSource, created });
+  constructor({ layer, api, bootstrap, scope, make, current, openFull, openMobile, open: openCreated, read, readPage, readSource, created }) {
+    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, openCreated, read, readPage, readSource, created });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(desktopQuery);
@@ -335,7 +337,7 @@ export class NotebookWindows {
     }, options);
     this.win.addEventListener('focus', () => this.refresh(), options);
     this.doc.addEventListener('visibilitychange', () => {
-      for (const entry of this.windows.values()) this.saw(entry);
+      if (this.doc.visibilityState === 'visible') void this.refresh();
     }, options);
   }
 
@@ -471,10 +473,28 @@ export class NotebookWindows {
     return entry.refreshing;
   }
 
+  readView(name, args) {
+    const reads = this.batchReads;
+    if (!reads || !['memory_items', 'topic_messages'].includes(name)) return this.read(name, args);
+    const key = JSON.stringify([name, args]);
+    if (!reads.has(key)) reads.set(key, this.read(name, args));
+    return reads.get(key);
+  }
+
   async refresh() {
     if (!this.current() || !this.desktop.matches) return true;
-    const states = await Promise.all([...this.windows.values()].map(entry => this.refreshEntry(entry)));
-    return states.every(state => state !== false);
+    if (this.batch) return this.batch;
+    this.batchReads = new Map();
+    this.batch = Promise.all([...this.windows.values()].map(entry => this.refreshEntry(entry)))
+      .then(states => states.every(state => state !== false))
+      .finally(() => { this.batchReads = this.batch = null; });
+    return this.batch;
+  }
+
+  refreshTalks() {
+    if (!this.current() || !this.desktop.matches) return true;
+    return Promise.all([...this.windows.values()].filter(entry => !entry.frame.state.folded && entry.page?.talks.size)
+      .map(entry => entry.page.loadTalks()));
   }
 
   changed(save = true) {

@@ -9700,7 +9700,7 @@ function notebookWindowsOf() {
     layer: $('message-windows'), api, bootstrap, scope: JSON.stringify([route.kind, route.id, route.member]),
     current: imageWindowsCurrent,
     make: (id, host, header, mode, closeDeleted) => new NotebookPage({
-      host, header, item: id, read: pipelineView, send: pipelineSend, askIn: notebookAskIn, api, bootstrap,
+      host, header, item: id, read: (name, args) => windows.readView(name, args), send: pipelineSend, askIn: notebookAskIn, api, bootstrap,
       startNotebook: options => notebookStartsOf().show(options), viewPreference: notebookViewsOf(),
       deleteUI: notebookDeleting, closeDeleted, mode, idSuffix: '-window-' + id, shortKeys: true,
       passages: notebookPassagesOf(), place: async scope => ({ href: routeHref({ ...scope, page: id }), title: '' }),
@@ -9708,6 +9708,7 @@ function notebookWindowsOf() {
     openFull: page => openDestination({ kind: 'cards', id: page.item, ...(page.mode === 'text' && { view: 'text' }) }, 'the Notebook page'),
     openMobile: (id, options) => notebookSheetOf().open(id, { ...options, mode: 'cards', fullScreen: true }),
     open: (route, opener) => openNotebook(route.id, { write: route.write, opener }),
+    read: pipelineView,
     readPage: async source => (pageReads ?? pageHere?.reads)?.opened(source),
     readSource: ref => pipelineView('source', ref),
     created: (id, scope) => {
@@ -9716,7 +9717,12 @@ function notebookWindowsOf() {
     },
   });
   shell.guard(() => windows.holds());
-  followCommits(() => windows.refresh());
+  const refresh = reloader(() => windows.refresh());
+  live?.listen(event => {
+    if (document.visibilityState !== 'visible') return;
+    if (refreshesContent(event)) run(refresh);
+    else if (refreshesReading(event)) run(() => windows.refreshTalks());
+  });
   return windows;
 }
 

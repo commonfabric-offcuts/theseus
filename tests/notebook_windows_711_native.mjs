@@ -155,6 +155,7 @@ try {
         await row(three).click();
         const third = page.locator(panels + '[data-notebook-page="' + three + '"]');
         await third.getByRole('button', { name: 'New card (Return)' }).waitFor();
+        await page.waitForFunction(id => document.activeElement.closest('[data-notebook-page]')?.dataset.notebookPage === id, three);
         const reads = [];
         const countRead = request => {
           if (!request.url().endsWith('/api/view') || !request.postData()) return;
@@ -176,6 +177,7 @@ try {
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         page.off('request', countRead);
         report.push({ layout, commit: 'unrelated Tell with three open editors', reads });
+        assert.equal(reads.filter(([name, args]) => name === 'memory_items' && args.limit === 1).length, 1);
         assert.equal(await page.evaluate(() => document.activeElement.closest('.notebook-window') === null), true);
         await third.getByRole('button', { name: 'Close, keeping your writing' }).click();
       }

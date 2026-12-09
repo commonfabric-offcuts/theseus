@@ -233,6 +233,7 @@ export class NotebookPage extends DeckPage {
         return reused ? prepared.source : null;
       }));
       if(this.detached)return false;
+      this.notebook = this.writing.base?.source?.relevant_versions?.notebook ?? this.notebook;
       await this.deleteUI?.register(this);
       if(this.detached)return false;
       globalThis.addEventListener('pagehide',()=>{this.writing.close();this.writing.serial.finally(()=>this.store.close());},{signal:this.listening.signal});
