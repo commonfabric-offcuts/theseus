@@ -60,7 +60,7 @@ try {
     const band = folder => folder.locator(':scope > .feed-dossier-swipe-band');
     const title = folder => folder.locator('.stack-head .stack-name').first();
     const alongsideRail = width === 1280;
-    const flight = page.locator(alongsideRail ? '.shelf-ghost' : '.feed-dossier-swipe-flight');
+    const flight = page.locator(alongsideRail ? '.shelf-ghost[data-feed-dossier-swipe]' : '.feed-dossier-swipe-flight');
     const releasedBand = page.locator('.feed-dossier-swipe-release > .feed-dossier-swipe-band');
     const toast = page.locator('.kept-dossier-toast');
     const cdp = engine === 'chromium' ? await page.context().newCDPSession(page) : null;
