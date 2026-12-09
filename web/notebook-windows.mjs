@@ -128,6 +128,7 @@ class NotebookWindow {
   async load(options) {
     const { frame, owner } = this;
     const focusFrom = owner.doc.activeElement;
+    const replacedFocus = frame.panel.contains(focusFrom);
     frame.panel.dataset.notebookPage = this.id;
     const host = node(owner.doc, 'section', 'deck-page notebook-sheet-page notebook-window-page');
     host.setAttribute('aria-label', 'Notebook page');
@@ -157,7 +158,9 @@ class NotebookWindow {
       this.paint();
       if (loaded && options.card) page.pickCardId(options.card);
       const active = owner.doc.activeElement;
-      if (!options.saved && !frame.state.folded && (active === focusFrom || frame.panel.contains(active))) {
+      const focusHere = active === focusFrom || frame.panel.contains(active) ||
+        replacedFocus && !focusFrom.isConnected && active === owner.doc.body;
+      if (!options.saved && !frame.state.folded && focusHere) {
         if (loaded && options.write === 'first' && !page.readOnly) page.focusAfterRename();
         else if (loaded && options.write === 'new' && !page.base.body && !page.readOnly) page.start();
         else this.focus();
