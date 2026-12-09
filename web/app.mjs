@@ -2433,7 +2433,8 @@ function paintViews(kind, reactionId = null, initial = false) {
   const list = $('messages');
   // The first dossier page can build its new stacks offscreen. A feed with
   // existing cards or local sends still uses the ordinary connected repaint.
-  const firstEntries = initial && !messageEntries.size && !hasPendingSendCards(list) ? [] : null;
+  const firstEntries = initial && stackFeed?.newestSeen == null && !messageEntries.size &&
+    !hasPendingSendCards(list) ? [] : null;
   let following = list.firstElementChild;
   const messages = renderedMessages;
   for (const item of messages ? [...messages.values()].sort((a, b) => b.seq - a.seq) : []) {

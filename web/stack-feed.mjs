@@ -1057,10 +1057,15 @@ export class StackFeed {
   // change of the stack's state or coming back lets go of it.
   arrived(items, reading, firstEntries) {
     const newest = items.reduce((most, item) => Math.max(most, item.seq), 0);
+    if (firstEntries) {
+      this.arrange(reading, null, firstEntries);
+      this.newestSeen = newest;
+      return;
+    }
     const mine = this.newestSeen === null ? []
       : items.filter(item => item.seq > this.newestSeen && item.author_id === this.viewer && (item.reply_to || this.actsOf(item.id).joined));
     for (const item of mine) this.state.kept.add(item.id);
-    this.arrange(reading, null, firstEntries);
+    this.arrange(reading);
     this.newestSeen = Math.max(this.newestSeen ?? newest, newest);
     for (const item of mine) this.deal(item);
   }
