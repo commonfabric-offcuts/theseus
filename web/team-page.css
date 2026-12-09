@@ -498,6 +498,11 @@
 @media (any-pointer: coarse) {
   .topic-agents-page :is(button, .agent-card-topic-link, .agent-card-location) { min-block-size: 44px; }
 }
+@media (max-width: 700px), (any-pointer: coarse) {
+  [data-team-page] [data-card-look="agent"] :is(button, .agent-card-topic-link, .agent-card-location) {
+    min-block-size: 44px;
+  }
+}
 
 [data-agent-day] .workspace-layout #main {
   max-inline-size: none;
@@ -583,6 +588,13 @@
 .agent-day-link,
 .agent-day-other a,
 .agent-day-waits a { color: var(--accent); text-decoration: underline; text-underline-offset: .18em; }
+.agent-day-topic-group { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .35rem; margin: 0; }
+.agent-day-topic-group[hidden] { display: none; }
+.agent-day-topic-items { display: contents; }
+.agent-day-topic-item { display: inline-flex; align-items: center; gap: .35rem; max-inline-size: 100%; min-inline-size: 0; }
+.agent-day-topic-item > a { display: block; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-day-topic-more { position: relative; line-height: inherit; padding-block: 0; white-space: nowrap; }
+.agent-day-topic-notice:empty { display: none; }
 .agent-day-button,
 .agent-day-link {
   font: inherit;
@@ -616,6 +628,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .agent-day-main,
 .agent-day-activity,
 .agent-day-covers { display: grid; gap: .65rem; min-inline-size: 0; }
+.agent-day-main { grid-template-columns: minmax(0, 1fr); }
 .agent-day-activity[hidden],
 .agent-day-setup[hidden],
 .team-agent-day [hidden],
@@ -685,6 +698,12 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
     align-items: center;
     max-inline-size: 100%;
   }
+  .team-agent-day .agent-day-other .agent-day-topic-item > a { display: block; align-content: center; }
+}
+@media (max-width: 700px), (any-pointer: coarse) {
+  .agent-day-topic-group:has(.agent-day-topic-more:not([hidden])) { padding-block-end: max(0px, calc(44px - 1lh)); }
+  .team-agent-day .agent-day-other button.agent-day-topic-more { min-block-size: 0; min-inline-size: 44px; }
+  .agent-day-topic-more::after { content: ''; position: absolute; inset-block-start: 0; inset-inline: 0; block-size: 44px; }
 }
 
 /* The creation form occupies the same grid cell as the agent it will become. */

@@ -35,7 +35,7 @@ Element.prototype.after=function(node){this.parent.insertBefore(node,this.nextEl
 Element.prototype.getClientRects=function(){return this.hidden?[]:[{}];};
 export function renderedWords783(sheet) {
   return { stands:sheet.querySelector('.cover-stands')?.text,
-    payload:sheet.querySelector('.cover-payload')?.querySelector('.cover-words')?.text,
+    payload:sheet.querySelector('.cover-payload-text')?.text,
     waits:sheet.querySelectorAll('.cover-wait').map(n=>n.text),
     links:sheet.querySelectorAll('a').map(n=>({text:n.text,href:n.getAttribute('href')??n.href})) };
 }

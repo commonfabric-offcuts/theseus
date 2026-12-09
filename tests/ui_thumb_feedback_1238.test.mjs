@@ -108,6 +108,7 @@ test('1238 actual menu paints only the selected card and preserves another card 
   cards.forEach((card, i) => { card.dataset.id = items[i].id; reactions.paintReactions(card, items[i], 'reader', 'human', doc); });
   const untouched = cards[1].querySelector('.message-reactions'), count = untouched.children[0], painted = [];
   const menu = { doc, item: id => items.find(item => item.id === id), viewer: 'reader', kind: 'human', pending: () => true,
+    paintCardReactions: MessageMenu.prototype.paintCardReactions,
     lit: cards[0], paintBar: () => painted.push('bar'), host: { querySelectorAll() { throw Error('Full feed visited'); } } };
   assert.equal(typeof MessageMenu.prototype.paintMessage, 'function');
   MessageMenu.prototype.paintMessage.call(menu, 'm', cards[0]);

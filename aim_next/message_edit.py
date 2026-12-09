@@ -804,7 +804,10 @@ class MessageEdit:
         now_words, current, _ = current_words(db, message["id"], plain=True)
         _revision(envelope["expected"], "message_revision", current)
         from .reply_passages import keep_on_edit
-        keep_on_edit(db, message["id"], body)
+        protected = keep_on_edit(db, message["id"], body)
+        if body != now_words:
+            body = self._checked_edited_links(db, actor, message, body, protected)
+        # 6-7. Words or an attachment, and words that differ.
         attachments = json.loads(db.execute("SELECT attachments FROM messages WHERE id=?", (message["id"],)).fetchone()[0])
         added_images = self._edit_images(db, actor, args["attachments"], attachments) if "attachments" in args else []
         if not body.strip() and not (attachments or added_images):
@@ -819,6 +822,8 @@ class MessageEdit:
         echo = write_edit_echo(db, message["id"], number, edited_ms, now_words, body)
         db.execute("INSERT INTO message_revisions(message_id,revision,author_id,operation_id,body,edited_ms,edit_echo) VALUES (?,?,?,?,?,?,?)",
                    (message["id"], number, actor, envelope["operation_id"], body, edited_ms, echo))
+        from .message_links import write_message_links
+        links_changed = write_message_links(db, message["id"], body, replace=True)
         if len(body) <= 8000 and "archive" in body.lower() and self._actor_kind(db, actor) == "human":
             from .stacks import record_archive_request_edit
             record_archive_request_edit(db, message["id"], number, body)
@@ -870,6 +875,8 @@ class MessageEdit:
         unread_again = self._unread_again(db, message, readers, current) if self._actor_kind(db, actor) == "agent" else 0
         for reader in readers:
             self._change(db, "actor", reader, "edit", message["id"], number)
+            if links_changed:
+                self._change(db, "actor", reader, "topic_links", message["topic_id"], number)
             if echo is not None and self._actor_kind(db, reader) == "human":
                 # A substantive edit may bring a reply outside the loaded
                 # window into a dossier already drawn in this topic.

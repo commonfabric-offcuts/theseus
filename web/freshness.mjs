@@ -204,6 +204,7 @@ export class Freshness {
           this.invalidate('actors', item.version);
         if (item.resource_kind === 'dossier_move' && item.resource_id === this.topicId && integer(item.version)) this.invalidate('dossier_move', item.version);
         if (item.resource_kind === 'whisper' && item.resource_id === this.topicId && integer(item.version)) this.invalidate('whisper:' + item.version, item.version);
+        if (item.resource_kind === 'topic_links' && item.resource_id === this.topicId) this.invalidate('topic_links', item.seq);
         // A thumbs-up or go-ahead answer on a message (docs/thumbs.md): its key names the message.
         if (item.resource_kind === 'reaction' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('reaction:' + item.resource_id, item.version);
         // A star, a stack's name, a join or a place in this topic (docs/reply-stacks.md): the topic's acts are read again.

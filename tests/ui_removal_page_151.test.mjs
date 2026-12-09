@@ -291,12 +291,12 @@ function freshnessFixture(t, sourceRead, { denyTopic = false } = {}) {
     return sourceRead();
   } };
   const base = cardEnvironment(t, { views, registry, doc });
-  const env = { ...base.env, api, topic: { id: 'topic' }, freshness: null, openDossiers: null,
+  const env = { ...base.env, api, topic: { id: 'topic' }, freshness: null, openDossiers: null, topicSharedLinks: null,
     Freshness: class extends Freshness { constructor(options) { super({ ...options, timers: clock, random: () => 0, yieldRead: async () => {} }); f = this; } },
     checkedView, bindingOf, readRemoval, updateStatus: state => states.push(state), live: null,
     document: Object.assign(doc, { visibilityState: 'hidden', addEventListener() {} }), window: { addEventListener() {} },
     listAccessEpoch: 1, shell: { topicChanged() {}, fileChangesGap() { fileGaps++; } }, drawFeed() {}, dropCardImages() {}, settings: null,
-    closeTopicAgents(restore) { assert.equal(restore, false); agentsClosed++; },
+    closeTopicAgents(restore) { assert.equal(restore, false); agentsClosed++; }, closeWindowAgentCard() {},
     paintMarks() {}, changed() {}, $: id => doc.byId(id),
     checkInlineAvailability: async read => checkedView(await read('topic', { topic_id: 'topic' }), identity.instance_id),
     checkSourceAvailability: async () => {},

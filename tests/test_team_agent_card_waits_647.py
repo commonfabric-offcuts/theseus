@@ -4,13 +4,13 @@ from reader_fixture import ReaderCase
 
 
 class TeamAgentCardWaitsCase(ReaderCase):
-    def post(self, body, actor="agent-a", **args):
+    def post(self, body, actor="agent-a", topic="t1", **args):
         return self.committed(self.command("message.post", {"body": body, **args},
-                                           target={"topic_id": "t1"}, actor=actor))["message_id"]
+                                           target={"topic_id": topic}, actor=actor))["message_id"]
 
-    def ask(self, text, *, actor="agent-a", recipient="owner", go_ahead=False):
+    def ask(self, text, *, actor="agent-a", recipient="owner", go_ahead=False, topic="t1"):
         options = [] if go_ahead else ["Tonight", "Tomorrow"]
-        return self.post(text, actor=actor, intent="ask", addressees=[recipient], go_ahead=go_ahead,
+        return self.post(text, actor=actor, topic=topic, intent="ask", addressees=[recipient], go_ahead=go_ahead,
                          ask_wait={"root_id": None, "cover_revision": 0, "questions": [
                              {"actor_id": recipient, "text": text, "options": options,
                               "default": options[0] if options else None,
@@ -21,6 +21,36 @@ class TeamAgentCardWaitsCase(ReaderCase):
         reply = self.store.view(actor, "workspace_team", {"workspace_id": "w1", **args})
         self.assertNotIn("error", reply, reply)
         return reply
+
+    def test_outcome_counts_dossiers_and_can_open_the_oldest_wait_from_conversation(self):
+        conversation = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+        first = self.ask("Oldest outcome wait")
+        cover = self.store.view("agent-a", "dossier_cover", {"message_id": first})
+        self.post("A second ask in the same dossier", reply_to=first, intent="ask", addressees=["owner"],
+                  reply_without_quote="The whole dossier is relevant.",
+                  ask_wait={"root_id": first, "cover_revision": cover["cover_revision"], "questions": [
+                      {"actor_id": "owner", "text": "Check this too?", "options": ["Tonight", "Tomorrow"],
+                       "default": "Tonight", "reason": None},
+                  ]})
+        local = [self.ask(f"Conversation wait {index}", topic=conversation) for index in range(7)]
+        waits = self.team(workspace_waits=True)["waiting_on_you"]["agent-a"]
+        self.assertEqual(waits["count"], 8)
+        self.assertEqual(waits["first"]["root_id"], first)
+        self.assertEqual(self.team(topic_id="t1")["waiting_on_you"]["agent-a"]["count"], 1)
+
+        args = {"workspace_id": "w1", "topic_id": conversation, "actor_id": "agent-a"}
+        ordinary = self.store.view("owner", "workspace_team_agent_dossiers", args)["waiting"]
+        self.assertEqual([row["root_id"] for row in ordinary["items"]], local[:6])
+        focused = self.store.view("owner", "workspace_team_agent_dossiers", {**args, "focus_wait": first})["waiting"]
+        self.assertEqual(focused["items"][0]["root_id"], first)
+        self.assertEqual(focused["count"], 8)
+
+        version = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
+        self.committed(self.command("topic.update", {"archived": True}, {"topic_id": "t1"},
+                                    {"topic_revision": version}))
+        active = self.team(workspace_waits=True)["waiting_on_you"]["agent-a"]
+        self.assertEqual(active["count"], 7)
+        self.assertEqual(active["first"]["root_id"], local[0])
 
     def test_topic_grid_reads_one_wait_per_agent_and_advances_after_real_answers(self):
         self.participation("other-reader", True)

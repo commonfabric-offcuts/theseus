@@ -22,7 +22,7 @@ import { nameForId } from './actor-names.mjs';
 // read for a topic left behind draws nothing.
 import { DossierSelection, dossierRailRow } from './dossier-selection.mjs';
 import { DossierSetMenu } from './dossier-set-menu.mjs';
-import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget } from './topic-navigation.mjs';
+import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget, TopicPages, hasUnread, findOutcomeUnread } from './topic-navigation.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
 import { readFailure } from './freshness.mjs';
@@ -101,15 +101,47 @@ export function buildRows(pieces, builds, { titles = new Map(), building = null,
   return { now, review: rest.filter(row => row.item.state === 'review'), other: rest.filter(row => row.item.state !== 'review') };
 }
 
+// The central Outcomes count also covers Build, after the outline's lists.
+export async function readBuildUnread(read, instanceId, workspaceId, current) {
+  const now = await read('pipeline', { workspace_id: workspaceId, section: 'now', limit: 100 });
+  const pages = new TopicPages(instanceId, workspaceId, null, 'build', true);
+  let building = null;
+  const select = () => {
+    if (!pages.started) return { more: true };
+    const { now: active, review, other } = buildRows(now.pieces, pages.items, { building, saved: pages.order?.ids });
+    const firstActive = active.find(row => hasUnread(row.item));
+    if (firstActive && building !== null) return { topic: firstActive.item };
+    if (pages.next !== null) return { more: true };
+    return { topic: (firstActive ?? review.find(row => hasUnread(row.item)) ?? other.find(row => hasUnread(row.item)))?.item };
+  };
+  const load = async () => {
+    const cursor = pages.next;
+    const answer = await read('workspace_topics', { workspace_id: workspaceId, build: true, limit: BUILD_PAGE, cursor: cursor ?? '' });
+    if (!current()) return false;
+    building = Array.isArray(answer.building) ? answer.building : null;
+    return pages.accept(answer, cursor);
+  };
+  return findOutcomeUnread(select, load, current);
+}
+
 // Every web address in a message's words, with the words a Markdown link gave
 // it, without the punctuation that ends a sentence after it.
 const LINK = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`]+)/g;
+const SHARED_LINK = /\[([^\]\n]{1,200})\]\(((?:https?:\/\/|[^\s\u0085\u001c-\u001f)#]*\?)[^\s\u0085\u001c-\u001f)]+)\)|(https?:\/\/[^\s\u0085\u001c-\u001f<>"'`]+|(?<![^\s\u0085\u001c-\u001f(<])[^\s\u0085\u001c-\u001f<>"'`()?#]*\?[^\s\u0085\u001c-\u001f<>"'`]+)/gu;
+
+function* rawLinksIn(body, pattern) {
+  for (const match of String(body ?? '').matchAll(pattern)) {
+    let url = match[2] ?? match[3];
+    url = url.replace(/[.,;:!?…]+$/, '');
+    const excess = (url.match(/\)/g)?.length ?? 0) - (url.match(/\(/g)?.length ?? 0);
+    const trim = Math.min(excess, url.match(/\)+$/)?.[0].length ?? 0);
+    if (trim > 0) url = url.slice(0, -trim);
+    yield { url, text: match[1] ?? null };
+  }
+}
 export function linksIn(body) {
   const found = [];
-  for (const match of String(body ?? '').matchAll(LINK)) {
-    let url = match[2] ?? match[3], text = match[1] ?? null;
-    url = url.replace(/[.,;:!?…]+$/, '');
-    while (url.endsWith(')') && (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0)) url = url.slice(0, -1);
+  for (const { url, text } of rawLinksIn(body, LINK)) {
     try { found.push({ url: new URL(url).href, text }); } catch { /* not an address */ }
   }
   return found;
@@ -126,6 +158,51 @@ export function isPreview(url) {
   try { parsed = new URL(url); } catch { return false; }
   if (pullRequest(url) || parsed.hostname === 'github.com') return false;
   return parsed.hostname.endsWith('.ts.net') || ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname) || /\/(previews?|mockups?)(\/|$)/i.test(parsed.pathname);
+}
+// The shared-link kinds Core indexes, kept in agreement by the cross-runtime fixture.
+export function sharedMessageLinks(body) {
+  const entries = new Map();
+  const size = new TextEncoder();
+  for (const { url: raw, text } of rawLinksIn(body, SHARED_LINK)) {
+    if (!raw || size.encode(raw).length > 4096 || /[\s\p{Cc}\\\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(raw)) continue;
+    const absolute = /^(?:https?:)?\/\//.test(raw);
+    if (!absolute && /^[a-z][a-z\d+.-]*:/i.test(raw)) continue;
+    const authority = absolute ? /^(?:https?:)?\/+([^/?#]+)/.exec(raw)?.[1] : null;
+    let parsed, decodedAuthority;
+    try {
+      parsed = absolute ? new URL(raw.startsWith('//') ? 'https:' + raw : raw) : new URL(raw, 'https://relative.invalid/');
+      decodedAuthority = authority ? decodeURIComponent(authority) : '';
+      // The URL parser may retain invalid ASCII A-labels for navigation.
+      // A Unicode suffix makes its IDNA validation reject those labels.
+      if (absolute && /(^|\.)xn--/.test(parsed.hostname)) {
+        new URL(`https://${parsed.hostname.replace(/\.$/, '')}.é/`);
+      }
+    } catch { continue; }
+    if (absolute && parsed.pathname.includes('^')) {
+      parsed.pathname = parsed.pathname.replaceAll('^', '%5E');
+    }
+    if (parsed.username || parsed.password || authority?.includes('@') || absolute && size.encode(parsed.href).length > 4096) continue;
+    const topic = parsed.searchParams.get('topic'), page = parsed.searchParams.get('page');
+    const pr = absolute ? pullRequest(parsed.href) : null;
+    let url = absolute ? parsed.href : raw;
+    if (/[\u200c\u200d]/.test(decodedAuthority)) continue;
+    if (/[^\x00-\x7f]/.test(decodedAuthority)) {
+      url = parsed.protocol + '//' + authority + parsed.href.slice(parsed.origin.length);
+    }
+    let kind;
+    if (/^t-[0-9a-f]{32}$/.test(topic ?? '')) {
+      if (/^n-[0-9a-f]{32}$/.test(page ?? '')) kind = 'PAGE';
+    } else if (pr) {
+      kind = 'PR'; url = pr.href;
+    } else if (absolute && parsed.hostname === 'claude.ai' && /^\/(?:code\/)?artifact\/[^/]/.test(parsed.pathname)) {
+      kind = 'ARTIFACT';
+    } else if (absolute && isPreview(url)) kind = 'PREVIEW';
+    if (!kind) continue;
+    const title = text?.replace(/^[\s\u0085\u001c-\u001f]+|[\s\u0085\u001c-\u001f]+$/g, '') || null;
+    if (!entries.has(url)) entries.set(url, { url, title, kind, position: entries.size });
+    else if (title && entries.get(url).title === null) entries.get(url).title = title;
+  }
+  return [...entries.values()];
 }
 const shortAddress = url => { try { const u = new URL(url); return (u.host + u.pathname).replace(/\/$/, ''); } catch { return url; } };
 function setWords(node, words) {
@@ -326,7 +403,7 @@ export class ThingsRail {
     this.nothing = element(doc, 'p', { className: 'things-empty', hidden: true });
     this.message = element(doc, 'p', { className: 'notice things-read-status', hidden: true }); this.message.setAttribute('role', 'status');
     this.retry = element(doc, 'button', { type: 'button', className: 'things-read-retry', textContent: 'Try again', hidden: true });
-    this.retry.onclick = () => this.reload();
+    this.retry.onclick = () => { this.handles?.sharedLinks?.retry(); this.reload(); };
     this.host.replaceChildren(element(doc, 'div', { className: 'things-head' }, this.heading, this.closer),
       controls, holder, this.nothing, this.message, this.retry);
     this.host.hidden = true;
@@ -729,6 +806,11 @@ export class ThingsRail {
     this.pendingMessages?.add(id);
     let held = false;
     for (const [place, kept] of this.kept) {
+      if (kept.value.images?.some(image => image.source_ref?.id === id)) {
+        this.filesChanged(place);
+        held = true;
+        continue;
+      }
       if (!kept.value.messages.some(message => message.id === id)) continue;
       this.filesChanged(place);
       held = true;
@@ -760,6 +842,8 @@ export class ThingsRail {
     for (const part of this.sections.values()) { part.drawn = null; part.details.hidden = true; part.body.replaceChildren(); part.sum.textContent = ''; }
     for (const creator of this.creators.values()) creator.setAvailable(false);
     this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
+    this.lastFound = null;
+    this.otherReadFailed = false;
     this.drawnOnce = false; this.holder.setAttribute('aria-busy', 'true');
   }
   get topicId() { return this.handles?.topic?.id ?? null; }
@@ -815,12 +899,16 @@ export class ThingsRail {
       tools: toolsRead.value === null ? [] : toolsRead.value ?? (toolsRead.error ? undefined : []) });
     this.drawnOnce = true;
     this.holder.removeAttribute('aria-busy');
-    const hideError = failed.length === 0;
-    if (this.message.hidden !== hideError) this.message.hidden = hideError;
-    if (this.retry.hidden !== hideError) this.retry.hidden = hideError;
-    if (failed.length) setWords(this.message, 'Some of this could not be read just now; what shows is what was read last.');
-    return !failed.length;
+    this.otherReadFailed = failed.length > 0;
+    this.paintReadStatus();
+    return !this.otherReadFailed;
   }
+  paintReadStatus() {
+    const failed = this.otherReadFailed || Boolean(this.handles?.sharedLinks?.error);
+    this.message.hidden = this.retry.hidden = !failed;
+    if (failed) setWords(this.message, 'Some of this could not be read just now; what shows is what was read last.');
+  }
+
   // The open topic alone, at the version the page last read it at (it says when that moves: topicChanged).
   topicPlace(handles) {
     const topic = handles.currentTopic?.() ?? handles.topic;
@@ -847,7 +935,8 @@ export class ThingsRail {
     // that arrive during a read against the messages it actually returned.
     const pending = this.pendingMessages = new Set();
     const [messages, images] = await Promise.allSettled([
-      view('topic_messages', { topic_id: place.id, direction: 'before', limit: MESSAGES }),
+      this.handles?.sharedLinks ? Promise.resolve({ items: [] }) :
+        view('topic_messages', { topic_id: place.id, direction: 'before', limit: MESSAGES }),
       view('topic_images', { topic_id: place.id, limit, include_files: true }),
     ]);
     if (this.pendingMessages === pending) this.pendingMessages = null;
@@ -857,7 +946,8 @@ export class ThingsRail {
     if (images.status === 'rejected') throw images.reason;
     const value = { place, messages: messages.value.items ?? [],
       images: (images.value.items ?? []).filter(image => image.topic_id === place.id) };
-    if (serial === this.serial && value.messages.some(message => pending.has(message.id))) {
+    if (serial === this.serial && (value.messages.some(message => pending.has(message.id)) ||
+        value.images.some(image => pending.has(image.source_ref?.id)))) {
       this.filesChanged(place.id);
       throw Error('The rail read was superseded.');
     }
@@ -955,10 +1045,24 @@ export class ThingsRail {
   // Each section's words, drawn only when they change, so the pointer's hover
   // and focus stay where they were. A section takes its kept fold as it
   // appears, and is left as the person has it after that.
+  sharedLinksChanged(source) {
+    if (this.shows() && this.handles?.sharedLinks === source && this.lastFound?.topicId === this.topicId) {
+      this.paint(this.lastFound);
+      this.paintReadStatus();
+    }
+  }
   paint(found) {
+    this.lastFound = found;
     const reader = this.handles.bootstrap.actor, nowMs = clock.now();
     const items = found.pipeline ? this.pipelineRows(found.pipeline, book.ids(scopeOf(this.handles.workspaceId))) : null;
-    const { previews, prs } = thingsIn(found.messages);
+    const shared = this.handles.sharedLinks;
+    const fromTopic = shared?.rows.filter(row => row.topic_first).map(row => ({
+      ...row, title: row.topic_title ?? row.title, message: row, shared: row,
+    }));
+    const { previews, prs } = fromTopic ? {
+      previews: fromTopic.filter(row => row.kind !== 'PR'),
+      prs: found.tag ? [] : fromTopic.filter(row => row.kind === 'PR').map(row => ({ ...row, href: row.url })),
+    } : thingsIn(found.messages);
     this.files?.paint();
     // The pencil of the Notebook listed shows only to someone Core lets write it (reader_may_write).
     if (found.notebook !== undefined) for (const creator of this.creators.values()) creator.setAvailable(found.notebook !== null && found.notebookMayWrite);

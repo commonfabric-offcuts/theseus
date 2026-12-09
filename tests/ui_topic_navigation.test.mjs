@@ -10,6 +10,15 @@ test('Team links can name one member while retaining the plain Team route', () =
   assert.throws(() => parseRoute(new URL('https://example.test/?team=w1&member=a&member=b')), /incomplete|ambiguous/);
   assert.throws(() => parseRoute(new URL('https://example.test/?team=w1&member=')), /incomplete|ambiguous/);
 });
+
+test('Conversation links can open a member’s day at a named wait', () => {
+  const conversation = { kind: 'conversation', id: 'w1' };
+  const day = { ...conversation, member: 'agent+a' };
+  const wait = { ...day, wait: 'm-first' };
+  for (const route of [conversation, day, wait])
+    assert.deepEqual(parseRoute(new URL(routeHref(route), 'https://example.test/')), route);
+  assert.throws(() => parseRoute(new URL('https://example.test/?conversation=w1&wait=m-first')), /incomplete|ambiguous/);
+});
 import { EditorRegistry } from '../web/app-session.mjs';
 import { Editor } from '../web/editor.mjs';
 import { AttemptError, unreached } from '../web/api.mjs';
