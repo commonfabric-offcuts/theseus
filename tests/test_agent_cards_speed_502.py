@@ -23,7 +23,7 @@ class AgentCardsSpeedCase(unittest.TestCase):
                            dict(name="workspace_team_cards", at_ms=122000, store_ms=19)])
 
     def measure(self, report):
-        values = tuple(range(len(speed_checks.SOURCES)))
+        values = tuple(range(len(speed_checks.TOPIC_SOURCES)))
         with mock.patch.object(agent_cards_speed.release_speed, "sample_values", return_value=values):
             return agent_cards_speed.summary(report, quick=False)
 
@@ -32,7 +32,7 @@ class AgentCardsSpeedCase(unittest.TestCase):
         self.assertEqual(result["median_post_ms"], 5)
         self.assertEqual(result["post_count"], 50)
         burst = result["phases"]["burst"]
-        self.assertEqual(set(burst["topic"]), set(speed_checks.SOURCES))
+        self.assertEqual(set(burst["topic"]), set(speed_checks.TOPIC_SOURCES))
         self.assertEqual(burst["team_reads_per_minute"], 2)
         self.assertEqual(burst["roster_reads_per_minute"], 1)
         self.assertEqual(burst["team_store_median_ms"], {"workspace_team": 43, "workspace_team_cards": 19})
