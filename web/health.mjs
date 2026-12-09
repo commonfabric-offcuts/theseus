@@ -15,6 +15,8 @@ const list = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).
 const at = (ms, now) => shownTime(ms, now);
 const faultWords = fault => fault ? ` (${fault.exception_class}: ${fault.message})` : '';
 const WRITE_CATEGORY = Object.freeze({ command: 'Core command', read_exposure: 'Read exposure', runner: 'Runner state update' });
+const writeIncident = (incident, now) =>
+  `${WRITE_CATEGORY[incident.category]} held the database for ${count(incident.hold_ms)} ms at ${at(incident.at_ms, now)}`;
 const lockDuration = value => value >= 1000 ? `${(value / 1000).toFixed(2)} s` : `${value} ms`;
 const readsTurnedAway = n => plural(n, 'read turned away', 'reads turned away');
 const SIGNAL_RETRY = 'Signal refused it. It tries again by itself, waiting longer each time, up to an hour.';
@@ -123,6 +125,7 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
     const waiting = routedWaiting.length ? ` ${plural(routedWaiting.length, 'agent has', 'agents have')} work waiting.` : '';
     problems.push(`The agent runner ${runnerPhrase(answer.runner, now)}, so no wakes are going out.${waiting}`);
   }
+  if (answer.database_write_incident) problems.push(writeIncident(answer.database_write_incident, now) + '.');
   for (const quota of answer.codex_quotas ?? []) {
     if (!quotaWarning(quota)) continue;
     const subject = `Codex quota for ${quotaSeats(quota.seats)}`;
@@ -311,6 +314,19 @@ export function healthLines(answer, { now, feed } = {}) {
       label: row.post_preview ? `“${row.post_preview}” in ${row.topic_title}` : row.topic_title,
       detail: `Waiting on ${row.agent} since ${at(row.sent_ms, now)}`,
     }), 'More posts to agents are waiting.'));
+  }
+  const incident = answer.database_write_incident;
+  if (incident) {
+    const details = ['It clears after ten minutes with no write over 500 ms.'];
+    const links = [];
+    if (incident.release_link?.topic && incident.release != null) {
+      links.push({ label: `Release ${incident.release}`, topic_id: incident.release_link.topic,
+        message_id: incident.release_link.message, detail: 'Live when the write completed.' });
+    } else if (incident.release != null) {
+      details.unshift(`Release ${incident.release} was Live when the write completed.`);
+    }
+    lines.push({ group: 'Theseus', key: 'database-write-incident', label: 'Slow database writes',
+      summary: writeIncident(incident, now), links, details, bad: true });
   }
   const server = answer.server;
   if (server) {
@@ -546,7 +562,9 @@ export class HealthPage {
       }
       for (const item of line.links ?? []) {
         const link = this.el('a', item.label);
-        link.href = '/?' + new URLSearchParams({ topic: item.topic_id, message: item.message_id });
+        const target = new URLSearchParams({ topic: item.topic_id });
+        if (item.message_id) target.set('message', item.message_id);
+        link.href = '/?' + target;
         const row = this.el('p');
         row.append(link);
         if (item.detail) row.append(' · ' + item.detail);

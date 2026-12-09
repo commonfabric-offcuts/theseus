@@ -59,7 +59,7 @@ from .query_links import query_link
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
-from . import codex_quota, health_watchers, machine_health, mail_watcher_health, owner_signal, runner_faults
+from . import codex_quota, health_watchers, machine_health, mail_watcher_health, owner_signal, runner_faults, write_hold_alerts
 from .agent_roles import ROLE_MASK_SQL, role_holders, roles_in_mask
 
 
@@ -74,6 +74,7 @@ RELEASE_GAP_MS = 40 * MINUTE_MS
 # The member who posts health notices: Theseus itself, never a person or agent
 # who did not write them (`_health_author`).
 HEALTH_ACTOR = "theseus"
+HEALTH_FOOTER = "The Health page, under the instance name, says more; agents can run aim-next health."
 ANNOUNCED_KEY = "health_announced"
 # The next moment what is red changes with no act at all, kept by every settling.
 DUE_KEY = "health_due"
@@ -693,6 +694,9 @@ class Health:
         if asks is None:
             asks = health_watchers.owner_asks(db, release_workspace_id(db))
         reds = {}
+        incident = write_hold_alerts.current(db)
+        if incident is not None:
+            reds["database_writes"] = {**incident, "kind": "database_writes", "posted": False}
         signal_recipients = owner_signal.signal_recipients(self.path, self.instance_id)
         if signal_recipients and owner_signal.has_retry(db, signal_recipients):
             reds["owner_signal"] = {"kind": "owner_signal", "posted": False}
@@ -768,7 +772,7 @@ class Health:
         row = db.execute("SELECT enabled, " + ACTOR_SEAT_ENDED + " FROM actors AS a WHERE id=? AND kind='agent'", (agent,)).fetchone()
         return {"actor_id": agent, "enabled": bool(row and row[0]), "seat_ended": bool(row and row[1])}
 
-    def _health_commit(self, db, now, always=True, *, content_unchanged=False, read_through=None):
+    def _health_commit(self, db, now, always=True, *, content_unchanged=False, read_through=None, sample_write_holds=False):
         """The last step of every act's transaction: post what the team is told now and was not, then
         advance the commit and keep what is red at it, read after every other write.
 
@@ -788,13 +792,14 @@ class Health:
         clock_posted = self._clock_settle_due(db, now)
         routes = self._health_routes(db)
         release_workspace = release_workspace_id(db)
+        writes_posted = sample_write_holds and self._write_hold_notices(db, now, release_workspace)
         notice_started, initialized = health_watchers.notice_start(db, now)
         asks = health_watchers.owner_asks(db, release_workspace)
         watcher_posted = self._health_watch_notices(db, now, asks, notice_started)
         if watcher_posted:
             asks = health_watchers.owner_asks(db, release_workspace)
         every = self._health_reds(db, now, routes, asks)
-        posted = self._health_tell(db, now, routes, every) or clock_posted or watcher_posted
+        posted = self._health_tell(db, now, routes, every) or clock_posted or watcher_posted or writes_posted
         if posted:
             every = self._health_reds(db, now, routes, asks)
         red, due = sorted(every), self._health_due(db, now, every, asks, notice_started)
@@ -875,7 +880,7 @@ class Health:
                 continue
             lines = notice_lines({key: went_red[key] for key in keys if key in went_red},
                                  {key: went_green[key] for key in keys if key in went_green}, told)
-            body = "Health: %s\n\nThe Health page, under the instance name, says more; agents can run aim-next health." % " ".join(lines)
+            body = f"Health: {' '.join(lines)}\n\n{HEALTH_FOOTER}"
             if not self._health_author(db):
                 return True
             # The people in it see the link light; only an agent the notice is not about gets it as work.
@@ -910,7 +915,36 @@ class Health:
         runner = reds.get("runner")
         if runner is not None and not runner["posted"] and runner["tell_ms"] is not None:
             moments.append(runner["tell_ms"])
+        if "database_writes" in reds:
+            due = reds["database_writes"]["last_ms"] + write_hold_alerts.QUIET_MS + write_hold_alerts.RECOVERY_GRACE_MS
+            moments.append(due if due > now else now + MINUTE_MS)
         return min(moments) if moments else None
+
+    def _write_hold_notices(self, db, now, workspace_id):
+        if workspace_id is None:
+            return False
+
+        def tell(words):
+            topic = self._conversation_of(db, workspace_id)
+            if topic is None or not self._health_author(db):
+                raise Refusal("HEALTH_NOTICE_UNAVAILABLE", "The release conversation cannot receive a Health notice")
+            hands = db.execute("SELECT a.id FROM workspace_members w JOIN actors a ON a.id=w.actor_id "
+                               "WHERE w.workspace_id=? AND a.id='tony-hands' AND a.enabled=1",
+                               (workspace_id,)).fetchone()
+            recipients = dict.fromkeys((hands[0] if hands else topic["owner_id"], topic["coordinator_id"]))
+            recipients.pop(None, None)
+            self._publish(db, HEALTH_ACTOR, "health-" + uuid.uuid4().hex, topic["id"],
+                          {"body": f"Health: {words}\n\n{HEALTH_FOOTER}", "attachments": [], "quotes": [],
+                           "addressees": list(recipients), "intent": "tell"}, topic=topic, record_only=True)
+
+        db.execute("SAVEPOINT health_write_holds")
+        try:
+            return write_hold_alerts.settle(db, self.path, workspace_id, now, tell)
+        except Refusal:
+            db.execute("ROLLBACK TO health_write_holds")
+            return False
+        finally:
+            db.execute("RELEASE health_write_holds")
 
     def _health_watch_notices(self, db, now, asks, notice_started):
         """Post each threshold once beside its public source using the existing notice author."""
@@ -1182,6 +1216,22 @@ class Health:
                 "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": machine, "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now), "speed": topic_open_timing.speed(db, actor),
                 "longest_database_write": longest_write(self.path)}
+        incident = reds.get("database_writes")
+        if incident is not None:
+            release_link = incident.get("release_link")
+            if release_link is not None:
+                try:
+                    if "message" in release_link:
+                        card = self._message_access(db, actor, release_link["message"])
+                        release_link = {**release_link, "topic": card["topic_id"]}
+                    else:
+                        self._topic(db, actor, release_link["topic"])
+                except Refusal:
+                    release_link = None
+            answer["database_write_incident"] = {
+                **{key: incident[key] for key in ("category", "hold_ms", "at_ms", "release")},
+                "release_link": release_link,
+            }
         seats_by_home = collections.defaultdict(list)
         for agent in agents:
             seat = agent["actor_id"]
@@ -1237,6 +1287,10 @@ def report_lines(answer, at):
     problems = []
     if "runner" in red:
         problems.append("The agent runner is %s, so no wakes are going out." % runner_words)
+    incident = answer.get("database_write_incident")
+    if incident:
+        category = write_hold_alerts.LABELS[incident["category"]]
+        problems.append(f"{category} held the database for {incident['hold_ms']:,} ms at {at(incident['at_ms'])}.")
     signal = answer.get("owner_signal") or {}
     signal_people = signal.get("recipients", [{"name": "Tony", **signal}])
     if "refresh_requests" in red:

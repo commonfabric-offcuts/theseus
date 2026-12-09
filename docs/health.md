@@ -137,6 +137,16 @@ drawn from the same facts by a rule of its own (below):
 | `failing:<agent>` | `failing_after` (3) attempts in a row to reach that agent did not get through (below) |
 | `parked:<agent>` | it has left its last three attempts unanswered (below) and work on the record waits for it |
 | `owner_signal` | a configured recipient has a Signal batch waiting to retry |
+| `database_writes` | a completed write held the database over 1,000 ms, and ten minutes have yet to pass without a hold over 500 ms |
+
+The server checks for new completed write holds every five seconds. The
+runner also checks on its one-minute Health sample. The first hold over
+1,000 ms sends the release team's owner and coordinator one
+Tell with the writer, hold duration, time, and the release that was Live at
+that time. When the release has a card or a dossier, the Tell links to it.
+Later holds over 500 ms keep the incident open. Ten quiet minutes clear the
+Health alert and send one recovery Tell. The recent one-minute contention
+line keeps its existing measurement window.
 
 The Signal queue lists each configured person's counts for waiting, sending,
 retrying, and unconfirmed deliveries when they have work in the queue. The

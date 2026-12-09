@@ -172,7 +172,7 @@ def _usage(value):
 
 
 class Runner:
-    def _effect(self, guard, action, *, content_unchanged=False):
+    def _effect(self, guard, action, *, content_unchanged=False, sample_write_holds=False):
         from .store import _connect
         if (not isinstance(guard, RunnerGuard) or guard.binding != dict(self.binding, instance_id=self.instance_id, db_path=str(self.path))):
             raise RunnerError("INVALID_GUARD", "Use the actual held guard for this authority")
@@ -197,7 +197,7 @@ class Runner:
             result, changed = action(db, now)
             if changed:
                 # What is red may have changed with this act (health.py).
-                self._health_commit(db, now, content_unchanged=content_unchanged)
+                self._health_commit(db, now, content_unchanged=content_unchanged, sample_write_holds=sample_write_holds)
                 guard.verify()
                 commit_started = True
                 db.commit()
@@ -907,7 +907,7 @@ class Runner:
                     now = delivery._now_ms()
                     if due_ms > now:
                         status = "early"
-                    elif self._health_commit(db, now, always=False):
+                    elif self._health_commit(db, now, always=False, sample_write_holds=True):
                         db.commit()
                         status = "settled"
                     else:
@@ -1056,7 +1056,7 @@ class Runner:
             owner_signal.record_machine_alerts(db, alerts, now, db_path=self.path,
                                                instance_id=self.instance_id, sender_revision=sender_revision)
             return {"status": "recorded", "alert": bool(alerts)}, changed
-        return self._effect(guard, action, content_unchanged=True)
+        return self._effect(guard, action, content_unchanged=True, sample_write_holds=True)
 
     def claim_owner_signal(self, guard, runner_token, sender_revision):
         revisions = (sender_revision if isinstance(sender_revision, dict)

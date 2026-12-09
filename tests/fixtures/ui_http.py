@@ -1362,6 +1362,36 @@ def main():
                     elif freshness and request["method"] == "health_record_opening":
                         answer = command("performance.record", "health-record-opening",
                                          {"records": [request["record"]]})
+                    elif freshness and request["method"] == "health_write_fixture":
+                        from aim_next.database_contention import WriteHold
+                        from unittest.mock import patch
+
+                        action = request["action"]
+                        if action == "configure":
+                            command("pipeline.configure", "health-write-pipeline", {"enabled": True, "ships_in_releases": True},
+                                    {"workspace_id": "w1"}, {"pipeline_revision": 0})
+                            store().record_release({"release": 735, "commit": "a" * 40, "items": [], "source": "deploy",
+                                                    "deployed_at": "2026-01-01T00:00:00+00:00"})
+                            payload = {"release": 735, "commit": "a" * 40, "state": "live", "attempt_id": "fixture-write-hold",
+                                       "title": "Health write fixture", "forecasts": {"push_at": None, "live_at": None}}
+                            answer = command("release_card.create", "health-write-release-card",
+                                             {"payload": payload, "divergence_reason": "An isolated release for Health"},
+                                             {"topic_id": "t1"})["result"]
+                        elif action == "hold":
+                            hold = WriteHold()
+                            with sqlite3.connect(path) as db:
+                                hold.begin(db)
+                                time.sleep(1.5)
+                                db.commit()
+                                hold.released()
+                            hold.publish(path, "command")
+                            answer = {"hold_ms": hold.hold_ms}
+                        elif action == "clear":
+                            now = int(time.time() * 1000) + 601_000
+                            with patch("aim_next.delivery._now_ms", return_value=now):
+                                answer = store().settle_health_due(now)
+                        else:
+                            raise ValueError("Unknown write-hold Health action")
                     elif freshness and request["method"] == "health":
                         # The fixture agent's wakes through Core's own runner acts, for
                         # the Health page (docs/health.md). "start" gives it a queue

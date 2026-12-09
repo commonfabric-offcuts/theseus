@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import fcntl
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from aim_next.database_contention import ReadWaits, longest_write, read_refusals, record_write
+from aim_next.database_contention import ReadWaits, longest_write, read_refusals, record_write, slow_writes
 from aim_next.server import AIMHTTPServer, BusyAnswers, ReadAdmission, RequestError
 
 
@@ -100,3 +101,25 @@ class DatabaseContentionCase(unittest.TestCase):
             self.assertIsNone(longest_write(path, clock=lambda: 10))
             self.assertEqual(sorted(p.name for p in Path(temporary).iterdir()),
                              ['sample.sqlite3.write-holds', 'sample.sqlite3.write-holds.lock'])
+
+    def test_a_contended_page_sample_does_not_drop_a_slow_hold(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'sample.sqlite3'
+            with open(str(path) + '.write-holds.lock', 'wb') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                record_write(path, 'command', 1500, clock=lambda: 210, released_at=200)
+            self.assertIsNone(longest_write(path, clock=lambda: 210))
+            self.assertEqual(slow_writes(path, 210_000), {200_000: ['command', 1500]})
+
+    def test_an_invalid_slow_hold_journal_is_not_a_quiet_sample(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'sample.sqlite3'
+            Path(str(path) + '.slow-write-holds').write_text('[]')
+            self.assertIsNone(slow_writes(path, 210_000))
+
+    def test_a_delayed_recorder_preserves_later_slow_samples(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'sample.sqlite3'
+            record_write(path, 'runner', 1600, clock=lambda: 61)
+            record_write(path, 'command', 600, clock=lambda: 60)
+            self.assertEqual(slow_writes(path, 61_000), {60_000: ['command', 600], 61_000: ['runner', 1600]})
