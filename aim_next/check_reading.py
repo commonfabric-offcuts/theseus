@@ -8,7 +8,6 @@ a step yields no reading for the checks that read it, so "did not run" sees it.
 """
 
 import datetime
-from statistics import median
 
 from . import speed_checks
 
@@ -119,7 +118,7 @@ def readings(checks, steps, started_ms=None, finished_ms=None):
             values = (step or {}).get("values", {}).get(source)
             if not values:
                 continue
-            value = median(values)
+            value = speed_checks.reading_value(source, values)
             detail = {"runs": values}
             words = "%g %s" % (value, check["unit"])
             if "speed_gate" in step:

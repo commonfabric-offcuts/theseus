@@ -141,7 +141,7 @@ async function action(page, kind, id, button, { topic = null, keyboard = false }
 export async function sample(browser, server, delayed = false) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
   try {
-    await context.addInitScript(instrument, { ...server, close: undefined, delayed });
+    await context.addInitScript(instrument, { instance: server.instance, actor: server.actor, delayed });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     return await samplePage(page, server, delayed);
@@ -181,4 +181,104 @@ export async function samplePage(page, server, delayed, { keyboardJump = false }
   await page.locator('body[data-ready=true]').waitFor();
   const link = await action(page, 'link', server.medium, authored, { topic: server.medium_topic });
   return { cold, coldStars, switchStars, jump, reader, switchedOpen, link };
+}
+
+function measureOpening({ instance, actor, topic, windowIds, outcome }) {
+  if (windowIds.length) {
+    const layout = windowIds.map((id, index) => ({
+      id, dossier: id, x: 24 + index * 410, y: 84,
+      width: 390, height: 350, seen: Date.now(), folded: false,
+    }));
+    localStorage.setItem('theseus-message-windows:' + JSON.stringify([instance, actor]),
+      JSON.stringify({ [topic]: layout }));
+  }
+  const result = window.speedOpening = { firstCard: null, ready: null };
+  const shown = node => {
+    if (!node || getComputedStyle(node).visibility !== 'visible') return false;
+    const box = node.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && box.right > 0 && box.left < innerWidth
+      && box.bottom > 0 && box.top < innerHeight;
+  };
+  const paint = () => {
+    const cards = outcome ? '.outcome-topic-cards a.outcome-topic-card' : '#messages .message-card';
+    const windows = windowIds.filter(id => shown(document.querySelector(
+      `.message-window[data-window-message="${CSS.escape(id)}"] .message-card`))).length;
+    const firstCard = windowIds.length ? windows > 0 : Array.from(document.querySelectorAll(cards)).some(shown);
+    if (firstCard) result.firstCard ??= performance.now();
+    if (!outcome && windows === windowIds.length && document.body?.dataset.ready === 'true'
+        && !document.querySelector('#messages')?.inert) result.ready ??= performance.now();
+    if (result.firstCard == null || !outcome && result.ready == null) requestAnimationFrame(paint);
+  };
+  requestAnimationFrame(paint);
+}
+
+async function quietViews(page) {
+  await page.waitForFunction(() => {
+    const reads = window.speedTrace.reads;
+    return reads.every(read => read.finished != null)
+      && performance.now() - (reads.at(-1)?.finished ?? 0) >= 350;
+  });
+}
+
+async function openingSample(browser, server, { windowIds = [], outcome = false } = {}) {
+  const { instance, actor, target_topic: topic } = server;
+  const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
+  try {
+    await context.addInitScript(instrument, { instance, actor });
+    await context.addInitScript(measureOpening, { instance, actor, topic, windowIds, outcome });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    await page.goto(server.origin + (outcome ? '/?workspace=w' : '/?topic=' + topic));
+    try {
+      await page.waitForFunction(outcome => {
+        const { firstCard, ready } = window.speedOpening;
+        return firstCard != null && (outcome || ready != null);
+      }, outcome);
+    } catch (error) {
+      const endpoint = await page.evaluate(() => ({
+        ...window.speedOpening,
+        topicReady: document.body.dataset.ready,
+        feedCards: document.querySelectorAll('#messages .message-card').length,
+        windows: [...document.querySelectorAll('[data-window-message]')].map(panel => ({
+          id: panel.dataset.windowMessage, cards: panel.querySelectorAll('.message-card').length,
+        })),
+      }));
+      throw Error(`Opening was incomplete: ${JSON.stringify({ windowIds, outcome, endpoint })}`, { cause: error });
+    }
+    const times = await page.evaluate(() => window.speedOpening);
+    if (outcome) return { firstCard: times.firstCard };
+
+    const cold = await openTrace(page, topic, 'cold');
+    const windowReads = await page.evaluate(ids => window.speedTrace.reads.filter(read =>
+      read.name === 'topic_messages' && ids.includes(read.args?.dossier_id)), windowIds);
+    const afterReads = endpoint => endpoint - Math.max(cold.burst_ms, ...windowReads
+      .filter(read => read.finished != null && read.finished <= endpoint)
+      .map(read => read.finished));
+    const reading = {
+      firstCard: Math.max(0, afterReads(times.firstCard)),
+      ready: Math.max(0, afterReads(times.ready)),
+      opening: { ...times, burst: cold.burst_ms, windowReads },
+    };
+    if (!windowIds.length) return reading;
+
+    await quietViews(page);
+    const before = await page.evaluate(() => window.speedTrace.reads.length);
+    const update = await server.commitWindowEdit();
+    await page.locator(`[data-floating-entry][data-id="${update.message_id}"]`)
+      .getByText(update.body, { exact: true }).waitFor({ state: 'attached' });
+    await quietViews(page);
+    reading.commit = update.revision;
+    reading.views = await page.evaluate(before => window.speedTrace.reads.slice(before), before);
+    return reading;
+  } finally {
+    await context.close();
+  }
+}
+
+export async function sampleWindowSpeed(browser, server) {
+  assert.equal(new Set(server.window_roots).size, 3, 'three distinct same-topic window roots');
+  const noWindows = await openingSample(browser, server);
+  const withWindows = await openingSample(browser, server, { windowIds: server.window_roots });
+  const outcome = await openingSample(browser, server, { outcome: true });
+  return { noWindows, withWindows, outcome };
 }

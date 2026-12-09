@@ -448,6 +448,19 @@ def regressions(checks, base, now, allowances=(), rerun=None, commit=None):
             continue
         check_id, name = check["check_id"], check["name"]
         before, after = base.get(check_id), now.get(check_id)
+        if check["source"] in speed_checks.HARD_SOURCES:
+            runs = ((after or {}).get("detail") or {}).get("runs")
+            target = check.get("target_value")
+            if target is None or not speed_checks.complete_runs(runs, check.get("repeats") or 1):
+                found.append({"check_id": check_id, "kind": "fewer", "missing": True,
+                              "why": "%s has no complete reading and fixed target" % name})
+            else:
+                value = speed_checks.reading_value(check["source"], runs)
+                if value > target:
+                    found.append({"check_id": check_id, "kind": "failed",
+                                  "why": "%g %s exceeds the hard limit of %g %s"
+                                  % (value, check["unit"], target, check["unit"])})
+            continue
         if check["kind"] == "pass":
             if before is None:
                 continue

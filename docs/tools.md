@@ -755,14 +755,24 @@ In the paired browser check, every view has 25 ms of added delay. A second
 Reader open adds 80 ms to its editor-state read with the ordinary open as its
 control.
 
-Each measure has three samples per tree. Measurements shows the median and
-keeps the first and replay samples from both sides. When the application,
-web and tools Git trees and their archived contents match Live, the deploy
-records that match and lets the speed check pass. For changed trees, a
+Each measure has three samples per tree. Measurements keeps the first and
+replay samples from both sides. The eleven relative checks pass when the
+application, web and tools Git trees and their archived contents match
+Live. For changed trees, a relative
 timing can hold a candidate only if it exceeds the timing floor in both
 pairs. Each side's replay uses the same tools and archived contents as the
 first comparison. Read counts use their initial comparison. The timing
 floor and owner acceptance are described in [What got worse](targets.md#what-got-worse).
+The window and outcome checks added by item 678 use fixed limits. The
+fixture opens the same topic cold with zero and three saved windows. It
+records the first restored card and the point at which all three windows
+and the topic's writing controls are ready, timed after the relevant
+reads. It also records a cold outcome's first visible topic card. The
+timing limits use the medians from the Release 573 baseline plus the
+greater of 15% or 5 ms. The fixture follows one committed edit until the
+new words appear inside a window and counts the resulting views. Each
+sample must stay at or below the baseline read count. The fixed limits
+apply even when the paired live reading is slower or the trees match.
 Targets describe what the outcome wants to keep. The Reader and
 authored-link ceilings subtract the requested improvement from the upper end
 of Triage's Release 389 readings. The existing owner acceptance applies to one
