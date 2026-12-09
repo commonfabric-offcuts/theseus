@@ -593,7 +593,7 @@ export class Shell {
     };
     const buildWait = controller && new AbortController();
     const cancelMove = () => {
-      releaseSource();
+      if (this.peopleFenced || epoch !== this.peopleMoveEpoch) releaseSource();
       buildWait.abort();
     };
     controller?.signal.addEventListener('abort', cancelMove, { once: true });
@@ -659,6 +659,7 @@ export class Shell {
       this.checkingBuild = false;
     }
     // The newest choice takes its own guard. A newer history entry owns the address.
+    const queuedOpeningHold = this.owed?.noteOpening?.holdSourceReads;
     try {
       if (this.owed) this.stay({ ready: way.ready });
       else if (!current() || !allowed || failure) {
@@ -667,7 +668,10 @@ export class Shell {
       } else this.decide(way, build);
     } finally {
       if (this.page !== page || this.leaving || this.peopleFenced) sourceReads?.cancel();
-      else sourceReads?.release();
+      // stay() schedules the queued choice. Give it a turn to hold its
+      // source reads before this opening lets them go.
+      else if (queuedOpeningHold && sourceReads) queueMicrotask(releaseSource);
+      else releaseSource();
     }
   }
   prepareOpening(way) {
