@@ -129,15 +129,16 @@ test('split lead chart keeps the gap passage, breaks an outlier and shows unknow
   assert.equal(lead.querySelector('.release-chart-round-count').text, '3');
   assert.equal(lead.querySelectorAll('.release-chart-hatching').length, 1);
   assert.match(lead.querySelectorAll('.release-chart-stop')[1].getAttribute('aria-label'), /Audit: 3 rounds$/);
+  assert.equal(cover.querySelector('.release-lead-audit-solid').text, 'Solid: passed first time');
   const long = structuredClone(data);
   long.releases[0].items[0].title = 'A'.repeat(450);
-  long.releases[0].items.push({ ...long.releases[0].items[0], number: 4, title: 'Another item' });
+  long.releases[0].items.push({ ...long.releases[0].items[0], number: 4, title: 'Another item', filed_to_build_ms: 0 });
   const longStands = stands.replace(JSON.stringify(data), JSON.stringify(long))
     .replace(leadPassages[0], `Release 1 · Lead time 4 h 39 · #1 ${'A'.repeat(360)}…`);
   const longCover = coverSheet(chartDocument(), { stands: longStands, revision: 4, root_id: 'root', waiting: [] },
     { nameOf: id => id });
   const firstLong = longCover.querySelector('.release-lead-plot').querySelector('.release-chart-stop');
-  assert.match(firstLong.getAttribute('aria-label'), /#4 Another item · Building 48 min · Waiting 3 h 51/);
+  assert.match(firstLong.getAttribute('aria-label'), /#4 Another item · Building 48 min · Waiting 3 h 51 · Audit: passed first time$/);
   assert.ok(releaseChartQuoteSpan(firstLong).span.text.length <= 400);
   for (const [chart, passages] of [[gap, gapPassages], [lead, leadPassages]]) {
     const [point] = chart.querySelectorAll('.release-chart-stop');

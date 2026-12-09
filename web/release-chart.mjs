@@ -314,8 +314,8 @@ function leadLabel(row) {
   for (const item of row.items) {
     const split = item.building_ms === null ? 'Split unknown' :
       `Building ${wholeTime(item.building_ms / 60000)} · Waiting ${wholeTime((row.deployed_ms - item.first_build_ms - item.building_ms) / 60000)}`;
-    const filed = item.filed_to_build_ms === null ? '' :
-      ` · Filed ${wholeTime(item.filed_to_build_ms / 60000)} before Build`;
+    const filed = item.filed_to_build_ms ?
+      ` · Filed ${wholeTime(item.filed_to_build_ms / 60000)} before Build` : '';
     fields.push(`#${item.number} ${item.title} · ${split}${filed}`);
   }
   if (!row.items.length) fields.push('No pipeline items');
@@ -671,10 +671,11 @@ function auditCaption(doc, rounds, range) {
   return caption;
 }
 
-function auditLegend(doc, hasUnknownBars) {
+function auditLegend(doc, hasUnknownBars, splitLead) {
   const legend = doc.createElement('div');
   legend.className = 'chart-legend release-chart-audit-legend';
-  const keys = [['s2 held', 'Held at audit; the ring counts its rounds'], ['s2', 'Solid: passed first time']];
+  const solid = splitLead ? 'release-lead-audit-solid' : 's2';
+  const keys = [['s2 held', 'Held at audit; the ring counts its rounds'], [solid, 'Solid: passed first time']];
   if (hasUnknownBars) keys.push(['hollow', 'Outline: audit history unavailable']);
   for (const [kind, words] of keys) {
     const key = doc.createElement('span');
@@ -1163,7 +1164,7 @@ export function releaseChart(source, doc, offset = null, askRefs = []) {
     if (rolling && rows.some(row => row.schema_step !== undefined)) card.append(schemaLegend(doc));
     if (lead) card.append(leadLegend(doc, rows));
     if (audit) card.append(auditLegend(doc, rows.some((row, index) =>
-      row.lead_minutes !== null && audit[index] === null)));
+      row.lead_minutes !== null && audit[index] === null), Boolean(lead)));
     card.append(readoutArea);
     wrapper.append(card);
   }

@@ -340,7 +340,8 @@ class ReleaseChartTest(unittest.TestCase):
         self.assertNotIn('Building 48 min', base_passages)
         self.assertIn('Lead time 4 h 39 · #1 Measured work · Building 48 min · Waiting 3 h 51', lead_passages)
         self.assertIn('Filed 3 h 44 before Build · #2 No freeze recorded · Split unknown', lead_passages)
-        self.assertIn('Building 1 min · Waiting 1 h 29 · Filed 0 min before Build · Audit: history unavailable', lead_passages)
+        self.assertIn('Building 1 min · Waiting 1 h 29 · Audit: history unavailable', lead_passages)
+        self.assertNotIn('Filed 0 min before Build', lead_passages)
 
     def test_forecast_follows_pipeline_order_and_estimates_from_the_visible_history(self):
         records = []

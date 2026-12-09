@@ -1071,6 +1071,9 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .release-lead-legend .building::before{background:var(--chart-2);border-color:var(--chart-2)}
 .release-lead-legend .waiting::before{background:var(--chart-held-fill);border-color:var(--chart-held-fill)}
 .release-lead-legend .split-unknown::before{content:'?';background:none;border-color:transparent;text-align:center;line-height:1}
+.release-chart-audit-legend .release-lead-audit-solid::before{
+  border-color:var(--chart-ink);background:linear-gradient(to top,var(--muted) 38%,var(--panel) 38%)
+}
 @media (forced-colors:active){
   .release-lead-building,.release-lead-waiting{forced-color-adjust:none}
   .release-lead-building{fill:CanvasText}

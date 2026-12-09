@@ -163,6 +163,8 @@ try {
         else await outlier.click();
         const label = await lead.locator('.chart-readout').textContent();
         assert.match(label, /Building 1 h 25 · Waiting 12 h 56.*Audit: 2 rounds$/);
+        assert.doesNotMatch(label, /Filed 0 min before Build/);
+        assert.equal(await lead.locator('.release-lead-audit-solid').textContent(), 'Solid: passed first time');
         await lead.screenshot({ path: join(output, `${width}-${colorScheme}-578.png`) });
         const first = plot.locator('[data-release="575"]');
         if (phone) await first.tap();

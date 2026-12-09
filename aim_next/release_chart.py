@@ -327,7 +327,7 @@ def _lead_passage(row):
             f'Building {_whole_time(building)} · Waiting {_whole_time(row["deployed_ms"] - start - building)}')
         filed = item['filed_to_build_ms']
         detail = f"#{item['number']} {item['title']} · {split}"
-        if filed is not None:
+        if filed:
             detail += f' · Filed {_whole_time(filed)} before Build'
         fields.append(detail)
     if not row['items']:
