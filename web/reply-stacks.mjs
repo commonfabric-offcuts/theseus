@@ -1405,15 +1405,13 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   paintRemoval(detailLine, original ? stack.head : null, doc);
   const removal = detailLine.querySelector('.message-retracted');
   const update = detailLine.querySelector(':scope > .message-update');
-  const pop = titleLine.querySelector(':scope > .message-pop-out');
-  detailChildren(titleLine, [leadingStar, name, pen, pop].filter(Boolean));
+  detailChildren(titleLine, [leadingStar, name, pen].filter(Boolean));
   detailChildren(detailLine, [
     who,
     ...(carried ? [carried] : []),
     ...[minted, newHead, leadingStar === star ? null : star, meta, tagLine, removal, update].filter(Boolean),
   ]);
   detailChildren(row, [titleLine, detailLine, hide].filter(Boolean));
-  state.on?.popMessage?.(titleLine, stack.head);
   row.dataset.renaming = String(state.renaming === stack.id);
   return head;
 }
@@ -2409,6 +2407,7 @@ function paintStack(section, stack, byId, context) {
   if (p.placed) p.free.onclick = () => state.on?.unplace?.(stack);
   const rename = renameField(section, stack, shown, context);
   paintTools(p.tools, stack, shown, context);
+  state.on?.popMessage?.(p.tools, stack.head);
   p.requestLine?.remove();
   const firstTarget = firstCoverTarget(stack);
   p.requestLine = !p.cover && firstTarget ? refreshLine(doc, firstTarget, coverContext) : null;

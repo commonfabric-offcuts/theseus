@@ -34,7 +34,7 @@ import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
 import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
-import { configureCoverRefresh, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
+import { configureCoverRefresh, coverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, windowUpdateState } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
@@ -2822,7 +2822,7 @@ function feedOf() {
     newest: (stack, mark) => run(() => openDossierNew(stack, mark, topic?.kind === 'topic' ? dossierForYou : newOnPage)),
     landReply: (id, { highlight = false } = {}) => run(() => landOnMessage(id, { exact: true, highlight })),
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
-    popMessage: (header, item) => messageWindows?.paintButton(header, item),
+    popMessage: (tools, item) => messageWindows?.paintButton(tools, item),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
     exchangeHref: summary => routeHref(exchangeDestination(summary)),
     continueExchange: (event, summary) => {
@@ -3413,7 +3413,6 @@ function paintCardAuthor(author, item) {
   const host = retained ? messageUpdateHost(cardIn(retained), retained) ?? author : author;
   if (update && update.parentElement !== host) host.append(update);
   paintVisitNew(author, author, Boolean(visitNew?.has(item.id)));
-  messageWindows?.paintButton(author, item);
 }
 // Who the composers may whisper to, and who everyone in this topic is: the
 // topic's participants and the outcome's team, by kind, never the reader.
@@ -4260,10 +4259,22 @@ async function toggleMark() {
 // A message's ⋯ menu, from the ⋯ on its bar (message-menu.mjs) or a
 // right-click (docs/links.md, "A message's menu").
 // On a phone it opens as a sheet from the bottom, as a long press does.
-function openMessageMore(item, more) {
+function openMessageMore(item, more, floating = null) {
   clearVisitNew(item.id);
   const copy = menu?.copyChoice?.(item, { say: more });
-  openMessageMenu({ anchor: more, items: messageMenuItems(item, more, more, copy ? [copy] : []), label: 'This message', sheet: true });
+  let items = messageMenuItems(item, more, more, copy ? [copy] : []);
+  if (floating) {
+    items = items.filter(choice => choice.key !== 'Ask for update');
+    if (floating.folded && !topic.archived && !outcomeReached) {
+      const choice = floating.cover ? coverUpdateMenuItem(document, floating.cover)
+        : updateMenuItem(document, item, updateContext(item.topic_id));
+      if (choice) {
+        const { pending, busy } = choice.state();
+        items.unshift({ ...choice, awaiting: pending || busy, tooltip: pending ? 'Update requested' : undefined });
+      }
+    }
+  }
+  openMessageMenu({ anchor: more, items, label: floating?.cover ? 'This cover' : 'This message', sheet: true });
 }
 // Capture before any menu callback mutates pending acts, folds or content.
 // Include the title bar's phone-only items and the second Move or join sheet.
@@ -6905,24 +6916,20 @@ async function initialize() {
         return entry && messageCards.setShown(entry, item, true, feedMessages());
       },
       layout: () => keepListAnchor(() => feedOf().arrange()), nameOf: displayActor, unread: dossierForYou,
-      more: (id, button) => { const item = feedMessages().get(id); if (current() && item) openMessageMore(item, button); },
+      more: (id, button, floating) => { const item = feedMessages().get(id); if (current() && item) openMessageMore(item, button, floating); },
       update: item => {
         if (!current() || topic.archived || outcomeReached) return null;
         const choice = updateMenuItem(document, item, updateContext(item.topic_id));
-        const activity = choice?.state();
-        if (activity?.busy) return { label: 'Requesting update', disabled: true };
-        if (activity?.pending) return { label: 'Asked just now', disabled: true };
-        const completed = activity?.refresh?.completed_ms;
-        if (completed > Date.now() - 6000) return { label: 'Updated', disabled: true, until: completed + 6000 };
-        return choice;
+        return choice && { ...choice, ...windowUpdateState(choice.state()) };
       },
       reply: (id, card) => { if (current()) run(() => replyInCard(id, card)); },
+      expand: (card, item, current, height) => cardScroll.inWindow(card, item, current, height),
+      paintThumb: (host, item) => paintReactions(host, item, bootstrap.actor, bootstrap.actor_kind, document,
+        reactions?.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayPerson }),
+      thumb: entry => menu?.act('thumb', entry),
       placeReply: id => cardReplies.place(id), moving: forgetReadEntry, returned: id => {
-        const entry = messageEntries.get(id), item = views.messages.get(id);
-        if (entry?.isConnected && item) {
-          observeReadEntry(entry);
-          messageWindows.paintButton(cardIn(entry).querySelector(':scope > .message-author'), item);
-        }
+        const entry = messageEntries.get(id);
+        if (entry?.isConnected && views.messages.has(id)) observeReadEntry(entry);
         stackFeed?.state.peeked.add(id);
       }, shown: id => cardIn(messageEntries.get(id)), read: noteRead,
       earlier: dossier => windowViews.dossierPaging.replies.get(dossier),
@@ -7000,6 +7007,9 @@ async function initialize() {
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
   menu = new MessageMenu({ host: $('messages'), nameOf: displayPerson, cardLayer: messageWindows?.layer, acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
+    canPopOut: item => messageWindows?.canPop(item),
+    popOut: id => messageWindows?.popOut(id),
+    paintWindowReaction: id => messageWindows?.paintReaction(id),
     editChoice: (item, card) => {
       const edit = messageEditChoice(item, card);
       if (edit) return cardMenuActs(item, [edit], card)[0];
@@ -7309,11 +7319,7 @@ async function initialize() {
   if (messageWindows) {
     const restore = () => run(() => {
       if (retired) return;
-      for (const [id, entry] of messageEntries) messageWindows.paintButton(
-        cardIn(entry).querySelector(':scope > .message-author'), views.messages.get(id));
-      for (const section of $('messages').querySelectorAll(':scope > .reply-stack')) {
-        messageWindows.paintButton(section.querySelector('.stack-head-card > .stack-head > .stack-tab-title'), views.messages.get(section.dataset.stack));
-      }
+      menu?.paintBar();
       return messageWindows.restore();
     });
     if (window.requestIdleCallback) window.requestIdleCallback(restore, { timeout: 1500 });

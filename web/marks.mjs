@@ -234,7 +234,8 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
     return;
   }
   author.dataset.shows = shows;
-  const details = new Map([...author.children].filter(child => ['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'].some(name => child.classList.contains(name)))
+  const children = [...author.children];
+  const details = new Map(children.filter(child => ['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'].some(name => child.classList.contains(name)))
     .map(child => [['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'].find(name => child.classList.contains(name)), child]));
   const content = document.createElement('span');
   const named = document.createElement('span');
@@ -267,6 +268,8 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   const kept = names => names.flatMap(name => details.has(name) ? [details.get(name)] : []);
   const desired = at < 0 ? [...core, ...kept(['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'])]
     : [...core.slice(0, at), ...kept(['whisper-label', 'asks-you']), ...core.slice(at), ...kept(['message-retracted', 'whisper-wait'])];
+  const windowControls = children.find(child => child.classList.contains('message-window-controls'));
+  if (windowControls) desired.push(windowControls);
   detailChildren(author, desired);
   paintCardEditHistory(author, changes?.item, changes?.read);
 }

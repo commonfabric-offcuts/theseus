@@ -141,6 +141,23 @@ const coverTarget = cover => ({ type: 'cover', first: !writtenCover(cover), id: 
   refresh: cover.refresh, refresh_revision: cover.refresh_revision });
 export const coverRequestLine = (doc, cover, context) => refreshLine(doc, coverTarget(cover), context);
 
+export function coverUpdateMenuItem(doc, cover) {
+  const request = refreshRequest(doc, coverTarget(cover));
+  return request && { label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state };
+}
+
+export function windowUpdateState({ refresh, pending, busy }) {
+  if (busy) return { label: 'Requesting update', disabled: true };
+  if (pending) {
+    const until = refresh.at_ms + 6000;
+    return until > Date.now()
+      ? { label: 'Asked just now', words: 'Asked just now', disabled: true, until }
+      : { label: 'Update requested', disabled: true };
+  }
+  const until = refresh?.completed_ms + 6000;
+  return until > Date.now() ? { label: 'Updated', disabled: true, until } : { label: 'Ask for update' };
+}
+
 function activity(doc, target, context, existing = null) {
   let request = refreshRequest(doc, target);
   if (!request) return null;
@@ -149,7 +166,7 @@ function activity(doc, target, context, existing = null) {
     activityUpdates.get(existing)(target, context, request);
     return existing;
   }
-  let drawn = null;
+  let drawn = null, windowTimer;
   const host = doc.createElement('span'); host.className = isCover ? 'cover-refresh' : 'message-update'; host.dataset.coverRefresh = request.key;
   const draw = () => {
     const { refresh, pending, busy, error } = request.state();
@@ -168,8 +185,14 @@ function activity(doc, target, context, existing = null) {
     control.className = isCover ? 'cover-refresh-glyph' : 'message-update-activity';
     control.title = label; control.setAttribute('aria-label', label); control.dataset.pending = String(pending || busy);
     if (context.windowHeader) {
-      const words = pending ? '↻ Asked just now' : busy ? '↻ Requesting update' : '↻ Ask for update';
-      control.textContent = words;
+      const { words, label, until } = windowUpdateState({ refresh: pending ? refresh : null, pending, busy });
+      control.textContent = words || '↻';
+      control.title = legacy ? `${label}. Open the request` : label;
+      control.setAttribute('aria-label', control.title);
+      doc.defaultView.clearTimeout(windowTimer);
+      if (until && pending) windowTimer = doc.defaultView.setTimeout(() => {
+        if (host.isConnected) draw();
+      }, until - Date.now() + 1);
     } else control.append(pending || busy ? waitingDots(doc, label) : glyph(target.first ? 'coverplus' : 'refresh', doc, 17));
     if (!pending) {
       control.type = 'button'; control.setAttribute('aria-disabled', String(busy));
@@ -212,10 +235,11 @@ export function firstCoverMenuItem(doc, stack) {
     act: () => requestLink(doc, stack.head.topic_id, refresh.request_message_id, 'Open the cover request').click() }
     : { label: 'Ask for a cover', glyph: 'coverplus', act: () => request.send() };
 }
+const refreshGlyph = 'refresh';
 export function updateMenuItem(doc, item, context) {
   if (!mayAskForUpdate(item, context.viewer)) return null;
   const request = refreshRequest(doc, messageTarget(item));
-  return request ? { label: 'Ask for update', glyph: 'refresh', act: request.send, state: request.state } : null;
+  return request ? { label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state } : null;
 }
 export function messageUpdateActivity(doc, item, context, existing = null) {
   if (!mayAskForUpdate(item, context.viewer) && !item.acts?.message_refresh?.request_id) return null;
