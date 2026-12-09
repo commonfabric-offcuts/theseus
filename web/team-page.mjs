@@ -264,9 +264,10 @@ export class TeamPage {
 
   constructor({ host, workspace, member, read, reload, add, send, cards, current = () => true, doc = host.ownerDocument,
     backHost = host, color = defaultColor, agentColors = null, topicAgents = null, undoCurrent = current, createAgent = null,
-    shell = null, reloadAfterUpdate = null, personChoice = actorChoice }) {
-    Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors, topicAgents, createAgent, shell, reloadAfterUpdate, personChoice });
-    this.back = topicAgents ? el(doc, 'button', 'team-back', '‹ Feed') : el(doc, 'a', 'team-back', '← Outcome');
+    shell = null, reloadAfterUpdate = null, personChoice = actorChoice, openAgentDay = null }) {
+    Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors,
+      topicAgents, createAgent, shell, reloadAfterUpdate, personChoice, openAgentDay });
+    this.back = topicAgents ? el(doc, 'button', 'team-back', topicAgents.backLabel ?? '‹ Feed') : el(doc, 'a', 'team-back', '← Outcome');
     if (topicAgents) {
       this.back.type = 'button';
       this.back.onclick = topicAgents.back;
@@ -294,7 +295,7 @@ export class TeamPage {
     this.creationFailure = el(doc, 'div');
     this.creationFailure.hidden = true;
     this.grid = el(doc, 'div', 'team-grid');
-    if (topicAgents?.topicId) {
+    if (topicAgents?.topicId || openAgentDay) {
       const repaintOrder = () => queueMicrotask(() => {
         if (this.current() && this.waitOrderPending && !this.holdsGridOrder()) this.paint();
       });
@@ -499,7 +500,8 @@ export class TeamPage {
     try {
       const topicId = this.topicAgents?.topicId;
       const answer = await this.read('workspace_team', { workspace_id: this.workspace, directory_count: true,
-        ...(this.cards && { card_locations: true }), ...(topicId && { topic_id: topicId }) });
+        ...(this.cards && { card_locations: true }), ...(topicId && { topic_id: topicId }),
+        ...(this.openAgentDay && { workspace_waits: true }) });
       if (!this.current()) return false;
       if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items) || !answer.hosted_seats ||
           topicId && answer.topic_id !== topicId) {
@@ -520,6 +522,7 @@ export class TeamPage {
         if (this.topicAgents) {
           const row = answer.items.find(item => item.actor_id === this.member && topicAgent(item));
           if (row && this.topicAgents.openAgent) this.topicAgents.openAgent(row, { setup: this.topicAgents.setup });
+          else if (this.topicAgents.missingAgent) this.topicAgents.missingAgent();
           else this.focusAgent(this.member, this.topicAgents.setup, this.topicAgents.sourceName);
         }
         const card = [...this.grid.children].find(child => child.dataset.teamActor === this.member);
@@ -642,9 +645,11 @@ export class TeamPage {
     const retired = selected.id === 'retired';
     const page = this.retiredPage;
     const rows = teamOrder(teamFilterRows(retired ? page.items : all, selected.id), this.answer?.owner_id);
-    if (this.topicAgents) {
+    if (this.topicAgents || this.openAgentDay) {
       const waits = new Map(rows.map(row => [row.actor_id, this.waitSummary(row.actor_id)]));
+      const rosterRank = row => row.seat_state === 'ended' ? 2 : row.kind === 'person' ? 1 : 0;
       rows.sort((a, b) => {
+        if (rosterRank(a) !== rosterRank(b)) return rosterRank(a) - rosterRank(b);
         const left = waits.get(a.actor_id), right = waits.get(b.actor_id);
         const first = left?.first?.order, second = right?.first?.order;
         if (first && second) return first[0] - second[0] || first[1] - second[1];
@@ -652,7 +657,7 @@ export class TeamPage {
         return activityRank(a) - activityRank(b);
       });
       this.waitOrderPending = false;
-      if (this.topicAgents.topicId && this.holdsGridOrder()) {
+      if ((this.topicAgents?.topicId || this.openAgentDay) && this.holdsGridOrder()) {
         const oldOrder = new Map([...this.grid.children].map((card, index) => [card.dataset.teamActor, index]));
         const desired = rows.map(row => row.actor_id);
         rows.sort((a, b) => (oldOrder.get(a.actor_id) ?? Infinity) - (oldOrder.get(b.actor_id) ?? Infinity));
@@ -703,9 +708,10 @@ export class TeamPage {
         }
         return;
       }
+      const actions = this.buttons.get(focused.teamMember);
       const target = focused.agentCardFocus && focusedCard
         ? this.cards?.focusTarget(focusedCard.dataset.teamActor, active)
-        : this.buttons.get(focused.teamMember)?.get(focused.teamAction);
+        : actions?.get(focused.teamAction) ?? (focused.teamAction === 'for-you' ? actions?.get('agent') : null);
       target?.focus({ preventScroll: true });
     }
   }

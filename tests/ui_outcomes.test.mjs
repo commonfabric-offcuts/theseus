@@ -79,7 +79,7 @@ test('a reply in doubt holds no move to an outcome or a topic: each goes at the 
   }
 });
 
-function railFixture(t) {
+function railFixture(t, ports = {}) {
   const previous=globalThis.document;
   class Element {
     constructor(){this.children=[];this.dataset={};this.attributes={};this.handlers={};this.hidden=false;this.text='';}
@@ -107,7 +107,7 @@ function railFixture(t) {
   // The column the list sits in, so the lines the rail places after "More" land where the page has them.
   const column=new Element();column.append(nodes.more);
   const rail=new OutcomeRail({...nodes,instanceId:'instance',current:'a',read:args=>{calls.push(args);const next=queue.shift();return typeof next==='function'?next():Promise.resolve(next);},open:(...args)=>opened.push(args),denied:error=>error.status===403,
-    reader:'tony',bringBack:item=>{broughtBack.push(item.id);return bringing?bringing(item):Promise.resolve({});}});
+    reader:'tony',bringBack:item=>{broughtBack.push(item.id);return bringing?bringing(item):Promise.resolve({});},...ports});
   return {...nodes,column,queue,calls,opened,answer,rail,broughtBack,bringWith:fn=>{bringing=fn;}};
 }
 test('outcome links expose stable IDs and preserve native activation and More focus',async t=>{
@@ -124,6 +124,79 @@ test('outcome links expose stable IDs and preserve native activation and More fo
   first.onclick({button:0,preventDefault(){prevented++;}});assert.equal(prevented,1);
   assert.deepEqual(f.opened,[[{kind:'workspace',id:'a'},'Same']]);assert.equal(first.href,'?workspace=a');
   assert.deepEqual(f.calls,[{limit:20},{limit:20,cursor:'a'}]);
+});
+test('the Outcomes count alone looks up the unread topic after a plain press', async t=>{
+  const reads=[],first={id:'topic-first',title:'First unread'};
+  const f=railFixture(t,{readUnread:async item=>{reads.push(item.id);return first;}});
+  const answer=f.answer(['a','b']);
+  answer.items[0].unread=3;
+  f.queue.push(answer);await f.rail.load();
+  const [row,quiet]=f.host.children, badge=row.children[0].children[0];
+  assert.equal(badge.dataset.lands,'unread');
+  assert.equal(quiet.children[0].children.length,0);
+  const target={closest:selector=>selector==='.unread-count[data-lands]'?badge:null};
+  const click={target,button:0,preventDefault(){}};
+  await row.onclick({...click,altKey:true});
+  await row.onclick({...click,target:row});
+  await quiet.onclick({...click,target:quiet});
+  assert.deepEqual(reads,[]);
+  await row.onclick(click);
+  assert.deepEqual(reads,['a']);
+  assert.deepEqual(f.opened,[
+    [{kind:'workspace',id:'a'},'Same'],
+    [{kind:'workspace',id:'b'},'Same'],
+    [{kind:'topic',id:'topic-first',at:'unread'},'First unread'],
+  ]);
+});
+test('a newer Outcomes press supersedes a pending unread lookup', async t=>{
+  let finish;
+  const f=railFixture(t,{readUnread:()=>new Promise(resolve=>{finish=resolve;})});
+  f.queue.push(f.answer(['a','b']));await f.rail.load();
+  const [row,other]=f.host.children;
+  const click={button:0,preventDefault(){}};
+  const pending=row.onclick({...click,target:{closest:()=>true}});
+  other.onclick({...click,target:other});
+  finish({id:'old',title:'Old choice'});
+  await pending;
+  assert.deepEqual(f.opened,[[{kind:'workspace',id:'b'},'Same']]);
+});
+test('the unread lookup applies the saved topic order across Core pages', async ()=>{
+  const first={id:'first-placed',title:'First placed',workspace_id:'w1',list_position:1,unread:2};
+  const recent={...first,id:'recent',title:'Recently listed',list_position:2,unread:1};
+  const cursor=nav.topicPosition(recent), calls=[];
+  const read=async (name,args)=>{
+    assert.equal(name,'workspace_topics');
+    calls.push(args);
+    return {instance_id:'instance',items:args.cursor?[first]:[recent],next_cursor:args.cursor?null:cursor,
+      conversation_topic:null,groups:{done:0,archived:0},order:{ids:[first.id,recent.id],revision:1}};
+  };
+  assert.deepEqual(await nav.readOutcomeUnread(read,'instance','w1',()=>true),first);
+  assert.deepEqual(calls,[{workspace_id:'w1',build:false,limit:20},{workspace_id:'w1',build:false,limit:20,cursor}]);
+});
+test('the unread lookup gives the saved outline order priority over Build', async ()=>{
+  const ordinary={id:'ordinary',title:'Unread outline topic',workspace_id:'w1',list_position:1,unread:1};
+  const build={...ordinary,id:'build',title:'Unread Build topic',list_position:2,build:true};
+  const calls=[];
+  const read=async (name,args)=>{
+    assert.equal(name,'workspace_topics');
+    calls.push(args.build);
+    return {instance_id:'instance',items:args.build===false?[ordinary]:[build,ordinary],next_cursor:null,
+      conversation_topic:null,groups:{done:0,archived:0},order:{ids:[ordinary.id],revision:1}};
+  };
+  assert.deepEqual(await nav.readOutcomeUnread(read,'instance','w1',()=>true),ordinary);
+  assert.deepEqual(calls,[false]);
+});
+test('the unread lookup reaches Done when active topics are quiet', async ()=>{
+  const done={id:'done',title:'Done topic',workspace_id:'w1',list_position:1,state:'done',unread:1};
+  const flags=[];
+  const read=async (name,args)=>{
+    assert.equal(name,'workspace_topics');
+    flags.push(args.done ?? false);
+    return {instance_id:'instance',items:args.done?[done]:[],next_cursor:null,
+      conversation_topic:null,groups:{done:1,archived:1}};
+  };
+  assert.deepEqual(await nav.readOutcomeUnread(read,'instance','w1',()=>true),done);
+  assert.deepEqual(flags,[false,true]);
 });
 test('reached outcomes fold into one Reached (N) line after the list, read only when it is opened',async t=>{
   const f=railFixture(t);

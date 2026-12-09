@@ -731,7 +731,7 @@ def current_legacy_rows(path):
                   "attachment_removals", "attachment_sources", "resource_tags", "agent_prompt_versions", "retirements",
                   "agent_role_versions", "delegation_grants", "person_passkeys",
                   "person_setup_links", "person_sessions", "person_challenges", "message_exchanges",
-                  "health_post_answers"):
+                  "health_post_answers", "message_emoji_reactions"):
         assert rows.pop(table) == [], "no post-48 act in this fixture: " + table
     assert rows.pop("message_links") == [], "the old messages in these fixtures share no indexed links"
     with sqlite3.connect(str(path)) as db:
