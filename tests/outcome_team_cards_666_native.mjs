@@ -22,21 +22,27 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
       const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
       const fixture = fixtureControl(child);
       try {
-        const page = await context.newPage();
-        page.setDefaultTimeout(12000);
-        const reads = [], errors = [], outstanding = new Set();
-        page.on('request', request => {
-          if (request.method() !== 'POST') return;
-          if (request.url().endsWith('/api/view')) reads.push(request.postDataJSON());
-          if (/\/api\/(view|command)$/.test(request.url())) outstanding.add(request);
-        });
-        page.on('requestfinished', request => outstanding.delete(request));
-        page.on('requestfailed', request => outstanding.delete(request));
-        page.on('pageerror', error => errors.push({ page: page.url(), message: error.message }));
+        let page, grid, builder, pill, wait, day;
+        const reads = [], errors = [];
         const go = async address => {
-          // Scripted jumps should not retire a page during its fixture reads.
-          await Promise.all([...outstanding].map(async request => (await request.response())?.finished()));
+          // Open deep links in a fresh tab, as someone following a shared link would.
+          if (page) {
+            assert.deepEqual(errors, []);
+            page.removeAllListeners('pageerror');
+            await page.close();
+          }
+          page = await context.newPage();
+          page.setDefaultTimeout(12000);
+          page.on('request', request => {
+            if (request.method() === 'POST' && request.url().endsWith('/api/view')) reads.push(request.postDataJSON());
+          });
+          page.on('pageerror', error => errors.push({ page: page.url(), message: error.message }));
           await page.goto(address);
+          grid = page.locator('[data-team-page] #team-page > .team-grid');
+          builder = grid.locator('[data-team-actor=agent-a]');
+          pill = builder.getByRole('button', { name: 'Builder', exact: true });
+          wait = builder.getByRole('button', { name: '2 for you', exact: true });
+          day = page.locator('[data-agent-view=agent-a]');
         };
         const press = target => width === 390 ? target.tap() : target.click();
         const { origin } = await fixture.control({ method: 'ready' });
@@ -46,11 +52,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         if (width === 390) await press(page.getByRole('tab', { name: /^Agents/ }));
         await press(page.locator('#outcome-team').getByRole('link', { name: 'Team page ›', exact: true }));
         await page.waitForURL('**/?team=w1');
-        const grid = page.locator('[data-team-page] #team-page > .team-grid');
-        const builder = grid.locator('[data-team-actor=agent-a]');
         const ended = grid.locator('[data-ended-agent]');
-        const pill = builder.getByRole('button', { name: 'Builder', exact: true });
-        const wait = builder.getByRole('button', { name: '2 for you', exact: true });
         await builder.locator('[role=list].agent-card-queue-actions').waitFor();
         await builder.locator('.agent-calendar-bars').waitFor();
         await wait.waitFor();
@@ -119,7 +121,6 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
 
         await press(pill);
         await page.waitForURL(url => url.searchParams.get('conversation') === 'w1' && url.searchParams.get('member') === 'agent-a');
-        const day = page.locator('[data-agent-view=agent-a]');
         const message = day.getByRole('textbox', { name: 'Message Builder', exact: true });
         await message.waitFor();
         await day.locator(`[data-dossier="${local}"]`).waitFor();
