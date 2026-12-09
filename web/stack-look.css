@@ -1711,3 +1711,21 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   position:absolute;inset:100% 0 auto auto;max-inline-size:100%;white-space:normal;
   padding:.25rem;background:var(--stack-sheet);z-index:1
 }
+
+.message-window [data-floating-entry] :is(.author-name,.delegated-for):not([data-window-agent-trigger]){
+  cursor:grab;text-decoration:none
+}
+[data-window-agent-trigger]{cursor:pointer}
+[data-window-agent-trigger]:focus-visible{
+  outline:2px solid var(--focus);outline-offset:-1px
+}
+.window-agent-card{
+  position:fixed;z-index:61;box-sizing:border-box;
+  width:min(340px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;
+  display:grid;gap:.4rem;padding:.8rem .95rem;border:1px solid var(--line);border-radius:.72rem;
+  background:var(--panel);color:var(--ink);box-shadow:0 .65rem 1.5rem #0006;
+}
+.window-agent-card:focus{outline:none}
+.window-agent-card>.agent-card-name{margin:0;font-size:1rem;overflow-wrap:anywhere}
+.window-agent-card>.agent-card-status{margin:0;font-size:.82rem;color:var(--muted);max-width:none;text-align:start}
+.window-agent-card>.agent-card-wait-link{justify-self:start}

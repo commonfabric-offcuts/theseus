@@ -136,6 +136,7 @@ import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
 import { NotebookStarts } from './notebook-start.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
 import { MessageWindows } from './message-windows.mjs';
+import { WindowAgentCard } from './window-agent-card.mjs';
 import { dossierRailRow } from './dossier-selection.mjs';
 import { NotebookPassages } from './notebook-passages.mjs';
 import { NotebookQuoteTransfer } from './notebook-quote-transfer.mjs';
@@ -179,10 +180,10 @@ let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitl
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
-let topicAgents = null;
+let topicAgents = null, windowAgentCard = null;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
@@ -2222,6 +2223,11 @@ const messageCards = {
         // A message the reader folded is one row: a press on it unfolds it (stack-feed.mjs).
         if (foldedClick($('messages'), messageEntries.get(item.id), event)) return;
         const name = event?.target?.closest?.(item.writer_id ? '.delegated-for' : '.author-name');
+        if (card.closest('[data-floating-entry]') && event?.target?.closest?.('.author-name, .delegated-for')) {
+          event.stopPropagation();
+          if (name?.hasAttribute('data-window-agent-trigger')) openWindowAgentCard(item, name.parentElement);
+          return;
+        }
         if (name && item.author_kind === 'agent') return run(() => showMessageAuthorInAgents(item, card));
         if (name && item.writer_id && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
         // In a dossier a press on a message's header folds it; its words open it (item 471).
@@ -3385,7 +3391,28 @@ function paintCardAuthor(author, item) {
     const agentName = item.writer_id ? principal : author.querySelector('.author-name');
     agentName?.setAttribute('data-open-agent', '');
   }
-  if (principal && item.author_id !== bootstrap.actor) {
+  const floating = Boolean(author.closest('[data-floating-entry]'));
+  const pill = item.writer_id ? principal : author.querySelector('.author-name');
+  if (floating && pill?.matches('[data-open-agent]') && agentHasWindowCard(item)) {
+    pill.dataset.windowAgentTrigger = '';
+    pill.tabIndex = 0;
+    pill.setAttribute('role', 'button');
+    pill.setAttribute('aria-haspopup', 'dialog');
+    pill.setAttribute('aria-label', `Open ${displayActor(item.author_id)}’s agent card`);
+    pill.setAttribute('aria-expanded', String(windowAgentCard?.anchor() === pill));
+    pill.onkeydown = event => {
+      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+          event.repeat || event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      event.stopPropagation();
+      openWindowAgentCard(item, author);
+    };
+  } else if (pill?.hasAttribute('data-window-agent-trigger') || floating && principal) {
+    for (const attribute of ['data-window-agent-trigger', 'role', 'tabindex', 'aria-haspopup', 'aria-expanded', 'aria-label'])
+      pill.removeAttribute(attribute);
+    pill.onkeydown = null;
+  }
+  if (!floating && principal && item.author_id !== bootstrap.actor) {
     principal.tabIndex = 0;
     principal.setAttribute('role', 'button');
     if (item.author_kind !== 'agent') principal.setAttribute('aria-haspopup', 'dialog');
@@ -5120,6 +5147,7 @@ function paintAgentAttention(counts, paging, commit) {
   }
   if (waitsChanged) participantsPanel?.paintPeople();
   if (waitsChanged && topicAgents?.page?.answer) topicAgents.page.paint();
+  if (waitsChanged) windowAgentCard?.paint();
 }
 function dossierWindow(paging) {
   if (!paging.hasEvicted) return null;
@@ -6949,9 +6977,11 @@ async function initialize() {
       notice: status,
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
       coverUpdate: cover => refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowHeader: true }),
+      paintAuthor: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item),
+      closeAgentCard: closeWindowAgentCard,
     });
     layer.addEventListener('contextmenu', messageContextMenu);
-    window.addEventListener('pagehide', () => messageWindows?.dispose(), { once: true });
+    window.addEventListener('pagehide', () => { closeWindowAgentCard(); messageWindows?.dispose(); }, { once: true });
   }
   cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item),
     hold: paint => keepListAnchor(paint, null, { incoming: true }) });
@@ -8390,6 +8420,59 @@ function showMessageAuthorInAgents(item, opener) {
   return showTopicAgents({ member: item.author_id, opener, sourceName: displayActor(item.author_id) });
 }
 
+function topicAgentWaiting(actor) {
+  const counts = views?.dossierPaging?.agentAttention?.waiting_by_author;
+  if (!counts) return undefined;
+  return Object.hasOwn(counts, actor) ? counts[actor] : null;
+}
+
+function agentHasWindowCard(item) {
+  return item.author_kind === 'agent' && !actorSeatEnded(item.author_id) &&
+    outcomeMembers?.some(member => member.actor_id === item.author_id);
+}
+
+function closeWindowAgentCard(surface) {
+  if (windowAgentCard && (!surface || surface.contains(windowAgentCard.anchor()))) windowAgentCard.close(false);
+}
+
+function openWindowAgentCard(item, author) {
+  const topicId = topic?.id, workspace = topic?.workspace_id;
+  const anchor = () => author.querySelector('[data-window-agent-trigger]');
+  if (windowAgentCard && windowAgentCard.anchor() === anchor()) {
+    windowAgentCard.close(true);
+    return;
+  }
+  const valid = () => topic?.id === topicId && !topicAgents && !retired && !topicUnavailable &&
+    !shell.peopleFenced && !api.signedOut && !authorityReviewPending() && agentHasWindowCard(item);
+  if (!valid() || !anchor()?.getClientRects().length) return;
+  closeWindowAgentCard();
+  windowAgentCard = new WindowAgentCard({
+    anchor, agent: item.author_id, name: displayActor(item.author_id), valid, shell, live,
+    read: async foreground => {
+      const answer = checkedView(await api.view('workspace_team', { workspace_id: workspace, topic_id: topicId },
+        { readClass: foreground ? 'foreground' : 'background' }), bootstrap.instance_id);
+      if (answer.workspace_id !== workspace || answer.topic_id !== topicId || !Array.isArray(answer.items))
+        throw Error('The agent card could not be confirmed.');
+      return answer;
+    },
+    waiting: topicAgentWaiting,
+    onClose: () => { windowAgentCard = null; },
+    topicAgents: {
+      reader: bootstrap.actor, topicId, nameOf: displayActor, accept: acceptCoverPayload,
+      reply: (id, control, host) => run(async () => {
+        if (control.isConnected && coverWritingAvailable(topicId)) await cardReplies.open(id, host, { inlineHost: true });
+      }),
+      openWaiting: id => {
+        closeWindowAgentCard();
+        run(() => landOnMessage(id, { dossier: true, highlight: true }));
+      },
+      openAgent: (row, { waiting, opener }) => run(() => showTopicAgents({ member: row.actor_id,
+        sourceName: displayActor(row.actor_id), waiting, opener })),
+    },
+  });
+  windowAgentCard.paint();
+}
+
 function reloadAgents(place, options) {
   if (retired || shell.peopleFenced || api.signedOut) return;
   const address = window.location.href;
@@ -8451,6 +8534,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
     }
     return;
   }
+  closeWindowAgentCard();
   const host = $('team-page'), toggle = $('topic-team-link');
   const sourceTopic = topic.id;
   const showing = topicAgents = { host, opener, scroll: window.scrollY };
@@ -8510,11 +8594,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       { actor_id, present: true }, { workspace_revision }, operation),
     topicAgents: { topicId: topic.id, setup, sourceName, outside, back: () => closeTopicAgents(), startCreation: startAction,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
-      waiting: id => {
-        const counts = views?.dossierPaging?.agentAttention?.waiting_by_author;
-        if (!counts) return undefined;
-        return Object.hasOwn(counts, id) ? counts[id] : null;
-      },
+      waiting: topicAgentWaiting,
       accept: acceptCoverPayload,
       reply: (id, anchor, host) => run(async () => {
         if (!anchor.isConnected || !coverWritingAvailable(page.topicAgents.topicId)) return;
@@ -8527,9 +8607,12 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         run(() => landOnMessage(id, { dossier: true, highlight: true }));
       },
       openAgent: (row, dayOptions) => {
-        if (row.actor_id === member && !dayOptions.opener && returnToAgents) {
-          const card = [...page.grid.children].find(child => child.dataset.teamActor === member);
-          dayOptions = { ...dayOptions, opener: card?.querySelector('.pill-name') ?? page.back, waiting };
+        if (row.actor_id === member && !dayOptions.opener) {
+          dayOptions = { ...dayOptions, waiting };
+          if (returnToAgents) {
+            const card = [...page.grid.children].find(child => child.dataset.teamActor === member);
+            dayOptions.opener = card?.querySelector('.pill-name') ?? page.back;
+          }
         }
         return run(() => showing.openAgent(row, dayOptions));
       },
