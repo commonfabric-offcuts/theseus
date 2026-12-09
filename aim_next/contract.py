@@ -3,6 +3,9 @@ from __future__ import annotations
 import json
 
 
+PIPELINE_ITEM_TITLE_BYTES = 500
+
+
 LIMITS = {
     "root_post_candidates": 10,
     "body_utf8_bytes": 1048576, "recipients": 32, "topic_participants": 32, "workspace_members": 128,

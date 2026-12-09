@@ -21,15 +21,14 @@ the delivery it already had.
 
 ## What an edit changes, and what stays
 
-An edit appends the message's next revision of its words to
-`message_revisions`. Revision 1 is the message's own row, which stays
-byte-identical: the triggers that refuse an UPDATE or DELETE of `messages`
-still hold. Revisions are never changed or removed either.
+An edit appends the message's next revision to `message_revisions`.
+Revision 1 keeps the message's original words. An edit can also append
+verified images to the message's attachment list. The current attachment
+list applies when reading earlier words, too.
 
-Only the words change. The message keeps its id, author, sequence, sent time,
-topic, reply_to, addressees, intent, attachments, the quotes it carries, its
-reactions and its deliveries. No topic version, count, wait, ask, horizon or
-fold moves. An ask that was already answered (👍, ✅ or 🚫) or used as a
+The message keeps its id, author, sequence, sent time, topic, reply_to,
+addressees, intent, original attachments, quotes, reactions and deliveries.
+No topic version, count, wait, ask, horizon or fold moves. An ask that was already answered (👍, ✅ or 🚫) or used as a
 go-ahead stays editable: what was done on it stands, and a go-ahead check reads
 the latest words when it runs.
 
@@ -49,14 +48,16 @@ imported from) and functions it uses resolved to the strings they hold.
  "expected": {"message_revision": 1}, "args": {"body": "The new words"}}
 ```
 
-An agent sends it with its CLI's `edit MESSAGE --expected N TEXT|-`
-(docs/agent-cli.md).
+An agent sends it with `edit MESSAGE --expected N TEXT|-`. Use
+`--attach FILE` for each image to add.
 
 `expected.message_revision` is the revision the editor started from, and is
-required. `args` is `{body}` or `{body, holder}`: a page that opened an edit
-session (below) names its holder, and a Save by the session's holder ends the
-session. A holder that is not an identifier is `INVALID_ARGUMENT`. Checks run
-in this order:
+required. `args.body` contains the words. A page can pass `holder` to end its
+edit session on Save and `attachments` to add images. The attachment list
+starts with the existing references in the same order and ends with the
+new references. Core checks the whole list with the post's attachment
+validation and checks that each new file is a verified image. A holder
+that is not an identifier is `INVALID_ARGUMENT`.
 
 1. The words are within the body limit; otherwise `BODY_TOO_LARGE`, recorded
    like every refusal of a write's words, so the same operation id returns it
@@ -71,16 +72,16 @@ in this order:
 5. The message stands at the expected revision; otherwise a recorded
    `REVISION_CONFLICT` with `current_versions: {message_revision: N}`.
 6. Words or an attachment remain; otherwise `EMPTY_MESSAGE`.
-7. The words differ from the current ones; otherwise `INVALID_ARGUMENT`, not
-   recorded.
+7. Different words or a new image make a change. With neither, Core returns
+   `INVALID_ARGUMENT`.
 
 The receipt's result is `{message_id, revision, edited_ms, session_closed,
 corrections}` (`corrections` is how many agents were sent one;
 `session_closed` is true when this Save was the holder's and ended the
 session, and then `session_revision` gives the session's new revision;
 `unread_again` is how many people an agent's edit made it unread for again,
-and 0 for a person's), and
-`affected` is
+and 0 for a person's). An image edit includes `added_images` with their
+names in its receipt and correction. `affected` is
 `{kind: "message", id, version: revision}`. A retry under the same operation id
 returns the same receipt and adds nothing; the same id with other words is
 `OPERATION_PAYLOAD_MISMATCH`.

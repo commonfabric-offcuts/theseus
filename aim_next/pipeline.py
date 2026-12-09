@@ -28,7 +28,7 @@ from bisect import bisect_left, bisect_right
 from itertools import islice
 
 from . import delegation
-from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _prefix
+from .contract import LIMITS, PIPELINE_ITEM_TITLE_BYTES, Refusal, _body, _identifier, _json, _page_size, _prefix
 from .delivery import _now_ms
 from . import builder_wake, outcome_rules, owner_signal, pipeline_state
 from .work import work_by_topic
@@ -877,7 +877,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
                                below=args["after"] if args.get("after") is not None else None)
         ms = _now_ms()
         db.execute("INSERT INTO pipeline_items VALUES (?,?,?,?,?,?,?,?,?,?,?,'',?,1)",
-                   (workspace["id"], number, _text(args.get("title"), "The title", limit=500),
+                   (workspace["id"], number, _text(args.get("title"), "The title", limit=PIPELINE_ITEM_TITLE_BYTES),
                     _text(args.get("description", ""), "The words", required=False), size, raised_by, raised_note, section, group,
                     position, self._needs(args.get("needs", [])), self._gathering(db, actor, args.get("gathering"))))
         self._add_sources(db, actor, workspace["id"], number, sources, ms)
@@ -924,7 +924,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             raise Refusal("ITEM_SHIPPED", "A shipped item keeps its title and size")
         changes = {}
         if "title" in args:
-            changes["title"] = _text(args["title"], "The title", limit=500)
+            changes["title"] = _text(args["title"], "The title", limit=PIPELINE_ITEM_TITLE_BYTES)
         if "description" in args:
             changes["description"] = _text(args["description"], "The words", required=False)
         if "size" in args:

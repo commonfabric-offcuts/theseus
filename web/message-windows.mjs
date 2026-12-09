@@ -53,7 +53,10 @@ export class MessageWindows {
       }
     }, { ...options, capture: true });
     this.layer.addEventListener('scroll', event => {
-      if (event.target.classList?.contains('message-window-body')) this.scheduleReading();
+      const body = event.target;
+      if (!body.classList?.contains('message-window-body')) return;
+      this.syncScrollLine(body);
+      this.scheduleReading();
     }, { ...options, capture: true, passive: true });
     this.layer.addEventListener('focusin', event => {
       const index = this.moved.get(event.target.closest('[data-floating-entry]')?.dataset.id)?.window
@@ -950,6 +953,11 @@ export class MessageWindows {
     index.width = clamp(index.width, index.minWidth, this.win.innerWidth - 16);
     index.panel.style.width = index.width + 'px';
     index.panel.style.height = !index.folded && index.height !== null ? index.height + 'px' : '';
+    this.syncScrollLine(index.body);
+  }
+
+  syncScrollLine(body) {
+    body.parentElement.toggleAttribute('data-window-scrolled', body.scrollTop > 0);
   }
 
   position(index, x, y, fully = false, box = index.panel.getBoundingClientRect()) {
@@ -977,10 +985,17 @@ export class MessageWindows {
       return;
     }
     const resize = Boolean(event.target.closest('.message-window-resize'));
-    const header = event.target.closest(index
+    let header = event.target.closest(index
       ? '.message-window-header, .message-author > .author-name, .message-author > .delegated-for'
       : '[data-cover-window-handle], .message-author, .stack-head-card > .stack-head');
-    if (!resize && (!header || event.target.closest('a, button:not(.message-window-title), input, [contenteditable]'))) return;
+    if (index && !header && !resize) {
+      const topHeader = index.cardHeader ?? index.header;
+      // Padding and gutters can belong to the card or panel around the visible header.
+      if (event.clientY < topHeader.getBoundingClientRect().bottom) header = topHeader;
+    }
+    const roleButton = index && event.target.closest('[role=button]');
+    const headerButton = roleButton && header?.contains(roleButton) && !roleButton.matches('.author-name, .delegated-for');
+    if (!resize && (!header || headerButton || event.target.closest('a, button:not(.message-window-title), input, [contenteditable]'))) return;
     const sheet = !index && header?.closest('[data-cover-window-source]');
     const id = sheet ? null : header?.closest('.message-card')?.dataset.id ?? header?.closest('.reply-stack')?.dataset.stack;
     const entry = id && this.entry(id);

@@ -114,6 +114,37 @@ try {
         assert.equal(box.width, 32);
         assert.equal(box.height, 32);
       }
+      async function dragTopBand(window, row, kind, width) {
+        const label = `${theme} ${kind} ${width}`;
+        const points = [
+          ['top left', async box => ({ x: box.x + 8, y: box.y + 2 })],
+          ['top right', async box => ({ x: box.x + box.width - 8, y: box.y + 2 })],
+          ['between controls', async () => {
+            const left = await row.locator(kind === 'message' ? '.card-star' : '.cover-refresh-glyph').boundingBox();
+            const right = await row.locator(kind === 'message' ? '.message-window-update' : '.message-window-more').boundingBox();
+            assert.ok(left && right && left.x + left.width < right.x, label + ' has a gap between controls');
+            return { x: (left.x + left.width + right.x) / 2, y: right.y + right.height / 2 };
+          }],
+        ];
+        for (const [point, locate] of points) {
+          const before = await window.boundingBox();
+          const { x, y } = await locate(before);
+          const hit = await page.evaluate(({ x, y }) => {
+            const target = document.elementFromPoint(x, y);
+            return Boolean(target?.closest('.message-window')) && !target.closest('button, a, input, .card-star');
+          }, { x, y });
+          assert.ok(hit, `${label} ${point} hits a non-control pixel`);
+          const dx = before.x > 640 ? -28 : 28;
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x + dx, y + 12, { steps: 6 });
+          await page.mouse.up();
+          const after = await window.boundingBox();
+          assert.ok(Math.abs(after.x - before.x - dx) <= 1 && Math.abs(after.y - before.y - 12) <= 1,
+            `${label} ${point} moves the window, actual (${after.x - before.x}, ${after.y - before.y})`);
+        }
+        console.log(`PASS ${label} top corners and control gap`);
+      }
       async function captureHeaders(window, kind, rootId) {
         for (const width of [400, 288]) {
           const before = await window.boundingBox();
@@ -130,6 +161,28 @@ try {
           const glyphs = () => actions.locator(':scope > button:visible, :scope > span:not([hidden]) > button:visible')
             .allTextContents();
           assert.deepEqual(await glyphs(), ['↻', '⋯', '✕'], kind + ' open action order');
+          await dragTopBand(window, row, kind, width);
+          if (kind === 'message') {
+            const star = row.locator('.card-star');
+            const beforeStar = await window.boundingBox();
+            const hit = await star.boundingBox();
+            await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2 + 36, { steps: 6 });
+            assert.equal((await window.boundingBox()).y, beforeStar.y, 'the star does not start a drag');
+            await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2, { steps: 6 });
+            for (const starred of [true, false]) {
+              const receipt = page.waitForResponse(response => {
+                try { return response.request().postDataJSON()?.kind === 'message.star'; }
+                catch { return false; }
+              });
+              const [response] = await Promise.all([receipt, starred ? page.mouse.up() : star.click()]);
+              const command = response.request().postDataJSON();
+              assert.equal(command.target.message_id, rootId);
+              assert.equal(command.args.starred, starred);
+              assert.equal((await response.json()).status, 'committed');
+            }
+          }
           const close = row.getByRole('button', { name: 'Close (Esc)' });
           const closeBox = await close.boundingBox();
           const moreBox = await row.locator('.message-window-more').boundingBox();
@@ -231,6 +284,8 @@ try {
       assert.equal(await coverPanel.evaluate(node => getComputedStyle(node).opacity), '1');
       await captureHeaders(coverPanel, 'cover', root);
       await page.screenshot({ path: join(output, theme + '-cover.png') });
+      await coverPanel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+      await coverPanel.waitFor({ state: 'detached' });
 
       const longTopic = 'frameless-long-workshop-' + theme;
       const { notes, long } = longCases.get(longTopic);
@@ -257,8 +312,9 @@ try {
       await page.mouse.wheel(0, 530);
       await page.waitForFunction(id => document.querySelector(`[data-window-message="${id}"] .message-window-body`).scrollTop > 0, long);
       assert.equal(await inside.evaluate(card => card.scrollTop), 0);
-      const longHeader = longPanel.locator('.message-window-header');
-      assert.ok((await longHeader.boundingBox()).y >= viewportBox.y - 1, 'the long card keeps its header above the words');
+      const longHeader = await longPanel.locator('.message-window-header').boundingBox();
+      assert.ok(Math.abs(longHeader.y + longHeader.height - viewportBox.y) <= 1,
+        'the long card keeps its header flush above the scrolling words');
       await page.screenshot({ path: join(output, theme + '-long.png') });
       await longPanel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
       assert.deepEqual(await longCard.evaluate(card => ({ height: card.style.maxHeight, overflow: getComputedStyle(card).overflowY })), feedCap);
