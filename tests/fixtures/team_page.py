@@ -354,7 +354,7 @@ def main():
                     cover = case.store.view("agent-a", "dossier_cover", {"message_id": source})
                     case.committed(case.command("stack.cover",
                         {"payload": {"text": "Review the revised preview", "kind": "preview", "message_id": source}},
-                        {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                        {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
                     answer = {"source": source, "topic": topic}
                 elif request["method"] == "agent-question-private-wait":
                     now = int(time.time() * 1000)
@@ -404,24 +404,30 @@ def main():
                     first = ask("agent-a", "When should this ship?", 0, ["Tonight", "Tomorrow"])
                     other = None if split else ask("agent-b", "Which copy should we keep?", 1, ["First", "Second"])
                     go = ask("agent-a", "Go ahead with the follow-up?", 2, [], go_ahead=True)
-                    preview = case.post("The revised mock", ms=now + 3, actor="agent-a",
-                                        divergence_reason="The preview is a separate dossier.")
+                    if split:
+                        preview = case.post("Review the mock", ms=now + 3)
+                        delivered = case.post("The revised mock", ms=now + 4, actor="agent-a", reply_to=preview,
+                                              reply_without_quote="This mock is the requested deliverable.")
+                    else:
+                        preview = delivered = case.post("The revised mock", ms=now + 3, actor="agent-a",
+                                                       divergence_reason="The preview is a separate dossier.")
                     cover = case.store.view("agent-a", "dossier_cover", {"message_id": preview})
                     case.committed(case.command("stack.cover",
-                        {"payload": {"text": "Review the revised mock", "kind": "preview", "message_id": preview}},
-                        {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                        {"nature": "Design", "payload": {"text": "Review the revised mock", "kind": "preview",
+                                                        "message_id": delivered}},
+                        {"message_id": preview}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
                     answer = {"first": first, "other": other, "go": go, "preview": preview}
                     if split:
                         case.committed(case.on(ships_in_releases=True))
                         answer["item"] = case.add("Ship the revised mock", size="small",
-                                                  sources=[{"message_id": preview}])
-                        for offset, text in enumerate(("Color samples", "Second page"), 4):
+                                                  sources=[{"message_id": delivered}])
+                        for offset, text in enumerate(("Color samples", "Second page"), 5):
                             pending = case.post(text, ms=now + offset, actor="agent-a",
                                                 divergence_reason="A separate delivery.")
                             pending_cover = case.store.view("agent-a", "dossier_cover", {"message_id": pending})
                             case.committed(case.command("stack.cover",
                                 {"payload": {"text": text, "kind": "page", "message_id": pending}},
-                                {"message_id": pending}, {"cover_revision": pending_cover["cover_revision"]}, actor="agent-a"))
+                                {"message_id": pending}, {"cover_revision": pending_cover["cover_revision"]}, actor="owner"))
                 elif request["method"] == "window-header-case":
                     now = int(time.time() * 1000)
                     url = "https://example.test/" + ("long-" * 20)[:99]
@@ -453,6 +459,13 @@ def main():
                     now = int(time.time() * 1000)
                     answer = case.post("A newer note in this window.", ms=now, actor="agent-a",
                                        reply_to=request["root"], reply_without_quote="Exercise a live window repaint.")
+                elif request["method"] == "move-dossier-preview":
+                    root = request["root"]
+                    bringing_back = request["bring_back"]
+                    cover = case.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+                    through = None if bringing_back else cover["payload"]["seq"]
+                    answer = case.committed(case.command("stack.aside", {"through": through},
+                        {"message_id": root}, {"aside_revision": int(bringing_back)}))
                 elif request["method"] == "record-dossier-preview-release":
                     answer = case.store.record_release({"release": 9, "commit": "%040x" % 9,
                         "items": [request["item"]], "deployed_at": (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat(), "source": "deploy"})

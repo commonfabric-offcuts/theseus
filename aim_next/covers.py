@@ -250,9 +250,12 @@ class Covers:
         counts = {}
         for row, value in rows:
             root, owner = row["message_id"], row["owner_id"]
-            if root in live and not any(
-                    (wait.get("actor_id") or owner) == actor and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
-                    and not preview_wait(wait, value["payload"], root, owner) for wait in value["waiting"]):
+            payload = value["payload"]
+            if (actor == owner and payload and not payload.get("done")
+                    and not any((wait.get("actor_id") or owner) == actor
+                                and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
+                                and not preview_wait(wait, payload, root, owner) for wait in value["waiting"])
+                    and (root in live or self._payload_archived(db, actor, root, payload.get("seq")))):
                 continue
             counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
         return counts
@@ -349,6 +352,14 @@ class Covers:
         for row, authors in sorted(groups.values(), key=lambda group: group[0]["seq"]):
             yield row, authors, dossier_wait_kind(authors)
 
+    def _payload_archived(self, db, actor, root, source_seq):
+        """Use this reader's archive boundary, even if a different reply has returned the dossier."""
+        if source_seq is None:
+            return False
+        aside = self._act_value(db, root, "aside", actor) or {}
+        through = aside.get("through")
+        return through is not None and source_seq <= through and not aside.get("keep")
+
     def _waiting_cover_sources(self, db, actor, row, value, *, live, public_only):
         root, owner = row["message_id"], row["owner_id"]
         payload = value["payload"] if actor == owner else None
@@ -375,6 +386,7 @@ class Covers:
         if payload and not live and not payload.get("done") and row["private_to"] is None:
             source = self._waiting_source(db, actor, payload["message_id"])
             if (source is not None and source["private_to"] is None
+                    and not self._payload_archived(db, actor, root, source["seq"])
                     and db.execute("SELECT 1 FROM message_withdrawals WHERE message_id=?",
                                    (source["id"],)).fetchone() is None):
                 authors.setdefault(source["author_id"], {}).setdefault(source["id"], (source, {}, payload))
@@ -638,6 +650,9 @@ class Covers:
         if value["payload"] is not None and changes_cover and (section_patch is None or "payload" in fields):
             payload = value["payload"]
             if "payload" in fields:
+                if payload["message_id"] == message["id"] and actor == message["author_id"]:
+                    raise Refusal("PAYLOAD_SELF", "Use --settled to close this dossier. "
+                                                  "For acceptance, point --from at the reply that delivered it.")
                 payload = dict(payload, seq=self._cover_payload(db, actor, message, payload["message_id"])["seq"])
                 if payload["link"] is not None:
                     workspace = self._topic(db, actor, message["topic_id"])["workspace_id"]
